@@ -29,3 +29,12 @@ Once every migration is applied, `corvid migrate up` and `corvid migrate status`
 ## An index you wrote yourself counts, whatever its name
 
 An index counts by its columns, not its name. A database that holds a hand-written index on the columns a query needs is no longer refused at start, and `corvid migrate plan` no longer writes a duplicate of it. A `unique` line still needs a unique index on exactly its columns. Nothing that started before is refused now.
+
+What counts:
+
+- **A lookup** for the program's queries needs an ordinary B-tree index whose columns begin with the ones the query uses. A hash or GIN index does not count, and neither does one whose key uses another collation or operator class (`COLLATE NOCASE`, `text_pattern_ops`), because it orders rows otherwise.
+- **A `searched approximately` column** needs pgvector's HNSW index with cosine distance (`vector_cosine_ops`) on that column, under any name. One built with L2 or inner-product distance, or an IVFFlat index, does not count, because `nearest` ranks by cosine distance.
+
+## A SQLite migration you wrote with `INT`, `BIGINT` or `VARCHAR` is read as you meant
+
+A SQLite column's type is read as SQLite itself reads it, after the names Corvid writes. A type naming `INT` holds integers. One naming `CHAR`, `CLOB` or `TEXT` holds text. One naming `REAL`, `FLOA` or `DOUB` holds reals. So a hand-written migration with `INT`, `BIGINT`, `VARCHAR(80)` or `DOUBLE` is no longer refused as a type Corvid does not create. A key that is not exactly `INTEGER` needs `NOT NULL`, because SQLite lets such a key hold NULL. Other types, such as `NUMERIC`, `DATETIME` or `BOOL`, are still refused by name.
