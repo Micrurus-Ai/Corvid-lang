@@ -9,7 +9,7 @@
 //! `postgres::Row` is `tokio_postgres::Row`, so both read the rows here.
 
 use super::postgres::PostgresTables;
-use super::{MigrationHistory, StoredColumn, TableSchema, EMBEDDING_RECORD_TABLE};
+use super::{MigrationHistory, StoredColumn, StoredIndex, TableSchema, EMBEDDING_RECORD_TABLE};
 use crate::errors::RuntimeError;
 use std::collections::HashMap;
 use tokio_postgres::Row;
@@ -43,14 +43,25 @@ pub fn stored_column(row: &Row) -> StoredColumn {
     StoredColumn { name: row.get(0), sql_type: row.get(1), not_null: row.get(2), primary_key: row.get(3) }
 }
 
-/// The names of a table's indexes in the current schema. Its one
-/// parameter is the table's name.
-pub const STORED_INDEXES_SQL: &str =
-    "SELECT indexname::text FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 ORDER BY indexname";
+/// A table's indexes in the current schema, each with its key columns in
+/// order (none when a key is an expression), whether it is unique and
+/// whether it is partial. Its one parameter is the table's name.
+pub const STORED_INDEXES_SQL: &str = "SELECT ic.relname::text, i.indisunique, i.indpred IS NOT NULL,
+            CASE WHEN 0 = ANY (i.indkey::int2[]) THEN ARRAY[]::text[] ELSE ARRAY(
+                SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
+                JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+                WHERE k.position <= i.indnkeyatts ORDER BY k.position
+            ) END
+     FROM pg_catalog.pg_index i
+     JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+     JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
+     JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+     WHERE n.nspname = current_schema() AND t.relname = $1
+     ORDER BY 1";
 
 /// One row of [`STORED_INDEXES_SQL`].
-pub fn stored_index(row: &Row) -> String {
-    row.get(0)
+pub fn stored_index(row: &Row) -> StoredIndex {
+    StoredIndex { name: row.get(0), unique: row.get(1), partial: row.get(2), columns: row.get(3) }
 }
 
 /// Whether the embedding record table exists; one row, one column. Its
@@ -113,7 +124,7 @@ pub struct CatalogSnapshot {
 #[derive(Debug, Default)]
 struct TableCatalog {
     columns: Vec<StoredColumn>,
-    indexes: Vec<String>,
+    indexes: Vec<StoredIndex>,
     recorded: Vec<(String, String)>,
     comments: HashMap<String, String>,
 }
@@ -171,7 +182,7 @@ impl MigrationHistory for CatalogSnapshot {
         Ok(self.table(&schema.name)?.comments.clone())
     }
 
-    fn stored_indexes(&mut self, table: &str) -> anyhow::Result<Vec<String>> {
+    fn stored_indexes(&mut self, table: &str) -> anyhow::Result<Vec<StoredIndex>> {
         Ok(self.table(table)?.indexes.clone())
     }
 }

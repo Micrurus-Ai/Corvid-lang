@@ -143,7 +143,7 @@ impl MigrationHistory for PostgresHistory<'_, '_> {
         Ok(comments)
     }
 
-    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<corvid_runtime::tables::StoredIndex>> {
         migrate_postgres::stored_indexes(self.0, table)
     }
 }

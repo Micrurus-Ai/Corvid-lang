@@ -14,7 +14,7 @@
 //! on a scratch database through its own [`MigrationHistory`].
 
 use super::{
-    create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, IndexChange, plan_table_change, register_sqlite_collations,
+    create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, IndexChange, StoredIndex, plan_table_change, register_sqlite_collations,
     PlanRefusal, StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
 };
 use anyhow::{Context, Result};
@@ -109,9 +109,9 @@ pub trait MigrationHistory {
         Ok(HashMap::new())
     }
 
-    /// The names of a table's indexes as the migrations left them, not
-    /// counting the one SQLite makes for a key.
-    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>>;
+    /// A table's indexes as the migrations left them, each with its shape,
+    /// so a declared index is matched by what it does, not its name.
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<StoredIndex>>;
 
     /// The statements bringing `schema`'s embedding records to its
     /// declarations, or why they cannot.
@@ -159,7 +159,7 @@ impl MigrationHistory for SqliteHistory {
         sqlite_recorded_models(&self.0, table)
     }
 
-    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<StoredIndex>> {
         sqlite_stored_indexes(&self.0, table)
     }
 }
@@ -189,7 +189,7 @@ impl MigrationHistory for LiveSqliteHistory {
         sqlite_recorded_models(&*self.connection()?, table)
     }
 
-    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<StoredIndex>> {
         sqlite_stored_indexes(&*self.connection()?, table)
     }
 }
@@ -232,12 +232,22 @@ pub(crate) fn sqlite_recorded_models(connection: &Connection, table: &str) -> Re
 
 /// The names of a SQLite table's indexes, not counting the one SQLite
 /// makes for a key.
-pub(crate) fn sqlite_stored_indexes(connection: &Connection, table: &str) -> Result<Vec<String>> {
-    let mut statement = connection.prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = ?1 AND sql IS NOT NULL ORDER BY name",
-    )?;
-    let names = statement.query_map([table], |row| row.get(0))?;
-    Ok(names.collect::<rusqlite::Result<_>>()?)
+pub(crate) fn sqlite_stored_indexes(connection: &Connection, table: &str) -> Result<Vec<StoredIndex>> {
+    // Every index, the ones a table's own `UNIQUE` or key makes included,
+    // since those answer lookups and hold uniqueness as well.
+    let mut list = connection.prepare("SELECT name, \"unique\", partial FROM pragma_index_list(?1) ORDER BY name")?;
+    let found: Vec<(String, bool, bool)> = list
+        .query_map([table], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0, row.get::<_, i64>(2)? != 0)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut keys = connection.prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")?;
+    let mut indexes = Vec::new();
+    for (name, unique, partial) in found {
+        // An expression key has no column name.
+        let columns: Vec<Option<String>> = keys.query_map([&name], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
+        let columns = if columns.iter().all(Option::is_some) { columns.into_iter().flatten().collect() } else { Vec::new() };
+        indexes.push(StoredIndex { name, columns, unique, partial });
+    }
+    Ok(indexes)
 }
 
 /// What the declared tables need that the history does not hold. The

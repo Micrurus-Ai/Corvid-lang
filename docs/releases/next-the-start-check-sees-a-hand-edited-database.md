@@ -25,3 +25,7 @@ Put the table back as the migrations made it. If the change should stay, declare
 ## On PostgreSQL, `corvid migrate up` and `status` check the declarations
 
 Once every migration is applied, `corvid migrate up` and `corvid migrate status` on a PostgreSQL database now compare the live database with the program's declarations. They exit 1, naming each table, column or index no migration makes, as they already did on SQLite. The migrations `up` applied stay applied. Run `corvid migrate plan --scratch` to write the missing migration.
+
+## An index you wrote yourself counts, whatever its name
+
+An index counts by its columns, not its name. A database that holds a hand-written index on the columns a query needs is no longer refused at start, and `corvid migrate plan` no longer writes a duplicate of it. A `unique` line still needs a unique index on exactly its columns. Nothing that started before is refused now.

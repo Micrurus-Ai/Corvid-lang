@@ -210,3 +210,46 @@ fn the_reading_lists_postgres_migrations_build_a_database_the_start_check_accept
     let found = found_on_postgres(&folder, &schemas, "ALTER TABLE shelves ALTER COLUMN title DROP NOT NULL").unwrap();
     assert!(found.iter().any(|line| line.contains("`shelves`") && line.contains("`title`")), "the column changed by hand is found and named: {found:#?}");
 }
+
+/// An index a person wrote under their own name serves the query it
+/// fits, on both engines: a database holding it is accepted, and one whose
+/// index is on another column is still found.
+#[test]
+fn a_hand_written_index_under_its_own_name_serves_its_query() {
+    let program = r#"database desk:
+    engine: sqlite
+    location: "desk.sqlite"
+
+table Ticket:
+    key id: Int
+    owner: String
+    subject: String
+
+agent mine(owner: String) -> List<Ticket>:
+    return Ticket.where(fn (t) -> t.owner == owner)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, program).unwrap();
+    let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
+    assert!(schemas[0].indexes.iter().any(|index| index.columns == ["owner"]), "the query asks for an index on `owner`: {:#?}", schemas[0].indexes);
+    // Each engine's own integer type, as a person writes it there.
+    let migrations = |index_on: &str, integer: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("001_hand_written.sql"),
+            format!("CREATE TABLE \"Ticket\" (\"id\" {integer} PRIMARY KEY NOT NULL, \"owner\" TEXT NOT NULL, \"subject\" TEXT NOT NULL, \"revision\" {integer} NOT NULL);\nCREATE INDEX tickets_of_an_owner ON \"Ticket\" ({index_on});"),
+        )
+        .unwrap();
+        folder
+    };
+    let (fits, misses) = (migrations("\"owner\"", "INTEGER"), migrations("\"subject\"", "INTEGER"));
+    assert_eq!(found_after_migrating(fits.path(), &schemas), Vec::<String>::new(), "on SQLite");
+    assert!(found_after_migrating(misses.path(), &schemas).iter().any(|line| line.contains("(owner)")), "on SQLite, an index on another column is found");
+    let (fits, misses) = (migrations("\"owner\"", "BIGINT"), migrations("\"subject\"", "BIGINT"));
+    if let Some(found) = found_on_postgres(fits.path(), &schemas, "") {
+        assert_eq!(found, Vec::<String>::new(), "on PostgreSQL");
+        let found = found_on_postgres(misses.path(), &schemas, "").unwrap();
+        assert!(found.iter().any(|line| line.contains("(owner)")), "on PostgreSQL, an index on another column is found: {found:#?}");
+    }
+}
