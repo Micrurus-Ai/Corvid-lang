@@ -273,14 +273,28 @@ mkdir "$7"''',
         darwin = platform.system() == "Darwin"
         for login_shell, startup in (("/bin/zsh", ".zshrc"),
                                      ("/bin/bash", ".bash_profile" if darwin else ".bashrc"),
-                                     ("/bin/sh", ".profile")):
-            fresh = work / ("new account " + startup)
+                                     ("/bin/sh", ".profile"),
+                                     # A container or job runner may set no
+                                     # SHELL at all; the install still ends.
+                                     (None, ".profile")):
+            fresh = work / ("new account " + (login_shell or "no shell").replace("/", " ") + " " + startup)
             fresh.mkdir()
             root = fresh / ".corvid"
-            env.update(HOME=str(fresh), SHELL=login_shell, CORVID_HOME=str(root), CORVID_NO_MODIFY_PROFILE="0")
+            env.update(HOME=str(fresh), CORVID_HOME=str(root), CORVID_NO_MODIFY_PROFILE="0")
+            if login_shell is None:
+                env.pop("SHELL", None)
+            else:
+                env["SHELL"] = login_shell
             package("v1")
             output = run()
             assert "warning" not in output.lower(), output
+            if login_shell is None:
+                # bash fills an unset SHELL from the account's login shell
+                # (macOS runners: /bin/bash, so .bash_profile); dash leaves
+                # it empty, so .profile. Either way one startup file is made.
+                made = [p.name for p in fresh.iterdir() if p.name != ".corvid"]
+                assert len(made) == 1 and made[0] in (".profile", ".bashrc", ".bash_profile", ".zshrc"), made
+                startup = made[0]
             created = fresh / startup
             assert sorted(p.name for p in fresh.iterdir() if p.name != ".corvid") == [startup], list(fresh.iterdir())
             probe = subprocess.check_output([shell, "-c", '. "$HOME/' + startup + '"; corvid --version'],

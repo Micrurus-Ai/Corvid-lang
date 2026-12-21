@@ -513,7 +513,10 @@ case "${CORVID_NO_MODIFY_PROFILE:-0}:${PATH-}:" in
         # A new account has no startup file yet, so a new terminal would not
         # find corvid: create the one the login shell reads.
         if [ "$path_ready" -eq 0 ]; then
-            case "${SHELL##*/}" in
+            # A container or a job runner may start sh with no SHELL set;
+            # under `set -u` reading it bare stopped the install here.
+            login_shell="${SHELL-}"
+            case "${login_shell##*/}" in
                 zsh) rc="$HOME/.zshrc" ;;
                 bash) if [ "$os_kernel" = darwin ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi ;;
                 *) rc="$HOME/.profile" ;;
