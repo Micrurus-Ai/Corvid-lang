@@ -641,6 +641,9 @@ struct Checker<'a> {
 
     /// Declared return type of the currently-checked function-like.
     current_return: Option<Type>,
+    /// Whether the body being checked is a route's that answers `html`,
+    /// the one place `return status 422 <page>` may refuse a request.
+    answers_page: bool,
     in_agent_body: bool,
     /// The agent being checked is `@wrapping`: its `Int` arithmetic wraps,
     /// so constant arithmetic that would overflow is not a fault.
@@ -1184,6 +1187,7 @@ impl<'a> Checker<'a> {
             browser_models: HashMap::new(),
             browser_field_types: HashMap::new(),
             current_return: None,
+            answers_page: false,
             in_agent_body: false,
             wrapping_arithmetic: false,
             loop_depth: 0,
@@ -1632,6 +1636,7 @@ mod actions;
 mod call;
 mod test_caller;
 mod media_routes;
+mod refusal_return;
 mod retired;
 mod model_call;
 mod model_decl_call;

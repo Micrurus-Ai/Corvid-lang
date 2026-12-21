@@ -386,13 +386,18 @@ impl<'ir> Interpreter<'ir> {
                 }
                 Ok(Flow::Normal)
             }
-            IrStmt::Return { value, .. } => {
+            IrStmt::Return { value, status, .. } => {
                 let v = match value {
                     Some(e) => match self.eval_expr(e).await?.into_value() {
                         Ok(v) | Err(v) => v,
                     },
                     None => Value::Nothing,
                 };
+                // The page is evaluated once, then the refusal it is sent
+                // with is kept beside it for the server that answers.
+                if status.is_some() {
+                    self.page_status = *status;
+                }
                 if let (Some(check), Some(expr)) = (&mut self.test_fallbacks, value) {
                     check.returning(expr);
                 }

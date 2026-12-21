@@ -403,6 +403,13 @@ pub enum TypeErrorKind {
     /// `assert refused` in a test, or an `eval`, that does not say who is
     /// calling.
     RefusedWithoutCaller,
+    /// `return status N <page>` with a number outside 400 through 499: a
+    /// page refuses a request, and only those statuses say so.
+    RefusalStatusOutOfRange { code: i64 },
+    /// `return status N <page>` outside a route that answers `html`.
+    RefusalOutsidePage,
+    /// `return status N <page>` whose page is not a `String`.
+    RefusalPageNotText { got: String },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -1016,6 +1023,9 @@ impl TypeErrorKind {
             Self::TestCallerWithoutSignIn => "E0737",
             Self::RefusedNotAnActionCall => "E0738",
             Self::RefusedWithoutCaller => "E0739",
+            Self::RefusalStatusOutOfRange { .. } => "E0740",
+            Self::RefusalOutsidePage => "E0741",
+            Self::RefusalPageNotText { .. } => "E0742",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1459,6 +1469,13 @@ impl TypeErrorKind {
             }
             Self::RefusedWithoutCaller => {
                 "`assert refused` needs the test to say who is calling, and this one has no `caller:` line".to_string()
+            }
+            Self::RefusalStatusOutOfRange { code } => {
+                format!("status {code} does not refuse a request. Use a status from 400 to 499 to refuse this request, or return the page without a status")
+            }
+            Self::RefusalOutsidePage => "only a route that returns HTML can send a refusal page".to_string(),
+            Self::RefusalPageNotText { got } => {
+                format!("a refusal page is the page's text, a `String`, and this is `{got}`")
             }
             Self::ActorFromInput { place, at } => {
                 format!("a `Caller` cannot be part of {place}{at}: the sender could name any caller")
@@ -2450,6 +2467,15 @@ impl TypeErrorKind {
             ),
             Self::RefusedWithoutCaller => Some(
                 "add `caller: signed_out` or a `caller:` block with the person's `id`, `display_name` and `permissions` at the top of the test".into(),
+            ),
+            Self::RefusalStatusOutOfRange { .. } => Some(
+                "`return status 422 \"<h1>Choose at most four seats</h1>\"` refuses a form the application cannot accept".into(),
+            ),
+            Self::RefusalOutsidePage => Some(
+                "return the value without `status`, or answer from a route declared `-> html`".into(),
+            ),
+            Self::RefusalPageNotText { .. } => Some(
+                "give the page as text, as the route's other returns do: `return status 422 \"<h1>Choose at most four seats</h1>\"`".into(),
             ),
             Self::ActorFromInput { .. } => Some(
                 "a `Caller` comes only from the verified session: give an action a `Caller` parameter of its own, or read `actor` in a route that requires a sign-in".into(),

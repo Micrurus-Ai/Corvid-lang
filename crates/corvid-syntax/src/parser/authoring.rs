@@ -55,6 +55,7 @@ impl Parser<'_> {
             if !matches!(hook.body.stmts.last(), Some(corvid_ast::Stmt::Return { .. })) {
                 hook.body.stmts.push(corvid_ast::Stmt::Return {
                     value: None,
+                    status: None,
                     span: hook.body.span,
                 });
             }
@@ -355,7 +356,7 @@ pub(super) fn ask_return_type(
     fn wrap(block: &mut Block) {
         for stmt in &mut block.stmts {
             match stmt {
-                Stmt::Return { value, span } => {
+                Stmt::Return { value, span, .. } => {
                     if let Some(result) = value.take() {
                         *value = Some(call("Ok", vec![result], *span));
                     }

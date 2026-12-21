@@ -665,7 +665,28 @@ The save example uses a public route. A route that requires a signed-in person a
 
 When a route refuses a form's values (a value its types or rules refuse, a missing field), a browser gets the form back with status `400`, on `corvid serve` and in a built server alike. The page counts what to fix in its heading ("New ticket: two things to fix"), lists every refused field with a link to it, and draws the form again holding what was typed, with a sentence under each refused field and focus on the first. The sentence says what to write and stands alone under the field ("Write a number between 1 and 6.", "Fill this in.", or the words after a rule's `else`, built-in or your own: with `seats: Int where between(1, 6) else "Book 1 to 6 seats"` it is "Book 1 to 6 seats"), because the field's label is drawn just above it; the list at the top puts the label in front ("Seats: Write a number between 1 and 6."). It is the same sentence whichever rule refused the value. Refused for anything else, such as a missing token, a browser gets a page that names what was refused, with the same status and a link back. A caller that does not ask for `text/html`, such as `curl` or a program, gets the same words as JSON: ``{"error": "invalid_form", "detail": "`text`: Fill this in.", "refused": [...]}``, where the `refused` list names each refused value with its `path`, its `label` and the same sentence as `message`, as [the reference](../reference/field-rules.md#where-a-rule-is-checked) describes. To see the page from the command line, send `-H 'Accept: text/html'`.
 
+### Refuse a request with its own status
+
+A form can be well formed and still be one your application cannot accept: more seats than one person may book, a date that is full. Return the page that says why with the status that says so:
+
+```corvid interp
+traces: none
+
+type Booking:
+    seats: Int
+
+server tickets:
+    route POST "/book" form Booking -> html:
+        if body.seats > 4:
+            return status 422 "<h1>Choose at most four seats</h1>"
+        return "<h1>Seats available</h1>"
+```
+
+Four seats are answered `200` with the second page. Five are answered `422` with the first, so a browser shows the page and a program reading the status sees the refusal, on `corvid serve` and in a built server alike. The status is one from 400 to 499, the statuses that refuse a request; any other number is a compile error, and only a route that answers `html` can send one. The page is any page, one drawn with `ui.page` included, and it keeps Corvid's look. A refusal page stays where it is: one that also moves the browser on with `ui.redirect_page` is not sent, and the server answers `500` saying why. `status` is read this way only straight after `return` and before a number, so a value named `status` keeps its meaning. Returning a page does not undo what the handler already wrote, so check the request before you change anything. A request that waited for an approval and was then refused says so to the reviewer and to the person who asked: the approval's answer carries `result_status`.
+
 The button of a form drawn again says the words you gave `form_for`: `form_for(place_hold, "Hold this book")` comes back with a button that says "Hold this book", from `corvid serve` and from a built server alike. Each `form_for` call has a number, and a form that posts carries it in a hidden `corvid_form` field. The server looks the number up in the program, and when that form posts to the address the request came to, draws the button with that form's label; the words are always the program's own, never anything the request carried. A `GET` form carries no number, because its fields go in the address and a refused query is answered in JSON. A label that is worked out as the program runs, such as a variable, is not kept: that button says the action's name as words ("Place hold"), or "Send" for a route's form.
+
+A form an action refuses comes back the same way, and so does one written by hand for an action that takes one field per parameter, such as `print_copies(copies: Int where between(1, 9), note: String where not_blank)`. A rule written on a parameter reaches its control as the same rule on a record's field does: `copies` comes back as a number control with its `min` and `max`, and `note` as a `required` field that refuses text that is only white space, on `corvid serve` and in a built server alike.
 
 A form can call an action in place of a route. The action is named, and the compiler checks the initial record against its input, so renaming a field of `MoveCard` is an error at the form:
 

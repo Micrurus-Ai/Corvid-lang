@@ -12,12 +12,30 @@ pub(super) fn emit_function_return(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) {
+    emit_page_return(builder, value, None, module, runtime);
+}
+
+/// [`emit_function_return`], for a return that may carry the refusal a
+/// page is sent with (`return status 422 <page>`). A page handler returns
+/// its page and that status, 0 for none; any other function only its value.
+fn emit_page_return(
+    builder: &mut FunctionBuilder,
+    value: ClValue,
+    status: Option<u16>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) {
     for &value in runtime.return_temporaries.borrow().iter().rev() {
         emit_release(builder, module, runtime, value);
     }
     roll_back_open_block(builder, module, runtime);
     leave_agent_frame(builder, module, runtime);
-    builder.ins().return_(&[value]);
+    if runtime.returns_page_status.get() {
+        let status = builder.ins().iconst(I64, i64::from(status.unwrap_or(0)));
+        builder.ins().return_(&[value, status]);
+    } else {
+        builder.ins().return_(&[value]);
+    }
 }
 
 /// A return inside an `atomic:` block, which only a `?` makes (the checker
@@ -325,7 +343,15 @@ fn lower_stmt(
             "place assignment (x.field = v / xs[i] = v / compound ops) runs on the interpreter only",
             *span,
         )),
-        IrStmt::Return { value, span } => {
+        IrStmt::Return { value, status, span } => {
+            // Only a page handler's own body sends a refusal; a return the
+            // compiler moved into a function of its own would lose it.
+            if status.is_some() && !runtime.returns_page_status.get() {
+                return Err(CodegenError::not_supported(
+                    "a refusal page returned from inside a block the compiler runs as a function of its own; return the page with its status from the route's body",
+                    *span,
+                ));
+            }
             let v = match value {
                 Some(e) => lower_expr(
                     builder,
@@ -357,7 +383,7 @@ fn lower_stmt(
             // mirror lexical scope exit order (matters only if the
             // `release` call has side effects we care about, which it
             // doesn't, but the ordering is conventional).
-            emit_function_return(builder, v, module, runtime);
+            emit_page_return(builder, v, *status, module, runtime);
             Ok(BlockOutcome::Terminated)
         }
         IrStmt::Expr { expr, .. } => {

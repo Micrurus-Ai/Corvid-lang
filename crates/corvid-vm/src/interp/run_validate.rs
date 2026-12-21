@@ -30,7 +30,19 @@ pub async fn run_agent_with_env(
     args: Vec<Value>,
     runtime: &Runtime,
 ) -> Result<(Value, Env), InterpError> {
-    run_configured(ir, agent_name, args, runtime, None).await
+    run_configured(ir, agent_name, args, runtime, None).await.map(|(value, env, _)| (value, env))
+}
+
+/// Run a route's handler: its result, and the refusal its page was
+/// returned with, when it returned one with `return status 422 <page>`.
+/// The refusal is this run's own, read from the run that returned it.
+pub async fn run_agent_answering_page(
+    ir: &IrFile,
+    agent_name: &str,
+    args: Vec<Value>,
+    runtime: &Runtime,
+) -> Result<(Value, Option<u16>), InterpError> {
+    run_configured(ir, agent_name, args, runtime, None).await.map(|(value, _env, status)| (value, status))
 }
 
 /// Run a `live` declaration's query agent reading only the rows `written`
@@ -45,7 +57,7 @@ pub async fn run_agent_reading_written_rows(
 ) -> Result<Value, InterpError> {
     run_configured(ir, agent_name, args, runtime, Some(Arc::new(written)))
         .await
-        .map(|(value, _env)| value)
+        .map(|(value, _env, _)| value)
 }
 
 async fn run_configured(
@@ -54,7 +66,7 @@ async fn run_configured(
     args: Vec<Value>,
     runtime: &Runtime,
     written_keys: Option<Arc<super::tables::WrittenKeys>>,
-) -> Result<(Value, Env), InterpError> {
+) -> Result<(Value, Env, Option<u16>), InterpError> {
     let agent = ir
         .agents
         .iter()
@@ -90,10 +102,12 @@ async fn run_configured(
         Err(e) => Err(e),
     };
 
+    let page_status = interp.page_status;
+
     // A stream the body left early is recorded when its producer stops;
     // the run is not complete until it has.
     crate::value::settle_abandoned_producers().await;
-    end_run(ir, agent, runtime, outcome)
+    end_run(ir, agent, runtime, outcome).map(|(value, env)| (value, env, page_status))
 }
 
 /// Run an agent with step-through control. The `hook` receives events at

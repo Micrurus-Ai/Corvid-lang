@@ -38,7 +38,7 @@ pub fn waits_for_next_step(store: &ActivityStore, approval_id: &str, next_id: &s
 pub fn ran_after_approval(store: &ActivityStore, approval_id: &str, ran: &Ran, at_ms: u64) -> Result<(), RuntimeError> {
     let Some(id) = store.by_approval(approval_id)? else { return Ok(()) };
     let execution = match ran {
-        Ran::Answered { encoded, returned_error } => {
+        Ran::Answered { encoded, returned_error, .. } => {
             let encoded = encoded.clone().unwrap_or_else(|reason| serde_json::json!({ "public": reason }));
             Execution::answered(encoded, *returned_error, at_ms)
         }

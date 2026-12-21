@@ -90,7 +90,10 @@ impl<'a> Checker<'a> {
                     self.local_types.insert(*local_id, local_ty);
                 }
             }
-            Stmt::Return { value, span } => {
+            Stmt::Return { value, status: Some(status), span } => {
+                self.check_refusal_return(*status, value.as_ref(), *span);
+            }
+            Stmt::Return { value, span, .. } => {
                 let got = match value {
                     Some(e) => {
                         let expected = self.current_return.clone();

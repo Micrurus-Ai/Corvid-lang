@@ -1,20 +1,22 @@
-# A server refuses to start on a SQLite database changed by hand
+# A server refuses to start on a database changed by hand
 
 This page is the record the next release's notes copy under "What a correct program sees". It is not a release's notes by itself.
 
 ## What changed
 
-At start, `corvid serve`, `corvid jobs run`, a built server and a built job runner now check that each SQLite table is stored as the program declares it. Before, they checked only that each table and column was there, and that the migration files held every declared change. A column whose type or nullability was changed by hand after the migrations ran passed both checks, and showed up at the first query that met it.
+At start, `corvid serve`, `corvid jobs run`, a built server and a built job runner now check that each table, on SQLite or PostgreSQL, is stored as the program declares it. Before, they checked only that each table and column was there, and that the migration files held every declared change. A column whose type or nullability was changed by hand after the migrations ran passed both checks, and showed up at the first query that met it.
 
-Now the server refuses to start, naming the database, the table, the column and what differs:
+Now the server refuses to start, naming the database, the table, the column, what is stored and what the program declares:
 
 ```text
-`corvid serve` did not start: database `desk` is not stored as declared: table `Note`: column `text` changes from `Int` to `String`, which does not convert every stored value exactly; the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`
+`corvid serve` did not start: database `desk` is not stored as declared: table `Note`: column `text` is stored as `Int`; the program declares `String`; the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`
 ```
 
 ## Who is affected
 
-Only a program whose SQLite database was changed after its migrations ran. A database built by `corvid migrate up` from its migrations is never refused, including one built from hand-written migrations or from migrations an earlier release wrote. On PostgreSQL nothing changes yet.
+A program whose database was changed after its migrations ran. A SQLite database built by `corvid migrate up` from its migrations is never refused, including one built from hand-written migrations or from migrations an earlier release wrote.
+
+On PostgreSQL, a server never checked its tables against the declarations before. It now does so from the live catalog, so a database whose hand-written migrations left out an index the program's queries need is refused too, naming the index. Run `corvid migrate plan --scratch` to write the migration that adds it.
 
 ## What to do
 

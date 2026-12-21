@@ -125,3 +125,19 @@ fn a_tests_caller_lines_stay_as_written() {
     let tested = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["test", "main.cor"]).output().unwrap();
     assert!(tested.status.success(), "{tested:?}");
 }
+
+/// A page route's `return status 422 <page>` is spaced like any return:
+/// one space between `return`, `status`, the number and the page
+/// (readiness item 98), and the formatted file still checks.
+#[test]
+fn a_refusal_page_is_spaced_like_any_return() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("main.cor");
+    let formatted = "traces: none\n\ntype Booking:\n    seats: Int\n\nserver tickets:\n    route POST \"/book\" form Booking -> html:\n        if body.seats > 4:\n            return status 422 \"<h1>Choose at most four seats</h1>\"\n        return \"<h1>Seats available</h1>\"\n";
+    fs::write(&path, formatted.replace("return status 422 \"", "return  status   422  \"")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["fmt", "main.cor"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), formatted);
+    let checked = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["check", "main.cor"]).output().unwrap();
+    assert!(checked.status.success(), "{checked:?}");
+}

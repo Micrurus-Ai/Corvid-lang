@@ -167,7 +167,7 @@ impl TestDatabase {
         let schemas = corvid_driver::table_schemas(source, path).unwrap_or_else(|e| panic!("must compile: {e:#?}"));
         let mut sql = schemas.iter().map(|table| create_table_sql_on(table, self.engine())).collect::<Vec<_>>().join("\n");
         for table in &schemas {
-            for (_, statement) in corvid_runtime::tables::plan_index_changes(table, &[]) {
+            for corvid_runtime::tables::IndexChange { statement, .. } in corvid_runtime::tables::plan_index_changes(table, &[]) {
                 sql.push_str(&statement);
                 sql.push('\n');
             }

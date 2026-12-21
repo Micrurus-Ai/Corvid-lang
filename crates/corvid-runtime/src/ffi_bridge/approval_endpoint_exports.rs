@@ -344,7 +344,7 @@ impl DecisionServer for Deciding<'_> {
         }
         if status.success() {
             if let Some(outcome) = stdout.lines().find_map(|line| serde_json::from_str::<HeldOutcome>(line).ok()) {
-                return Ran::Answered { encoded: Ok(outcome.answered), returned_error: outcome.returned_error };
+                return Ran::Answered { encoded: Ok(outcome.answered), returned_error: outcome.returned_error, page_status: outcome.page_status };
             }
         }
         // A declared limit the run reached is answered with its own

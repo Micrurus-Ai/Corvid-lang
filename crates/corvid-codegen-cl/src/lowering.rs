@@ -318,6 +318,16 @@ pub(crate) fn lower_file(
     // the early native tier. Symbols are mangled so user agent names (e.g. `main`,
     // `printf`, `malloc`) cannot collide with C runtime symbols at link
     // time. Only the trampoline is exported (`corvid_entry`).
+    // A route that answers a page returns its page and the refusal it was
+    // returned with, side by side (`return status 422 <page>`).
+    runtime.page_handlers = ir
+        .servers
+        .iter()
+        .flat_map(|server| &server.routes)
+        .filter(|route| route.response_kind == corvid_ast::RouteResponseKind::Html)
+        .filter_map(|route| ir.agents.iter().find(|agent| agent.name == route.handler_agent))
+        .map(|agent| agent.id)
+        .collect();
     for agent in &ir.agents {
         reject_unsupported_types(agent)?;
         let mut sig = module.make_signature();
@@ -327,6 +337,9 @@ pub(crate) fn lower_file(
         if !matches!(agent.return_ty, Type::Nothing) {
             sig.returns
                 .push(AbiParam::new(cl_type_for(&agent.return_ty, agent.span)?));
+        }
+        if runtime.page_handlers.contains(&agent.id) {
+            sig.returns.push(AbiParam::new(I64));
         }
         let mangled = mangle_agent_symbol(&agent.name, agent.id);
         let id = module

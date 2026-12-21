@@ -410,7 +410,7 @@ impl Lifter<'_> {
             .collect();
         let ty = body.ty.clone();
         let lifted_body = std::mem::replace(body, nothing(span));
-        let block = IrBlock { stmts: vec![IrStmt::Return { value: Some(lifted_body), span }], span };
+        let block = IrBlock { stmts: vec![IrStmt::Return { value: Some(lifted_body), span, status: None }], span };
         let (def_id, callee_name) = self.add(params, ty.clone(), block, owner, span);
         *body = IrExpr { kind: IrExprKind::Call { kind: IrCallKind::Agent { def_id }, callee_name, args }, ty, span };
     }

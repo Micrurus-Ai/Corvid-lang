@@ -60,9 +60,11 @@ pub enum CannotRestore {
 #[derive(Debug, Clone)]
 pub enum Ran {
     /// It answered: its result encoded as the handler's return type, or
-    /// why it could not be, and whether the result is an error the
-    /// handler returned.
-    Answered { encoded: Result<serde_json::Value, String>, returned_error: bool },
+    /// why it could not be, whether the result is an error the handler
+    /// returned, and the refusal a page was returned with
+    /// (`return status 422 <page>`), which the decision's answer carries
+    /// as `result_status`.
+    Answered { encoded: Result<serde_json::Value, String>, returned_error: bool, page_status: Option<u16> },
     /// It failed: the public sentence for it. The server has logged the
     /// failure itself, with what only its log may hold.
     Failed { detail: String },
@@ -129,6 +131,17 @@ pub fn decided(status: &str, detail: Option<String>, result: serde_json::Value, 
     }
     if page {
         answer["result_kind"] = serde_json::json!("page");
+    }
+    answer
+}
+
+/// A decided run's answer, with the refusal its page was returned with
+/// (`return status 422 <page>`) as `result_status`, so the reviewer and
+/// the person who asked read that the request ran and was refused. The
+/// decision itself still went through: the request ran.
+fn with_refusal(mut answer: serde_json::Value, page_status: Option<u16>) -> serde_json::Value {
+    if let Some(status) = page_status {
+        answer["result_status"] = serde_json::json!(status);
     }
     answer
 }
@@ -273,18 +286,19 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
         // what it does no longer needs approval. Its work is done, so it
         // must not stay held to be run again. Nothing was approved, and
         // the record says so: the approval is closed as not needed.
-        Ran::Answered { encoded, returned_error } if !granted.used() => {
+        Ran::Answered { encoded, returned_error, page_status } if !granted.used() => {
             let result = answered_result(&encoded);
             let actor = reviewer_context(reviewer, record);
             if let Err(e) = decision.deny_after_running(&actor, crate::approval_queue::NOT_NEEDED_REASON) {
                 return store_failure(server, &route, "approval_transition_failed", &e, serde_json::json!({ "handler_outcome": "succeeded" }));
             }
             server.drop_held(id);
-            server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error });
+            server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error, page_status });
             let detail = format!("the request ran without asking for `{}`, so nothing was approved", call_text(&record.action, &shown));
-            Answer::new(200, keep_result(server, record, &handler, server.decided_answer(&handler, "not_needed", Some(detail), result)))
+            let answer = with_refusal(server.decided_answer(&handler, "not_needed", Some(detail), result), page_status);
+            Answer::new(200, keep_result(server, record, &handler, answer))
         }
-        Ran::Answered { encoded, returned_error } => {
+        Ran::Answered { encoded, returned_error, page_status } => {
             let result = answered_result(&encoded);
             // The handler succeeded: now the decision is recorded under the
             // verified reviewer, and the held request dropped. The queue's
@@ -300,8 +314,9 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
             }
             server.drop_held(id);
             server.reviewed(id, &reviewer.id, true);
-            server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error });
-            Answer::new(200, keep_result(server, record, &handler, server.decided_answer(&handler, "approved", None, result)))
+            server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error, page_status });
+            let answer = with_refusal(server.decided_answer(&handler, "approved", None, result), page_status);
+            Answer::new(200, keep_result(server, record, &handler, answer))
         }
         // The handler failed: the approval stays pending and the request
         // held, with its public sentence kept for a reviewer reading why.
@@ -370,7 +385,7 @@ fn wall_ms() -> u64 {
 /// already run.
 pub fn keep_result(server: &impl DecisionServer, record: &ApprovalQueueRecord, handler: &str, answer: serde_json::Value) -> serde_json::Value {
     let mut keep = serde_json::Map::new();
-    for field in ["result", "result_kind"] {
+    for field in ["result", "result_kind", "result_status"] {
         if let Some(value) = answer.get(field) {
             keep.insert(field.to_string(), value.clone());
         }

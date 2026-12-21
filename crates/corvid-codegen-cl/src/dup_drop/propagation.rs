@@ -466,7 +466,7 @@ fn expand_binding(value: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mut Vec<
             // it, so it ends their deadlines first.
             stmts: std::iter::repeat_with(|| super::outage::end_deadline(span))
                 .take(cx.open_deadlines)
-                .chain(std::iter::once(IrStmt::Return { value: Some(failure), span }))
+                .chain(std::iter::once(IrStmt::Return { value: Some(failure), span, status: None }))
                 .collect(),
             span,
         },

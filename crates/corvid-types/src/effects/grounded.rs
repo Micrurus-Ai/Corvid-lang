@@ -165,7 +165,7 @@ impl ReturnProof<'_> {
                         self.sourced(value, &sources) || (op.is_some() && previously_sourced);
                     self.assign(&mut sources, *span, sourced);
                 }
-                Stmt::Return { value, span } => {
+                Stmt::Return { value, span, .. } => {
                     self.saw_return = true;
                     if !value
                         .as_ref()

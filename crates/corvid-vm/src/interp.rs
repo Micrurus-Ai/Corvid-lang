@@ -63,7 +63,7 @@ mod connector_json;
 mod test_trace;
 
 pub use run_validate::{
-    bind_and_run_agent, build_struct, run_agent, run_agent_reading_written_rows, run_agent_stepping,
+    bind_and_run_agent, build_struct, run_agent, run_agent_answering_page, run_agent_reading_written_rows, run_agent_stepping,
     run_agent_with_env,
 };
 pub use tables::WrittenKeys;
@@ -250,6 +250,10 @@ struct Interpreter<'ir> {
     /// (live L2). Set only on the entry agent's interpreter, never passed
     /// to the agents it calls.
     written_keys: Option<Arc<tables::WrittenKeys>>,
+    /// The refusal a page route's `return status 422 <page>` returned its
+    /// page with, read with the result by whoever runs the request. It is
+    /// this run's, never shared with another.
+    page_status: Option<u16>,
 }
 
 impl<'ir> Interpreter<'ir> {
@@ -318,6 +322,7 @@ impl<'ir> Interpreter<'ir> {
             arm_gate: runtime.run_progress().map(|progress| progress.run_gate()),
             table_transaction: None,
             written_keys: None,
+            page_status: None,
         }
     }
 

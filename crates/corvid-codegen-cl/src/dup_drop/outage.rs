@@ -100,7 +100,7 @@ fn test(cx: &Cx, span: Span) -> IrStmt {
                 Type::Nothing => None,
                 ty => Some(outage(IrOutage::Unwind, ty.clone(), span)),
             };
-            vec![IrStmt::Return { value, span }]
+            vec![IrStmt::Return { value, span, status: None }]
         }
         Unwind::Try { left, failed, timed, depth } => {
             let more = binop(

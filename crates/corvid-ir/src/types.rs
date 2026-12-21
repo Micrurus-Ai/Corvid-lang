@@ -1024,9 +1024,12 @@ pub enum IrStmt {
         span: Span,
     },
 
-    /// `return expr?`
+    /// `return expr?`, or `return status 422 <page>` from a route that
+    /// answers `html`: `status` is the refusal the page is sent with, and
+    /// travels with the returned value to whichever server answers it.
     Return {
         value: Option<IrExpr>,
+        status: Option<u16>,
         span: Span,
     },
 

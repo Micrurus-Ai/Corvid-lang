@@ -30,6 +30,7 @@ mod signatures;
 mod parameter_refinements;
 mod mock_targets;
 mod test_callers;
+mod refusal_pages;
 mod exported_agent_names;
 
 fn check(src: &str) -> Checked {

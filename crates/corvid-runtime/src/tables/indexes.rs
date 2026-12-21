@@ -167,37 +167,60 @@ fn index_name(table: &str, kind: &str, columns: &[String]) -> Result<String, Str
 /// as the database has them) to the indexes `table` needs, each with the
 /// comment the migration shows: indexes Corvid made that no query needs
 /// are dropped, and missing ones are created.
-pub fn plan_index_changes(table: &TableSchema, stored: &[String]) -> Vec<(String, String)> {
+pub fn plan_index_changes(table: &TableSchema, stored: &[String]) -> Vec<IndexChange> {
     let (lookup, unique, near) = (managed_prefix(&table.name), unique_prefix(&table.name), approximate_prefix(&table.name));
-    let mut statements = Vec::new();
+    let mut changes = Vec::new();
     for name in stored.iter().filter(|name| name.starts_with(&lookup) || name.starts_with(&unique) || name.starts_with(&near)) {
         if !table.indexes.iter().any(|index| &index.name == name) {
-            statements.push((
-                format!("`{}`: drop index `{name}`, which no query, `unique` line or `searched approximately` needs any more", table.name),
-                format!("DROP INDEX IF EXISTS {};", quote(name)),
-            ));
+            changes.push(IndexChange {
+                comment: format!("`{}`: drop index `{name}`, which no query, `unique` line or `searched approximately` needs any more", table.name),
+                statement: format!("DROP INDEX IF EXISTS {};", quote(name)),
+                difference: format!("table `{}` has index `{name}`, which no query, `unique` line or `searched approximately` needs", table.name),
+            });
         }
     }
     for index in table.indexes.iter().filter(|index| !stored.contains(&index.name)) {
         let columns = index.columns.iter().map(|c| quote(c)).collect::<Vec<_>>().join(", ");
+        let listed = index.columns.join(", ");
         if index.approximate {
-            statements.push((
-                format!(
+            changes.push(IndexChange {
+                comment: format!(
                     "`{}`: approximate index on `{}`, declared `searched approximately`: faster on a large table, and can return different rows from an exact search at the margin",
                     table.name, columns
                 ),
-                format!("CREATE INDEX IF NOT EXISTS {} ON {} USING hnsw ({columns} vector_cosine_ops);", quote(&index.name), quote(&table.name)),
-            ));
+                statement: format!("CREATE INDEX IF NOT EXISTS {} ON {} USING hnsw ({columns} vector_cosine_ops);", quote(&index.name), quote(&table.name)),
+                difference: format!("table `{}` has no approximate index on ({listed}), which `searched approximately` declares", table.name),
+            });
             continue;
         }
-        let (comment, create) = if index.unique {
-            (format!("`{}`: no two rows share ({})", table.name, index.columns.join(", ")), "CREATE UNIQUE INDEX")
+        let (comment, create, difference) = if index.unique {
+            (
+                format!("`{}`: no two rows share ({listed})", table.name),
+                "CREATE UNIQUE INDEX",
+                format!("table `{}` has no unique index on ({listed}), which its `unique` line declares", table.name),
+            )
         } else {
-            (format!("`{}`: index ({}) for the queries in {}", table.name, index.columns.join(", "), agents_list(&index.agents)), "CREATE INDEX")
+            (
+                format!("`{}`: index ({listed}) for the queries in {}", table.name, agents_list(&index.agents)),
+                "CREATE INDEX",
+                format!("table `{}` has no index on ({listed}), which the queries in {} need", table.name, agents_list(&index.agents)),
+            )
         };
-        statements.push((comment, format!("{create} IF NOT EXISTS {} ON {} ({columns});", quote(&index.name), quote(&table.name))));
+        changes.push(IndexChange { comment, statement: format!("{create} IF NOT EXISTS {} ON {} ({columns});", quote(&index.name), quote(&table.name)), difference });
     }
-    statements
+    changes
+}
+
+/// One index to create or drop.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexChange {
+    /// What the migration does, as its comment says it.
+    pub comment: String,
+    /// The statement that does it.
+    pub statement: String,
+    /// The same, as what is stored against what is declared, for a
+    /// database that is meant to be as declared already.
+    pub difference: String,
 }
 
 fn agents_list(agents: &[String]) -> String {
