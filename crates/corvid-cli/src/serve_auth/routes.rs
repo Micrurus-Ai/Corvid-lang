@@ -36,13 +36,7 @@ async fn login(
     Query(query): Query<ReturnQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let next = query.next.as_deref();
-    // Under `--dev-sign-in`, a provider with no credentials is the
-    // development sign-in page, so an app's own sign-in link works.
-    if ctx.dev_sign_in.as_ref().is_some_and(|dev| dev.providers.contains(&provider)) {
-        return response(answers::remembering_return(&ctx, SignInAnswer::redirect(super::dev_sign_in::DEV_SIGN_IN_PATH), next));
-    }
-    response(answers::remembering_return(&ctx, answers::login(&ctx, &provider, host(&headers)), next))
+    response(corvid_runtime::sign_in::dev::login(&ctx, &provider, host(&headers), query.next.as_deref()))
 }
 
 /// The page a sign-in started from, `?next=/orders/7`.

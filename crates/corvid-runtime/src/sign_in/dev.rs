@@ -28,6 +28,37 @@ use super::context::AuthContext;
 /// Where the page is served.
 pub const DEV_SIGN_IN_PATH: &str = "/auth/dev";
 
+/// How a built server tells its runners that it was started with
+/// `--dev-sign-in`. The server sets it from its own command line, and
+/// takes it away when the flag was not given, so a value left in the
+/// environment never turns the page on.
+pub const DEV_SIGN_IN_ENV: &str = "CORVID_DEV_SIGN_IN_RUN";
+
+/// Whether this run serves a server started with `--dev-sign-in`, as its
+/// server says through [`DEV_SIGN_IN_ENV`].
+pub fn asked_by_the_server() -> bool {
+    std::env::var(DEV_SIGN_IN_ENV).ok().as_deref() == Some("1")
+}
+
+/// The warning a server prints as it starts with `--dev-sign-in`,
+/// listening on `bound`, without the server's name.
+pub fn warning(bound: &str, store: Option<&std::path::Path>) -> String {
+    format!(
+        "WARNING: development sign-in is on. Anyone who can open http://{bound}{DEV_SIGN_IN_PATH} is signed in as any role; {}.",
+        kept_where(store)
+    )
+}
+
+/// `GET /auth/{provider}/login`, with `next`, the page to return to once
+/// signed in. Under `--dev-sign-in`, a provider with no credentials is
+/// the development sign-in page, so an app's own sign-in link works.
+pub fn login(ctx: &AuthContext, provider: &str, host: Option<&str>, next: Option<&str>) -> SignInAnswer {
+    if ctx.dev_sign_in.as_ref().is_some_and(|dev| dev.providers.iter().any(|name| name == provider)) {
+        return answers::remembering_return(ctx, SignInAnswer::redirect(DEV_SIGN_IN_PATH), next);
+    }
+    answers::remembering_return(ctx, answers::login(ctx, provider, host), next)
+}
+
 /// The tenant a local user is in when the program takes it from an
 /// invitation and the page was given none.
 const DEFAULT_DEV_TENANT: &str = "dev";
@@ -147,7 +178,7 @@ pub fn page(ctx: &AuthContext, next: Option<&str>, host: Option<&str>, origin: O
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Development sign-in</title>\
 </head><body><main>\
 <h1>Development sign-in</h1>\
-<p><strong>This page signs you in as anyone, with any role. It is served only by <code>corvid serve --dev-sign-in</code>, and only on this computer.</strong> Apart from real sign-ins, {kept}.</p>\
+<p><strong>This page signs you in as anyone, with any role. It is served only by a server started with <code>--dev-sign-in</code>, and only on this computer.</strong> Apart from real sign-ins, {kept}.</p>\
 <form method=\"post\" action=\"{DEV_SIGN_IN_PATH}\">\
 <label>Name <input name=\"name\" value=\"dev\" required maxlength=\"40\" pattern=\"[A-Za-z0-9_.\\-]+\" autofocus></label>\
 <fieldset><legend>Roles</legend>{role_rows}</fieldset>{tenant}\

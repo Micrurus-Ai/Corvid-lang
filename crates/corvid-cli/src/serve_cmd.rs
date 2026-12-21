@@ -1016,7 +1016,7 @@ pub(crate) fn cmd_serve(
         }
         if dev_sign_in_served {
             println!("  GET    /auth/dev                   -> development sign-in page");
-            println!("corvid serve: WARNING: development sign-in is on. Anyone who can open http://{bound}/auth/dev is signed in as any role; {}.", crate::serve_auth::dev_sign_in::kept_where(dev_sign_in_store.as_deref()));
+            println!("corvid serve: {}", corvid_runtime::sign_in::dev::warning(&bound.to_string(), dev_sign_in_store.as_deref()));
         }
         let (shutdown, requested) = tokio::sync::oneshot::channel();
         let server = std::future::IntoFuture::into_future(

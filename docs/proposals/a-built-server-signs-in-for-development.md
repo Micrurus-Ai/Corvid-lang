@@ -1,5 +1,7 @@
 # A built server signs in for development
 
+*Built 2026-12-21: both slices (#1007).*
+
 Issue #1007. A tester could not try sign-in or approvals on a built server, because a built server has no development sign-in. `corvid serve --dev-sign-in` adds a page at `/auth/dev` where a developer signs in as any name with any declared role. A built program that declares an `identity` block can only be signed in to through a real provider, so its signed-in routes and its approval steps cannot be tried on a developer's own computer.
 
 ## The design, in use
@@ -16,6 +18,10 @@ The server starts as it does today and also serves `GET /auth/dev` and `POST /au
 - The page answers only requests addressed to this computer, by `Host` and `Origin`.
 - The users and sessions it makes are kept apart from real sign-ins: in a file of their own under `CORVID_SERVE_DATA_DIR` that only a server started with the flag opens, or in memory.
 - Without the flag, `/auth/dev` is not served, and a provider with no credentials stops the server at start, as it does today.
+
+## This reverses an earlier decision
+
+[Native callers](native-callers.md) decided that the page stays a `corvid serve` feature, because "a built server is a deployment, and it refuses `--dev-sign-in`". Two things change that. First, a built server is also what a developer tries before deploying, and a tester could not try its sign-in or its approvals at all. Second, the refusal never existed: a built server took any argument without a word, so `--dev-sign-in` started a server that answered `/auth/dev` with 404. The reasons behind the decision still hold, and the design keeps them. The page cannot run where other machines reach it, only a flag on the command turns it on, and what it makes never reaches the real store. With this change a built server also refuses any argument it does not take, naming it.
 
 ## Why a flag, and not a setting in the environment
 
