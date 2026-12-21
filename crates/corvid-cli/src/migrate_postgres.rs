@@ -18,6 +18,7 @@ use crate::migrate_cmd::{
     save_migration_state, scan_migration_files, AppliedMigration, MigrationFile, MigrationState,
 };
 use anyhow::{bail, Context, Result};
+use corvid_runtime::tables::postgres_catalog as catalog;
 use corvid_runtime::tables::{StoredColumn, TableEngine, VerifiedTls};
 use postgres::{Client, Transaction};
 use std::path::Path;
@@ -164,73 +165,28 @@ pub(crate) fn run_migration_sql(tx: &mut Transaction<'_>, sql: &str) -> Result<(
 /// A table's columns as stored in the current schema; empty if the table
 /// does not exist.
 pub(crate) fn stored_columns(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<StoredColumn>> {
-    let rows = tx.query(
-        // A pgvector column reports `USER-DEFINED`; its type with the
-        // dimension, `vector(3)`, is what the planner reads (embeddings E3b).
-        "SELECT c.column_name::text,
-                CASE WHEN c.udt_name = 'vector' THEN (
-                    SELECT format_type(a.atttypid, a.atttypmod) FROM pg_catalog.pg_attribute a
-                    JOIN pg_catalog.pg_class cl ON cl.oid = a.attrelid
-                    JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace
-                    WHERE ns.nspname = c.table_schema AND cl.relname = c.table_name AND a.attname = c.column_name
-                ) ELSE coalesce(c.domain_name, c.data_type) END::text,
-                c.is_nullable = 'NO',
-                EXISTS (
-                    SELECT 1 FROM information_schema.table_constraints tc
-                    JOIN information_schema.key_column_usage k
-                      ON k.constraint_name = tc.constraint_name AND k.table_schema = tc.table_schema
-                    WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema
-                      AND tc.table_name = c.table_name AND k.column_name = c.column_name
-                )
-         FROM information_schema.columns c
-         WHERE c.table_schema = current_schema() AND c.table_name = $1
-         ORDER BY c.ordinal_position",
-        &[&table],
-    )?;
-    Ok(rows
-        .iter()
-        .map(|row| StoredColumn { name: row.get(0), sql_type: row.get(1), not_null: row.get(2), primary_key: row.get(3) })
-        .collect())
+    Ok(tx.query(catalog::STORED_COLUMNS_SQL, &[&table])?.iter().map(catalog::stored_column).collect())
 }
 
-/// The names of a table's indexes in the current schema.
 /// Each `(column, model identity)` the record table holds for `table`
 /// (embedding models MI-1); empty when the history has no record table.
 pub(crate) fn recorded_models(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<(String, String)>> {
-    let record = corvid_runtime::tables::EMBEDDING_RECORD_TABLE;
-    let exists: bool = tx.query_one("SELECT to_regclass(quote_ident($1)) IS NOT NULL", &[&record])?.get(0);
+    let exists: bool = tx.query_one(catalog::RECORD_TABLE_EXISTS_SQL, &[&corvid_runtime::tables::EMBEDDING_RECORD_TABLE])?.get(0);
     if !exists {
         return Ok(Vec::new());
     }
-    let rows = tx.query(
-        &format!("SELECT \"column_name\", \"model_identity\" FROM \"{record}\" WHERE \"table_name\" = $1"),
-        &[&table],
-    )?;
-    Ok(rows.iter().map(|row| (row.get(0), row.get(1))).collect())
+    Ok(tx.query(&catalog::recorded_models_sql(), &[&table])?.iter().map(catalog::recorded_model).collect())
 }
 
 /// The model identity a column's comment records, as migrations written
 /// before the record table did (embeddings E3b).
 pub(crate) fn comment_identity(tx: &mut Transaction<'_>, table: &str, column: &str) -> Result<Option<String>> {
-    let rows = tx.query(
-        "SELECT col_description(c.oid, a.attnum)::text FROM pg_catalog.pg_class c \
-         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-         JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid \
-         WHERE n.nspname = current_schema() AND c.relname = $1 AND a.attname = $2",
-        &[&table, &column],
-    )?;
-    Ok(rows
-        .first()
-        .and_then(|row| row.get::<_, Option<String>>(0))
-        .and_then(|comment| corvid_runtime::embedding_column::comment_identity(&comment).map(str::to_string)))
+    Ok(catalog::comment_identity(&tx.query(catalog::COLUMN_COMMENT_SQL, &[&table, &column])?))
 }
 
+/// The names of a table's indexes in the current schema.
 pub(crate) fn stored_indexes(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<String>> {
-    let rows = tx.query(
-        "SELECT indexname::text FROM pg_indexes WHERE schemaname = current_schema() AND tablename = $1 ORDER BY indexname",
-        &[&table],
-    )?;
-    Ok(rows.iter().map(|row| row.get(0)).collect())
+    Ok(tx.query(catalog::STORED_INDEXES_SQL, &[&table])?.iter().map(catalog::stored_index).collect())
 }
 
 /// The first transaction-control statement in `sql`, if any. Comments,

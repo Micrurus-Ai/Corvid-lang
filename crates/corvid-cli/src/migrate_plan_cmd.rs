@@ -134,12 +134,9 @@ impl MigrationHistory for PostgresHistory<'_, '_> {
     /// histories written before the record table did.
     fn legacy_comments(&mut self, schema: &TableSchema) -> Result<HashMap<String, String>> {
         let mut comments = HashMap::new();
-        for (column, _) in &schema.embedding_models {
-            let old = schema.renamed.iter().filter(|(field, _)| field == column).map(|(_, old)| old);
-            for name in std::iter::once(column).chain(old) {
-                if let Some(identity) = migrate_postgres::comment_identity(self.0, &schema.name, name)? {
-                    comments.insert(name.clone(), identity);
-                }
+        for name in corvid_runtime::tables::postgres_catalog::legacy_comment_columns(schema) {
+            if let Some(identity) = migrate_postgres::comment_identity(self.0, &schema.name, name)? {
+                comments.insert(name.to_string(), identity);
             }
         }
         Ok(comments)

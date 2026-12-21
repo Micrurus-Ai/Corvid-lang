@@ -44,6 +44,7 @@ pub use migration_history::{compare, migration_folders, replay, scan_migration_f
 mod pool;
 mod presence;
 mod postgres;
+pub mod postgres_catalog;
 mod nearest;
 mod query;
 mod recorded;
