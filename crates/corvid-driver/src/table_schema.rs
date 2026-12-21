@@ -97,6 +97,18 @@ fn placed_tables<'m>(
     placed
 }
 
+/// What the migrations of the program at `source_path` must hold: every
+/// database it declares and every table's shape, from
+/// [`declared_databases`] and [`table_schemas`]. `corvid serve` checks these
+/// at start, and a build carries the same value into a built server and job
+/// runner, so neither derives the tables a second way.
+pub fn declared_schemas(source: &str, source_path: &Path) -> Result<corvid_runtime::tables::DeclaredSchemas, Vec<Diagnostic>> {
+    Ok(corvid_runtime::tables::DeclaredSchemas {
+        databases: declared_databases(source, source_path)?.into_iter().map(|database| database.name).collect(),
+        tables: table_schemas(source, source_path)?,
+    })
+}
+
 /// The tables of the program at `source_path`, its own and those of every
 /// module it imports, with their columns' checked types and `revision`
 /// last, and the indexes its queries need. Tables in other modules count

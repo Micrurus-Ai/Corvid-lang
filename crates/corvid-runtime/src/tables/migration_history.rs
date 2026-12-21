@@ -323,6 +323,37 @@ pub fn unplanned_sqlite(migrations: &[MigrationFile], schemas: &[TableSchema]) -
     Ok(unplanned_changes(migrations, schemas)?.map(|changes| changes.sentence()))
 }
 
+/// What a program declares that its migrations must hold: every database
+/// it names, with tables or not, and every table's shape. `corvid serve`
+/// and `corvid jobs run` read these from the source; a build carries them
+/// into the built server and job runner, so the migrations a program is
+/// started next to are checked the same way wherever it runs. The
+/// migrations themselves are read at each start, never at build time,
+/// since one written after the build must count.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct DeclaredSchemas {
+    pub databases: Vec<String>,
+    pub tables: Vec<TableSchema>,
+}
+
+impl DeclaredSchemas {
+    /// The refusal `program` starts with when a SQLite database declares
+    /// a change its migrations under `root` do not hold; `None` when every
+    /// one is planned, or no table is on SQLite.
+    pub fn start_refusal(&self, program: &str, root: &Path) -> Result<Option<String>> {
+        if !self.tables.iter().any(|table| table.engine == super::TableEngine::Sqlite) {
+            return Ok(None);
+        }
+        let names: Vec<&str> = self.databases.iter().map(String::as_str).collect();
+        let found = unplanned_at_start(root, &names, &self.tables)?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        let reasons: Vec<String> = found.iter().map(UnplannedChanges::sentence).collect();
+        Ok(Some(format!("`{program}` did not start: {}", reasons.join("\n"))))
+    }
+}
+
 /// The SQLite databases among `databases` whose declared tables need a
 /// change their folder under `root` does not hold ([`migration_folders`]).
 /// A Postgres database is not asked: replaying its migrations needs a

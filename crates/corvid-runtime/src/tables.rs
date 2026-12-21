@@ -40,7 +40,7 @@ pub mod exact_columns;
 mod indexes;
 mod migration;
 mod migration_history;
-pub use migration_history::{compare, migration_folders, scan_migration_files, unplanned_at_start, unplanned_changes, unplanned_sqlite, Differences, UnplannedChanges, MigrationFile, MigrationHistory, SqliteHistory};
+pub use migration_history::{compare, migration_folders, scan_migration_files, unplanned_at_start, unplanned_changes, unplanned_sqlite, DeclaredSchemas, Differences, UnplannedChanges, MigrationFile, MigrationHistory, SqliteHistory};
 mod pool;
 mod presence;
 mod postgres;

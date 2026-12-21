@@ -64,16 +64,14 @@ pub(crate) fn cmd_migrate_plan(source: &Path, dir: &Path, dry_run: bool, scratch
     })
 }
 
-/// Serve has no Postgres scratch database. Never use a live connection
-/// for the planner's replay, even in a mixed-engine program. A built
-/// server asks the same question of the same folders
-/// ([`corvid_runtime::tables::unplanned_at_start`]).
-pub(crate) fn startup_refusal(text: &str, source: &Path) -> Result<Option<String>> {
-    let schemas = program_schemas(text, source)?;
-    let databases = program_databases(text, source)?;
-    let names: Vec<&str> = databases.iter().map(|db| db.name.as_str()).collect();
-    let problems = corvid_runtime::tables::unplanned_at_start(Path::new("migrations"), &names, &schemas)?;
-    Ok((!problems.is_empty()).then(|| problems.iter().map(|changes| changes.sentence()).collect::<Vec<_>>().join("\n")))
+/// The refusal `command` starts with when the program declares a SQLite
+/// change no migration holds. Serve has no Postgres scratch database, so a
+/// Postgres database is not asked. A built server asks the same question
+/// with the same words ([`corvid_runtime::tables::DeclaredSchemas`]).
+pub(crate) fn startup_refusal(command: &str, text: &str, source: &Path) -> Result<Option<String>> {
+    let declared = corvid_driver::declared_schemas(text, source)
+        .map_err(|diagnostics| anyhow::anyhow!("{}", corvid_driver::render_all_pretty(&diagnostics, source, text)))?;
+    declared.start_refusal(command, Path::new("migrations"))
 }
 
 /// Plan one database's tables into `dir`, its migration history.

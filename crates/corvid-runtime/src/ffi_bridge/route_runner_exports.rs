@@ -94,6 +94,10 @@ pub(super) struct RouteTable {
     /// before it listens (`CORVID_TABLES_CHECK`).
     #[serde(default)]
     checked_tables: Vec<crate::tables::DeclaredTable>,
+    /// What the migrations beside the server must hold, asked after the
+    /// tables are found, as `corvid serve` asks.
+    #[serde(default)]
+    declared_schemas: crate::tables::DeclaredSchemas,
     /// Whether the program has a prompt, for the line the server prints
     /// at start about where model answers come from.
     #[serde(default)]
@@ -531,7 +535,7 @@ fn check_sign_in(table: &RouteTable) -> ! {
 /// stderr; a refusal goes there too and ends the run with 1.
 fn check_tables(table: &RouteTable) -> ! {
     let server = std::env::var("CORVID_SERVER_NAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "this server".to_string());
-    match super::start_tables::refusal(&table.checked_tables, &server) {
+    match super::start_tables::refusal(&table.checked_tables, &table.declared_schemas, &server) {
         Some(refusal) => {
             eprintln!("{refusal}");
             std::process::exit(1)
