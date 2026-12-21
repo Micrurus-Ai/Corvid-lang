@@ -222,7 +222,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // typeinfos) -> value; corvid_route_query(...) -> value;
     // corvid_route_body(...) -> value;
     // corvid_route_streamed(stream, plan, len, typeinfos, counted) -> 0;
-    // corvid_route_answered(value, plan, len, typeinfos, page, page_status) -> 0.
+    // corvid_route_answered(value, plan, len, typeinfos, page, page_status,
+    // error_status) -> 0.
     let route_select = declare_word_import("corvid_route_select", 1)?;
     let route_path = declare_word_import("corvid_route_path", 3)?;
     let route_query = declare_word_import("corvid_route_query", 3)?;
@@ -232,7 +233,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let route_actor = declare_word_import("corvid_route_actor", 3)?;
     // corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
     let action_check_caller = declare_word_import("corvid_action_check_caller", 5)?;
-    let route_answered = declare_word_import("corvid_route_answered", 6)?;
+    let route_answered = declare_word_import("corvid_route_answered", 7)?;
     // An action served by the route runner:
     // corvid_action_input(index, plan, len, typeinfos) -> value;
     // corvid_action_begin() -> 0;

@@ -1328,9 +1328,9 @@ async fn handle_app(
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
-            // An action that ran and returned an error is answered with the
-            // status its declared error type gives, as `corvid serve`
-            // answers it; the body is the value it returned.
+            // An action or a `json` route that ran and returned an error is
+            // answered with the status its declared error type gives, as
+            // `corvid serve` answers it; the body is the value it returned.
             complete(state, &method_text, &path, returned_error.unwrap_or(200), content_type, out.stdout, request_id, started)
         }}
         Ok(out) if out.status_success => {{

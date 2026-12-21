@@ -187,17 +187,17 @@ fn emit_route_run(
         _ => result,
     };
     let [plan, plan_len, table] = plan_words(builder, module, runtime, &agent.return_ty, agent.span)?;
+    // The status a returned error is answered with, an action's and a
+    // route's alike, or 0 when the handler cannot return one.
+    let error_status = builder.ins().iconst(I64, i64::from(runtime.returned_error_statuses.get(&agent.id).copied().unwrap_or(0)));
     if action {
         // An action's answer ends its call's record, then is printed.
-        // The status its returned error is answered with, or 0 when it
-        // cannot return one.
-        let error_status = builder.ins().iconst(I64, i64::from(runtime.returned_error_statuses.get(&agent.id).copied().unwrap_or(0)));
         let answered = module.declare_func_in_func(runtime.action_answered, builder.func);
         builder.ins().call(answered, &[word, plan, plan_len, table, error_status]);
     } else {
         let page = builder.ins().iconst(I64, i64::from(page));
         let answered = module.declare_func_in_func(runtime.route_answered, builder.func);
-        builder.ins().call(answered, &[word, plan, plan_len, table, page, page_status]);
+        builder.ins().call(answered, &[word, plan, plan_len, table, page, page_status, error_status]);
     }
     let (shown_ty, shown) = super::entry::shown_result(builder, module, runtime, &agent.return_ty, result);
     super::entry::emit_trace_run_completed(builder, module, runtime, shown_ty, shown, agent.span)?;
