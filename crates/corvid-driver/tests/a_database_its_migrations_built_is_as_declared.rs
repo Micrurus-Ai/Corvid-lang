@@ -14,6 +14,10 @@ use corvid_runtime::tables::{migration_folders, Differences, PostgresTables, reg
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[path = "support/table_engines.rs"]
+mod table_engines;
+use table_engines::{keep_extensions_apart, EXTENSIONS};
+
 /// What the third question finds in a fresh SQLite database built by
 /// running `folder`'s migrations in order: empty when it is as declared.
 fn found_after_migrating(folder: &Path, schemas: &[TableSchema]) -> Vec<String> {
@@ -195,12 +199,15 @@ fn found_on_postgres(folder: &Path, schemas: &[TableSchema], by_hand: &str) -> O
     };
     let schema = format!("corvid_as_declared_{}_{}", std::process::id(), NEXT_SCHEMA.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let separator = if base.contains('?') { '&' } else { '?' };
-    let url = format!("{base}{separator}options=-csearch_path%3D{schema}");
+    // pgvector is kept in its own schema, which the test's path reaches
+    // after its own, as every table test's does.
+    let url = format!("{base}{separator}options=-csearch_path%3D{schema}%2C{EXTENSIONS}");
     let schemas: Vec<TableSchema> = schemas.iter().cloned().map(|table| TableSchema { engine: TableEngine::Postgres { tls: false, connections: 1 }, ..table }).collect();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     Some(runtime.block_on(async {
         let (admin, driver) = tokio_postgres::connect(&url, tokio_postgres::NoTls).await.expect("connect to the test database");
         tokio::spawn(driver);
+        keep_extensions_apart(&admin).await;
         admin.batch_execute(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE; CREATE SCHEMA {schema}")).await.unwrap();
         for migration in scan_migration_files(folder).unwrap() {
             let sql = std::fs::read_to_string(&migration.path).unwrap();
@@ -279,4 +286,69 @@ agent mine(owner: String) -> List<Ticket>:
         let found = found_on_postgres(misses.path(), &schemas, "").unwrap();
         assert!(found.iter().any(|line| line.contains("(owner)")), "on PostgreSQL, an index on another column is found: {found:#?}");
     }
+}
+
+/// On PostgreSQL an index serves by what it is as well as by its columns:
+/// a hand-written HNSW index with cosine distance serves `searched
+/// approximately` under its own name, and one with another distance, or a
+/// hash index for a lookup, is found as missing.
+#[test]
+fn on_postgres_an_index_serves_by_its_method_and_distance() {
+    let program = r#"effect embedding_call:
+    cost: $0.00002
+
+model text_small:
+    provider: openai
+    name: "text-embedding-3-small"
+    embeds: 2
+    effects: embedding_call
+
+database notes:
+    engine: postgres
+    location: env("CORVID_TEST_NOTES_URL")
+    tls: disabled
+    connections: 1
+
+table Passage:
+    key id: String
+    topic: String
+    meaning: Embedding<text_small> searched approximately
+
+agent about(topic: String) -> List<Passage>:
+    return Passage.where(fn (p) -> p.topic == topic)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, program).unwrap();
+    let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
+    let table = &schemas[0];
+    // The table and its record as the planner writes them; only the
+    // indexes are a person's.
+    let migrations = |indexes: &str| {
+        let records = corvid_runtime::tables::plan_embedding_records(table, &[], &|_| None).expect("a new column is recorded");
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(
+            folder.path().join("001_hand_written.sql"),
+            format!(
+                "{}\n{}\n{}\n{indexes}",
+                corvid_runtime::tables::create_table_sql_on(table, table.engine),
+                corvid_runtime::tables::create_record_table_sql(),
+                records.join("\n"),
+            ),
+        )
+        .unwrap();
+        folder
+    };
+    let topic = "CREATE INDEX passages_of_a_topic ON \"Passage\" (\"topic\");";
+    let fits = migrations(&format!("{topic}\nCREATE INDEX passages_by_meaning ON \"Passage\" USING hnsw (\"meaning\" vector_cosine_ops);"));
+    let Some(found) = found_on_postgres(fits.path(), &schemas, "") else { return };
+    assert_eq!(found, Vec::<String>::new(), "HNSW with cosine distance under its own name");
+
+    let l2 = migrations(&format!("{topic}\nCREATE INDEX passages_by_meaning ON \"Passage\" USING hnsw (\"meaning\" vector_l2_ops);"));
+    let found = found_on_postgres(l2.path(), &schemas, "").unwrap();
+    assert!(found.iter().any(|line| line.contains("no approximate index on (meaning)")), "another distance is found: {found:#?}");
+
+    let hash = migrations("CREATE INDEX passages_of_a_topic ON \"Passage\" USING hash (\"topic\");\nCREATE INDEX passages_by_meaning ON \"Passage\" USING hnsw (\"meaning\" vector_cosine_ops);");
+    let found = found_on_postgres(hash.path(), &schemas, "").unwrap();
+    assert!(found.iter().any(|line| line.contains("no index on (topic)")), "a hash index answers no range or order: {found:#?}");
 }

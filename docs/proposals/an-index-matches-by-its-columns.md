@@ -1,6 +1,6 @@
 # An index matches by its columns, not its name
 
-Readiness item 254.
+Readiness items 254 and 258.
 
 ## The problem
 
@@ -21,27 +21,34 @@ pub struct StoredIndex {
     pub columns: Vec<String>,   // in key order; empty when any key is an expression
     pub unique: bool,
     pub partial: bool,          // has a `WHERE`
+    pub method: String,         // `btree`; on PostgreSQL also `hash`, `gin`, `hnsw` and others
+    pub operator_classes: Vec<String>, // each key's, in order; empty on SQLite
+    pub plain_keys: bool,       // every key compares as its column does
 }
 ```
+
+A key is *plain* when it compares as its column does. On PostgreSQL that is the type's default operator class and the column's own collation, read from `pg_opclass.opcdefault` and `pg_index.indcollation`. On SQLite there are no operator classes, and no pragma reads a column's collation, so a key is plain unless the index's `CREATE INDEX` statement names a `COLLATE`; an index a key or `UNIQUE` makes has no statement and always uses the column's.
 
 A declared index is **served** by a stored index when:
 
 | Declared | Served by a stored index that is |
 | --- | --- |
-| a lookup for queries (`index (owner, id) for …`) | not partial, on exactly these columns or on more columns that begin with them, unique or not |
-| a `unique` line (`no two rows share (a, b)`) | unique, not partial, on exactly these columns |
-| `searched approximately` | the index of that name, as today |
+| a lookup for queries (`index (owner, id) for …`) | a B-tree with plain keys, not partial, on exactly these columns or on more columns that begin with them, unique or not |
+| a `unique` line (`no two rows share (a, b)`) | a unique B-tree with plain keys, not partial, on exactly these columns |
+| `searched approximately` | HNSW with `vector_cosine_ops`, not partial, on exactly its column |
 
-These rules are how both engines use an ordered index. An index on `(owner, id, spent)` answers a lookup on `owner` and `id`. A unique index on `(a, b, c)` does not stop two rows sharing `(a, b)`, so a `unique` line needs its exact columns. A partial or expression index answers only some queries, so it never counts.
+An index carrying the planner's own name for the declaration always serves, as before.
 
-An approximate index is still matched by name, a narrowing. Telling a pgvector HNSW index with cosine distance from one with another operator class means reading its operator class. That is a step of its own, listed as a `- [ ]` beside 254 on the readiness list.
+These rules are how both engines use an ordered index. An index on `(owner, id, spent)` answers a lookup on `owner` and `id`. A unique index on `(a, b, c)` does not stop two rows sharing `(a, b)`, so a `unique` line needs its exact columns. A partial or expression index answers only some queries, so it never counts. A hash or GIN index answers no range and no order, and a key in another collation or operator class orders rows otherwise, so a lookup needs a B-tree with plain keys. `nearest` ranks by cosine distance, so an HNSW index with L2 or inner-product distance, or an IVFFlat index, does not serve `searched approximately`: PostgreSQL would not use it for the query, or would return rows ranked by another distance.
+
+The method and the operator class the planner writes for an approximate index are `APPROXIMATE_METHOD` and `APPROXIMATE_OPERATOR_CLASS` in `indexes.rs`; the `CREATE INDEX` it writes and the rule above both read them.
 
 Dropping does not change. The planner drops only an index carrying its own prefix that no declaration needs. It never drops one a person wrote, even when that one now serves a declaration.
 
 ## Where it lives
 
 - `plan_index_changes(table, stored: &[StoredIndex])` decides "served" with the rules above. It is the one decision, used by the planner, the migrations check, the start check and `corvid migrate up` on PostgreSQL alike.
-- `MigrationHistory::stored_indexes` returns `StoredIndex`es. SQLite reads `pragma_index_list` and `pragma_index_info` in `sqlite_stored_indexes`. PostgreSQL reads `pg_index` in `postgres_catalog::STORED_INDEXES_SQL`. Each engine keeps one reader, as today.
+- `MigrationHistory::stored_indexes` returns `StoredIndex`es. SQLite reads `pragma_index_list`, `pragma_index_info` and each index's statement in `sqlite_stored_indexes`. PostgreSQL reads `pg_index`, `pg_am` and `pg_opclass` in `postgres_catalog::STORED_INDEXES_SQL`. Each engine keeps one reader, as today.
 
 ## Three tiers
 

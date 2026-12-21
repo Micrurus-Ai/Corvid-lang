@@ -15,10 +15,10 @@
 
 use super::{
     create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, IndexChange, StoredIndex, plan_table_change, register_sqlite_collations,
-    PlanRefusal, StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
+    PlanRefusal, StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE, ORDERED_METHOD,
 };
 use anyhow::{Context, Result};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -240,14 +240,53 @@ pub(crate) fn sqlite_stored_indexes(connection: &Connection, table: &str) -> Res
         .query_map([table], |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0, row.get::<_, i64>(2)? != 0)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut keys = connection.prepare("SELECT name FROM pragma_index_info(?1) ORDER BY seqno")?;
+    let mut statement = connection.prepare("SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?1")?;
     let mut indexes = Vec::new();
     for (name, unique, partial) in found {
         // An expression key has no column name.
         let columns: Vec<Option<String>> = keys.query_map([&name], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?;
         let columns = if columns.iter().all(Option::is_some) { columns.into_iter().flatten().collect() } else { Vec::new() };
-        indexes.push(StoredIndex { name, columns, unique, partial });
+        // SQLite keeps no column's collation where a pragma reads it, so a
+        // key compares as its column does unless the index's statement
+        // names another; one a `UNIQUE` or key makes has no statement.
+        let written: Option<String> = statement.query_row([&name], |row| row.get(0)).optional()?.flatten();
+        let plain_keys = !written.as_deref().is_some_and(names_a_collation);
+        indexes.push(StoredIndex { name, columns, unique, partial, method: ORDERED_METHOD.into(), operator_classes: Vec::new(), plain_keys });
     }
     Ok(indexes)
+}
+
+/// Whether a SQLite `CREATE INDEX` statement names a collation: the word
+/// `COLLATE` outside every quoted name and string, so a column called
+/// `"collate"` or `collated_at` is not read as one.
+fn names_a_collation(statement: &str) -> bool {
+    let mut chars = statement.chars();
+    let mut word = String::new();
+    while let Some(c) = chars.next() {
+        let close = match c {
+            '"' | '\'' | '`' => Some(c),
+            '[' => Some(']'),
+            _ => None,
+        };
+        if let Some(close) = close {
+            if word.eq_ignore_ascii_case("COLLATE") {
+                return true;
+            }
+            word.clear();
+            // A doubled quote inside a quoted name ends it and opens the
+            // next part straight away, which skipping to each close reads
+            // the same.
+            chars.by_ref().find(|&next| next == close);
+        } else if c.is_alphanumeric() || c == '_' || c == '$' {
+            word.push(c);
+        } else {
+            if word.eq_ignore_ascii_case("COLLATE") {
+                return true;
+            }
+            word.clear();
+        }
+    }
+    word.eq_ignore_ascii_case("COLLATE")
 }
 
 /// What the declared tables need that the history does not hold. The
@@ -540,4 +579,35 @@ pub(crate) fn difference_lines(diff: Differences<'_>, worded: Worded) -> Vec<Str
         Worded::AsStored => change.difference,
     }));
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_collation_is_read_only_where_the_statement_names_one() {
+        assert!(names_a_collation("CREATE INDEX x ON t (owner COLLATE NOCASE)"));
+        assert!(names_a_collation("create index x on t(owner collate nocase, job)"));
+        assert!(!names_a_collation("CREATE INDEX x ON t (owner, job)"));
+        assert!(!names_a_collation("CREATE INDEX x ON t (collated_at)"), "a name that begins with the word");
+        assert!(!names_a_collation(r#"CREATE INDEX "collate" ON t ("collate", [COLLATE], `collate`)"#), "quoted names");
+    }
+
+    #[test]
+    fn a_sqlite_index_in_another_collation_does_not_serve_a_lookup() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE t (owner TEXT NOT NULL, job TEXT PRIMARY KEY);
+                 CREATE INDEX by_owner ON t (owner);
+                 CREATE INDEX by_owner_nocase ON t (owner COLLATE NOCASE);",
+            )
+            .unwrap();
+        let read = sqlite_stored_indexes(&connection, "t").unwrap();
+        let plain = |name: &str| read.iter().find(|index| index.name == name).map(|index| index.plain_keys);
+        assert_eq!(plain("by_owner"), Some(true));
+        assert_eq!(plain("by_owner_nocase"), Some(false));
+        assert_eq!(plain("sqlite_autoindex_t_1"), Some(true), "the key's own index has no statement");
+    }
 }

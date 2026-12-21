@@ -51,9 +51,22 @@ pub const STORED_INDEXES_SQL: &str = "SELECT ic.relname::text, i.indisunique, i.
                 SELECT a.attname::text FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)
                 JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
                 WHERE k.position <= i.indnkeyatts ORDER BY k.position
-            ) END
+            ) END,
+            am.amname::text,
+            ARRAY(
+                SELECT oc.opcname::text FROM unnest(i.indclass::oid[]) WITH ORDINALITY AS k(key_class, position)
+                JOIN pg_catalog.pg_opclass oc ON oc.oid = k.key_class
+                ORDER BY k.position
+            ),
+            NOT EXISTS (
+                SELECT 1 FROM unnest(i.indclass::oid[], i.indcollation::oid[], i.indkey::int2[]) WITH ORDINALITY AS k(key_class, key_collation, key_attnum, position)
+                JOIN pg_catalog.pg_opclass oc ON oc.oid = k.key_class
+                LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.key_attnum
+                WHERE k.position <= i.indnkeyatts AND (NOT oc.opcdefault OR k.key_collation <> COALESCE(a.attcollation, 0))
+            )
      FROM pg_catalog.pg_index i
      JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+     JOIN pg_catalog.pg_am am ON am.oid = ic.relam
      JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
      JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
      WHERE n.nspname = current_schema() AND t.relname = $1
@@ -61,7 +74,15 @@ pub const STORED_INDEXES_SQL: &str = "SELECT ic.relname::text, i.indisunique, i.
 
 /// One row of [`STORED_INDEXES_SQL`].
 pub fn stored_index(row: &Row) -> StoredIndex {
-    StoredIndex { name: row.get(0), unique: row.get(1), partial: row.get(2), columns: row.get(3) }
+    StoredIndex {
+        name: row.get(0),
+        unique: row.get(1),
+        partial: row.get(2),
+        columns: row.get(3),
+        method: row.get(4),
+        operator_classes: row.get(5),
+        plain_keys: row.get(6),
+    }
 }
 
 /// Whether the embedding record table exists; one row, one column. Its
