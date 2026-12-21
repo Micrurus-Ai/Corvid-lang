@@ -32,6 +32,7 @@ Build an application of your own, from the [first application chapter](../book/2
 
 - **Rules in your own words.** Add `else "..."` after a built-in rule, such as `quantity: Int where between(1, 99) else "Order between 1 and 99"`, then send a wrong value from a form and as JSON. See [Field refinements](../book/05-types.md#field-refinements) and the [field rules reference](../reference/field-rules.md).
 - **Amounts.** `amount: Decimal where between(0.01, 100000) and at_most_places(2)`. Try `0.009`, `1.005` and `1.50`.
+- **A rule on an optional field.** `note: Option<String> where len_between(1, 80)`. Leave it blank in a form, fill it, and send 90 characters. See the [field rules reference](../reference/field-rules.md).
 - **A page that refuses.** `return status 422 "<h1>...</h1>"` in a route that answers `html`. See [Refuse a request with its own status](../book/19-browser-views.md#refuse-a-request-with-its-own-status).
 - **Two approvals in one request.** Two `approve` lines in one agent, approved one after the other. See [More than one approval in one request](../book/08-approve.md#more-than-one-approval-in-one-request).
 - **A test as a signed-in person.** A `caller:` line at the top of a test, and `assert refused ... because forbidden`. See [Who is calling](../book/15-testing.md#who-is-calling).
@@ -46,13 +47,13 @@ If you used 0.2.6, three changes are the ones you are most likely to notice:
 - **A request that reaches a second `approve` waits for it**, where 0.2.6 refused it with `409 approval_changed`.
 - **A server will not start on a database whose tables differ from what the program declares**, for example after a column was changed by hand, on SQLite and on PostgreSQL. It says what is stored and what is declared.
 
-Also: a value outside a rule on an action's own parameter is now `400`, not `500`, and `corvid migrate down` prints one line unless you add `--details`.
+Also: a value outside a rule on an action's own parameter is now `400`, not `500`; an optional field left empty in a form or a query is now `None`, not empty text; and `corvid migrate down` prints one line unless you add `--details`.
 
 ## Already known
 
 You do not need to report these. Each is in the notes' Known issues.
 
-- An optional field cannot carry a built-in rule (`note: Option<String> where len_between(1, 80)` does not compile).
+- A live page's form (`browser_fields`) refuses a record with an optional field; a form drawn with `form_for` takes one.
 - A field cannot be a calendar date; a date is text with a rule of your own.
 - A form posted to a route that waits for approval is shown its receipt as JSON.
 - A route declared `-> json Result<T, E>` answers `200` for an `Err`.
