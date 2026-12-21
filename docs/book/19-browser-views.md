@@ -676,6 +676,9 @@ type Booking:
     seats: Int
 
 server tickets:
+    route GET "/" -> html:
+        return form_for("POST /book", "Book seats")
+
     route POST "/book" form Booking -> html:
         if body.seats > 4:
             return status 422 "<h1>Choose at most four seats</h1>"

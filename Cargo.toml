@@ -50,7 +50,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.7-beta.1"
+version = "0.2.7-beta.2"
 edition = "2021"
 authors = ["Corvid Authors"]
 license = "MIT"
