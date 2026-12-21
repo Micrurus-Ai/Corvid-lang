@@ -152,3 +152,51 @@ agent main() -> String:
     assert_eq!(interpreted, "first 5 last 3 same true has true");
     assert_eq!(compiled, interpreted);
 }
+
+/// A grounded number read from a field of a grounded record: a grounded
+/// index made from a prompt's answer picks a record out of a plain list,
+/// so the record carries the prompt's sources, and its `seen` field is a grounded number with its
+/// own. The number read from the field carries its own sources, then the
+/// record's, as the interpreter's does; `to_json` shows them. The binary
+/// frees the number it made and the field it read.
+#[test]
+fn a_grounded_number_read_from_a_grounded_records_field_matches_the_interpreter() {
+    let (interpreted, compiled) = run_both(
+        r#"
+type Kept:
+    seen: Grounded<Int>
+
+agent main() -> String:
+    red = grounded_echo("red").length()
+    shade = describe(grounded_echo("red"))
+    pick = shade.name.length() - 2
+    tallies = [Tally("first", red), Tally("second", red)]
+    counted = tallies[pick]
+    seen = counted.seen
+    more = seen + 1
+    return seen.to_string() + " " + more.to_string() + " " + Kept(seen).to_json()
+"#,
+    );
+    let strip = |printed: &str| -> String {
+        let (head, json) = printed.split_at(printed.find('{').unwrap_or_else(|| panic!("no JSON in {printed}")));
+        let mut value: serde_json::Value = serde_json::from_str(json).unwrap_or_else(|e| panic!("{e}: {json}"));
+        fn without_times(value: &mut serde_json::Value) {
+            match value {
+                serde_json::Value::Object(fields) => {
+                    fields.remove("timestamp_ms");
+                    fields.values_mut().for_each(without_times);
+                }
+                serde_json::Value::Array(items) => items.iter_mut().for_each(without_times),
+                _ => {}
+            }
+        }
+        without_times(&mut value);
+        format!("{head}{value}")
+    };
+    let (interpreted, compiled) = (strip(&interpreted), strip(&compiled));
+    assert!(interpreted.starts_with("3 4 "), "{interpreted}");
+    let field_first = interpreted.find("grounded_echo").expect("the field's own source");
+    let record_after = interpreted.find(r#""derived","name":"sub""#).expect("the record's source, the subtraction that chose it");
+    assert!(field_first < record_after, "the field's sources come first: {interpreted}");
+    assert_eq!(compiled, interpreted);
+}
