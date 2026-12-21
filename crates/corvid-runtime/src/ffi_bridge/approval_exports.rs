@@ -52,6 +52,10 @@ pub unsafe extern "C" fn corvid_approve_sync(
         runtime
     };
     let result = super::wait(&state.tokio_handle(), async move { runtime.approval_gate(&label_for_call, args).await });
+    // A held run that stops at the request's next step, or at a step no
+    // reviewer granted, has said so on its grant line, which the runner
+    // decides by; nothing failed, so it logs nothing, as `corvid serve`.
+    let told = held.as_ref().is_some_and(|granted| granted.next_step().is_some() || granted.not_granted().is_some());
     if held.is_some() {
         super::held_run_exports::tell_grant();
     }
@@ -73,7 +77,9 @@ pub unsafe extern "C" fn corvid_approve_sync(
                 &format!("corvid_approve_sync: approval `{label}` failed"),
                 &e,
             );
-            eprintln!("corvid_approve_sync: approval `{label}` failed: {e}");
+            if !told {
+                eprintln!("corvid_approve_sync: approval `{label}` failed: {e}");
+            }
             false
         }
     }
