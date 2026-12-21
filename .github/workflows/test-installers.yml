@@ -103,6 +103,10 @@ jobs:
       # The release check that finds bitcode left in the Windows runtime.
       - name: Read Windows runtime libraries member by member
         run: python -m unittest install/test_windows_archive.py
+      # The release's inventory names every Rust crate it links, and which
+      # depends on which, and refuses an incomplete one before publishing.
+      - name: Every linked Rust crate is in the inventory, with its dependencies
+        run: python -m unittest install/test_archive_sbom.py
       # The release check's wait for a folder Windows still holds.
       - name: Move a folder once it is released
         run: python -m unittest install/test_held_folders.py
