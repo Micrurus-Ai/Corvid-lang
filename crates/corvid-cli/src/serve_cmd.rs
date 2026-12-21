@@ -39,7 +39,7 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use axum::body::Bytes;
-use axum::extract::{RawPathParams, RawQuery, State};
+use axum::extract::{OriginalUri, RawQuery, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{on, MethodFilter};
@@ -77,6 +77,7 @@ mod refused_form;
 mod caller;
 mod delegations;
 mod live;
+mod empty_segments;
 mod own_origin;
 mod plain_answers;
 mod public_failure;
@@ -820,7 +821,7 @@ pub(crate) fn cmd_serve(
                 on(
                     filter,
                     move |State(state): State<Arc<ServeState>>,
-                          raw_path: RawPathParams,
+                          OriginalUri(uri): OriginalUri,
                           RawQuery(raw_query): RawQuery,
                           request: axum::extract::Request| {
                         let meta = meta.clone();
@@ -829,7 +830,7 @@ pub(crate) fn cmd_serve(
                             run_route(
                                 state,
                                 meta,
-                                raw_path,
+                                uri.path(),
                                 raw_query.unwrap_or_default(),
                                 parts.headers,
                                 RouteRequestBody::StreamingUpload(body),
@@ -842,7 +843,7 @@ pub(crate) fn cmd_serve(
                 on(
                     filter,
                     move |State(state): State<Arc<ServeState>>,
-                          raw_path: RawPathParams,
+                          OriginalUri(uri): OriginalUri,
                           RawQuery(raw_query): RawQuery,
                           headers: axum::http::HeaderMap,
                           body: Bytes| {
@@ -851,7 +852,7 @@ pub(crate) fn cmd_serve(
                             run_route(
                                 state,
                                 meta,
-                                raw_path,
+                                uri.path(),
                                 raw_query.unwrap_or_default(),
                                 headers,
                                 RouteRequestBody::Buffered(body),
@@ -912,8 +913,12 @@ pub(crate) fn cmd_serve(
     // server's wrapper uses (`build/server_render.rs`); the native route
     // parity test (`tests/native_routes.rs`) holds the two together.
     app = app
-        .fallback(|| async { no_route(StatusCode::NOT_FOUND, "not_found", "no route answers this path") })
+        .fallback(|| async { plain_answers::no_route_answers() })
         .method_not_allowed_fallback(|| async { no_route(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "method not allowed") });
+    // A trailing or doubled slash reaches no route the program does not
+    // declare with one, by the rule a built server follows too.
+    let declared: Arc<Vec<String>> = Arc::new(state.ir.servers.iter().flat_map(|server| server.routes.iter().map(|route| route.path.clone())).collect());
+    app = app.layer(axum::middleware::from_fn(move |request, next| empty_segments::refuse(declared.clone(), request, next)));
     // A person's browser is shown a failure as a page, on every route.
     app = app.layer(axum::middleware::from_fn_with_state(state.clone(), browser_form::failures_as_pages));
     if access_log {

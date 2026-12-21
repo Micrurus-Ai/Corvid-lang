@@ -15,6 +15,11 @@ pub(super) fn no_route(status: StatusCode, error: &str, detail: &str) -> Respons
     (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response()
 }
 
+/// The answer to a path that reaches no route (`corvid_runtime::route_path`).
+pub(super) fn no_route_answers() -> Response {
+    no_route(StatusCode::NOT_FOUND, "not_found", "no route answers this path")
+}
+
 /// A JSON error `Response` with the given status (slice 52f). The body is
 /// deliberately generic — the specific reason is in the audit log, not
 /// leaked to the caller.
