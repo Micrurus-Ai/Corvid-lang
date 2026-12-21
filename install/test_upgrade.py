@@ -273,11 +273,18 @@ mkdir "$7"''',
         darwin = platform.system() == "Darwin"
         for login_shell, startup in (("/bin/zsh", ".zshrc"),
                                      ("/bin/bash", ".bash_profile" if darwin else ".bashrc"),
-                                     ("/bin/sh", ".profile")):
-            fresh = work / ("new account " + startup)
+                                     ("/bin/sh", ".profile"),
+                                     # A container or job runner may set no
+                                     # SHELL at all; the install still ends.
+                                     (None, ".profile")):
+            fresh = work / ("new account " + (login_shell or "no shell").replace("/", " ") + " " + startup)
             fresh.mkdir()
             root = fresh / ".corvid"
-            env.update(HOME=str(fresh), SHELL=login_shell, CORVID_HOME=str(root), CORVID_NO_MODIFY_PROFILE="0")
+            env.update(HOME=str(fresh), CORVID_HOME=str(root), CORVID_NO_MODIFY_PROFILE="0")
+            if login_shell is None:
+                env.pop("SHELL", None)
+            else:
+                env["SHELL"] = login_shell
             package("v1")
             output = run()
             assert "warning" not in output.lower(), output
