@@ -436,9 +436,10 @@ def run_on_a_pull_request(root: Path) -> list[Gate]:
     """The gates a single change can break without any test failing: a
     page with examples left out of the test that compiles them, and a
     front-page claim with no evidence. They read files only. The gates
-    that run tests are CI jobs already, and the ones about the state of
-    the release (open wrong results, the playground) are not a pull
-    request's to pass."""
+    that run tests are CI jobs already; the book's programs run in their
+    own CI step, with the `corvid` that job builds, through
+    `--book-programs-with`. The ones about the state of the release (open
+    wrong results, the playground) are not a pull request's to pass."""
     return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root), gate_front_page_excerpt(root)]
 
 
@@ -460,11 +461,17 @@ def main(arguments: list[str]) -> int:
     parser = argparse.ArgumentParser(description="The launch check: is everything we say true, and does everything we show work?")
     parser.add_argument("--skip-tests", action="store_true", help="do not run the gates that run tests or build the playground; they are then reported as not passing")
     parser.add_argument("--on-a-pull-request", action="store_true", help="run only the gates one change can break without failing a test: pages outside the docs test, and front-page claims without evidence")
+    parser.add_argument("--book-programs-with", metavar="CORVID", type=Path, help="run only the book's programs, offline, with this corvid; a pull request runs it with the corvid its job builds")
     options = parser.parse_args(arguments)
     if not (REPO / LIST).is_file() or not (REPO / "README.md").is_file():
         print("Run this script from a complete Corvid repository.", file=sys.stderr)
         return 1
-    gates = run_on_a_pull_request(REPO) if options.on_a_pull_request else run(REPO, options.skip_tests)
+    if options.book_programs_with:
+        gates = [check_book_examples(REPO, options.book_programs_with.resolve())]
+    elif options.on_a_pull_request:
+        gates = run_on_a_pull_request(REPO)
+    else:
+        gates = run(REPO, options.skip_tests)
     print(report(gates))
     return 0 if all(gate.passed for gate in gates) else 1
 

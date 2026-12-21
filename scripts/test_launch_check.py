@@ -455,6 +455,28 @@ class LaunchScript(unittest.TestCase):
                     self.assertEqual(status, launch_check.main([]))
                     self.assertIn("checked", out.getvalue())
 
+    def test_the_book_programs_run_alone_with_the_corvid_given(self):
+        with patch.object(launch_check, "check_book_examples") as book, \
+                patch.object(launch_check, "run") as everything, \
+                patch.object(launch_check, "run_on_a_pull_request") as pull_request:
+            for status in (1, 0):
+                book.return_value = launch_check.Gate("book programs run offline", status == 0, "a.md:3: refused")
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(status, launch_check.main(["--book-programs-with", "target/debug/corvid"]))
+                    self.assertIn("a.md:3: refused", out.getvalue())
+            book.assert_called_with(launch_check.REPO, Path("target/debug/corvid").resolve())
+            everything.assert_not_called()
+            pull_request.assert_not_called()
+
+    def test_every_pull_request_runs_the_book_programs_with_the_corvid_it_builds(self):
+        # A book example broken by a change merged and stopped the
+        # v0.2.7-beta.1 release: only the release ran the book's programs.
+        workflow = (launch_check.REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        run = "python3 scripts/launch_check.py --book-programs-with target/debug/corvid"
+        self.assertIn(run, workflow)
+        before = workflow.split(run)[0]
+        self.assertIn("cargo build -q -p corvid-cli --bin corvid", before, "the step runs before corvid is built")
+
 
 if __name__ == "__main__":
     unittest.main()
