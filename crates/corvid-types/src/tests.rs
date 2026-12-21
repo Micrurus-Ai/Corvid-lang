@@ -9181,6 +9181,68 @@ fn a_decimal_constant_with_too_many_places_is_a_compile_error() {
     }
 }
 
+/// A built-in rule on an `Option` of its type is said of the value it
+/// holds (`docs/proposals/a-rule-on-an-optional-field.md`): the field and
+/// the parameter compile, a constant `Some` that breaks the rule is a
+/// compile error showing the value it holds, and `None` passes. A rule on
+/// an `Option` of a type it does not measure names the `Option`, and two
+/// `Option`s are not opened.
+#[test]
+fn a_built_in_rule_on_an_optional_field_holds_the_value_it_holds() {
+    let errors = |src: &str| -> Vec<String> { check(src).errors.iter().map(|e| e.kind.message()).collect() };
+    let types = "type Contact:\n    note: Option<String> where len_between(1, 10)\n    age: Option<Int> where between(0, 150) else \"Write an age from 0 to 150\"\n    tip: Option<Decimal> where between(0, 100) and at_most_places(2)\n    tags: Option<List<String>> where len_between(1, 2)\n    nickname: Option<String> where not_blank\n\n\
+                 agent greet(nickname: Option<String> where len_between(2, 8)) -> String:\n    return \"hi\"\n\n";
+    let accepted = format!(
+        "{types}agent main() -> String:\n    a = Contact(None, None, None, None, None)\n    b = Contact(Some(\"hello\"), Some(150), Some(12.5), Some([\"a\"]), Some(\"x\"))\n    return greet(None) + greet(Some(\"bo\"))\n"
+    );
+    assert_eq!(errors(&accepted), Vec::<String>::new());
+    for (body, said) in [
+        ("    return Contact(Some(\"\"), None, None, None, None)\n", "`Contact.note` must be len_between(1, 10), but this value is \"\""),
+        ("    return Contact(Some(\"eleven char\"), None, None, None, None)\n", "`Contact.note` must be len_between(1, 10), but this value is \"eleven char\""),
+        ("    return Contact(None, Some(151), None, None, None)\n", "`Contact.age` must be between(0, 150), but this value is 151"),
+        ("    return Contact(None, None, Some(1.005), None, None)\n", "`Contact.tip` must be between(0, 100) and at_most_places(2), but this value is 1.005"),
+        ("    return Contact(None, None, None, None, Some(\"   \"))\n", "`Contact.nickname` must be not_blank, but this value is \"   \""),
+        ("    c = Contact(None, None, None, None, None)\n    return Contact { note: Some(\"\"), ..c }\n", "`Contact.note` must be len_between(1, 10), but this value is \"\""),
+    ] {
+        let found = errors(&format!("{types}agent main() -> Contact:\n{body}"));
+        assert!(found.iter().any(|m| m == said), "{body}: {found:?}");
+    }
+    let argument = errors(&format!("{types}agent main() -> String:\n    return greet(Some(\"b\"))\n"));
+    assert!(argument.iter().any(|m| m.contains("\"b\"") && m.contains("len_between(2, 8)")), "{argument:?}");
+
+    let on_float = errors("type T:\n    ratio: Option<Float> where between(0, 1)\n");
+    assert!(
+        on_float.iter().any(|m| m.contains("refinement `between(0, 1)` requires an Int field or a Decimal one, but the field is `Option<Float>`")),
+        "{on_float:?}"
+    );
+    let on_int = errors("type T:\n    copies: Option<Int> where at_most_places(2)\n");
+    assert!(on_int.iter().any(|m| m.contains("and the field is an `Option<Int>`, which has none")), "{on_int:?}");
+    let twice = errors("type T:\n    note: Option<Option<String>> where len_between(1, 10)\n");
+    assert!(twice.iter().any(|m| m.contains("requires a String or List field, but the field is `Option<Option>`")), "{twice:?}");
+    let param = errors("agent count(limit: Option<String> where between(1, 50)) -> Int:\n    return 1\n");
+    assert!(param.iter().any(|m| m.contains("but the parameter is `Option<String>`")), "{param:?}");
+}
+
+/// A calc rule is given the whole value of its slot, an `Option`
+/// included, so the calc says what `None` means. A calc that takes the
+/// `T` an `Option<T>` holds is refused by name, with the fix; one that
+/// takes the `Option` is a rule as any other.
+#[test]
+fn a_calc_rule_on_an_optional_field_takes_the_whole_option() {
+    let errors = |src: &str| -> Vec<String> { check(src).errors.iter().map(|e| e.kind.message()).collect() };
+    let on_the_text = errors("calc valid_sku(sku: String) -> Bool:\n    return sku.starts_with(\"SKU-\")\n\ntype Order:\n    sku: Option<String> where valid_sku\n");
+    assert!(
+        on_the_text.iter().any(|m| m.contains(
+            "`valid_sku` takes a `String`, and the field is an `Option<String>`: a calc rule is given the whole value, so make `valid_sku` take an `Option<String>` and say what `None` means"
+        )),
+        "{on_the_text:?}"
+    );
+    let on_the_option = errors(
+        "calc valid_sku(sku: Option<String>) -> Bool:\n    return match sku:\n        Some(text) -> text.starts_with(\"SKU-\")\n        None -> true\n\ntype Order:\n    sku: Option<String> where valid_sku\n",
+    );
+    assert_eq!(on_the_option, Vec::<String>::new());
+}
+
 /// B06: a duration literal is a `Duration`; a calendar unit and a
 /// fraction of a nanosecond are compile errors with the reason.
 #[test]

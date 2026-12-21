@@ -812,6 +812,13 @@ pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) 
         }
         return Some(corvid_public_json::calc_rule_unchecked(&value_to_json(value).to_string(), &rule.name));
     }
+    // A built-in rule on an `Option<T>` holds the value it holds, and
+    // `None` always passes (`Type::ruled`).
+    match value {
+        Value::OptionNone => return None,
+        Value::OptionSome(held) => return refinement_breach_of(refinement, &held.get()),
+        _ => {}
+    }
     // A list is shown by its length: its items may be large, and the
     // length is what the refinement measures.
     if let Value::List(list) = value {

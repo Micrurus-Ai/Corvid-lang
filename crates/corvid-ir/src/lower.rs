@@ -275,7 +275,9 @@ impl<'a> Lowerer<'a> {
                 def_id: self.calc_rules.get(&rule.span).map(|id| id.0),
                 ..rule.clone()
             })),
-            Some(range) if matches!(ty.bare(), Type::Decimal) => Some(range.on_a_decimal()),
+            // On an `Option<Decimal>` too: the rule is said of the value it
+            // holds (`Type::ruled`).
+            Some(range) if matches!(ty.bare().ruled().bare(), Type::Decimal) => Some(range.on_a_decimal()),
             other => other.clone(),
         }
     }

@@ -439,7 +439,14 @@ fn schema_for_param(param: &crate::app_contract::ContractParam) -> Value {
 /// bounds a string's characters (`minLength`) or an array's items
 /// (`minItems`), as the decoder counts them.
 fn write_bounds(schema: &mut Value, bounds: &crate::app_contract::ContractBounds) {
-    let array = schema.get("type").and_then(Value::as_str) == Some("array");
+    // An `Option<List<T>>` is `["array", "null"]`: still a list, whose
+    // length counts its items. A bound on a nullable schema is checked
+    // only when the value is not `null`, which is a rule on an `Option`.
+    let array = match schema.get("type") {
+        Some(Value::String(kind)) => kind == "array",
+        Some(Value::Array(kinds)) => kinds.iter().any(|kind| kind == "array"),
+        _ => false,
+    };
     let (min_length, max_length) = if array { ("minItems", "maxItems") } else { ("minLength", "maxLength") };
     if let Value::Object(map) = schema {
         if let Some(min) = bounds.minimum {

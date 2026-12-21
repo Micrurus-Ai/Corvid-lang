@@ -301,10 +301,14 @@ impl<'a> Checker<'a> {
             let plain = |ty: &Type| self.has_plain_variants(ty);
             let shape = crate::text_parameters::query_field_shape(&ty, &plain);
             match shape {
-                Some(QueryFieldShape::One(TextShape::Int | TextShape::Float | TextShape::Bool | TextShape::String | TextShape::PlainVariant)) => {}
+                // An `Option` of one is the same control, which may be left
+                // empty: empty text is `None` (`request_text::field_texts`).
+                Some(QueryFieldShape::One(TextShape::Int | TextShape::Float | TextShape::Bool | TextShape::String | TextShape::PlainVariant))
+                | Some(QueryFieldShape::Optional(TextShape::Int | TextShape::Float | TextShape::Bool | TextShape::String | TextShape::PlainVariant)) => {}
                 // Written as its exact text, which the type's own parser
                 // reads back: `12.50`, `2026-01-31T09:30:00Z`.
-                Some(QueryFieldShape::One(TextShape::Exact)) if matches!(ty, Type::Decimal | Type::Instant) => {}
+                Some(QueryFieldShape::One(TextShape::Exact) | QueryFieldShape::Optional(TextShape::Exact))
+                    if matches!(ty.ruled(), Type::Decimal | Type::Instant) => {}
                 // The server reads these, but a form does not draw a
                 // control for them yet; refused by name, never degraded.
                 Some(_) => self.form_error(
@@ -621,7 +625,7 @@ impl<'a> Checker<'a> {
 }
 
 /// The types a form draws a control for, as every refusal lists them.
-const FORM_FIELD_TYPES: &str = "form fields are String, Int, Float, Bool, Decimal, Instant or a choice of plain options";
+const FORM_FIELD_TYPES: &str = "form fields are String, Int, Float, Bool, Decimal, Instant or a choice of plain options, or an Option of one, which may be left empty";
 
 /// A type a form field can hold.
 fn is_form_scalar(ty: &Type) -> bool {

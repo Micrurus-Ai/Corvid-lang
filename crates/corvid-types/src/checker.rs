@@ -888,10 +888,10 @@ impl<'a> Checker<'a> {
     fn check_param_refinements(&mut self, callable: &str, params: &[corvid_ast::Param]) {
         for param in params {
             let Some(refinement) = &param.refinement else { continue };
-            let type_name = self.refined_type_name(&param.ty);
+            let (type_name, optional) = self.refined_type_name(&param.ty);
             let problem = match refinement.calc() {
                 Some(rule) => self.calc_rule_problem(rule, &param.ty, "parameter"),
-                None => refinement_problem(refinement, &type_name, "parameter"),
+                None => refinement_problem(refinement, &type_name, optional, "parameter"),
             };
             if let Some(message) = problem {
                 self.errors.push(TypeError::new(
@@ -911,13 +911,26 @@ impl<'a> Checker<'a> {
     /// aliases deep and whichever file declares them. An alias is its
     /// target everywhere, so `Cents where between(0, 100)` is a
     /// refinement of an `Int` when `type Cents = Int`.
-    fn refined_type_name(&self, ty: &corvid_ast::TypeRef) -> String {
+    ///
+    /// A rule on an `Option<T>` is said of the `T` it holds, when it holds
+    /// one, as `Type::ruled` says for every check that runs: the name is
+    /// then `T`'s, and `true` says an `Option` was opened. One `Option` is
+    /// opened, never two.
+    fn refined_type_name(&self, ty: &corvid_ast::TypeRef) -> (String, bool) {
         let mut ty = ty;
+        let mut opened = false;
         // An alias cycle is reported at its declaration.
         for _ in 0..32 {
+            if let corvid_ast::TypeRef::Generic { name, args, .. } = ty {
+                if let ("Option", [inner], false) = (name.name.as_str(), args.as_slice(), opened) {
+                    opened = true;
+                    ty = inner;
+                    continue;
+                }
+            }
             let name = match ty {
                 corvid_ast::TypeRef::Named { name, .. } | corvid_ast::TypeRef::Generic { name, .. } => &name.name,
-                _ => return String::new(),
+                _ => return (String::new(), opened),
             };
             let declared_here = self.symbols.lookup_def(name).and_then(|id| self.types_by_id.get(&id).copied());
             let declared = declared_here.or_else(|| {
@@ -931,10 +944,10 @@ impl<'a> Checker<'a> {
             });
             match declared.and_then(|decl| decl.alias.as_ref()) {
                 Some(target) => ty = target,
-                None => return name.clone(),
+                None => return (name.clone(), opened),
             }
         }
-        String::new()
+        (String::new(), opened)
     }
 
     /// Why the calc `rule` names cannot refine a slot of type `slot`, if
@@ -967,6 +980,18 @@ impl<'a> Checker<'a> {
             return Some(format!("`{name}` takes {} parameters; a rule takes the one value it judges", calc.params.len()));
         };
         let (takes, given) = (self.type_ref_to_type(&param.ty), self.type_ref_to_type(slot));
+        // A calc rule is given the whole value of its slot, an `Option`
+        // included, so the calc says what `None` means: it may refuse it,
+        // which a built-in rule never does. A calc that takes the `T` an
+        // `Option<T>` holds is refused by name, with the fix.
+        if matches!(&given, Type::Option(inner) if **inner == takes) {
+            return Some(format!(
+                "`{name}` takes a `{}`, and the {what} is an `{}`: a calc rule is given the whole value, so make `{name}` take an `{}` and say what `None` means",
+                self.type_name(&takes),
+                self.type_name(&given),
+                self.type_name(&given)
+            ));
+        }
         if takes != given {
             return Some(format!("`{name}` takes a `{}`, and the {what} is a `{}`", self.type_name(&takes), self.type_name(&given)));
         }
@@ -994,10 +1019,10 @@ impl<'a> Checker<'a> {
             let Some(refinement) = &field.refinement else {
                 continue;
             };
-            let field_type_name = self.refined_type_name(&field.ty);
+            let (field_type_name, optional) = self.refined_type_name(&field.ty);
             let message = match refinement.calc() {
                 Some(rule) => calc_rule_refused(field, rule).or_else(|| self.calc_rule_problem(rule, &field.ty, "field")),
-                None => refinement_problem(refinement, &field_type_name, "field"),
+                None => refinement_problem(refinement, &field_type_name, optional, "field"),
             };
             if let Some(message) = message {
                 self.errors.push(TypeError::new(
@@ -1671,23 +1696,26 @@ fn is_weakable_type(ty: &Type) -> bool {
 }
 
 /// Why `refinement` cannot refine a `type_name` slot, if it cannot: the
-/// one rule fields and parameters share. `what` names the slot.
-fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what: &str) -> Option<String> {
+/// one rule fields and parameters share. `what` names the slot. When
+/// `optional`, the slot is an `Option` of `type_name`, which the rule is
+/// said of when it holds a value, and the message names the `Option`.
+fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, optional: bool, what: &str) -> Option<String> {
+    let shown = if optional { format!("Option<{type_name}>") } else { type_name.to_string() };
     match *refinement {
         // A range holds a number: an `Int`, or a `Decimal`, where whole
         // bounds are decimals too (`Refinement::on_a_decimal`).
         corvid_ast::Refinement::Between { .. } if type_name != "Int" && type_name != "Decimal" => Some(format!(
-            "refinement `{}` requires an Int {what} or a Decimal one, but the {what} is `{type_name}`",
+            "refinement `{}` requires an Int {what} or a Decimal one, but the {what} is `{shown}`",
             refinement.describe()
         )),
         // A bound with a decimal point is no bound for an `Int`: say so,
         // and never round it to one.
         corvid_ast::Refinement::DecimalBetween { .. } if type_name == "Int" => Some(format!(
-            "refinement `{}` has a decimal bound, and the {what} is an `Int`: write whole bounds, or make the {what} a `Decimal`",
+            "refinement `{}` has a decimal bound, and the {what} is an `{shown}`: write whole bounds, or make the {what} a `Decimal`",
             refinement.describe()
         )),
         corvid_ast::Refinement::DecimalBetween { .. } if type_name != "Decimal" => Some(format!(
-            "refinement `{}` requires a Decimal {what}, but the {what} is `{type_name}`",
+            "refinement `{}` requires a Decimal {what}, but the {what} is `{shown}`",
             refinement.describe()
         )),
         corvid_ast::Refinement::DecimalBetween { min, max, .. } if min > max => {
@@ -1696,23 +1724,23 @@ fn refinement_problem(refinement: &corvid_ast::Refinement, type_name: &str, what
         // Decimal places are a `Decimal`'s: an `Int` has none, and no
         // other type is written with a point and digits.
         corvid_ast::Refinement::AtMostPlaces { .. } if type_name == "Int" => Some(format!(
-            "refinement `{}` counts decimal places, and the {what} is an `Int`, which has none: remove `at_most_places`, or make the {what} a `Decimal`",
+            "refinement `{}` counts decimal places, and the {what} is an `{shown}`, which has none: remove `at_most_places`, or make the {what} a `Decimal`",
             refinement.describe()
         )),
         corvid_ast::Refinement::AtMostPlaces { .. } if type_name != "Decimal" => Some(format!(
-            "refinement `{}` requires a Decimal {what}, but the {what} is `{type_name}`",
+            "refinement `{}` requires a Decimal {what}, but the {what} is `{shown}`",
             refinement.describe()
         )),
         corvid_ast::Refinement::AtMostPlaces { range: Some(range), .. } if range.min > range.max => {
             Some(format!("refinement `{}` has min > max", refinement.describe()))
         }
         corvid_ast::Refinement::LenBetween { .. } if type_name != "String" && type_name != "List" => Some(format!(
-            "refinement `{}` requires a String or List {what}, but the {what} is `{type_name}`",
+            "refinement `{}` requires a String or List {what}, but the {what} is `{shown}`",
             refinement.describe()
         )),
         // Blank is said of text. A list has no white space to be made of.
         corvid_ast::Refinement::NotBlank { .. } if type_name != "String" => Some(format!(
-            "refinement `{}` requires a String {what}, but the {what} is `{type_name}`",
+            "refinement `{}` requires a String {what}, but the {what} is `{shown}`",
             refinement.describe()
         )),
         corvid_ast::Refinement::NotBlank { length: Some((min, max)), .. } if min > max => {
