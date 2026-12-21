@@ -299,3 +299,43 @@ fn both_servers_refuse_a_change_no_migration_holds_in_the_same_words() {
     let (_built, addr) = start_built(dir.path());
     assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
 }
+
+/// A database changed by hand after its migrations ran: the table and its
+/// columns are there, and the migration files still hold every
+/// declaration, so the first two questions pass. The stored table is not
+/// as declared, and both servers refuse with the same sentence, each with
+/// its own name. Put back as the migration made it, both start.
+#[test]
+fn both_servers_refuse_a_database_changed_by_hand_in_the_same_words() {
+    let dir = project(DESK);
+    migrate(dir.path());
+    build(dir.path());
+    let database = || rusqlite::Connection::open(dir.path().join("desk.sqlite")).unwrap();
+    let made = database()
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'Note'", [], |row| row.get::<_, String>(0))
+        .unwrap();
+    database()
+        .execute_batch("DROP TABLE \"Note\"; CREATE TABLE \"Note\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"text\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);")
+        .unwrap();
+
+    let served = refused_served_start(dir.path());
+    let built = refused_built_start(dir.path());
+    let sentence = |said: &str, program: &str| -> String {
+        let prefix = format!("`{program}` did not start: ");
+        let at = said.find(&prefix).unwrap_or_else(|| panic!("`{program}` did not refuse with its name: {said}"));
+        said[at + prefix.len()..].lines().next().unwrap().to_string()
+    };
+    let served_sentence = sentence(&served, "corvid serve");
+    assert!(served_sentence.starts_with("database `desk` is not stored as declared: "), "{served}");
+    assert!(served_sentence.contains("`Note`") && served_sentence.contains("`text`"), "names the table and the column: {served}");
+    assert!(served_sentence.ends_with("the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`"), "{served}");
+    assert_eq!(sentence(&built, "main_server"), served_sentence, "the built server says what corvid serve says:\n{built}");
+
+    database().execute_batch(&format!("DROP TABLE \"Note\"; {made};")).unwrap();
+    {
+        let (_served, addr) = start_served(dir.path());
+        assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
+    }
+    let (_built, addr) = start_built(dir.path());
+    assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
+}

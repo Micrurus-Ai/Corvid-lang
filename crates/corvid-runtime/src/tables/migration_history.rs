@@ -15,7 +15,7 @@
 
 use super::{
     create_record_table_sql, create_table_sql_on, plan_embedding_records, plan_index_changes, plan_table_change, register_sqlite_collations,
-    StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
+    PlanRefusal, StoredColumn, TableChange, TableSchema, EMBEDDING_RECORD_TABLE,
 };
 use anyhow::{Context, Result};
 use rusqlite::Connection;
@@ -164,6 +164,36 @@ impl MigrationHistory for SqliteHistory {
     }
 }
 
+/// A live SQLite database, read for the start check: its catalog is read
+/// through the same functions as a replay's, on the connection the program
+/// itself uses. It never runs SQL; the start check must not change a
+/// database.
+pub struct LiveSqliteHistory(pub std::sync::Arc<std::sync::Mutex<Connection>>);
+
+impl LiveSqliteHistory {
+    fn connection(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.0.lock().map_err(|_| anyhow::anyhow!("the database's connection is poisoned by an earlier failure"))
+    }
+}
+
+impl MigrationHistory for LiveSqliteHistory {
+    fn run(&mut self, _sql: &str) -> Result<()> {
+        anyhow::bail!("internal error: the start check asked to change a live database")
+    }
+
+    fn stored_columns(&mut self, table: &str) -> Result<Vec<StoredColumn>> {
+        sqlite_stored_columns(&*self.connection()?, table)
+    }
+
+    fn recorded_models(&mut self, table: &str) -> Result<Vec<(String, String)>> {
+        sqlite_recorded_models(&*self.connection()?, table)
+    }
+
+    fn stored_indexes(&mut self, table: &str) -> Result<Vec<String>> {
+        sqlite_stored_indexes(&*self.connection()?, table)
+    }
+}
+
 /// A SQLite table's columns as its catalog holds them, with the rowid
 /// rule ([`mark_sqlite_rowid_key_not_null`]); empty when there is no such
 /// table. The one reader of a SQLite table's columns, for a replay and a
@@ -216,7 +246,7 @@ pub(crate) fn sqlite_stored_indexes(connection: &Connection, table: &str) -> Res
 pub struct Differences<'a> {
     pub created: Vec<&'a TableSchema>,
     pub changed: Vec<(&'a TableSchema, TableChange)>,
-    pub refusals: Vec<String>,
+    pub refusals: Vec<PlanRefusal>,
     pub recorded_tables: Vec<&'a TableSchema>,
     pub indexed: Vec<&'a TableSchema>,
     pub index_changes: Vec<String>,
@@ -283,7 +313,7 @@ pub fn stored_differences<'a>(schemas: &'a [TableSchema], history: &mut dyn Migr
                 }
                 recorded_tables.push(schema);
             }
-            Err(reasons) => refusals.extend(reasons),
+            Err(reasons) => refusals.extend(reasons.into_iter().map(|difference| PlanRefusal { difference, fix: String::new() })),
         }
     }
     for table in created.iter() {
@@ -420,18 +450,44 @@ pub fn unplanned_changes(migrations: &[MigrationFile], schemas: &[TableSchema]) 
     let Some(first) = schemas.first() else { return Ok(None) };
     let diff = compare(migrations, schemas, &mut SqliteHistory::new()?)?;
     let refused = !diff.refusals.is_empty();
-    let mut reasons = diff.refusals;
+    let reasons = difference_lines(diff, Refused::WithFix);
+    Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))
+}
+
+/// How [`difference_lines`] says a refusal of the planner's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// With the planner's fix, for changes a migration is still to make.
+    WithFix,
+    /// The difference alone, for a database changed by hand, where the
+    /// planner's fix is not the fix.
+    DifferenceOnly,
+}
+
+/// Each difference in `diff`, as one line: the planner's refusals first,
+/// then each table to create, each table change, each embedding record and
+/// each index. The unplanned-changes check and the stored-as-declared
+/// check both say a difference in these words.
+pub(crate) fn difference_lines(diff: Differences<'_>, refused: Refused) -> Vec<String> {
+    let mut lines: Vec<String> = diff
+        .refusals
+        .into_iter()
+        .map(|refusal| match refused {
+            Refused::WithFix => refusal.to_string(),
+            Refused::DifferenceOnly => refusal.difference,
+        })
+        .collect();
     for table in diff.created {
-        reasons.push(format!("create table `{}`", table.name));
+        lines.push(format!("create table `{}`", table.name));
     }
     for (table, change) in diff.changed {
         for line in change.summary {
-            reasons.push(format!("table `{}`: {line}", table.name));
+            lines.push(format!("table `{}`: {line}", table.name));
         }
     }
     for table in diff.recorded_tables {
-        reasons.push(format!("record the embedding models for table `{}`", table.name));
+        lines.push(format!("record the embedding models for table `{}`", table.name));
     }
-    reasons.extend(diff.index_changes);
-    Ok((!reasons.is_empty()).then(|| UnplannedChanges { database: first.database.clone(), reasons, refused }))
+    lines.extend(diff.index_changes);
+    lines
 }

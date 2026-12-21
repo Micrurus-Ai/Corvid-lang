@@ -39,6 +39,33 @@ pub struct StoredColumn {
     pub primary_key: bool,
 }
 
+/// Why the planner will not write a table's change: what differs between
+/// the stored table and its declaration, and how to plan it. Shown whole
+/// it is one sentence, "difference; fix", as `corvid migrate plan` prints
+/// it. The start check names only the difference, because for a database
+/// changed by hand the planner's fix is not the fix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanRefusal {
+    pub difference: String,
+    pub fix: String,
+}
+
+impl PlanRefusal {
+    fn new(difference: String, fix: &str) -> Self {
+        Self { difference, fix: fix.to_string() }
+    }
+}
+
+impl std::fmt::Display for PlanRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.fix.is_empty() {
+            f.write_str(&self.difference)
+        } else {
+            write!(f, "{}; {}", self.difference, self.fix)
+        }
+    }
+}
+
 /// The statements that bring a stored table to its declaration, and a
 /// line per change for the person reviewing them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,7 +84,7 @@ enum Source<'a> {
 
 /// Plan the change from `stored` to `table`. `Ok(None)` when the stored
 /// table already matches; `Err` lists every change the planner refuses.
-pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result<Option<TableChange>, Vec<String>> {
+pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result<Option<TableChange>, Vec<PlanRefusal>> {
     let by_name = |name: &str| stored.iter().find(|c| c.name == name);
     let mut refusals = Vec::new();
     let mut claimed = BTreeSet::new();
@@ -84,9 +111,9 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
         if table.retired.contains(&column.name) {
             retired.push(column.name.as_str());
         } else {
-            refusals.push(format!(
-                "table `{}` stores column `{}`, which it no longer declares; declare it again, name it in `renamed from` on the field it became, or write `retired {}` to drop it and its data",
-                table.name, column.name, column.name
+            refusals.push(PlanRefusal::new(
+                format!("table `{}` stores column `{}`, which it no longer declares", table.name, column.name),
+                &format!("declare it again, name it in `renamed from` on the field it became, or write `retired {}` to drop it and its data", column.name),
             ));
         }
     }
@@ -100,11 +127,11 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
         match source {
             Source::New => {
                 if is_key {
-                    refusals.push(format!("table `{}` gains the key `{name}`; changing a table's key is not planned, so create a new table", table.name));
+                    refusals.push(PlanRefusal::new(format!("table `{}` gains the key `{name}`", table.name), "changing a table's key is not planned, so create a new table"));
                 } else if !nullable {
-                    refusals.push(format!(
-                        "table `{}` gains the required column `{name}`, and existing rows have no value for it; declare it as an `Option` first, fill it, then make it required",
-                        table.name
+                    refusals.push(PlanRefusal::new(
+                        format!("table `{}` gains the required column `{name}`, and existing rows have no value for it", table.name),
+                        "declare it as an `Option` first, fill it, then make it required",
                     ));
                 } else {
                     added.push((*name, kind));
@@ -115,17 +142,23 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                     renames.push((column.name.as_str(), *name));
                 }
                 if column.primary_key != is_key {
-                    refusals.push(format!(
-                        "table `{}`: `{name}` {} the stored key; changing a table's key is not planned, so create a new table",
-                        table.name,
-                        if is_key { "is declared the key but is not" } else { "is no longer the key but is" }
+                    refusals.push(PlanRefusal::new(
+                        format!(
+                            "table `{}`: `{name}` {} the stored key",
+                            table.name,
+                            if is_key { "is declared the key but is not" } else { "is no longer the key but is" }
+                        ),
+                        "changing a table's key is not planned, so create a new table",
                     ));
                     continue;
                 }
                 let Some(stored_kind) = table.engine.kind_of(&column.sql_type) else {
-                    refusals.push(format!(
-                        "table `{}`: column `{}` has the type `{}`, which Corvid does not create, so the planner cannot tell how its values are stored",
-                        table.name, column.name, column.sql_type
+                    refusals.push(PlanRefusal::new(
+                        format!(
+                            "table `{}`: column `{}` has the type `{}`, which Corvid does not create, so the planner cannot tell how its values are stored",
+                            table.name, column.name, column.sql_type
+                        ),
+                        "",
                     ));
                     continue;
                 };
@@ -135,18 +168,24 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                     // Vectors of another length come from another model, so
                     // no stored value converts; the text must be embedded
                     // again.
-                    refusals.push(format!(
-                        "table `{}`: column `{name}` changes from {} to {}, and no stored vector converts to another model's; add a new column, embed the text into it, then retire this one",
-                        table.name,
-                        kind_label(stored_kind),
-                        kind_label(kind)
+                    refusals.push(PlanRefusal::new(
+                        format!(
+                            "table `{}`: column `{name}` changes from {} to {}, and no stored vector converts to another model's",
+                            table.name,
+                            kind_label(stored_kind),
+                            kind_label(kind)
+                        ),
+                        "add a new column, embed the text into it, then retire this one",
                     ));
                 } else if kind_changes && !(stored_kind == ColumnKind::Integer && kind == ColumnKind::Real) {
-                    refusals.push(format!(
-                        "table `{}`: column `{name}` changes from {} to {}, which does not convert every stored value exactly; add a new column, fill it from this one, then retire this one",
-                        table.name,
-                        kind_label(stored_kind),
-                        kind_label(kind)
+                    refusals.push(PlanRefusal::new(
+                        format!(
+                            "table `{}`: column `{name}` changes from {} to {}, which does not convert every stored value exactly",
+                            table.name,
+                            kind_label(stored_kind),
+                            kind_label(kind)
+                        ),
+                        "add a new column, fill it from this one, then retire this one",
                     ));
                 } else if kind_changes || null_changes {
                     altered.push(Alteration {
@@ -342,8 +381,8 @@ mod tests {
             &[],
         );
         let refusals = plan_table_change(&declared, &stored()).unwrap_err();
-        assert!(refusals.iter().any(|r| r.contains("stores column `legacy`") && r.contains("retired legacy")), "{refusals:#?}");
-        assert!(refusals.iter().any(|r| r.contains("required column `shelf`")), "{refusals:#?}");
+        assert!(refusals.iter().map(|r| r.to_string()).any(|r| r.contains("stores column `legacy`") && r.contains("retired legacy")), "{refusals:#?}");
+        assert!(refusals.iter().map(|r| r.to_string()).any(|r| r.contains("required column `shelf`")), "{refusals:#?}");
     }
 
     #[test]
@@ -366,7 +405,7 @@ mod tests {
             &["legacy"],
         );
         let refusals = plan_table_change(&lossy, &stored()).unwrap_err();
-        assert!(refusals.iter().any(|r| r.contains("`name` changes from `String` to `Int`")), "{refusals:#?}");
+        assert!(refusals.iter().map(|r| r.to_string()).any(|r| r.contains("`name` changes from `String` to `Int`")), "{refusals:#?}");
     }
 
     /// Adding an embedding column on Postgres (embeddings E3b) begins with
@@ -401,7 +440,7 @@ mod tests {
         let wider = table(vec![("id", Type::Int), ("meaning", embedding(4)), ("revision", Type::Int)], &[], &[]);
         let refusals = plan_table_change(&wider, &stored).unwrap_err();
         assert!(
-            refusals.iter().any(|r| r.contains("from an embedding of 3 numbers to an embedding of 4 numbers") && r.contains("embed the text into it")),
+            refusals.iter().map(|r| r.to_string()).any(|r| r.contains("from an embedding of 3 numbers to an embedding of 4 numbers") && r.contains("embed the text into it")),
             "{refusals:#?}"
         );
     }
@@ -415,7 +454,7 @@ mod tests {
         );
         widened.keys = vec!["id".into(), "name".into()];
         let refusals = plan_table_change(&widened, &stored()).unwrap_err();
-        assert!(refusals.iter().any(|r| r.contains("`name` is declared the key but is not")), "{refusals:#?}");
+        assert!(refusals.iter().map(|r| r.to_string()).any(|r| r.contains("`name` is declared the key but is not")), "{refusals:#?}");
     }
 
     #[test]
