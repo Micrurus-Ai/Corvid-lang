@@ -1617,8 +1617,10 @@ impl<'a> Lowerer<'a> {
                     span: *span,
                 }
             }
-            Stmt::Return { value, span } => IrStmt::Return {
+            Stmt::Return { value, status, span } => IrStmt::Return {
                 value: value.as_ref().map(|e| self.lower_expr(e)),
+                // The checker refused any other number before lowering.
+                status: status.and_then(|status| status.refusal()),
                 span: *span,
             },
             Stmt::Yield { value, span } => IrStmt::Yield {

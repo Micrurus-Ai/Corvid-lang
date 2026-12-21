@@ -64,6 +64,9 @@ pub struct HeldOutcome {
     pub answered: Value,
     /// Whether the answer is an error the handler returned.
     pub returned_error: bool,
+    /// The refusal a page was returned with (`return status 422 <page>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_status: Option<u16>,
 }
 
 /// What a check run printed.
@@ -186,9 +189,9 @@ fn changed(why: String) -> ! {
 
 /// The handler answered: its answer, printed for the runner that started
 /// this run, with what the approver saw.
-pub(super) fn answered(answer: Value, returned_error: bool) {
+pub(super) fn answered(answer: Value, returned_error: bool, page_status: Option<u16>) {
     tell_grant();
-    print_line(&HeldOutcome { answered: answer, returned_error });
+    print_line(&HeldOutcome { answered: answer, returned_error, page_status });
 }
 
 fn print_line(value: &impl Serialize) {

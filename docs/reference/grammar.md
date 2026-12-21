@@ -444,7 +444,7 @@ extend_method     ::= visibility? (agent_decl | prompt_decl | tool_decl)
 ## Server and schedule declarations
 
 Routes carry an HTTP method, an optional typed query/body contract,
-a `json Type` or `html` response, and a handler body block. HTML handlers return `String`. The handler reads both JSON and form payloads through `body`, and URL query fields through `query`.
+a `json Type` or `html` response, and a handler body block. HTML handlers return `String`, and can refuse a request with a status of their own and the page that says why: `return status 422 "<h1>Choose at most four seats</h1>"` (see `return_stmt`). The handler reads both JSON and form payloads through `body`, and URL query fields through `query`.
 A route can require a signed-in caller, a role, or a permission. Join requirements
 with `and`, as in `requires authenticated and permission("status.read")`.
 The `zone` clause
@@ -798,7 +798,13 @@ stmt              ::= return_stmt
                     | assign_stmt
                     | expr_stmt
 
-return_stmt       ::= 'return' expr? NEWLINE
+# `return status 422 <page>`: a route that answers `html` refuses the
+# request with that status, 400 through 499, and the page that says why
+# (E0740 outside that range, E0741 outside such a route, E0742 for a page
+# that is not a `String`, E0064 for a missing page). `status` is
+# contextual: read so only straight after `return` and before a whole
+# number, so `return status` and `return status(x)` keep their meaning.
+return_stmt       ::= 'return' ('status' INT expr | expr)? NEWLINE
 
 yield_stmt        ::= 'yield' expr NEWLINE
 

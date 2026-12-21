@@ -112,7 +112,7 @@ pub(crate) fn written_out(
     };
     let empty = |ty: &Type| IrExpr { kind: IrExprKind::List { items: Vec::new() }, ty: ty.clone(), span };
     let truth = |value: bool| IrExpr { kind: IrExprKind::Literal(IrLiteral::Bool(value)), ty: Type::Bool, span };
-    let give = |value: IrExpr| IrStmt::Return { value: Some(value), span };
+    let give = |value: IrExpr| IrStmt::Return { value: Some(value), span, status: None };
     let block = |stmts: Vec<IrStmt>| IrBlock { stmts, span };
     let add = |list: &Type, item: IrExpr| IrStmt::Expr {
         expr: IrExpr {
@@ -266,7 +266,7 @@ fn map_err_written_out(receiver: &Type, function: &Type, result: &Type, inline: 
     if let Some(inline) = &inline {
         params.extend(inline.captured.iter().map(|(id, name, ty)| param(*id, name, ty)));
     }
-    Some((params, IrBlock { stmts: vec![IrStmt::Return { value: Some(answer), span }], span }))
+    Some((params, IrBlock { stmts: vec![IrStmt::Return { value: Some(answer), span, status: None }], span }))
 }
 
 /// Whether `stmt` is a loop this module wrote with a lambda written into

@@ -394,7 +394,7 @@ async fn run_with(
     }
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(Value::ResultErr(_)));
-    let mut response = finish(outcome, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
+    let mut response = finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
         // The action ran and refused: the status says so, from the type

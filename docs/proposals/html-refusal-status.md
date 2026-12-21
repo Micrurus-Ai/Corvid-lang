@@ -1,6 +1,8 @@
 # Return a refusal page with its HTTP status
 
-Planned grammar. This proposal changes no running program.
+**Built 2026-12-21**, all three delivery steps, on `corvid serve` and in a built server ([dev-log](../../dev-log/2026-12-21-an-html-route-refuses-with-its-status.md)). The errors are E0740 (a number outside 400 to 499), E0741 (outside a route that answers `html`), E0742 (a page that is not a `String`) and E0064 (no page). What a route's `-> json Result<T, E>` answers for `Err` is not decided here: it is market readiness item 250.
+
+The rest of this page is the proposal as it was accepted.
 
 ## Current behavior
 

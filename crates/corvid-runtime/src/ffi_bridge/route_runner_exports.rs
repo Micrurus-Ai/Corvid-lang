@@ -1029,15 +1029,17 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
 /// # Safety
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`; `page` is 1 for an
-/// `html` route, whose answer is a `String`.
+/// `html` route, whose answer is a `String`; `page_status` is the refusal
+/// the handler returned its page with (`return status 422 <page>`), or 0.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, page: i64) -> i64 {
+pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, page: i64, page_status: i64) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
+    let page_status = u16::try_from(page_status).ok().filter(|status| *status != 0);
     // A held request's answer is its encoded result, for the runner that
     // decides its approval; a page is not dressed for a browser.
     if super::held_run_exports::running() {
-        super::held_run_exports::answered(answer, false);
+        super::held_run_exports::answered(answer, false, page_status);
         return 0;
     }
     // A live evaluation's answer is its rows and the frames they make.
@@ -1064,18 +1066,23 @@ pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan
                 eprintln!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
-            // A page that moves the browser on is a redirect to a program
-            // too: `303` and where to, with the page still its body, by the
-            // rule `corvid serve` follows.
-            if let Some(destination) = crate::moved_on::destination(&document) {
-                send_answer(crate::sign_in::answers::SignInAnswer {
-                    status: 303,
-                    location: Some(destination),
+            // The page's status, by the rule `corvid serve` follows: a page
+            // that moves the browser on is a redirect to a program too,
+            // `303` and where to, with the page still its body; a page
+            // returned with a refusal is sent with it, and never moves on.
+            match crate::page_answer::page_answer(page_status, &document) {
+                Err(why) => {
+                    eprintln!("corvid: {}: {why}", request().label());
+                    answer_text(500, format!("This page could not be shown: {why}."));
+                }
+                Ok(crate::page_answer::PageAnswer { status: 200, location: None }) => document,
+                Ok(crate::page_answer::PageAnswer { status, location }) => send_answer(crate::sign_in::answers::SignInAnswer {
+                    status,
+                    location,
                     set_cookies: Vec::new(),
                     body: crate::sign_in::answers::SignInBody::Html(document),
-                });
+                }),
             }
-            document
         }
         (_, answer) => answer.to_string(),
     };

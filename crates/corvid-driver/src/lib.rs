@@ -222,6 +222,17 @@ pub async fn run_ir_with_runtime(
     args: Vec<Value>,
     runtime: &Runtime,
 ) -> Result<Value, RunError> {
+    run_ir_answering_page(ir, agent, args, runtime).await.map(|(value, _)| value)
+}
+
+/// [`run_ir_with_runtime`], with the refusal a route's page was returned
+/// with (`return status 422 <page>`), when it was returned with one.
+pub async fn run_ir_answering_page(
+    ir: &IrFile,
+    agent: Option<&str>,
+    args: Vec<Value>,
+    runtime: &Runtime,
+) -> Result<(Value, Option<u16>), RunError> {
     if ir.agents.is_empty() {
         return Err(RunError::NoAgents);
     }
@@ -259,7 +270,7 @@ pub async fn run_ir_with_runtime(
             expected: chosen.params.len(),
         });
     }
-    corvid_vm::run_agent(ir, &chosen.name, args, runtime)
+    corvid_vm::run_agent_answering_page(ir, &chosen.name, args, runtime)
         .await
         .map_err(RunError::Interp)
 }

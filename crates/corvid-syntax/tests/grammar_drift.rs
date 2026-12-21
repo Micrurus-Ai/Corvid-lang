@@ -578,6 +578,10 @@ server api:
         return HealthStatus.all()
     route GET "/boards/{board}" -> json HealthStatus:
         return HealthStatus(true)
+    route POST "/book" form HealthStatus -> html:
+        if body.healthy:
+            return "<h1>Booked</h1>"
+        return status 422 "<h1>Choose at most four seats</h1>"
     route POST "/webhooks/stripe" body HealthStatus verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json HealthStatus:
         return body
     route POST "/webhooks/github" body Bytes verified github(secret: "GITHUB_WEBHOOK_SECRET", replays: accepted) -> json HealthStatus:

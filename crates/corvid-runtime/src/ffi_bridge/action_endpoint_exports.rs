@@ -585,7 +585,7 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
     let declared_error = error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
     if super::held_run_exports::running() {
-        super::held_run_exports::answered(answer, declared_error);
+        super::held_run_exports::answered(answer, declared_error, None);
         return 0;
     }
     if !declared_error {

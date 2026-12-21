@@ -407,6 +407,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Set while an agent's body is lowered, so its returns leave its frame;
     /// other functions lowered with the same helpers have none.
     pub in_agent_body: std::cell::Cell<bool>,
+    /// The handlers of routes that answer `html`. Each returns its page and
+    /// the refusal it was returned with (`return status 422 <page>`, or 0),
+    /// so the status travels with the page to the route runner and never
+    /// through anything else.
+    pub page_handlers: std::collections::HashSet<DefId>,
+    /// Set while a page handler's body is lowered: each of its returns
+    /// gives the status beside the page.
+    pub returns_page_status: std::cell::Cell<bool>,
     /// A calc rule run in native code (`rule_rounds`): the runtime's
     /// budget for it, its refusal, and how the function being lowered
     /// counts rounds.

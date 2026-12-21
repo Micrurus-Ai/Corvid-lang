@@ -174,6 +174,28 @@ impl<'a> Parser<'a> {
     fn parse_return_stmt(&mut self) -> Result<Stmt, ParseError> {
         let start = self.peek_span();
         self.bump(); // return
+        // `return status 422 <page>`: `status` is read as the refusal's
+        // word only straight after `return` and before a whole number, so
+        // `return status` and `return status(booking)` keep their meaning.
+        let status = match (self.peek(), self.peek_ahead(1)) {
+            (TokKind::Ident(word), TokKind::Int(code)) if word == "status" => {
+                let code = *code;
+                let word_span = self.peek_span();
+                self.bump(); // status
+                let number_span = self.peek_span();
+                self.bump(); // the number
+                // Said once, and the line still read as a return, so the
+                // rest of the block is checked and nothing else is blamed.
+                if matches!(self.peek(), TokKind::Newline | TokKind::Eof) {
+                    self.errors.push(ParseError {
+                        kind: ParseErrorKind::RefusalWithoutPage { code },
+                        span: word_span.merge(number_span),
+                    });
+                }
+                Some(corvid_ast::ReturnStatus { code, span: word_span.merge(number_span) })
+            }
+            _ => None,
+        };
         let value = if matches!(self.peek(), TokKind::Newline | TokKind::Eof) {
             None
         } else {
@@ -183,6 +205,7 @@ impl<'a> Parser<'a> {
         self.expect_newline()?;
         Ok(Stmt::Return {
             value,
+            status,
             span: start.merge(end),
         })
     }

@@ -24,9 +24,13 @@ pub enum Stmt {
         span: Span,
     },
 
-    /// Return from a function/agent: `return decision`.
+    /// Return from a function/agent: `return decision`. A route that
+    /// answers a page can refuse with a status of its own: `return status
+    /// 422 "<h1>Choose at most four seats</h1>"` carries `status`.
     Return {
         value: Option<Expr>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        status: Option<ReturnStatus>,
         span: Span,
     },
 
@@ -133,6 +137,25 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+}
+
+/// The status a page route's `return status 422 <page>` refuses with, as
+/// written; the checker holds it to 400 through 499.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReturnStatus {
+    pub code: i64,
+    pub span: Span,
+}
+
+impl ReturnStatus {
+    /// The statuses a page may refuse with: a request the application
+    /// refuses, never a server error or a move to another page.
+    pub const REFUSALS: std::ops::RangeInclusive<i64> = 400..=499;
+
+    /// The status, when it is one a page may refuse with.
+    pub fn refusal(&self) -> Option<u16> {
+        Self::REFUSALS.contains(&self.code).then_some(self.code as u16)
+    }
 }
 
 impl Stmt {

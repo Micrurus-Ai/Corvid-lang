@@ -635,6 +635,7 @@ pub(super) fn define_agent(
             builder.ins().call(enter, &[name]);
         }
         let outer_body = runtime.in_agent_body.replace(framed);
+        let outer_page = runtime.returns_page_status.replace(runtime.page_handlers.contains(&agent.id));
         // A function a calc rule reaches counts a round as its body begins,
         // as the interpreter counts one when it enters a body.
         runtime.rules.counting.set(crate::rule_rounds::Counting::of(agent, &runtime.rules.reached));
@@ -739,6 +740,7 @@ pub(super) fn define_agent(
             BlockOutcome::Terminated => {}
         }
         runtime.in_agent_body.set(outer_body);
+        runtime.returns_page_status.set(outer_page);
 
         builder.finalize();
     }

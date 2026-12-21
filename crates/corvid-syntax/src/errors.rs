@@ -58,6 +58,9 @@ pub enum ParseErrorKind {
     /// words that name the word and offer another. `word` is the
     /// reserved word as written.
     ReservedWordAsName { word: &'static str },
+    /// `return status 422` with no page after the number: a route refuses
+    /// a request with a page that says why.
+    RefusalWithoutPage { code: i64 },
 }
 
 /// The name offered in place of a reserved word: the word with `_name`
@@ -84,6 +87,7 @@ impl ParseErrorKind {
                 let offered = name_in_place_of(word);
                 Some(format!("use another name, such as `{offered}`: write `{offered}` here and wherever this name is used"))
             }
+            Self::RefusalWithoutPage { code } => Some(format!("write the page after the number: `return status {code} \"<h1>Choose at most four seats</h1>\"`")),
             _ => None,
         }
     }
@@ -107,6 +111,7 @@ impl ParseErrorKind {
             // E0062 is retired: `mock ai.lookup(...)` was refused with it
             // until it was built. Its number is not reused.
             Self::TestCallerLine { .. } => "E0063",
+            Self::RefusalWithoutPage { .. } => "E0064",
         }
     }
 }
@@ -149,6 +154,10 @@ impl fmt::Display for ParseErrorKind {
                 "every line after the first `assert` of this {declaration} must be an assertion, and setup between assertions is not supported yet; move this line above the first `assert`, or start another {declaration}"
             ),
             Self::TestCallerLine { problem } => f.write_str(problem),
+            Self::RefusalWithoutPage { code } => write!(
+                f,
+                "`return status {code}` refuses the request, and it needs the page that says why after the number"
+            ),
         }
     }
 }

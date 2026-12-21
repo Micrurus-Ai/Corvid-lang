@@ -170,7 +170,13 @@ pub fn decision_page(success: bool, reason: &str, json: &serde_json::Value, deci
     // nothing of the reviewer's, and never as its markup.
     if success && text("result_kind") == "page" {
         let heading = if text("status") == "not_needed" { "No approval was needed".to_string() } else { decided.to_string() };
-        let said = if text("status") == "not_needed" { format!("{}. It answered with this page:", text("detail")) } else { "The request ran. It answered with this page:".to_string() };
+        // A page returned with a refusal (`return status 422 <page>`) says
+        // so: the request ran, and the application refused it.
+        let answered_with = match json.get("result_status").and_then(serde_json::Value::as_u64) {
+            Some(status) => format!("It refused the request with status {status} and this page:"),
+            None => "It answered with this page:".to_string(),
+        };
+        let said = if text("status") == "not_needed" { format!("{}. {answered_with}", text("detail")) } else { format!("The request ran. {answered_with}") };
         let mut answered = text("result");
         crate::page_look::with_look(&mut answered);
         let mut html = format!(

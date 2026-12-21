@@ -313,12 +313,13 @@ impl<'a> CostAnalyzer<'a> {
             corvid_ast::Stmt::Return {
                 value: Some(value),
                 span,
+                ..
             } => {
                 let mut estimate = self.analyze_expr(value, agent_name);
                 estimate.tree = wrap_if_needed("return", estimate.tree, *span);
                 estimate
             }
-            corvid_ast::Stmt::Return { value: None, span } => {
+            corvid_ast::Stmt::Return { value: None, span, .. } => {
                 zero_estimate("return", CostNodeKind::Sequence, *span)
             }
             corvid_ast::Stmt::If {

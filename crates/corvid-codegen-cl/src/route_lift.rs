@@ -56,7 +56,7 @@ pub fn lift_prompt_routes(ir: &IrFile) -> Option<IrFile> {
                 retry_max_attempts: None,
                 retry_backoff_ms: None,
                 idempotency_key_param: None,
-                body: IrBlock { stmts: vec![IrStmt::Return { value: Some(guard.clone()), span }], span },
+                body: IrBlock { stmts: vec![IrStmt::Return { value: Some(guard.clone()), span, status: None }], span },
                 span,
                 borrow_sig: None,
             });

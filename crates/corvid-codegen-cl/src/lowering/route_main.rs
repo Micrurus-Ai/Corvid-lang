@@ -158,8 +158,16 @@ fn emit_route_run(
         let begin = module.declare_func_in_func(runtime.action_begin, builder.func);
         builder.ins().call(begin, &[]);
     }
-    let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, true)?
+    let results = super::entry::emit_traced_agent_call_results(builder, module, runtime, agent, func_id, &args, true)?;
+    let result = *results
+        .first()
         .ok_or_else(|| CodegenError::cranelift(format!("route handler `{}` answers nothing", agent.name), agent.span))?;
+    // A page handler returns, beside its page, the refusal it was returned
+    // with (`return status 422 <page>`), 0 for none.
+    let page_status = match (page, results.get(1)) {
+        (true, Some(status)) => *status,
+        _ => builder.ins().iconst(I64, 0),
+    };
     // A stream is answered item by item as Server-Sent Events (NR-4), and
     // released once read; the run records it as `Nothing`, as nothing of
     // it is held whole.
@@ -189,7 +197,7 @@ fn emit_route_run(
     } else {
         let page = builder.ins().iconst(I64, i64::from(page));
         let answered = module.declare_func_in_func(runtime.route_answered, builder.func);
-        builder.ins().call(answered, &[word, plan, plan_len, table, page]);
+        builder.ins().call(answered, &[word, plan, plan_len, table, page, page_status]);
     }
     let (shown_ty, shown) = super::entry::shown_result(builder, module, runtime, &agent.return_ty, result);
     super::entry::emit_trace_run_completed(builder, module, runtime, shown_ty, shown, agent.span)?;
