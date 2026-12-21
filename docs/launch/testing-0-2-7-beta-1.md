@@ -57,7 +57,6 @@ You do not need to report these. Each is in the notes' Known issues.
 - A field cannot be a calendar date; a date is text with a rule of your own.
 - A form posted to a route that waits for approval is shown its receipt as JSON.
 - A route declared `-> json Result<T, E>` answers `200` for an `Err`.
-- An index you wrote by hand under a name of your own is not recognised by the start check.
 - Rarely, a stream left before its end is recorded in a trace after the run completes.
 
 ## How to report what you find
