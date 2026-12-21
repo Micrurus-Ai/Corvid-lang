@@ -129,6 +129,23 @@ pub fn refused_route_form_page_among(forms: &[IrForm], target: &str, record: &Ty
     refused_page(forms, &name, FormTarget::Route(target), FormInput::Record(record), ROUTE_FORM_BUTTON, posted, json, back, types)
 }
 
+/// What a page calls a form posted to a route at `target` (`POST /refunds`):
+/// the words the source put on its button, when the post says which of the
+/// program's `forms` it is ([`posted_form`]) and those words are written;
+/// the name of the route's `record` as words otherwise (`CloseRequest` is
+/// "Close request"); and [`A_ROUTE_FORM`] when neither is known.
+pub fn route_form_name(forms: &[IrForm], target: &str, record: &Type, posted: &str, types: &Types<'_>) -> String {
+    let given = corvid_text::form_values(posted).ok();
+    let own = given.as_ref().and_then(|given| posted_form(forms, given, FormTarget::Route(target)));
+    if let Some(label) = own.and_then(|form| form.label.as_deref()) {
+        return label.to_string();
+    }
+    record_id(record).and_then(|id| types.get(id)).map_or_else(|| A_ROUTE_FORM.to_string(), |declared| readable_label(&declared.name))
+}
+
+/// A route's form whose record is not known, as a page names it.
+pub const A_ROUTE_FORM: &str = "Your request";
+
 /// The id of a record type, declared here or imported.
 fn record_id(record: &Type) -> Option<&corvid_resolve::DefId> {
     match record {
@@ -199,6 +216,21 @@ mod tests {
         for posted in ["book=", "corvid_form=", "corvid_form=Hold+this+book", "corvid_form=%2B1", "corvid_form=+1", "corvid_form=1.0", "corvid_form=0", "corvid_form=4", "corvid_form=99999999999", "corvid_form=1&corvid_form=1"] {
             assert_eq!(found(posted, hold), None, "{posted}");
         }
+    }
+
+    /// A route's form is called by its button's words when the post says
+    /// which form it is, and never by a form of another address.
+    #[test]
+    fn a_route_form_is_named_by_its_own_buttons_words() {
+        let forms = [
+            IrForm { number: 1, target: IrFormTarget::Route("POST /refunds".into()), label: Some("Ask for a refund".into()) },
+            IrForm { number: 2, target: IrFormTarget::Route("POST /books".into()), label: Some("Add book".into()) },
+        ];
+        let types = Types::new();
+        let name = |posted: &str| route_form_name(&forms, "POST /refunds", &Type::Int, posted, &types);
+        assert_eq!(name("corvid_form=1&ticket=7"), "Ask for a refund");
+        assert_eq!(name("corvid_form=2&ticket=7"), A_ROUTE_FORM);
+        assert_eq!(name("ticket=7"), A_ROUTE_FORM);
     }
 
     /// A page reads each entry's `path`, `label` and `message` as they

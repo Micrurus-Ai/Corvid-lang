@@ -338,16 +338,7 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
     let (heading, detail) = if returned_error {
         (format!("{name} returned an error"), returned_error_detail(&json))
     } else if status == 202 {
-        // The address the answer gives to read how it ends, when it is a
-        // path of this server.
-        let poll = text("poll");
-        if poll.starts_with('/') && !poll.starts_with("//") {
-            steps.push((poll, "See where it stands".to_string()));
-        }
-        // No way to the approvals page: the page goes to the person who
-        // made the request, and nobody decides their own approval
-        // (`approval_reviewer::reviewer_of`, separation of duties).
-        ("Sent for approval".to_string(), format!("{name} is waiting for someone to approve it."))
+        return sent_for_approval(&json, &name, back);
     } else if status == 401 {
         steps = sign_in_steps(facts.ways, "Sign in", Some(&back));
         ("Sign in to continue".to_string(), format!("{name} needs you to be signed in."))
@@ -371,6 +362,43 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
         (format!("{name} did not run"), without_position(&refusal_detail(&json, status)).to_string())
     };
     BrowserAnswer { status, location: None, page: Some(page_with_steps(&heading, &detail, &steps, Some(&back))) }
+}
+
+/// The `202` page a browser's form is shown when what it posted waits for
+/// approval, whether an action or a route took it: **Sent for approval**,
+/// that `name` (in words) waits, and **See where it stands** leading to
+/// the receipt's `poll` address.
+fn sent_for_approval(json: &serde_json::Value, name: &str, back: String) -> BrowserAnswer {
+    let mut steps = Vec::new();
+    // The address the answer gives to read how it ends, when it is a path
+    // of this server.
+    let poll = json.get("poll").and_then(serde_json::Value::as_str).unwrap_or("");
+    if poll.starts_with('/') && !poll.starts_with("//") {
+        steps.push((poll.to_string(), "See where it stands".to_string()));
+    }
+    // No way to the approvals page: the page goes to the person who made
+    // the request, and nobody decides their own approval
+    // (`approval_reviewer::reviewer_of`, separation of duties).
+    let page = page_with_steps("Sent for approval", &format!("{name} is waiting for someone to approve it."), &steps, Some(&back));
+    BrowserAnswer { status: 202, location: None, page: Some(page) }
+}
+
+/// True when `json` is the receipt a request is answered with when its
+/// approval was queued ([`crate::approval_answers::queued`]): its `poll` is
+/// the address of its `approval_id`. A route's own `202` that is not one
+/// is the program's answer and is sent as it is.
+fn is_approval_receipt(json: &serde_json::Value) -> bool {
+    let text = |key: &str| json.get(key).and_then(serde_json::Value::as_str);
+    text("approval_id").is_some_and(|id| text("poll") == Some(crate::approval_answers::poll_address(id).as_str()))
+}
+
+/// What a browser's form posted to a route is answered when the route
+/// answered `status` with `json`: the page an action's form is shown
+/// ([`action_form`]) when the request waits for approval, and `None`
+/// otherwise. `name` is what the form is called, in words
+/// ([`crate::refused_form::route_form_name`]).
+pub fn route_form(status: u16, json: &serde_json::Value, name: &str, back: String) -> Option<BrowserAnswer> {
+    (status == 202 && is_approval_receipt(json)).then(|| sent_for_approval(json, name, back))
 }
 
 /// The page a person reads at an approval's address
@@ -458,11 +486,15 @@ pub struct Answered<'a> {
     /// The permissions that action names in `requires`, for the page a
     /// signed-in person without them is shown.
     pub permissions: &'a [String],
+    /// What the form is called, in words, when a route that reads a form
+    /// answered ([`crate::refused_form::route_form_name`]).
+    pub route_form: Option<&'a str>,
 }
 
 /// The answer a browser gets in place of `answered`, or `None` to send
 /// `answered` as it is. A request that did not ask for a page is never
-/// changed. A form posted to an action gets [`action_form`]'s answer.
+/// changed. A form posted to an action gets [`action_form`]'s answer, and
+/// one posted to a route that waits for approval [`route_form`]'s.
 /// Any other failure whose body is JSON becomes [`failure_page`], or
 /// [`sign_in`]'s answer when nobody is signed in and `ways` has a way.
 ///
@@ -482,6 +514,9 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
             let facts = ActionFacts { permissions: answered.permissions, ways };
             return Some(action_form(answered.status, json, returned_error, action, back(), &facts));
         }
+    }
+    if let Some(name) = answered.route_form.filter(|_| answered.status == 202 && is_form(asked.content_type) && is_json(answered.content_type)) {
+        return route_form(answered.status, &json(), name, back());
     }
     if !(400..600).contains(&answered.status) || !is_json(answered.content_type) {
         return None;
@@ -629,7 +664,7 @@ mod tests {
 
     #[test]
     fn only_a_request_that_asked_for_a_page_is_answered_one() {
-        let failed = Answered { status: 500, content_type: Some("application/json"), body: r#"{"error":"handler_failed","detail":"It <broke>."}"#, action: None, permissions: &[] };
+        let failed = Answered { status: 500, content_type: Some("application/json"), body: r#"{"error":"handler_failed","detail":"It <broke>."}"#, action: None, permissions: &[], route_form: None };
         let browser = Asked { accept: Some("text/html,*/*;q=0.8"), host: Some("app.test"), referer: Some("http://app.test/list?page=2"), ..Asked::default() };
         assert_eq!(for_browser(&Asked { accept: Some("*/*"), ..browser }, &failed, &[], None), None);
         let page = for_browser(&browser, &failed, &[], None).expect("a page");
@@ -643,7 +678,7 @@ mod tests {
 
     #[test]
     fn nobody_signed_in_is_shown_where_to_sign_in() {
-        let refused = Answered { status: 401, content_type: Some("application/json"), body: r#"{"error":"unauthenticated"}"#, action: None, permissions: &[] };
+        let refused = Answered { status: 401, content_type: Some("application/json"), body: r#"{"error":"unauthenticated"}"#, action: None, permissions: &[], route_form: None };
         let loading = Asked { loading_a_page: true, accept: Some("text/html"), ..Asked::default() };
         let ways = ["/auth/google/login".to_string()];
         let there = for_browser(&loading, &refused, &ways, None).expect("a redirect");
@@ -657,7 +692,7 @@ mod tests {
     #[test]
     fn a_form_posted_to_an_action_goes_back_or_says_what_happened() {
         let form = Asked { accept: Some("text/html"), content_type: Some("application/x-www-form-urlencoded"), host: Some("app.test"), referer: Some("http://app.test/board"), ..Asked::default() };
-        let ran = Answered { status: 200, content_type: Some("application/json"), body: r#"{"tag":"err","err":"Too late"}"#, action: Some(("rename", false)), permissions: &[] };
+        let ran = Answered { status: 200, content_type: Some("application/json"), body: r#"{"tag":"err","err":"Too late"}"#, action: Some(("rename", false)), permissions: &[], route_form: None };
         let back = for_browser(&form, &ran, &[], None).expect("a redirect");
         assert_eq!((back.status, back.location.as_deref()), (303, Some("/board")));
         let returned = for_browser(&form, &Answered { action: Some(("rename", true)), ..ran }, &[], None).expect("a page");
@@ -814,7 +849,7 @@ mod tests {
     /// "Forbidden" and a "Back" to the page that had just refused them.
     #[test]
     fn a_page_the_person_may_not_open_says_why_and_leads_somewhere_else() {
-        let refused = Answered { status: 403, content_type: Some("application/json"), body: r#"{"error":"insufficient authority"}"#, action: None, permissions: &[] };
+        let refused = Answered { status: 403, content_type: Some("application/json"), body: r#"{"error":"insufficient authority"}"#, action: None, permissions: &[], route_form: None };
         let ways = ["/auth/google/login".to_string()];
         let opening = |path, referer| Asked { loading_a_page: true, accept: Some("text/html"), host: Some("app.test"), referer, path: Some(path), ..Asked::default() };
         let html = |asked: &Asked<'_>| for_browser(asked, &refused, &ways, None).expect("a page").page.expect("a page");
@@ -849,5 +884,27 @@ mod tests {
         // An address that is not a path of this server is never a link.
         let elsewhere = form_page(202, serde_json::json!({ "poll": "//evil.example/x" }), &ActionFacts::default());
         assert!(!elsewhere.contains("evil.example"), "{elsewhere}");
+    }
+
+    /// A browser's form posted to a route behind `@approval` was shown the
+    /// `202` receipt as raw JSON. It is shown the page an action's form is.
+    #[test]
+    fn a_routes_form_sent_for_approval_is_shown_the_same_page() {
+        let receipt = crate::approval_answers::queued("serve-4-0").to_string();
+        let form = Asked { accept: Some("text/html"), content_type: Some("application/x-www-form-urlencoded"), host: Some("app.test"), referer: Some("http://app.test/refunds/new"), ..Asked::default() };
+        let waited = Answered { status: 202, content_type: Some("application/json"), body: &receipt, action: None, permissions: &[], route_form: Some("Ask for a refund") };
+        let answer = for_browser(&form, &waited, &[], None).expect("a page");
+        assert_eq!((answer.status, &answer.location), (202, &None));
+        let page = answer.page.clone().expect("a page");
+        assert!(page.contains("<h1>Sent for approval</h1>") && page.contains("Ask for a refund is waiting for someone to approve it."), "{page}");
+        assert!(page.contains("<a href=\"/__approvals/serve-4-0\">See where it stands</a>") && page.contains("<a href=\"/refunds/new\">Back</a>"), "{page}");
+        assert!(!page.contains("approval_id") && !page.contains("Open approvals"), "{page}");
+        // The same as an action's form, word for word but the name.
+        let action = for_browser(&form, &Answered { action: Some(("ask_for_a_refund", false)), route_form: None, ..waited }, &[], None).expect("a page");
+        assert_eq!(action, answer);
+        // A program, and a route's own 202 that is no approval, keep the JSON.
+        assert_eq!(for_browser(&Asked { accept: Some("application/json"), ..form }, &waited, &[], None), None);
+        let own = Answered { body: r#"{"approval_id":"mine","poll":"/elsewhere"}"#, ..waited };
+        assert_eq!(for_browser(&form, &own, &[], None), None);
     }
 }

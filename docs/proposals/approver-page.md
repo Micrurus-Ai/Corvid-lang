@@ -95,7 +95,7 @@ Where each part the readiness list names stands:
 
 | Part | State |
 |---|---|
-| The person who asked sees only a notice with the approval's id | Done for an action's form: **Sent for approval** and **See where it stands**, a page in words (#779, #915). A form posted to a *route* that waits is still shown the `202` JSON; filed as readiness 252. |
+| The person who asked sees only a notice with the approval's id | Done for an action's form: **Sent for approval** and **See where it stands**, a page in words (#779, #915). A form posted to a *route* that waits is shown the same page, on both servers, since readiness 252. |
 | A signed-out browser is refused | Done: sent to sign in and back (#852). Held on a built server too by `a_built_server_shows_the_approval_pages_as_corvid_serve_does`, from this slice. |
 | Arguments shown as JSON | Done in this slice: see "Arguments in words". |
 | The approver is not told something waits | Open. Decided below; it waits on the component. |
