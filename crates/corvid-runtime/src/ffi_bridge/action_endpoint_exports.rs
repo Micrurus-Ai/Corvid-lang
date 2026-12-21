@@ -90,6 +90,12 @@ impl ActionEntry {
     pub(super) fn form(&self) -> Option<&ActionForm> {
         self.form.as_ref()
     }
+
+    /// The `where` rule written on the input parameter `name`: the one the
+    /// parameter is read holding, so a form drawn again draws it too.
+    pub(super) fn parameter_rule(&self, name: &str) -> Option<&corvid_ast::Refinement> {
+        self.params.iter().find(|param| param.name == name).and_then(|param| param.rule.as_ref())
+    }
 }
 
 /// An action's form as the route table carries it: its one input record,
