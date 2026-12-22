@@ -48,10 +48,17 @@ Lists the signed-in person's own activity in their tenant, newest first, up to `
 - **`confirmation`:** `null` when none was needed. Otherwise `status` is `pending`, `confirmed`, `declined`, `expired` or `revoked`; when the grant was revoked before the person confirmed, the confirmation is dropped and answers `410`. While `pending`, it also carries `id`, the waiting request's ID that `POST /__confirmations/<id>/confirm` and `/decline` name, and `expires_ms`; both are gone once the person decides.
 - **`approval`:** `null` when none was needed. Otherwise `{status, reviewer, at_ms}`, with `status` `pending`, `approved`, `denied` or `expired`.
 - **`execution`:** one of:
-  - `{"status": "pending"}`;
+  - `{"status": "pending"}`, while it waits or runs;
   - `{"status": "succeeded", "at_ms", "result"}`;
   - `{"status": "failed", "at_ms", "error"}`, where a declared error result is its JSON form and any other failure is `{"public": "..."}`;
   - `{"status": "refused", "at_ms", "reason"}`, for a check that stopped it before it ran.
+
+  An action that answers a stream stays `pending` while its stream is sent, and is written once, when the stream ends, with `items_sent`, the number of items sent:
+  - `{"status": "succeeded", "at_ms", "result": null, "items_sent"}` after the `completed` event; a stream has no single answer, so `result` is `null`;
+  - `{"status": "failed", "at_ms", "error": {"public": "..."}, "items_sent"}` after the `failed` event, with that event's sentence;
+  - `{"status": "cancelled", "at_ms", "reason": "the caller left before the stream ended", "items_sent"}` when the caller went away first.
+
+  Both servers write it with `corvid_runtime::activity::Execution::streamed`. Under `corvid serve` it is built; a built server's half is the built server's work on the stream path.
 - **`undo`:** `null` when the change cannot be undone. Otherwise `{"available": true}` while it can be, or `{"status": "undone", "by", "at_ms"}`, or `{"status": "conflict", "at_ms", "current": [rows]}` after an undo that found a newer edit.
 
 ### `GET /__activity/<id>`

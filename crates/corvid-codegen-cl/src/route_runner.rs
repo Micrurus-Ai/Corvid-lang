@@ -187,6 +187,9 @@ pub enum RunnerBody {
     Form(Vec<(String, QueryFieldShape)>, String),
     /// An action's input: JSON or a form, as the call's media type says.
     Action,
+    /// `body Bytes`: the bytes exactly as they arrived, whatever their
+    /// media type, as `corvid serve` hands them over.
+    Bytes,
     /// `body Upload<Format>`: the first file part of a multipart request,
     /// read by the runtime's one reader under the route's policy.
     Upload(RunnerUpload),
@@ -209,6 +212,7 @@ impl RunnerBody {
             RunnerBody::Json => "json",
             RunnerBody::Form(..) => "form",
             RunnerBody::Action => "action",
+            RunnerBody::Bytes => "bytes",
             RunnerBody::Upload(_) => "upload",
         }
     }
@@ -395,7 +399,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     let body = match &route.body_ty {
         None => None,
         Some(_) if upload.is_some() => upload.map(RunnerBody::Upload),
-        Some(Type::Bytes) => return Err("a `Bytes` body runs under `corvid serve` only for now".into()),
+        Some(Type::Bytes) => Some(RunnerBody::Bytes),
         Some(body_ty) if route.form_encoded => Some(RunnerBody::Form(record_fields(ir, body_ty, plain, "form", "a form")?, form_plan(ir, body_ty)?)),
         Some(body_ty) => {
             if !crate::native_json_encodable_type(body_ty, &ir.types) {
@@ -492,6 +496,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     Some(RunnerBody::Form(fields, _)) => Some(fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>()),
                     _ => None,
                 },
+                "bytes": matches!(route.body, Some(RunnerBody::Bytes)),
                 "form_plan": match &route.body {
                     Some(RunnerBody::Form(_, plan)) => Some(plan),
                     _ => None,

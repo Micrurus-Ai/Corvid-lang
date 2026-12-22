@@ -522,3 +522,24 @@ fn an_answer_writes_each_refused_value_as_it_was_sent() {
     let plain = RefusedInput::new("invalid_body", vec![Refused::from_decoder(Sent::Body, &text)]).unwrap();
     assert_eq!(plain.to_json_text(), plain.to_json().to_string());
 }
+
+/// A refused value whose text as sent a JSON reader cannot read back
+/// (`1e400`, out of a 64-bit float's range) is left out of the entry, so
+/// every reader can read the answer; `found` names the number as sent.
+/// So is a list or record holding one. The stand-in it was read as is
+/// never written in its place.
+#[test]
+fn a_value_no_json_reader_can_read_back_is_left_out() {
+    let sent = crate::sent_json::SentJson::read(br#"{"a": 1e400, "b": [1, -1e400], "c": 1e-500}"#).unwrap();
+    let refused = sent.reading(|json| {
+        ["a", "b", "c"].map(|key| JsonDecodeError::new(key, "Float", format!("the number {key}")).of_value(&json[key]))
+    });
+    let answer = RefusedInput::new("invalid_body", refused.iter().map(|error| Refused::from_decoder(Sent::Body, error)).collect()).unwrap();
+    let written = answer.to_json_text();
+    let read: serde_json::Value = serde_json::from_str(&written).unwrap_or_else(|error| panic!("{error}: {written}"));
+    assert!(read["refused"][0].get(VALUE_KEY).is_none(), "{written}");
+    assert!(read["refused"][1].get(VALUE_KEY).is_none(), "{written}");
+    // A number a reader reads back, though not as written, is kept as sent.
+    assert!(written.contains(r#""value":1e-500}"#), "{written}");
+    assert!(!written.contains("0.0"), "the stand-in is never written: {written}");
+}
