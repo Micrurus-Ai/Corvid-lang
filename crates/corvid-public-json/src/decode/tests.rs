@@ -662,3 +662,24 @@ fn a_refused_number_is_named_as_it_was_sent() {
     let mut builder = Counting::default();
     assert!(sent.reading(|json| decode(json, &Type::Int, &HashMap::new(), UnknownFields::Reject, &mut builder)).is_ok());
 }
+
+#[test]
+fn a_float_sent_a_number_that_reads_as_zero_is_refused_as_sent() {
+    let read = |text: &str| {
+        let sent = crate::sent_json::SentJson::read(text.as_bytes()).unwrap();
+        let mut builder = Counting::default();
+        sent.reading(|json| decode_every_refusal(json, &Type::Float, &HashMap::new(), UnknownFields::Reject, &mut builder)).map(|_| ())
+    };
+    for number in ["1e-500", "-1e-500", "2e-324"] {
+        let error = read(number).expect_err(number);
+        assert_eq!(error.found, format!("the number {number}, too near zero to hold"), "`{number}`");
+        assert_eq!(error.value_as_sent.as_deref(), Some(number), "`{number}`");
+        assert_eq!(error.why.message(), "Write 0, or a number no nearer to zero than 5e-324.", "`{number}`");
+    }
+    for number in ["0", "-0", "0.0", "-0.0", "0e5", "0.000", "1e-320", "5e-324", "0.1"] {
+        assert!(read(number).is_ok(), "`{number}`");
+    }
+    // A `Value` not read from text has no text to read: it is taken as held.
+    let mut builder = Counting::default();
+    assert!(decode(&serde_json::json!(0.0), &Type::Float, &HashMap::new(), UnknownFields::Reject, &mut builder).is_ok());
+}

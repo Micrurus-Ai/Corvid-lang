@@ -146,7 +146,7 @@ program. HTTP request bodies and JSON replies, `T.from_json` and
 | Corvid | JSON |
 | --- | --- |
 | `Int` | integer; a fractional or out-of-range number is an error |
-| `Float` | number; an integer is accepted |
+| `Float` | number; an integer is accepted. A number that is not zero but is too near zero for a `Float` to hold (`1e-500`) is an error, never read as `0.0`; a number a `Float` holds only rounded (`0.1`, `1e-320`) is read rounded |
 | `String`, `Bool` | string, boolean |
 | `Nothing` | `null` |
 | record | object with one key per field |
