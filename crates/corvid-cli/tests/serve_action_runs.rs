@@ -568,6 +568,33 @@ async fn a_streamed_run_past_what_a_run_keeps_ends_as_its_stream_did() {
     assert!(!record.to_string().contains("the caller left"), "nobody left: {record}");
 }
 
+/// A run whose answer, not a stream, comes to more than a run keeps (8 MB)
+/// ends as its action did, `succeeded` with the status it answered, and its
+/// result says the answer was not kept and how large it was: never an empty
+/// body given as if it were the answer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_runs_answer_past_what_a_run_keeps_says_so() {
+    let (provider, served, ana, _) = serve().await;
+    let items: Vec<String> = (0..10).map(|n| format!("large {n}")).collect();
+    let answer_at_least = (items.len() * LARGE_ANSWER_BYTES) as u64;
+    assert!(answer_at_least > 8 * 1024 * 1024, "the answer outgrows what a run keeps");
+    let receipt = start(&served, "summarize_each", json!({ "items": items }), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    let ended = run_status(&served, &run, &ana).await;
+    assert_eq!(last["state"], "succeeded", "the action answered, so the run succeeded: {last} {ended}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 10, "every item was asked for");
+    assert_eq!(ended["result"]["status"], 200, "the status is the one the action answered: {ended}");
+    let body = &ended["result"]["body"];
+    assert_ne!(body, &json!(""), "an empty body is not given as the answer: {ended}");
+    assert!(
+        body["answer_not_kept"].as_str().is_some_and(|why| why.contains("8 MB")),
+        "the result says the answer was not kept, and why: {ended}"
+    );
+    assert!(body["answer_bytes"].as_u64().is_some_and(|bytes| bytes > answer_at_least), "the result says how large the answer was: {ended}");
+}
+
 /// Cancel a run CR-1: the person who started a fan-out cancels it while an
 /// item is held. The held item finishes, as nothing in flight is
 /// interrupted; the items not yet started never start; the run ends

@@ -112,6 +112,17 @@ pub struct ContractRetries {
     pub kept_seconds: u64,
 }
 
+impl ContractRetries {
+    /// The header a call to `action` names its attempt with, or `None`
+    /// when the action takes no key: one that needs no sign-in, whose
+    /// callers cannot be told apart, and one that answers a stream, which
+    /// is sent as it is made and not kept to be sent again. Both servers
+    /// refuse a key on either, `400`.
+    pub fn key_for(&self, action: &ContractAction) -> Option<String> {
+        (action.policy.is_some() && !action.callable.capabilities.streaming).then(|| self.header.clone())
+    }
+}
+
 /// The `retries answered for:` a server declares, as the contract lists it.
 fn contract_retries(file: &File) -> Option<ContractRetries> {
     file.decls.iter().find_map(|decl| match decl {
@@ -724,9 +735,17 @@ pub struct ContractAction {
     /// mean a query or several calls (frontend's choice, review item 20).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retired: Option<String>,
+    /// The header a call names its attempt with, `Idempotency-Key`, when a
+    /// retried call of this action is answered once (RA-1). Absent when it
+    /// takes no key: the server declares no `retries answered for:`, the
+    /// action needs no sign-in (its callers cannot be told apart), or it
+    /// answers a stream (sent as it is made, never kept). A key sent where
+    /// this is absent is refused, `400`. See [`ContractRetries::key_for`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_key: Option<String>,
 }
 
-/// How a caller follows a run of an action: the `Prefer` token that asks
+/// How a caller follows a run of an action:the `Prefer` token that asks
 /// for a run receipt, and the status and progress URLs, with `{run}` for the
 /// receipt's run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1026,6 +1045,7 @@ pub fn emit_application_contract(
                     }),
                     progress: contract_policy(&spec.policy).is_some().then(ContractActionProgress::served),
                     retired: a.retired.as_ref().map(|retired| retired.reason.clone()),
+                    retry_key: None,
                 }
             }),
             _ => None,
@@ -1092,6 +1112,12 @@ pub fn emit_application_contract(
         costs.fill(prompt);
     }
     let models = pricing.models();
+    let retries = contract_retries(file);
+    if let Some(retries) = &retries {
+        for action in &mut actions {
+            action.retry_key = retries.key_for(action);
+        }
+    }
 
     ApplicationContract {
         contract_version: CONTRACT_VERSION,
@@ -1108,7 +1134,7 @@ pub fn emit_application_contract(
         connectors,
         models,
         schedules: contract_schedules(file),
-        retries: contract_retries(file),
+        retries,
         connector_wire,
     }
 }
@@ -3316,5 +3342,29 @@ agent internal_helper(x: String) -> String:
 ",
         );
         assert!(contract.agents.is_empty(), "private agents must not leak");
+    }
+
+    /// Each action says whether it takes a retry key: one that needs a
+    /// sign-in and answers once does; one that answers a stream, or needs
+    /// no sign-in, does not, and neither does any action of a program that
+    /// declares no `retries answered for:`.
+    #[test]
+    fn each_action_says_whether_it_takes_a_retry_key() {
+        let program = |server: &str| {
+            format!("identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n\naction move_card(card: Int) -> String requires authenticated:\n    return \"moved\"\n\naction count(from: Int) -> Stream<Int> requires authenticated:\n    yield from\n\naction ping() -> String requires anyone:\n    return \"pong\"\n{server}")
+        };
+        let keys = |contract: &ApplicationContract| {
+            contract.actions.iter().map(|action| (action.callable.name.clone(), action.retry_key.clone())).collect::<Vec<_>>()
+        };
+        let declared = contract_for(&program("\ntraces: none\n\nserver app:\n    retries answered for: 24 hours\n"));
+        assert_eq!(
+            keys(&declared),
+            vec![("move_card".to_string(), Some("Idempotency-Key".to_string())), ("count".to_string(), None), ("ping".to_string(), None)]
+        );
+        let json = serde_json::to_value(&declared).unwrap();
+        assert_eq!(json["actions"][0]["retry_key"], "Idempotency-Key");
+        assert!(json["actions"][1].get("retry_key").is_none(), "a streamed action lists no key: {}", json["actions"][1]);
+        let undeclared = contract_for(&program(""));
+        assert!(keys(&undeclared).iter().all(|(_, key)| key.is_none()), "{:?}", keys(&undeclared));
     }
 }

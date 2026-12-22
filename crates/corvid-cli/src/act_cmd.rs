@@ -41,9 +41,11 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             let generated_at = String::new();
             match corvid_driver::compile_to_application_contract_with_config(&source, &file.display().to_string(), &generated_at, config.as_ref()) {
                 Ok(contract) => {
-                    // A server that answers retried calls once (RA-2) gets a
-                    // key, so the command can safely send the call again.
-                    retries_header = contract.retries.as_ref().map(|retries| retries.header.clone());
+                    // An action the server answers once when retried (RA-2)
+                    // gets a key, so the command can safely send the call
+                    // again; one that takes no key (it answers a stream, or
+                    // needs no sign-in) is sent once, without one.
+                    retries_header = contract.actions.iter().find(|declared| declared.callable.name == action).and_then(|declared| declared.retry_key.clone());
                     let durable = contract.durable_action_names();
                     crate::action_calls::catalog_marking_durable(&ir, &|name| durable.iter().any(|d| d == name))?
                 }

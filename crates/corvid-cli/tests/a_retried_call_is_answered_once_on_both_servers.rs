@@ -8,7 +8,8 @@
 //! with its own data directory, and the same calls are answered alike:
 //! the first call, its retry, the key reused for another input, another
 //! person's call with the same key, a key on an action that needs no
-//! sign-in, and a key that is not one. The built server serves each call
+//! sign-in, a key that is not one, and a key on an action that answers a
+//! stream, which is refused and kept nowhere. The built server serves each call
 //! in a process of its own, so several retries sent at once run the action
 //! once there too, and a restart keeps what was answered. Nothing kept
 //! holds the caller's session.
@@ -133,6 +134,15 @@ fn the_calls(port: u16, ana: &[(String, String)], bo: &[(String, String)]) -> Ve
     ]
 }
 
+/// A keyed call to the streaming action, sent twice with the same key; how
+/// many calls the person's history holds after them; and the same call sent
+/// without a key.
+fn the_streamed_calls(port: u16, ana: &[(String, String)]) -> (Vec<Answered>, usize, Answered) {
+    let keyed_calls = (0..2).map(|_| call(port, "count", json!({"from": 1}), &keyed(ana, "count-1"))).collect();
+    let runs = history(port, ana);
+    (keyed_calls, runs, call(port, "count", json!({"from": 1}), ana))
+}
+
 #[test]
 fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -144,10 +154,12 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     let served = serve(dir.path(), &serve_data);
     let from_serve = the_calls(served.1, &serve_ana, &serve_bo);
     let serve_runs = (history(served.1, &serve_ana), history(served.1, &serve_bo));
+    let serve_streamed = the_streamed_calls(served.1, &serve_ana);
     drop(served);
     let server = built(dir.path(), &built_data);
     let from_built = the_calls(server.1, &built_ana, &built_bo);
     let built_runs = (history(server.1, &built_ana), history(server.1, &built_bo));
+    let built_streamed = the_streamed_calls(server.1, &built_ana);
 
     let codes: Vec<(u16, bool, Option<&str>)> = from_serve.iter().map(|answer| (answer.status, answer.replayed, answer.body["error"].as_str())).collect();
     assert_eq!(
@@ -168,27 +180,30 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     assert_eq!(serve_runs, (2, 1), "ana's keyed call ran once, and her unkeyed call once more; bo's key is his own");
     assert_eq!(built_runs, serve_runs, "the built server ran each action as often as corvid serve");
 
+    // A keyed call to an action that answers a stream is refused before it
+    // runs: a stream is sent as it is made, and is not kept to be sent
+    // again. Nothing is kept, so the same call again gets the same refusal,
+    // not a replay, and the action runs only when sent without the key.
+    let refusal = Answered {
+        status: 400,
+        replayed: false,
+        media_type: Some("application/json".into()),
+        body: json!({"error": "retry_key_on_a_stream", "detail": "a call that answers a stream cannot be retried by key; send it without `Idempotency-Key`"}),
+    };
+    let (keyed_calls, runs_after_keyed, unkeyed) = &serve_streamed;
+    assert_eq!(keyed_calls, &vec![refusal.clone(), refusal], "corvid serve refuses a keyed call to a stream, twice alike");
+    assert_eq!(*runs_after_keyed, serve_runs.0, "the refused calls neither ran nor were recorded");
+    assert_eq!((unkeyed.status, unkeyed.media_type.as_deref()), (200, Some("text/event-stream")), "without a key the stream is sent: {unkeyed:?}");
+    assert_eq!((&built_streamed.0, built_streamed.1), (&serve_streamed.0, serve_streamed.1), "the built server refuses as corvid serve does");
+    assert_eq!((built_streamed.2.status, &built_streamed.2.media_type), (unkeyed.status, &unkeyed.media_type), "and streams the unkeyed call alike");
+
     // Kept in the data directory, so a retry after a restart is still
     // answered once.
     drop(server);
     let server = built_again(dir.path(), &built_data);
     let after_restart = call(server.1, "move_card", json!({"card": 3, "to": "Done"}), &keyed(&built_ana, "move-3-done"));
     assert_eq!(after_restart, from_built[1], "kept across a restart");
-    assert_eq!(history(server.1, &built_ana), 2, "still run once");
-
-    // A keyed call to an action that answers a stream is refused before it
-    // runs: a stream is sent as it is made, and is not kept to be sent
-    // again. `corvid serve` refuses it the same way once its half is built
-    // (readiness 295); until then only the built server is held to it.
-    let streamed = call(server.1, "count", json!({"from": 1}), &keyed(&built_ana, "count-1"));
-    assert_eq!(
-        (streamed.status, streamed.body.clone()),
-        (400, json!({"error": "retry_key_on_a_stream", "detail": "a call that answers a stream cannot be retried by key; send it without `Idempotency-Key`"})),
-        "{streamed:?}"
-    );
-    assert_eq!(history(server.1, &built_ana), 2, "the refused call neither ran nor was recorded");
-    let unkeyed = call(server.1, "count", json!({"from": 1}), &built_ana);
-    assert_eq!((unkeyed.status, unkeyed.media_type.as_deref()), (200, Some("text/event-stream")), "without a key the stream is sent: {unkeyed:?}");
+    assert_eq!(history(server.1, &built_ana), 3, "still run once, with the one unkeyed stream");
 
     // What is kept never holds the caller's session.
     for data in [&serve_data, &built_data] {
