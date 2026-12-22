@@ -565,11 +565,18 @@ mod json_key_tests {
 impl Field {
     /// Bounds a browser can represent exactly in a native integer control.
     pub fn browser_integer_bounds(&self) -> Option<(i64, i64)> {
-        let (min, max) = self.refinement.as_ref()?.int_bounds()?;
-        const LIMIT: i64 = (1 << 53) - 1;
-        (matches!(&self.ty, TypeRef::Named { name, .. } if name.name == "Int")
-            && -LIMIT <= min && min <= max && max <= LIMIT).then_some((min, max))
+        let bounds = browser_integer_range(self.refinement.as_ref()?)?;
+        matches!(&self.ty, TypeRef::Named { name, .. } if name.name == "Int").then_some(bounds)
     }
+}
+
+/// The range `rule` gives an `Int`, or the `Int` an `Option` holds, when a
+/// browser holds every whole number in it exactly: a page script's number
+/// is a double, exact up to 2^53 - 1 either way.
+pub fn browser_integer_range(rule: &Refinement) -> Option<(i64, i64)> {
+    let (min, max) = rule.int_bounds()?;
+    const LIMIT: i64 = (1 << 53) - 1;
+    (-LIMIT <= min && min <= max && max <= LIMIT).then_some((min, max))
 }
 
 /// `@upload(max_mb: N, retention_days: N, mime: "a/b, c/d")` on an

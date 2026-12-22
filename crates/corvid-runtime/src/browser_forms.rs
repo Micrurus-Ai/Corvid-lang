@@ -524,9 +524,9 @@ fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str
 
 /// The fields a page script reads for the record `record` holding
 /// `initial`, by path (`settings.volume`): a bounded `Int` as
-/// `["integer", value, min, max]`, and a text, truth or choice field as
-/// `["field", its JSON schema and value]`. A nested record is listed
-/// field by field under its own name.
+/// `["integer", value, min, max]`, and any other field as `["field", its
+/// description]` ([`described_field`]). A nested record is listed field
+/// by field under its own name.
 pub fn browser_fields(record: DefId, initial: &J, types: &Types<'_>) -> Result<Vec<(String, Vec<String>)>, String> {
     let mut fields = Vec::new();
     collect_browser_fields(record, initial, types, "", &mut fields)?;
@@ -552,32 +552,76 @@ fn collect_browser_fields(record: DefId, initial: &J, types: &Types<'_>, prefix:
                 let n = value.as_i64().ok_or_else(invalid)?;
                 vec!["integer".into(), n.to_string(), min.to_string(), max.to_string()]
             }
-            ty => {
-                let (schema, initial) = match ty {
-                    Type::String => {
-                        let mut schema = json!({"type":"string"});
-                        if let Some((min, max)) = field.refinement.as_ref().and_then(corvid_ast::Refinement::length_bounds) {
-                            schema["minLength"] = json!(min);
-                            schema["maxLength"] = json!(max);
-                        }
-                        if field.refinement.as_ref().is_some_and(corvid_ast::Refinement::refuses_blank) {
-                            schema["pattern"] = json!(corvid_ast::NOT_BLANK_PATTERN);
-                        }
-                        (schema, json!(value.as_str().ok_or_else(invalid)?))
-                    }
-                    Type::Bool => (json!({"type":"boolean"}), json!(value.as_bool().ok_or_else(invalid)?)),
-                    Type::Struct(id) => {
-                        let choice = types.get(id).ok_or_else(invalid)?;
-                        let names: Vec<_> = choice.variants.iter().map(|v| &v.name).collect();
-                        let chosen = value.get("variant").and_then(J::as_str).ok_or_else(invalid)?;
-                        (json!({"type":"string","enum":names}), json!(chosen))
-                    }
-                    _ => return Err(invalid()),
-                };
-                vec!["field".into(), json!({"name":path,"schema":schema,"value":initial}).to_string()]
-            }
+            _ => vec!["field".into(), described_field(&path, field, value, types)?.to_string()],
         };
         fields.push((path, row));
     }
     Ok(())
+}
+
+/// One field as the page script is handed it: its path as `name`, the
+/// label its control is drawn with (as a form's is), the JSON schema of
+/// what it holds, its `value`, and in `refused` the one sentence that
+/// says what to write when a value is refused, the sentence a posted form
+/// says for that field
+/// (`corvid_public_json::refusal_words::Why::message`).
+///
+/// A text, a truth or a choice of plain options, or an `Int` or any of
+/// those inside an `Option`. An optional field's schema is its inner
+/// type's, rule included, that may also be `null`, which is how it holds
+/// nothing: a JSON schema's `minLength`, `minimum` and `enum` hold a value
+/// only when there is one, as the rule on an `Option` does.
+fn described_field(path: &str, field: &corvid_ir::IrField, value: &J, types: &Types<'_>) -> Result<J, String> {
+    use corvid_ast::Measured;
+    use corvid_public_json::refusal_words::{Kind as Written, Why};
+    let invalid = || INVALID_BROWSER_STATE.to_string();
+    let optional = matches!(field.ty, Type::Option(_));
+    let rule = field.refinement.as_ref();
+    let held = !(optional && value.is_null());
+    let (mut schema, initial, written, measured) = match field.ty.ruled() {
+        Type::String => {
+            let mut schema = json!({"type":"string"});
+            if let Some((min, max)) = rule.and_then(corvid_ast::Refinement::length_bounds) {
+                schema["minLength"] = json!(min);
+                schema["maxLength"] = json!(max);
+            }
+            if rule.is_some_and(corvid_ast::Refinement::refuses_blank) {
+                schema["pattern"] = json!(corvid_ast::NOT_BLANK_PATTERN);
+            }
+            let initial = if held { json!(value.as_str().ok_or_else(invalid)?) } else { J::Null };
+            (schema, initial, Written::Text, Measured::Characters)
+        }
+        // A whole number held by itself is a slider's, listed as an
+        // `integer` row; one inside an `Option` may be left empty, which a
+        // slider cannot be, so it is described like any other field.
+        Type::Int if optional => {
+            let (min, max) = rule.and_then(corvid_ast::browser_integer_range).ok_or_else(invalid)?;
+            let initial = if held { json!(value.as_i64().ok_or_else(invalid)?) } else { J::Null };
+            (json!({"type":"integer","minimum":min,"maximum":max}), initial, Written::WholeNumber, Measured::Number)
+        }
+        Type::Bool => {
+            let initial = if held { json!(value.as_bool().ok_or_else(invalid)?) } else { J::Null };
+            (json!({"type":"boolean"}), initial, Written::TrueOrFalse, Measured::Number)
+        }
+        Type::Struct(id) => {
+            let choice = types.get(id).filter(|choice| !choice.variants.is_empty()).ok_or_else(invalid)?;
+            let names: Vec<String> = choice.variants.iter().map(|v| v.name.clone()).collect();
+            let initial = if held { json!(value.get("variant").and_then(J::as_str).ok_or_else(invalid)?) } else { J::Null };
+            (json!({"type":"string","enum":names}), initial, Written::Choice(names), Measured::Number)
+        }
+        _ => return Err(invalid()),
+    };
+    if optional {
+        let inner = schema["type"].take();
+        schema["type"] = json!([inner, "null"]);
+        if let Some(options) = schema.get_mut("enum").and_then(J::as_array_mut) {
+            options.push(J::Null);
+        }
+    }
+    let refused = match rule {
+        Some(rule) => Why::rule(rule, measured),
+        None => Why::NotA(written),
+    };
+    let label = field.label.clone().unwrap_or_else(|| readable_label(&field.name));
+    Ok(json!({"name": path, "label": label, "schema": schema, "value": initial, "refused": refused.message()}))
 }

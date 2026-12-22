@@ -56,6 +56,8 @@ if (!customElements.get("corvid-record-projection")) {
         const kinds = fields.map(field => {
           const type = model.properties[field]?.type;
           if (!type) throw Error("Unknown projection field " + field);
+          // A field that may hold nothing has no handler argument yet.
+          if (Array.isArray(type)) throw Error("A projection cannot read the optional field " + field + " yet.");
           return {integer: "i64", boolean: "i32", string: "string"}[type];
         });
         function handler(name, inputs, outputs) {

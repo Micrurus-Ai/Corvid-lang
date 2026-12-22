@@ -375,6 +375,69 @@ for (const region of document.querySelectorAll("[data-local-selection]")) {
   }
 }
 
+// A field's JSON schema names one type, or a type and "null" for an
+// optional field, which may hold nothing. Its other keys describe the
+// value when there is one.
+function fieldType(spec) {
+  return Array.isArray(spec.type) ? spec.type.find(type => type !== "null") : spec.type;
+}
+
+function fieldIsOptional(spec) {
+  return Array.isArray(spec.type) && spec.type.includes("null");
+}
+
+// Whether `value` is one the field described by `spec` holds: what the
+// server's check of the same field admits, written from the same schema.
+function fieldAdmits(spec, value) {
+  if (value === null) return fieldIsOptional(spec);
+  const type = fieldType(spec);
+  if (type === "integer") {
+    return Number.isSafeInteger(value) && value >= spec.minimum && value <= spec.maximum;
+  }
+  if (type === "boolean") return typeof value === "boolean";
+  if (type !== "string" || typeof value !== "string") return false;
+  const length = Array.from(value).length;
+  return (!spec.enum || spec.enum.includes(value)) &&
+    length >= (spec.minLength ?? 0) && length <= (spec.maxLength ?? Infinity);
+}
+
+// The control a field is edited with. An optional field's control may be
+// left empty, and is never required: a whole number is a number field,
+// a truth or a choice a list whose first option is empty.
+function fieldControl(spec) {
+  const type = fieldType(spec);
+  const optional = fieldIsOptional(spec);
+  if (spec.enum || (type === "boolean" && optional)) {
+    const control = document.createElement("select");
+    if (optional) control.add(new Option("", ""));
+    for (const value of spec.enum ?? [true, false]) {
+      if (value !== null) control.add(new Option(String(value), String(value)));
+    }
+    return control;
+  }
+  if (type === "string") {
+    const control = document.createElement("textarea");
+    control.rows = 1;
+    return control;
+  }
+  const control = document.createElement("input");
+  control.type = type === "boolean" ? "checkbox" : optional ? "number" : "range";
+  if (control.type === "number") control.step = "1";
+  return control;
+}
+
+// The value a person's edit of `control` gives its field. An optional
+// field's empty control holds nothing, `null`, as a posted form's empty
+// control is `None`.
+function controlValue(control, spec) {
+  if (control.type === "checkbox") return control.checked;
+  if (fieldIsOptional(spec) && control.value === "") return null;
+  const type = fieldType(spec);
+  if (type === "boolean") return control.value === "true";
+  if (type === "integer") return control.type === "range" ? control.valueAsNumber : Number(control.value);
+  return control.value;
+}
+
 function bindLocalSelection(region) {
   const members = Array.from(region.querySelectorAll(":scope > [data-field]"));
   const initial = Object.create(null);
@@ -387,11 +450,13 @@ function bindLocalSelection(region) {
     properties[field] = {type: "integer", minimum, maximum};
     initial[field] = Number(value);
   }
+  const refusals = Object.create(null);
   for (const node of region.querySelectorAll(":scope > [data-record-field]")) {
-    const {name, schema, value} = JSON.parse(node.dataset.recordField);
+    const {name, schema, value, label, refused} = JSON.parse(node.dataset.recordField);
     if (Object.hasOwn(initial, name)) throw Error("Duplicate record field: " + name);
     properties[name] = schema;
     initial[name] = value;
+    if (refused) refusals[name] = (label ? label + ": " : "") + refused;
   }
   const names = Object.keys(initial);
   const owned = selector => Array.from(region.querySelectorAll(selector))
@@ -400,17 +465,7 @@ function bindLocalSelection(region) {
     const name = slot.dataset.localField;
     const spec = properties[name];
     if (!spec) throw Error("Unknown record field: " + name);
-    let control;
-    if (spec.enum) {
-      control = document.createElement("select");
-      for (const value of spec.enum) control.add(new Option(value, value));
-    } else if (spec.type === "string") {
-      control = document.createElement("textarea");
-      control.rows = 1;
-    } else {
-      control = document.createElement("input");
-      control.type = spec.type === "boolean" ? "checkbox" : "range";
-    }
+    const control = fieldControl(spec);
     control.name = name;
     control.disabled = true;
     slot.replaceWith(control);
@@ -420,6 +475,9 @@ function bindLocalSelection(region) {
     const field = group.dataset.choiceGroup;
     const options = properties[field]?.enum;
     if (!options) throw Error("A segmented choice needs a choice field: " + field);
+    // The compiler refuses this binding too; a radio group has no way to
+    // choose nothing yet.
+    if (fieldIsOptional(properties[field])) throw Error("A segmented choice cannot hold an optional field yet: " + field);
     // A distinct native radio group for every mounted instance.
     const radioName = "corvid-choice-" + crypto.getRandomValues(new Uint32Array(4)).join("-");
     const row = group.querySelector(":scope > [data-options]");
@@ -470,7 +528,9 @@ function bindLocalSelection(region) {
     }
     const field = fieldName(node.dataset.choiceField);
     const variant = node.dataset.choiceVariant;
-    if (!properties[field].enum?.includes(variant)) throw Error("Invalid choice condition for " + field);
+    if (!properties[field].enum?.includes(variant) || fieldIsOptional(properties[field])) {
+      throw Error("Invalid choice condition for " + field);
+    }
     return {node, field, expected: variant};
   });
   const projectionModel = typeof registerProjectionModel === "function"
@@ -482,18 +542,11 @@ function bindLocalSelection(region) {
     const next = Object.create(null);
     for (const name of names) {
       const value = values[name];
-      const spec = properties[name];
-      let valid = false;
-      if (spec.type === "integer") {
-        valid = Number.isSafeInteger(value) && value >= spec.minimum && value <= spec.maximum;
-      } else if (spec.type === "boolean") {
-        valid = typeof value === "boolean";
-      } else if (spec.type === "string" && typeof value === "string") {
-        const length = Array.from(value).length;
-        valid = (!spec.enum || spec.enum.includes(value)) &&
-          length >= (spec.minLength ?? 0) && length <= (spec.maxLength ?? Infinity);
+      if (!Object.hasOwn(values, name) || !fieldAdmits(properties[name], value)) {
+        // The sentence a posted form says for this field, when the page
+        // was handed one.
+        throw Error(refusals[name] ?? "Invalid " + name + ".");
       }
-      if (!Object.hasOwn(values, name) || !valid) throw Error("Invalid " + name + ".");
       next[name] = value;
     }
     state = Object.freeze(next);
@@ -504,11 +557,11 @@ function bindLocalSelection(region) {
       if (control.hasAttribute("data-choice-group")) {
         for (const radio of control.querySelectorAll('input[type=radio]')) radio.checked = radio.value === value;
       } else if (control.type === "checkbox") control.checked = value;
-      else if (control.value !== String(value)) control.value = value;
+      else if (control.value !== (value === null ? "" : String(value))) control.value = value ?? "";
     }
     region.querySelector(":scope > [role=alert]").textContent = "";
     for (const {node, pattern} of texts) {
-      const text = pattern.replace(placeholder, (_, name) => state[name]);
+      const text = pattern.replace(placeholder, (_, name) => state[name] ?? "");
       if (node.textContent !== text) node.textContent = text;
     }
     for (const {node, channels} of samples) {
@@ -519,10 +572,9 @@ function bindLocalSelection(region) {
   for (const control of controls) {
     if (control.hasAttribute("data-choice-group")) continue;
     const spec = properties[control.name];
-    const expected = spec.enum ? "select-one" :
-      {boolean: "checkbox", string: "textarea", integer: "range"}[spec.type];
+    const expected = fieldControl(spec).type;
     if (control.type !== expected) throw Error("Incorrect control for " + control.name);
-    if (control.type === "range") {
+    if (control.type === "range" || control.type === "number") {
       control.min = spec.minimum;
       control.max = spec.maximum;
     }
@@ -532,8 +584,7 @@ function bindLocalSelection(region) {
     control.disabled = false;
     control.addEventListener("input", event => {
       const value = control.hasAttribute("data-choice-group") ? event.target.value :
-        control.type === "checkbox" ? control.checked :
-        control.type === "range" ? control.valueAsNumber : control.value;
+        controlValue(control, properties[control.name]);
       try { select({...state, [boundName(control)]: value}); }
       catch (error) { region.querySelector(":scope > [role=alert]").textContent = error.message; }
     });

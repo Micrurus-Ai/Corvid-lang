@@ -84,6 +84,10 @@ field without `required` and with the rule's `minlength`, `min`, `max`
 or `pattern`, which a browser checks only when the field holds
 something; the field left empty is `None`. A schema publishes the field
 as one that may be `null` or left out, with the rule's bounds beside it.
+A page that edits a record in place (`browser state`) holds the same
+field: its control is not `required`, empty is `None`, and a value the
+rule refuses is told the same sentence the posted form says, on
+`corvid serve` and on a built server.
 
 One `Option` is opened, never two: a rule on `Option<Option<String>>`
 is a compile error. A calc of your own is given the whole value, the
