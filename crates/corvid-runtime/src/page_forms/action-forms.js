@@ -1,5 +1,9 @@
 import { callOnLivePage } from "./live-actions.js";
 import { csrfToken, withCsrf } from "./csrf.js";
+import { sayTheRulesWords } from "./form-checks.js";
+
+// A form's own check says the server's sentence before anything is sent.
+sayTheRulesWords();
 
 // Remember the actual submit button, which can override a form's destination.
 // Insert the token into this submission's payload, never into reusable HTML.

@@ -2182,7 +2182,8 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
             body = Some(request);
         }}
         Run::Browser(request) => {{
-            command.env("CORVID_BROWSER_ANSWER", "1").stdin(Stdio::piped());
+            // A refused form drawn again loads the forms script, by its tag.
+            command.env("CORVID_BROWSER_ANSWER", "1").env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).stdin(Stdio::piped());
             body = Some(request);
         }}
         Run::Entry => {{

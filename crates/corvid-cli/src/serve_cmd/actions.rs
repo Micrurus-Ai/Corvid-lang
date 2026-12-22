@@ -76,7 +76,7 @@ async fn run_action(
         // A refused value: the form comes back with what was typed.
         let answer = if answer.status() == StatusCode::BAD_REQUEST {
             let back = super::browser_form::back_path(&headers, base);
-            match super::refused_form::answer(&state.ir, &endpoint, &body, answer, &back).await {
+            match super::refused_form::answer(&state.ir, &endpoint, &body, answer, &back, &state.page_scripts).await {
                 Ok(page) => return page,
                 Err(answer) => answer,
             }

@@ -144,8 +144,8 @@ fn a_refused_form_comes_back_holding_what_was_typed() {
     assert!(page.contains("name=\"position\" value=\"900\""), "{page}");
     // Each refused field is marked and tied to its sentence; the first is
     // where focus starts. A field that was accepted is not marked.
-    assert!(page.contains(r#"id="corvid-field-card" aria-invalid="true" aria-describedby="corvid-refused-card" autofocus name="card""#), "{page}");
-    assert!(page.contains(r#"id="corvid-field-position" aria-invalid="true" aria-describedby="corvid-refused-position" name="position""#), "{page}");
+    assert!(page.contains(r#"id="corvid-field-card" aria-invalid="true" aria-describedby="corvid-refused-card" autofocus data-corvid-unreadable="Write a whole number." name="card""#), "{page}");
+    assert!(page.contains(r#"id="corvid-field-position" aria-invalid="true" aria-describedby="corvid-refused-position" data-corvid-refused="Write a number between 0 and 500." data-corvid-unreadable="Write a whole number." name="position""#), "{page}");
     assert!(page.contains(r#"<p id="corvid-refused-card" class="corvid-refused">"#) && page.contains(r#"<p id="corvid-refused-position" class="corvid-refused">"#), "{page}");
     assert!(!page.contains("corvid-field-to"), "{page}");
     // The list at the top names each refused field and links to it.
