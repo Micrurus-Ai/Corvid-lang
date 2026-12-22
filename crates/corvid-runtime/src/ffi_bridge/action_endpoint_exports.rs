@@ -606,6 +606,22 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     0
 }
 
+/// The action answers a stream, now opening: a reversible run's changes so
+/// far are offered for undo, and the call's record stays pending until the
+/// stream ends ([`stream_ended`]), as `corvid serve` records it.
+pub(super) fn answers_a_stream() {
+    if super::held_run_exports::running() || ACTIVITY.lock().unwrap().is_none() {
+        return;
+    }
+    offer_undo();
+}
+
+/// The action's stream ended `ended` after `items_sent` items: its call's
+/// record says so, by the store's one rule ([`Execution::streamed`]).
+pub(super) fn stream_ended(ended: &crate::activity::StreamEnded, items_sent: u64) {
+    end_activity(|| Execution::streamed(ended, items_sent, now_ms()));
+}
+
 /// Whether `answer`, a handler's encoded answer, is an `Err` it returned
 /// when the type it declares can return one (`error_status` is not 0).
 pub(super) fn is_declared_error(answer: &Value, error_status: i64) -> bool {
@@ -630,6 +646,13 @@ pub(super) fn call_stopped(typed: Option<crate::public_failure_text::TypedStop>)
     });
 }
 
+/// Set with `CORVID_ACTIVITY_END` for a call whose stream had opened: how
+/// many items the server relayed to its caller.
+pub const ACTIVITY_END_ITEMS_ENV: &str = "CORVID_ACTIVITY_END_ITEMS";
+
+/// Set with [`ACTIVITY_END_ITEMS_ENV`] when the stream's caller left.
+pub const ACTIVITY_END_CALLER_LEFT_ENV: &str = "CORVID_ACTIVITY_END_CALLER_LEFT";
+
 /// What the server asks of the runner outside any route: the person's
 /// feed, or the end of a call whose run it stopped. Each is answered here
 /// and ends the run; any other run returns.
@@ -647,7 +670,20 @@ pub(super) fn answer_outside_a_route(table: &RouteTable) {
 /// answered its caller. An entry the run ended itself is left as it is.
 fn end_stopped_call(id: &str) -> ! {
     let detail = std::env::var("CORVID_ACTIVITY_END_DETAIL").unwrap_or_else(|_| crate::public_failure_text::HANDLER_FAILED.1.to_string());
-    match activity_store().and_then(|store| store.end_if_pending(id, &Execution::failed_to_answer(&detail, now_ms())).map_err(|error| error.to_string())) {
+    // A call whose stream had opened ends as a stream: its caller left, or
+    // its run stopped after sending `items_sent` items.
+    let execution = match std::env::var(ACTIVITY_END_ITEMS_ENV).ok().and_then(|items| items.parse::<u64>().ok()) {
+        Some(items_sent) => {
+            let ended = if std::env::var(ACTIVITY_END_CALLER_LEFT_ENV).is_ok() {
+                crate::activity::StreamEnded::CallerLeft
+            } else {
+                crate::activity::StreamEnded::Failed { detail }
+            };
+            Execution::streamed(&ended, items_sent, now_ms())
+        }
+        None => Execution::failed_to_answer(&detail, now_ms()),
+    };
+    match activity_store().and_then(|store| store.end_if_pending(id, &execution).map_err(|error| error.to_string())) {
         Ok(_) => super::process_end::end_process(0),
         Err(reason) => {
             eprintln!("corvid: the activity store failed: {reason}");

@@ -189,6 +189,8 @@ pub(super) fn render_axum_server_source(
     let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
+    let activity_end_items_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_ITEMS_ENV);
+    let activity_end_caller_left_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_CALLER_LEFT_ENV);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
     let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
     let sign_in_route_count = corvid_runtime::sign_in::ROUTES.len();
@@ -247,6 +249,7 @@ pub(super) fn render_axum_server_source(
     let approvals_env = format!("{:?}", corvid_runtime::ffi_bridge::APPROVALS_ENV);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
+    let stream_chunk = format!("{:?}", corvid_runtime::route_stream_events::CHUNK);
     format!(
         r#"use axum::extract::State;
 use axum::http::{{HeaderValue, Method, Request, StatusCode}};
@@ -326,6 +329,7 @@ const ROUTE_HEADERS_ENV: &str = {route_headers_env};
 // The events a stream route answers with (`corvid_runtime::route_stream_events`).
 const STREAM_COMPLETED: &str = {stream_completed};
 const STREAM_FAILED: &str = {stream_failed};
+const STREAM_CHUNK: &str = {stream_chunk};
 // The exit status of a request the route runner refused before its handler
 // ran; it printed the 400 body `corvid serve` answers with.
 const BAD_REQUEST_EXIT: i32 = {bad_request_exit};
@@ -354,6 +358,8 @@ const ANSWER_LINE: &str = {answer_line};
 // The line on the runner's standard error that names an action call's entry
 // in the activity store, which this server ends when it stops the run.
 const ACTIVITY_LINE: &str = {activity_line};
+const ACTIVITY_END_ITEMS_ENV: &str = {activity_end_items_env};
+const ACTIVITY_END_CALLER_LEFT_ENV: &str = {activity_end_caller_left_env};
 // The line on the runner's standard error that says an action's answer is a
 // declared error it returned.
 const RETURNED_ERROR_LINE: &str = {returned_error_line};
@@ -1564,13 +1570,22 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
     // The run the runner announces when it selects its route, and the rest
     // of its standard error, for the log.
     let (run_tx, run_rx) = std::sync::mpsc::channel::<Option<String>>();
+    // The activity entry of the action call this stream answers, once
+    // named, which this server ends if the run stops before its stream
+    // opens.
+    let activity = Arc::new(Mutex::new(None::<String>));
+    let stderr_activity = activity.clone();
     let stderr = child.stderr.take();
     let stderr_reader = std::thread::spawn(move || {{
         let mut announced = false;
         let mut log = String::new();
         if let Some(stderr) = stderr {{
             for line in std::io::BufRead::lines(std::io::BufReader::new(stderr)).map_while(Result::ok) {{
-                {live_heard}match line.strip_prefix(RUN_LINE.trim_end()) {{
+                {live_heard}if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
+                    *stderr_activity.lock().unwrap() = Some(id.trim().to_string());
+                    continue;
+                }}
+                match line.strip_prefix(RUN_LINE.trim_end()) {{
                     Some(id) if !announced => {{
                         announced = true;
                         let id = id.trim().to_string();
@@ -1598,6 +1613,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
     let (opened_tx, opened_rx) = tokio::sync::oneshot::channel::<Option<(Option<i32>, String)>>();
     let reader_runner = runner.clone();
     let reader_finished = finished.clone();
+    let reader_activity = activity.clone();
     let (log_id, log_method, log_path) = (request_id.clone(), method_text.clone(), path.clone());
     std::thread::spawn(move || {{
         let mut opened = Some(opened_tx);
@@ -1606,6 +1622,8 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         let mut chunk = [0u8; 8192];
         let mut stdout = stdout;
         let mut client_left = false;
+        // The stream's items relayed to its caller.
+        let mut relayed: u64 = 0;
         loop {{
             let read = match stdout.as_mut().map(|out| out.read(&mut chunk)) {{
                 Some(Ok(read)) => read,
@@ -1634,10 +1652,14 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
                 }}
                 return;
             }}
+            let mut items = 0;
             for byte in &chunk[..read] {{
                 if *byte == b'\n' {{
                     if let Some(name) = std::str::from_utf8(&line).ok().and_then(|text| text.strip_prefix("event: ")) {{
                         last_event = name.to_string();
+                        if name == STREAM_CHUNK {{
+                            items += 1;
+                        }}
                     }}
                     line.clear();
                 }} else {{
@@ -1653,7 +1675,11 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
                 let _ = reader_runner.lock().unwrap().kill();
                 break;
             }}
+            relayed += items;
         }}
+        // A caller who left while the runner was quiet: its stream was
+        // dropped, which stopped the runner.
+        let client_left = client_left || frames_tx.is_closed();
         // Waited for without holding the runner, so a client leaving can
         // still stop it.
         let status = loop {{
@@ -1666,7 +1692,25 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         }};
         reader_finished.store(true, Ordering::Release);
         let log = stderr_reader.join().unwrap_or_default();
-        if !client_left && last_event != STREAM_COMPLETED && last_event != STREAM_FAILED {{
+        let opened_stream = !last_event.is_empty();
+        if client_left && last_event != STREAM_COMPLETED && last_event != STREAM_FAILED {{
+            // The caller left before the stream ended: an action's call
+            // says so, with the items it was sent, as `corvid serve` says it.
+            if let Some(id) = reader_activity.lock().unwrap().take() {{
+                end_stream_activity(&id, StreamEnd::CallerLeft, relayed);
+            }}
+            pass_on(&log);
+        }} else if last_event != STREAM_COMPLETED && last_event != STREAM_FAILED {{
+            // An action's call whose run stopped is ended with the sentence
+            // its caller is sent: as a stream's, once its stream opened, or
+            // as any run's that did not answer.
+            if let Some(id) = reader_activity.lock().unwrap().take() {{
+                if opened_stream {{
+                    end_stream_activity(&id, StreamEnd::Failed, relayed);
+                }} else {{
+                    end_activity(&id, HANDLER_FAILED_DETAIL);
+                }}
+            }}
             log_failure(&log_id, &log_method, &log_path, "handler_failed", &format!("the stream ended without completing ({{:?}}): {{}}", status.and_then(|status| status.code()), log.trim()));
             let failed = format!("event: {{}}\ndata: {{}}\n\n", STREAM_FAILED, failure_body("handler_failed", HANDLER_FAILED_DETAIL));
             let _ = frames_tx.blocking_send(Ok(failed.into_bytes()));
@@ -1681,12 +1725,28 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
         Err(_) => {{
             let _ = runner.lock().unwrap().kill();
             let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
+            if let Some(id) = activity.lock().unwrap().take() {{
+                end_activity(&id, &detail);
+            }}
             return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
         }}
         Ok(Ok(Some((code, refusal)))) => {{
             return match refusal_status(code) {{
                 Some(status) => complete(state, &method_text, &path, status, "application/json", refusal, request_id, started),
+                // A refusal with a status of its own (an input sent as a
+                // type the action does not read, a grant that does not
+                // name it), relayed as any route's is.
+                None if code == Some(ANSWER_EXIT) => match serde_json::from_str::<SignInEnvelope>(&refusal) {{
+                    Ok(envelope) => relay_answer(state, &method_text, &path, request_id, started, envelope),
+                    Err(reason) => {{
+                        log_failure(&request_id, &method_text, &path, "handler_failed", &reason.to_string());
+                        error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started)
+                    }}
+                }},
                 None => {{
+                    if let Some(id) = activity.lock().unwrap().take() {{
+                        end_activity(&id, HANDLER_FAILED_DETAIL);
+                    }}
                     log_failure(&request_id, &method_text, &path, "handler_failed", &refusal);
                     error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started)
                 }}
@@ -2218,6 +2278,33 @@ fn end_activity(id: &str, detail: &str) {{
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .status();
+    if !ended.is_ok_and(|status| status.success()) {{
+        eprintln!("corvid server: the activity entry {{id}} could not be ended");
+    }}
+}}
+
+/// How a stream this server relayed ended without its runner saying so.
+enum StreamEnd {{
+    /// Its caller went away.
+    CallerLeft,
+    /// Its runner stopped without a last event; its caller was sent the
+    /// general failure.
+    Failed,
+}}
+
+/// End the activity entry `id` of an action call whose stream had opened
+/// and ended `end` after `items_sent` items were relayed. The runner leaves
+/// an entry its run ended as it is.
+fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
+    let mut command = Command::new(HANDLER);
+    command
+        .env("CORVID_ACTIVITY_END", id)
+        .env("CORVID_ACTIVITY_END_DETAIL", HANDLER_FAILED_DETAIL)
+        .env(ACTIVITY_END_ITEMS_ENV, items_sent.to_string());
+    if let StreamEnd::CallerLeft = end {{
+        command.env(ACTIVITY_END_CALLER_LEFT_ENV, "1");
+    }}
+    let ended = command.stdin(Stdio::null()).stdout(Stdio::null()).status();
     if !ended.is_ok_and(|status| status.success()) {{
         eprintln!("corvid server: the activity entry {{id}} could not be ended");
     }}

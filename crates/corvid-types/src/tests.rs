@@ -9199,7 +9199,7 @@ fn a_built_in_rule_on_an_optional_field_holds_the_value_it_holds() {
     for (body, said) in [
         ("    return Contact(Some(\"\"), None, None, None, None)\n", "`Contact.note` must be len_between(1, 10), but this value is \"\""),
         ("    return Contact(Some(\"eleven char\"), None, None, None, None)\n", "`Contact.note` must be len_between(1, 10), but this value is \"eleven char\""),
-        ("    return Contact(None, Some(151), None, None, None)\n", "`Contact.age` must be between(0, 150), but this value is 151"),
+        ("    return Contact(None, Some(151), None, None, None)\n", "`Contact.age`: Write an age from 0 to 150 (this value is 151, which `between(0, 150)` refuses)"),
         ("    return Contact(None, None, Some(1.005), None, None)\n", "`Contact.tip` must be between(0, 100) and at_most_places(2), but this value is 1.005"),
         ("    return Contact(None, None, None, None, Some(\"   \"))\n", "`Contact.nickname` must be not_blank, but this value is \"   \""),
         ("    c = Contact(None, None, None, None, None)\n    return Contact { note: Some(\"\"), ..c }\n", "`Contact.note` must be len_between(1, 10), but this value is \"\""),
