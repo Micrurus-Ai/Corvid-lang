@@ -42,7 +42,7 @@ pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use image_generation::{ImageModel, OpenAiPainter, Painter};
 pub use job_journal::already_journaled;
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
-pub use media_kind::{audio_media_type, image_media_type};
+pub use media_kind::{audio_media_type, image_media_type, media_answer_mismatch, MEDIA_RESPONSE_FORMAT};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
 pub use llm_dispatch::{bounded_usage, estimate_tokens, reply_text_bytes, is_native_runtime_tool, is_stdlib_secret_value_tool, DEFAULT_COMPLETION_TOKEN_ESTIMATE};

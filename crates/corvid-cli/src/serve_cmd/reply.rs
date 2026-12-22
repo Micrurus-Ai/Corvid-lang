@@ -142,13 +142,9 @@ pub(super) fn finish(
             let Value::Bytes(bytes) = value else {
                 return internal_error("media_response_not_bytes", &format!("the route answers `{promised}` and its body gave a {}", value.type_name()));
             };
-            let found = match media.kind() {
-                corvid_ast::MediaKind::Audio => corvid_runtime::audio_media_type(bytes.as_slice()),
-                corvid_ast::MediaKind::Image => corvid_runtime::image_media_type(bytes.as_slice()),
-            };
-            if found != Some(promised) {
-                let what = found.map_or_else(|| format!("bytes that are not {}", media.kind().word()), |found| format!("`{found}`"));
-                return internal_error("media_response_format", &format!("the route answers `{promised}` and its body gave {what}"));
+            // The one check, and sentence, a built server's runner answers with too.
+            if let Some(why) = corvid_runtime::media_answer_mismatch(media.kind(), promised, bytes.as_slice()) {
+                return internal_error(corvid_runtime::MEDIA_RESPONSE_FORMAT, &why);
             }
             ([(axum::http::header::CONTENT_TYPE, promised)], bytes.as_slice().to_vec()).into_response()
         }

@@ -50,6 +50,10 @@ pub struct RunnerRoute {
     /// signature over the body before anything reads it
     /// (`docs/proposals/built-servers-serve-verified-webhooks.md`).
     pub verified: Option<corvid_ir::IrWebhookVerification>,
+    /// The media the route answers with (`-> image png`): the runner
+    /// checks its bytes are that format and the server sends them raw
+    /// (`docs/proposals/built-servers-answer-with-media.md`).
+    pub media: Option<corvid_ast::MediaName>,
 }
 
 /// A `live` declaration, as the runner evaluates it: the delivered table's
@@ -309,6 +313,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         approval: action.approval.clone().map(|policy| RunnerApproval { policy, arguments: agent.params.len() }),
         live: None,
         verified: None,
+        media: None,
     })
 }
 
@@ -340,7 +345,11 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     let page = match route.response_kind {
         RouteResponseKind::Json | RouteResponseKind::Live => false,
         RouteResponseKind::Html => true,
-        _ => return Err("a media answer runs under `corvid serve` only for now".into()),
+        RouteResponseKind::Media(_) => false,
+    };
+    let media = match route.response_kind {
+        RouteResponseKind::Media(media) => Some(media),
+        _ => None,
     };
     let live = match route.response_kind {
         RouteResponseKind::Live => Some(runner_live(ir, route)?),
@@ -397,7 +406,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone() })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media })
 }
 
 /// The policy an upload route's runner reads its file under, or what about
@@ -494,6 +503,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     Some(RunnerBody::Upload(upload)) => Some(serde_json::json!({ "format": upload.format, "max_bytes": upload.max_bytes, "accepted_mime": upload.accepted_mime })),
                     _ => None,
                 },
+                "media": route.media,
                 "verified": route.verified.as_ref().map(|clause| serde_json::json!({ "scheme": clause.scheme, "secret": clause.secret, "window_secs": clause.window_secs })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
