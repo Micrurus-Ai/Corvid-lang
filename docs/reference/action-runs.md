@@ -84,7 +84,13 @@ Which actions take a key is in the application contract: an action that does has
 - **`state`:** `running`, or for a durable run `queued` or `waiting` (with `waiting: {reason, finished, total, next_check_ms}` while its provider's batch runs). It ends as `succeeded`, `failed` or `cancelled`.
   - A run of an action that returns `Stream<T>` is `running` until its stream ends, and then ends as the stream did: `succeeded` after its `completed` event, `failed` after its `failed` event, and `cancelled` when its person cancels it.
 - **`groups`:** one entry per fan-out. Pending items are `total` minus `running` and the three ended counts. A nested fan-out names its `parent` group and branch.
-- **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered. A reply that is not a stream is kept up to 8 MB.
+- **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered. A reply that is not a stream is kept up to 8 MB. A larger one is not kept: the run still ends as its action did, with the status it answered, and `body` says so, with the answer's size in bytes, never an empty or cut-off answer:
+
+  ```json
+  {"answer_not_kept": "the action's answer came to 10.1 MB, more than the 8 MB a run keeps, so it is not kept", "answer_bytes": 10485791}
+  ```
+
+  To read such an answer, call the action without `Prefer: respond-async`.
 
 ### A streamed run's result
 

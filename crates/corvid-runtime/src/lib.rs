@@ -127,6 +127,7 @@ pub mod parallel_events;
 pub mod parallel_group;
 pub mod run_progress;
 pub mod streamed_result;
+pub mod kept_answer;
 pub mod agent_frames;
 pub mod caller_tokens;
 pub mod data_keys;
