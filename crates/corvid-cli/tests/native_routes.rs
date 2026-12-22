@@ -1854,8 +1854,13 @@ fn a_built_server_ends_the_record_of_an_action_that_did_not_answer() {
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
     let ana = serve_support::seed_actor(&data, "ana", "editor");
+    // The server's own time is far from both a call that needs no model
+    // time and the slow model's answer, so a slow machine, where starting
+    // and ending a runner takes longer, reads the same as a fast one. A
+    // later entry for the same variable wins.
     let mut env: Vec<(&str, &str)> = MOCK_MODEL.to_vec();
-    env.push(("CORVID_HANDLER_TIMEOUT_MS", "1000"));
+    env.push(("CORVID_HANDLER_TIMEOUT_MS", "8000"));
+    env.push(("CORVID_TEST_MOCK_LLM_LATENCY_MS", r#"{"slow": [30000]}"#));
     let ((_served, served_addr), (_built, built_addr)) = both_servers_with(dir.path(), &source, &data, &env);
 
     for (path, code) in [("/actions/spend", "budget_exceeded"), ("/actions/hurry", "handler_timeout")] {
