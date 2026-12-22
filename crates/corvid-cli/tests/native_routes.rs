@@ -296,18 +296,19 @@ server hooks:
     route GET "/hooks" -> json String:
         return "ok"
 
-    route POST "/hooks" body Bytes -> json Int:
+    @upload(max_mb: 8, mime: "text/plain", disk_over_mb: 1)
+    route POST "/hooks" body Upload<Text> -> json Int:
         return 1
 "#,
     );
     let out = build_server(dir.path(), &source);
-    assert!(!out.status.success(), "the build should refuse a `Bytes` body");
+    assert!(!out.status.success(), "the build should refuse an upload held on disk");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let said = format!("{stdout}{stderr}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("route `POST /hooks`"), "{said}");
-    assert!(said.contains("`Bytes` body"), "{said}");
+    assert!(said.contains("an upload held on disk"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }
