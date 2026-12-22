@@ -1043,7 +1043,13 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         // Native code holds the content as canonical base64url text, which
         // always reads; were it ever not to, the digest is left empty and
         // the content is still never written.
-        let bytes = corvid_public_json::ValueReader::string(self, content).ok().and_then(|text| corvid_crypto::Bytes::from_base64_url(&text).ok());
+        let text = corvid_public_json::ValueReader::string(self, content).ok();
+        // A held file's digest was computed while it was written, so it is
+        // never read again to digest it.
+        if let (Some(""), Some(held)) = (text.as_deref(), super::upload_route_exports::held()) {
+            return Some(held.sha256_hex().to_string());
+        }
+        let bytes = text.and_then(|text| corvid_crypto::Bytes::from_base64_url(&text).ok());
         Some(bytes.map(|bytes| crate::upload_reading::upload_sha256_hex(&bytes)).unwrap_or_default())
     }
 

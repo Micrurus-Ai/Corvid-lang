@@ -65,6 +65,17 @@ impl UploadDir {
         Ok(UploadDir { dir, _lock: lock })
     }
 
+    /// Where a server keeps its held uploads: `uploads` under its data
+    /// directory, or [`UploadDir::default_base`] without one. Both servers
+    /// ask here, so a built server's runners and `corvid serve` keep them
+    /// in the same place under the same rules.
+    pub fn base(data_dir: Option<&Path>) -> Result<PathBuf, String> {
+        match data_dir {
+            Some(dir) => Ok(dir.join("uploads")),
+            None => Self::default_base(),
+        }
+    }
+
     /// The base used without a data directory: a per-user directory
     /// under the system's temporary directory, so users never share one.
     pub fn default_base() -> Result<PathBuf, String> {
@@ -149,6 +160,12 @@ impl HeldUpload {
     /// The SHA-256 of the content, computed while it was written.
     pub fn sha256_hex(&self) -> &str {
         &self.sha256_hex
+    }
+
+    /// The content, or the sentence both tiers stop with when it cannot
+    /// be read.
+    pub fn content(&self) -> Result<Vec<u8>, String> {
+        self.read().map_err(|e| format!("the upload held on disk could not be read: {e}"))
     }
 
     /// The content, read into memory because the program asked for it.

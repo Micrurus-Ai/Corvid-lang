@@ -64,6 +64,39 @@ pub unsafe extern "C" fn corvid_bytes_to_utf8(bytes: CorvidString, payload: *mut
     unsafe { write_parse_result(bytes_of(&bytes).to_utf8(), payload) }
 }
 
+extern "C" {
+    fn corvid_retain(payload: *const u8);
+}
+
+/// The file this run holds on disk, read now because the program asked
+/// for it, when `content` is an upload's empty content standing for it
+/// (`upload_route_exports`): a held file is never empty.
+///
+/// # Safety
+/// `content` must be a live native Bytes string.
+unsafe fn held_content(content: &CorvidString) -> Option<Result<Bytes, String>> {
+    let held = super::upload_route_exports::held()?;
+    (unsafe { content.as_str() }.is_empty()).then(|| held.content().map(Bytes::from))
+}
+
+/// `upload.bytes()` on a native upload's content: the record's own, or
+/// the file held on disk, read only now.
+///
+/// # Safety
+/// The receiver must be a live native Bytes string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_upload_bytes(bytes: CorvidString) -> CorvidString {
+    match unsafe { held_content(&bytes) } {
+        Some(Ok(content)) => text_of(&content),
+        Some(Err(problem)) => super::outage::held_or_trap(&problem),
+        None => {
+            // The caller owns what it is given, as from a field read.
+            unsafe { corvid_retain(std::mem::transmute::<CorvidString, *const u8>(bytes)) };
+            bytes
+        }
+    }
+}
+
 /// `upload.text()` on a native upload's content: its bytes read as text
 /// as the interpreter reads them (`upload_reading::upload_text`).
 ///
@@ -71,7 +104,12 @@ pub unsafe extern "C" fn corvid_bytes_to_utf8(bytes: CorvidString, payload: *mut
 /// The receiver must be a live native Bytes string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_upload_text(bytes: CorvidString) -> CorvidString {
-    string_from_rust(crate::upload_reading::upload_text(unsafe { bytes_of(&bytes) }.as_slice()))
+    let content = match unsafe { held_content(&bytes) } {
+        Some(Ok(content)) => content,
+        Some(Err(problem)) => return super::outage::held_or_trap(&problem),
+        None => unsafe { bytes_of(&bytes) },
+    };
+    string_from_rust(crate::upload_reading::upload_text(content.as_slice()))
 }
 
 /// `bytes.length()`. A length past the `Int` range stops the program
