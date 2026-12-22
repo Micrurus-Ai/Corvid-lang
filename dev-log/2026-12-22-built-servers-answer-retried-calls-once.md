@@ -28,3 +28,5 @@ One of the open parts of [native callers](../docs/proposals/native-callers.md), 
   - Six calls with one key sent at once to a built server run the action once; each is answered the result or `409 retry_in_progress`.
 - `serve_retried_calls` (2), the `answered_calls` unit tests (4), `native_routes`' refusal test.
 - Not tested: a grant's keyed call on a built server (the admission path is the same `caller`), and Windows, which CI runs.
+
+**Added after streamed actions landed (#1175).** A keyed call to an action that answers a stream would have been admitted and never kept, so a retry got `409`. It is now refused before the action runs: `400 retry_key_on_a_stream`, in words kept once in `answered_calls::RETRY_KEY_ON_A_STREAM`, as agreed with the serve side. Readiness 288 is the built half; serve's half is 295. The retried-call test checks that the refused call neither runs nor is recorded, and that without a key the stream is sent. The test was not run against the code before the refusal; without it the call would have been answered `200` with a stream.
