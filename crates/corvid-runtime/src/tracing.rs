@@ -131,6 +131,13 @@ impl Tracer {
         self.inner.writer.is_enabled()
     }
 
+    /// Close the trace file for every clone of this tracer: what was
+    /// written stays, and nothing more is. A run's trace can then be
+    /// removed on Windows, which will not delete a file still open.
+    pub fn close(&self) {
+        self.inner.writer.close();
+    }
+
     /// Slice 46e: a buffered handle for one `parallel:` arm. Events
     /// emitted through the returned tracer queue in the returned
     /// buffer; flush them through THIS tracer (in arm order) with
@@ -449,6 +456,30 @@ pub fn deterministic_seed() -> Option<u64> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A closed tracer lets go of its file for every clone, so the file
+    /// can be removed (Windows refuses while a handle holds it), and a
+    /// clone that writes afterwards does not bring it back.
+    #[test]
+    fn a_closed_trace_can_be_removed_and_is_not_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let tracer = Tracer::open(dir.path(), "run-probe");
+        let clone = tracer.clone();
+        let started = |ts_ms| TraceEvent::RunStarted {
+            ts_ms,
+            run_id: "run-probe".into(),
+            agent: "probe".into(),
+            args: vec![],
+        };
+        tracer.emit(started(1));
+        let path = dir.path().join("run-probe.jsonl");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("run_started"));
+
+        tracer.close();
+        std::fs::remove_file(&path).expect("a closed trace can be removed while a clone is alive");
+        clone.emit(started(2));
+        assert!(!path.exists(), "a clone wrote to a closed trace");
+    }
 
     /// Runs started in the same millisecond, here thousands of them from
     /// several threads, each get an id of their own, so no trace file is

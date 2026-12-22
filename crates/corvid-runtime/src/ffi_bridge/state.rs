@@ -337,6 +337,11 @@ pub extern "C" fn corvid_runtime_shutdown() {
             eprintln!("corvid replay mutation report write failed: {err}");
         }
     }
+    // Closed before it is removed: other handles to the runtime may outlive
+    // the bridge, and Windows will not delete a file one still holds open.
+    if trace_to_remove.is_some() {
+        bridge.corvid.tracer().close();
+    }
     drop(bridge);
     if let Some(trace) = trace_to_remove {
         crate::trace_directory::remove_run(&trace);
