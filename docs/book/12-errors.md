@@ -240,6 +240,40 @@ Exhaustiveness over NESTED patterns is conservative in v1: arms
 like `Err(InvalidAmount(_))` don't compose into full `Err`
 coverage, so a nested match ends with an `Err(_)` catch-all.
 
+## A route or an action that returns an error
+
+An action declared `-> Result<T, E>`, or a route declared
+`-> json Result<T, E>`, that returns `Err(...)` ran and refused. The
+server says so in the status: `422`, or `409` when `E` is a
+`Conflict` (the stored row had moved on). The body is the value
+returned, `{"tag": "err", "err": ...}`, so a caller can read the
+error from it. An `Ok` is answered `200` with `{"tag": "ok", "ok": ...}`.
+
+```corvid
+type Move:
+    card: Int
+    to: String
+
+traces: none
+
+server board:
+    route GET "/spend/{amount: Int}" -> json Result<Int, String>:
+        if path.amount > 10:
+            return Err("too much")
+        return Ok(path.amount)
+
+    route GET "/claim/{card: Int}" -> json Result<Move, Conflict<Move>>:
+        if path.card > 2:
+            return Err(Taken(Move(path.card, "Done")))
+        return Ok(Move(path.card, "Doing"))
+```
+
+`GET /spend/5` is answered `200`, `GET /spend/50` `422` and
+`GET /claim/3` `409`, on `corvid serve` and on a built server alike.
+A browser that asks for the answer as a page is shown the error's own
+words with the same status. The author writes nothing for this: the
+status comes from the declared error type, which the compiler knows.
+
 ## Runtime traps
 
 Integer overflow, division by zero, and modulo by zero are checked in

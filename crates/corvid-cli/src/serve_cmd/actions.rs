@@ -393,16 +393,12 @@ async fn run_with(
         super::activity_log::changed(state, id, &outcome, log);
     }
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
-    let returned_error = matches!(&outcome, Ok(Value::ResultErr(_)));
+    let returned_error = matches!(&outcome, Ok(value) if super::reply::returned_an_error(value));
+    // The action ran and refused: `finish` answers with the status its
+    // declared error type gives, as it answers a route's.
     let mut response = finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
-        // The action ran and refused: the status says so, from the type
-        // it declares it returns, and the body is the value it returned.
-        let declared = state.ir.agents.iter().find(|agent| agent.name == endpoint.agent).map(|agent| &agent.return_ty);
-        if let Some(status) = declared.and_then(corvid_runtime::action_status::of_returned_error).and_then(|status| StatusCode::from_u16(status).ok()) {
-            *response.status_mut() = status;
-        }
     }
     JobRun::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }

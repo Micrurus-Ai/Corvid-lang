@@ -37,6 +37,15 @@ class BookRuns(unittest.TestCase):
         self.assertFalse(gate.passed)
         run.assert_not_called()
 
+    def test_a_typed_path_value_is_requested_as_a_value_of_its_type(self):
+        # `{amount: Int}` was sent as written, spaces and all, and the
+        # request was refused as not HTTP (book chapter 12, #1128).
+        from book_runs import request_path
+        self.assertEqual("/spend/1", request_path("/spend/{amount: Int}"))
+        self.assertEqual("/claim/1/at/1", request_path("/claim/{card:Int}/at/{price: Decimal}"))
+        self.assertEqual("/notes/example", request_path("/notes/{id}"))
+        self.assertEqual("/tags/example", request_path("/tags/{name: String}"))
+
     def test_each_complete_entry_is_run(self):
         gate, run = self.check("```corvid\nagent main() -> Int:\n    return 1\n```\n" * 2, 0)
         self.assertTrue(gate.passed)

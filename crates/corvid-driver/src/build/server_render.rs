@@ -122,6 +122,8 @@ pub(super) fn render_axum_server_source(
     let state_env = format!("{:?}", corvid_runtime::data_dir::STATE_ENV);
     let keeps_nothing = format!("{:?}", corvid_runtime::data_dir::KEEPS_NOTHING);
     let state_not_declared = format!("{:?}", corvid_runtime::data_dir::STATE_NOT_DECLARED);
+    // Which route a path reaches, decided by the code `corvid serve` runs.
+    let route_path_source = corvid_runtime::ROUTE_PATH_SOURCE;
     let live_candidates = if live.is_some() { "match_route(&path).into_iter().filter(|(index, _)| !live::ENTRIES.contains(index)).collect::<Vec<_>>()" } else { "match_route(&path)" };
     let live_report = if live.is_some() { ".env(live::REPORT_COMMITS_ENV, \"1\")" } else { "" };
     let live_heard = if live.is_some() { "if let Some(commit) = line.strip_prefix(live::COMMITTED_LINE) { live::heard(commit); continue; }\n                " } else { "" };
@@ -179,6 +181,12 @@ pub(super) fn render_axum_server_source(
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
     let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
+    let sign_in_route_count = corvid_runtime::sign_in::ROUTES.len();
+    let sign_in_routes = corvid_runtime::sign_in::ROUTES
+        .iter()
+        .map(|(path, name, methods)| format!("({path:?}, {name:?}, &{methods:?})"))
+        .collect::<Vec<_>>()
+        .join(", ");
     // Corvid's look for a page, sent at the address every built-in page links.
     let look_path = format!("{:?}", corvid_runtime::page_look::LOOK_PATH);
     let look_css = format!("{:?}", corvid_runtime::page_look::LOOK_CSS);
@@ -1389,9 +1397,9 @@ async fn handle_app(
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
-            // An action that ran and returned an error is answered with the
-            // status its declared error type gives, as `corvid serve`
-            // answers it; the body is the value it returned.
+            // An action or a `json` route that ran and returned an error is
+            // answered with the status its declared error type gives, as
+            // `corvid serve` answers it; the body is the value it returned.
             complete(state, &method_text, &path, returned_error.unwrap_or(200), content_type, out.stdout, request_id, started)
         }}
         Ok(out) if out.status_success => {{
@@ -1686,20 +1694,23 @@ fn failure_body(error: &str, detail: &str) -> String {{
     format!("{{{{\"detail\":{{}},\"error\":{{}}}}}}", json_string(detail), json_string(error))
 }}
 
-/// The sign-in route `path` names, its provider, and the methods it
-/// answers, as `corvid serve`'s login router declares them. The
-/// development sign-in page is answered by the runner, which serves it only
-/// for a server started with `--dev-sign-in`.
+/// The sign-in routes, from `corvid_runtime::sign_in::ROUTES`, the list
+/// `corvid serve` mounts its login router from: each one's path, what it
+/// is called to the runner, and the methods it answers. The development
+/// sign-in page is answered by the runner, which serves it only for a
+/// server started with `--dev-sign-in`.
+const SIGN_IN_ROUTES: [(&str, &str, &[&str]); {sign_in_route_count}] = [{sign_in_routes}];
+
+/// The sign-in route `path` reaches, by the rule every route is reached
+/// by (`route_path`), with its provider and the methods it answers. A
+/// trailing slash or an empty segment reaches none, as under `corvid serve`.
 fn sign_in_route(path: &str) -> Option<(&'static str, String, Vec<Method>)> {{
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    match parts.as_slice() {{
-        ["auth", "session"] => Some(("session", String::new(), vec![Method::GET])),
-        ["auth", "logout"] => Some(("logout", String::new(), vec![Method::POST])),
-        ["auth", "dev"] => Some(("dev", String::new(), vec![Method::GET, Method::POST])),
-        ["auth", provider, "login"] => Some(("login", provider.to_string(), vec![Method::GET])),
-        ["auth", provider, "callback"] => Some(("callback", provider.to_string(), vec![Method::GET])),
-        _ => None,
-    }}
+    SIGN_IN_ROUTES.iter().find_map(|(pattern, route, methods)| {{
+        let named = route_path::reaches(pattern, path)?;
+        let provider = named.into_iter().find(|(name, _)| name == "provider").map(|(_, value)| value).unwrap_or_default();
+        let methods = methods.iter().filter_map(|method| Method::from_bytes(method.as_bytes()).ok()).collect();
+        Some((*route, provider, methods))
+    }})
 }}
 
 /// The answer the runner printed for a sign-in request: what serve answers
@@ -1725,27 +1736,28 @@ enum SignInEnvelopeBody {{
 
 /// The approvals request `path` names: what is asked, of which approval,
 /// and the method it is asked with.
+/// Reached by the rule every route is (`route_path`), at the paths
+/// `corvid serve` declares them.
 fn approvals_route(path: &str) -> Option<(&'static str, Option<String>, Method)> {{
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    match parts.as_slice() {{
-        ["__approvals"] => Some(("list", None, Method::GET)),
-        ["__approvals", id] => Some(("read", Some(id.to_string()), Method::GET)),
-        ["__approvals", id, "approve"] => Some(("approve", Some(id.to_string()), Method::POST)),
-        ["__approvals", id, "deny"] => Some(("deny", Some(id.to_string()), Method::POST)),
-        _ => None,
-    }}
+    [
+        ("/__approvals", "list", Method::GET),
+        ("/__approvals/{{id}}", "read", Method::GET),
+        ("/__approvals/{{id}}/approve", "approve", Method::POST),
+        ("/__approvals/{{id}}/deny", "deny", Method::POST),
+    ]
+    .into_iter()
+    .find_map(|(pattern, asked, method)| {{
+        route_path::reaches(pattern, path).map(|named| (asked, named.into_iter().next().map(|(_, id)| id), method))
+    }})
 }}
 
 /// The person's activity feed `path` names: the list, or one entry by id,
-/// and whether it asks to undo that entry's change.
+/// and whether it asks to undo that entry's change. Reached by the rule
+/// every route is (`route_path`), at the paths `corvid serve` declares.
 fn activity_feed_route(path: &str) -> Option<(Option<String>, bool)> {{
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    match parts.as_slice() {{
-        ["__activity"] => Some((None, false)),
-        ["__activity", id] => Some((Some(id.to_string()), false)),
-        ["__activity", id, "undo"] => Some((Some(id.to_string()), true)),
-        _ => None,
-    }}
+    [("/__activity", false), ("/__activity/{{id}}", false), ("/__activity/{{id}}/undo", true)]
+        .into_iter()
+        .find_map(|(pattern, undo)| route_path::reaches(pattern, path).map(|named| (named.into_iter().next().map(|(_, id)| id), undo)))
 }}
 
 /// Answer a request the runner answers outside any route, a sign-in or the
@@ -2004,60 +2016,35 @@ fn announced_run(stderr: String) -> (Option<String>, String) {{
     (run, rest)
 }}
 
-/// Every route whose pattern `path` matches, by position, with the path's
-/// segments by name as a JSON object; empty when no route answers it.
+/// The routes `path` reaches, by position, with the path's segments by name
+/// as a JSON object; empty when no route answers it. Every route declared
+/// at the one path that reaches it first (`route_path::outranks`), so the
+/// methods they declare answer it, as under `corvid serve`.
 fn match_route(path: &str) -> Vec<(usize, String)> {{
-    let given: Vec<&str> = path.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-    let mut found = Vec::new();
-    for (index, (_, pattern, _, _, _, _)) in ROUTES.iter().enumerate() {{
-        let parts: Vec<&str> = pattern.trim_matches('/').split('/').filter(|part| !part.is_empty()).collect();
-        if parts.len() != given.len() {{
-            continue;
-        }}
-        let mut segments = serde_json::Map::new();
-        let mut matches = true;
-        for (part, text) in parts.iter().zip(&given) {{
-            match part.strip_prefix('{{').and_then(|rest| rest.strip_suffix('}}')) {{
-                Some(name) => match percent_decode(text) {{
-                    Some(decoded) => {{
-                        segments.insert(name.to_string(), serde_json::Value::String(decoded));
-                    }}
-                    None => {{
-                        matches = false;
-                        break;
-                    }}
-                }},
-                None if part == text => {{}}
-                None => {{
-                    matches = false;
-                    break;
-                }}
-            }}
-        }}
-        if matches {{
-            found.push((index, serde_json::Value::Object(segments).to_string()));
-        }}
-    }}
+    let mut found: Vec<(usize, Vec<(String, String)>)> = ROUTES
+        .iter()
+        .enumerate()
+        .filter_map(|(index, route)| route_path::reaches(route.1, path).map(|named| (index, named)))
+        .collect();
+    let first = found
+        .iter()
+        .map(|(index, _)| ROUTES[*index].1)
+        .reduce(|best, pattern| if route_path::outranks(pattern, best) {{ pattern }} else {{ best }});
+    found.retain(|(index, _)| Some(ROUTES[*index].1) == first);
     found
+        .into_iter()
+        .map(|(index, named)| {{
+            let segments: serde_json::Map<String, serde_json::Value> =
+                named.into_iter().map(|(name, value)| (name, serde_json::Value::String(value))).collect();
+            (index, serde_json::Value::Object(segments).to_string())
+        }})
+        .collect()
 }}
 
-/// A path segment with its `%XX` escapes decoded, or `None` when it is not
-/// UTF-8.
-fn percent_decode(text: &str) -> Option<String> {{
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {{
-        if bytes[index] == b'%' && index + 2 < bytes.len() {{
-            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            index += 3;
-        }} else {{
-            out.push(bytes[index]);
-            index += 1;
-        }}
-    }}
-    String::from_utf8(out).ok()
+/// Which route a path reaches: `corvid serve`'s own rule, written here from
+/// `corvid_runtime::route_path` when the server is built.
+mod route_path {{
+{route_path_source}
 }}
 
 enum HandlerError {{

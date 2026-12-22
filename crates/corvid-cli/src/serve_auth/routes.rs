@@ -18,14 +18,23 @@ use super::context::AuthContext;
 
 /// The `/auth/...` router. Finalised with the `AuthContext` state and
 /// merged into the main serve app.
+/// Each route is mounted at its path in `corvid_runtime::sign_in::ROUTES`,
+/// the list a built server matches against too.
 pub fn auth_router() -> Router<Arc<AuthContext>> {
-    Router::new()
-        .route("/auth/:provider/login", get(login))
-        .route("/auth/:provider/callback", get(callback))
-        .route("/auth/logout", post(logout))
-        .route("/auth/session", get(session))
-        // Answered only under `corvid serve --dev-sign-in`.
-        .route(super::dev_sign_in::DEV_SIGN_IN_PATH, get(super::dev_sign_in::page).post(super::dev_sign_in::sign_in))
+    corvid_runtime::sign_in::ROUTES.iter().fold(Router::new(), |router, (path, name, _)| {
+        // `axum` writes a named segment `:name`.
+        let path = path.replace("{provider}", ":provider");
+        let handler = match *name {
+            "session" => get(session),
+            "logout" => post(logout),
+            // Answered only under `corvid serve --dev-sign-in`.
+            "dev" => get(super::dev_sign_in::page).post(super::dev_sign_in::sign_in),
+            "login" => get(login),
+            "callback" => get(callback),
+            other => unreachable!("a sign-in route `{other}` with no handler"),
+        };
+        router.route(&path, handler)
+    })
 }
 
 /// `GET /auth/{provider}/login`, with `next`, the page to return to

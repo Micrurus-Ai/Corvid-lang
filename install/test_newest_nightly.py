@@ -60,5 +60,40 @@ class NewestNightly(unittest.TestCase):
         self.assertEqual(newest([release("v0.0.1", "2026-11-29T01:00:00Z")]), "")
 
 
+def install_nightly(curl_body: str) -> str:
+    """What the whole installer says when the release list is fetched by
+    a stand-in `curl` running `curl_body`."""
+    import os
+    import tempfile
+    with tempfile.TemporaryDirectory() as work:
+        work = pathlib.Path(work)
+        (work / "curl").write_text("#!/bin/sh\n" + curl_body + "\n")
+        (work / "curl").chmod(0o755)
+        env = dict(os.environ, PATH=f"{work}:/usr/bin:/bin", CORVID_VERSION="nightly",
+                   CORVID_HOME=str(work / "home"), CORVID_NO_MODIFY_PROFILE="1")
+        result = subprocess.run(["sh", str(INSTALL_SH)], env=env, capture_output=True, text=True)
+        assert result.returncode != 0, result.stdout + result.stderr
+        return result.stderr
+
+
+class WhenTheListIsNotHad(unittest.TestCase):
+    # The words a person can paste must survive the shell: they were once
+    # in backquotes inside double quotes, ran as a command, and vanished.
+    paste = "`CORVID_VERSION=latest`"
+
+    def test_a_refused_request_is_said_to_be_refused(self):
+        said = install_nightly("exit 22")
+        self.assertIn("GitHub's API did not answer", said)
+        self.assertIn("curl exited 22", said)
+        self.assertIn(self.paste, said)
+        self.assertNotIn("no nightly release", said)
+
+    def test_a_list_with_no_nightly_says_so(self):
+        listed = json.dumps([release("v0.0.1", "2026-11-29T01:00:00Z")])
+        said = install_nightly("printf '%s' '" + listed + "'")
+        self.assertIn("no nightly release is among the newest 30", said)
+        self.assertIn(self.paste, said)
+
+
 if __name__ == "__main__":
     unittest.main()

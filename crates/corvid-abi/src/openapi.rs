@@ -402,6 +402,12 @@ fn schema_for_type(ty: &ContractType) -> Value {
 /// A property whose JSON key differs from its Corvid field name records
 /// the field name as `x-corvid-field`, so a reader can map one to the
 /// other (B01).
+///
+/// A field's label (`shown as "Amount"`) is the property's `title`, which
+/// is what JSON Schema has a title for. The `description` is left to say
+/// the rule in words, as it does for the same field without a label, so
+/// a person or an assistant reading the schema is told both what the
+/// field is called and what to write in it.
 fn corvid_field_name(field: &ContractField, schema: Value) -> Value {
     if field.json_key.is_none() && field.label.is_none() {
         return schema;
@@ -411,7 +417,7 @@ fn corvid_field_name(field: &ContractField, schema: Value) -> Value {
         property["x-corvid-field"] = json!(field.name);
     }
     if let Some(label) = &field.label {
-        property["description"] = json!(label);
+        property["title"] = json!(label);
     }
     property
 }

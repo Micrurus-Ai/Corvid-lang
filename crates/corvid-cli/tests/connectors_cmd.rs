@@ -244,3 +244,45 @@ fn verify_webhook_round_trip() {
     let parsed2: serde_json::Value = serde_json::from_str(&stdout2).expect("json");
     assert_eq!(parsed2["valid"], serde_json::Value::Bool(false));
 }
+
+/// `corvid connectors oauth rotate` takes its secrets from the
+/// environment and, given nowhere to put the new pair, refuses before
+/// asking the provider. Neither what it prints nor what it warns holds a
+/// token or a secret, in the new form or the old flags' form.
+#[test]
+fn oauth_rotate_shows_no_secret_and_refuses_before_asking_the_provider() {
+    let exe = env!("CARGO_BIN_EXE_corvid");
+    let secrets = ["ENV-ACCESS-a1", "ENV-REFRESH-b2", "ENV-SECRET-c3", "FLAG-ACCESS-d4", "FLAG-REFRESH-e5", "FLAG-SECRET-f6"];
+    let new_form = Command::new(exe)
+        .args(["connectors", "oauth", "rotate", "gmail", "--token-id", "inbox"])
+        .env("GMAIL_ACCESS_TOKEN", secrets[0])
+        .env("GMAIL_REFRESH_TOKEN", secrets[1])
+        .env("GMAIL_CLIENT_SECRET", secrets[2])
+        .env("GMAIL_CLIENT_ID", "client-1")
+        .current_dir(repo_root())
+        .output()
+        .expect("run corvid");
+    // The old flags, with no client id anywhere: refused before the
+    // provider is asked, after the flags' warnings.
+    let old_form = Command::new(exe)
+        .args(["connectors", "oauth", "rotate", "gmail", "--token-id", "inbox"])
+        .args(["--access-token", secrets[3], "--refresh-token", secrets[4], "--client-secret", secrets[5]])
+        .env_remove("GMAIL_CLIENT_ID")
+        .current_dir(repo_root())
+        .output()
+        .expect("run corvid");
+    for (form, output, names) in [
+        ("new", &new_form, &["--out <file>"][..]),
+        ("old", &old_form, &["GMAIL_ACCESS_TOKEN", "GMAIL_REFRESH_TOKEN", "GMAIL_CLIENT_SECRET", "GMAIL_CLIENT_ID"][..]),
+    ] {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{form}: rotated without anywhere to put the pair: {stdout}");
+        for secret in secrets {
+            assert!(!stdout.contains(secret) && !stderr.contains(secret), "{form}: `{secret}` was shown:\n{stdout}\n{stderr}");
+        }
+        for name in names {
+            assert!(stderr.contains(name), "{form}: no mention of {name}: {stderr}");
+        }
+    }
+}

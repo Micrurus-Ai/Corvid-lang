@@ -13,6 +13,21 @@
 //!   without HTTP types.
 //! - [`renewal`] — renewing a person's kept provider tokens.
 
+/// The sign-in routes every Corvid server answers for a program with an
+/// `identity` block: each one's path, with `{provider}` for the provider's
+/// name, what it is called, and the methods it answers. `corvid serve`
+/// mounts its router from this list, and a built server matches a path
+/// against it through `route_path`, so the two servers answer the same
+/// paths. The development sign-in page is served only by a server started
+/// with `--dev-sign-in`; on another server it answers 404.
+pub const ROUTES: [(&str, &str, &[&str]); 5] = [
+    ("/auth/session", "session", &["GET"]),
+    ("/auth/logout", "logout", &["POST"]),
+    (dev::DEV_SIGN_IN_PATH, "dev", &["GET", "POST"]),
+    ("/auth/{provider}/login", "login", &["GET"]),
+    ("/auth/{provider}/callback", "callback", &["GET"]),
+];
+
 pub mod pkce;
 pub mod provider;
 pub mod identity;

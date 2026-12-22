@@ -63,6 +63,16 @@ pub(super) fn private_dir(dir: &Path) -> Result<(), String> {
     restrict_to(&path, &format!("D:P(A;OICI;FA;;;{sid})")).map_err(|e| format!("cannot make `{show}` private: {e}"))
 }
 
+/// Make the file at `path` its creator's alone: a protected access list
+/// with one entry, full control for this process's own user, the Windows
+/// form of a `0600` file. Called on a file just created and still empty,
+/// before anything secret is written to it.
+pub(crate) fn restrict_file_to_owner(path: &Path) -> Result<(), String> {
+    let user = TokenSid::read(TokenUser)?;
+    let sid = user.sid_string()?;
+    restrict_to(&wide(path), &format!("D:P(A;;FA;;;{sid})"))
+}
+
 /// Whether someone other than `path`'s owner, this process's own user,
 /// `SYSTEM` or the Administrators group may read `path`: the Windows form
 /// of a Unix file with group or other permission. Administrators can read

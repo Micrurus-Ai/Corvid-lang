@@ -260,3 +260,30 @@ fn readiness_under_dev_sign_in_checks_the_store_people_are_signed_in_to_on_both_
         assert!(corvid_runtime::route_policy::dev_sign_in_store_in(&state).exists(), "built: {built}: no development store was opened");
     }
 }
+
+/// A sign-in path with a trailing slash or an empty segment is another
+/// path, on both servers, as every route's is: it reaches no sign-in
+/// route. Until 2026-12-21 a built server trimmed the slashes, so
+/// `/auth/session/` and `/auth//login` reached sign-in there and nowhere
+/// under `corvid serve`.
+#[test]
+fn a_sign_in_path_with_a_stray_slash_reaches_no_sign_in_route_on_either_server() {
+    let paths = ["/auth/session/", "/auth//login", "/auth/dev/", "/auth/google/login/", "/auth/google//callback", "//auth/session"];
+    let mut answered = Vec::new();
+    for built in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (child, port) = serve_support::serve_on_its_own_port(board(dir.path(), built).arg("--dev-sign-in"));
+        let _server = Guard(child);
+        let answers: Vec<(&str, u16)> = paths
+            .iter()
+            .map(|path| (*path, serve_support::request(port, "GET", path, "", &[]).expect("the server answers").0))
+            .collect();
+        // The same paths without the stray slash reach sign-in.
+        assert_ne!(serve_support::request(port, "GET", "/auth/session", "", &[]).expect("answers").0, 404, "built: {built}");
+        for (path, status) in &answers {
+            assert_eq!(*status, 404, "built: {built}: {path} reached something");
+        }
+        answered.push(answers);
+    }
+    assert_eq!(answered[0], answered[1]);
+}
