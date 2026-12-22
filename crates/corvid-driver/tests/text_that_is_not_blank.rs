@@ -95,7 +95,7 @@ async fn a_form_holds_it_with_a_pattern_on_one_line_and_not_on_a_box_of_several(
     let (title, body) = (control("Title"), control("Body"));
     assert!(title.starts_with("<input required minlength=\"1\" pattern=\""), "{title}");
     assert!(body.starts_with("<textarea "), "{body}");
-    assert!(body.contains(" required minlength=\"1\" name=\"body\""), "{body}");
+    assert!(body.contains(" required minlength=\"1\" data-corvid-refused=\"Write text of 1 to 2000 characters that is not blank.\" name=\"body\""), "{body}");
     assert!(!body.contains("pattern"), "a box of several lines has no pattern: {body}");
 }
 

@@ -66,11 +66,11 @@ async fn rendered(agent: &str) -> String {
 
 /// Every control of a blank form of `NewCard`, in field order.
 const BLANK_CONTROLS: &str = concat!(
-    r#"<label>Title<input required minlength="1" name="title"></label>"#,
-    r#"<label>Column<select required name="column"><option value="" selected disabled></option><option>Todo</option><option>Doing</option><option>Done</option></select></label>"#,
-    r#"<label>Points<input required type="number" step="1" min="1" max="13" name="points"></label>"#,
-    r#"<label>Weight<input required type="number" step="any" name="weight"></label>"#,
-    r#"<label>Urgent<select required name="urgent"><option value="" selected disabled></option><option>true</option><option>false</option></select></label>"#,
+    r#"<label>Title<input required minlength="1" data-corvid-refused="Write text of 1 to 80 characters." name="title"></label>"#,
+    r#"<label>Column<select required data-corvid-unreadable="Choose one of Todo, Doing, Done." name="column"><option value="" selected disabled></option><option>Todo</option><option>Doing</option><option>Done</option></select></label>"#,
+    r#"<label>Points<input required type="number" step="1" min="1" max="13" data-corvid-refused="Write a number between 1 and 13." data-corvid-unreadable="Write a whole number." name="points"></label>"#,
+    r#"<label>Weight<input required type="number" step="any" data-corvid-unreadable="Write a number." name="weight"></label>"#,
+    r#"<label>Urgent<select required data-corvid-unreadable="Write true or false." name="urgent"><option value="" selected disabled></option><option>true</option><option>false</option></select></label>"#,
     r#"<label>Note<input name="note"></label>"#,
 );
 
@@ -125,8 +125,8 @@ agent page() -> String:
 "#,
     )
     .await;
-    assert!(html.contains(r#"<label>Traveller name<input required minlength="2" name="traveller_name"></label>"#), "{html}");
-    assert!(html.contains(r#"<label>Seats<input required type="number" step="1" min="1" max="6" name="seats"></label>"#), "{html}");
+    assert!(html.contains(r#"<label>Traveller name<input required minlength="2" data-corvid-refused="Write text of 2 to 40 characters." name="traveller_name"></label>"#), "{html}");
+    assert!(html.contains(r#"<label>Seats<input required type="number" step="1" min="1" max="6" data-corvid-refused="Write a number between 1 and 6." data-corvid-unreadable="Write a whole number." name="seats"></label>"#), "{html}");
     assert!(html.contains(r#"<label>Note to driver<input name="note_to_driver"></label>"#), "{html}");
     assert!(!html.contains("maxlength"), "{html}");
 }
@@ -143,11 +143,11 @@ agent page() -> String:
     )
     .await;
     for control in [
-        r#"<label>Title<input required minlength="1" name="title" value="Ship it"></label>"#,
-        r#"<label>Column<select name="column"><option>Todo</option><option selected>Doing</option><option>Done</option></select></label>"#,
-        r#"<label>Points<input required type="number" step="1" min="1" max="13" name="points" value="3"></label>"#,
-        r#"<label>Weight<input required type="number" step="any" name="weight" value="1.5"></label>"#,
-        r#"<label>Urgent<select name="urgent"><option selected>true</option><option>false</option></select></label>"#,
+        r#"<label>Title<input required minlength="1" data-corvid-refused="Write text of 1 to 80 characters." name="title" value="Ship it"></label>"#,
+        r#"<label>Column<select data-corvid-unreadable="Choose one of Todo, Doing, Done." name="column"><option>Todo</option><option selected>Doing</option><option>Done</option></select></label>"#,
+        r#"<label>Points<input required type="number" step="1" min="1" max="13" data-corvid-refused="Write a number between 1 and 13." data-corvid-unreadable="Write a whole number." name="points" value="3"></label>"#,
+        r#"<label>Weight<input required type="number" step="any" data-corvid-unreadable="Write a number." name="weight" value="1.5"></label>"#,
+        r#"<label>Urgent<select data-corvid-unreadable="Write true or false." name="urgent"><option selected>true</option><option>false</option></select></label>"#,
         r#"<label>Note<input name="note" value=""></label>"#,
     ] {
         assert!(html.contains(control), "expected {control} in {html}");
@@ -202,11 +202,11 @@ agent page() -> String:
 "#;
     let html = rendered(source).await;
     // Blank: one line tall, held to its least length as a one-line box is.
-    assert!(html.contains("<label>Message<textarea rows=\"1\" data-corvid-grows required minlength=\"1\" name=\"message\">\n</textarea></label>"), "{html}");
+    assert!(html.contains("<label>Message<textarea rows=\"1\" data-corvid-grows required minlength=\"1\" data-corvid-refused=\"Write text of 1 to 200 characters.\" name=\"message\">\n</textarea></label>"), "{html}");
     // Holding text: the text is inside the box, escaped, after the line
     // end a browser drops.
     assert!(html.contains("name=\"message\">\ntwo &lt;lines&gt;\nof it</textarea>"), "{html}");
     // Exactly 100 characters allowed is still one line.
-    assert!(html.contains("<label>Word<input required minlength=\"1\" name=\"word\"></label>"), "{html}");
+    assert!(html.contains("<label>Word<input required minlength=\"1\" data-corvid-refused=\"Write text of 1 to 100 characters.\" name=\"word\"></label>"), "{html}");
     assert_eq!(html.matches("<textarea").count(), 2, "{html}");
 }
