@@ -16,8 +16,6 @@ use corvid_runtime::sign_in::answers::{self, CallbackQuery, SignInAnswer, SignIn
 
 use super::context::AuthContext;
 
-pub(super) use corvid_runtime::sign_in::answers::{issue_session, now_ms};
-
 /// The `/auth/...` router. Finalised with the `AuthContext` state and
 /// merged into the main serve app.
 pub fn auth_router() -> Router<Arc<AuthContext>> {
@@ -38,13 +36,7 @@ async fn login(
     Query(query): Query<ReturnQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let next = query.next.as_deref();
-    // Under `--dev-sign-in`, a provider with no credentials is the
-    // development sign-in page, so an app's own sign-in link works.
-    if ctx.dev_sign_in.as_ref().is_some_and(|dev| dev.providers.contains(&provider)) {
-        return response(answers::remembering_return(&ctx, SignInAnswer::redirect(super::dev_sign_in::DEV_SIGN_IN_PATH), next));
-    }
-    response(answers::remembering_return(&ctx, answers::login(&ctx, &provider, host(&headers)), next))
+    response(corvid_runtime::sign_in::dev::login(&ctx, &provider, host(&headers), query.next.as_deref()))
 }
 
 /// The page a sign-in started from, `?next=/orders/7`.
@@ -80,12 +72,6 @@ async fn session(State(ctx): State<Arc<AuthContext>>, headers: HeaderMap) -> Res
     response(answers::session(&ctx, cookie_header(&headers)))
 }
 
-/// The answer to a completed sign-in, for the development sign-in page:
-/// back to the page kept while the person signed in, when there is one.
-pub(super) fn signed_in_response(ctx: &AuthContext, login: &answers::LoginSession, headers: &HeaderMap) -> Response {
-    response(answers::signed_in(ctx, login, cookie_header(headers)))
-}
-
 fn host(headers: &HeaderMap) -> Option<&str> {
     headers.get(header::HOST).and_then(|value| value.to_str().ok())
 }
@@ -96,7 +82,7 @@ fn cookie_header(headers: &HeaderMap) -> Option<&str> {
 
 /// A sign-in answer as axum's response: its status, its `Location`, each
 /// cookie as its own `Set-Cookie`, and its body.
-fn response(answer: SignInAnswer) -> Response {
+pub(super) fn response(answer: SignInAnswer) -> Response {
     let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let mut response = match answer.body {
         SignInBody::Empty => status.into_response(),

@@ -140,11 +140,11 @@ impl AuthContext {
         let gateway: Arc<dyn ProviderGateway + Send + Sync> =
             Arc::new(HttpProviderGateway::new()?);
         let jwks_fetcher: Arc<dyn JwksFetcher> = Arc::new(ReqwestJwksFetcher::default());
-        let dev_store = data_dir.filter(|_| dev_sign_in).map(crate::route_policy::dev_sign_in_store_in);
+        let dev_store = data_dir.filter(|_| dev_sign_in).map(|dir| crate::route_policy::sessions_store_in(dir, true));
         let auth = Arc::new(match (&dev_store, data_dir) {
             (Some(store), _) => SessionAuthRuntime::open(store)
                 .map_err(|e| format!("failed to open the development sign-in store: {e}"))?,
-            (None, Some(dir)) => SessionAuthRuntime::open(auth_store_in(dir))
+            (None, Some(dir)) => SessionAuthRuntime::open(crate::route_policy::sessions_store_in(dir, false))
                 .map_err(|e| format!("failed to open durable auth store: {e}"))?,
             (None, None) => SessionAuthRuntime::open_in_memory()
                 .map_err(|e| format!("failed to open auth store: {e}"))?,

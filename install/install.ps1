@@ -47,6 +47,37 @@ function Get-LatestReleaseTagFromRedirect {
     return $null
 }
 
+# Windows often holds a file it has just run for a moment afterwards: a
+# virus scanner reads it, or the exiting process has not let go. Moving or
+# deleting it then fails with "being used by another process", and the
+# same step a little later works. A refusal is tried again for ten
+# seconds, the patience install/held_folders.py gives the release check;
+# any other error is thrown at once.
+function Invoke-PastPassingLock([scriptblock]$Action) {
+    $waited = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try { return & $Action }
+        catch {
+            $held = ($_.Exception -is [IO.IOException]) -or ($_.Exception -is [UnauthorizedAccessException])
+            if (-not $held -or $waited.Elapsed.TotalSeconds -ge 10) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
+# The workspace is also the lock that keeps two installers apart, so a
+# workspace left behind stops the next install. Say which folder it is.
+function Enter-InstallLock([string]$Path) {
+    try {
+        New-Item -ItemType Directory -Path $Path -ErrorAction Stop | Out-Null
+    } catch {
+        if (Test-Path -LiteralPath $Path) {
+            throw "Another install is running in $Root, or an earlier one could not remove $Path. If no install is running, delete that folder and run the installer again."
+        }
+        throw
+    }
+}
+
 $packageEntries = 'bin','lib','std','runtime-py','extensions','src','LICENSE','LICENSE-MIT','LICENSE-APACHE','README.md'
 $receiptName = '.corvid-package-files'
 
@@ -76,13 +107,13 @@ if ($Uninstall) {
         throw "No installer receipt at $Root"
     }
     $lock = Join-Path $Root '.corvid-installing'
-    New-Item -ItemType Directory -Path $lock -ErrorAction Stop | Out-Null
+    Enter-InstallLock $lock
     try {
         $owned = @(Get-Content -LiteralPath $receipt)
         foreach ($entry in $packageEntries) {
             $target = Join-Path $Root $entry
             if (($owned -contains $entry) -and (Test-Path -LiteralPath $target)) {
-                Remove-PackageEntry $target
+                Invoke-PastPassingLock { Remove-PackageEntry $target }
             }
         }
         $profileState = Join-Path $Root '.corvid-user-environment.json'
@@ -201,7 +232,7 @@ switch ($Version) {
 New-Item -ItemType Directory -Force -Path $Root | Out-Null
 $Root = (Resolve-Path -LiteralPath $Root).ProviderPath
 $tmp = Join-Path $Root '.corvid-installing'
-New-Item -ItemType Directory -Path $tmp -ErrorAction Stop | Out-Null
+Enter-InstallLock $tmp
 $stage = Join-Path $tmp 'new'
 $previous = Join-Path $tmp 'previous'
 $archive = Join-Path $tmp 'archive'
@@ -427,10 +458,11 @@ try {
                     }
                     continue
                 }
-                Move-Item -LiteralPath $current -Destination $previous
+                Invoke-PastPassingLock { Move-Item -LiteralPath $current -Destination $previous }
             }
             if (Test-Path -LiteralPath $replacement) {
-                Move-Item -LiteralPath $replacement -Destination $Root
+                # The staged corvid.exe has just been run for its version check.
+                Invoke-PastPassingLock { Move-Item -LiteralPath $replacement -Destination $Root }
                 $activated += $entry
             }
         }
@@ -445,17 +477,26 @@ try {
         # Keep the previous files available if restoration itself encounters an error.
         $keepWorkspace = $true
         foreach ($entry in $activated) {
-            Move-Item -LiteralPath (Join-Path $Root $entry) -Destination $stage
+            Invoke-PastPassingLock { Move-Item -LiteralPath (Join-Path $Root $entry) -Destination $stage }
         }
         Get-ChildItem -LiteralPath $previous -Force | ForEach-Object {
-            Move-Item -LiteralPath $_.FullName -Destination $Root
+            $restored = $_.FullName
+            Invoke-PastPassingLock { Move-Item -LiteralPath $restored -Destination $Root }
         }
         $keepWorkspace = $false
         throw
     }
 } finally {
+    # Cleaning up never throws: an error here would replace the one the
+    # install threw, and the person would be told about a locked file and
+    # not about what went wrong.
     if (-not $keepWorkspace) {
-        Remove-PackageEntry $tmp
+        try {
+            Invoke-PastPassingLock { Remove-PackageEntry $tmp }
+        } catch {
+            Warn2 "Could not remove the installer's workspace ${tmp}: $($_.Exception.Message)"
+            Warn2 "Delete that folder before running the installer again."
+        }
     }
 }
 
