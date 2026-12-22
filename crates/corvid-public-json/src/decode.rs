@@ -265,6 +265,12 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             },
             Type::Float => match json {
                 J::Number(n) => match n.as_f64() {
+                    // A float read as zero may have been sent as a number
+                    // that is not zero (`1e-500`): read its text as sent.
+                    Some(f) if f == 0.0 && n.is_f64() => match crate::sent_json::number_as_sent(json) {
+                        Some(text) => float_from_text(path, &text).map(|f| self.builder.float(f)),
+                        None => Ok(self.builder.float(f)),
+                    },
                     Some(f) => Ok(self.builder.float(f)),
                     None => Err(JsonDecodeError::new(path, "Float", format!("the number {n}"))),
                 },
@@ -899,6 +905,20 @@ fn int_from_text(path: &str, text: &str) -> Result<i64, JsonDecodeError> {
         NumberText::Fraction | NumberText::NotANumber => format!("the fractional number {text}"),
     };
     Err(JsonDecodeError::new(path, "Int", found).because(Why::not_a_whole_number(text)))
+}
+
+/// The `Float` a JSON number written as `text` is, or its refusal, which
+/// names the number as written: one that is not zero but reads as zero
+/// is refused, never made zero.
+fn float_from_text(path: &str, text: &str) -> Result<f64, JsonDecodeError> {
+    use crate::number_text::FloatText;
+    let found = match crate::number_text::float(text) {
+        FloatText::Holds(value) => return Ok(value),
+        FloatText::TooNearZero => format!("the number {text}, too near zero to hold"),
+        FloatText::TooLarge => format!("the number {text}, too large to hold"),
+        FloatText::NotANumber => format!("the number {text}"),
+    };
+    Err(JsonDecodeError::new(path, "Float", found).because(Why::not_a_float(text)))
 }
 
 fn mismatch(path: &str, expected: &str, found: &J) -> JsonDecodeError {

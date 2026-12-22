@@ -8,7 +8,7 @@
 //! | Corvid                 | JSON                                              |
 //! | ---------------------- | ------------------------------------------------- |
 //! | `Int`                  | integer (a fraction or out-of-range value fails)  |
-//! | `Float`                | number (integers are accepted)                    |
+//! | `Float`                | number (integers are accepted; one that is not zero but reads as zero fails) |
 //! | `String`, `Bool`       | string, boolean                                   |
 //! | `Nothing`              | `null`                                            |
 //! | record                 | object; an `Option` field may be `null` or absent |

@@ -262,6 +262,9 @@ pub(super) struct RouteEntry {
     /// What a `live` entry's evaluation reads, when it is one.
     #[serde(default)]
     live: Option<super::live_runner_exports::LiveEntry>,
+    /// The media a route answers with (`-> image png`), when it does.
+    #[serde(default)]
+    media: Option<corvid_ast::MediaName>,
     /// The route's `verified` clause, when it is a provider's signed call.
     #[serde(default)]
     verified: Option<super::webhook_delivery_exports::VerifiedEntry>,
@@ -1159,6 +1162,10 @@ pub unsafe extern "C" fn corvid_route_answered(
     if let Some(text) = super::live_runner_exports::answered(&answer) {
         print_answer(&text);
         return 0;
+    }
+    // A media route's bytes, checked against the format it promised.
+    if let Some(promised) = REQUEST.get().and_then(|request| request.table.routes[request.route].media) {
+        super::media_answer_exports::answer(promised, &answer);
     }
     // A route that returned a declared error is answered with its status,
     // as an action is: said before the answer is complete, which is when

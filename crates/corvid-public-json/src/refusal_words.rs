@@ -58,6 +58,11 @@ pub enum Kind {
     WholeNumberInRange,
     /// A `Float`.
     Number,
+    /// A `Float`, sent a number too large to hold (`1e400`).
+    NumberInRange,
+    /// A `Float`, sent a number that is not zero but too near zero to
+    /// hold (`1e-500`), which would read as zero.
+    NumberNotNearZero,
     /// A `String`.
     Text,
     /// A `Bool`.
@@ -116,6 +121,19 @@ impl Why {
             NumberText::WholeOutOfRange => Kind::WholeNumberInRange,
             NumberText::Whole(_, Written::WithAPoint) => Kind::WholeNumberWithoutAPoint,
             NumberText::Whole(..) | NumberText::Fraction | NumberText::NotANumber => Kind::WholeNumber,
+        })
+    }
+
+    /// Why text sent for a `Float` is refused: it is not a number, or one
+    /// too large to hold, or one that is not zero but too near zero to
+    /// hold ([`crate::number_text::float`]). A JSON body's number is told
+    /// as a query's text is.
+    pub fn not_a_float(text: &str) -> Self {
+        use crate::number_text::FloatText;
+        Why::NotA(match crate::number_text::float(text) {
+            FloatText::TooLarge => Kind::NumberInRange,
+            FloatText::TooNearZero => Kind::NumberNotNearZero,
+            FloatText::Holds(_) | FloatText::NotANumber => Kind::Number,
         })
     }
 
@@ -186,6 +204,10 @@ impl Kind {
             Kind::WholeNumberWithoutAPoint => "Write a whole number, with no decimal point.".to_string(),
             Kind::WholeNumberInRange => format!("Write a whole number between {} and {}.", i64::MIN, i64::MAX),
             Kind::Number => "Write a number.".to_string(),
+            Kind::NumberInRange => format!("Write a number between {:e} and {:e}.", f64::MIN, f64::MAX),
+            // `5e-324` is the smallest number above zero a `Float` holds,
+            // as a person would write it (`f64::from_bits(1)`).
+            Kind::NumberNotNearZero => "Write 0, or a number no nearer to zero than 5e-324.".to_string(),
             Kind::Text => "Write text.".to_string(),
             Kind::TrueOrFalse => "Write true or false.".to_string(),
             Kind::Amount => "Write an amount such as 12.50.".to_string(),
@@ -231,6 +253,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_float_too_near_zero_or_too_large_is_told_the_bound() {
+        assert_eq!(Why::not_a_float("1e-500").message(), "Write 0, or a number no nearer to zero than 5e-324.");
+        assert_eq!(Why::not_a_float("1e400").message(), "Write a number between -1.7976931348623157e308 and 1.7976931348623157e308.");
+        assert_eq!(Why::not_a_float("two").message(), "Write a number.");
+        // The bound the sentence names is the smallest number above zero
+        // a `Float` holds, and is taken.
+        assert_eq!("5e-324".parse::<f64>(), Ok(f64::from_bits(1)));
+        assert_eq!(crate::number_text::float("5e-324"), crate::number_text::FloatText::Holds(f64::from_bits(1)));
+    }
+
     /// No sentence carries a mark for code, and each is a whole sentence.
     #[test]
     fn every_sentence_stands_on_its_own_with_no_code_marks() {
@@ -240,6 +273,8 @@ mod tests {
             Kind::WholeNumberWithoutAPoint,
             Kind::WholeNumberInRange,
             Kind::Number,
+            Kind::NumberInRange,
+            Kind::NumberNotNearZero,
             Kind::Text,
             Kind::TrueOrFalse,
             Kind::Amount,

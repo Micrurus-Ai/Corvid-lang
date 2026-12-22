@@ -22,10 +22,10 @@ pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, Why> {
             }
             J::from(raw.parse::<i64>().map_err(|_| Why::not_a_whole_number(raw))?)
         }
-        TextShape::Float => {
-            let value = raw.parse::<f64>().ok().filter(|f| f.is_finite() && !raw.starts_with('+'));
-            J::from(value.ok_or(Why::NotA(Kind::Number))?)
-        }
+        TextShape::Float => match crate::number_text::float(raw) {
+            crate::number_text::FloatText::Holds(value) => J::from(value),
+            _ => return Err(Why::not_a_float(raw)),
+        },
         TextShape::Bool => match raw {
             "true" => J::Bool(true),
             "false" => J::Bool(false),
@@ -110,6 +110,20 @@ mod tests {
         }
         assert_eq!(request_text_json("true", TextShape::Bool), Ok(J::Bool(true)));
         assert!(request_text_json("1", TextShape::Bool).is_err());
+    }
+
+    #[test]
+    fn a_float_too_near_zero_or_too_large_is_told_so() {
+        for near_zero in ["1e-500", "-1e-500", "2e-324"] {
+            assert_eq!(request_text_json(near_zero, TextShape::Float), Err(Why::NotA(Kind::NumberNotNearZero)), "`{near_zero}`");
+        }
+        for large in ["1e400", "-1e400"] {
+            assert_eq!(request_text_json(large, TextShape::Float), Err(Why::NotA(Kind::NumberInRange)), "`{large}`");
+        }
+        for (zero, held) in [("0", 0.0), ("0.0", 0.0), ("0e5", 0.0), ("1e-320", 1e-320), ("5e-324", f64::from_bits(1))] {
+            assert_eq!(request_text_json(zero, TextShape::Float), Ok(json!(held)), "`{zero}`");
+        }
+        assert_eq!(request_text_json("-0.0", TextShape::Float).map(|json| json.as_f64().map(f64::is_sign_negative)), Ok(Some(true)));
     }
 
     #[test]
