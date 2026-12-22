@@ -276,12 +276,20 @@ case "$VERSION" in
         # us several days of headroom — even if every page-1
         # entry is somehow stable, the most recent nightly is
         # almost certainly within reach.
+        # A refused request is told apart from an answer with no nightly
+        # in it: GitHub answers 403 or 429 to more than 60 requests an
+        # hour without a token from one address, which a shared network
+        # or a CI runner reaches.
+        api_failed=""
         if have curl; then
-            api_body="$(curl -fsSL --proto '=https' --tlsv1.2 "$api" 2>/dev/null || true)"
+            api_body="$(curl -fsSL --proto '=https' --tlsv1.2 "$api" 2>/dev/null)" || api_failed="curl exited $?"
         elif have wget; then
-            api_body="$(wget -qO- "$api" 2>/dev/null || true)"
+            api_body="$(wget -qO- "$api" 2>/dev/null)" || api_failed="wget exited $?"
         else
-            api_body=""
+            die "need curl or wget on PATH"
+        fi
+        if [ -n "$api_failed" ]; then
+            die "GitHub's API did not answer ${api} (${api_failed}); it refuses more than 60 requests an hour without a token from one address. Use \`CORVID_VERSION=latest\` for the newest stable release, pin a nightly with e.g. \`CORVID_VERSION=nightly-2026-06-04-abc1234\`, or try again later."
         fi
         # The newest nightly by when it was published. GitHub lists
         # releases by tag name, so on a day with several nightlies the
@@ -301,7 +309,7 @@ case "$VERSION" in
             | cut -d ' ' -f 2)"
         # END newest-nightly
         if [ -z "$nightly_tag" ]; then
-            die "no nightly release found at ${api} — release.yml may not have produced one yet, or the GitHub API rate-limited the unauthenticated request. Try `CORVID_VERSION=latest` for the most recent stable, or pin a specific nightly tag with e.g. \`CORVID_VERSION=nightly-2026-06-04-abc1234\`."
+            die "no nightly release is among the newest 30 at ${api}. Use \`CORVID_VERSION=latest\` for the newest stable release, or pin a nightly with e.g. \`CORVID_VERSION=nightly-2026-06-04-abc1234\`."
         fi
         ok "Resolved nightly tag: $nightly_tag"
         url="https://github.com/${REPO}/releases/download/${nightly_tag}/${asset}"
