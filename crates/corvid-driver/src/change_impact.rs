@@ -77,7 +77,10 @@ pub fn impact_of_change(entry: &Path, files: &[PathBuf], base: &dyn Fn(&Path) ->
         let now = std::fs::read_to_string(file).unwrap_or_default();
         let before = base(file).unwrap_or_default();
         for (label, change) in declaration_changes(&before, &now) {
-            let name = label.rsplit(' ').next().unwrap_or(&label).to_string();
+            // `mock ai.lookup` is answered with the uses of `lookup`: the
+            // calls the mock stands in for under test.
+            let written = label.rsplit(' ').next().unwrap_or(&label);
+            let name = written.rsplit('.').next().unwrap_or(written).to_string();
             let callers = match change {
                 Change::Removed => Vec::new(),
                 _ => callers_of(&entry_source, entry, &name).unwrap_or_default(),
@@ -123,8 +126,12 @@ fn labelled_texts(source: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `action move_card`, `type Card`: the kind as written, then the name.
+/// `action move_card`, `type Card`, `mock ai.lookup`: the kind as
+/// written, then the name (a mock's, its target as written).
 fn label(decl: &Decl) -> Option<String> {
+    if let Decl::Mock(mock) = decl {
+        return Some(format!("mock {}", mock.written_target()));
+    }
     let name = corvid_resolve::decl_name(decl)?;
     let kind = match decl {
         Decl::Agent(agent) if agent.action.is_some() => "action".to_string(),

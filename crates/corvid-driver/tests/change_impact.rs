@@ -110,3 +110,28 @@ fn a_changed_module_is_compared_from_its_own_base() {
     let double = impact.changed.iter().find(|c| c.declaration == "agent double").expect("the module's agent changed");
     assert!(double.callers.iter().any(|c| c.holder == "agent main"), "{:#?}", double.callers);
 }
+
+/// A change to a tool a test file mocks names the mock, reached through
+/// the module's alias; a change to the mock itself is named too.
+#[test]
+fn a_changed_tool_names_the_test_file_that_mocks_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ai = dir.path().join("ai.cor");
+    let main = dir.path().join("main.cor");
+    let ai_before = "public tool lookup(id: String) -> String\n\npublic agent describe(id: String) -> String:\n    return lookup(id)\n";
+    let main_before = "import \"./ai\" as ai\n\nmock ai.lookup(id: String) -> String:\n    return \"doc \" + id\n\ntest t:\n    assert ai.describe(\"7\") == \"doc 7\"\n";
+    std::fs::write(&ai, ai_before.replace("lookup(id: String) -> String\n", "lookup(id: Int) -> String\n")).unwrap();
+    std::fs::write(&main, main_before.replace("\"doc \"", "\"page \"")).unwrap();
+    let base = |path: &Path| match path.file_name().and_then(|n| n.to_str()) {
+        Some("ai.cor") => Some(ai_before.to_string()),
+        Some("main.cor") => Some(main_before.to_string()),
+        _ => None,
+    };
+    let impact = impact_of_change(&main, &[PathBuf::from(&ai)], &base).unwrap();
+    let tool = impact.changed.iter().find(|c| c.declaration == "tool lookup").expect("the tool changed");
+    let mock = tool.callers.iter().find(|c| c.use_kind == UseKind::Mock).unwrap_or_else(|| panic!("{:#?}", tool.callers));
+    assert_eq!((mock.holder.as_str(), mock.file.file_name().unwrap().to_str().unwrap(), mock.line), ("mock ai.lookup", "main.cor", 3));
+    let changed_mock = impact.changed.iter().find(|c| c.declaration == "mock ai.lookup").expect("the mock changed");
+    assert_eq!(changed_mock.change, Change::Changed);
+    assert!(changed_mock.callers.iter().any(|c| c.holder == "agent describe"), "{:#?}", changed_mock.callers);
+}

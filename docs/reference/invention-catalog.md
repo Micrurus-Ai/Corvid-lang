@@ -1253,7 +1253,7 @@ A coding assistant learning a Python or TypeScript app searches text and guesses
 - `check`: diagnostics with codes and positions;
 - `explain`: what an error code means;
 - `actions`: every action, from the Application Contract;
-- `callers_of`: every use of an action, agent, prompt, tool or function, in every tier and module;
+- `callers_of`: every use of an action, agent, prompt, tool or function, in every tier and module, a test file's `mock` of a tool or prompt included;
 - `effects_of`: what an agent or action can do and cost: its effects, each approval and the dangerous tool it guards, each dangerous call, and its worst-case cost with its `@budget`;
 - `impact_of_change`: what the uncommitted changes do, against the last commit: each declaration changed, added or removed, every use of each, and each action change a client of the published contract would see, breaking ones first.
 
