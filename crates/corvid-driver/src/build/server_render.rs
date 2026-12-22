@@ -1371,9 +1371,27 @@ async fn handle_app(
     }};
     let body = if body_kind.is_empty() && webhook_headers.is_empty() {{
         None
+    }} else if body_kind == "upload" {{
+        // An upload is handed to the runner as it arrives, after a line
+        // with the request's media type, which names the parts' boundary.
+        // The runner's reader stops at the route's declared limit and
+        // answers as `corvid serve` does; a request it stopped reading is
+        // dropped here as the runner closes its input.
+        let media_type = request_headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+        let (sender, chunks) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
+        let mut data = request.into_body().into_data_stream();
+        tokio::spawn(async move {{
+            use tokio_stream::StreamExt;
+            while let Some(Ok(chunk)) = data.next().await {{
+                if sender.send(chunk.to_vec()).await.is_err() {{
+                    break;
+                }}
+            }}
+        }});
+        Some(Given::Streamed(format!("{{media_type}}\n").into_bytes(), chunks))
     }} else {{
         match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
-            Ok(bytes) => Some(bytes.to_vec()),
+            Ok(bytes) => Some(Given::Whole(bytes.to_vec())),
             Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
         }}
     }};
@@ -1400,9 +1418,11 @@ async fn handle_app(
                 "idempotency_key": request_headers.contains_key("idempotency-key"),
                 "live": live_call,
             }});
-            let mut payload = format!("{{credentials}}\n").into_bytes();
-            payload.extend(body.unwrap_or_default());
-            Some(payload)
+            let credentials = format!("{{credentials}}\n").into_bytes();
+            Some(match body {{
+                None => Given::Whole(credentials),
+                Some(given) => given.after(credentials),
+            }})
         }}
         None => body,
     }};
@@ -1532,11 +1552,8 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             return error_response(state, 500, &method_text, &path, "handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL, request_id, started);
         }}
     }};
-    if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {{
-        std::thread::spawn(move || {{
-            use std::io::Write;
-            let _ = stdin.write_all(&body);
-        }});
+    if let (Some(body), Some(stdin)) = (body, child.stdin.take()) {{
+        body.feed(stdin);
     }}
     // The run the runner announces when it selects its route, and the rest
     // of its standard error, for the log.
@@ -2123,7 +2140,54 @@ enum HandlerError {{
 /// object, its raw query, and its body when the route declares one.
 // A matched route's position, path segments, query, body and, for a
 // `verified` route, the signature headers as a JSON object (else empty).
-type MatchedRequest = (usize, String, String, Option<Vec<u8>>, String);
+type MatchedRequest = (usize, String, String, Option<Given>, String);
+
+/// What a runner is given on its standard input: the whole of it, or a
+/// beginning and then an upload's chunks as they arrive.
+enum Given {{
+    Whole(Vec<u8>),
+    Streamed(Vec<u8>, tokio::sync::mpsc::Receiver<Vec<u8>>),
+}}
+
+impl Given {{
+    /// `first`, then what this gives.
+    fn after(self, mut first: Vec<u8>) -> Given {{
+        match self {{
+            Given::Whole(rest) => {{
+                first.extend(rest);
+                Given::Whole(first)
+            }}
+            Given::Streamed(start, chunks) => {{
+                first.extend(start);
+                Given::Streamed(first, chunks)
+            }}
+        }}
+    }}
+
+    /// Write it to the runner's input on a thread of its own, so a body
+    /// larger than a pipe holds never stops the server. A runner that
+    /// stops reading ends the writing.
+    fn feed(self, mut stdin: std::process::ChildStdin) {{
+        std::thread::spawn(move || {{
+            use std::io::Write;
+            match self {{
+                Given::Whole(body) => {{
+                    let _ = stdin.write_all(&body);
+                }}
+                Given::Streamed(start, mut chunks) => {{
+                    if stdin.write_all(&start).is_err() {{
+                        return;
+                    }}
+                    while let Some(chunk) = chunks.blocking_recv() {{
+                        if stdin.write_all(&chunk).is_err() {{
+                            return;
+                        }}
+                    }}
+                }}
+            }}
+        }});
+    }}
+}}
 
 /// What one run of the handler serves: the program's entry agent (a
 /// program with no routes), a matched route or action, or a sign-in, an
@@ -2171,20 +2235,20 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         }}
         Run::SignIn(request) => {{
             command.env("CORVID_SIGN_IN", "1").stdin(Stdio::piped());
-            body = Some(request);
+            body = Some(Given::Whole(request));
         }}
         Run::Feed(request) => {{
             command.env("CORVID_ACTIVITY_FEED", "1").stdin(Stdio::piped());
-            body = Some(request);
+            body = Some(Given::Whole(request));
         }}
         Run::Approvals(request) => {{
             command.env({approvals_env}, "1").stdin(Stdio::piped());
-            body = Some(request);
+            body = Some(Given::Whole(request));
         }}
         Run::Browser(request) => {{
             // A refused form drawn again loads the forms script, by its tag.
             command.env("CORVID_BROWSER_ANSWER", "1").env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).stdin(Stdio::piped());
-            body = Some(request);
+            body = Some(Given::Whole(request));
         }}
         Run::Entry => {{
             command.stdin(Stdio::null());
@@ -2193,11 +2257,8 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let mut child = command.spawn().map_err(|err| HandlerError::Spawn(err.to_string()))?;
     // The body is written as the handler reads it, on a thread of its own,
     // so a body larger than a pipe holds never stops the server.
-    if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {{
-        std::thread::spawn(move || {{
-            use std::io::Write;
-            let _ = stdin.write_all(&body);
-        }});
+    if let (Some(body), Some(stdin)) = (body, child.stdin.take()) {{
+        body.feed(stdin);
     }}
     // Both pipes are read as the handler writes them, so an answer larger
     // than a pipe holds never stops the handler before it can finish.

@@ -27,7 +27,7 @@ pub fn upload_content(upload: &StructValue) -> Result<corvid_crypto::Bytes, Stri
 /// computed while it was written, so it is never read again to digest.
 pub fn upload_sha256_hex(upload: &StructValue) -> String {
     match (upload.get_field("bytes"), upload.get_field("file")) {
-        (Some(Value::Bytes(bytes)), _) => corvid_crypto::sha256(&bytes).to_hex(),
+        (Some(Value::Bytes(bytes)), _) => corvid_runtime::upload_reading::upload_sha256_hex(&bytes),
         (_, Some(Value::HeldUpload(held))) => held.sha256_hex().to_string(),
         _ => String::new(),
     }
