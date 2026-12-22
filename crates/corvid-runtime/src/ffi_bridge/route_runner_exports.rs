@@ -241,6 +241,10 @@ pub(super) struct RouteEntry {
     query: Option<Vec<QueryField>>,
     /// A form body's fields; a route whose body is not a form reads JSON.
     form: Option<Vec<QueryField>>,
+    /// Whether the body is `Bytes`: the bytes as they arrived, whatever
+    /// their media type.
+    #[serde(default)]
+    bytes: bool,
     /// The decode plan text of a form body's record, from which a refused
     /// form is drawn again for a browser.
     #[serde(default)]
@@ -1089,6 +1093,13 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
             bytes
         }
     };
+    // `body Bytes`: the bytes exactly as they arrived, as `corvid serve`
+    // hands them over, built through the plan from their JSON form.
+    if entry.bytes {
+        let given = Value::String(corvid_crypto::Bytes::new(&bytes).to_base64_url());
+        return unsafe { super::typed_json::native_value_from_json_every_refusal(&given, plan, plan_len, typeinfos) }
+            .unwrap_or_else(|error| stop(format!("internal compiler error: a `Bytes` body does not read: {error}")));
+    }
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");

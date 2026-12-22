@@ -81,32 +81,86 @@ pub struct Approval {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum Execution {
-    /// Waiting on a confirmation or an approval.
+    /// Waiting on a confirmation or an approval, or still running: a call
+    /// that answers a stream is pending until its stream ends.
     Pending,
-    Succeeded { at_ms: u64, result: serde_json::Value },
+    /// `items_sent` is there only for a call that answered a stream: how
+    /// many items it sent. Such a call has no single answer, so its
+    /// `result` is `null`.
+    Succeeded {
+        at_ms: u64,
+        result: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items_sent: Option<u64>,
+    },
     /// A declared error result, as its JSON form, or `{"public": ...}` for
-    /// any other failure.
-    Failed { at_ms: u64, error: serde_json::Value },
+    /// any other failure. A stream that failed says how many items it sent
+    /// first.
+    Failed {
+        at_ms: u64,
+        error: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items_sent: Option<u64>,
+    },
     /// A check stopped it before it ran.
     Refused { at_ms: u64, reason: String },
+    /// It was stopped before it ended, by no failure of its own: the caller
+    /// of a stream went away. `reason` says so, and `items_sent` how many
+    /// items were sent before.
+    Cancelled {
+        at_ms: u64,
+        reason: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        items_sent: Option<u64>,
+    },
 }
 
+/// How the stream an action answered with ended, which is when its call's
+/// record ends. Both servers say it in these words: `corvid serve` when its
+/// event stream ends, a built server in its runner's end of a stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamEnded {
+    /// Every item was sent, then the `completed` event.
+    Completed,
+    /// The stream stopped with its `failed` event; `detail` is the sentence
+    /// that event carried.
+    Failed { detail: String },
+    /// The caller went away before the stream ended.
+    CallerLeft,
+}
+
+/// Why a stream whose caller went away was stopped, on its call's record.
+pub const CALLER_LEFT: &str = "the caller left before the stream ended";
+
 impl Execution {
+    /// The record of a call that answered a stream, once that stream has
+    /// ended `ended` after sending `items_sent` items: succeeded with the
+    /// count, failed with the stream's own failure, or cancelled because
+    /// its caller left.
+    pub fn streamed(ended: &StreamEnded, items_sent: u64, at_ms: u64) -> Self {
+        let items_sent = Some(items_sent);
+        match ended {
+            StreamEnded::Completed => Execution::Succeeded { at_ms, result: serde_json::Value::Null, items_sent },
+            StreamEnded::Failed { detail } => Execution::Failed { at_ms, error: serde_json::json!({ "public": detail }), items_sent },
+            StreamEnded::CallerLeft => Execution::Cancelled { at_ms, reason: CALLER_LEFT.into(), items_sent },
+        }
+    }
+
     /// What a run that answered did: `reply` is the action's answer in its
     /// public JSON form. An answer that is the action's declared error is a
     /// failure, kept as that error alone, in the shape the reply carries it.
     pub fn answered(reply: serde_json::Value, declared_error: bool, at_ms: u64) -> Self {
         if declared_error {
-            Execution::Failed { at_ms, error: reply.get("err").cloned().unwrap_or(reply) }
+            Execution::Failed { at_ms, error: reply.get("err").cloned().unwrap_or(reply), items_sent: None }
         } else {
-            Execution::Succeeded { at_ms, result: reply }
+            Execution::Succeeded { at_ms, result: reply, items_sent: None }
         }
     }
 
     /// A run that did not answer: `detail` is the sentence the caller was
     /// given for it, never the failure's own words.
     pub fn failed_to_answer(detail: &str, at_ms: u64) -> Self {
-        Execution::Failed { at_ms, error: serde_json::json!({ "public": detail }) }
+        Execution::Failed { at_ms, error: serde_json::json!({ "public": detail }), items_sent: None }
     }
 }
 
@@ -486,7 +540,7 @@ mod tests {
         let id = store.record(&request("ana", RequestedBy::Assistant { delegation: Some("d1".into()), label: Some("Desk assistant".into()) })).unwrap();
         store.set_confirmation(&id, &Confirmation { status: "confirmed".into(), by: Some("ana".into()), at_ms: Some(2), id: None, expires_ms: None }).unwrap();
         let conflict = serde_json::json!({"tag": "variant", "type": "Conflict", "variant": "Changed", "fields": [{"id": 7, "revision": 4}]});
-        store.set_execution(&id, &Execution::Failed { at_ms: 3, error: conflict.clone() }).unwrap();
+        store.set_execution(&id, &Execution::Failed { at_ms: 3, error: conflict.clone(), items_sent: None }).unwrap();
 
         let entry = store.get(&id, "public", "ana").unwrap().expect("ana's entry");
         let json = serde_json::to_value(&entry).unwrap();
@@ -567,12 +621,35 @@ mod tests {
         let id = {
             let store = ActivityStore::open(&path).unwrap();
             let id = store.record(&request("ana", RequestedBy::Person)).unwrap();
-            store.set_execution(&id, &Execution::Succeeded { at_ms: 5, result: serde_json::json!({"id": 7}) }).unwrap();
+            store.set_execution(&id, &Execution::Succeeded { at_ms: 5, result: serde_json::json!({"id": 7}), items_sent: None }).unwrap();
             id
         };
         let reopened = ActivityStore::open(&path).unwrap();
         let entry = reopened.get(&id, "public", "ana").unwrap().expect("kept across a restart");
-        assert_eq!(entry.execution, Execution::Succeeded { at_ms: 5, result: serde_json::json!({"id": 7}) });
+        assert_eq!(entry.execution, Execution::Succeeded { at_ms: 5, result: serde_json::json!({"id": 7}), items_sent: None });
+    }
+
+    /// The record of a streamed call, in the form both servers write it and
+    /// a person reads it; a call that answered once carries no count.
+    #[test]
+    fn a_streamed_call_is_recorded_by_how_its_stream_ended() {
+        let json = |execution: Execution| serde_json::to_value(execution).unwrap();
+        assert_eq!(
+            json(Execution::streamed(&StreamEnded::Completed, 3, 9)),
+            serde_json::json!({"status": "succeeded", "at_ms": 9, "result": null, "items_sent": 3})
+        );
+        assert_eq!(
+            json(Execution::streamed(&StreamEnded::Failed { detail: "The handler failed.".into() }, 1, 9)),
+            serde_json::json!({"status": "failed", "at_ms": 9, "error": {"public": "The handler failed."}, "items_sent": 1})
+        );
+        assert_eq!(
+            json(Execution::streamed(&StreamEnded::CallerLeft, 2, 9)),
+            serde_json::json!({"status": "cancelled", "at_ms": 9, "reason": CALLER_LEFT, "items_sent": 2})
+        );
+        assert_eq!(json(Execution::answered(serde_json::json!(4), false, 9)), serde_json::json!({"status": "succeeded", "at_ms": 9, "result": 4}));
+        // A record written before the count existed reads back as it was.
+        let old: Execution = serde_json::from_value(serde_json::json!({"status": "succeeded", "at_ms": 9, "result": {"public": "a stream has no single JSON form"}})).unwrap();
+        assert_eq!(old, Execution::Succeeded { at_ms: 9, result: serde_json::json!({"public": "a stream has no single JSON form"}), items_sent: None });
     }
 
     #[test]

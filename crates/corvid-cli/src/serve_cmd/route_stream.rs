@@ -18,6 +18,7 @@
 
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response, Sse};
+use corvid_runtime::activity::StreamEnded;
 use corvid_types::Type;
 use corvid_vm::StreamValue;
 
@@ -29,22 +30,31 @@ use corvid_driver::RunError;
 /// (`corvid_runtime::route_stream_events`).
 pub(super) use corvid_runtime::route_stream_events::{CHUNK, COMPLETED, FAILED};
 
+/// Told once how a stream ended and how many items it sent: an action's
+/// call, whose record is written then.
+pub(super) type OnStreamEnd = Box<dyn FnOnce(StreamEnded, u64) + Send>;
+
 /// Answer a `Stream<T>` route: flush each item the moment it arrives.
+/// `on_end` hears how the stream ended as its last event is sent, or, when
+/// the caller goes away first, as the stream is dropped.
 pub(super) fn route_stream_response(
     stream: StreamValue,
     stream_ty: &Type,
     reply: ReplyEncoding,
     route: String,
+    on_end: Option<OnStreamEnd>,
 ) -> Response {
     let item_ty = match stream_ty {
         Type::Stream(item) => (**item).clone(),
         other => other.clone(),
     };
     let events = async_stream::stream! {
+        let mut ending = Ending { on_end, sent: 0 };
         loop {
             match stream.next().await {
                 Some(Ok(item)) => match reply.encode(&item, &item_ty) {
                     Ok(payload) => {
+                        ending.sent += 1;
                         yield Ok::<_, std::convert::Infallible>(
                             Event::default().event(CHUNK).data(payload.to_string()),
                         );
@@ -52,6 +62,7 @@ pub(super) fn route_stream_response(
                     Err(reason) => {
                         let failure = unencodable_item();
                         log_failure(&route, &failure, &reason);
+                        ending.end(StreamEnded::Failed { detail: failure.detail.clone() });
                         yield Ok(failed(&failure));
                         break;
                     }
@@ -60,10 +71,12 @@ pub(super) fn route_stream_response(
                     let full = err.to_string();
                     let failure = public_failure(&RunError::Interp(err));
                     log_failure(&route, &failure, &full);
+                    ending.end(StreamEnded::Failed { detail: failure.detail.clone() });
                     yield Ok(failed(&failure));
                     break;
                 }
                 None => {
+                    ending.end(StreamEnded::Completed);
                     yield Ok(Event::default().event(COMPLETED).data("null"));
                     break;
                 }
@@ -75,4 +88,26 @@ pub(super) fn route_stream_response(
 
 fn failed(failure: &PublicFailure) -> Event {
     Event::default().event(FAILED).data(failure.body().to_string())
+}
+
+/// How a stream is ended, once: by its last event, or, dropped before one
+/// because the caller went away, as the caller having left.
+struct Ending {
+    on_end: Option<OnStreamEnd>,
+    /// The items handed to the connection so far.
+    sent: u64,
+}
+
+impl Ending {
+    fn end(&mut self, ended: StreamEnded) {
+        if let Some(on_end) = self.on_end.take() {
+            on_end(ended, self.sent);
+        }
+    }
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.end(StreamEnded::CallerLeft);
+    }
 }

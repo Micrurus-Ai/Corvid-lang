@@ -40,6 +40,6 @@ The backend gains a built server that can take a provider's calls. The interface
 
 A library build of a verified route keeps its refusal (`VerifiedRouteNotNative`), because its host hands requests to handlers with no signature check.
 
-A verified route that takes a `Bytes` body (GitHub's, for example) is refused with every `Bytes` body a built server cannot read yet.
+A verified route that takes a `Bytes` body (GitHub's, for example) runs too, since a built server takes a `Bytes` body (2026-12-22).
 
 What each server's traces record about a delivery is not yet the same: `corvid serve` records no `webhook.verified` or `webhook.refused` event in any trace, and a built server records a refused delivery as a run. This is market readiness 280, to be decided once for both servers.
