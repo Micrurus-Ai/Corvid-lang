@@ -140,11 +140,13 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
 - *The compiled caller check never ran.* NC-4a's check looked for the caller parameter by its type, after a pass that gives a `Caller` a record of its own. Fixed by reading which parameters are callers from the program as checked. Nothing could reach the gap before this step.
 - Still to do, each refused by name today:
   - [x] An assistant's grant (NC-4c), done 2026-12-16.
-  - [ ] The routes a person makes and revokes a grant with (`/__delegations`), and the confirmation a `confirm` grant asks for: today a grant is made under `corvid serve` and read by both from the one store.
+  - [x] The routes a person makes, lists and revokes a grant with (`/__delegations`), done 2026-12-22. What they check and answer is `corvid_runtime::delegation_grants`; the runner answers them under `CORVID_DELEGATIONS`, and `a_person_makes_and_revokes_a_grant_alike_on_both_servers` sends every refusal to both servers.
+  - [ ] The confirmation a `confirm` grant asks for: a built server answers `501 confirmations_not_built` for now.
   - [ ] A run receipt and the run's progress (`Prefer: respond-async`, `/runs/<run>`), for any action and for a durable one.
-  - [ ] `retries answered for:` and its store of answers.
+  - [x] `retries answered for:` and its store of answers, done 2026-12-22 (#1166, and #1188 for a server that keeps nothing). A keyed call to an action that answers a stream is refused, `400 retry_key_on_a_stream`; `corvid serve`'s half of that refusal is still open.
+  - [x] An action that answers a stream, recorded by how its stream ended, done 2026-12-22 (#1175).
   - [ ] A page in answer to a browser's form, with the built server's pages for failures.
-  - [ ] `POST /__activity/<id>/undo` (NC-4d), `/mcp` and the confirmation routes.
+  - [ ] `/mcp` and the confirmation routes. (`POST /__activity/<id>/undo` is served, NC-4d.)
   - [ ] A form whose record holds a field no text can carry is refused at that field, before the refinements of the fields ahead of it are held; serve holds them in order. Both refuse the form; they can name different fields.
 
 **Alternatives considered.**

@@ -104,6 +104,7 @@ pub(super) fn render_axum_server_source(
     handler_path: &Path,
     routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
     signs_in: bool,
+    grants: bool,
     checks_tables: bool,
     forms_script: &str,
     events: &ServedEventScripts,
@@ -253,6 +254,9 @@ pub(super) fn render_axum_server_source(
     // Whether any entry waits for approval, and how its runner is asked
     // to answer the approvals (`corvid_runtime::ffi_bridge::APPROVALS_ENV`).
     let approvals_env = format!("{:?}", corvid_runtime::ffi_bridge::APPROVALS_ENV);
+    // The variable that asks the runner to answer a grant route
+    // (`corvid_runtime::ffi_bridge::DELEGATIONS_ENV`).
+    let delegations_env = format!("{:?}", corvid_runtime::ffi_bridge::DELEGATIONS_ENV);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     let stream_chunk = format!("{:?}", corvid_runtime::route_stream_events::CHUNK);
@@ -351,6 +355,10 @@ const FORBIDDEN_EXIT: i32 = {forbidden_exit};
 // answer envelope the runner printed: a sign-in answer, or a route's stop
 // on a limit the program declared, answered with that stop's own code.
 const SIGNS_IN: bool = {signs_in};
+/// Whether the program's `identity` block declares `delegation: up_to`, so
+/// a signed-in person can grant an assistant some of their actions at
+/// `/__delegations`, as under `corvid serve`.
+const GRANTS: bool = {grants};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
@@ -1313,6 +1321,36 @@ async fn handle_app(
             return runner_answer(state, method_text, path, request_id, started, Run::Approvals(payload), true).await;
         }}
     }}
+    // The grants a person makes, lists and revokes, answered by the runner
+    // from the code `corvid serve` answers them with. Like `corvid serve`,
+    // this server has them only when the source declares the cap.
+    if GRANTS {{
+        if let Some((one, id)) = delegations_route(&path) {{
+            let asked = match (one, &method) {{
+                (false, &Method::GET) => "list",
+                (false, &Method::POST) => "create",
+                (true, &Method::DELETE) => "revoke",
+                (false, _) => return method_not_allowed(state, &method_text, &path, &[Method::GET.as_str(), Method::POST.as_str()], request_id, started),
+                (true, _) => return method_not_allowed(state, &method_text, &path, &[Method::DELETE.as_str()], request_id, started),
+            }};
+            let asked = {{
+                let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+                serde_json::json!({{
+                    "action": asked,
+                    "id": id,
+                    "cookie": header("cookie"),
+                    "csrf_header": header("x-csrf-token"),
+                }})
+            }};
+            // The body follows the request's line, as it arrived.
+            let mut payload = format!("{{asked}}\n").into_bytes();
+            match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+                Ok(bytes) => payload.extend_from_slice(&bytes),
+                Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+            }}
+            return runner_answer(state, method_text, path, request_id, started, Run::Delegations(payload), true).await;
+        }}
+    }}
     // The signed-in person's record of what their actions did, answered by
     // the runner as `corvid serve` answers it.
     if !ROUTES.is_empty() {{
@@ -1905,6 +1943,15 @@ fn approvals_route(path: &str) -> Option<(&'static str, Option<String>, Method)>
     }})
 }}
 
+/// The grant route `path` names: whether it names one grant, and which.
+/// Reached by the rule every route is (`route_path`), at the paths
+/// `corvid serve` declares them.
+fn delegations_route(path: &str) -> Option<(bool, Option<String>)> {{
+    [("/__delegations", false), ("/__delegations/{{id}}", true)]
+        .into_iter()
+        .find_map(|(pattern, one)| route_path::reaches(pattern, path).map(|named| (one, named.into_iter().next().map(|(_, id)| id))))
+}}
+
 /// The person's activity feed `path` names: the list, or one entry by id,
 /// and whether it asks to undo that entry's change. Reached by the rule
 /// every route is (`route_path`), at the paths `corvid serve` declares.
@@ -2330,6 +2377,7 @@ enum Run {{
     SignIn(Vec<u8>),
     Feed(Vec<u8>),
     Approvals(Vec<u8>),
+    Delegations(Vec<u8>),
     Browser(Vec<u8>),
 }}
 
@@ -2442,6 +2490,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         }}
         Run::Approvals(request) => {{
             command.env({approvals_env}, "1").stdin(Stdio::piped());
+            body = Some(Given::Whole(request));
+        }}
+        Run::Delegations(request) => {{
+            command.env({delegations_env}, "1").stdin(Stdio::piped());
             body = Some(Given::Whole(request));
         }}
         Run::Browser(request) => {{

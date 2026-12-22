@@ -340,6 +340,18 @@ impl ActivityStore {
         self.set(id, "confirmation", &to_json(confirmation))
     }
 
+    /// Records on entry `id` that its waiting confirmation was decided:
+    /// `status` (`confirmed`, `declined`, `expired` or `revoked`), by whom
+    /// and when. A request that will not run is ended as refused, with
+    /// the reason "the request was <status>".
+    pub fn decide_confirmation(&self, id: &str, by: &str, status: &str, at_ms: u64) -> Result<(), RuntimeError> {
+        self.set_confirmation(id, &Confirmation { status: status.into(), by: Some(by.into()), at_ms: Some(at_ms), id: None, expires_ms: None })?;
+        if status != "confirmed" {
+            self.set_execution(id, &Execution::Refused { at_ms, reason: format!("the request was {status}") })?;
+        }
+        Ok(())
+    }
+
     pub fn set_approval(&self, id: &str, approval: &Approval) -> Result<(), RuntimeError> {
         self.set(id, "approval", &to_json(approval))
     }

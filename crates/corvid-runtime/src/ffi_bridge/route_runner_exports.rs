@@ -209,6 +209,11 @@ impl RouteTable {
         self.routes.iter().filter_map(|entry| entry.action.as_ref()).find(|action| action.name() == name)
     }
 
+    /// Each action the program has, with who may call it.
+    pub(super) fn actions_with_policy(&self) -> impl Iterator<Item = (&super::action_endpoint_exports::ActionEntry, Option<&PolicyEntry>)> {
+        self.routes.iter().filter_map(|entry| entry.action.as_ref().map(|action| (action, entry.policy.as_ref())))
+    }
+
     /// The permissions the action called `name` names in `requires`: none
     /// when it names none, or when the program has no such action.
     pub(super) fn action_permissions(&self, name: &str) -> &[String] {
@@ -444,6 +449,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     super::action_endpoint_exports::answer_outside_a_route(&table);
     // The approvals a reviewer lists, reads and decides.
     super::approval_endpoint_exports::answer_when_asked(&table);
+    // The grants a person makes, lists and revokes.
+    super::delegation_endpoint_exports::answer_when_asked(&table);
     // A held request run again once approved, with its held arguments.
     if let Some(route) = super::held_run_exports::select(&table) {
         ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
@@ -779,12 +786,23 @@ impl IdentityEntry {
     pub(super) fn signs_in(&self) -> bool {
         self.declaration.is_some()
     }
+
+    /// The longest a grant may last, in seconds, when the block declares
+    /// `delegation: up_to`.
+    pub(super) fn delegation_cap_secs(&self) -> Option<u64> {
+        self.declaration.as_ref()?.delegation.as_ref().and_then(|policy| corvid_types::delegation::cap_seconds(policy).ok())
+    }
 }
 
 impl PolicyEntry {
     /// The policy as the shared check reads it.
     pub(super) fn as_ir(&self) -> corvid_ir::IrRoutePolicy {
         corvid_ir::IrRoutePolicy { authenticated: self.authenticated, roles: self.roles.clone(), permissions: self.permissions.clone() }
+    }
+
+    /// The policy as an authority check reads it.
+    pub(super) fn as_requirement(&self) -> crate::RoutePolicyRequirement {
+        crate::RoutePolicyRequirement { authenticated: self.authenticated, roles: self.roles.clone(), permissions: self.permissions.clone() }
     }
 }
 
