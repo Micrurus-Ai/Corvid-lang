@@ -77,7 +77,7 @@ pub(super) fn verify_delivery(label: &str, entry: &VerifiedEntry) {
         println!("{}", serde_json::json!({ "error": refused.error, "detail": refused.detail }));
         use std::io::Write;
         let _ = std::io::stdout().flush();
-        std::process::exit(super::UNAUTHENTICATED_EXIT)
+        super::process_end::end_process(super::UNAUTHENTICATED_EXIT)
     }
     let _ = VERIFIED_BODY.set(body);
 }
@@ -98,9 +98,9 @@ pub(super) fn check_when_asked<'a>(routes: impl Iterator<Item = (&'a str, Option
         if let Some(entry) = entry {
             if let Err(reason) = entry.load(label) {
                 eprintln!("corvid: {reason}");
-                std::process::exit(1);
+                super::process_end::end_process(1);
             }
         }
     }
-    std::process::exit(0)
+    super::process_end::end_process(0)
 }

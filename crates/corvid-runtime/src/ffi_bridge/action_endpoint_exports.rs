@@ -648,10 +648,10 @@ pub(super) fn answer_outside_a_route(table: &RouteTable) {
 fn end_stopped_call(id: &str) -> ! {
     let detail = std::env::var("CORVID_ACTIVITY_END_DETAIL").unwrap_or_else(|_| crate::public_failure_text::HANDLER_FAILED.1.to_string());
     match activity_store().and_then(|store| store.end_if_pending(id, &Execution::failed_to_answer(&detail, now_ms())).map_err(|error| error.to_string())) {
-        Ok(_) => std::process::exit(0),
+        Ok(_) => super::process_end::end_process(0),
         Err(reason) => {
             eprintln!("corvid: the activity store failed: {reason}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
     }
 }

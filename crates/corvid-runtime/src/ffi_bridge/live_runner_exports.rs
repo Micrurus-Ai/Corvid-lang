@@ -42,7 +42,7 @@ pub(super) fn form_error_when_asked() {
     }
     let answer: Value = serde_json::from_str(body.trim()).unwrap_or(Value::Null);
     super::route_runner_exports::print_answer(&crate::browser_answers::returned_error_detail(&answer));
-    std::process::exit(0)
+    super::process_end::end_process(0)
 }
 
 /// What the route table says of a live entry: the delivered table's key
@@ -230,7 +230,7 @@ pub(super) fn answer_when_asked(table: &super::route_runner_exports::RouteTable,
         };
         let actor = caller_actor(&authorize(table, policy, label, credentials));
         print_answer(&authorized(entry, actor).to_string());
-        std::process::exit(0)
+        super::process_end::end_process(0)
     }
     if let Some(actor) = ask.actor.take() {
         let _ = ACTOR.set(actor);
@@ -241,7 +241,7 @@ pub(super) fn answer_when_asked(table: &super::route_runner_exports::RouteTable,
         }
         Ok(None) => {
             print_answer(&json!({ "unchanged": true }).to_string());
-            std::process::exit(0)
+            super::process_end::end_process(0)
         }
         Err(why) => stop(why),
     }

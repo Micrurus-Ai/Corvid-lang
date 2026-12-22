@@ -171,7 +171,7 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
     // collector) stops the binary before it runs, naming it.
     let corvid = build_corvid_runtime().unwrap_or_else(|refusal| {
         eprintln!("{refusal}");
-        std::process::exit(1);
+        super::process_end::end_process(1);
     });
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
@@ -221,7 +221,7 @@ pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
         }
         Err(refusal) => {
             eprintln!("{refusal}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }

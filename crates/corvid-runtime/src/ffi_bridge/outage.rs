@@ -264,7 +264,7 @@ pub(crate) fn fail_stop_typed(message: String, stop: LibraryStop, typed: Option<
 fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     eprintln!("{message}");
-    std::process::exit(status);
+    super::process_end::end_process(status);
 }
 
 /// Integer arithmetic failed inside a library call (library failures LF-3):
@@ -299,7 +299,7 @@ fn arithmetic_failure(kind: i64) -> &'static str {
 #[no_mangle]
 pub extern "C" fn corvid_runtime_fail(kind: i64, line: i64) {
     eprintln!("{}", arithmetic_failure_message(kind, line));
-    std::process::exit(1);
+    super::process_end::end_process(1);
 }
 
 fn arithmetic_failure_message(kind: i64, line: i64) -> String {
@@ -365,7 +365,7 @@ pub const JOB_WAIT_EXIT: i32 = 75;
 /// job's journal, so the next run repeats none.
 fn wait_for_job(until_ms: u64, reason: &str) -> ! {
     super::durable_job::record(&crate::worker_pool::JobOutcome::Wait { until_ms, reason: reason.to_string() });
-    std::process::exit(JOB_WAIT_EXIT)
+    super::process_end::end_process(JOB_WAIT_EXIT)
 }
 
 pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &str) {

@@ -625,6 +625,7 @@ fn print_start_lines() {{
         if out.status.success() {{
             print!("{{}}", String::from_utf8_lossy(&out.stdout));
         }}
+        pass_on(&String::from_utf8_lossy(&out.stderr));
     }}
 }}
 
@@ -996,7 +997,12 @@ async fn readyz(State(state): State<AppState>, request: Request<axum::body::Body
     let started = Instant::now();
     let checked = tokio::task::spawn_blocking(|| Command::new(HANDLER).env({ready_check_env}, "1").stdin(Stdio::null()).output()).await;
     let problem = match checked {{
-        Ok(Ok(out)) if out.status.success() => None,
+        Ok(Ok(out)) if out.status.success() => {{
+            // What the runner said while answering (a trace it could not
+            // remove) reaches the log, not only a failure's reason.
+            pass_on(&String::from_utf8_lossy(&out.stderr));
+            None
+        }}
         Ok(Ok(out)) => Some(String::from_utf8_lossy(&out.stderr).trim().trim_start_matches("corvid: ").to_string()),
         Ok(Err(error)) => Some(format!("its handlers did not start: {{error}}")),
         Err(error) => Some(format!("the check did not finish: {{error}}")),
