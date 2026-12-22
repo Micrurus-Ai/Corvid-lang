@@ -45,7 +45,7 @@ A document is part of a page when it has no `<html`, `<head>` or `<body>` start 
 
 A page script that fetches a part of a page and puts it into the page it is on (the way htmx, or a hand-written `fetch`, swaps content in) must get the part alone: a whole document put into a `<div>` would nest a second `<html>` in the page. The server tells the two requests apart by what the browser says about the request:
 
-- **`Sec-Fetch-Dest: empty`**: a browser sends this with every `fetch` and `XMLHttpRequest`, and a script cannot change it (it is a forbidden header name). A page the person opens is `document`, and one in a frame is `iframe`; both are finished.
+- **`Sec-Fetch-Dest`** names what the browser is loading, and a script cannot change it (it is a forbidden header name). It is `empty` for every `fetch` and `XMLHttpRequest`. A page the person opens is `document`; one in a frame or an embedded object is `iframe`, `frame`, `embed` or `object`; those are finished. Any other value (`empty`, `image`, `script`, ...) is not a document a person reads, and gets the part as it is. (Found while building: a test program answers `/favicon.ico` from an `html` route, which a browser loads as `image`.)
 - **`HX-Request: true`**: htmx sends this with each of its requests, which also covers a browser too old to send `Sec-Fetch-Dest`.
 
 A request that says neither, such as `curl` or a program, gets the whole page. The default is the page a person can use; a script that wants the part says so as every browser already does.
@@ -86,9 +86,10 @@ What it alters in this repository, from a search of every `-> html` route's retu
 
 - `docs/book/19-browser-views.md`: the refusal example (`"<h1>Choose at most four seats</h1>"`, `"<h1>Seats available</h1>"`), and the form returned alone (`return form_for("POST /book", "Book seats")`). Each is now a whole page.
 - `examples/reading_list`: `POST /suggest` returns `ui.text(reason).html` when no suggestion can be made; a person who posts the form now gets a whole page.
-- No example returns a literal part of a page. Tests that compared a part's exact body were updated (`native_routes`, `a_servers_pages_say_their_language_on_both_servers`).
+- No example returns a literal part of a page.
+- Twelve of the repository's test programs read an `html` route's answer as text (`"Ada owes 12.50"`, `"milk & tea"`, `"<h1>Shop</h1>"`) without saying they are a script, and now get the whole page: `native_routes`, `serve_smoke`, `serve_failure_pages`, `serve_calc_rules`, `serve_refusals_in_words`, `serve_a_range_on_a_decimal`, `serve_at_most_places_on_a_decimal`, `serve_a_rule_on_an_optional_field`, `a_live_page_holds_an_optional_field`, `a_public_page_knows_who_is_signed_in`, `a_form_to_a_signed_in_route_carries_its_token` and `a_servers_pages_say_their_language_on_both_servers`. They read the part from inside `<main>` now (`serve_support::the_part`). This is the clearest measure of who the change reaches: a program that uses an `html` route as a text answer, which a `json` route serves better.
 
 ## Out of scope
 
-- A document that begins with a doctype but has no `<html>` start tag (`<!doctype html><title>…</title><p>…`): the author began a whole page, and it is left as written, without a language. Writing `lang` on such a page would mean adding an `<html>` element the author left out.
+- A document that begins with a doctype but has no `<html>` start tag (`<!doctype html><title>…</title><p>…`): the author began a whole page, and it is left as written, without a language. Writing `lang` on such a page would mean adding an `<html>` element the author left out. Filed as readiness item 307.
 - Finishing the parts Corvid itself sends to page scripts (none today).
