@@ -18,7 +18,8 @@
 //!
 //! - `GET /runs/<run>`: the run's state, its groups' counts, and at the end
 //!   the action's declared result, as its ordinary reply would have carried
-//!   it.
+//!   it. A run of an action that answers a stream is `running` until the
+//!   stream ends, and ends as the stream did.
 //! - `GET /runs/<run>/progress`: Server-Sent Events, one `progress` event per
 //!   snapshot, the current one first, a final one carrying `succeeded` or
 //!   `failed`, then the stream closes. Access is checked again every second
@@ -82,7 +83,7 @@ pub(super) const FINISHED_RUN_RETENTION_MS: u64 = 15 * 60 * 1000;
 const ACCESS_RECHECK: Duration = Duration::from_secs(1);
 
 /// The largest reply body a finished run keeps for its status read.
-const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 
 /// One admitted run: who started it, what it is doing, and how it ended.
 pub(super) struct ActionRun {
@@ -371,10 +372,11 @@ pub(super) fn caller_is_starter(
 }
 
 /// The final state of a run from its action's outcome: a declared error
-/// result or a failure is `failed`, anything else `succeeded`. A run its
+/// result or a failure is `failed`, anything else `succeeded`. An action
+/// that answered a stream ends with its stream instead
+/// (`StreamEnded::run_state`, read in `actions::settled`). A run its
 /// person cancelled ends `cancelled` instead ([`stopped_by_person`], CR-1);
-/// a branch cancelled by a sibling's failure is counted in its
-/// group.
+/// a branch cancelled by a sibling's failure is counted in its group.
 pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
     match outcome {
         Ok(Value::ResultErr(_)) | Err(_) => RunState::Failed,

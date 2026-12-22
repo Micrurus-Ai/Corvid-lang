@@ -268,10 +268,20 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
     if agent.params.iter().any(|param| is_caller(&param.ty)) && !action.policy.requires_auth() {
         return Err("it reads its caller but requires no sign-in".into());
     }
-    if matches!(agent.return_ty, Type::Stream(_)) {
-        return Err("an action that answers a stream runs under `corvid serve` only for now".into());
-    }
-    if !crate::native_json_encodable_type(&agent.return_ty, &ir.types) {
+    // A stream is answered item by item, as a route's is.
+    let stream = match &agent.return_ty {
+        Type::Stream(item) => {
+            if !crate::native_json_encodable_type(item, &ir.types) {
+                return Err(format!("its stream's items, `{}`, have no native JSON form", corvid_ir::type_name_among(&ir.types, item)));
+            }
+            if action.approval.is_some() {
+                return Err("an action behind `@approval` that answers a stream runs under `corvid serve` only for now".into());
+            }
+            true
+        }
+        _ => false,
+    };
+    if !stream && !crate::native_json_encodable_type(&agent.return_ty, &ir.types) {
         return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &agent.return_ty)));
     }
     let inputs: Vec<_> = agent.params.iter().filter(|param| !is_caller(&param.ty)).collect();
@@ -297,7 +307,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         path: format!("{ACTIONS_PATH}{}", action.name),
         handler: agent.name.clone(),
         page: false,
-        stream: false,
+        stream,
         path_fields: Vec::new(),
         query_fields: None,
         body: Some(RunnerBody::Action),

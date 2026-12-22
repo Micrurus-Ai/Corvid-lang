@@ -45,8 +45,8 @@ const LEASE_TTL_MS: u64 = 60_000;
 const LEASE_RENEW_EVERY: Duration = Duration::from_secs(20);
 /// How long the worker sleeps when no run is ready.
 const IDLE: Duration = Duration::from_millis(500);
-/// The largest reply body a finished run keeps.
-const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+/// The largest reply body a finished run keeps: the same for every run.
+use super::action_runs::RESULT_LIMIT_BYTES;
 
 /// One durable run, as it is stored.
 #[derive(Debug, Clone)]

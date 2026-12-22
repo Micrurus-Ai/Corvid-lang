@@ -45,6 +45,10 @@ action answer_twice() -> String requires permission("board.edit"):
     second = answer("after")
     return first + " " + second
 
+action tell(items: List<String>) -> Stream<String> requires permission("board.edit"):
+    for item in items:
+        yield answer(item)
+
 traces: none
 "#;
 
@@ -347,6 +351,76 @@ async fn a_caller_who_does_not_opt_in_gets_the_result_as_before() {
     provider.release.notify_one();
     let (status, _, body) = blocking(served.port, move |port| request(port, "POST", "/actions/summarize", "{}", &ana)).await.unwrap();
     assert_eq!((status, body), (200, json!("ok ok")));
+}
+
+/// `GET /runs/<run>` for `headers`, as a page or an assistant reads it.
+async fn run_status(served: &Served, run: &str, headers: &[(String, String)]) -> Value {
+    let (path, headers) = (format!("/runs/{run}"), headers.to_vec());
+    let (status, _, body) = blocking(served.port, move |port| request(port, "GET", &path, "", &headers)).await.expect("the status read answers");
+    assert_eq!(status, 200, "{body}");
+    body
+}
+
+/// Wait until the provider has been called `calls` times.
+async fn provider_called(provider: &Provider, calls: usize) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while provider.calls.load(Ordering::SeqCst) < calls {
+        assert!(Instant::now() < deadline, "the provider is called {calls} times");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A streamed action's run ends with its stream, not when the action hands
+/// the stream over: it is `running` while items are still being sent, then
+/// `succeeded` when the stream completes, `failed` when it fails, and
+/// `cancelled` when its person cancels it mid-stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streamed_actions_run_ends_with_its_stream() {
+    let (provider, served, ana, _) = serve().await;
+
+    // A stream that completes: the second item is held, so the stream is
+    // open, one item sent, while the run is read.
+    let receipt = start(&served, "tell", json!({"items": ["one", "held", "three"]}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    provider_called(&provider, 2).await;
+    let open = run_status(&served, &run, &ana).await;
+    assert_eq!(open["state"], "running", "not ended while the stream is still being sent: {open}");
+    assert!(open.get("result").is_none(), "{open}");
+    provider.release.notify_one();
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "succeeded", "{last}");
+    let ended = run_status(&served, &run, &ana).await;
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    let body = ended["result"]["body"].as_str().unwrap_or_else(|| panic!("the stream's events: {ended}"));
+    assert_eq!(body.matches("event: chunk").count(), 3, "{body}");
+
+    // A stream that fails after its first item ends its run failed.
+    let receipt = start(&served, "tell", json!({"items": ["one", "fail", "three"]}), &ana).await;
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "failed", "a stream that failed does not end its run succeeded: {last}");
+    let ended = run_status(&served, receipt["run"].as_str().unwrap(), &ana).await;
+    assert_eq!(ended["state"], "failed", "{ended}");
+    assert!(ended["result"]["body"].as_str().is_some_and(|body| body.contains("event: failed")), "{ended}");
+
+    // A stream its person cancels while an item is held: the held item is
+    // sent, the next is never asked for, and the run ends cancelled.
+    let before = provider.calls.load(Ordering::SeqCst);
+    let receipt = start(&served, "tell", json!({"items": ["held", "two", "three"]}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    provider_called(&provider, before + 1).await;
+    let (cancel_path, headers) = (format!("/runs/{run}/cancel"), ana.clone());
+    let (status, _, cancelling) = blocking(served.port, move |port| request(port, "POST", &cancel_path, "", &headers)).await.unwrap();
+    assert_eq!(status, 202, "{cancelling}");
+    assert_eq!(cancelling["state"], "running", "{cancelling}");
+    provider.release.notify_one();
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "cancelled", "a stream cancelled mid-way does not end its run succeeded: {last}");
+    let ended = run_status(&served, &run, &ana).await;
+    assert_eq!(ended["result"]["status"], 499, "{ended}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), before + 1, "the items after the cancel were never asked for");
 }
 
 /// Cancel a run CR-1: the person who started a fan-out cancels it while an

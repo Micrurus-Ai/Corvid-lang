@@ -137,6 +137,20 @@ pub const CALLER_LEFT: &str = "the caller left before the stream ended";
 /// record.
 pub const PERSON_STOPPED: &str = "the person who started the run stopped it";
 
+impl StreamEnded {
+    /// The state a run of an action that answered this stream ends in: the
+    /// same end its record has ([`Execution::streamed`]), in a run's words.
+    /// Both servers end a streamed run through this.
+    pub fn run_state(&self) -> crate::run_progress::RunState {
+        use crate::run_progress::RunState;
+        match self {
+            StreamEnded::Completed => RunState::Succeeded,
+            StreamEnded::Failed { .. } => RunState::Failed,
+            StreamEnded::CallerLeft => RunState::Cancelled,
+        }
+    }
+}
+
 impl Execution {
     /// The record of a call that answered a stream, once that stream has
     /// ended `ended` after sending `items_sent` items: succeeded with the
@@ -666,6 +680,22 @@ mod tests {
         // A record written before the count existed reads back as it was.
         let old: Execution = serde_json::from_value(serde_json::json!({"status": "succeeded", "at_ms": 9, "result": {"public": "a stream has no single JSON form"}})).unwrap();
         assert_eq!(old, Execution::Succeeded { at_ms: 9, result: serde_json::json!({"public": "a stream has no single JSON form"}), items_sent: None });
+    }
+
+    /// A streamed run ends as its record does: succeeded, failed or
+    /// cancelled, never succeeded for a stream that did not complete.
+    #[test]
+    fn a_streamed_run_ends_as_its_record_does() {
+        use crate::run_progress::RunState;
+        for (ended, state, status) in [
+            (StreamEnded::Completed, RunState::Succeeded, "succeeded"),
+            (StreamEnded::Failed { detail: "The handler failed.".into() }, RunState::Failed, "failed"),
+            (StreamEnded::CallerLeft, RunState::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(ended.run_state(), state);
+            assert_eq!(serde_json::to_value(state).unwrap(), status);
+            assert_eq!(serde_json::to_value(Execution::streamed(&ended, 0, 9)).unwrap()["status"], status);
+        }
     }
 
     #[test]
