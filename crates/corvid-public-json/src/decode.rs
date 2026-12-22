@@ -807,6 +807,22 @@ pub fn parameter_refinement_violation(ty: &Type, rule: Option<&corvid_ast::Refin
     Some(carrying_what_was_sent(refused, ty, raw))
 }
 
+/// Why `refinement` refuses a value it measures as `measured`: the reason
+/// a refusal by that rule gives, whichever reader found it. A rule of the
+/// program's own (a calc rule) is told in its author's words from
+/// `else "..."`, when it has them, and `measured` is not read for it; a
+/// built-in rule in its sentence, or its author's words.
+///
+/// The one place a rule's refusal is given its reason, so a page that says
+/// a field's rule before anything is sent (a form's own check, a live
+/// page's field) says the sentence the server's refusal says.
+pub fn why_a_rule_refuses(refinement: &corvid_ast::Refinement, measured: Measured) -> Why {
+    match refinement.calc() {
+        Some(rule) => Why::OwnRule { words: rule.message.clone() },
+        None => Why::rule(refinement, measured),
+    }
+}
+
 /// The refusal of `raw`, a value of type `ty` at `path` that already read
 /// as that type, when `refinement` refuses it: the one check of a
 /// built-in rule, for a record's field and an action's parameter alike.
@@ -817,7 +833,7 @@ fn rule_refuses(path: &str, ty: &Type, refinement: &corvid_ast::Refinement, raw:
         return Some(
             JsonDecodeError::new(path, crate::calc_rule_expected(&rule.name), raw.to_string())
                 .by_rule(rule.name.clone())
-                .because(Why::OwnRule { words: rule.message.clone() }),
+                .because(why_a_rule_refuses(refinement, Measured::Number)),
         );
     }
     // In words, because the caller of a route, a person at a form and a
@@ -825,7 +841,7 @@ fn rule_refuses(path: &str, ty: &Type, refinement: &corvid_ast::Refinement, raw:
     // program's source.
     let expected = |measured| refinement.in_words(measured).unwrap_or_else(|| format!("a value {}", refinement.describe()));
     let refused = |measured: Measured, found: String| {
-        JsonDecodeError::new(path, expected(measured), found).by_rule(refinement.describe()).because(Why::rule(refinement, measured))
+        JsonDecodeError::new(path, expected(measured), found).by_rule(refinement.describe()).because(why_a_rule_refuses(refinement, measured))
     };
     match (untainted(ty), raw) {
         // A rule on an `Option<T>` holds the value it holds, and `None`,

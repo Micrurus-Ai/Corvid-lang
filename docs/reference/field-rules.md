@@ -227,7 +227,11 @@ length is checked by the server only. In a box of several lines, which a text th
 characters gets, the browser refuses empty text for `not_blank` and the
 server refuses text that is only white space. A rule of your own that
 refuses empty text makes its field required in the browser; the rest of
-what it refuses is checked by the server.
+what it refuses is checked by the server. When the browser refuses a
+value, it says the sentence the server's refusal says for the same text
+(the rule's sentence, your words after `else`, or for text that is not a
+number at all, "Write a whole number."), set by the page's forms script,
+on `corvid serve` and on a built server.
 
 An optional field left empty on a form, or sent as empty text in a
 query, is `None`, as a field left out is; in a JSON body, `null` and a

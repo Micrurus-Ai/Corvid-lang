@@ -404,7 +404,8 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// browser checks the shape of what is typed and the server the range.
 /// A `Decimal`'s places are part of that shape, so `at_most_places(n)`
 /// is drawn: the control's `pattern` takes no more digits after the point.
-/// The server checks every value again.
+/// The server checks every value again. When the browser refuses, it says
+/// the sentence the server would ([`said_before_sending`]).
 ///
 /// An `Option` of a type is that type's control, never `required`, as it
 /// may be left empty, which the server reads as `None`. Its rule is drawn
@@ -466,6 +467,16 @@ fn control(
         None => String::new(),
     };
     let value = held.map(|held| format!(" value=\"{}\"", escape(held))).unwrap_or_default();
+    // What the form's own check says before anything is sent: the
+    // sentence the server's refusal says for the same text.
+    let browser_checks_rule = match kind {
+        Kind::Text => !text_rule.is_empty(),
+        Kind::Int => !number_rule.is_empty(),
+        Kind::Decimal => rule.and_then(corvid_ast::Refinement::decimal_places).is_some(),
+        _ => false,
+    };
+    let said = said_before_sending(&kind, ty, rule.filter(|_| browser_checks_rule), optional, types);
+    let marks = format!("{marks}{said}");
     match kind {
         Kind::Text if long => {
             // The line end after the tag is dropped by a browser; without
@@ -495,6 +506,57 @@ fn control(
         write!(html, "<p id=\"{REFUSED_SENTENCE_ID}{name}\" class=\"corvid-refused\">{}</p>", escape(refused.sentence)).unwrap();
     }
     Ok(())
+}
+
+/// The mark on a control holding the sentence its field's rule is refused
+/// with, when the browser checks that rule too (`min`, `max`, `minlength`,
+/// `required` or `pattern` drawn from it).
+pub const RULE_SAID: &str = "data-corvid-refused";
+
+/// The mark on a control holding the sentence for text that is not a value
+/// of the field's kind at all: a number field holding letters, a blank
+/// number, choice or time that must be filled.
+pub const UNREADABLE_SAID: &str = "data-corvid-unreadable";
+
+/// The mark on an amount's control whose `pattern` also holds its places:
+/// the pattern any amount matches, so the page script can tell an amount
+/// with too many places (the rule's sentence) from text that is no amount.
+pub const READABLE_PATTERN: &str = "data-corvid-readable";
+
+/// The marks that let a form's own check say what the server would
+/// (readiness item 245): each control carries the sentences a refusal of
+/// its text says, from the one writer of those words
+/// ([`corvid_public_json::refusal_words::Why::message`]), and the page
+/// script (`page_forms/form-checks.js`) gives the browser the one that
+/// fits why the browser refused, by `setCustomValidity`. The browser's own
+/// checks stay, so with no script the form still refuses the same text.
+///
+/// `rule` is the field's rule when the browser checks it, and `None`
+/// otherwise: a rule the browser does not check is never said before
+/// sending. A text control has no unreadable text; any other has, and a
+/// blank one that must be filled is told what the server tells it.
+fn said_before_sending(kind: &Kind, ty: &Type, rule: Option<&corvid_ast::Refinement>, optional: bool, types: &Types<'_>) -> String {
+    use corvid_ast::Measured;
+    use corvid_public_json::refusal_words::{Kind as Written, Why};
+    let mut said = String::new();
+    let measured = if matches!(kind, Kind::Text) { Measured::Characters } else { Measured::Number };
+    if let Some(rule) = rule {
+        write!(said, " {RULE_SAID}=\"{}\"", escape(&corvid_public_json::why_a_rule_refuses(rule, measured).message())).unwrap();
+    }
+    // A number's control refuses letters even when it may be left empty; a
+    // choice or a time that may be left empty refuses nothing.
+    let can_be_unreadable = match kind {
+        Kind::Text => false,
+        Kind::Int | Kind::Float | Kind::Decimal => true,
+        Kind::Truth | Kind::Choice(_) | Kind::Instant => !optional,
+    };
+    if let Some(written) = Written::of(ty, types).filter(|_| can_be_unreadable) {
+        write!(said, " {UNREADABLE_SAID}=\"{}\"", escape(&Why::NotA(written).message())).unwrap();
+    }
+    if let (Kind::Decimal, Some(_)) = (kind, rule) {
+        write!(said, " {READABLE_PATTERN}=\"{}\"", escape(&decimal_pattern(None))).unwrap();
+    }
+    said
 }
 
 /// An `Instant` control: text, showing the form the time is written in.
@@ -619,9 +681,64 @@ fn described_field(path: &str, field: &corvid_ir::IrField, value: &J, types: &Ty
         }
     }
     let refused = match rule {
-        Some(rule) => Why::rule(rule, measured),
+        Some(rule) => corvid_public_json::why_a_rule_refuses(rule, measured),
         None => Why::NotA(written),
     };
     let label = field.label.clone().unwrap_or_else(|| readable_label(&field.name));
     Ok(json!({"name": path, "label": label, "schema": schema, "value": initial, "refused": refused.message()}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use corvid_ast::{CalcRule, Refinement, Span};
+
+    fn field(name: &str, ty: Type, refinement: Option<Refinement>) -> corvid_ir::IrField {
+        corvid_ir::IrField { name: name.into(), ty, refinement, json_key: None, label: None, span: Span::new(0, 0) }
+    }
+
+    fn own_rule(words: Option<&str>) -> Refinement {
+        Refinement::Calc(CalcRule { name: "is_saturday".into(), span: Span::new(0, 0), message: words.map(str::to_string), def_id: Some(1), refuses_empty_text: true })
+    }
+
+    /// A field held to a rule of the program's own is described with the
+    /// words the server refuses it with: the author's from `else "..."`,
+    /// never "This value is not accepted." where the server says them.
+    #[test]
+    fn a_live_fields_own_rule_is_described_in_its_authors_words() {
+        let types = Types::new();
+        let day = field("day", Type::String, Some(own_rule(Some("Write the date as 2027-03-13."))));
+        let described = described_field("day", &day, &json!("2027-03-13"), &types).unwrap();
+        assert_eq!(described["refused"], "Write the date as 2027-03-13.");
+        let plain = field("day", Type::String, Some(own_rule(None)));
+        assert_eq!(described_field("day", &plain, &json!("x"), &types).unwrap()["refused"], "This value is not accepted.");
+    }
+
+    /// Each control carries the sentences the server's refusal says for
+    /// the text its browser check refuses: the rule's when the browser
+    /// checks the rule, and the kind's for text that is no value of it.
+    #[test]
+    fn a_control_carries_what_the_server_would_say_before_it_is_sent() {
+        let types = Types::new();
+        let drawn = |declared: &corvid_ir::IrField| {
+            let mut html = String::new();
+            control(&mut html, &FormField::from(declared), None, None, &types).unwrap();
+            html
+        };
+        let seats = drawn(&field("seats", Type::Int, Some(Refinement::Between { min: 1, max: 99, message: None })));
+        assert!(seats.contains(" data-corvid-refused=\"Write a number between 1 and 99.\" data-corvid-unreadable=\"Write a whole number.\""), "{seats}");
+        let day = drawn(&field("day", Type::String, Some(own_rule(Some("Write the date as 2027-03-13.")))));
+        assert!(day.contains(" required data-corvid-refused=\"Write the date as 2027-03-13.\" name=\"day\""), "{day}");
+        assert!(!day.contains(UNREADABLE_SAID), "text is never unreadable: {day}");
+        // Text with no rule is refused nothing before sending.
+        let any_text = drawn(&field("note", Type::String, None));
+        assert!(!any_text.contains("data-corvid-"), "{any_text}");
+        let amount = drawn(&field("price", Type::Decimal, Some(Refinement::AtMostPlaces { places: 2, range: None, message: None })));
+        assert!(amount.contains(&format!(" data-corvid-refused=\"Write an amount with at most 2 decimal places.\" data-corvid-unreadable=\"Write an amount such as 12.50.\" data-corvid-readable=\"{}\"", escape(&decimal_pattern(None)))), "{amount}");
+        // An optional choice may be left empty and refuses nothing.
+        let pinned = drawn(&field("pinned", Type::Option(Box::new(Type::Bool)), None));
+        assert!(!pinned.contains("data-corvid-"), "{pinned}");
+        let flag = drawn(&field("flag", Type::Bool, None));
+        assert!(flag.contains(" data-corvid-unreadable=\"Write true or false.\""), "{flag}");
+    }
 }
