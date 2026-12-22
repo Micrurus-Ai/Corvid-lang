@@ -545,7 +545,9 @@ fn every_offered_tool_has_an_object_schema_at_its_top_level() {
     let by_name = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"].clone();
     // The record's own fields and rules are the tool's input.
     let moved = by_name("move_card");
-    assert_eq!(moved["properties"]["card"]["description"], "Card number");
+    // A field's label is its title; its description is left to its rule.
+    assert_eq!(moved["properties"]["card"]["title"], "Card number");
+    assert!(moved["properties"]["card"].get("description").is_none(), "{moved}");
     assert_eq!(moved["required"], json!(["card", "place"]), "{moved}");
     assert_eq!(moved["properties"]["card"]["type"], "integer", "{moved}");
     // A record inside it is a reference into `$defs`, where JSON Schema
