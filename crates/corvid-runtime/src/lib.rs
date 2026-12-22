@@ -51,6 +51,7 @@ pub mod prompt_stream;
 pub mod route_stream_events;
 pub mod public_failure_text;
 pub mod route_policy;
+pub mod webhook_route;
 pub mod route_path;
 #[cfg(test)]
 mod route_path_tests;

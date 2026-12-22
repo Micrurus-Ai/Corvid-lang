@@ -310,10 +310,26 @@ pub(crate) unsafe fn native_value_from_json_every_refusal(
     plan_len: i64,
     typeinfos: *const *const c_void,
 ) -> Result<i64, JsonDecodeError> {
+    unsafe { native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, UnknownFields::Reject) }
+}
+
+/// [`native_value_from_json_every_refusal`], with what a field the type
+/// does not declare does: refused, as a route's body is, or skipped, as a
+/// verified webhook's body is, whose provider adds fields without notice.
+///
+/// # Safety
+/// As for [`native_value_from_json_every_refusal`].
+pub(crate) unsafe fn native_value_from_json_every_refusal_reading(
+    json: &J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    unknown: UnknownFields,
+) -> Result<i64, JsonDecodeError> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
-    corvid_public_json::decode_every_refusal(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
+    corvid_public_json::decode_every_refusal(json, &plan.root, &types_by_id, unknown, &mut builder).map(|value| value.bits)
 }
 
 /// [`native_value_from_json_every_refusal`] of one of an action's several

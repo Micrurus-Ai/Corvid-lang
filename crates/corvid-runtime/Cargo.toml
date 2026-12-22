@@ -78,6 +78,9 @@ corvid-text = { workspace = true }
 # Argon2id API-key hashing, random tokens and password hashing for the
 # std/crypto tools: one implementation with the language.
 corvid-crypto = { workspace = true }
+# The one webhook signature verifier: a built server's route runner checks
+# a `verified` route's delivery with it, as `corvid serve` does.
+corvid-connector-runtime = { workspace = true }
 corvid-time = { workspace = true }
 # `inventory` collects `ToolMetadata` entries from every `#[tool]`
 # macro invocation across linked user tool crates. Read once by
