@@ -166,6 +166,10 @@ pub(super) fn render_axum_server_source(
         .join(", ");
     let verifies_webhooks = routes.iter().any(|route| route.verified.is_some());
     let webhooks_check_env = format!("{:?}", corvid_runtime::ffi_bridge::WEBHOOKS_CHECK_ENV);
+    // A route that holds a large upload on disk: the server checks before
+    // it listens that its runners can, as `corvid serve` checks at start.
+    let holds_uploads = routes.iter().any(|route| matches!(&route.body, Some(corvid_codegen_cl::route_runner::RunnerBody::Upload(upload)) if upload.disk_over_bytes.is_some()));
+    let held_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::HELD_UPLOADS_CHECK_ENV);
     let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
     let routes = routes
         .iter()
@@ -325,6 +329,8 @@ const ROUTES: &[(&str, &str, bool, &str, bool, bool)] = &[{routes}];
 const WEBHOOK_HEADERS: &[&[&str]] = &[{webhook_headers}];
 const VERIFIES_WEBHOOKS: bool = {verifies_webhooks};
 const WEBHOOKS_CHECK_ENV: &str = {webhooks_check_env};
+const HOLDS_UPLOADS: bool = {holds_uploads};
+const HELD_UPLOADS_CHECK_ENV: &str = {held_uploads_check_env};
 const ROUTE_HEADERS_ENV: &str = {route_headers_env};
 // The events a stream route answers with (`corvid_runtime::route_stream_events`).
 const STREAM_COMPLETED: &str = {stream_completed};
@@ -639,7 +645,8 @@ async fn serve() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
-    check_webhooks()?;{live_start}
+    check_webhooks()?;
+    check_held_uploads()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
     let address = format!("{{host}}:{{port}}");
     let listener = TcpListener::bind(&address)
@@ -1205,7 +1212,10 @@ async fn handle_app(
         .and_then(|header| header.to_str().ok())
         .and_then(|header| header.parse::<usize>().ok())
         .unwrap_or(0);
-    if content_length > MAX_REQUEST_BYTES {{
+    // An upload route's body is bounded by its own `@upload` limit, which
+    // its reader enforces as the body arrives, as under `corvid serve`.
+    let to_an_upload = || match_route(&path).into_iter().any(|(index, _)| ROUTES[index].0 == method.as_str() && ROUTES[index].3 == "upload");
+    if content_length > MAX_REQUEST_BYTES && !to_an_upload() {{
         return error_response(
             state,
             413,
@@ -2008,6 +2018,21 @@ fn check_tables() -> std::io::Result<()> {{
 /// scheme. The runner loads each as `corvid serve` loads it at start
 /// (`corvid_runtime::webhook_route`), so a missing one stops the server
 /// here, naming it, never at the first delivery.
+/// Whether this server's runners can hold a large upload on disk, in a
+/// directory made private: one that cannot be refuses to start, naming
+/// why, as `corvid serve` refuses, never a silent fallback to memory.
+fn check_held_uploads() -> std::io::Result<()> {{
+    if !HOLDS_UPLOADS {{
+        return Ok(());
+    }}
+    let out = Command::new(HANDLER).env(HELD_UPLOADS_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
+    if out.status.success() {{
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
+}}
+
 fn check_webhooks() -> std::io::Result<()> {{
     if !VERIFIES_WEBHOOKS {{
         return Ok(());

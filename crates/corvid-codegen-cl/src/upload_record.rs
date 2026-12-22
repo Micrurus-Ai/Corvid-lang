@@ -9,9 +9,10 @@
 //! accepts. Rewriting the type once, before ownership analysis, lets
 //! every native record mechanism apply unchanged: field reads, reference
 //! counting and the decode plan the route runner builds the record from.
-//! The accessors `filename()`, `content_type()`, `size()` and `bytes()`
-//! are field reads, and `text()` asks the runtime to read the bytes as
-//! the interpreter does, in `lowering/expr`.
+//! The accessors `filename()`, `content_type()` and `size()` are field
+//! reads. `bytes()` and `text()` ask the runtime, which reads a file the
+//! run holds on disk only then (`ffi_bridge::upload_route_exports`), in
+//! `lowering/expr`.
 
 use corvid_ast::Span;
 use corvid_ir::{IrField, IrFile, IrType};
