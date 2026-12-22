@@ -51,6 +51,13 @@ pub mod prompt_stream;
 pub mod route_stream_events;
 pub mod public_failure_text;
 pub mod route_policy;
+pub mod route_path;
+#[cfg(test)]
+mod route_path_tests;
+/// The text of [`route_path`], which `corvid build` writes into the server
+/// it generates, so a built server decides which route a path reaches by
+/// the same code as `corvid serve`.
+pub const ROUTE_PATH_SOURCE: &str = include_str!("route_path.rs");
 pub mod readiness;
 pub mod sign_in;
 pub mod judged_guard;
