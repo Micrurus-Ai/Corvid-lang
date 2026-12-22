@@ -18,7 +18,10 @@
 
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response, Sse};
+use std::sync::Arc;
+
 use corvid_runtime::activity::StreamEnded;
+use corvid_runtime::run_progress::RunProgress;
 use corvid_types::Type;
 use corvid_vm::StreamValue;
 
@@ -41,7 +44,9 @@ pub(super) type OnStreamItem = Box<dyn FnMut(&serde_json::Value) + Send>;
 /// Answer a `Stream<T>` route: flush each item the moment it arrives.
 /// `on_item` hears each item as it is sent. `on_end` hears how the stream
 /// ended as its last event is sent, or, when the caller goes away first, as
-/// the stream is dropped.
+/// the stream is dropped. `run` is the run the stream belongs to, if any:
+/// when its person cancelled it, the stop that ends the stream is logged as
+/// their stop, never as a failure.
 pub(super) fn route_stream_response(
     stream: StreamValue,
     stream_ty: &Type,
@@ -49,6 +54,7 @@ pub(super) fn route_stream_response(
     route: String,
     mut on_item: Option<OnStreamItem>,
     on_end: Option<OnStreamEnd>,
+    run: Option<Arc<RunProgress>>,
 ) -> Response {
     let item_ty = match stream_ty {
         Type::Stream(item) => (**item).clone(),
@@ -70,8 +76,7 @@ pub(super) fn route_stream_response(
                     }
                     Err(reason) => {
                         let failure = unencodable_item();
-                        log_failure(&route, &failure, &reason);
-                        ending.end(StreamEnded::Failed { detail: failure.detail.clone() });
+                        ending.end(stopped_short(&route, run.as_deref(), &failure, &reason));
                         yield Ok(failed(&failure));
                         break;
                     }
@@ -79,8 +84,7 @@ pub(super) fn route_stream_response(
                 Some(Err(err)) => {
                     let full = err.to_string();
                     let failure = public_failure(&RunError::Interp(err));
-                    log_failure(&route, &failure, &full);
-                    ending.end(StreamEnded::Failed { detail: failure.detail.clone() });
+                    ending.end(stopped_short(&route, run.as_deref(), &failure, &full));
                     yield Ok(failed(&failure));
                     break;
                 }
@@ -93,6 +97,19 @@ pub(super) fn route_stream_response(
         }
     };
     Sse::new(events).into_response()
+}
+
+/// How a stream of `route` that stopped short with `failure` ended, logged
+/// in the words its record uses: when the person who started its run
+/// cancelled it, their stop; otherwise the failure, with its full text.
+fn stopped_short(route: &str, run: Option<&RunProgress>, failure: &PublicFailure, full: &str) -> StreamEnded {
+    let ended = StreamEnded::Failed { detail: failure.detail.clone() };
+    if super::action_runs::stream_stopped_by_person(run, &ended) {
+        super::action_runs::log_stopped(route);
+    } else {
+        log_failure(route, failure, full);
+    }
+    ended
 }
 
 fn failed(failure: &PublicFailure) -> Event {

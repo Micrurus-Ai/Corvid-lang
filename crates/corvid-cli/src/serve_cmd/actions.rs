@@ -478,7 +478,7 @@ async fn run_with(
                 let keeps = heard.clone();
                 Box::new(move |item: &serde_json::Value| keeps.lock().unwrap().kept.keep(item)) as super::route_stream::OnStreamItem
             });
-            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, on_item, Some(on_end));
+            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, on_item, Some(on_end), cancel_asked.clone());
             (response, RunEnd::WithStream(heard))
         }
         // The action ran and refused: `finish` answers with the status its
