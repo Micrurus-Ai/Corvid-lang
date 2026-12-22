@@ -180,6 +180,7 @@ pub(super) async fn answer_action(
 }
 
 use corvid_public_json::action_input_refusals::{self as refusals, IDEMPOTENCY_KEY};
+use corvid_runtime::answered_calls::RetryRefusal;
 
 /// Run the action once per `Idempotency-Key` (retried action calls RA-1):
 /// without the header, `run` simply runs. With it, the first call runs and
@@ -187,7 +188,8 @@ use corvid_public_json::action_input_refusals::{self as refusals, IDEMPOTENCY_KE
 /// to the same action, with the same key and input gets that answer,
 /// marked `Idempotent-Replayed: true`. The same key with another input is
 /// `422`, a retry while the first still runs `409`; a key on a program
-/// that declares no `retries answered for:`, or on an action that needs no
+/// that declares no `retries answered for:`, on an action that answers a
+/// stream (sent as it is made, never kept), or on an action that needs no
 /// sign-in (whose callers cannot be told apart), is `400`, so a client is
 /// never told it is protected when it is not.
 async fn answered_once(
@@ -205,11 +207,17 @@ async fn answered_once(
     let Some(calls) = &state.answered_calls else {
         return refuse(StatusCode::BAD_REQUEST, refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1.into());
     };
+    // A stream is sent as it is made, and is not kept to be sent again, so
+    // a keyed call to an action that answers one is refused before it runs
+    // or is admitted, in the words a built server refuses it with.
+    if endpoint.streams {
+        return refused(RetryRefusal::KeyOnAStream);
+    }
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let call = match calls.admit(actor, &endpoint.name, key.as_bytes(), content_type, body, corvid_runtime::tracing::now_ms()) {
         Ok(corvid_runtime::answered_calls::Admitted::First(call)) => call,
         Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return replayed(kept),
-        Err(refusal) => return (StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::BAD_REQUEST), Json(refusal.body())).into_response(),
+        Err(refusal) => return refused(refusal),
     };
     let answer = run.await;
     let (parts, response_body) = answer.into_parts();
@@ -231,6 +239,12 @@ async fn answered_once(
         eprintln!("corvid serve: an answer could not be kept for retries: {problem}");
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
+/// A keyed call refused before it runs, with the status and words both
+/// servers give it.
+fn refused(refusal: RetryRefusal) -> Response {
+    (StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::BAD_REQUEST), Json(refusal.body())).into_response()
 }
 
 /// A kept answer given back to a retry, marked as one.

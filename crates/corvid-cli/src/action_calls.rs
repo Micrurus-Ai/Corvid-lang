@@ -52,6 +52,10 @@ pub(crate) struct ActionEndpoint {
     /// job and is called only for a run receipt (durable action runs
     /// DR-1). Read from the contract, which decides it.
     pub(crate) durable: bool,
+    /// The action answers a `Stream`, sent as it is made: a call to it
+    /// takes no `Idempotency-Key`, since a stream is not kept to be sent
+    /// again (`corvid_runtime::answered_calls::RetryRefusal::KeyOnAStream`).
+    pub(crate) streams: bool,
 }
 
 /// Every declared action.
@@ -88,6 +92,7 @@ pub(crate) fn catalog_marking_durable(ir: &corvid_ir::IrFile, durable: &dyn Fn(&
             callers,
             reversible: corvid_ir::parallel_profile::agent_undo_profile(ir, &agent.name).is_some_and(|profile| profile.reversible),
             durable: durable(&action.name),
+            streams: matches!(agent.return_ty, Type::Stream(_)),
         }));
     }
     Ok(catalog)

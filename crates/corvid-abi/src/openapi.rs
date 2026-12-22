@@ -365,6 +365,23 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> 
         }),
     );
     operation.insert("responses".into(), Value::Object(responses));
+    // Only an action that takes a retry key lists one; a key sent to any
+    // other is refused (the contract's `retry_key`).
+    if let (Some(header), Some(retries)) = (&action.retry_key, &contract.retries) {
+        operation.insert(
+            "parameters".into(),
+            json!([{
+                "name": header,
+                "in": "header",
+                "required": false,
+                "description": format!(
+                    "Names this attempt. A retry with the same key and input, by the same person, within {} seconds is answered once: it gets the first answer, marked `Idempotent-Replayed: true`, and the action does not run again.",
+                    retries.kept_seconds
+                ),
+                "schema": { "type": "string", "minLength": 1, "maxLength": 255, "pattern": "^[!-~]+$" }
+            }]),
+        );
+    }
     if let Some(policy) = &action.policy {
         let mut scopes: Vec<String> = policy.roles.iter().map(|r| format!("role:{r}")).collect();
         scopes.extend(policy.permissions.iter().map(|p| format!("permission:{p}")));
@@ -809,6 +826,22 @@ mod tests {
             actions: vec![],
             connector_wire: Default::default(),
         }
+    }
+
+    /// A retry key is listed on an action that takes one, and on no other:
+    /// not on one that answers a stream, nor on one that needs no sign-in.
+    #[test]
+    fn only_an_action_that_takes_a_retry_key_lists_one() {
+        let contract = crate::sdk_gen::tests::contract_for(
+            "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n\naction move_card(card: Int) -> String requires authenticated:\n    return \"moved\"\n\naction count(from: Int) -> Stream<Int> requires authenticated:\n    yield from\n\naction ping() -> String requires anyone:\n    return \"pong\"\n\ntraces: none\n\nserver app:\n    retries answered for: 24 hours\n",
+        );
+        let openapi = emit_openapi(&contract);
+        let header = |action: &str| openapi["paths"][format!("/actions/{action}")]["post"]["parameters"][0].clone();
+        assert_eq!(header("move_card")["name"], "Idempotency-Key");
+        assert_eq!(header("move_card")["in"], "header");
+        assert!(header("move_card")["description"].as_str().unwrap().contains("86400 seconds"), "{}", header("move_card"));
+        assert_eq!(header("count"), Value::Null, "a streamed action takes no retry key");
+        assert_eq!(header("ping"), Value::Null, "an action that needs no sign-in takes no retry key");
     }
 
     #[test]
