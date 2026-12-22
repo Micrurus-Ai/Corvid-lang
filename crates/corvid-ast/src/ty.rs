@@ -809,8 +809,9 @@ pub fn calc_rule_not_compiled(slot: &str, rule: &str) -> String {
 /// `` `Order.quantity`: Order between 1 and 99 (this value is 100, which `between(1, 99)` refuses) ``;
 /// without them,
 /// `` `Order.quantity` must be between(1, 99), but this value is 100 ``.
-/// The one copy: the interpreter's stop and native code's stop are both
-/// written from it.
+/// The one copy: the interpreter's stop, native code's stop and the
+/// checker's refusal of a constant (E0402) are all written from it, so a
+/// literal and a constant call the compiler runs (E0269) say one sentence.
 pub fn rule_refusal(slot: &str, rule: &str, message: Option<&str>) -> (String, String) {
     match message {
         Some(_) => calc_rule_refusal(slot, rule, message),
@@ -823,6 +824,8 @@ pub fn rule_refusal(slot: &str, rule: &str, message: Option<&str>) -> (String, S
 /// `` `limit`: Ask for 1 to 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`) ``,
 /// or without the author's words,
 /// `` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``.
+/// The checker's refusal of a constant argument (E0406) is written from it
+/// too.
 pub fn argument_refusal(param: &str, rule: &str, message: Option<&str>, callable: &str) -> (String, String) {
     match message {
         Some(message) => (format!("`{param}`: {message} (this value is "), format!(", which `{rule}` refuses, in this call to `{callable}`)")),
