@@ -94,7 +94,7 @@ fn a_form_refuses_an_amount_outside_the_range_in_words() {
         // Each bound passes, with its scale kept.
         for inside in ["0.01", "100000", "100000.00"] {
             let (status, _, page) = form(&format!("customer=Ada&amount={inside}"), &[]);
-            assert_eq!((status, page.as_str()), (200, Some(format!("Ada owes {inside}").as_str())), "{server}: {page}");
+            assert_eq!((status, serve_support::the_part(&page)), (200, format!("Ada owes {inside}")), "{server}: {page}");
         }
         // One step past each is refused.
         for outside in ["0.009", "100000.01"] {
