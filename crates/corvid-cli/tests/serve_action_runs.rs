@@ -442,6 +442,12 @@ async fn a_streamed_actions_run_ends_with_its_stream() {
     let ended = run_status(&served, &run, &ana).await;
     assert_eq!(ended["result"]["status"], 499, "{ended}");
     assert_eq!(provider.calls.load(Ordering::SeqCst), before + 1, "the items after the cancel were never asked for");
+    // The person's record says they stopped it, with the item that was sent,
+    // never that it failed.
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(record["execution"]["status"], "cancelled", "a stream its person cancelled is recorded as cancelled: {record}");
+    assert_eq!(record["execution"]["reason"], "the person who started the run stopped it", "{record}");
+    assert_eq!(record["execution"]["items_sent"], 1, "{record}");
 }
 
 /// A streamed run whose items come to more than a run keeps (8 MB) runs to

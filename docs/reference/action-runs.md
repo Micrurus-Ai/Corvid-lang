@@ -131,6 +131,8 @@ The person's record of the call (`GET /__activity`) says the same, never `failed
 {"status": "cancelled", "at_ms": 1766400000000, "reason": "the person who started the run stopped it"}
 ```
 
+A streamed run's record also has `items_sent`, the items sent before it stopped.
+
 The server's log says `POST /actions/<name>: stopped, because the person who started the run cancelled it`.
 
 ## Who may read or cancel a run

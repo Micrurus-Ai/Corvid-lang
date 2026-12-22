@@ -487,7 +487,7 @@ async fn run_with(
             // One end of the stream ends both the call's record and its run.
             let heard = Arc::new(std::sync::Mutex::new(StreamHeard { kept: StreamedResult::new(), ended: None }));
             let hears = heard.clone();
-            let record = super::activity_log::stream_ends(state, activity);
+            let record = super::activity_log::stream_ends(state, activity, cancel_asked.clone());
             let on_end: super::route_stream::OnStreamEnd = Box::new(move |end: StreamEnded, items_sent| {
                 hears.lock().unwrap().ended = Some((end.clone(), items_sent));
                 if let Some(record) = record {

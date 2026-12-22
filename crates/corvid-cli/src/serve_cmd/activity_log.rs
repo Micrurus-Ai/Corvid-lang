@@ -124,12 +124,23 @@ pub(super) fn stopped_by_person(state: &ServeState, id: Option<&str>) {
 
 /// What ends the record of a call that answered a stream: the record stays
 /// pending while the stream is sent, and is written once it ends, in the
-/// words a built server writes it in ([`Execution::streamed`]).
-pub(super) fn stream_ends(state: &Arc<ServeState>, id: Option<String>) -> Option<super::route_stream::OnStreamEnd> {
+/// words a built server writes it in ([`Execution::streamed`]). A run's
+/// stream its person cancelled (`run`, asked to stop) that did not complete
+/// first is recorded `cancelled` with its count (cancel a run CR-1), never
+/// as the failure the stop surfaced as in the stream.
+pub(super) fn stream_ends(
+    state: &Arc<ServeState>,
+    id: Option<String>,
+    run: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
+) -> Option<super::route_stream::OnStreamEnd> {
     let id = id?;
     let state = Arc::clone(state);
     Some(Box::new(move |ended, items_sent| {
-        logged(state.activity.set_execution(&id, &Execution::streamed(&ended, items_sent, super::epoch_ms())));
+        let at_ms = super::epoch_ms();
+        let stopped = run.as_deref().is_some_and(corvid_runtime::run_progress::RunProgress::cancel_requested)
+            && ended != corvid_runtime::activity::StreamEnded::Completed;
+        let execution = if stopped { Execution::stream_stopped_by_person(items_sent, at_ms) } else { Execution::streamed(&ended, items_sent, at_ms) };
+        logged(state.activity.set_execution(&id, &execution));
     }))
 }
 

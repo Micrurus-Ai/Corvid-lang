@@ -15,4 +15,8 @@ Readiness item 293, issue #1186. Proposal: [`docs/proposals/a-streamed-runs-resu
 
 **Found and filed.** Item 301: a run of an action that is not a stream and answers more than 8 MB keeps `""` as its answer, read in the code.
 
+**Found and fixed.** A streamed run its person cancelled part-way was recorded `failed`, "the request handler failed; the server log has the details", with `items_sent` 1. An assertion on the record in `a_streamed_actions_run_ends_with_its_stream` showed it. #1178 records a cancelled run as `cancelled` where the run stops before it answers; a stream stops after the action answered, so its record is written where the stream ends, and that place did not know the run had been asked to stop. `activity_log::stream_ends` now knows: a run asked to stop whose stream did not complete is recorded `cancelled`, with `activity::PERSON_STOPPED` and its count (`Execution::stream_stopped_by_person`). This is in its own commit.
+
+**Found and filed.** Item 303: the server's log line for such a stream still says the action failed, because the stream logs the stop where it meets it, as a failure. Read in the code, not seen in a run.
+
 **Tested.** See the pull request.

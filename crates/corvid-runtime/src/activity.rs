@@ -182,6 +182,13 @@ impl Execution {
         Execution::Cancelled { at_ms, reason: PERSON_STOPPED.into(), items_sent: None }
     }
 
+    /// A run whose stream the person who started it cancelled after
+    /// `items_sent` items: cancelled, with the count, never the failure the
+    /// stop surfaced as in the stream.
+    pub fn stream_stopped_by_person(items_sent: u64, at_ms: u64) -> Self {
+        Execution::Cancelled { at_ms, reason: PERSON_STOPPED.into(), items_sent: Some(items_sent) }
+    }
+
     /// A run that did not answer: `detail` is the sentence the caller was
     /// given for it, never the failure's own words.
     pub fn failed_to_answer(detail: &str, at_ms: u64) -> Self {
@@ -675,6 +682,10 @@ mod tests {
             json(Execution::stopped_by_person(9)),
             serde_json::json!({"status": "cancelled", "at_ms": 9, "reason": PERSON_STOPPED}),
             "a run that sent no stream carries no count"
+        );
+        assert_eq!(
+            json(Execution::stream_stopped_by_person(2, 9)),
+            serde_json::json!({"status": "cancelled", "at_ms": 9, "reason": PERSON_STOPPED, "items_sent": 2})
         );
         assert_eq!(json(Execution::answered(serde_json::json!(4), false, 9)), serde_json::json!({"status": "succeeded", "at_ms": 9, "result": 4}));
         // A record written before the count existed reads back as it was.

@@ -14,6 +14,8 @@ Now:
 | a stream that failed | the event text, ending in `event: failed` | `{"items": [...], "items_sent": N, "ended": "failed", "detail": "<the failed event's sentence>"}` |
 | a stream past 8 MB of items | cut off; the run `cancelled`, `result.body` `""`, the record `cancelled` with "the caller left before the stream ended" | read to its end; the run and its record end as the stream did; `result.body` is `{"items_sent": N, "ended": "completed", "items_not_kept": "the items came to more than 8 MB, more than a run keeps, so only their count is kept"}` |
 
+A streamed run its person cancelled part-way was recorded in `/__activity` as `failed` ("the request handler failed"). It is now recorded `cancelled`, with the reason "the person who started the run stopped it" and `items_sent`, as other cancelled runs are.
+
 `result.status` is `200`, as before. A run that is not a stream, and a run its person cancelled, answer as before. A plain call to a streamed action, without `Prefer: respond-async`, still answers the stream itself.
 
 ## Why
