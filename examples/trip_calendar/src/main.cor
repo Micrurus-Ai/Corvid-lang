@@ -46,6 +46,7 @@ test calendars_include_localized_fallbacks_and_document_direction:
 traces: none
 
 server trip_planner:
+    page language: "en"
     route GET "/" -> html:
         return english_calendar()
 

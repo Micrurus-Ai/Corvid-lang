@@ -38,6 +38,7 @@ agent page(notice: String) -> String:
 traces: none
 
 server notes:
+    page language: "en"
     route GET "/" -> html:
         return page("")
 

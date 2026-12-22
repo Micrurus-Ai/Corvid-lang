@@ -49,6 +49,7 @@ agent booked(outcome: Result<Booking, Conflict<Booking>>) -> String:
 traces: none
 
 server booking:
+    page language: "en"
     route GET "/" -> html:
         return page("")
 

@@ -53,6 +53,7 @@ calc desk_panel(desk: Desk) -> View:
 traces: none
 
 server review_desk:
+    page language: "en"
     route GET "/desk" -> html requires permission("desk.use"):
         panel = match current_desk(actor):
             Some(desk) -> desk_panel(desk)

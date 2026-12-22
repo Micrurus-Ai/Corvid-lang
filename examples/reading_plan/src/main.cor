@@ -26,6 +26,7 @@ calc plan_editor(initial: ReadingPlan) -> ui.View:
 traces: none
 
 server reading_plan:
+    page language: "en"
     route GET "/" -> html:
         initial = ReadingPlan(3, false, false)
         return ui.interactive_page("Reading plans", [plan_editor(initial), plan_editor(initial)])

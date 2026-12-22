@@ -36,6 +36,7 @@ calc booking_page(date: String) -> String:
 traces: none
 
 server booking_app:
+    page language: "en"
     route GET "/" -> html:
         return match booking_date():
             Ok(date) -> booking_page(date)

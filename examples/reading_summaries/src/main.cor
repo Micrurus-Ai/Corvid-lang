@@ -67,6 +67,7 @@ agent page(notice: String, books: List<Book>) -> String:
 traces: none
 
 server reading:
+    page language: "en"
     route GET "/" -> html:
         return page("", Book.all().order_by(b -> b.title).take(200))
 

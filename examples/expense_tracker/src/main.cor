@@ -61,6 +61,7 @@ agent added(saved: Expense) -> String:
 traces: none
 
 server expenses:
+    page language: "en"
     route GET "/" -> html:
         return page("")
 

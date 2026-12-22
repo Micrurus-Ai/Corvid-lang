@@ -7,6 +7,7 @@ calc palette(value: Color) -> String:
 traces: none
 
 server palette_app:
+    page language: "en"
     route GET "/" -> html:
         return palette(Color(0))
 
