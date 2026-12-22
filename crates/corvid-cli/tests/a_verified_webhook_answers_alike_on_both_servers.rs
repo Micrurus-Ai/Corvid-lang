@@ -19,6 +19,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const STRIPE_KEY: &str = "whsec_corvid_pair_test_7rT2kQ9vXc4Lm8Np";
+const GITHUB_KEY: &str = "corvid-github-pair-test-key";
 
 const PROGRAM: &str = r#"type PaymentEvent:
     id: String
@@ -30,6 +31,8 @@ traces:
 server payments:
     route POST "/webhooks/stripe" body PaymentEvent verified stripe(secret: "STRIPE_WEBHOOK_SECRET", within: 5 minutes) -> json String:
         return "received " + body.id
+    route POST "/webhooks/github" body Bytes verified github(secret: "GITHUB_WEBHOOK_SECRET", replays: accepted) -> json Int:
+        return body.length()
 "#;
 
 /// The provider's payload carries fields the program does not declare.
@@ -61,9 +64,9 @@ impl Running {
 }
 
 fn with_secret(command: &mut Command, dir: &Path, traces: &Path, secret: Option<&str>) {
-    command.env_remove("STRIPE_WEBHOOK_SECRET").env("CORVID_TEST_TRACE_DIR", traces).current_dir(dir);
+    command.env_remove("STRIPE_WEBHOOK_SECRET").env_remove("GITHUB_WEBHOOK_SECRET").env("CORVID_TEST_TRACE_DIR", traces).current_dir(dir);
     if let Some(secret) = secret {
-        command.env("STRIPE_WEBHOOK_SECRET", secret);
+        command.env("STRIPE_WEBHOOK_SECRET", secret).env("GITHUB_WEBHOOK_SECRET", GITHUB_KEY);
     }
 }
 
@@ -97,13 +100,19 @@ fn stripe_signature(timestamp: u64, body: &str) -> String {
     format!("t={timestamp},v1={}", hmac_hex(STRIPE_KEY, format!("{timestamp}.{body}").as_bytes()))
 }
 
-/// The status and body of one delivery.
+/// The status and body of one Stripe delivery.
 fn deliver(port: u16, signature: Option<&str>, body: &str) -> (u16, String) {
+    deliver_to(port, "/webhooks/stripe", signature.map(|signature| ("Stripe-Signature", signature)), body)
+}
+
+/// The status and body of one delivery to `path`, with its signature
+/// header.
+fn deliver_to(port: u16, path: &str, signature: Option<(&str, &str)>, body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-    let mut head = format!("POST /webhooks/stripe HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
-    if let Some(signature) = signature {
-        head.push_str(&format!("Stripe-Signature: {signature}\r\n"));
+    let mut head = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+    if let Some((name, signature)) = signature {
+        head.push_str(&format!("{name}: {signature}\r\n"));
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
@@ -139,10 +148,17 @@ fn answers(port: u16) -> Vec<(&'static str, u16, String)> {
         ("unsigned", None, EVENT),
         ("stale", Some(&stale), EVENT),
     ];
-    cases.into_iter().map(|(case, signature, body)| {
+    let mut answered: Vec<(&'static str, u16, String)> = cases.into_iter().map(|(case, signature, body)| {
         let (status, reply) = deliver(port, signature, body);
         (case, status, reply)
-    }).collect()
+    }).collect();
+    // GitHub signs the raw body and no time; its route takes `Bytes`.
+    let github = format!("sha256={}", hmac_hex(GITHUB_KEY, EVENT.as_bytes()));
+    let (status, reply) = deliver_to(port, "/webhooks/github", Some(("X-Hub-Signature-256", &github)), EVENT);
+    answered.push(("github genuine", status, reply));
+    let (status, reply) = deliver_to(port, "/webhooks/github", Some(("X-Hub-Signature-256", &github)), &tampered);
+    answered.push(("github changed body", status, reply));
+    answered
 }
 
 /// Every file under `dir`, read as text.
@@ -179,6 +195,8 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
         ("another key", 401, "webhook_signature_invalid"),
         ("unsigned", 401, "webhook_signature_invalid"),
         ("stale", 401, "webhook_expired"),
+        ("github genuine", 200, "90"),
+        ("github changed body", 401, "webhook_signature_invalid"),
     ];
     for (case, status, said) in &expected {
         let serve = from_serve.iter().find(|(name, ..)| name == case).unwrap();
@@ -188,11 +206,13 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
 
     for (server, said, traces) in [("corvid serve", &serve_said, serve_traces.path()), ("the built server", &built_said, built_traces.path())] {
         let recorded = all_text(traces);
-        for (case, _, reply) in from_serve.iter().chain(&from_built) {
-            assert!(!reply.contains(STRIPE_KEY), "{server} answered {case} with the secret");
+        for key in [STRIPE_KEY, GITHUB_KEY] {
+            for (case, _, reply) in from_serve.iter().chain(&from_built) {
+                assert!(!reply.contains(key), "{server} answered {case} with a secret");
+            }
+            assert!(!said.contains(key), "{server} logged a secret");
+            assert!(!recorded.contains(key), "{server} traced a secret");
         }
-        assert!(!said.contains(STRIPE_KEY), "{server} logged the secret");
-        assert!(!recorded.contains(STRIPE_KEY), "{server} traced the secret");
     }
 }
 
