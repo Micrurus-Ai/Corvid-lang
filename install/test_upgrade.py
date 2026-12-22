@@ -33,7 +33,7 @@ def main(work):
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorAction) {
     if ($env:OFFLINE) { throw 'offline fixture' }
     if ($Uri.EndsWith('/SHA256SUMS.txt')) {
-        $digest = if ($env:BAD_SUM) { '0' * 64 } else { (Get-FileHash -LiteralPath $env:FIXTURE -Algorithm SHA256).Hash.ToLowerInvariant() }
+        $digest = if ($env:BAD_SUM) { '0' * 64 } else { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($env:FIXTURE))).Replace('-', '').ToLowerInvariant() }
         Set-Content -LiteralPath $OutFile -Value "$digest  $env:SERVED_ASSET" -Encoding ASCII
         return
     }

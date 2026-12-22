@@ -39,7 +39,7 @@ def verify(archive, expected_version, work, upgrade_archive=None, upgrade_versio
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorAction) {
     $name = [IO.Path]::GetFileName($env:CORVID_TEST_ARCHIVE)
     if (([uri]$Uri).Segments[-1] -eq 'SHA256SUMS.txt') {
-        $digest = (Get-FileHash -LiteralPath $env:CORVID_TEST_ARCHIVE -Algorithm SHA256).Hash.ToLowerInvariant()
+        $digest = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($env:CORVID_TEST_ARCHIVE))).Replace('-', '').ToLowerInvariant()
         Set-Content -LiteralPath $OutFile -Value "$digest  $name" -Encoding ASCII
         return
     }

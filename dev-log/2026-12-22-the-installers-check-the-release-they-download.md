@@ -8,7 +8,7 @@ Readiness item 274, the installers' half. The image built by `corvid deploy pack
 
 - After the download, each installer fetches the release's `SHA256SUMS.txt`, from the folder the archive came from, and reads the line for the archive's own name (`sha256sum`'s format, with or without the `*` of binary mode). It checks the archive's SHA-256 against it before unpacking anything.
 - A release whose checksums cannot be downloaded, that lists no checksum for the archive, or whose checksum does not match, stops the install with the two digests or the reason. Nothing is installed, and it does not fall back to building from source: a download that does not match is a reason to stop, not a reason to try another way.
-- `install.sh` uses `sha256sum` or, on macOS, `shasum -a 256`, and says so if neither is present. `install.ps1` uses `Get-FileHash`.
+- `install.sh` uses `sha256sum` or, on macOS, `shasum -a 256`, and says so if neither is present. `install.ps1` computes it through .NET, in one function (`Get-Sha256`) that its message for a binary that will not start now uses too. The first run on Windows used `Get-FileHash` and failed: Windows PowerShell started from PowerShell 7, as the test does, could not load the module that holds it, and a person who starts the installer the same way would have hit that.
 
 **Tested.**
 

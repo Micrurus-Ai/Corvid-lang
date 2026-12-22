@@ -78,6 +78,20 @@ function Enter-InstallLock([string]$Path) {
     }
 }
 
+# A file's SHA-256, in lowercase hex. Through .NET, not `Get-FileHash`:
+# Windows PowerShell started from PowerShell 7 can fail to load the
+# module that holds `Get-FileHash`, and this must work wherever the
+# installer runs.
+function Get-Sha256([string]$Path) {
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            return [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally { $stream.Dispose() }
+    } finally { $hash.Dispose() }
+}
+
 # Checks the downloaded archive against the SHA-256 its release publishes
 # in SHA256SUMS.txt, beside it. A release that cannot be checked, or a
 # download that does not match, stops the install: nothing is installed,
@@ -96,7 +110,7 @@ function Confirm-ReleaseArchive([string]$ArchiveUrl, [string]$Name, [string]$Pat
         if ($fields.Count -eq 2 -and ($fields[1] -eq $Name -or $fields[1] -eq "*$Name")) { $expected = $fields[0].ToLowerInvariant(); break }
     }
     if (-not $expected) { throw "$sumsUrl lists no checksum for $Name; nothing was installed." }
-    $actual = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actual = Get-Sha256 $Path
     if ($actual -ne $expected) {
         throw "The downloaded $Name has SHA-256 $actual, but its release says $expected; nothing was installed. Run the installer again, and report it if this repeats."
     }
@@ -448,13 +462,7 @@ try {
         & $candidate --version
     } catch {
         $launchError = $_.Exception.Message
-        $hash = [Security.Cryptography.SHA256]::Create()
-        try {
-            $stream = [IO.File]::OpenRead($candidate)
-            try {
-                $digest = [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '')
-            } finally { $stream.Dispose() }
-        } finally { $hash.Dispose() }
+        $digest = Get-Sha256 $candidate
         throw "Windows could not start the staged Corvid CLI. SHA-256: $digest. $launchError"
     }
     if ($LASTEXITCODE -eq -1073741515) {
