@@ -90,13 +90,11 @@ fn corvid(dir: &Path) -> Command {
     command
 }
 
-#[test]
-fn the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows() {
-    let readme = readme();
-    let program = block_after(&readme, "", "corvid");
-    let shown = shown_requests(&readme);
-    assert_eq!(shown.len(), 2, "the README shows a request that succeeds and one that is refused");
-    let commands = run_commands(&readme);
+/// A folder holding the README's program and the two files it says to
+/// save beside it, with every command before `corvid serve` run in it;
+/// and that last command.
+fn prepared(readme: &str, program: &str) -> (tempfile::TempDir, Vec<String>) {
+    let commands = run_commands(readme);
     let (serve, before) = commands.split_last().expect("the README gives commands");
     assert_eq!(serve[..2], ["corvid", "serve"], "the last command starts the server: {serve:?}");
 
@@ -107,7 +105,7 @@ fn the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows() {
         assert!(readme.contains(&format!("`{name}`:")), "the README names the file `{name}`");
         let path = dir.path().join(name);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, format!("{}\n", block_after(&readme, "## Run the example above", tag))).unwrap();
+        std::fs::write(path, format!("{}\n", block_after(readme, "## Run the example above", tag))).unwrap();
     }
     for command in before {
         assert_eq!(command[0], "corvid", "{command:?}");
@@ -120,6 +118,16 @@ fn the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows() {
             String::from_utf8_lossy(&ran.stderr)
         );
     }
+    (dir, serve.clone())
+}
+
+#[test]
+fn the_lead_example_runs_as_the_readme_says_and_answers_what_it_shows() {
+    let readme = readme();
+    let program = block_after(&readme, "", "corvid");
+    let shown = shown_requests(&readme);
+    assert_eq!(shown.len(), 2, "the README shows a request that succeeds and one that is refused");
+    let (dir, serve) = prepared(&readme, program);
 
     let mut command = corvid(dir.path());
     command.args(&serve[1..]).args(["--listen", "127.0.0.1:0"]).stderr(Stdio::piped());
@@ -159,4 +167,45 @@ fn the_requests_go_to_the_address_serve_listens_on_by_default() {
         let port = request.address.strip_prefix("localhost:").expect("the README sends to localhost");
         assert!(help.contains(&format!("[default: 127.0.0.1:{port}]")), "the README sends to port {port}; serve's default is in:\n{help}");
     }
+}
+
+/// The README's help desk builds as a native server, and the built
+/// server answers the README's requests, and a ticket opened after them,
+/// as `corvid serve` does. Each server has its own folder, set up by the
+/// README's own commands. The built server is started as a built program
+/// that answers from recordings is: with `CORVID_RECORDED_ANSWERS_DIR`.
+#[test]
+fn the_lead_example_builds_as_a_server_that_answers_as_serve_does() {
+    let readme = readme();
+    let program = block_after(&readme, "", "corvid");
+    let shown = shown_requests(&readme);
+    let answers = |port: u16| -> Vec<_> {
+        let mut replies: Vec<_> = shown.iter().map(|request| serve_support::request(port, "POST", &request.path, &request.body, &[])).collect();
+        replies.push(serve_support::request(port, "POST", &shown[0].path, &shown[0].body, &[]));
+        replies.into_iter().map(|reply| reply.map(|(status, _, said)| (status, said))).collect()
+    };
+
+    let (served_dir, serve) = prepared(&readme, program);
+    let mut command = corvid(served_dir.path());
+    command.args(&serve[1..]).args(["--listen", "127.0.0.1:0"]).stderr(Stdio::piped());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+    let served = answers(port);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    let (built_dir, _) = prepared(&readme, program);
+    let mut command = serve_support::built_server(built_dir.path());
+    for key in PROVIDER_KEYS.iter().chain(["CORVID_ANSWERS", "CORVID_MODEL"].iter()) {
+        command.env_remove(key);
+    }
+    // A built server does not read `corvid.toml`; it is told where the
+    // recorded answers are, as `docs/reference/recorded-answers.md` says.
+    command.env("CORVID_RECORDED_ANSWERS_DIR", "answers");
+    let (mut child, port) = serve_support::serve_on_its_own_port(command.stderr(Stdio::piped()));
+    let built = answers(port);
+    let _ = child.kill();
+    let _ = child.wait();
+
+    assert_eq!(built, served, "the built server and `corvid serve` answered the README's requests differently");
+    assert_eq!(built[0], Some((200, shown[0].reply.clone())), "the request the README shows succeeding");
 }
