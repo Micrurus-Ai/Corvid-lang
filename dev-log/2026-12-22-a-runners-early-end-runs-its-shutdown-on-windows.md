@@ -20,3 +20,9 @@ Readiness item 77. This follows [a probe says why its trace stayed](2026-12-22-a
 - `native_routes` (30) on macOS, where nothing changes, since `std::process::exit` already ran `atexit` there.
 
 **Not tested.** Windows itself: this Mac cannot run it. The next nightly run of `windows-command-line.yml` is the proof, through `a_built_servers_start_up_checks_and_readiness_probes_are_not_runs`. If the traces still stay, the server now passes on the runner's reason.
+
+**Found by the first Windows run of this change (run 51059768456).**
+- The probes' test passed: the traces are removed.
+- Two tests that stop a run on a declared `@budget` failed. With the shutdown now running on Windows, a run stopped from inside the async runtime (a budget reached while a prompt or a stream runs) panicked in it: "Cannot drop a runtime in a context where blocking is not allowed". The budget's answer was lost, and the server answered `handler_failed`.
+- The shutdown now drops the bridge, which owns the runtime, on a thread of its own when it is called from inside the runtime.
+- On macOS the two tests passed before and after. Whether the change holds on Windows waits for the next Windows run.
