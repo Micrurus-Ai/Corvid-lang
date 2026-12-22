@@ -73,6 +73,7 @@ pub mod approval_queue;
 pub mod approval_call;
 pub mod approval_pages;
 pub mod data_dir;
+pub mod delegation_grants;
 pub mod kept_state_line;
 pub mod model_answers_line;
 pub mod approval_ui;

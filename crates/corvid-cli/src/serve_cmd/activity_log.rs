@@ -26,7 +26,7 @@ use corvid_runtime::activity_feed::{self, FeedAnswer, ListQuery};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use corvid_driver::RunError;
-use corvid_runtime::activity::{ActivityRequest, Approval, Confirmation, Execution, RequestedBy};
+use corvid_runtime::activity::{ActivityRequest, Approval, Execution, RequestedBy};
 use corvid_vm::Value;
 
 use super::actions::ActionEndpoint;
@@ -85,12 +85,7 @@ pub(super) fn begin(
 /// confirmation, the call's end: it never runs.
 pub(super) fn decided(state: &ServeState, id: Option<&str>, by: &str, status: &str) {
     let Some(id) = id else { return };
-    let at = super::epoch_ms();
-    logged(state.activity.set_confirmation(id, &Confirmation { status: status.into(), by: Some(by.into()), at_ms: Some(at), id: None, expires_ms: None }));
-    if status != "confirmed" {
-        let reason = format!("the request was {status}");
-        logged(state.activity.set_execution(id, &Execution::Refused { at_ms: at, reason }));
-    }
+    logged(state.activity.decide_confirmation(id, by, status, super::epoch_ms()));
 }
 
 /// A check stopped the call before it ran.
@@ -137,8 +132,7 @@ pub(super) fn stream_ends(
     let state = Arc::clone(state);
     Some(Box::new(move |ended, items_sent| {
         let at_ms = super::epoch_ms();
-        let stopped = run.as_deref().is_some_and(corvid_runtime::run_progress::RunProgress::cancel_requested)
-            && ended != corvid_runtime::activity::StreamEnded::Completed;
+        let stopped = super::action_runs::stream_stopped_by_person(run.as_deref(), &ended);
         let execution = if stopped { Execution::stream_stopped_by_person(items_sent, at_ms) } else { Execution::streamed(&ended, items_sent, at_ms) };
         logged(state.activity.set_execution(&id, &execution));
     }))

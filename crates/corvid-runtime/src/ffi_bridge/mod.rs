@@ -96,6 +96,8 @@ mod retried_call_exports;
 mod approval_wait_exports;
 mod approval_endpoint_exports;
 pub use approval_endpoint_exports::APPROVALS_ENV;
+mod delegation_endpoint_exports;
+pub use delegation_endpoint_exports::DELEGATIONS_ENV;
 pub mod held_run_exports;
 pub use approval_wait_exports::corvid_route_hold_argument;
 mod browser_answer_exports;

@@ -93,6 +93,11 @@ impl ActionEntry {
         &self.name
     }
 
+    /// How the source offers the action to assistants, when it does.
+    pub(super) fn assistants(&self) -> Option<corvid_ast::AssistantMode> {
+        self.assistants
+    }
+
     /// The action's form, when the compiler wrote it.
     pub(super) fn form(&self) -> Option<&ActionForm> {
         self.form.as_ref()
