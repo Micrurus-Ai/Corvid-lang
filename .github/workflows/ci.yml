@@ -493,8 +493,12 @@ jobs:
 
       # Uploads held on disk get a private directory on Windows through its
       # access list, not Unix modes; the rule is checked on Windows itself.
+      # The access-list code and its own tests are in `private_windows`.
       - name: cargo test -p corvid-runtime --lib held_upload
         run: cargo test -p corvid-runtime --lib held_upload
+
+      - name: cargo test -p corvid-runtime --lib private_windows
+        run: cargo test -p corvid-runtime --lib private_windows
 
       # A file that holds a credential (a rotated connector token pair) is
       # made private through its access list on Windows; checked there.

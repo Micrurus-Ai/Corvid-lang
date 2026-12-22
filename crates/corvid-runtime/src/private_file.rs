@@ -19,7 +19,7 @@ pub fn others_can_read(path: &Path) -> Result<bool, String> {
     }
     #[cfg(windows)]
     {
-        crate::held_upload::windows_private::others_can_read(path)
+        crate::private_windows::others_can_read(path)
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -71,7 +71,7 @@ fn create_private(path: &Path) -> Result<std::fs::File, String> {
 #[cfg(windows)]
 fn create_private(path: &Path) -> Result<std::fs::File, String> {
     let file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| e.to_string())?;
-    crate::held_upload::windows_private::restrict_file_to_owner(path)?;
+    crate::private_windows::restrict_file_to_owner(path)?;
     Ok(file)
 }
 

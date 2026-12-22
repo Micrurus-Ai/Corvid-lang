@@ -1,5 +1,6 @@
-//! A private directory for uploads held on disk, on Windows (large
-//! uploads held on disk U2, widened 2026-12-03).
+//! Private directories and files on Windows: the access lists behind
+//! [`crate::private_dir`] and [`crate::private_file`] (first written for
+//! uploads held on disk, 2026-12-03).
 //!
 //! The Unix rule, `0700` and owned by the server's user, said through
 //! Windows security descriptors:
@@ -39,7 +40,7 @@ use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken}
 
 /// Make `dir` the server's own private directory, creating it if missing,
 /// or say why it cannot be.
-pub(super) fn private_dir(dir: &Path) -> Result<(), String> {
+pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
     let show = dir.display();
     if !dir.exists() {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{show}` for uploads held on disk: {e}"))?;
