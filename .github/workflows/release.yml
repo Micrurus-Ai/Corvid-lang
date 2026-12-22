@@ -642,19 +642,28 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT: ${{ github.sha }}
-          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
           # A day `main` has not moved builds and publishes nothing, which
-          # is neither a failure nor proof the build works again.
+          # is neither a failure nor proof the build works again. A day it
+          # has moved must publish: on 2026-12-16 and 17 a macOS leg was
+          # never given a runner and was cancelled, nothing was published,
+          # and the results GitHub handed this job held no failure, so no
+          # issue was opened. scripts/test_failing_nightly_issue.py runs
+          # this script.
+          FRESH: ${{ needs.prepare.outputs.fresh }}
           PUBLISHED: ${{ needs.publish.result == 'success' }}
           TITLE: The nightly release build is failing
         run: |
           set -euo pipefail
+          FAILED=false
+          case " $RESULTS " in *" failure "*|*" cancelled "*) FAILED=true ;; esac
+          if [ "$FRESH" = "true" ] && [ "$PUBLISHED" != "true" ]; then FAILED=true; fi
           number=$(gh issue list --repo "$REPO" --state open --search "in:title \"$TITLE\"" \
             --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
           if [ "$FAILED" = "true" ]; then
             body="The scheduled release build failed at \`${COMMIT:0:7}\`: $RUN_URL
 
-          No nightly was published, so the newest one a person can install is older than \`main\`. Read the failed jobs with \`gh run view ${RUN_URL##*/} --log-failed\`. A fix can be tried on all six platforms without publishing: \`gh workflow run release.yml --ref <branch>\`."
+          No nightly was published, so the newest one a person can install is older than \`main\`. Read the failed jobs with \`gh run view ${RUN_URL##*/} --log-failed\`. A leg that was cancelled, or never given a runner, has no log: run it again with \`gh run rerun ${RUN_URL##*/} --failed\`. A fix can be tried on all six platforms without publishing: \`gh workflow run release.yml --ref <branch>\`."
             if [ -n "$number" ]; then
               gh issue comment "$number" --repo "$REPO" --body "$body"
             else

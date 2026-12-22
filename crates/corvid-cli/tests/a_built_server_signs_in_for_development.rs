@@ -242,3 +242,21 @@ fn a_built_server_refuses_an_argument_it_does_not_take() {
     assert_eq!(output.status.code(), Some(2), "{said}");
     assert!(said.contains("this server does not take `--dev-signin`") && said.contains("`--dev-sign-in`"), "{said}");
 }
+
+/// Under the flag, `/readyz` checks the store people are signed in to,
+/// `dev-sign-in.sqlite`, and leaves the store real sign-ins are kept in
+/// alone. A built server's probe once opened `auth.sqlite`, creating it
+/// empty, and answered for a store it does not use.
+#[test]
+fn readiness_under_dev_sign_in_checks_the_store_people_are_signed_in_to_on_both_servers() {
+    for built in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (child, port) = serve_support::serve_on_its_own_port(board(dir.path(), built).arg("--dev-sign-in"));
+        let _server = Guard(child);
+        let (status, _, body) = serve_support::request(port, "GET", "/readyz", "", &[]).expect("the server answers");
+        assert_eq!(status, 200, "built: {built}: {body}");
+        let state = dir.path().join("state");
+        assert!(!corvid_runtime::route_policy::auth_store_in(&state).exists(), "built: {built}: /readyz created the store real sign-ins are kept in");
+        assert!(corvid_runtime::route_policy::dev_sign_in_store_in(&state).exists(), "built: {built}: no development store was opened");
+    }
+}

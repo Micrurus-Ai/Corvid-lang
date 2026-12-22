@@ -32,12 +32,27 @@ function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorActio
     if ($env:OFFLINE) { throw 'offline fixture' }
     Copy-Item -LiteralPath $env:FIXTURE -Destination $OutFile
 }
+# A file Windows holds for a moment, as a scanner does after a program runs:
+# moving or removing LOCK_PATH fails LOCK_TIMES times, or always.
+function Test-Held($LiteralPath) {
+    if (-not $env:LOCK_PATH -or -not $LiteralPath.EndsWith($env:LOCK_PATH)) { return }
+    if ($env:LOCK_TIMES -ne 'always') {
+        if ([int]$env:LOCK_TIMES -le 0) { return }
+        $env:LOCK_TIMES = [string]([int]$env:LOCK_TIMES - 1)
+    }
+    throw [IO.IOException]::new("The process cannot access the file '$LiteralPath' because it is being used by another process.")
+}
 function Move-Item($LiteralPath, $Destination) {
     if ($env:FAIL_SWITCH -and $Destination -eq $env:CORVID_HOME -and
         $LiteralPath.EndsWith('new' + [IO.Path]::DirectorySeparatorChar + 'std')) {
         throw 'simulated package activation failure'
     }
+    Test-Held $LiteralPath
     Microsoft.PowerShell.Management\Move-Item -LiteralPath $LiteralPath -Destination $Destination
+}
+function Remove-Item($LiteralPath, [switch]$Force) {
+    Test-Held $LiteralPath
+    Microsoft.PowerShell.Management\Remove-Item -LiteralPath $LiteralPath -Force:$Force
 }
 if (-not $env:TEST_USER_PROFILE) {
     & $env:INSTALLER @args
@@ -211,6 +226,41 @@ mkdir "$7"''',
         assert original.samefile(alias)
         assert shortcut.readlink() == Path("version")
         assert shortcut.samefile(original)
+
+    if WINDOWS:
+        # Windows holds a file it has just run for a moment, so moving the
+        # staged corvid.exe after its version check, or removing the one it
+        # replaced, can fail once or twice and then work. On main at
+        # 65d74b91e the install gave up, and the error from removing the
+        # workspace replaced the install's own.
+        def flat(text):
+            return "".join(text.split())
+        env.update(LOCK_PATH="new\\bin", LOCK_TIMES="3")
+        run()
+        check_version("v2")
+        package("v1")
+        env.update(LOCK_PATH="previous\\bin\\corvid.exe", LOCK_TIMES="3")
+        run()
+        check_version("v1")
+        # A file held for good: the install's own error is what the person
+        # reads, the workspace left behind is named, and the next install
+        # says what to delete.
+        package("v2")
+        env.update(FAIL_SWITCH="1", LOCK_PATH="new\\bin\\corvid.exe", LOCK_TIMES="always")
+        attempt = subprocess.run(command, env=env, cwd=work, capture_output=True, text=True)
+        said = attempt.stdout + attempt.stderr
+        assert attempt.returncode != 0, said
+        assert flat("simulated package activation failure") in flat(said), said
+        assert flat("Could not remove the installer's workspace") in flat(said), said
+        check_version("v1")
+        for key in ("FAIL_SWITCH", "LOCK_PATH", "LOCK_TIMES"):
+            del env[key]
+        attempt = subprocess.run(command, env=env, cwd=work, capture_output=True, text=True)
+        said = attempt.stdout + attempt.stderr
+        assert attempt.returncode != 0, said
+        assert flat("If no install is running, delete that folder and run the installer again.") in flat(said), said
+        check_version("v1")
+        shutil.rmtree(root / ".corvid-installing")
 
     if WINDOWS:
         invalid = b"invalid executable"

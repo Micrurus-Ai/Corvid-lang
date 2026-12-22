@@ -733,6 +733,13 @@ jobs:
           cargo build -q -p corvid-cli --bin corvid
           python3 scripts/verify_declared_screen_state.py --cli target/debug/corvid --http-only
 
+      # Every program in the book and the README runs offline, with the
+      # corvid built above. The release's launch check ran them and no pull
+      # request did, so a book example a change broke merged and stopped
+      # the v0.2.7-beta.1 release (2026-12-21).
+      - name: The book's programs run offline
+        run: python3 scripts/launch_check.py --book-programs-with target/debug/corvid
+
       # The measure of an assistant using the board's actions against one
       # using screenshots, with a fixed script in the model's place: the
       # board is served, its tools are listed and called, a browser is
@@ -752,6 +759,10 @@ jobs:
       # corvid-lang.org's docs are built from a release tag, never from main.
       - name: The site's docs follow releases
         run: python3 scripts/test_release_site_docs.py
+      # A scheduled release build that fails, or publishes nothing on a
+      # day main moved, opens an issue; the next one that publishes closes it.
+      - name: A failing nightly says so in an issue
+        run: python3 scripts/test_failing_nightly_issue.py
       - name: The measure runs both arms on a served board, scripted
         run: |
           python3 -m pip install --quiet playwright
