@@ -173,3 +173,9 @@ async fn write_held(mut writer: HeldUploadWriter, chunk: bytes::Bytes) -> std::i
 pub fn upload_text(content: &[u8]) -> String {
     String::from_utf8_lossy(content).into_owned()
 }
+
+/// The SHA-256 a trace records for an upload instead of its content, in
+/// lowercase hex: the one digest both tiers write.
+pub fn upload_sha256_hex(content: &corvid_crypto::Bytes) -> String {
+    corvid_crypto::sha256(content).to_hex()
+}

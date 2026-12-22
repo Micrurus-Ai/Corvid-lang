@@ -46,7 +46,7 @@ pub(super) fn upload_json(entry: &UploadEntry) -> Value {
     // In memory only: a route that holds a file on disk is refused at build.
     let policy = UploadPolicy { max_bytes: entry.max_bytes, accepted_mime: entry.accepted_mime.clone(), disk_over_bytes: None };
     let read = read_upload(media_type.trim_end(), futures::stream::iter(chunks), entry.format.as_deref(), &policy, None);
-    let received = match super::tokio_handle::tokio_handle().block_on(read) {
+    let received = match super::wait(&super::tokio_handle::tokio_handle(), read) {
         Ok(received) => received,
         Err(refusal) if refusal.status == 400 => super::route_runner_exports::answer_refused(&refusal.body()),
         Err(refusal) => super::route_runner_exports::stop(format!("the upload could not be read: {}", refusal.detail)),

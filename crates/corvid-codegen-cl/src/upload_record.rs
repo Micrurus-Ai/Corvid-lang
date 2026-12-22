@@ -59,7 +59,8 @@ mod tests {
 
     #[test]
     fn the_record_has_serve_s_fields_in_order() {
-        let names: Vec<&str> = upload_record().fields.iter().map(|f| f.name.as_str()).collect();
+        let record = upload_record();
+        let names: Vec<&str> = record.fields.iter().map(|f| f.name.as_str()).collect();
         assert_eq!(names, UPLOAD_FIELDS);
     }
 }

@@ -11,19 +11,21 @@ use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-const PROGRAM: &str = r#"traces: none
+const PROGRAM: &str = r#"traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
 
 type Receipt:
     name: String
     kind: String
     size: Int
     length: Int
-    text: String
+    text_digest: String
 
 server notes:
     @upload(max_bytes: 24, mime: "text/plain")
     route POST "/notes" body Upload<Text> -> json Receipt:
-        return Receipt(body.filename(), body.content_type(), body.size(), body.bytes().length(), body.text())
+        return Receipt(body.filename(), body.content_type(), body.size(), body.bytes().length(), body.text().utf8().sha256().to_hex())
 "#;
 
 const BOUNDARY: &str = "----corvidboundaryOnBothServers";
@@ -96,13 +98,14 @@ fn requests() -> Vec<(&'static str, Sent)> {
 fn both_servers_receive_an_upload_and_refuse_the_same_requests_alike() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    let (serve_runs, built_runs) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
-    serve.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir.path()).stderr(Stdio::inherit());
+    serve.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).env("CORVID_TEST_TRACE_DIR", serve_runs.path()).current_dir(dir.path()).stderr(Stdio::inherit());
     let (child, port) = serve_support::serve_on_its_own_port(&mut serve);
     let served = Running(child);
     let from_serve: Vec<_> = requests().iter().map(|(_, sent)| post(port, sent)).collect();
     drop(served);
-    let (child, port) = serve_support::serve_on_its_own_port(serve_support::built_server(dir.path()).stderr(Stdio::inherit()));
+    let (child, port) = serve_support::serve_on_its_own_port(serve_support::built_server(dir.path()).env("CORVID_TEST_TRACE_DIR", built_runs.path()).stderr(Stdio::inherit()));
     let built = Running(child);
     let from_built: Vec<_> = requests().iter().map(|(_, sent)| post(port, sent)).collect();
     drop(built);
@@ -110,14 +113,51 @@ fn both_servers_receive_an_upload_and_refuse_the_same_requests_alike() {
     let names: Vec<_> = requests().into_iter().map(|(name, _)| name).collect();
     // What `corvid serve` answers, so the comparison below compares answers
     // worth comparing.
-    assert_eq!(from_serve[0], (200, serde_json::json!({ "name": "note.txt", "kind": "text/plain", "size": 8, "length": 8, "text": "buy milk" })));
-    assert_eq!(from_serve[2].1["text"], "caf\u{fffd} \u{fffd}", "bytes that are not UTF-8 are read as U+FFFD");
+    // The handler answers with a digest of the text it read, so no file's
+    // content reaches a trace through its answer.
+    let digest = |text: &str| corvid_crypto::sha256(&corvid_crypto::Bytes::from_utf8_text(text)).to_hex();
+    assert_eq!(from_serve[0], (200, serde_json::json!({ "name": "note.txt", "kind": "text/plain", "size": 8, "length": 8, "text_digest": digest("buy milk") })));
+    assert_eq!(from_serve[2].1["text_digest"], serde_json::json!(digest("caf\u{fffd} \u{fffd}")), "bytes that are not UTF-8 are read as U+FFFD");
     for (index, code) in [(4, "unsupported_media_type"), (5, "upload_too_large"), (6, "upload_too_large"), (7, "invalid_upload"), (8, "invalid_upload")] {
         assert_eq!((from_serve[index].0, &from_serve[index].1["error"]), (400, &serde_json::json!(code)), "{}: {:?}", names[index], from_serve[index]);
     }
     for ((name, serve), built) in names.iter().zip(&from_serve).zip(&from_built) {
         assert_eq!(built, serve, "{name}: the built server answers as corvid serve does");
     }
+
+    // Each trace records an upload as its name, media type, size and
+    // digest, the same on both servers, and holds no file's content.
+    let (served_uploads, served_text) = recorded_uploads(serve_runs.path());
+    let (built_uploads, built_text) = recorded_uploads(built_runs.path());
+    assert!(served_uploads.iter().any(|upload| upload["filename"] == "note.txt" && upload["size"] == 8), "{served_uploads:?}");
+    assert_eq!(built_uploads, served_uploads, "both servers record the same uploads");
+    for (server, text) in [("corvid serve", &served_text), ("the built server", &built_text)] {
+        for content in ["buy milk", "YnV5IG1pbGs", "and eggs", "YW5kIGVnZ3M"] {
+            assert!(!text.contains(content), "{server}'s trace holds a file's content `{content}`");
+        }
+    }
+}
+
+/// Every upload the traces in `runs` record, sorted, and their whole text.
+fn recorded_uploads(runs: &std::path::Path) -> (Vec<serde_json::Value>, String) {
+    let mut text = String::new();
+    let mut uploads = Vec::new();
+    for entry in std::fs::read_dir(runs).unwrap().flatten() {
+        let Ok(trace) = std::fs::read_to_string(entry.path()) else { continue };
+        for line in trace.lines() {
+            let Ok(event) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+            if event["kind"] == "run_started" {
+                for arg in event["args"].as_array().into_iter().flatten() {
+                    if arg.get("sha256").is_some() {
+                        uploads.push(arg.clone());
+                    }
+                }
+            }
+        }
+        text.push_str(&trace);
+    }
+    uploads.sort_by_key(|upload| upload.to_string());
+    (uploads, text)
 }
 
 #[test]
