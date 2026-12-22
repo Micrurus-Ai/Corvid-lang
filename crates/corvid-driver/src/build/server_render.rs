@@ -189,6 +189,7 @@ pub(super) fn render_axum_server_source(
     let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
+    let private_dir_env = format!("{:?}", corvid_runtime::ffi_bridge::PRIVATE_DIR_ENV);
     let activity_end_items_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_ITEMS_ENV);
     let activity_end_caller_left_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_CALLER_LEFT_ENV);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
@@ -358,6 +359,7 @@ const ANSWER_LINE: &str = {answer_line};
 // The line on the runner's standard error that names an action call's entry
 // in the activity store, which this server ends when it stops the run.
 const ACTIVITY_LINE: &str = {activity_line};
+const PRIVATE_DIR_ENV: &str = {private_dir_env};
 const ACTIVITY_END_ITEMS_ENV: &str = {activity_end_items_env};
 const ACTIVITY_END_CALLER_LEFT_ENV: &str = {activity_end_caller_left_env};
 // The line on the runner's standard error that says an action's answer is a
@@ -532,6 +534,18 @@ fn keep_state() -> Result<(), String> {{
             builder
                 .create(&dir)
                 .map_err(|error| format!("this server cannot start: it could not make the directory it keeps this run's sign-ins in, `{{}}`: {{error}}", dir.display()))?;
+            // Made private by the runtime's one rule, through the runner:
+            // on Windows an access list for this server's user only.
+            let made_private = Command::new(HANDLER).env(PRIVATE_DIR_ENV, &dir).stdin(Stdio::null()).output();
+            let refused = match made_private {{
+                Ok(out) if out.status.success() => None,
+                Ok(out) => Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+                Err(error) => Some(format!("its handlers did not start: {{error}}")),
+            }};
+            if let Some(why) = refused {{
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!("this server cannot start: it could not make the directory it keeps this run's sign-ins in, `{{}}`, private: {{why}}", dir.display()));
+            }}
             std::env::set_var(DATA_DIR_ENV, &dir);
             let _ = KEPT_NOTHING.set(dir);
             Ok(())

@@ -19,6 +19,31 @@ pub fn make(dir: &Path, kept: &str) -> Result<(), String> {
     make_on_this_system(dir, kept)
 }
 
+/// Whether a user other than the server's own (an administrator aside)
+/// may read `path`: on Unix, any group or other permission; on Windows, an
+/// access entry that lets another user read it. What [`make`] checks, for
+/// a test or an operator to check the same way on every platform.
+pub fn others_can_read(path: &Path) -> Result<bool, String> {
+    others_can_read_on_this_system(path)
+}
+
+#[cfg(unix)]
+fn others_can_read_on_this_system(path: &Path) -> Result<bool, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = std::fs::metadata(path).map_err(|e| format!("cannot read `{}`: {e}", path.display()))?;
+    Ok(meta.permissions().mode() & 0o077 != 0)
+}
+
+#[cfg(windows)]
+fn others_can_read_on_this_system(path: &Path) -> Result<bool, String> {
+    crate::private_windows::others_can_read(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn others_can_read_on_this_system(path: &Path) -> Result<bool, String> {
+    Err(format!("Corvid cannot yet tell who may read `{}` on this platform", path.display()))
+}
+
 #[cfg(unix)]
 fn make_on_this_system(dir: &Path, kept: &str) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};

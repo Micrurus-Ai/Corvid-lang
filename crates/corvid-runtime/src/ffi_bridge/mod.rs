@@ -50,6 +50,8 @@ mod number_text;
 mod number_method_exports;
 pub(crate) mod outage;
 mod durable_job;
+mod private_dir_exports;
+pub use private_dir_exports::PRIVATE_DIR_ENV;
 mod job_runner_exports;
 mod start_tables;
 // A streaming agent's body runs as a coroutine, which needs corosensei.
