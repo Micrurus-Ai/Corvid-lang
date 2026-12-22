@@ -401,9 +401,16 @@ impl Refused {
     /// The JSON text of the value that was sent, as it was sent, when an
     /// entry shows it and `value` would write it differently: what
     /// [`RefusedInput::to_json_text`] writes as the entry's `value`.
+    ///
+    /// Text a JSON reader cannot read back is not shown either: a number
+    /// out of a 64-bit float's range (`1e400`), alone or in a list or a
+    /// record. serde_json refuses a whole answer for it, so the program
+    /// correcting the value could not read the refusal at all; `found`
+    /// names the number as it was sent. The stand-in the number was read
+    /// as is never shown in its place ([`Refused::value_shown`]).
     pub fn value_as_sent_shown(&self) -> Option<&str> {
         let text = self.value_as_sent.as_deref().filter(|_| self.value.is_some() && !self.missing())?;
-        (text.chars().count() <= LONGEST_VALUE_SHOWN).then_some(text)
+        (text.chars().count() <= LONGEST_VALUE_SHOWN && serde_json::from_str::<Value>(text).is_ok()).then_some(text)
     }
 
     /// This refusal as an entry of an answer's `refused` list:

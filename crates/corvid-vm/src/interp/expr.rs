@@ -798,7 +798,7 @@ pub(super) fn eval_builtin_method(
                 .map_err(|message| InterpError::new(InterpErrorKind::Other(message), span))?;
             Ok(match kind {
                 UploadBytes => Value::Bytes(bytes),
-                _ => Value::String(std::sync::Arc::from(String::from_utf8_lossy(bytes.as_slice()).into_owned())),
+                _ => Value::String(std::sync::Arc::from(corvid_runtime::upload_reading::upload_text(bytes.as_slice()))),
             })
         }
 

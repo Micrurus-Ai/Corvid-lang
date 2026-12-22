@@ -86,7 +86,7 @@ fn sweep_older_than(dir: &Path, keep: Duration, now: SystemTime) -> usize {
         let path = entry.path();
         match path.extension().and_then(|ext| ext.to_str()) {
             Some("jsonl") if old(&path) => {
-                if remove_run(&path) {
+                if remove_run(&path).is_ok() {
                     swept += 1;
                 }
             }
@@ -101,16 +101,39 @@ fn sweep_older_than(dir: &Path, keep: Duration, now: SystemTime) -> usize {
 
 /// Remove one run from its directory: its `.jsonl` trace and the
 /// `.values` directory of large values kept beside it, which belongs to
-/// that run alone. True when the trace was removed.
-pub fn remove_run(trace: &Path) -> bool {
-    if std::fs::remove_file(trace).is_err() {
-        return false;
-    }
+/// that run alone. The error says why the trace stayed.
+///
+/// On Windows a file just closed can still be held for a moment by
+/// another program that opened it (a scanner, an indexer), and deleting it
+/// is refused until that program lets go, so the removal is tried again
+/// for up to half a second before it is given up.
+pub fn remove_run(trace: &Path) -> std::io::Result<()> {
+    remove_trace_file(trace)?;
     let values = corvid_trace_schema::large_values::values_dir(trace);
     if values.is_dir() {
         let _ = std::fs::remove_dir_all(values);
     }
-    true
+    Ok(())
+}
+
+#[cfg(windows)]
+fn remove_trace_file(trace: &Path) -> std::io::Result<()> {
+    const TRIES: u32 = 20;
+    let mut tried = 1;
+    loop {
+        match std::fs::remove_file(trace) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound && tried < TRIES => {
+                tried += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            done => return done,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn remove_trace_file(trace: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(trace)
 }
 
 #[cfg(test)]
@@ -295,5 +318,20 @@ mod declaration_tests {
         };
         let Err(error) = declared_tracer(Some(&declared)) else { panic!("an unset location must be refused") };
         assert!(error.contains("CORVID_TEST_UNSET_TRACE_DIR_L5"), "{error}");
+    }
+
+    #[test]
+    fn a_trace_that_cannot_be_removed_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("run-gone.jsonl");
+        let error = remove_run(&gone).expect_err("a trace that is not there cannot be removed");
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+
+        let kept = dir.path().join("run-kept.jsonl");
+        std::fs::write(&kept, "{}\n").unwrap();
+        let values = corvid_trace_schema::large_values::values_dir(&kept);
+        std::fs::create_dir_all(&values).unwrap();
+        remove_run(&kept).expect("a closed trace is removed");
+        assert!(!kept.exists() && !values.exists(), "the trace and its large values are gone");
     }
 }
