@@ -2,7 +2,8 @@
 //! for coding AIs, CQ-2): each call, form (`form_for`), button
 //! (`button_for`), route handler or other reference to an action, agent,
 //! prompt, tool or function, with the declaration that holds it and its
-//! position, and an action's assistant exposure.
+//! position, an action's assistant exposure, and each `mock` that replaces
+//! a tool or prompt in a test file.
 //!
 //! It reads the resolver's bindings, the same ones go-to-definition and
 //! find-references use, for the root module and every module the module
@@ -26,6 +27,10 @@ pub enum UseKind {
     Button,
     /// The action's `assistants:` line offers it to assistants.
     AssistantExposure,
+    /// `mock name(...)`, `mock alias.name(...)`: a test file's stand-in
+    /// for the tool or prompt, so a change to it can break the mock and
+    /// the tests that run with it.
+    Mock,
     /// Any other mention, such as passing it as a value.
     Reference,
 }
@@ -254,6 +259,18 @@ fn holders(file: &File) -> Vec<Holder<'_>> {
                 body: &test.body,
                 extra: assertion_exprs(&test.assertions),
             }),
+            Decl::Mock(mock) => found.push(Holder {
+                label: format!("mock {}", mock.written_target()),
+                graph_id: None,
+                body: &mock.body,
+                extra: Vec::new(),
+            }),
+            Decl::Fixture(fixture) => found.push(Holder {
+                label: format!("fixture {}", fixture.name.name),
+                graph_id: None,
+                body: &fixture.body,
+                extra: Vec::new(),
+            }),
             Decl::Eval(eval) => found.push(Holder {
                 label: format!("eval {}", eval.name.name),
                 graph_id: None,
@@ -321,6 +338,27 @@ fn collect_uses(view: &ModuleView<'_>, name: &str, target: Option<DefId>, aliase
             let use_kind = classified.iter().find(|(at, _)| *at == start).map(|(_, kind)| *kind).unwrap_or(UseKind::Reference);
             let (line, column) = corvid_ast::line_column(view.source, start);
             found.push(Caller { use_kind, holder: holder.clone(), file: view.path.clone(), line, column, graph_id: graph_id.clone() });
+        }
+    }
+    // A mock replaces the declaration: by its name (declared here or
+    // brought in with `use`), or through an alias of the declaring module.
+    for decl in &view.file.decls {
+        let Decl::Mock(mock) = decl else { continue };
+        let replaces = match &mock.module {
+            None => target.is_some() && corvid_resolve::mock_replaces(mock, view.resolved) == target,
+            Some(alias) => mock.target.name == name && aliases.contains(&alias.name.as_str()),
+        };
+        if replaces {
+            let written = mock.module.as_ref().unwrap_or(&mock.target);
+            let (line, column) = corvid_ast::line_column(view.source, written.span.start);
+            found.push(Caller {
+                use_kind: UseKind::Mock,
+                holder: format!("mock {}", mock.written_target()),
+                file: view.path.clone(),
+                line,
+                column,
+                graph_id: None,
+            });
         }
     }
 }

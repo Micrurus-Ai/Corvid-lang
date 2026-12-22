@@ -15,6 +15,7 @@ calc welcome_page(summary: String) -> String:
 traces: none
 
 server site:
+    page language: "en"
     route GET "/" -> html:
         summary = summarize("Report due Friday. Call the bank. Buy milk.")
         return welcome_page(summary.text)

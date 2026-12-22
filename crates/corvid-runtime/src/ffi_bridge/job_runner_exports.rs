@@ -61,22 +61,22 @@ fn finish(outcome: JobOutcome) -> ! {
     match outcome {
         JobOutcome::Failure { failure_kind, failure_fingerprint, .. } => {
             eprintln!("corvid: the job is refused ({failure_kind}): {failure_fingerprint}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
-        _ => std::process::exit(0),
+        _ => super::process_end::end_process(0),
     }
 }
 
 fn stop(message: String) -> ! {
     eprintln!("corvid: {message}");
-    std::process::exit(1)
+    super::process_end::end_process(1)
 }
 
 /// End the run with 1 and `message` as written: a refusal already in the
 /// runtime's words.
 fn stop_with(message: String) -> ! {
     eprintln!("{message}");
-    std::process::exit(1)
+    super::process_end::end_process(1)
 }
 
 /// The runner's own name, as its refusal names it: the file it was started

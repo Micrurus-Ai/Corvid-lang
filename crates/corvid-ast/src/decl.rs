@@ -519,6 +519,20 @@ pub struct ServerDecl {
     /// person's data.
     #[serde(default)]
     pub retries_answered: Option<RunRetention>,
+    /// `page language: "fr"`: the language the server's pages are written
+    /// in, a BCP 47 tag the checker reads as a `Locale` is read. A page
+    /// the server sends with no `lang` of its own is given this one.
+    /// Declared, never guessed: a guessed language is wrong for every
+    /// program not written in it.
+    #[serde(default)]
+    pub page_language: Option<PageLanguage>,
+    pub span: Span,
+}
+
+/// `page language: "fr"`, as written: the tag and where it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PageLanguage {
+    pub tag: String,
     pub span: Span,
 }
 

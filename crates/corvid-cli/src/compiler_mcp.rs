@@ -77,7 +77,7 @@ fn tool_descriptions() -> Value {
         },
         {
             "name": "callers_of",
-            "description": "Every use of an action, agent, prompt, tool or function, in every tier and module: each call, form (form_for), button (button_for), route handler or other reference, and an action's assistant exposure, with the declaration that holds it, file, line and column.",
+            "description": "Every use of an action, agent, prompt, tool or function, in every tier and module: each call, form (form_for), button (button_for), route handler or other reference, an action's assistant exposure, and each test file's mock that replaces a tool or prompt, with the declaration that holds it, file, line and column.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "name": { "type": "string", "description": "The declaration's name, such as move_card." } },

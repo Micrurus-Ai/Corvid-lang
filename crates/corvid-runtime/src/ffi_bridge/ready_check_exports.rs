@@ -17,10 +17,10 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     }
     super::state::not_a_run();
     match ready(table) {
-        Ok(()) => std::process::exit(0),
+        Ok(()) => super::process_end::end_process(0),
         Err(why) => {
             eprintln!("{why}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
     }
 }

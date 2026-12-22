@@ -33,5 +33,5 @@ pub(super) fn answer(promised: corvid_ast::MediaName, answer: &Value) -> ! {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(envelope.to_string().as_bytes());
     let _ = out.flush();
-    std::process::exit(super::ANSWER_EXIT)
+    super::process_end::end_process(super::ANSWER_EXIT)
 }

@@ -18,7 +18,8 @@
 //!
 //! - `GET /runs/<run>`: the run's state, its groups' counts, and at the end
 //!   the action's declared result, as its ordinary reply would have carried
-//!   it.
+//!   it. A run of an action that answers a stream is `running` until the
+//!   stream ends, and ends as the stream did.
 //! - `GET /runs/<run>/progress`: Server-Sent Events, one `progress` event per
 //!   snapshot, the current one first, a final one carrying `succeeded` or
 //!   `failed`, then the stream closes. Access is checked again every second
@@ -57,6 +58,22 @@ pub(super) fn cancelled_result() -> serde_json::Value {
     serde_json::json!({ "error": "cancelled", "detail": "the person who started this run cancelled it" })
 }
 
+/// Whether a run ended because the person who started it cancelled it
+/// (cancel a run CR-1): they asked, through `progress`, and it did not
+/// succeed first. A run that finished before it reached a call that could
+/// stop keeps its result.
+pub(super) fn stopped_by_person<E>(progress: Option<&RunProgress>, outcome: &Result<Value, E>) -> bool {
+    progress.is_some_and(RunProgress::cancel_requested) && ended_state(outcome) != RunState::Succeeded
+}
+
+/// The answer of a run its person cancelled, with the plain line the
+/// server's log keeps for it: the person stopped it, and nothing failed.
+pub(super) fn stopped_response(route: &str) -> Response {
+    eprintln!("corvid serve: {route}: stopped, because the person who started the run cancelled it");
+    let status = StatusCode::from_u16(CANCELLED_STATUS).unwrap_or(StatusCode::OK);
+    (status, Json(cancelled_result())).into_response()
+}
+
 /// The HTTP status a cancelled run's result carries.
 pub(super) const CANCELLED_STATUS: u16 = 499;
 
@@ -66,7 +83,7 @@ pub(super) const FINISHED_RUN_RETENTION_MS: u64 = 15 * 60 * 1000;
 const ACCESS_RECHECK: Duration = Duration::from_secs(1);
 
 /// The largest reply body a finished run keeps for its status read.
-const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+pub(super) const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 
 /// One admitted run: who started it, what it is doing, and how it ended.
 pub(super) struct ActionRun {
@@ -161,7 +178,8 @@ pub(super) fn start(
         let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
         let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
         // A run asked to stop that did not finish first ends cancelled (cancel
-        // a run CR-1); one that finished first keeps its result.
+        // a run CR-1); one that finished first keeps its result. The run's
+        // record and log were written where it stopped (`actions::run_with`).
         let (status, body, ended) = if progress.cancel_requested() && ended != corvid_runtime::run_progress::RunState::Succeeded {
             (CANCELLED_STATUS, cancelled_result(), corvid_runtime::run_progress::RunState::Cancelled)
         } else {
@@ -236,7 +254,7 @@ pub(super) async fn cancel(State(state): State<Arc<ServeState>>, Path(run): Path
     if !state.action_runs.lock().unwrap().contains_key(&run) {
         if let Some(found) = super::durable_runs::reachable(&state, &run, &headers, HttpMethod::Post) {
             return match found {
-                Ok((runs, durable)) => super::durable_runs::cancel(&runs, &durable),
+                Ok((runs, durable)) => super::durable_runs::cancel(&state, &runs, &durable),
                 Err(refused) => refused,
             };
         }
@@ -354,10 +372,11 @@ pub(super) fn caller_is_starter(
 }
 
 /// The final state of a run from its action's outcome: a declared error
-/// result or a failure is `failed`, anything else `succeeded`. A run its
-/// person cancelled ends `cancelled` through the cancel route instead
-/// (CR-1); a branch cancelled by a sibling's failure is counted in its
-/// group.
+/// result or a failure is `failed`, anything else `succeeded`. An action
+/// that answered a stream ends with its stream instead
+/// (`StreamEnded::run_state`, read in `actions::settled`). A run its
+/// person cancelled ends `cancelled` instead ([`stopped_by_person`], CR-1);
+/// a branch cancelled by a sibling's failure is counted in its group.
 pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
     match outcome {
         Ok(Value::ResultErr(_)) | Err(_) => RunState::Failed,

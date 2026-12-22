@@ -106,6 +106,10 @@ pub(super) struct RouteTable {
     /// with its own button ([`RouteTable::forms`]).
     #[serde(default)]
     forms: Vec<FormEntry>,
+    /// How long each action call's answer is kept for its retries, when
+    /// the program declares `retries answered for:`.
+    #[serde(default)]
+    pub(super) retries_answered_ms: Option<u64>,
 }
 
 /// A `form_for` call as the route table carries it: its number, what it
@@ -265,6 +269,10 @@ pub(super) struct RouteEntry {
     /// The media a route answers with (`-> image png`), when it does.
     #[serde(default)]
     media: Option<corvid_ast::MediaName>,
+    /// The language its server's pages are written in (`page language:`),
+    /// written on a page that does not say its own.
+    #[serde(default)]
+    page_language: Option<String>,
     /// The route's `verified` clause, when it is a provider's signed call.
     #[serde(default)]
     verified: Option<super::webhook_delivery_exports::VerifiedEntry>,    /// The route's upload policy, when it takes `body Upload<Format>`.
@@ -319,6 +327,11 @@ impl Request {
         self.table.routes[self.route].action.as_ref()
     }
 
+    /// The runner's table: what the program declares beyond this entry.
+    pub(super) fn table(&self) -> &RouteTable {
+        &self.table
+    }
+
     /// What the request's entry declares with `@approval`, when it does.
     pub(super) fn approval_entry(&self) -> Option<&super::approval_wait_exports::ApprovalEntry> {
         self.table.routes[self.route].approval.as_ref()
@@ -334,7 +347,7 @@ static REQUEST: OnceLock<Request> = OnceLock::new();
 
 pub(super) fn stop(message: String) -> ! {
     eprintln!("corvid: {message}");
-    std::process::exit(1)
+    super::process_end::end_process(1)
 }
 
 /// Answer the request as `corvid serve` answers a refused one, and end the
@@ -359,7 +372,7 @@ fn answer_refused_text(body: &str) -> ! {
     println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
-    std::process::exit(BAD_REQUEST_EXIT)
+    super::process_end::end_process(BAD_REQUEST_EXIT)
 }
 
 pub(super) fn request() -> &'static Request {
@@ -391,6 +404,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         super::state::not_a_run();
         check_tables(&table);
     }
+    super::upload_route_exports::check_when_asked();
     super::webhook_delivery_exports::check_when_asked(table.routes.iter().map(|entry| (entry.route.as_str(), entry.verified.as_ref())));
     // The lines the server prints at start, in `corvid serve`'s order:
     // where model answers come from, then what it keeps.
@@ -412,7 +426,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         } else if let Some(data_dir) = crate::data_dir::from_environment().unwrap_or_else(|error| stop(error)) {
             println!("{}", crate::kept_state_line::kept_state_line(Some(&data_dir), !table.checked_tables.is_empty()));
         }
-        std::process::exit(0)
+        super::process_end::end_process(0)
     }
     // The server's `/readyz`.
     super::ready_check_exports::answer_when_asked(&table);
@@ -551,7 +565,7 @@ fn check_dev_sign_in(table: &RouteTable) -> ! {
     let listen = env("CORVID_DEV_SIGN_IN_LISTEN").unwrap_or_default();
     if let Some(reason) = crate::sign_in::dev::refusal(&listen, env("CORVID_PUBLIC_URL").as_deref()) {
         eprintln!("{reason}");
-        std::process::exit(1)
+        super::process_end::end_process(1)
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
         let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
@@ -560,7 +574,7 @@ fn check_dev_sign_in(table: &RouteTable) -> ! {
         let store = ctx.dev_sign_in.as_ref().and_then(|dev| dev.store.clone()).filter(|_| !crate::data_dir::keeps_nothing());
         println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), store.as_deref()));
     }
-    std::process::exit(0)
+    super::process_end::end_process(0)
 }
 
 /// Build the sign-in context and end the run: 0 when the deployment can sign
@@ -587,13 +601,13 @@ fn check_sign_in(table: &RouteTable) -> ! {
         for (name, what) in unset {
             eprintln!("{}", crate::sign_in::provider::setting_not_set(&name, &what));
         }
-        std::process::exit(1)
+        super::process_end::end_process(1)
     }
     match sign_in_context(table) {
-        Ok(_) => std::process::exit(0),
+        Ok(_) => super::process_end::end_process(0),
         Err(reason) => {
             eprintln!("corvid: {reason}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
     }
 }
@@ -608,9 +622,9 @@ fn check_tables(table: &RouteTable) -> ! {
     match super::start_tables::refusal(&table.checked_tables, &table.declared_schemas, &server) {
         Some(refusal) => {
             eprintln!("{refusal}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
-        None => std::process::exit(0),
+        None => super::process_end::end_process(0),
     }
 }
 
@@ -661,7 +675,7 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(envelope.as_bytes());
     let _ = out.flush();
-    std::process::exit(ANSWER_EXIT)
+    super::process_end::end_process(ANSWER_EXIT)
 }
 
 /// The credentials a signed-in route's request carries, on the first line
@@ -781,7 +795,7 @@ pub(super) fn answer_policy_refusal(refusal: crate::route_policy::PolicyRefusal)
     println!("{}", refusal.public_json());
     use std::io::Write;
     let _ = std::io::stdout().flush();
-    std::process::exit(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })
+    super::process_end::end_process(if refusal.status == 401 { UNAUTHENTICATED_EXIT } else { FORBIDDEN_EXIT })
 }
 
 /// Print an answer envelope, `status` with a JSON `body`, and end the run
@@ -793,7 +807,7 @@ pub(super) fn answer_envelope(status: u16, body: Value) -> ! {
 /// [`answer_envelope`], with the `Location` the answer names.
 pub(super) fn answer_envelope_at(status: u16, location: Option<String>, body: Value) -> ! {
     write_envelope(status, location, body);
-    std::process::exit(ANSWER_EXIT)
+    super::process_end::end_process(ANSWER_EXIT)
 }
 
 fn write_envelope(status: u16, location: Option<String>, body: Value) {
@@ -1194,10 +1208,12 @@ pub unsafe extern "C" fn corvid_route_answered(
                 crate::page_forms::attach_forms_script(&mut document, &tag);
             }
             // Corvid's look, for a page that brings none of its own, with
-            // the values the page declares. A value Corvid cannot use is
-            // not put back to the default: the page is not sent, as under
-            // `corvid serve`.
-            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document) {
+            // the values the page declares, and the server's `page
+            // language:` on a page that says none. A value Corvid cannot
+            // use is not put back to the default: the page is not sent, as
+            // under `corvid serve`.
+            let page_language = REQUEST.get().and_then(|request| request.table.routes[request.route].page_language.as_deref());
+            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language) {
                 eprintln!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
@@ -1237,7 +1253,7 @@ pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
     let _ = out.flush();
-    std::process::exit(ANSWER_EXIT)
+    super::process_end::end_process(ANSWER_EXIT)
 }
 
 /// Print a handled request's answer and tell the server it is complete.
@@ -1368,7 +1384,7 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
         if let Some((message, typed)) = super::outage::held_message() {
             answer_stop(typed);
             eprintln!("{message}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
         if more == 0 {
             end_stream(COMPLETED, "null");
@@ -1387,7 +1403,7 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
                 let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
                 end_stream(crate::route_stream_events::FAILED, &json!({ "error": error, "detail": detail }).to_string());
                 eprintln!("corvid: a stream item did not match the route's declared item type: {reason}");
-                std::process::exit(1);
+                super::process_end::end_process(1);
             }
         }
     }

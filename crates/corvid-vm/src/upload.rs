@@ -15,10 +15,7 @@ use crate::value::{StructValue, Value};
 pub fn upload_content(upload: &StructValue) -> Result<corvid_crypto::Bytes, String> {
     match (upload.get_field("bytes"), upload.get_field("file")) {
         (Some(Value::Bytes(bytes)), _) => Ok(bytes),
-        (_, Some(Value::HeldUpload(held))) => held
-            .read()
-            .map(corvid_crypto::Bytes::from)
-            .map_err(|e| format!("the upload held on disk could not be read: {e}")),
+        (_, Some(Value::HeldUpload(held))) => held.content().map(corvid_crypto::Bytes::from),
         _ => Err("the upload has no content".to_string()),
     }
 }

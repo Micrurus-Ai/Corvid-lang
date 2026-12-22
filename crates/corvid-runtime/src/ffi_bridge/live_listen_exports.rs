@@ -150,7 +150,7 @@ pub(super) fn listen_when_asked(table: &RouteTable) {
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => stop("the commit feed closed".into()),
                 },
                 message = told.recv() => {
-                    let Some(message) = message else { std::process::exit(0) };
+                    let Some(message) = message else { super::process_end::end_process(0) };
                     if let Some(earlier) = watching.remove(&message.socket) {
                         earlier.abort();
                     }

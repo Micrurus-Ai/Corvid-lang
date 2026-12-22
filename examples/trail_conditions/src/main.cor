@@ -57,5 +57,6 @@ test class_group_escapes_classes_and_keeps_child_order:
 traces: none
 
 server trail_conditions:
+    page language: "en"
     route GET "/" -> html:
         return conditions_page()

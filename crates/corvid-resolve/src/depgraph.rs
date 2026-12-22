@@ -5,20 +5,58 @@
 //! to attribute each identifier use to its enclosing declaration.
 //! Produces both forward deps (what does X use?) and reverse deps
 //! (what uses X?) for the REPL's redefinition cascade.
+//!
+//! A `mock` is an edge of its own kind, "replaces". It declares no name,
+//! so it is not a node: it is an edge from the file that holds it to the
+//! tool or prompt it replaces (`mock lookup(...)`, declared here or
+//! brought in with `use`) or to the import alias it reaches it through
+//! (`mock ai.lookup(...)`). It is kept apart from the "uses" edges because
+//! a mock does not call its target, and the REPL's redefinition cascade,
+//! which reads the "uses" edges, has no mock to recompile.
 
 use crate::resolver::Resolved;
 use crate::scope::{Binding, DefId};
-use corvid_ast::{Block, Decl, Expr, File, Param, Stmt, TypeRef};
+use corvid_ast::{Block, Decl, Expr, File, MockDecl, Param, Span, Stmt, TypeRef};
 use std::collections::{HashMap, HashSet};
 
-/// Forward + reverse dependency edges between top-level declarations.
+/// Forward + reverse dependency edges between top-level declarations,
+/// and the file's mocks.
 #[derive(Debug, Clone, Default)]
 pub struct DepGraph {
     pub forward: HashMap<DefId, HashSet<DefId>>,
     pub reverse: HashMap<DefId, HashSet<DefId>>,
+    /// Each `mock` of the file, with what it replaces and uses.
+    pub mocks: Vec<MockEdge>,
+}
+
+/// A `mock`: an edge from the file that holds it to what it replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MockEdge {
+    /// The target as written: `lookup` or `ai.lookup`.
+    pub written: String,
+    /// What the mock replaces among this file's names: the tool or prompt
+    /// for `mock lookup(...)` (its declaration, or the `use` that brings
+    /// it in), the import alias for `mock ai.lookup(...)`.
+    pub replaces: DefId,
+    /// The member of the module the alias names, for `mock ai.lookup(...)`.
+    pub member: Option<String>,
+    /// What the mock's parameters, return type and body use.
+    pub uses: HashSet<DefId>,
+    pub span: Span,
 }
 
 impl DepGraph {
+    /// The mocks that replace `id`, or reach a member through it when it
+    /// is an import alias.
+    pub fn mocks_replacing(&self, id: DefId) -> Vec<&MockEdge> {
+        self.mocks.iter().filter(|mock| mock.replaces == id).collect()
+    }
+
+    /// The mocks whose parameters, return type or body use `id`.
+    pub fn mocks_using(&self, id: DefId) -> Vec<&MockEdge> {
+        self.mocks.iter().filter(|mock| mock.uses.contains(&id)).collect()
+    }
+
     pub fn dependents_of(&self, id: DefId) -> HashSet<DefId> {
         self.reverse.get(&id).cloned().unwrap_or_default()
     }
@@ -48,6 +86,20 @@ pub fn build_dep_graph(file: &File, resolved: &Resolved) -> DepGraph {
     let mut graph = DepGraph::default();
 
     for decl in &file.decls {
+        if let Decl::Mock(mock) = decl {
+            if let Some(replaces) = mock_replaces(mock, resolved) {
+                let mut uses = HashSet::new();
+                collect_decl_deps(decl, resolved, &mut uses);
+                graph.mocks.push(MockEdge {
+                    written: mock.written_target(),
+                    replaces,
+                    member: mock.module.as_ref().map(|_| mock.target.name.clone()),
+                    uses,
+                    span: mock.span,
+                });
+            }
+            continue;
+        }
         let owner_id = match decl_def_id(decl, resolved) {
             Some(id) => id,
             None => continue,
@@ -64,6 +116,18 @@ pub fn build_dep_graph(file: &File, resolved: &Resolved) -> DepGraph {
     }
 
     graph
+}
+
+/// What a `mock` replaces among its file's names, from the binding the
+/// resolver gave the name it wrote: the target for `mock lookup(...)`,
+/// the import alias for `mock ai.lookup(...)`. `None` when that name is
+/// undefined, which the resolver has already reported.
+pub fn mock_replaces(mock: &MockDecl, resolved: &Resolved) -> Option<DefId> {
+    let written = mock.module.as_ref().unwrap_or(&mock.target);
+    match resolved.bindings.get(&written.span) {
+        Some(Binding::Decl(id)) => Some(*id),
+        _ => None,
+    }
 }
 
 fn decl_def_id(decl: &Decl, resolved: &Resolved) -> Option<DefId> {
@@ -434,5 +498,62 @@ fn collect_expr_deps(expr: &Expr, resolved: &Resolved, deps: &mut HashSet<DefId>
             collect_expr_deps(else_body, resolved, deps);
         }
         Expr::Literal { .. } => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use corvid_syntax::{lex, parse_file};
+
+    fn graph_of(src: &str) -> (DepGraph, Resolved) {
+        let tokens = lex(src).expect("lex failed");
+        let (file, parse_errs) = parse_file(&tokens);
+        assert!(parse_errs.is_empty(), "parse errors: {parse_errs:?}");
+        let resolved = crate::resolve(&file);
+        assert!(resolved.errors.is_empty(), "resolve errors: {:?}", resolved.errors);
+        (build_dep_graph(&file, &resolved), resolved)
+    }
+
+    fn id(resolved: &Resolved, name: &str) -> DefId {
+        resolved.symbols.lookup_def(name).unwrap_or_else(|| panic!("`{name}` is declared"))
+    }
+
+    #[test]
+    fn a_mock_of_a_tool_in_the_same_file_replaces_its_declaration() {
+        let (graph, resolved) = graph_of(
+            "type Doc:\n    id: String\n\ntool lookup(id: String) -> String\n\ncalc wrap(text: String) -> String:\n    return text\n\nmock lookup(id: String) -> String:\n    return wrap(id)\n\ntest t:\n    assert lookup(\"7\") == \"7\"\n",
+        );
+        let mocks = graph.mocks_replacing(id(&resolved, "lookup"));
+        assert_eq!(mocks.len(), 1, "{graph:#?}");
+        assert_eq!(mocks[0].written, "lookup");
+        assert_eq!(mocks[0].member, None);
+        // What the mock's body calls is an edge of the mock too.
+        assert_eq!(graph.mocks_using(id(&resolved, "wrap")).len(), 1, "{graph:#?}");
+        assert!(graph.mocks_using(id(&resolved, "Doc")).is_empty(), "{graph:#?}");
+    }
+
+    #[test]
+    fn a_mock_through_a_module_imported_whole_replaces_through_the_alias() {
+        let (graph, resolved) = graph_of(
+            "import \"./ai\" as ai\n\nmock ai.lookup(id: String) -> String:\n    return \"doc \" + id\n\ntest t:\n    assert ai.describe(\"7\") == \"doc 7\"\n",
+        );
+        let mocks = graph.mocks_replacing(id(&resolved, "ai"));
+        assert_eq!(mocks.len(), 1, "{graph:#?}");
+        assert_eq!(mocks[0].written, "ai.lookup");
+        assert_eq!(mocks[0].member.as_deref(), Some("lookup"));
+    }
+
+    #[test]
+    fn a_mock_of_a_name_brought_in_with_use_replaces_the_use() {
+        let (graph, resolved) = graph_of(
+            "import \"./ai\" use lookup\n\nmock lookup(id: String) -> String:\n    return id\n\ntest t:\n    assert lookup(\"7\") == \"7\"\n",
+        );
+        let mocks = graph.mocks_replacing(id(&resolved, "lookup"));
+        assert_eq!(mocks.len(), 1, "{graph:#?}");
+        assert_eq!(mocks[0].written, "lookup");
+        // A mock is not a declaration, so the "uses" edges the REPL's
+        // redefinition cascade reads hold only the test that calls it.
+        assert_eq!(graph.dependents_of(id(&resolved, "lookup")), HashSet::from([id(&resolved, "t")]), "{graph:#?}");
     }
 }

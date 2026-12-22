@@ -741,25 +741,22 @@ pub(super) fn lower_expr(
             };
             lower_expr(builder, &read, current_return_ty, env, func_ids_by_def, module, runtime)
         }
-        // An `Upload` is a record (see `upload_record`): its accessors are
-        // field reads, lowered as one so they own and release exactly as a
-        // field read does, and `text()` reads its bytes as the interpreter
-        // does.
+        // An `Upload` is a record (see `upload_record`): its name, type
+        // and size are field reads, lowered as one so they own and release
+        // exactly as a field read does.
         IrExprKind::BuiltinMethod {
             kind:
                 kind @ (corvid_types::BuiltinMethodKind::UploadFilename
                 | corvid_types::BuiltinMethodKind::UploadContentType
-                | corvid_types::BuiltinMethodKind::UploadSize
-                | corvid_types::BuiltinMethodKind::UploadBytes),
+                | corvid_types::BuiltinMethodKind::UploadSize),
             receiver,
             ..
         } => {
-            let [filename, content_type, size, bytes] = corvid_types::UPLOAD_FIELDS;
+            let [filename, content_type, size, _] = corvid_types::UPLOAD_FIELDS;
             let field = match kind {
                 corvid_types::BuiltinMethodKind::UploadFilename => filename,
                 corvid_types::BuiltinMethodKind::UploadContentType => content_type,
-                corvid_types::BuiltinMethodKind::UploadSize => size,
-                _ => bytes,
+                _ => size,
             };
             let read = IrExpr {
                 kind: IrExprKind::FieldAccess { target: receiver.clone(), field: field.to_string() },
@@ -768,14 +765,21 @@ pub(super) fn lower_expr(
             };
             lower_expr(builder, &read, current_return_ty, env, func_ids_by_def, module, runtime)
         }
-        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::UploadText, receiver, .. } => {
+        // `bytes()` and `text()` ask the runtime for the content, which
+        // reads a file held on disk only when it is asked for.
+        IrExprKind::BuiltinMethod {
+            kind: kind @ (corvid_types::BuiltinMethodKind::UploadText | corvid_types::BuiltinMethodKind::UploadBytes),
+            receiver,
+            ..
+        } => {
             let (offset, _) = record_field(runtime, &receiver.ty, corvid_types::UPLOAD_FIELDS[3], expr.span)?;
             let (record, record_borrowed) = lower_container_maybe_borrowed(
                 builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
             )?;
             // Borrowed from the record, which outlives the call.
             let content = builder.ins().load(I64, MemFlags::trusted(), record, offset);
-            let decode = module.declare_func_in_func(runtime.upload_text, builder.func);
+            let read = if matches!(kind, corvid_types::BuiltinMethodKind::UploadText) { runtime.upload_text } else { runtime.upload_bytes };
+            let decode = module.declare_func_in_func(read, builder.func);
             let call = builder.ins().call(decode, &[content]);
             let text = builder.inst_results(call)[0];
             if !record_borrowed {

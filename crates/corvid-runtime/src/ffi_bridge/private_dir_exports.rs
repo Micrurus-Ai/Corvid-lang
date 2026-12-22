@@ -14,10 +14,10 @@ pub(super) fn make_when_asked() {
     let Some(dir) = std::env::var_os(PRIVATE_DIR_ENV) else { return };
     super::state::not_a_run();
     match crate::private_dir::make(std::path::Path::new(&dir), "this run's sign-ins") {
-        Ok(()) => std::process::exit(0),
+        Ok(()) => super::process_end::end_process(0),
         Err(why) => {
             eprintln!("{why}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
     }
 }

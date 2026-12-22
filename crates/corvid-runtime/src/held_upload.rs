@@ -65,6 +65,17 @@ impl UploadDir {
         Ok(UploadDir { dir, _lock: lock })
     }
 
+    /// Where a server keeps its held uploads: `uploads` under its data
+    /// directory, or [`UploadDir::default_base`] without one. Both servers
+    /// ask here, so a built server's runners and `corvid serve` keep them
+    /// in the same place under the same rules.
+    pub fn base(data_dir: Option<&Path>) -> Result<PathBuf, String> {
+        match data_dir {
+            Some(dir) => Ok(dir.join("uploads")),
+            None => Self::default_base(),
+        }
+    }
+
     /// The base used without a data directory: a per-user directory
     /// under the system's temporary directory, so users never share one.
     pub fn default_base() -> Result<PathBuf, String> {
@@ -151,6 +162,12 @@ impl HeldUpload {
         &self.sha256_hex
     }
 
+    /// The content, or the sentence both tiers stop with when it cannot
+    /// be read.
+    pub fn content(&self) -> Result<Vec<u8>, String> {
+        self.read().map_err(|e| format!("the upload held on disk could not be read: {e}"))
+    }
+
     /// The content, read into memory because the program asked for it.
     pub fn read(&self) -> io::Result<Vec<u8>> {
         let mut content = Vec::with_capacity(usize::try_from(self.size).unwrap_or(0));
@@ -210,14 +227,48 @@ fn private_file(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
-#[cfg(unix)]
+/// The part of the shared temporary directory's name that keeps one
+/// user's uploads apart from another's. It is a short digest of who the
+/// user is, not the user id or name itself: the path can appear in a
+/// start-up error a server logs, and a log should not say which account
+/// a server runs as.
 fn current_user_tag(temp: &Path) -> Result<String, String> {
+    Ok(user_tag(&current_user(temp)?))
+}
+
+fn user_tag(user: &str) -> String {
+    corvid_hex::encode_prefix(&Sha256::digest(user.as_bytes()), 16)
+}
+
+#[cfg(unix)]
+fn current_user(temp: &Path) -> Result<String, String> {
     crate::private_dir::current_uid(temp).map(|uid| uid.to_string())
 }
 
 #[cfg(not(unix))]
-fn current_user_tag(_temp: &Path) -> Result<String, String> {
+fn current_user(_temp: &Path) -> Result<String, String> {
     Ok(std::env::var("USERNAME").unwrap_or_else(|_| "user".into()))
+}
+
+#[cfg(test)]
+mod user_tag_tests {
+    use super::*;
+
+    #[test]
+    fn the_shared_uploads_directory_is_named_without_the_user() {
+        let temp = std::env::temp_dir();
+        let user = current_user(&temp).unwrap();
+        let base = UploadDir::default_base().unwrap();
+        let name = base.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(name.starts_with("corvid-uploads-"), "{name}");
+        // Compared, never printed: a failing test must not write the
+        // user's id or name either.
+        let named_for_the_user = name == format!("corvid-uploads-{user}");
+        assert!(!named_for_the_user, "the directory is named for the user's id or name itself");
+        assert_eq!(name, format!("corvid-uploads-{}", user_tag(&user)), "one user, one directory");
+        assert_ne!(user_tag("1000"), user_tag("1001"), "two users never share a directory");
+        assert_eq!(user_tag("1000").len(), 16);
+    }
 }
 
 #[cfg(all(test, unix))]

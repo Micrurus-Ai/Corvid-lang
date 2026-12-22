@@ -888,7 +888,7 @@ pub unsafe extern "C" fn corvid_json_encode_typed(
         }
         Err(reason) => {
             eprintln!("corvid: to_json: {reason}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }
@@ -918,7 +918,7 @@ pub unsafe extern "C" fn corvid_json_encode_shown_to_a_model(
         }
         Err(reason) => {
             eprintln!("corvid: to_json: {reason}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }
@@ -1001,7 +1001,7 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
                 return crate::ffi_bridge::string_from_rust(String::new());
             }
             eprintln!("corvid: tool `{name}`: {reason}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }
@@ -1043,7 +1043,13 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         // Native code holds the content as canonical base64url text, which
         // always reads; were it ever not to, the digest is left empty and
         // the content is still never written.
-        let bytes = corvid_public_json::ValueReader::string(self, content).ok().and_then(|text| corvid_crypto::Bytes::from_base64_url(&text).ok());
+        let text = corvid_public_json::ValueReader::string(self, content).ok();
+        // A held file's digest was computed while it was written, so it is
+        // never read again to digest it.
+        if let (Some(""), Some(held)) = (text.as_deref(), super::upload_route_exports::held()) {
+            return Some(held.sha256_hex().to_string());
+        }
+        let bytes = text.and_then(|text| corvid_crypto::Bytes::from_base64_url(&text).ok());
         Some(bytes.map(|bytes| crate::upload_reading::upload_sha256_hex(&bytes)).unwrap_or_default())
     }
 

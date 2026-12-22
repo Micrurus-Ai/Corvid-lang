@@ -127,6 +127,7 @@ test successful_preview_preserves_the_child_markup:
 traces: none
 
 server trail_guide:
+    page language: "en"
     route GET "/" -> html:
         return guide("Bring water", GuideContext("/guide"))
 

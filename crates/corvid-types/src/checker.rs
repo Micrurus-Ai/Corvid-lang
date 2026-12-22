@@ -1656,6 +1656,7 @@ mod embedding_columns;
 mod ranked_boundaries;
 mod response_boundaries;
 mod currency;
+mod page_language;
 mod time;
 mod form;
 mod live;

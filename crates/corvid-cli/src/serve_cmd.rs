@@ -53,7 +53,6 @@ use corvid_driver::{
 use corvid_runtime::approval_queue::ApprovalQueueRuntime;
 use corvid_runtime::approvals::ProgrammaticApprover;
 
-mod answered_calls;
 mod approval_endpoints;
 mod approval_reader;
 mod approvals_page;
@@ -252,7 +251,7 @@ pub(crate) fn cmd_serve(
     let answered_calls = match ir.servers.iter().find_map(|server| server.retries_answered_ms) {
         Some(kept_ms) => {
             let path = data_dir.as_ref().map(|dir| dir.join("answered_calls.sqlite"));
-            match answered_calls::AnsweredCalls::open(path.as_deref(), kept_ms) {
+            match corvid_runtime::answered_calls::AnsweredCalls::open(path.as_deref(), kept_ms) {
                 Ok(calls) => {
                     // Answers kept past the declared time go when serve starts.
                     if let Err(problem) = calls.sweep(corvid_runtime::tracing::now_ms()) {
@@ -580,10 +579,7 @@ pub(crate) fn cmd_serve(
         route.upload_policy.as_ref().is_some_and(|policy| policy.disk_over_bytes.is_some())
     });
     let held_uploads = if holds_uploads {
-        let base = match &data_dir {
-            Some(dir) => Ok(dir.join("uploads")),
-            None => corvid_runtime::held_upload::UploadDir::default_base(),
-        };
+        let base = corvid_runtime::held_upload::UploadDir::base(data_dir.as_deref());
         match base.and_then(|base| corvid_runtime::held_upload::UploadDir::open(&base)) {
             Ok(dir) => Some(Arc::new(dir)),
             Err(problem) => {
@@ -814,6 +810,7 @@ pub(crate) fn cmd_serve(
                 // A verified route whose secret is missing or unusable
                 // refuses to start rather than refusing every delivery.
                 webhook: webhook::RouteWebhook::load(route, &state.runtime).map_err(anyhow::Error::msg)?,
+                page_language: server.page_language.clone(),
             });
             let filter = method_filter(route.method);
             let mr = if route.upload_format.is_some() {

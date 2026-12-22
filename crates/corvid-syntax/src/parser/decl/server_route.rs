@@ -30,6 +30,7 @@ impl<'a> Parser<'a> {
         let mut runs_kept: Option<corvid_ast::RunRetention> = None;
         let mut runs_at_once: Option<corvid_ast::RunsAtOnce> = None;
         let mut retries_answered: Option<corvid_ast::RunRetention> = None;
+        let mut page_language: Option<corvid_ast::PageLanguage> = None;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
@@ -93,6 +94,25 @@ impl<'a> Parser<'a> {
                         span: kept.span,
                     }),
                     Ok(kept) => retries_answered = Some(kept),
+                    Err(error) => {
+                        self.errors.push(error);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
+            }
+            // `page language: "fr"`: the language the server's pages are
+            // written in. `page` and `language` are contextual.
+            if self.peek_ident_is("page") && matches!(self.peek_ahead(1), TokKind::Ident(word) if word == "language") {
+                match self.parse_page_language() {
+                    Ok(declared) if page_language.is_some() => self.errors.push(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `page language:`".into(),
+                            expected: "at most one `page language:` in a server".into(),
+                        },
+                        span: declared.span,
+                    }),
+                    Ok(declared) => page_language = Some(declared),
                     Err(error) => {
                         self.errors.push(error);
                         self.sync_to_statement_boundary();
@@ -183,8 +203,36 @@ impl<'a> Parser<'a> {
             runs_kept,
             runs_at_once,
             retries_answered,
+            page_language,
             span: start.merge(end),
         })
+    }
+
+    /// `page language: "fr"`: a string literal, which the checker reads as
+    /// a language tag.
+    fn parse_page_language(&mut self) -> Result<corvid_ast::PageLanguage, ParseError> {
+        let start = self.peek_span();
+        self.bump(); // page
+        self.bump(); // language
+        self.expect(TokKind::Colon, "`:` after `page language`")?;
+        let tag = match self.peek().clone() {
+            TokKind::StringLit(tag) => {
+                self.bump();
+                tag
+            }
+            other => {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: describe_token(&other),
+                        expected: "the language the pages are written in, as in `page language: \"en\"`".into(),
+                    },
+                    span: self.peek_span(),
+                })
+            }
+        };
+        let span = start.merge(self.prev_span());
+        self.expect_newline()?;
+        Ok(corvid_ast::PageLanguage { tag, span })
     }
 
     /// `runs kept: 168 hours`: a duration literal, as `delegation: up_to`

@@ -159,14 +159,3 @@ fn recorded_uploads(runs: &std::path::Path) -> (Vec<serde_json::Value>, String) 
     uploads.sort_by_key(|upload| upload.to_string());
     (uploads, text)
 }
-
-#[test]
-fn a_route_that_holds_an_upload_on_disk_is_refused_at_build_by_name() {
-    let dir = tempfile::tempdir().unwrap();
-    let program = PROGRAM.replace("@upload(max_bytes: 24, mime: \"text/plain\")", "@upload(max_mb: 8, mime: \"text/plain\", disk_over_mb: 1)");
-    std::fs::write(dir.path().join("main.cor"), program).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["build", "main.cor", "--target=server"]).current_dir(dir.path()).output().unwrap();
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success(), "{said}");
-    assert!(said.contains("route `POST /notes`") && said.contains("an upload held on disk (`disk_over_mb`)"), "{said}");
-}

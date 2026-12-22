@@ -322,6 +322,7 @@ mod tests {
                 runs_kept_ms: None,
                 retries_answered_ms: None,
                 runs_at_once: None,
+                page_language: None,
                 span: span(),
             }],
             models: vec![],
