@@ -58,7 +58,7 @@ fn spent(running: &Running) -> ! {
         answer(&sentence);
     }
     eprintln!("corvid: runtime error: {sentence}");
-    std::process::exit(1)
+    super::process_end::end_process(1)
 }
 
 /// Run `check` with a rule that runs out answered by `answer`, which ends

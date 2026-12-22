@@ -78,7 +78,7 @@ pub(super) fn check_when_asked() {
     }
     super::state::not_a_run();
     held_dir();
-    std::process::exit(0)
+    super::process_end::end_process(0)
 }
 
 /// The environment variable that asks the runner whether it can hold an

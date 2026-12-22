@@ -888,7 +888,7 @@ pub unsafe extern "C" fn corvid_json_encode_typed(
         }
         Err(reason) => {
             eprintln!("corvid: to_json: {reason}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }
@@ -918,7 +918,7 @@ pub unsafe extern "C" fn corvid_json_encode_shown_to_a_model(
         }
         Err(reason) => {
             eprintln!("corvid: to_json: {reason}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }
@@ -1001,7 +1001,7 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
                 return crate::ffi_bridge::string_from_rust(String::new());
             }
             eprintln!("corvid: tool `{name}`: {reason}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }

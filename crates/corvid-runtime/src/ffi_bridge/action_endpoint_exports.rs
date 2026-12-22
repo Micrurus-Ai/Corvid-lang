@@ -703,10 +703,10 @@ fn end_stopped_call(id: &str) -> ! {
         None => Execution::failed_to_answer(&detail, now_ms()),
     };
     match activity_store().and_then(|store| store.end_if_pending(id, &execution).map_err(|error| error.to_string())) {
-        Ok(_) => std::process::exit(0),
+        Ok(_) => super::process_end::end_process(0),
         Err(reason) => {
             eprintln!("corvid: the activity store failed: {reason}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
     }
 }

@@ -110,14 +110,14 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         })
         .or_else(|| browser_answers::for_browser(&asked, &answered, &ways, public_base.as_deref()));
     let Some(answer) = answer else {
-        std::process::exit(0);
+        super::process_end::end_process(0);
     };
     let line = serde_json::to_string(&answer).unwrap_or_else(|error| stop(format!("the browser's answer does not write: {error}")));
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(line.as_bytes());
     let _ = out.flush();
-    std::process::exit(ANSWER_EXIT)
+    super::process_end::end_process(ANSWER_EXIT)
 }
 
 /// What a page calls the form a route read, as `corvid serve` calls it

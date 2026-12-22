@@ -121,7 +121,7 @@ pub fn open_models(
 pub(super) fn open_registered_models() {
     if let Err(reason) = open_registered_models_beside(&binary_directory()) {
         eprintln!("corvid: {reason}");
-        std::process::exit(1);
+        super::process_end::end_process(1);
     }
 }
 

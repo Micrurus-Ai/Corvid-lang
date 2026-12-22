@@ -145,7 +145,7 @@ pub(super) fn select(table: &RouteTable) -> Option<usize> {
     let check = held.check;
     if check && held.arguments.is_empty() {
         print_line(&HeldCheck { changed: None });
-        std::process::exit(0);
+        super::process_end::end_process(0);
     }
     let granted = (!held.granted.is_empty()).then(|| Arc::new(GrantedApprover::steps(held.granted, held.next_id)));
     if RUNNING.set(Running { arguments: Mutex::new(held.arguments.into()), granted, check }).is_err() {
@@ -175,7 +175,7 @@ pub(super) unsafe fn next_argument(plan: *const u8, plan_len: i64, typeinfos: *c
     };
     if running.check && last {
         print_line(&HeldCheck { changed: None });
-        std::process::exit(0);
+        super::process_end::end_process(0);
     }
     Some(bits)
 }
@@ -184,7 +184,7 @@ pub(super) unsafe fn next_argument(plan: *const u8, plan_len: i64, typeinfos: *c
 /// handler runs.
 fn changed(why: String) -> ! {
     print_line(&HeldCheck { changed: Some(why) });
-    std::process::exit(0)
+    super::process_end::end_process(0)
 }
 
 /// The handler answered: its answer, printed for the runner that started

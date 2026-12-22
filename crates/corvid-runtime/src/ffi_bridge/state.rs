@@ -171,7 +171,7 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
     // collector) stops the binary before it runs, naming it.
     let corvid = build_corvid_runtime().unwrap_or_else(|refusal| {
         eprintln!("{refusal}");
-        std::process::exit(1);
+        super::process_end::end_process(1);
     });
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
@@ -221,7 +221,7 @@ pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
         }
         Err(refusal) => {
             eprintln!("{refusal}");
-            std::process::exit(1);
+            super::process_end::end_process(1);
         }
     }
 }
@@ -342,7 +342,15 @@ pub extern "C" fn corvid_runtime_shutdown() {
     if trace_to_remove.is_some() {
         bridge.corvid.tracer().close();
     }
-    drop(bridge);
+    // A run can end from inside the async runtime: a declared limit
+    // reached while a prompt or a stream runs stops the process there.
+    // Tokio refuses to drop a runtime from inside one, so the bridge, which
+    // owns it, is dropped on a thread of its own and waited for.
+    if tokio::runtime::Handle::try_current().is_ok() {
+        let _ = std::thread::spawn(move || drop(bridge)).join();
+    } else {
+        drop(bridge);
+    }
     if let Some(trace) = trace_to_remove {
         // Said, not swallowed: a trace that stays is a run nobody made in
         // the traces directory, and the reason is what fixes it.

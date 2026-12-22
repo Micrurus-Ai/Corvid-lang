@@ -73,7 +73,7 @@ fn replay(kept: KeptAnswer) -> ! {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(envelope.to_string().as_bytes());
     let _ = out.flush();
-    std::process::exit(super::route_runner_exports::ANSWER_EXIT)
+    super::process_end::end_process(super::route_runner_exports::ANSWER_EXIT)
 }
 
 /// The answer the server gave a first call, handed back to keep.
@@ -112,10 +112,10 @@ pub(super) fn keep_when_asked(kept_ms: Option<u64>) {
     };
     let kept_ms = kept_ms.unwrap_or_else(|| stop("internal compiler error: an answer was kept by a program that keeps none".into()));
     match store(kept_ms).and_then(|calls| calls.answer(&given.call.actor, &given.call.action, &given.call.key, &kept)) {
-        Ok(()) => std::process::exit(0),
+        Ok(()) => super::process_end::end_process(0),
         Err(problem) => {
             eprintln!("corvid: an answer could not be kept for retries: {problem}");
-            std::process::exit(1)
+            super::process_end::end_process(1)
         }
     }
 }
