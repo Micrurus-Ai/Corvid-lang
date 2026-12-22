@@ -1,4 +1,6 @@
 //! Verified webhook routes in `corvid serve` (verified webhooks, B16).
+//! The check itself is `corvid_runtime::webhook_route`, which a built
+//! server's route runner calls too; this is serve's request side of it.
 //!
 //! A route declared `verified <scheme>(secret: "<NAME>", within: ...)`
 //! is a provider's signed call. Its secret is read once at startup, and
@@ -16,89 +18,24 @@
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use corvid_connector_runtime::{
-    verify_webhook, ReplayWindow, WebhookProvider, WebhookVerificationOutcome, WebhookVerifyInputs,
-};
-use corvid_crypto::Secret;
 use corvid_runtime::Runtime;
 use std::collections::BTreeMap;
 
-/// A verified route's scheme, secret and window, resolved at startup.
-pub(super) struct RouteWebhook {
-    provider: WebhookProvider,
-    secret: Secret,
-    window: ReplayWindow,
-}
+pub(super) use corvid_runtime::webhook_route::RouteWebhook;
 
-impl RouteWebhook {
-    /// The route's verification, or `None` for an ordinary route. Fails
-    /// when the secret is not set or cannot key the scheme, so the
-    /// server refuses to start instead of refusing every delivery.
-    pub(super) fn load(route: &corvid_ir::IrRoute, runtime: &Runtime) -> anyhow::Result<Option<Self>> {
-        let Some(clause) = &route.verified else { return Ok(None) };
-        let place = format!("route `{} {}`", route.method.as_str(), route.path);
-        // The checker accepts only the schemes the verifier implements;
-        // `the_checker_and_the_verifier_know_the_same_schemes` holds the
-        // two lists equal.
-        let provider = WebhookProvider::from_slug(&clause.scheme)
-            .ok_or_else(|| anyhow::anyhow!("{place} names `{}`, a scheme this server cannot verify", clause.scheme))?;
-        let read = runtime.read_env_secret(&clause.secret)?;
-        let Some(text) = read.value else {
-            anyhow::bail!(
-                "{place} is verified with `{}`, but the secret `{}` is not set; set it to the signing secret the provider gave you",
-                clause.scheme,
-                clause.secret
-            );
-        };
-        let secret = Secret::from_text(text);
-        provider
-            .signing_key(&secret)
-            .map_err(|problem| anyhow::anyhow!("{place}: the secret `{}` cannot sign `{}` deliveries: {problem}", clause.secret, clause.scheme))?;
-        let window = match clause.window_secs {
-            Some(seconds) => ReplayWindow::Within { max_age_ms: seconds.saturating_mul(1_000) },
-            None => ReplayWindow::ReplaysAccepted,
-        };
-        Ok(Some(RouteWebhook { provider, secret, window }))
-    }
-
-    /// Check one delivery against the bytes that arrived. On success the
-    /// handler may run; otherwise the 401 to answer with.
-    pub(super) fn verify(
-        &self,
-        runtime: &Runtime,
-        route: &str,
-        headers: &HeaderMap,
-        body: &[u8],
-        now_ms: u64,
-    ) -> Result<(), Response> {
-        let headers = header_map(headers);
-        let delivery = self
-            .provider
-            .delivery_id_header()
-            .and_then(|name| headers.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)))
-            .map(|(_, value)| value.clone());
-        let outcome = verify_webhook(WebhookVerifyInputs::new(self.provider, &headers, body, &self.secret, now_ms, self.window));
-        let scheme = self.provider.slug();
-        let (error, detail) = match &outcome {
-            WebhookVerificationOutcome::Verified => {
-                runtime.emit_host_event(
-                    "webhook.verified",
-                    serde_json::json!({ "route": route, "scheme": scheme, "delivery_id": delivery }),
-                );
-                return Ok(());
-            }
-            WebhookVerificationOutcome::BadSignature => ("webhook_signature_invalid", "the signature does not match".to_string()),
-            WebhookVerificationOutcome::Malformed { reason } => ("webhook_signature_invalid", reason.clone()),
-            WebhookVerificationOutcome::Stale { .. } => {
-                ("webhook_expired", "the signed time is outside the route's window".to_string())
-            }
-        };
-        runtime.emit_host_event(
-            "webhook.refused",
-            serde_json::json!({ "route": route, "scheme": scheme, "delivery_id": delivery, "error": error }),
-        );
-        Err((StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response())
-    }
+/// Check one delivery, as `corvid_runtime::webhook_route` checks it for
+/// both servers; a refusal is serve's 401 with its error and sentence.
+pub(super) fn verify(
+    webhook: &RouteWebhook,
+    runtime: &Runtime,
+    route: &str,
+    headers: &HeaderMap,
+    body: &[u8],
+    now_ms: u64,
+) -> Result<(), Response> {
+    webhook.verify(runtime, route, &header_map(headers), body, now_ms).map_err(|refused| {
+        (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": refused.error, "detail": refused.detail }))).into_response()
+    })
 }
 
 /// The request's headers as the verifier reads them. A header sent more

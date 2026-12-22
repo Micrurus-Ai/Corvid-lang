@@ -50,7 +50,7 @@ pub(super) async fn run_route(
         let RouteRequestBody::Buffered(bytes) = &body else {
             return internal_error("request_body_mode_mismatch", "a verified route reached the streaming upload path");
         };
-        if let Err(refused) = webhook.verify(&state.runtime, &meta.route_path, &headers, bytes, epoch_ms()) {
+        if let Err(refused) = super::webhook::verify(webhook, &state.runtime, &meta.route_path, &headers, bytes, epoch_ms()) {
             return refused;
         }
     }

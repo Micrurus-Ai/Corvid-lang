@@ -157,6 +157,16 @@ pub(super) fn render_axum_server_source(
     // The routes the handler, a route runner, serves, by the position it
     // reads. None: the handler is the
     // program's entry, run for every GET, as before routes ran natively.
+    // The headers each route's provider signs with, for a `verified` route
+    // (`corvid_runtime::webhook_route`); empty for any other route.
+    let webhook_headers = routes
+        .iter()
+        .map(|route| format!("&{:?}", route.verified.as_ref().map(|clause| corvid_runtime::webhook_route::RouteWebhook::header_names(&clause.scheme)).unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let verifies_webhooks = routes.iter().any(|route| route.verified.is_some());
+    let webhooks_check_env = format!("{:?}", corvid_runtime::ffi_bridge::WEBHOOKS_CHECK_ENV);
+    let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
     let routes = routes
         .iter()
         .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
@@ -306,6 +316,13 @@ impl AsRef<std::ffi::OsStr> for Handler {{
 // whether it answers a stream, and whether it `requires` a signed-in caller.
 // The program's actions follow its routes, each at `POST /actions/<name>`.
 const ROUTES: &[(&str, &str, bool, &str, bool, bool)] = &[{routes}];
+// The headers each route's provider signs with, by the same position: the
+// runner of a `verified` route checks the delivery's signature over its body
+// with them, and receives no other header. Empty for any other route.
+const WEBHOOK_HEADERS: &[&[&str]] = &[{webhook_headers}];
+const VERIFIES_WEBHOOKS: bool = {verifies_webhooks};
+const WEBHOOKS_CHECK_ENV: &str = {webhooks_check_env};
+const ROUTE_HEADERS_ENV: &str = {route_headers_env};
 // The events a stream route answers with (`corvid_runtime::route_stream_events`).
 const STREAM_COMPLETED: &str = {stream_completed};
 const STREAM_FAILED: &str = {stream_failed};
@@ -615,7 +632,8 @@ async fn serve() -> std::io::Result<()> {{
     let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
-    check_tables()?;{live_start}
+    check_tables()?;
+    check_webhooks()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
     let address = format!("{{host}}:{{port}}");
     let listener = TcpListener::bind(&address)
@@ -1335,7 +1353,23 @@ async fn handle_app(
     let request_headers = request.headers().clone();
     // A page's call over the live socket, which its record names.
     let live_call = request.extensions().get::<LiveCall>().is_some();
-    let body = if body_kind.is_empty() {{
+    // A `verified` route's delivery is read whole, declared body or not:
+    // its signature covers the bytes that arrived.
+    let webhook_headers: &[&str] = matched.as_ref().map_or(&[], |(index, _)| WEBHOOK_HEADERS[*index]);
+    let delivery_headers = if webhook_headers.is_empty() {{
+        String::new()
+    }} else {{
+        // A header sent more than once keeps its first value, as `corvid
+        // serve` reads it.
+        let mut given = serde_json::Map::new();
+        for name in webhook_headers {{
+            if let Some(value) = request_headers.get(*name).and_then(|value| value.to_str().ok()) {{
+                given.insert(name.to_string(), serde_json::Value::String(value.to_string()));
+            }}
+        }}
+        serde_json::Value::Object(given).to_string()
+    }};
+    let body = if body_kind.is_empty() && webhook_headers.is_empty() {{
         None
     }} else {{
         match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
@@ -1375,11 +1409,11 @@ async fn handle_app(
     // A route that answers a stream passes the runner's events on as they
     // come.
     if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4) {{
-        return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body)).await;
+        return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body, delivery_headers)).await;
     }}
     // The handler runs as its own process; waiting for it holds a thread
     // set aside for blocking work, never one of the server's own.
-    let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body));
+    let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body, delivery_headers));
     let run = route.map(Run::Route).unwrap_or(Run::Entry);
     let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
         Ok(output) => output,
@@ -1478,8 +1512,11 @@ async fn handle_app(
 /// stops without ending its stream is ended with `failed`, as serve ends a
 /// stream whose failure has no more specific code.
 async fn stream_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, route: MatchedRequest) -> Response {{
-    let (index, segments, query, body) = route;
+    let (index, segments, query, body, delivery_headers) = route;
     let mut command = Command::new(HANDLER);
+    if !delivery_headers.is_empty() {{
+        command.env(ROUTE_HEADERS_ENV, delivery_headers);
+    }}
     command
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1880,6 +1917,22 @@ fn check_tables() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
+/// Whether every `verified` route's signing secret is set and keys its
+/// scheme. The runner loads each as `corvid serve` loads it at start
+/// (`corvid_runtime::webhook_route`), so a missing one stops the server
+/// here, naming it, never at the first delivery.
+fn check_webhooks() -> std::io::Result<()> {{
+    if !VERIFIES_WEBHOOKS {{
+        return Ok(());
+    }}
+    let out = Command::new(HANDLER).env(WEBHOOKS_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
+    if out.status.success() {{
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
+}}
+
 /// A `405` for a path that answers other methods, with the `allow` header
 /// `corvid serve` sends: each method the path declares, in the order the
 /// program declares them, a `GET` followed by the `HEAD` it also answers.
@@ -2058,7 +2111,9 @@ enum HandlerError {{
 
 /// The route a request runs: its position, its path segments as a JSON
 /// object, its raw query, and its body when the route declares one.
-type MatchedRequest = (usize, String, String, Option<Vec<u8>>);
+// A matched route's position, path segments, query, body and, for a
+// `verified` route, the signature headers as a JSON object (else empty).
+type MatchedRequest = (usize, String, String, Option<Vec<u8>>, String);
 
 /// What one run of the handler serves: the program's entry agent (a
 /// program with no routes), a matched route or action, or a sign-in, an
@@ -2096,7 +2151,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut body = None;
     match run {{
-        Run::Route((index, segments, query, given)) => {{
+        Run::Route((index, segments, query, given, delivery_headers)) => {{
+            if !delivery_headers.is_empty() {{
+                command.env(ROUTE_HEADERS_ENV, delivery_headers);
+            }}
             command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG).env(QUANTITY_SCRIPT_TAG_ENV, QUANTITY_SCRIPT_TAG){live_report};
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});
             body = given;

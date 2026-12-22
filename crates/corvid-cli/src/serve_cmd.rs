@@ -813,7 +813,7 @@ pub(crate) fn cmd_serve(
                 approval_policy: route.approval_policy.clone(),
                 // A verified route whose secret is missing or unusable
                 // refuses to start rather than refusing every delivery.
-                webhook: webhook::RouteWebhook::load(route, &state.runtime)?,
+                webhook: webhook::RouteWebhook::load(route, &state.runtime).map_err(anyhow::Error::msg)?,
             });
             let filter = method_filter(route.method);
             let mr = if route.upload_format.is_some() {
