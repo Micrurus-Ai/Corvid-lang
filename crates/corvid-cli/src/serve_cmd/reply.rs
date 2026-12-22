@@ -89,12 +89,15 @@ pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
 /// Turn the handler's result into the declared HTTP response, or
 /// report a queued approval, a denial or a failure to the caller.
 /// `page_status` is the refusal a page was returned with
-/// (`return status 422 <page>`), when it was.
+/// (`return status 422 <page>`), when it was. `page_language` is the
+/// route's server's `page language:`, written on a page that does not say
+/// its own.
 pub(super) fn finish(
     outcome: Result<Value, RunError>,
     page_status: Option<u16>,
     response_kind: RouteResponseKind,
     page_scripts: &browser_asset::PageScripts,
+    page_language: Option<&str>,
     reply: ReplyEncoding,
     route: String,
 ) -> Response {
@@ -110,7 +113,7 @@ pub(super) fn finish(
             page_scripts.attach(&mut document);
             // A value of the look the page declares and Corvid cannot use
             // is not put back to the default: the page is not sent.
-            if let Err(why) = browser_asset::with_the_look_it_declares(&mut document) {
+            if let Err(why) = browser_asset::with_the_look_it_declares(&mut document, page_language) {
                 eprintln!("corvid serve: {route}: {why}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
             }

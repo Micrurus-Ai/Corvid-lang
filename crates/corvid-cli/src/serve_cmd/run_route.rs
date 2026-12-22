@@ -257,7 +257,7 @@ pub(super) async fn run_route(
     };
     capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
-    let mut response = finish(outcome, page_status, meta.response_kind, &state.page_scripts, reply_encoding(&state, &meta.handler_agent), route);
+    let mut response = finish(outcome, page_status, meta.response_kind, &state.page_scripts, meta.page_language.as_deref(), reply_encoding(&state, &meta.handler_agent), route);
     if let Some(posted) = posted_form {
         response.extensions_mut().insert(posted);
     }

@@ -396,7 +396,7 @@ async fn run_with(
     let returned_error = matches!(&outcome, Ok(value) if super::reply::returned_an_error(value));
     // The action ran and refused: `finish` answers with the status its
     // declared error type gives, as it answers a route's.
-    let mut response = finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, reply_encoding(state, &endpoint.agent), route);
+    let mut response = finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, reply_encoding(state, &endpoint.agent), route);
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }

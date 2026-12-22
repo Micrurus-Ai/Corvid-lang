@@ -763,6 +763,9 @@ pub enum TypeErrorKind {
     RunsAtOnceInvalid { owner: String, count: i64 },
     /// `retries answered for:` outside 1 minute to 720 hours.
     RetriesAnsweredInvalid { server: String, message: String },
+    /// A server's `page language:` that is not a language tag Corvid
+    /// knows, read as a `Locale` is read.
+    PageLanguageNotATag { server: String, tag: String, problem: String },
 
     /// A route's `verified <scheme>(...)` clause
     /// that cannot be served: an unknown scheme, a missing or misplaced
@@ -1097,6 +1100,7 @@ impl TypeErrorKind {
             Self::RunRetentionInvalid { .. } => "E0730",
             Self::RunsAtOnceInvalid { .. } => "E0731",
             Self::RetriesAnsweredInvalid { .. } => "E0733",
+            Self::PageLanguageNotATag { .. } => "E0743",
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::SchedulePolicyRequired { .. } => "E0283",
@@ -1308,6 +1312,9 @@ impl TypeErrorKind {
                 format!("server `{server}`'s `runs kept:` is not a retention: {message}")
             }
             Self::RetriesAnsweredInvalid { server, message } => format!("server `{server}`'s `retries answered for:` {message}"),
+            Self::PageLanguageNotATag { server, tag, problem } => {
+                format!("server `{server}`'s `page language: \"{tag}\"` is not a language tag Corvid knows: {problem}")
+            }
             Self::RunsAtOnceInvalid { owner, count } => {
                 format!("{owner}'s `runs at once: {count}` is not from 1 to 256")
             }
@@ -2007,6 +2014,9 @@ impl TypeErrorKind {
             ),
             Self::RetriesAnsweredInvalid { .. } => Some(
                 "write how long a call's answer is kept for a retry, from `1 minute` to `720 hours`, such as `retries answered for: 24 hours`; a kept answer is a copy of a person's data, so it is never kept by default".into(),
+            ),
+            Self::PageLanguageNotATag { .. } => Some(
+                "write the language the pages are written in as a BCP 47 tag, such as `page language: \"en\"`, `\"fr\"`, `\"pt-BR\"` or `\"sw\"`".into(),
             ),
             Self::RunsAtOnceInvalid { .. } => Some(
                 "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),
