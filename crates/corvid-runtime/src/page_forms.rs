@@ -30,6 +30,7 @@ const FORMS_SCRIPT_BODY: &str = include_str!("page_forms/action-forms.js");
 /// missing, so every server that sends the script sends these too, the
 /// same bytes. `live-actions.js` imports only `csrf.js`.
 pub const FORMS_SCRIPT_IMPORTS: &[(&str, &str)] = &[
+    ("form-checks.js", include_str!("page_forms/form-checks.js")),
     ("live-actions.js", include_str!("../../../sdk/typescript/client/browser/live-actions.js")),
     ("csrf.js", include_str!("../../../sdk/typescript/client/browser/csrf.js")),
 ];
@@ -51,11 +52,16 @@ pub fn script_tag(name: &str, bytes: &[u8]) -> String {
 }
 
 /// Whether a page has a form the script sends: a form to an action, a form
-/// region, or a form to a route that changes something.
+/// region, or a form to a route that changes something; or a control whose
+/// own check the script words (`crate::browser_forms::RULE_SAID`), which a
+/// form that only reads (`GET`) has too.
 pub fn needs_forms_script(document: &str) -> bool {
+    use crate::browser_forms::{RULE_SAID, UNREADABLE_SAID};
     document.contains("data-corvid-action")
         || document.contains("data-corvid-form-region")
         || document.contains(corvid_types::action_input::ROUTE_FORM_MARK)
+        || document.contains(&format!("{RULE_SAID}=\""))
+        || document.contains(&format!("{UNREADABLE_SAID}=\""))
 }
 
 /// Put the script's `tag` into a page that needs it: before `</body>`, or
@@ -114,6 +120,18 @@ mod tests {
         for name in reached {
             assert!(sent.contains(&name.as_str()), "`{name}` is imported but not in FORMS_SCRIPT_IMPORTS, so a built server would not send it");
         }
+    }
+
+    /// The marks the form's own check reads are the ones the forms draw:
+    /// the script names them itself, so the two are held together here.
+    #[test]
+    fn the_form_checks_read_the_marks_the_forms_draw() {
+        use crate::browser_forms::{READABLE_PATTERN, RULE_SAID, UNREADABLE_SAID};
+        let (_, checks) = FORMS_SCRIPT_IMPORTS.iter().find(|(name, _)| *name == "form-checks.js").expect("the checks are sent");
+        for mark in [RULE_SAID, UNREADABLE_SAID, READABLE_PATTERN] {
+            assert!(checks.contains(&format!("\"{mark}\"")), "form-checks.js does not read `{mark}`");
+        }
+        assert!(needs_forms_script(&format!("<form method=\"GET\"><input {RULE_SAID}=\"Write text.\"></form>")));
     }
 
     #[test]

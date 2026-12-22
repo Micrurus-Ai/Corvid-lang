@@ -27,8 +27,12 @@ impl PageScripts {
 
     pub(super) fn attach(&self, document: &mut String) {
         self.attach_handlers(document);
-        // The script fills a form's CSRF field. Which pages get it, and
-        // where, is the one rule a built server follows too.
+        self.attach_forms_script(document);
+    }
+
+    /// The script fills a form's CSRF field and words its own check. Which
+    /// pages get it, and where, is the one rule a built server follows too.
+    pub(super) fn attach_forms_script(&self, document: &mut String) {
         if let Some(tag) = &self.action_forms {
             corvid_runtime::page_forms::attach_forms_script(document, tag);
         }

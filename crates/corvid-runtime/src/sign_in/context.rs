@@ -292,15 +292,29 @@ pub fn deployment_csrf_secret() -> Result<Vec<u8>, String> {
 }
 
 /// The CSRF secret kept in `data_dir`: the one written there before, or a
-/// new random one, written now and read back by every later start. Only
-/// the server's own user may read the file where the system allows it.
+/// new random one, written now and read back by every later start. The
+/// file is the server's own user's alone, on Unix and on Windows
+/// ([`crate::private_file`]); one other users can read is refused, with
+/// how to replace it, as `corvid act` refuses a readable token file.
 pub fn kept_csrf_secret(data_dir: &std::path::Path) -> Result<Vec<u8>, String> {
     let path = csrf_secret_in(data_dir);
+    let show = path.display();
     match std::fs::read_to_string(&path) {
-        Ok(kept) if !kept.trim().is_empty() => return Ok(kept.trim().as_bytes().to_vec()),
-        Ok(_) => return Err(format!("{} is empty; delete it and the server makes a new one", path.display())),
+        Ok(kept) => {
+            if kept.trim().is_empty() {
+                return Err(format!("{show} is empty; delete it and the server makes a new one"));
+            }
+            let open = crate::private_file::others_can_read(&path)
+                .map_err(|error| format!("could not check who may read the CSRF secret at {show}: {error}"))?;
+            if open {
+                return Err(format!(
+                    "the CSRF secret at {show} can be read by other users of this computer, so any of them could make a form this server accepts; delete the file and start the server again: it makes a new secret only the server's user can read, and pages already open need a reload"
+                ));
+            }
+            return Ok(kept.trim().as_bytes().to_vec());
+        }
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(format!("could not read the CSRF secret at {}: {error}", path.display()))
+            return Err(format!("could not read the CSRF secret at {show}: {error}"))
         }
         Err(_) => {}
     }
@@ -308,22 +322,13 @@ pub fn kept_csrf_secret(data_dir: &std::path::Path) -> Result<Vec<u8>, String> {
     corvid_crypto::fill_random(&mut bytes).map_err(|error| format!("could not make a CSRF secret: {error}"))?;
     let secret = corvid_hex::encode(&bytes);
     std::fs::create_dir_all(data_dir).map_err(|error| format!("could not create {}: {error}", data_dir.display()))?;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    match options.open(&path) {
-        Ok(mut file) => {
-            use std::io::Write;
-            file.write_all(secret.as_bytes()).map_err(|error| format!("could not write the CSRF secret at {}: {error}", path.display()))?;
-            Ok(secret.into_bytes())
-        }
+    let written = crate::private_file::write_private_new(&path, secret.as_bytes())
+        .map_err(|error| format!("could not write the CSRF secret at {show}: {error}"))?;
+    if written {
+        Ok(secret.into_bytes())
+    } else {
         // Another start wrote it first: use that one.
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => kept_csrf_secret(data_dir),
-        Err(error) => Err(format!("could not write the CSRF secret at {}: {error}", path.display())),
+        kept_csrf_secret(data_dir)
     }
 }
 
@@ -439,12 +444,40 @@ mod kept_secret_tests {
         assert_eq!(std::fs::read_to_string(csrf_secret_in(dir.path())).unwrap().as_bytes(), &first[..]);
         let other = tempfile::tempdir().unwrap();
         assert_ne!(kept_csrf_secret(other.path()).unwrap(), first, "each data directory has its own");
+    }
+
+    /// Runs on every system, Windows included, where the file's access
+    /// list is what makes it private (readiness 276). Before, a Windows
+    /// server's secret had whatever its folder's access list gave.
+    #[test]
+    fn a_new_csrf_secret_is_readable_by_the_servers_user_only() {
+        let dir = tempfile::tempdir().unwrap();
+        kept_csrf_secret(&dir.path().join("data")).unwrap();
+        let file = csrf_secret_in(&dir.path().join("data"));
+        assert!(!crate::private_file::others_can_read(&file).unwrap(), "only the server's own user may read it");
+        let left: Vec<_> = std::fs::read_dir(dir.path().join("data")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("csrf-secret")], "nothing but the secret is left");
+    }
+
+    /// A kept secret others can read is refused with how to replace it,
+    /// and the refusal never shows the secret. Runs on Unix and Windows.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_csrf_secret_others_can_read_is_refused_with_the_fix() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = kept_csrf_secret(dir.path()).unwrap();
+        let file = csrf_secret_in(dir.path());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(csrf_secret_in(dir.path())).unwrap().permissions().mode();
-            assert_eq!(mode & 0o077, 0, "only the server's own user may read it");
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
         }
+        #[cfg(windows)]
+        crate::private_windows::let_everyone_read(&file);
+        assert!(crate::private_file::others_can_read(&file).unwrap());
+        let refused = kept_csrf_secret(dir.path()).unwrap_err();
+        assert!(refused.contains("can be read by other users") && refused.contains("delete the file"), "the refusal names the fix");
+        assert!(!refused.contains(std::str::from_utf8(&secret).unwrap()), "the refusal shows the secret");
     }
 
     #[test]

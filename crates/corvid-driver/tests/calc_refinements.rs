@@ -91,7 +91,7 @@ agent main(sku: String, pairs: Int) -> String:
 ";
     let Value::String(drawn) = run(form, "", 0).await.unwrap() else { panic!("a form is text") };
     // `valid_sku(\"\")` is false: the field cannot be sent empty.
-    assert!(drawn.contains(r#"<input required name="sku">"#), "{drawn}");
+    assert!(drawn.contains(r#"<input required data-corvid-refused="This value is not accepted." name="sku">"#), "{drawn}");
     // `short(\"\")` is true: empty text is the server's to accept.
     assert!(drawn.contains(r#"<input name="note">"#), "{drawn}");
 }
