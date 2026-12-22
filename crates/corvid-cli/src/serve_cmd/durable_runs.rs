@@ -45,8 +45,6 @@ const LEASE_TTL_MS: u64 = 60_000;
 const LEASE_RENEW_EVERY: Duration = Duration::from_secs(20);
 /// How long the worker sleeps when no run is ready.
 const IDLE: Duration = Duration::from_millis(500);
-/// The largest reply body a finished run keeps: the same for every run.
-use super::action_runs::RESULT_LIMIT_BYTES;
 
 /// One durable run, as it is stored.
 #[derive(Debug, Clone)]
@@ -547,9 +545,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
             runs.changed(&run.run);
         }
         super::actions::JobRun::Ended { response, ended, .. } => {
-            let status = response.status().as_u16();
-            let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
-            let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+            let (status, body) = super::action_runs::reply_result(response).await;
             let state_name = if ended == corvid_runtime::run_progress::RunState::Succeeded { "succeeded" } else { "failed" };
             runs.end(&run.run, state_name, status, &body);
             let _ = runs.queue.complete_leased(&job.id, &worker, Some(state_name.into()), None);

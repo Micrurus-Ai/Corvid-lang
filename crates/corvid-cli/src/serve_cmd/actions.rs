@@ -26,6 +26,7 @@ use corvid_driver::{run_ir_with_runtime, Value};
 use corvid_ir::IrType;
 use corvid_resolve::DefId;
 use corvid_runtime::activity::StreamEnded;
+use corvid_runtime::streamed_result::StreamedResult;
 
 pub(super) use crate::action_calls::{catalog_marking_durable, decode_json_input, ActionEndpoint};
 use crate::action_calls::{decode_text_input, TextInputRefusal};
@@ -309,8 +310,21 @@ pub(super) async fn run_admitted(
 /// hears.
 enum RunEnd {
     Returned(corvid_runtime::run_progress::RunState),
-    WithStream(Arc<std::sync::Mutex<Option<StreamEnded>>>),
+    WithStream(Arc<std::sync::Mutex<StreamHeard>>),
 }
+
+/// What a run hears of the stream its action answered, as the stream sends
+/// it: the items it keeps for its result, and how the stream ended with how
+/// many items it sent, the same report the call's record is written from.
+struct StreamHeard {
+    kept: StreamedResult,
+    ended: Option<(StreamEnded, u64)>,
+}
+
+/// A streamed run's result, in its own words, carried on its settled reply
+/// (`docs/proposals/a-streamed-runs-result-in-its-own-words.md`).
+#[derive(Clone)]
+pub(super) struct StreamedRunResult(pub(super) serde_json::Value);
 
 /// A run of an action, before its reply is read.
 enum Ran {
@@ -319,18 +333,32 @@ enum Ran {
 }
 
 /// `ran`, its reply read to its end when it answered a stream, and so with
-/// the state it ended in. A stream's reply always ends its stream once read
-/// or dropped: by its last event, or as the caller having left. One whose
-/// end was never heard did not complete, so it is failed.
+/// the state it ended in. A stream is read to its end whatever its size, so
+/// it ends by its own last event, never cut off by the run. Its reply is
+/// then its result in its own words ([`StreamedRunResult`]): the items
+/// kept, how many were sent, and how it ended. One whose end was never
+/// heard did not complete, so it is failed.
 async fn settled(ran: Ran) -> JobRun {
     match ran {
         Ran::Waiting { until_ms, reason } => JobRun::Waiting { until_ms, reason },
         Ran::Ended { response, ended: RunEnd::Returned(ended), failed_to_run } => JobRun::Ended { response, ended, failed_to_run },
         Ran::Ended { response, ended: RunEnd::WithStream(heard), failed_to_run } => {
-            let (parts, body) = response.into_parts();
-            let bytes = axum::body::to_bytes(body, super::action_runs::RESULT_LIMIT_BYTES).await.unwrap_or_default();
-            let ended = heard.lock().unwrap().as_ref().map_or(corvid_runtime::run_progress::RunState::Failed, StreamEnded::run_state);
-            JobRun::Ended { response: Response::from_parts(parts, axum::body::Body::from(bytes)), ended, failed_to_run }
+            let (mut parts, body) = response.into_parts();
+            // The events are already kept as items; their text is let go.
+            let mut events = body.into_data_stream();
+            while let Some(chunk) = futures::StreamExt::next(&mut events).await {
+                if chunk.is_err() {
+                    break;
+                }
+            }
+            drop(events);
+            let heard = std::mem::replace(&mut *heard.lock().unwrap(), StreamHeard { kept: StreamedResult::new(), ended: None });
+            let (end, items_sent) = heard.ended.unwrap_or((StreamEnded::Failed { detail: "the stream ended without saying how".into() }, 0));
+            let ended = end.run_state();
+            parts.headers.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
+            parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+            parts.extensions.insert(StreamedRunResult(heard.kept.finish(&end, items_sent)));
+            JobRun::Ended { response: Response::from_parts(parts, axum::body::Body::empty()), ended, failed_to_run }
         }
     }
 }
@@ -399,6 +427,9 @@ async fn run_with(
     let route = format!("POST {}", endpoint.path);
     let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
     let cancel_asked = progress.clone();
+    // A run, one followed through `progress`, keeps a stream's items for
+    // its result; a plain call's caller reads them from the stream.
+    let keeps_items = progress.is_some();
     let runtime = match progress {
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,
@@ -454,16 +485,22 @@ async fn run_with(
         Ok(Value::Stream(stream)) => {
             let stream_ty = reply.ty.clone();
             // One end of the stream ends both the call's record and its run.
-            let heard = Arc::new(std::sync::Mutex::new(None));
+            let heard = Arc::new(std::sync::Mutex::new(StreamHeard { kept: StreamedResult::new(), ended: None }));
             let hears = heard.clone();
             let record = super::activity_log::stream_ends(state, activity);
             let on_end: super::route_stream::OnStreamEnd = Box::new(move |end: StreamEnded, items_sent| {
-                *hears.lock().unwrap() = Some(end.clone());
+                hears.lock().unwrap().ended = Some((end.clone(), items_sent));
                 if let Some(record) = record {
                     record(end, items_sent);
                 }
             });
-            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, Some(on_end));
+            // A run keeps the items for its result; a caller reading the
+            // stream itself has them already.
+            let on_item: Option<super::route_stream::OnStreamItem> = keeps_items.then(|| {
+                let keeps = heard.clone();
+                Box::new(move |item: &serde_json::Value| keeps.lock().unwrap().kept.keep(item)) as super::route_stream::OnStreamItem
+            });
+            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, on_item, Some(on_end));
             (response, RunEnd::WithStream(heard))
         }
         // The action ran and refused: `finish` answers with the status its

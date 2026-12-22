@@ -103,7 +103,7 @@ pub(super) fn finish(
         // the one stream protocol (`chunk`, `completed`, `failed`).
         Ok(Value::Stream(stream)) => {
             let stream_ty = reply.ty.clone();
-            route_stream::route_stream_response(stream, &stream_ty, reply, route, None)
+            route_stream::route_stream_response(stream, &stream_ty, reply, route, None, None)
         }
         Ok(Value::String(html)) if response_kind == RouteResponseKind::Html => {
             let mut document = html.to_string();
