@@ -24,11 +24,22 @@ The checker accepts the same set (`valid_browser_value`, and `corvid_ast::browse
 
 ## Tested
 
-RESULTS
+- **Seen failing first.** With the code changes taken out and the tests kept, `a_live_page_holds_an_optional_field` failed (`corvid serve` would not start: "type mismatch in browser state ... got `Profile`") and `native_forms::a_form_opens_holding_optional_values_alike_on_both_tiers` failed on the interpreter ("form requires a declared route or action and a record of form fields"). Restored, both pass.
+- `a_live_page_holds_an_optional_field` (corvid-cli, 1 test): the whole list of field descriptions on the live page, each optional control's label, three accepted and six refused posts of the form, the refused entry's sentence and label equal to the description's, on `corvid serve` and a built server, and the two pages equal byte for byte.
+- `native_forms` (corvid-driver, 6 tests, interpreter and built binary each).
+- `scripts/verify_live_page_optional_fields.py`, in Chromium, on `corvid serve` and on a built server: the controls (text box, number field with `min` and `max`, two lists with an empty first option), none `required`, each found by its label; a person's emptied control leaves the preview empty; a value typed out of range shows "Age: Write an age from 0 to 150"; eight assistant records accepted or refused exactly as the posted form does, with the same "Label: sentence".
+- `scripts/verify_local_records.py`, the existing live-page browser check (the RGB picker, the agent settings editor and its rows), in Chromium only, with a copy of the script whose engine list is Chromium alone: all three pages pass.
+- Library tests: corvid-ast (28), corvid-types (902), corvid-runtime (648), corvid-vm (334). corvid-syntax `grammar_drift` (4).
+- corvid-cli: `a_built_server_sends_every_page_script` (3), `browser_views` (5), `built_server_live` (2), `native_routes` (30), `serve_a_rule_on_an_optional_field` (4), `serve_smoke` (35).
+- `cargo check --workspace --tests`: no error or warning.
 
 ## Not tested
 
-NOTTESTED
+- The rest of the workspace's tests; CI runs them (`full-ci`).
+- `verify_local_records.py` in Firefox and WebKit: neither browser is installed here. The new browser check runs in Chromium only, as the CI step that runs it does.
+- `verify_reading_plan.py` (projections): not run. The only change there is a new refusal for an optional field, which no existing page has.
+- The new browser check was not seen failing before the change: without it the program does not compile, so the page never loads.
+- A screen reader. The browser check finds each control by its accessible name and checks it is not `required`; it does not listen to one.
 
 ## Filed
 

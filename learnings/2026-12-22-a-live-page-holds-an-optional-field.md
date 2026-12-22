@@ -16,6 +16,6 @@ A value the rule refuses is told the sentence the posted form says for that fiel
 
 An assistant given the page's action sends `null` for a field that holds nothing; the field's schema is its inner type's, rule included, that may also be `null`.
 
-A form drawn with `form_for(target, initial, label)` whose record holds an optional field also opens on `corvid serve` and `corvid run` now. It was refused there ("form requires a declared route or action and a record of form fields") and drawn only by a built program.
+A form drawn with `form_for(target, initial, label)` whose record holds an optional field also opens on the interpreter now (`corvid serve`, `corvid test`). It was refused there ("form requires a declared route or action and a record of form fields") and drawn only by a built program.
 
 An optional field cannot yet be bound to `ui.local_slider`, `ui.checkbox`, `ui.segmented_choice`, `ui.record_swatch`, a projection or an `if` condition; each is refused (readiness 275).
