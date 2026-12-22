@@ -79,7 +79,7 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         let reply = reply_encoding(self.0, &held.agent);
         match run_ir_answering_page(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
             Ok((value, page_status)) => Ran::Answered {
-                returned_error: matches!(value, corvid_vm::Value::ResultErr(_)),
+                returned_error: super::reply::returned_an_error(&value),
                 encoded: reply.encode(&value, &reply.ty),
                 page_status,
             },

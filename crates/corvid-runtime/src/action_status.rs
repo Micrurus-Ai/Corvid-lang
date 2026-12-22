@@ -1,7 +1,9 @@
-//! The status an action is answered with when it returns an error.
+//! The status an action, or a route that answers `json`, is answered with
+//! when it returns an error.
 //!
-//! An action declared `-> Result<T, E>` that returns `Err(...)` ran, and
-//! refused. Its answer used to be `200 OK` with the error as the body, so
+//! An action declared `-> Result<T, E>` (or a route declared
+//! `-> json Result<T, E>`) that returns `Err(...)` ran, and refused. Its
+//! answer used to be `200 OK` with the error as the body, so
 //! every caller that goes by the status (a browser's `fetch`, a retry
 //! rule, a monitor) recorded a success. The status now says what happened,
 //! and the body is the same value as before.

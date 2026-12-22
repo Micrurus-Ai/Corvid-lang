@@ -52,11 +52,20 @@ def programs(text, fence):
             yield i + 1, body
 
 
+def request_path(pattern):
+    """The path the check requests for a route's pattern: each `{name}` is
+    `example`, and a typed number `{name: Int}` (or Float, Decimal) is `1`,
+    so the route is reached and not refused for its own parameter."""
+    def sample(slot):
+        return "1" if slot[2] in ("Int", "Float", "Decimal") else "example"
+    return re.sub(r"\{(\w+)(?:\s*:\s*(\w+))?\}", sample, pattern)
+
+
 def serve(cli, source, options):
     route = re.search(r'^ +route GET "([^"]+)"', source, re.M)
     if not route:
         raise ValueError("supply an offline request for this server")
-    path = re.sub(r"\{\w+\}", "example", route[1])
+    path = request_path(route[1])
     with subprocess.Popen([cli, "serve", "main.cor", "--dev-sign-in", "--listen", "127.0.0.1:0"],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding="utf-8", errors="replace", **options) as process:
