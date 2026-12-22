@@ -174,11 +174,11 @@ This page is generated from the compiler's diagnostic kinds by
 | Code | Error | Meaning | Help |
 | --- | --- | --- | --- |
 | `E0401` | `TypeErrorKind::NonExhaustiveMatch` | A `match` doesn't cover every case of its scrutinee . | Yes |
-| `E0402` | `TypeErrorKind::RefinementOutOfRange` | A constant given to a refined field breaks its refinement: `Search("dune", 500)` where `limit: Int where between(1, 50)`. | Yes |
+| `E0402` | `TypeErrorKind::RefinementOutOfRange` | A constant given to a refined field breaks its refinement: `Search("dune", 500)` where `limit: Int where between(1, 50)`. It says what a run that built the value would stop with: the rule's `else` words when it has them. | Yes |
 | `E0403` | `TypeErrorKind::ParamRefinementInvalid` | A parameter refinement whose form does not fit the parameter's type, or whose bounds are inverted. | Yes |
 | `E0404` | `TypeErrorKind::RefinementInvalid` | A field refinement whose form does not fit the field's type (or whose bounds are inverted). | Yes |
 | `E0405` | `TypeErrorKind::JsonKeyInvalid` | A type's JSON keys (`@json(key:)` / `@json(case:)`) are empty or name one key twice. | Yes |
-| `E0406` | `TypeErrorKind::ArgumentOutOfRange` | A constant argument outside its parameter's refinement: `random_token(8)` where `bytes: Int where between(16, 1024)`. | Yes |
+| `E0406` | `TypeErrorKind::ArgumentOutOfRange` | A constant argument outside its parameter's refinement: `random_token(8)` where `bytes: Int where between(16, 1024)`. It says what a run that made the call would stop with: the rule's `else` words when it has them. | Yes |
 | `E0407` | `TypeErrorKind::NoJsonForm` | `T.from_json(text)` or `value.to_json()` on a type that has no public JSON form, or whose JSON form would drop a guarantee (`Grounded` provenance, `Tainted` marking). | Yes |
 | `E0408` | `TypeErrorKind::StructLiteralInvalid` | A malformed named struct literal or destructuring pattern : unknown/duplicate/missing fields, non-record targets, bare `..` in expression position. | Yes |
 | `E0409` | `TypeErrorKind::RetiredJsonDecoderTool` | A tool declared as `decode_<Type>_from_json(text: String) -> Result<T, String>`, the retired convention `T.from_json` replaced. The runtime no longer decodes JSON for it. | Yes |
