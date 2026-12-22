@@ -3390,7 +3390,9 @@ fn served_outbound_http_obeys_deadlines_and_client_cancellation() {
         let (mut redirected_request, _) = next();
         redirected_request.get_mut().write_all(b"HTTP/1.1 302 Found\r\nLocation: http://other.test/messages\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         let (status, body) = redirected.join().unwrap();
-        assert_eq!(status, 200, "{body}");
+        // The route returned its declared error: answered 422, with the
+        // error as its body.
+        assert_eq!(status, 422, "{body}");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap()["tag"],
             "err"

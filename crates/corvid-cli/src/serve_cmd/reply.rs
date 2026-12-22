@@ -153,7 +153,18 @@ pub(super) fn finish(
             ([(axum::http::header::CONTENT_TYPE, promised)], bytes.as_slice().to_vec()).into_response()
         }
         Ok(value) => match reply.encode(&value, &reply.ty) {
-            Ok(body) => (StatusCode::OK, Json(body)).into_response(),
+            // A route or an action that ran and returned a declared error
+            // is answered with the status its error type gives, by the one
+            // rule every server answers from; the body is the value it
+            // returned.
+            Ok(body) => {
+                let status = returned_an_error(&value)
+                    .then(|| corvid_runtime::action_status::of_returned_error(&reply.ty))
+                    .flatten()
+                    .and_then(|status| StatusCode::from_u16(status).ok())
+                    .unwrap_or(StatusCode::OK);
+                (status, Json(body)).into_response()
+            }
             Err(reason) => internal_error("unencodable_response", &reason),
         },
         Err(RunError::Interp(e)) => {
@@ -173,6 +184,12 @@ pub(super) fn finish(
         }
         Err(err) => failure_response(&route, &err),
     }
+}
+
+/// Whether a handler's value is an `Err` it returned, under any mark that
+/// says where it came from.
+pub(super) fn returned_an_error(value: &Value) -> bool {
+    matches!(&*value.ungrounded(), Value::ResultErr(_))
 }
 
 /// An ordinary route's failure answer: the public `{error, detail}` body

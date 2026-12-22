@@ -444,7 +444,7 @@ extend_method     ::= visibility? (agent_decl | prompt_decl | tool_decl)
 ## Server and schedule declarations
 
 Routes carry an HTTP method, an optional typed query/body contract,
-a `json Type` or `html` response, and a handler body block. HTML handlers return `String`, and can refuse a request with a status of their own and the page that says why: `return status 422 "<h1>Choose at most four seats</h1>"` (see `return_stmt`). The handler reads both JSON and form payloads through `body`, and URL query fields through `query`.
+a `json Type` or `html` response, and a handler body block. HTML handlers return `String`, and can refuse a request with a status of their own and the page that says why: `return status 422 "<h1>Choose at most four seats</h1>"` (see `return_stmt`). A `json Result<T, E>` handler that returns `Err(...)` is answered `422`, or `409` when `E` is a `Conflict`, with the error as its body, as an action is. The handler reads both JSON and form payloads through `body`, and URL query fields through `query`.
 A route can require a signed-in caller, a role, or a permission. Join requirements
 with `and`, as in `requires authenticated and permission("status.read")`.
 The `zone` clause

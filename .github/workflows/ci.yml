@@ -496,6 +496,11 @@ jobs:
       - name: cargo test -p corvid-runtime --lib held_upload
         run: cargo test -p corvid-runtime --lib held_upload
 
+      # A file that holds a credential (a rotated connector token pair) is
+      # made private through its access list on Windows; checked there.
+      - name: cargo test -p corvid-runtime --lib private_file
+        run: cargo test -p corvid-runtime --lib private_file
+
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine
       # library has no backend for it) once failed two nightlies before

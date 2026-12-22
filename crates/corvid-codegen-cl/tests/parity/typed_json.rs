@@ -299,3 +299,20 @@ agent main() -> String:
     );
     assert_eq!(out, r#"{"ID":"T-7","dueDate":null,"ticketId":7} T-7 | ticketId | ticket_id"#);
 }
+
+/// A map held on its own writes itself as JSON the same on both tiers:
+/// an object with its keys in order. Native code once refused
+/// `map.to_json()` as "map method requires the interpreter", though it
+/// wrote the same map inside a record.
+#[test]
+fn a_map_writes_itself_as_json_the_same_on_both_tiers() {
+    let text = assert_parity_text(&format!(
+        r#"
+agent main() -> String:
+    return match Order.from_json("{ORDER_JSON}"):
+        Ok(order) -> order.tags.to_json() + " " + order.to_json()
+        Err(problem) -> problem.message
+"#
+    ));
+    assert!(text.starts_with("{\"x\":1,\"y\":2} "), "{text}");
+}

@@ -234,6 +234,11 @@ impl OAuth2RefreshHook for ReqwestRefreshHook {
     }
 }
 
+/// What a refused grant's error names. The hook does not know the
+/// token's id, and the refresh token is a secret, so it names neither;
+/// the resolver replaces it with the token's id.
+const REFUSED_GRANT: &str = "being refreshed";
+
 fn parse_google_token_response(
     body: &serde_json::Value,
     refresh_token_in: &str,
@@ -242,7 +247,7 @@ fn parse_google_token_response(
 ) -> Result<OAuth2Tokens, BearerTokenError> {
     if let Some(error) = body.get("error").and_then(|v| v.as_str()) {
         if error == "invalid_grant" {
-            return Err(BearerTokenError::Revoked(refresh_token_in.to_string()));
+            return Err(BearerTokenError::Revoked(REFUSED_GRANT.to_string()));
         }
         return Err(BearerTokenError::Decryption(format!(
             "google refresh error `{error}`"
@@ -284,7 +289,7 @@ fn parse_slack_token_response(
     if !ok {
         let error = body.get("error").and_then(|v| v.as_str()).unwrap_or("unknown");
         if error == "invalid_grant" || error == "token_revoked" {
-            return Err(BearerTokenError::Revoked(refresh_token_in.to_string()));
+            return Err(BearerTokenError::Revoked(REFUSED_GRANT.to_string()));
         }
         return Err(BearerTokenError::Decryption(format!(
             "slack refresh error `{error}`"
@@ -551,6 +556,30 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, BearerTokenError::Revoked(_)));
+    }
+
+    /// A refused grant's error never carries the refresh token: its
+    /// message is shown to people and written to logs.
+    #[test]
+    fn a_revoked_grant_does_not_say_the_refresh_token() {
+        let google = parse_google_token_response(
+            &serde_json::json!({"error": "invalid_grant"}),
+            "rfr-secret-value",
+            0,
+            reqwest::StatusCode::BAD_REQUEST,
+        )
+        .unwrap_err();
+        let slack = parse_slack_token_response(
+            &serde_json::json!({"ok": false, "error": "invalid_grant"}),
+            "rfr-secret-value",
+            0,
+            reqwest::StatusCode::OK,
+        )
+        .unwrap_err();
+        for err in [google, slack] {
+            assert!(matches!(err, BearerTokenError::Revoked(_)));
+            assert!(!format!("{err} {err:?}").contains("rfr-secret-value"), "{err}");
+        }
     }
 
     /// Slice 41K-C parser test: a successful Google response yields

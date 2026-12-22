@@ -201,28 +201,33 @@ pub enum ConnectorsOauthCommand {
         #[arg(long)]
         scope: Vec<String>,
     },
-    /// Force-rotate an OAuth2 token by exercising the refresh
-    /// endpoint with the supplied `(access, refresh)` pair. Prints
-    /// the new pair so the operator can persist it. The production
-    /// path consults the encrypted token store; this CLI surface
-    /// is dev-friendly.
+    /// Refresh an OAuth2 token pair now and write the new pair to a
+    /// file only you can read. The current pair and the client's secret
+    /// are read from the environment (`GMAIL_ACCESS_TOKEN`,
+    /// `GMAIL_REFRESH_TOKEN`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, or
+    /// the `SLACK_` names), as `connectors run --mode real` reads them.
     Rotate {
         /// Provider: `gmail` or `slack`.
         provider: String,
         /// Token id to associate with the rotated tokens.
         #[arg(long)]
         token_id: String,
-        /// Current access token (the soon-to-be-stale one).
+        /// File to write the new pair to, as JSON, readable by you only.
+        /// A file already there is replaced.
         #[arg(long)]
-        access_token: String,
-        /// Current refresh token.
+        out: Option<std::path::PathBuf>,
+        /// OAuth2 client id, if not in `GMAIL_CLIENT_ID` or `SLACK_CLIENT_ID`.
         #[arg(long)]
-        refresh_token: String,
-        /// OAuth2 client id.
-        #[arg(long)]
-        client_id: String,
-        /// OAuth2 client secret.
-        #[arg(long)]
-        client_secret: String,
+        client_id: Option<String>,
+        /// Old form: the current access token. Set `GMAIL_ACCESS_TOKEN`
+        /// or `SLACK_ACCESS_TOKEN` instead.
+        #[arg(long, hide = true)]
+        access_token: Option<String>,
+        /// Old form: the current refresh token.
+        #[arg(long, hide = true)]
+        refresh_token: Option<String>,
+        /// Old form: the client secret.
+        #[arg(long, hide = true)]
+        client_secret: Option<String>,
     },
 }

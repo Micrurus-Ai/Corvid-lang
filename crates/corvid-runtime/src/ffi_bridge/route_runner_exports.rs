@@ -1085,22 +1085,39 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`; `page` is 1 for an
 /// `html` route, whose answer is a `String`; `page_status` is the refusal
-/// the handler returned its page with (`return status 422 <page>`), or 0.
+/// the handler returned its page with (`return status 422 <page>`), or 0;
+/// `error_status` is the status an `Err` a `json` route returns is answered
+/// with (`crate::action_status`), or 0 when it cannot return one.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_route_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, page: i64, page_status: i64) -> i64 {
+pub unsafe extern "C" fn corvid_route_answered(
+    value: i64,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    page: i64,
+    page_status: i64,
+    error_status: i64,
+) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
     let page_status = u16::try_from(page_status).ok().filter(|status| *status != 0);
+    let declared_error = super::action_endpoint_exports::is_declared_error(&answer, error_status);
     // A held request's answer is its encoded result, for the runner that
     // decides its approval; a page is not dressed for a browser.
     if super::held_run_exports::running() {
-        super::held_run_exports::answered(answer, false, page_status);
+        super::held_run_exports::answered(answer, declared_error, page_status);
         return 0;
     }
     // A live evaluation's answer is its rows and the frames they make.
     if let Some(text) = super::live_runner_exports::answered(&answer) {
         print_answer(&text);
         return 0;
+    }
+    // A route that returned a declared error is answered with its status,
+    // as an action is: said before the answer is complete, which is when
+    // the server answers.
+    if declared_error {
+        super::action_endpoint_exports::say_returned_error(error_status);
     }
     let text = match (page != 0, answer) {
         (true, Value::String(mut document)) => {

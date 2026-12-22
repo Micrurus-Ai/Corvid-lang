@@ -86,6 +86,10 @@ pub fn failure_page(status: u16, json: &serde_json::Value, loading_a_page: bool,
     // `detail` names a field as a program does, in marks for code.
     let detail = if json.get("refused").is_some_and(|refused| refused.as_array().is_some_and(|entries| !entries.is_empty())) {
         refused_values_said(json).1
+    } else if json.get("tag").and_then(|tag| tag.as_str()) == Some("err") {
+        // A declared error the route returned (`crate::action_status`) says
+        // what it says, never only the status's words.
+        returned_error_detail(json)
     } else {
         refusal_detail(json, status)
     };
@@ -653,6 +657,12 @@ mod tests {
         assert!(page.contains("<h1>Not Found</h1>") && page.contains("nothing is served at &lt;here&gt;"), "{page}");
         assert_eq!(refusal_detail(&serde_json::json!({ "error": "no_such_route" }), 404), "no_such_route");
         assert_eq!(refusal_detail(&serde_json::Value::Null, 404), "Not Found");
+    }
+
+    #[test]
+    fn a_failure_page_for_a_returned_error_says_the_error() {
+        let page = failure_page(422, &serde_json::json!({ "tag": "err", "err": "too much <for now>" }), true, &[], Some("/"), None);
+        assert!(page.contains("<h1>Unprocessable Entity</h1>") && page.contains("too much &lt;for now&gt;"), "{page}");
     }
 
     #[test]

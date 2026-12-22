@@ -112,7 +112,7 @@ corvid connectors check --live                      # also detect drift against 
                                                     # it finds is not built yet)
 corvid connectors run --connector <name> --operation <op> --scope <scope> [--mode=mock|replay|real]
 corvid connectors oauth init <provider> --client-id <id>   # start an OAuth2 sign-in (gmail, slack, ms365)
-corvid connectors oauth rotate <provider> --token-id <id> --access-token <t> --refresh-token <t> --client-id <id> --client-secret <s>
+corvid connectors oauth rotate <provider> --token-id <id> --out <file>   # refresh a token pair; secrets come from the environment
 corvid connectors verify-webhook --provider github|slack|linear --secret-env <VAR> --body-file <file> --header <Name=value>
                                                     # HMAC-SHA256 webhook signature verification
 ```
@@ -126,9 +126,24 @@ corvid connectors oauth init gmail --client-id "$GMAIL_CLIENT_ID"
 This starts the PKCE-required OAuth code flow: it prints the
 provider's authorization URL to open, with the `state` and
 `code_verifier` to keep for the callback. Exchanging the code for
-tokens and storing them from the command line is not built yet;
+tokens and storing them from the command line is not built yet.
+
 `corvid connectors oauth rotate` refreshes a token pair you already
-hold and prints the new pair.
+hold. It reads the pair and the client's credentials from the same
+variables `connectors run --mode real` reads, and writes the new pair,
+as JSON, to the file `--out` names, which only you can read:
+
+```sh
+export GMAIL_ACCESS_TOKEN=... GMAIL_REFRESH_TOKEN=... GMAIL_CLIENT_ID=... GMAIL_CLIENT_SECRET=...
+corvid connectors oauth rotate gmail --token-id inbox --out gmail-tokens.json
+```
+
+No token or secret is taken as an argument, where other users of the
+computer could see it in the list of running programs, and none is
+printed. Without `--out` the command refuses before it asks the
+provider for anything. The older form, which took the tokens and the
+secret as `--access-token`, `--refresh-token` and `--client-secret` and
+printed the new pair, still works with a warning and will be removed.
 
 ## Webhook signature verification
 

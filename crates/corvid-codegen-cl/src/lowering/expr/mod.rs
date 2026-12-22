@@ -524,7 +524,11 @@ pub(super) fn lower_expr(
             runtime.arith_held.set(false);
             result
         }
-        IrExprKind::BuiltinMethod { kind, receiver, .. } if crate::native_string_map(&receiver.ty) => {
+        // A map's own methods. `to_json` is the encoder's, which writes a
+        // map as it writes one inside a record.
+        IrExprKind::BuiltinMethod { kind, receiver, .. }
+            if crate::native_string_map(&receiver.ty) && *kind != corvid_types::BuiltinMethodKind::JsonEncode =>
+        {
             use corvid_types::BuiltinMethodKind::*;
             let (map, borrowed) = lower_container_maybe_borrowed(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
             let value = match kind {
@@ -542,7 +546,16 @@ pub(super) fn lower_expr(
                     let call = builder.ins().call(snapshot, &[map, values, addr]);
                     builder.inst_results(call)[0]
                 }
-                _ => return Err(CodegenError::not_supported("map method requires the interpreter", expr.span)),
+                _ => {
+                    return Err(CodegenError::not_supported(
+                        format!(
+                            "`{}` on `{}` in native code",
+                            corvid_types::builtin_methods::builtin_method_name(&receiver.ty, *kind).unwrap_or("this builtin method"),
+                            receiver.ty.display_name()
+                        ),
+                        expr.span,
+                    ))
+                }
             };
             if !borrowed { emit_release(builder, module, runtime, map); }
             Ok(value)

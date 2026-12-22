@@ -223,7 +223,8 @@ Every `corvid auth` and `corvid approvals` command acts on the stores `corvid se
 corvid connectors list
 corvid connectors check                 # validate the shipped connector manifests
 corvid connectors run --connector <name> --operation <op> --scope <scope> --mode mock
-corvid connectors oauth init <provider> --client-id <id>   # start an OAuth2 sign-in; `oauth rotate` refreshes a token pair
+corvid connectors oauth init <provider> --client-id <id>   # start an OAuth2 sign-in
+corvid connectors oauth rotate <provider> --token-id <id> --out <file>   # refresh a token pair into a file only you can read
 ```
 
 ## Migrations

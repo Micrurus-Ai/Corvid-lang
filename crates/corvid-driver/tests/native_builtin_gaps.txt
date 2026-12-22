@@ -1,0 +1,2 @@
+# Builtin methods native code refuses, one `Type.method` a line.
+# Held by `native_builtin_inventory.rs`: remove a line when its method runs natively.

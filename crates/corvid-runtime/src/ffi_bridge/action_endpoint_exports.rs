@@ -583,7 +583,7 @@ pub(super) fn waits_for_approval(approval_id: &str) {
 pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, error_status: i64) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
-    let declared_error = error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err");
+    let declared_error = is_declared_error(&answer, error_status);
     if super::held_run_exports::running() {
         super::held_run_exports::answered(answer, declared_error, None);
         return 0;
@@ -594,10 +594,22 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
     // Said before the answer is complete, which is when the server answers.
     if declared_error {
-        eprintln!("{RETURNED_ERROR_LINE}{error_status}");
+        say_returned_error(error_status);
     }
     print_answer(&answer.to_string());
     0
+}
+
+/// Whether `answer`, a handler's encoded answer, is an `Err` it returned
+/// when the type it declares can return one (`error_status` is not 0).
+pub(super) fn is_declared_error(answer: &Value, error_status: i64) -> bool {
+    error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err")
+}
+
+/// Tell the server the answer is a returned error, answered `error_status`
+/// ([`RETURNED_ERROR_LINE`]).
+pub(super) fn say_returned_error(error_status: i64) {
+    eprintln!("{RETURNED_ERROR_LINE}{error_status}");
 }
 
 /// The run is stopping without an answer: end the call's entry with the

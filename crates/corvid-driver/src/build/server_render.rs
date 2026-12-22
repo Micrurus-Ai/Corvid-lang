@@ -181,6 +181,12 @@ pub(super) fn render_axum_server_source(
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
     let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
+    let sign_in_route_count = corvid_runtime::sign_in::ROUTES.len();
+    let sign_in_routes = corvid_runtime::sign_in::ROUTES
+        .iter()
+        .map(|(path, name, methods)| format!("({path:?}, {name:?}, &{methods:?})"))
+        .collect::<Vec<_>>()
+        .join(", ");
     // Corvid's look for a page, sent at the address every built-in page links.
     let look_path = format!("{:?}", corvid_runtime::page_look::LOOK_PATH);
     let look_css = format!("{:?}", corvid_runtime::page_look::LOOK_CSS);
@@ -1391,9 +1397,9 @@ async fn handle_app(
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
-            // An action that ran and returned an error is answered with the
-            // status its declared error type gives, as `corvid serve`
-            // answers it; the body is the value it returned.
+            // An action or a `json` route that ran and returned an error is
+            // answered with the status its declared error type gives, as
+            // `corvid serve` answers it; the body is the value it returned.
             complete(state, &method_text, &path, returned_error.unwrap_or(200), content_type, out.stdout, request_id, started)
         }}
         Ok(out) if out.status_success => {{
@@ -1688,20 +1694,23 @@ fn failure_body(error: &str, detail: &str) -> String {{
     format!("{{{{\"detail\":{{}},\"error\":{{}}}}}}", json_string(detail), json_string(error))
 }}
 
-/// The sign-in route `path` names, its provider, and the methods it
-/// answers, as `corvid serve`'s login router declares them. The
-/// development sign-in page is answered by the runner, which serves it only
-/// for a server started with `--dev-sign-in`.
+/// The sign-in routes, from `corvid_runtime::sign_in::ROUTES`, the list
+/// `corvid serve` mounts its login router from: each one's path, what it
+/// is called to the runner, and the methods it answers. The development
+/// sign-in page is answered by the runner, which serves it only for a
+/// server started with `--dev-sign-in`.
+const SIGN_IN_ROUTES: [(&str, &str, &[&str]); {sign_in_route_count}] = [{sign_in_routes}];
+
+/// The sign-in route `path` reaches, by the rule every route is reached
+/// by (`route_path`), with its provider and the methods it answers. A
+/// trailing slash or an empty segment reaches none, as under `corvid serve`.
 fn sign_in_route(path: &str) -> Option<(&'static str, String, Vec<Method>)> {{
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
-    match parts.as_slice() {{
-        ["auth", "session"] => Some(("session", String::new(), vec![Method::GET])),
-        ["auth", "logout"] => Some(("logout", String::new(), vec![Method::POST])),
-        ["auth", "dev"] => Some(("dev", String::new(), vec![Method::GET, Method::POST])),
-        ["auth", provider, "login"] => Some(("login", provider.to_string(), vec![Method::GET])),
-        ["auth", provider, "callback"] => Some(("callback", provider.to_string(), vec![Method::GET])),
-        _ => None,
-    }}
+    SIGN_IN_ROUTES.iter().find_map(|(pattern, route, methods)| {{
+        let named = route_path::reaches(pattern, path)?;
+        let provider = named.into_iter().find(|(name, _)| name == "provider").map(|(_, value)| value).unwrap_or_default();
+        let methods = methods.iter().filter_map(|method| Method::from_bytes(method.as_bytes()).ok()).collect();
+        Some((*route, provider, methods))
+    }})
 }}
 
 /// The answer the runner printed for a sign-in request: what serve answers
