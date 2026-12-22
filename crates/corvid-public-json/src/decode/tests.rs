@@ -684,6 +684,23 @@ fn a_float_sent_a_number_that_reads_as_zero_is_refused_as_sent() {
     assert!(decode(&serde_json::json!(0.0), &Type::Float, &HashMap::new(), UnknownFields::Reject, &mut builder).is_ok());
 }
 
+/// An uncertain value's refusal names its key as every refusal names one:
+/// `confidence` at the top, `[0].confidence` in a list, never
+/// `.confidence`.
+#[test]
+fn an_uncertain_values_refusal_names_its_key_as_a_field_is_named() {
+    let uncertain = Type::Uncertain(Box::new(Type::Int));
+    let path = |json: J, ty: &Type| {
+        let mut builder = Counting::default();
+        decode(&json, ty, &HashMap::new(), UnknownFields::Reject, &mut builder).unwrap_err().path
+    };
+    assert_eq!(path(json!({"value": 1, "confidence": 2}), &uncertain), "confidence");
+    assert_eq!(path(json!({"value": "one", "confidence": 0.5}), &uncertain), "value");
+    assert_eq!(path(json!({"value": 1, "confidence": 0.5, "note": 1}), &uncertain), "note");
+    let list = Type::List(Box::new(uncertain.clone()));
+    assert_eq!(path(json!([{"value": 1, "confidence": 2}]), &list), "[0].confidence");
+}
+
 /// A number too large to hold, which the reader keeps as text with a
 /// stand-in zero, is refused wherever it is read, with the sentence a
 /// query gets, and the stand-in is never taken: not by a `Float`, an
@@ -718,7 +735,7 @@ fn a_number_too_large_to_hold_is_refused_where_it_is_read() {
 
         let uncertain = Type::Uncertain(Box::new(Type::Int));
         let error = read(&format!(r#"{{"value": 1, "confidence": {number}}}"#), &uncertain).expect_err(number);
-        assert!(error.path.ends_with("confidence"), "`{number}`: {}", error.path);
+        assert_eq!(error.path, "confidence", "`{number}`");
     }
     // A `JsonValue` with no number too large is taken as before.
     assert!(read(r#"{"data": [1, 1e-5, 1.7976931348623157e308]}"#, &Type::JsonValue).is_ok());

@@ -347,7 +347,9 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     return Err(JsonDecodeError::new(path, expected_form, "an object without both"));
                 };
                 if let Some(extra) = fields.keys().find(|key| key.as_str() != "value" && key.as_str() != "confidence") {
-                    return Err(JsonDecodeError::new(&format!("{path}.{extra}"), expected_form, "another key").because(Why::NotAField));
+                    let mut at = path.clone();
+                    push_path_key(&mut at, extra);
+                    return Err(JsonDecodeError::new(&at, expected_form, "another key").because(Why::NotAField));
                 }
                 // Read as a `Float` is, so a number too large or too near
                 // zero to hold is not taken for the zero it was read as.
@@ -357,11 +359,11 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 };
                 let Some(confidence) = held.filter(|c| (0.0..=1.0).contains(c)) else {
                     let from_0_to_1 = "a number from 0 to 1";
-                    return Err(JsonDecodeError::new(&format!("{path}.confidence"), from_0_to_1, json_kind(confidence))
+                    return Err(JsonDecodeError::new(&path_under(path, "confidence"), from_0_to_1, json_kind(confidence))
                         .because(Why::Rule { allowed: from_0_to_1.to_string(), measured: Measured::Number, words: None }));
                 };
                 let mark = path.len();
-                path.push_str(".value");
+                push_path_key(path, "value");
                 let value = self.decode(value, inner, path);
                 path.truncate(mark);
                 Ok(self.builder.uncertain(value?, confidence))

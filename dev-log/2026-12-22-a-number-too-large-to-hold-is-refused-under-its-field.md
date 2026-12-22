@@ -22,6 +22,8 @@ Readiness item 281, issue #1162, found while fixing 273.
 
 **Not tested.** The full workspace suite, and Windows and macOS; CI runs them. A tensor's refusal has no test of its own; it is the same call as the `JsonValue`'s. A model's typed answer is not read through `SentJson`, as before.
 
+**Strengthened while here, in its own commit.** An uncertain value's refusal named its key `.confidence`, `.value` or `.note` when the value was at the top of a body: the path was written `{path}.confidence`, where every other refusal adds a key through `push_path_key`. It now uses `push_path_key` too, so the path is `confidence` (or `[0].confidence` in a list). `an_uncertain_values_refusal_names_its_key_as_a_field_is_named` failed before (`.confidence`) and passes after. With the fix, `corvid-public-json --lib` gave 91 passed and `corvid-vm --lib` gave 337 passed.
+
 **Filed.** 283: the refusal echoes `"value":1e400`, which serde_json cannot read, so a client using it cannot read the refusal. The test reads `value` as text for that reason.
 
 **My own mistake, caught by the test.** The first run after the fix failed in both CLI tests. The answers were right, but the tests read them with serde_json, which refuses the `1e400` the answer echoes. The tests now read `value` as text. That is what item 283 records. The next run failed on the 400-digit integer: I had expected its `value`, which an entry leaves out at that length. That was the test's error, too.
