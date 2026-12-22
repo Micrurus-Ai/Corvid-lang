@@ -16,7 +16,7 @@ server tickets:
 ```
 
 ```text
-[E0743] error: this page refuses the request with status 409 and also moves the browser on with `ui.redirect_page`; a refusal page stays where it is
+[E0744] error: this page refuses the request with status 409 and also moves the browser on with `ui.redirect_page`; a refusal page stays where it is
 help: return the refusal without the move, or the move without a status: `return status 409 "<h1>...</h1>"` stays, and a page from `redirect_page` returned with no status moves the browser on
 ```
 

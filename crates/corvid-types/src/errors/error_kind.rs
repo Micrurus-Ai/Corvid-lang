@@ -1033,7 +1033,7 @@ impl TypeErrorKind {
             Self::RefusalStatusOutOfRange { .. } => "E0740",
             Self::RefusalOutsidePage => "E0741",
             Self::RefusalPageNotText { .. } => "E0742",
-            Self::RefusalPageMovesOn { .. } => "E0743",
+            Self::RefusalPageMovesOn { .. } => "E0744",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",

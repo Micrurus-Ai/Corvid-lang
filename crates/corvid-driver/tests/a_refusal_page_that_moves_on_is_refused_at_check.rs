@@ -27,7 +27,7 @@ fn a_refusal_that_moves_the_browser_on_is_a_compile_error() {
         let found = errors(&program);
         assert_eq!(found.len(), 1, "{alias}: {found:#?}");
         let (code, message, hint) = &found[0];
-        assert_eq!(*code, "E0743", "{alias}: {found:#?}");
+        assert_eq!(*code, "E0744", "{alias}: {found:#?}");
         assert_eq!(
             message,
             &format!("this page refuses the request with status 409 and also moves the browser on with `{alias}.redirect_page`; a refusal page stays where it is"),
@@ -45,7 +45,7 @@ fn a_refusal_that_moves_the_browser_on_is_a_compile_error() {
 fn a_redirect_page_named_in_the_import_is_refused_too() {
     let program = "import \"std:ui\" use redirect_page\n\ntype Booking:\n    seats: Int\n\ntraces: none\n\nserver tickets:\n    route POST \"/book\" form Booking -> html:\n        return status 422 redirect_page(\"en\", \"Booked\", \"/book\")\n";
     let found = errors(program);
-    assert_eq!(found.iter().map(|(code, ..)| *code).collect::<Vec<_>>(), ["E0743"], "{found:#?}");
+    assert_eq!(found.iter().map(|(code, ..)| *code).collect::<Vec<_>>(), ["E0744"], "{found:#?}");
     assert!(found[0].1.contains("status 422") && found[0].1.contains("`redirect_page`"), "{found:#?}");
 }
 

@@ -19,7 +19,7 @@ server tickets:
         return status 409 ui.redirect_page("en", "Booked", "/book")
 ```
 
-It is error E0743: "this page refuses the request with status 409 and also moves the browser on with `ui.redirect_page`; a refusal page stays where it is". Before, it compiled, and `corvid serve` and a built server both refused to send the page when the route ran, answering `500` with the same reason. The import can be called anything, and `import "std:ui" use redirect_page` is held the same way.
+It is error E0744: "this page refuses the request with status 409 and also moves the browser on with `ui.redirect_page`; a refusal page stays where it is". Before, it compiled, and `corvid serve` and a built server both refused to send the page when the route ran, answering `500` with the same reason. The import can be called anything, and `import "std:ui" use redirect_page` is held the same way.
 
 A page that moves on and reaches the status some other way, such as one kept in a name first, is still refused by both servers when it is sent, as before.
 

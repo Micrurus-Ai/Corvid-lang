@@ -270,7 +270,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0740` | `TypeErrorKind::RefusalStatusOutOfRange` | `return status N <page>` with a number outside 400 through 499: a page refuses a request, and only those statuses say so. | Yes |
 | `E0741` | `TypeErrorKind::RefusalOutsidePage` | `return status N <page>` outside a route that answers `html`. | Yes |
 | `E0742` | `TypeErrorKind::RefusalPageNotText` | `return status N <page>` whose page is not a `String`. | Yes |
-| `E0743` | `TypeErrorKind::RefusalPageMovesOn` | `return status N <page>` whose page is a call of `std:ui`'s `redirect_page`: a refusal page stays where it is. | Yes |
+| `E0744` | `TypeErrorKind::RefusalPageMovesOn` | `return status N <page>` whose page is a call of `std:ui`'s `redirect_page`: a refusal page stays where it is. | Yes |
 
 ## E08xx: Connectors
 
