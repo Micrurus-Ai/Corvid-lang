@@ -1,0 +1,27 @@
+# Temporary: finds which of the command line's tests fail on Windows.
+# Lives only on the probe branch; never merged.
+name: windows-cli-probe
+on:
+  push:
+    branches: [windows-cli-tests-probe]
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build the native runtime the built-program tests link
+        run: cargo build -p corvid-native-runtime
+      - name: The command line's tests, all of them, no stopping
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test -p corvid-cli --no-fail-fast 2>&1 | tee cli-tests.log || true
+          echo "== failures =="
+          grep -E "^test .* FAILED$|^    [a-z_:]+$|test result:|error: test failed|Running " cli-tests.log | tail -400
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: cli-tests-log
+          path: cli-tests.log
