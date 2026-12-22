@@ -33,6 +33,10 @@ action move_card(card: Int, to: String) -> String requires permission("board.edi
 action ping() -> String requires anyone:
     return "pong"
 
+action count(from: Int) -> Stream<Int> requires authenticated:
+    yield from
+    yield from + 1
+
 traces: none
 
 server app:
@@ -171,6 +175,20 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     let after_restart = call(server.1, "move_card", json!({"card": 3, "to": "Done"}), &keyed(&built_ana, "move-3-done"));
     assert_eq!(after_restart, from_built[1], "kept across a restart");
     assert_eq!(history(server.1, &built_ana), 2, "still run once");
+
+    // A keyed call to an action that answers a stream is refused before it
+    // runs: a stream is sent as it is made, and is not kept to be sent
+    // again. `corvid serve` refuses it the same way once its half is built
+    // (readiness 295); until then only the built server is held to it.
+    let streamed = call(server.1, "count", json!({"from": 1}), &keyed(&built_ana, "count-1"));
+    assert_eq!(
+        (streamed.status, streamed.body.clone()),
+        (400, json!({"error": "retry_key_on_a_stream", "detail": "a call that answers a stream cannot be retried by key; send it without `Idempotency-Key`"})),
+        "{streamed:?}"
+    );
+    assert_eq!(history(server.1, &built_ana), 2, "the refused call neither ran nor was recorded");
+    let unkeyed = call(server.1, "count", json!({"from": 1}), &built_ana);
+    assert_eq!((unkeyed.status, unkeyed.media_type.as_deref()), (200, Some("text/event-stream")), "without a key the stream is sent: {unkeyed:?}");
 
     // What is kept never holds the caller's session.
     for data in [&serve_data, &built_data] {

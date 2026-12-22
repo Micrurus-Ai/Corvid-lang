@@ -182,13 +182,20 @@ pub enum RetryRefusal {
     StillRunning,
     /// The store could not be read or written.
     StoreFailed(String),
+    /// The action answers a stream, which is sent as it is made and not
+    /// kept to be sent again.
+    KeyOnAStream,
 }
+
+/// The refusal of a keyed call to an action that answers a stream: its
+/// code and sentence, the same on both servers.
+pub const RETRY_KEY_ON_A_STREAM: (&str, &str) = ("retry_key_on_a_stream", "a call that answers a stream cannot be retried by key; send it without `Idempotency-Key`");
 
 impl RetryRefusal {
     /// The status the refusal is answered with.
     pub fn status(&self) -> u16 {
         match self {
-            Self::NeedsSignIn { .. } | Self::InvalidKey => 400,
+            Self::NeedsSignIn { .. } | Self::InvalidKey | Self::KeyOnAStream => 400,
             Self::KeyReused { .. } => 422,
             Self::StillRunning => 409,
             Self::StoreFailed(_) => 500,
@@ -203,6 +210,7 @@ impl RetryRefusal {
             Self::KeyReused { action } => ("idempotency_key_reused", format!("this `Idempotency-Key` was used for another input to `{action}`; send a new key for a new call")),
             Self::StillRunning => ("retry_in_progress", "the first call with this key is still running; retry once it has answered".to_string()),
             Self::StoreFailed(problem) => ("store_failed", problem.clone()),
+            Self::KeyOnAStream => (RETRY_KEY_ON_A_STREAM.0, RETRY_KEY_ON_A_STREAM.1.to_string()),
         };
         serde_json::json!({ "error": error, "detail": detail })
     }

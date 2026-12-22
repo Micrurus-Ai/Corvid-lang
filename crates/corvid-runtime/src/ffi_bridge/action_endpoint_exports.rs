@@ -81,6 +81,10 @@ pub(super) struct ActionEntry {
     /// signed-in call records its changes and offers undo.
     #[serde(default)]
     reversible: bool,
+    /// Whether the action answers a stream, which a keyed call may not ask
+    /// to be answered once.
+    #[serde(default)]
+    stream: bool,
 }
 
 impl ActionEntry {
@@ -498,6 +502,11 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     }
     if call.head.respond_async {
         not_built("run_receipts_not_built", "a built server runs an action and answers with its result; a run receipt (`Prefer: respond-async`) is given under `corvid serve` only for now");
+    }
+    // A stream is sent as it is made, and is not kept to be sent again.
+    if call.head.idempotency_key.is_some() && entry.stream {
+        let (error, detail) = crate::answered_calls::RETRY_KEY_ON_A_STREAM;
+        bad_request(error, detail);
     }
     // A retried call is answered once, by the store `corvid serve` keeps.
     if let Some(key) = &call.head.idempotency_key {
