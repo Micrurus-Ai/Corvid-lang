@@ -21,6 +21,8 @@
 //!   checked by the grant, through the check `corvid serve` makes
 //!   (`route_policy::enforce_grant`), and its call is recorded as the
 //!   assistant's.
+//! - A call that carries an `Idempotency-Key` is answered once
+//!   (`retried_call_exports`).
 //! - What a built server does not do yet is refused by name before the
 //!   action runs: a grant that needs the person's confirmation, and a run
 //!   receipt (`Prefer: respond-async`).
@@ -79,6 +81,10 @@ pub(super) struct ActionEntry {
     /// signed-in call records its changes and offers undo.
     #[serde(default)]
     reversible: bool,
+    /// Whether the action answers a stream, which a keyed call may not ask
+    /// to be answered once.
+    #[serde(default)]
+    stream: bool,
 }
 
 impl ActionEntry {
@@ -139,9 +145,11 @@ struct CallHead {
     /// Whether the call asks for a run receipt (`Prefer: respond-async`).
     #[serde(default)]
     respond_async: bool,
-    /// Whether the call carries an `Idempotency-Key`.
+    /// The call's `Idempotency-Key`, when it carries one: its bytes as
+    /// text, a byte that is not text standing as U+FFFD, which no key
+    /// holds.
     #[serde(default)]
-    idempotency_key: bool,
+    idempotency_key: Option<String>,
     /// Whether a page called the action over the live socket, which its
     /// record names as `corvid serve` does.
     #[serde(default)]
@@ -489,11 +497,21 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         unsafe { super::decoded_rules::answer_refused_with_rules(refused, sent, &passed, super::decoded_rules::rule_not_checked_for(sent)) }
     }
     super::decoded_rules::hold_action_inputs(sent);
-    if call.head.idempotency_key {
+    if call.head.idempotency_key.is_some() && request.table().retries_answered_ms.is_none() {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
     if call.head.respond_async {
         not_built("run_receipts_not_built", "a built server runs an action and answers with its result; a run receipt (`Prefer: respond-async`) is given under `corvid serve` only for now");
+    }
+    // A stream is sent as it is made, and is not kept to be sent again.
+    if call.head.idempotency_key.is_some() && entry.stream {
+        let (error, detail) = crate::answered_calls::RETRY_KEY_ON_A_STREAM;
+        bad_request(error, detail);
+    }
+    // A retried call is answered once, by the store `corvid serve` keeps.
+    if let Some(key) = &call.head.idempotency_key {
+        let actor = request.caller.as_ref().map(|caller| caller.actor.id.as_str());
+        super::retried_call_exports::admit(request.table().retries_answered_ms, &entry.name, actor, key, call.head.content_type.as_deref().unwrap_or(""), &call.body);
     }
     if let Some(caller) = &request.caller {
         let inputs: serde_json::Map<String, Value> = INPUTS.lock().unwrap().iter().cloned().collect();
@@ -657,6 +675,7 @@ pub const ACTIVITY_END_CALLER_LEFT_ENV: &str = "CORVID_ACTIVITY_END_CALLER_LEFT"
 /// feed, or the end of a call whose run it stopped. Each is answered here
 /// and ends the run; any other run returns.
 pub(super) fn answer_outside_a_route(table: &RouteTable) {
+    super::retried_call_exports::keep_when_asked(table.retries_answered_ms);
     if let Ok(id) = std::env::var("CORVID_ACTIVITY_END") {
         end_stopped_call(&id);
     }

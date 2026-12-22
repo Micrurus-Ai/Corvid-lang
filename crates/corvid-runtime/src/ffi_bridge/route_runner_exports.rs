@@ -106,6 +106,10 @@ pub(super) struct RouteTable {
     /// with its own button ([`RouteTable::forms`]).
     #[serde(default)]
     forms: Vec<FormEntry>,
+    /// How long each action call's answer is kept for its retries, when
+    /// the program declares `retries answered for:`.
+    #[serde(default)]
+    pub(super) retries_answered_ms: Option<u64>,
 }
 
 /// A `form_for` call as the route table carries it: its number, what it
@@ -321,6 +325,11 @@ impl Request {
     /// The action the request calls, when its entry is one.
     pub(super) fn action_entry(&self) -> Option<&super::action_endpoint_exports::ActionEntry> {
         self.table.routes[self.route].action.as_ref()
+    }
+
+    /// The runner's table: what the program declares beyond this entry.
+    pub(super) fn table(&self) -> &RouteTable {
+        &self.table
     }
 
     /// What the request's entry declares with `@approval`, when it does.

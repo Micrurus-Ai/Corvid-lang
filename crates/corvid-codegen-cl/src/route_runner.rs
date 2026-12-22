@@ -174,6 +174,9 @@ pub struct RunnerFacts {
     /// Each `form_for` call of the program (`IrFile::forms`), so a refused
     /// form comes back with the button its own form had.
     pub forms: Vec<corvid_ir::IrForm>,
+    /// How long the program keeps each action call's answer for its
+    /// retries (`retries answered for:`), when it declares it.
+    pub retries_answered_ms: Option<u64>,
 }
 
 /// How a route's body is read.
@@ -251,11 +254,6 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
             Ok(runner) => routes.push(runner),
             Err(reason) => refused.push(format!("action `{}`: {reason}", action.name)),
         }
-    }
-    // A caller who names an attempt (`Idempotency-Key`) is answered once
-    // from a store a built server does not keep yet.
-    if !ir.actions.is_empty() && ir.servers.iter().any(|server| server.retries_answered_ms.is_some()) {
-        refused.push("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now".into());
     }
     if refused.is_empty() {
         Ok(routes)
@@ -530,7 +528,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();
-                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": action.params.iter().map(|param| serde_json::json!({ "name": param.name, "shape": param.shape, "rule": param.rule })).collect::<Vec<_>>(), "record": texts(&action.record), "assistants": action.assistants, "form": action.form, "reversible": action.reversible })
+                    serde_json::json!({ "name": action.name, "whole": action.whole, "params": action.params.iter().map(|param| serde_json::json!({ "name": param.name, "shape": param.shape, "rule": param.rule })).collect::<Vec<_>>(), "record": texts(&action.record), "assistants": action.assistants, "form": action.form, "reversible": action.reversible, "stream": route.stream })
                 }),
             })
         })
@@ -548,7 +546,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
             serde_json::json!({ "number": form.number, kind: target, "label": form.label })
         })
         .collect();
-    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables, "declared_schemas": facts.declared_schemas, "asks_a_model": facts.asks_a_model, "forms": forms }).to_string()
+    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables, "declared_schemas": facts.declared_schemas, "asks_a_model": facts.asks_a_model, "forms": forms, "retries_answered_ms": facts.retries_answered_ms }).to_string()
 }
 
 /// An approval's policy as the route table carries it, with its cost

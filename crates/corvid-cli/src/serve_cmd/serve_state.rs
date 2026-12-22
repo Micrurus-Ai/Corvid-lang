@@ -7,7 +7,7 @@ use corvid_ir::{IrFile, IrType};
 use corvid_runtime::approval_queue::ApprovalQueueRuntime;
 
 use super::{
-    action_runs, actions, answered_calls, approved_results, browser_asset, decision_claims, durable_runs,
+    action_runs, actions, approved_results, browser_asset, decision_claims, durable_runs,
     held_requests, live, request_traces,
 };
 
@@ -68,7 +68,7 @@ pub(super) struct ServeState {
     pub(super) activity: Arc<corvid_runtime::activity::ActivityStore>,
     /// Kept answers for retried action calls (RA-1), opened only when a
     /// server declares `retries answered for:`.
-    pub(super) answered_calls: Option<Arc<answered_calls::AnsweredCalls>>,
+    pub(super) answered_calls: Option<Arc<corvid_runtime::answered_calls::AnsweredCalls>>,
     /// The Application Contract JSON, served at `/.well-known/corvid`
     /// so clients + tooling discover the surface from the live backend
     /// (slice 51r). `{}` when the contract could not be built.
