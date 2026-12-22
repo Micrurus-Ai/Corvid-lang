@@ -114,6 +114,14 @@ pub(super) fn ran(state: &ServeState, id: Option<&str>, agent: &str, outcome: &R
     logged(state.activity.set_execution(id, &execution_of(state, agent, outcome)));
 }
 
+/// The record of a run that the person who started it cancelled (cancel a
+/// run CR-1): `cancelled`, never `failed`, whether it stopped at its next
+/// call or was taken out of the queue before it ran.
+pub(super) fn stopped_by_person(state: &ServeState, id: Option<&str>) {
+    let Some(id) = id else { return };
+    logged(state.activity.set_execution(id, &Execution::stopped_by_person(super::epoch_ms())));
+}
+
 /// What ends the record of a call that answered a stream: the record stays
 /// pending while the stream is sent, and is written once it ends, in the
 /// words a built server writes it in ([`Execution::streamed`]).

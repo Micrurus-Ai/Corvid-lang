@@ -13,9 +13,9 @@ use axum::{extract::State, routing::post, Json, Router};
 use serve_support::{request, with, Progress, CSRF_SECRET};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 
@@ -39,6 +39,11 @@ action summarize() -> String requires permission("board.edit"):
 action summarize_each(items: List<String>) -> List<String> requires permission("board.edit"):
     return parallel for item in items, at most 1:
         answer(item)
+
+action answer_twice() -> String requires permission("board.edit"):
+    first = answer("held")
+    second = answer("after")
+    return first + " " + second
 
 action tell(items: List<String>) -> Stream<String> requires permission("board.edit"):
     for item in items:
@@ -70,7 +75,24 @@ struct Served {
     child: Child,
     port: u16,
     data: PathBuf,
+    /// What the server has written to its standard error, its log.
+    log: Arc<Mutex<String>>,
     _dir: tempfile::TempDir,
+}
+
+impl Served {
+    /// The server's log once it holds `line`, or as it is after a few
+    /// seconds, for the assertion to name.
+    fn log_once_it_holds(&self, line: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let log = self.log.lock().unwrap().clone();
+            if log.contains(line) || Instant::now() > deadline {
+                return log;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 impl Drop for Served {
@@ -96,7 +118,7 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
     let ana = serve_support::seed_actor(&data, "ana", "editor");
     let bo = serve_support::seed_actor(&data, "bo", "editor");
     std::fs::write(&src, APP).unwrap();
-    let (child, port) = serve_support::serve_on_its_own_port(
+    let (mut child, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
             .arg("serve")
             .arg(&src)
@@ -108,9 +130,21 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", model)
             .env_remove("CORVID_TEST_MOCK_LLM")
+            .stderr(Stdio::piped())
             .current_dir(dir.path()),
     );
-    let served = Served { child, port, data, _dir: dir };
+    let log = Arc::new(Mutex::new(String::new()));
+    let stderr = child.stderr.take().expect("serve's log");
+    let kept = log.clone();
+    std::thread::spawn(move || {
+        use std::io::BufRead;
+        for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+            let mut log = kept.lock().unwrap();
+            log.push_str(&line);
+            log.push('\n');
+        }
+    });
+    let served = Served { child, port, data, log, _dir: dir };
     (provider, served, ana, bo)
 }
 
@@ -129,6 +163,17 @@ fn counts(snapshot: &Value) -> (u64, u64, u64, u64, u64, bool) {
     (n("total"), n("running"), n("completed"), n("errored"), n("cancelled"), group["closed"].as_bool().unwrap())
 }
 
+
+/// The newest record in the person's own activity (`GET /__activity`).
+async fn newest_record(served: &Served, headers: &[(String, String)]) -> Value {
+    let headers = headers.to_vec();
+    let (status, _, history) = blocking(served.port, move |port| request(port, "GET", "/__activity", "", &headers)).await.unwrap();
+    assert_eq!(status, 200, "{history}");
+    history["activity"][0].clone()
+}
+
+/// The line the server logs for a run its person cancelled.
+const STOPPED_LINE: &str = "stopped, because the person who started the run cancelled it";
 
 /// Start `action` with `body` for `headers` and answer the receipt.
 async fn start(served: &Served, action: &str, body: Value, headers: &[(String, String)]) -> Value {
@@ -204,15 +249,55 @@ async fn a_caller_sees_one_of_two_finished_then_the_outcome_and_the_action_runs_
 async fn items_cancelled_by_a_failure_are_counted_and_the_run_fails() {
     let (provider, served, ana, _) = serve().await;
     let receipt = start(&served, "summarize_each", json!({"items": ["fail", "two", "three"]}), &ana).await;
-    let path = receipt["progress"].as_str().unwrap().to_string();
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
     let last = blocking(served.port, move |port| {
-        let (_, mut feed) = Progress::open(port, &path, &ana);
+        let (_, mut feed) = Progress::open(port, &path, &headers);
         feed.until(|snapshot| snapshot["state"] != "running")
     })
     .await;
     assert_eq!(last["state"], "failed", "{last}");
     assert_eq!(counts(&last), (3, 0, 0, 1, 2, true), "{last}");
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1, "the cancelled items never started");
+    // An item that failed is a failure: the record says so, and the log
+    // says nothing of a person stopping it.
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(record["execution"]["status"], "failed", "{record}");
+    assert!(!served.log.lock().unwrap().contains(STOPPED_LINE), "nobody stopped this run");
+}
+
+/// A run that is not a fan-out, cancelled by its person while its first
+/// model call is held: that call finishes, the run stops before its next
+/// call, and ends `cancelled`. The person's record of the call says
+/// `cancelled`, with why, never `failed`; the server's log says the person
+/// stopped it, and says nothing of a failure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_the_person_cancelled_is_recorded_as_cancelled() {
+    let (provider, served, ana, _) = serve().await;
+    let receipt = start(&served, "answer_twice", json!({}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while provider.calls.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the first call never reached the model");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (cancel_path, headers) = (format!("/runs/{run}/cancel"), ana.clone());
+    let (status, _, cancelling) = blocking(served.port, move |port| request(port, "POST", &cancel_path, "", &headers)).await.unwrap();
+    assert_eq!(status, 202, "{cancelling}");
+    provider.release.notify_one();
+
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "cancelled", "{last}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1, "the second call never ran");
+
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(record["action"], "answer_twice", "{record}");
+    assert_eq!(record["execution"]["status"], "cancelled", "{record}");
+    assert_eq!(record["execution"]["reason"], "the person who started the run stopped it", "{record}");
+    assert!(record["execution"].get("items_sent").is_none(), "a run that sent no stream carries no count: {record}");
+    let log = served.log_once_it_holds(STOPPED_LINE);
+    assert!(log.contains(&format!("POST /actions/answer_twice: {STOPPED_LINE}")), "{log}");
+    assert!(!log.contains("POST /actions/answer_twice failed"), "nothing failed: {log}");
 }
 
 /// Holding a run's ID grants nothing: another person cannot read it. When
@@ -378,4 +463,13 @@ async fn the_starter_cancels_a_run_and_only_the_item_in_flight_finishes() {
     assert_eq!(again["state"], "cancelled");
     assert_eq!(again["result"]["status"], 499, "{again}");
     assert_eq!(again["result"]["body"]["error"], "cancelled", "{again}");
+
+    // The person's record of the call says the same, and the log names the
+    // person, not a sibling's failure.
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(record["execution"]["status"], "cancelled", "{record}");
+    assert_eq!(record["execution"]["reason"], "the person who started the run stopped it", "{record}");
+    let log = served.log_once_it_holds(STOPPED_LINE);
+    assert!(log.contains(&format!("POST /actions/summarize_each: {STOPPED_LINE}")), "{log}");
+    assert!(!log.contains("sibling failed") && !log.contains("POST /actions/summarize_each failed"), "no sibling failed: {log}");
 }

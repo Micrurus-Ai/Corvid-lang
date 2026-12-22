@@ -105,8 +105,9 @@ pub enum Execution {
     /// A check stopped it before it ran.
     Refused { at_ms: u64, reason: String },
     /// It was stopped before it ended, by no failure of its own: the caller
-    /// of a stream went away. `reason` says so, and `items_sent` how many
-    /// items were sent before.
+    /// of a stream went away, or the person who started a run cancelled it.
+    /// `reason` says which, and `items_sent`, for a stream, how many items
+    /// were sent before.
     Cancelled {
         at_ms: u64,
         reason: String,
@@ -131,6 +132,10 @@ pub enum StreamEnded {
 
 /// Why a stream whose caller went away was stopped, on its call's record.
 pub const CALLER_LEFT: &str = "the caller left before the stream ended";
+
+/// Why a run that the person who started it cancelled ended, on its call's
+/// record.
+pub const PERSON_STOPPED: &str = "the person who started the run stopped it";
 
 impl StreamEnded {
     /// The state a run of an action that answered this stream ends in: the
@@ -169,6 +174,12 @@ impl Execution {
         } else {
             Execution::Succeeded { at_ms, result: reply, items_sent: None }
         }
+    }
+
+    /// A run that the person who started it cancelled before it ended
+    /// (cancel a run CR-1): not a failure, and what it did before is kept.
+    pub fn stopped_by_person(at_ms: u64) -> Self {
+        Execution::Cancelled { at_ms, reason: PERSON_STOPPED.into(), items_sent: None }
     }
 
     /// A run that did not answer: `detail` is the sentence the caller was
@@ -659,6 +670,11 @@ mod tests {
         assert_eq!(
             json(Execution::streamed(&StreamEnded::CallerLeft, 2, 9)),
             serde_json::json!({"status": "cancelled", "at_ms": 9, "reason": CALLER_LEFT, "items_sent": 2})
+        );
+        assert_eq!(
+            json(Execution::stopped_by_person(9)),
+            serde_json::json!({"status": "cancelled", "at_ms": 9, "reason": PERSON_STOPPED}),
+            "a run that sent no stream carries no count"
         );
         assert_eq!(json(Execution::answered(serde_json::json!(4), false, 9)), serde_json::json!({"status": "succeeded", "at_ms": 9, "result": 4}));
         // A record written before the count existed reads back as it was.
