@@ -35,17 +35,19 @@ pub(super) async fn parse_multipart_upload(
             let status = axum::http::StatusCode::from_u16(refusal.status).unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
             (status, axum::Json(refusal.body())).into_response()
         })?;
+    let [filename, content_type, size, bytes] = corvid_types::UPLOAD_FIELDS;
     let content = match received.content {
+        // A held file stays on disk until the program asks for its content.
         UploadContent::Held(file) => ("file".to_string(), Value::HeldUpload(Arc::new(file))),
-        UploadContent::Bytes(bytes) => ("bytes".to_string(), Value::Bytes(bytes)),
+        UploadContent::Bytes(content) => (bytes.to_string(), Value::Bytes(content)),
     };
     let upload = corvid_driver::StructValue::new(
         DefId(0),
         "Upload",
         vec![
-            ("filename".to_string(), Value::String(received.filename.into())),
-            ("content_type".to_string(), Value::String(received.content_type.into())),
-            ("size".to_string(), Value::Int(i64::try_from(received.size).unwrap_or(i64::MAX))),
+            (filename.to_string(), Value::String(received.filename.into())),
+            (content_type.to_string(), Value::String(received.content_type.into())),
+            (size.to_string(), Value::Int(i64::try_from(received.size).unwrap_or(i64::MAX))),
             content,
         ],
     );
