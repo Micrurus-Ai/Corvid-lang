@@ -333,6 +333,17 @@ pub(super) fn bad_request(kind: &str, detail: &str) -> ! {
 
 /// Print a refused request's 400 body and end the run.
 pub(super) fn answer_refused(body: &Value) -> ! {
+    answer_refused_text(&body.to_string())
+}
+
+/// Print a refused input's 400 body, each refused value as it was sent
+/// ([`corvid_public_json::refused_input::RefusedInput::to_json_text`]),
+/// and end the run.
+pub(super) fn answer_refused_input(refused: &corvid_public_json::refused_input::RefusedInput) -> ! {
+    answer_refused_text(&refused.to_json_text())
+}
+
+fn answer_refused_text(body: &str) -> ! {
     println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
@@ -1057,8 +1068,12 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, Sent::Form) };
         return form;
     }
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
-    let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { super::typed_json::native_value_from_json_every_refusal(&json, plan, plan_len, typeinfos) });
+    // Read keeping each number's text, so a refused number is answered as
+    // it was sent, as `corvid serve` answers it.
+    let sent = corvid_public_json::sent_json::SentJson::read(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
+        sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) })
+    });
     let body = match decoded {
         Ok(bits) => bits,
         // `corvid serve`'s answer to a body not of its type, from the one

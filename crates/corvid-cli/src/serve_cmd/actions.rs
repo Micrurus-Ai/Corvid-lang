@@ -420,13 +420,15 @@ fn decode_input(
         .to_ascii_lowercase();
     match media_type.as_str() {
         "application/json" => {
-            let json: serde_json::Value = if body.is_empty() && endpoint.params.is_empty() {
-                serde_json::json!({})
+            // Read keeping each number's text, so a refused number is
+            // answered as it was sent.
+            let sent = if body.is_empty() && endpoint.params.is_empty() {
+                corvid_public_json::sent_json::SentJson::from_value(serde_json::json!({}))
             } else {
-                serde_json::from_slice(body).map_err(|e| bad_request("invalid_json", &e.to_string()))?
+                corvid_public_json::sent_json::SentJson::read(body).map_err(|e| bad_request("invalid_json", &e.to_string()))?
             };
-            decode_json_input(endpoint, &json, types_by_id, rules)
-                .map_err(|refused| (StatusCode::BAD_REQUEST, Json(refused)).into_response())
+            sent.reading(|json| crate::action_calls::json_input_or_refusal(endpoint, json, types_by_id, rules))
+                .map_err(|refused| super::plain_answers::json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text()))
         }
         "application/x-www-form-urlencoded" => {
             let text = std::str::from_utf8(body).map_err(|_| bad_request("invalid_form", "form body must be UTF-8"))?;
@@ -436,7 +438,7 @@ fn decode_input(
             corvid_types::action_input::leave_out_form_own_fields(&mut given);
             decode_text_input(endpoint, &given, types_by_id, corvid_public_json::refused_input::Sent::ActionForm, rules).map_err(|refusal| match refusal {
                 TextInputRefusal::Unsupported(detail) => unsupported(&detail),
-                TextInputRefusal::RefusedFields(refused) => (StatusCode::BAD_REQUEST, Json(refused.to_json())).into_response(),
+                TextInputRefusal::RefusedFields(refused) => super::plain_answers::json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text()),
                 TextInputRefusal::RuleRefused(body) => (StatusCode::BAD_REQUEST, Json(body)).into_response(),
             })
         }

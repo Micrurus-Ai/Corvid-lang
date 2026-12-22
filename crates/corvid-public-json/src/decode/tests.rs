@@ -631,3 +631,34 @@ fn a_refusal_is_named_as_a_page_names_its_field() {
     let first = decode(&json!({"host": {"name": "Ada", "unit_price": 1}, "seats": "six"}), &booking, &by_id, UnknownFields::Reject, &mut builder).unwrap_err();
     assert_eq!((first.path.as_str(), first.label.as_deref()), ("seats", Some("How many seats")));
 }
+
+/// A number refused for an `Int` is named as it was sent, never as the
+/// float it was read into: `1e-500` is not `0.0`, `1.00000000000000001`
+/// is a fraction, and a whole number too large is shown whole. The value
+/// carried is the JSON as sent.
+#[test]
+fn a_refused_number_is_named_as_it_was_sent() {
+    let refused = |text: &str| {
+        let sent = crate::sent_json::SentJson::read(text.as_bytes()).unwrap();
+        let mut builder = Counting::default();
+        sent.reading(|json| decode_every_refusal(json, &Type::Int, &HashMap::new(), UnknownFields::Reject, &mut builder)).expect_err("refused")
+    };
+    for (number, found, as_sent) in [
+        ("1e-500", "the fractional number 1e-500", Some("1e-500")),
+        ("1.00000000000000001", "the fractional number 1.00000000000000001", Some("1.00000000000000001")),
+        ("18446744073709551617", "the out-of-range integer 18446744073709551617", Some("18446744073709551617")),
+        ("9223372036854775808", "the out-of-range integer 9223372036854775808", None),
+        ("2.0", "2.0, a whole number written with a decimal point", None),
+        ("2.000", "2.000, a whole number written with a decimal point", Some("2.000")),
+        ("1e2", "1e2, a whole number written with an exponent", Some("1e2")),
+        ("1.5", "the fractional number 1.5", None),
+    ] {
+        let error = refused(number);
+        assert_eq!(error.found, found, "`{number}`");
+        assert_eq!(error.value_as_sent.as_deref(), as_sent, "`{number}`");
+    }
+    // `-0` is a whole number written plainly, which an `Int` takes.
+    let sent = crate::sent_json::SentJson::read(b"-0").unwrap();
+    let mut builder = Counting::default();
+    assert!(sent.reading(|json| decode(json, &Type::Int, &HashMap::new(), UnknownFields::Reject, &mut builder)).is_ok());
+}

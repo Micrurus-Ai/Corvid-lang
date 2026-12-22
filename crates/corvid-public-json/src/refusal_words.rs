@@ -106,13 +106,16 @@ impl Why {
     }
     /// Why text sent for an `Int` is refused: it is not a whole number,
     /// or it is one written in a way an `Int` is not.
+    ///
+    /// The text is read exactly ([`crate::number_text`]), a JSON body's
+    /// number as a query's text, so a whole number too large is told the
+    /// range however it was written.
     pub fn not_a_whole_number(text: &str) -> Self {
-        let digits = text.strip_prefix('-').unwrap_or(text);
-        let all_digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
-        Why::NotA(match digits.split_once('.') {
-            Some((whole, point)) if all_digits(whole) && all_digits(point) && point.bytes().all(|byte| byte == b'0') => Kind::WholeNumberWithoutAPoint,
-            None if all_digits(digits) => Kind::WholeNumberInRange,
-            _ => Kind::WholeNumber,
+        use crate::number_text::{NumberText, Written};
+        Why::NotA(match crate::number_text::read(text) {
+            NumberText::WholeOutOfRange => Kind::WholeNumberInRange,
+            NumberText::Whole(_, Written::WithAPoint) => Kind::WholeNumberWithoutAPoint,
+            NumberText::Whole(..) | NumberText::Fraction | NumberText::NotANumber => Kind::WholeNumber,
         })
     }
 

@@ -134,6 +134,18 @@ fn a_whole_number_written_with_a_point_is_not_called_out_of_range() {
     assert!(too_large.found.starts_with("the out-of-range integer"), "{}", too_large.found);
 }
 
+/// `T.from_json(text)` names a refused number as the text wrote it, never
+/// as the float it was read into.
+#[test]
+fn from_json_names_a_refused_number_as_it_was_written() {
+    let found = |text: &str| decode_public_json_text(text, &Type::Int, &HashMap::new(), UnknownFields::Ignore).unwrap_err().found;
+    assert_eq!(found("1e-500"), "the fractional number 1e-500");
+    assert_eq!(found("1.00000000000000001"), "the fractional number 1.00000000000000001");
+    assert_eq!(found("18446744073709551617"), "the out-of-range integer 18446744073709551617");
+    assert_eq!(found("1e2"), "1e2, a whole number written with an exponent");
+    assert_eq!(found(" 2.000 "), "2.000, a whole number written with a decimal point");
+}
+
 #[test]
 fn result_uses_ok_and_err_keys() {
     let ty = Type::Result(Box::new(Type::Int), Box::new(Type::String));

@@ -15,7 +15,7 @@ use corvid_public_json::calc_rule_answers::{rules_not_checked, rules_refused_inp
 use corvid_public_json::refused_input::{error_code, RefusedInput, Sent, WhichRules};
 use corvid_public_json::{PassedOver, MOST_REFUSED};
 
-use super::route_runner_exports::{answer_envelope, answer_refused};
+use super::route_runner_exports::{answer_envelope, answer_refused, answer_refused_input};
 
 /// Add each value inside `value` that a calc rule refuses to `refused`, at
 /// its place under `root`, outermost first, until `refused` holds
@@ -92,7 +92,7 @@ pub(super) unsafe fn answer_refused_with_rules(mut refused: RefusedInput, sent: 
         Ok(also) => also.add_to_input(sent, &mut refused),
         Err(sentence) => not_checked(&sentence),
     }
-    answer_refused(&refused.to_json())
+    answer_refused_input(&refused)
 }
 
 /// Run the rule of each value a failed decode passed over, on the value
@@ -140,7 +140,7 @@ pub(super) unsafe fn hold_route_value(value: i64, plan: *const u8, plan_len: i64
         route_rule_not_checked(&sentence);
     }
     if let Some(input) = rules_refused_input(error_code(sent, WhichRules::OnlyOwn), sent, &refused) {
-        answer_refused(&input.to_json());
+        answer_refused_input(&input);
     }
 }
 
@@ -195,7 +195,7 @@ pub(super) fn hold_action_inputs(sent: Sent) {
         }
     }
     if let Some(input) = rules_refused_input(error_code(sent, WhichRules::OnlyOwn), sent, &refused) {
-        answer_refused(&input.to_json());
+        answer_refused_input(&input);
     }
 }
 
