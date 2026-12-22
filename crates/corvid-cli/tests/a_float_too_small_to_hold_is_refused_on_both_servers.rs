@@ -111,13 +111,10 @@ fn ask_both(served: &Running, built: &Running, method: &str, path: &str, content
     from_serve
 }
 
-/// The first refused entry of a refusal, its `value` read as `null`: the
-/// number as it was sent may be too large for this reader to hold
-/// (`1e400`), and is held as text by [`value_text`].
+/// The first refused entry of a refusal, the answer read whole by
+/// serde_json, as a generated Rust client reads it.
 fn first_refused(answer: &Answer) -> serde_json::Value {
-    let value = value_text(&answer.body);
-    let text = answer.body.replace(&format!("\"value\":{value}"), "\"value\":null");
-    let body: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|_| panic!("JSON: {answer:?}"));
+    let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("JSON: {answer:?}"));
     body["refused"][0].clone()
 }
 
@@ -198,7 +195,9 @@ fn a_float_too_small_to_hold_is_refused_on_both_servers() {
         if content_type == "application/json" {
             let refused = first_refused(&answer);
             assert_eq!(refused["message"], TOO_LARGE, "{method} {path} {body}: {answer:?}");
-            assert_eq!(value_text(&answer.body), "1e400", "{method} {path} {body}: {}", answer.body);
+            // No 64-bit float reader reads `1e400` back: `value` is left
+            // out, and `found` names it.
+            assert!(!answer.body.contains("\"value\":"), "{method} {path} {body}: {}", answer.body);
             assert_eq!(refused["found"], "the number 1e400, too large to hold", "{method} {path} {body}");
         }
     }

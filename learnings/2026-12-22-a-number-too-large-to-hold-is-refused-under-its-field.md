@@ -11,8 +11,10 @@ type Reading:
 Sending `{"level": 1e400, "count": 1}` is answered `400`, with the refused entry:
 
 ```json
-{"path":"level", "found":"the number 1e400, too large to hold", "message":"Write a number between -1.7976931348623157e308 and 1.7976931348623157e308.", "value":1e400, ...}
+{"path":"level", "found":"the number 1e400, too large to hold", "message":"Write a number between -1.7976931348623157e308 and 1.7976931348623157e308.", ...}
 ```
+
+The entry has no `value`: a JSON reader such as serde_json cannot read `1e400` back and would refuse the whole answer, so `found` names the number as it was sent instead. A refusal's `value` is left out for that reason wherever it would hold such a number, so every answer reads with serde_json.
 
 and `{"level": 1.5, "count": 1e400}` is refused at `count` with `Write a whole number between -9223372036854775808 and 9223372036854775807.`
 

@@ -6,8 +6,10 @@
 //!
 //! The same bodies go to both servers, as a route's body, as an action's
 //! parameters and as an action's whole input, and the answers are compared
-//! whole: status, content type and the text of the body. Then the entry is
-//! held to its field, the number as it was sent, and the sentence a query
+//! whole: status, content type and the text of the body. Then the answer is
+//! read with serde_json, as a generated Rust client reads it, and the entry
+//! is held to its field, a `found` that names the number as it was sent, no
+//! `value` (no 64-bit float reader reads it back), and the sentence a query
 //! of that number is told. A body that is not JSON is still `invalid_json`.
 
 mod serve_support;
@@ -110,29 +112,10 @@ fn ask_both(served: &Running, built: &Running, method: &str, path: &str, body: &
     from_serve
 }
 
-/// The answer read as JSON, each `value` read as `null`: it is the number
-/// as it was sent, too large for this reader to hold, and is held as text
-/// by [`value_text`].
+/// The whole answer read as JSON by serde_json, the reader a generated
+/// Rust client reads a refusal with: every refusal must read.
 fn json(answer: &Answer) -> serde_json::Value {
-    let mut body = answer.body.clone();
-    let mut from = 0;
-    while let Some(at) = body[from..].find("\"value\":") {
-        let start = from + at;
-        let length = value_text(&body[start..]).len();
-        let value = start + "\"value\":".len();
-        body.replace_range(value..value + length, "null");
-        from = value;
-    }
-    serde_json::from_str(&body).unwrap_or_else(|_| panic!("JSON: {answer:?}"))
-}
-
-/// The text of the first refused entry's `value`, exactly as the answer
-/// writes it.
-fn value_text(body: &str) -> &str {
-    let start = body.find("\"value\":").unwrap_or_else(|| panic!("a `value` in {body}")) + "\"value\":".len();
-    let rest = &body[start..];
-    let end = rest.find([',', '}']).unwrap_or(rest.len());
-    &rest[..end]
+    serde_json::from_str(&answer.body).unwrap_or_else(|error| panic!("serde_json reads the answer ({error}): {answer:?}"))
 }
 
 /// Numbers too large for a `Float` and for an `Int`.
@@ -175,14 +158,10 @@ fn a_number_too_large_to_hold_is_refused_under_its_field_on_both_servers() {
                 assert_eq!(refused.as_array().map(Vec::len), Some(1), "POST {place} {sent}: {answer:?}");
                 assert_eq!(refused[0]["path"], field, "POST {place} {sent}: {answer:?}");
                 assert_eq!(refused[0]["message"], json(&in_query)["refused"][0]["message"], "POST {place} {sent}: {answer:?}");
-                // The value is the number as it was sent, unless it is
-                // longer than an entry shows (200 characters); `found`
-                // names it either way.
-                if number.len() <= 200 {
-                    assert_eq!(value_text(&answer.body), number, "POST {place} {sent}: the value is the number sent");
-                } else {
-                    assert!(!answer.body.contains("\"value\":"), "POST {place} {sent}: {answer:?}");
-                }
+                // No JSON reader of 64-bit floats reads the number back, so
+                // the entry leaves `value` out, never writing the zero it
+                // was read as; `found` names the number as it was sent.
+                assert!(!answer.body.contains("\"value\":"), "POST {place} {sent}: {answer:?}");
                 let found = refused[0]["found"].as_str().unwrap_or_default().to_string();
                 assert!(found.contains(&number), "POST {place} {sent}: {found}");
             }
