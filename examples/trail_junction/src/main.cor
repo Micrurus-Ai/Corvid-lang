@@ -45,5 +45,6 @@ test junction_links_named_arrows_to_their_trail_descriptions:
 traces: none
 
 server trail_junction:
+    page language: "en"
     route GET "/" -> html:
         return junction_page()

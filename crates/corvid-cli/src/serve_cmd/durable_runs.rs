@@ -45,8 +45,8 @@ const LEASE_TTL_MS: u64 = 60_000;
 const LEASE_RENEW_EVERY: Duration = Duration::from_secs(20);
 /// How long the worker sleeps when no run is ready.
 const IDLE: Duration = Duration::from_millis(500);
-/// The largest reply body a finished run keeps.
-const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
+/// The largest reply body a finished run keeps: the same for every run.
+use super::action_runs::RESULT_LIMIT_BYTES;
 
 /// One durable run, as it is stored.
 #[derive(Debug, Clone)]
@@ -511,7 +511,8 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     heartbeat.abort();
     recorder.abort();
     // A run asked to stop ends cancelled, unless it finished first (cancel
-    // a run CR-1): it neither waits again nor retries.
+    // a run CR-1): it neither waits again nor retries. Its record and log
+    // were written where it stopped (`actions::run_with`).
     let finished_first = matches!(&admitted, super::actions::JobRun::Ended { ended: corvid_runtime::run_progress::RunState::Succeeded, .. });
     if progress.cancel_requested() && !finished_first {
         runs.record_groups(&run.run, &progress.snapshot().groups, true);
@@ -580,8 +581,9 @@ pub(super) fn reachable(
 /// Cancel a durable run (cancel a run CR-1). One busy in this process is
 /// asked to stop at its next call and answers `202`; one queued or waiting
 /// is cancelled in the queue, so no worker takes it again, and ends now; one
-/// that ended is left as it is. The latter two answer `200`.
-pub(super) fn cancel(runs: &DurableRuns, run: &DurableRun) -> Response {
+/// that ended is left as it is. The latter two answer `200`. Either way its
+/// call's record says `cancelled` once it stops.
+pub(super) fn cancel(state: &ServeState, runs: &DurableRuns, run: &DurableRun) -> Response {
     let mut status = StatusCode::OK;
     if run.ended.is_none() {
         // Under the lock a worker takes to start the run (see `run_one`).
@@ -594,6 +596,7 @@ pub(super) fn cancel(runs: &DurableRuns, run: &DurableRun) -> Response {
             None => {
                 let _ = runs.queue.cancel(&run.job);
                 runs.end(&run.run, "cancelled", super::action_runs::CANCELLED_STATUS, &super::action_runs::cancelled_result());
+                super::activity_log::stopped_by_person(state, run.activity.as_deref());
             }
         }
     }

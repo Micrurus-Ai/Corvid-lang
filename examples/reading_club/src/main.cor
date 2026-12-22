@@ -46,5 +46,6 @@ agent reading_list() -> String:
 traces: none
 
 server reading_club:
+    page language: "en"
     route GET "/" -> html requires permission("books.nominate"):
         return reading_list()

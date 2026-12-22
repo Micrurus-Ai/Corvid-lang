@@ -451,7 +451,7 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered | page_language)+ DEDENT
 
 # Durable action runs: how long a finished durable run's result stays
 # readable, at most once per server. A program with an action that can reach
@@ -472,6 +472,14 @@ runs_at_once      ::= 'runs' 'at' 'once' ':' INT
 # most once per server. Without it, a key on an action call is refused.
 # `retries` and `answered` are contextual.
 retries_answered  ::= 'retries' 'answered' 'for' ':' INT duration_unit
+
+# The language the server's pages are written in, a BCP 47 tag read as a
+# `Locale` is (E0743 for a tag that is not one), at most once per server.
+# Each page the server sends whose `<html>` says no `lang` is given this
+# one; a page that says its own keeps it. A server whose routes answer
+# `html` and that says no language is warned about (W0702).
+# `page` and `language` are contextual.
+page_language     ::= 'page' 'language' ':' STRING
 
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?

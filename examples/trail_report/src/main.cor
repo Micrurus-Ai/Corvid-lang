@@ -20,6 +20,7 @@ test suggestions_escape_text_and_reference_the_named_list:
 traces: none
 
 server trail_report:
+    page language: "en"
     route GET "/" -> html:
         return report_page()
 

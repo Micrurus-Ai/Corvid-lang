@@ -886,6 +886,7 @@ impl<'a> Lowerer<'a> {
             runs_kept_ms: s.runs_kept.as_ref().and_then(|retention| corvid_types::run_retention::kept_millis(retention).ok()),
             retries_answered_ms: s.retries_answered.as_ref().and_then(|kept| corvid_types::run_retention::retries_answered_millis(kept).ok()),
             runs_at_once: s.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
+            page_language: s.page_language.as_ref().map(|declared| declared.tag.clone()),
             span: s.span,
         }
     }

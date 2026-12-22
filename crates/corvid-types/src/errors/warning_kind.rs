@@ -58,6 +58,11 @@ pub enum TypeWarningKind {
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
     /// It compiles for the same period.
     LambdaKeywordDeprecated,
+    /// A server whose routes answer `html` and that does not say what
+    /// language its pages are written in, so a page with no `lang` of its
+    /// own leaves a screen reader to guess the voice. A warning, not an
+    /// error, for the period `docs/stability.md` gives.
+    PagesSayNoLanguage { server: String },
 }
 
 impl TypeWarningKind {
@@ -78,6 +83,7 @@ impl TypeWarningKind {
             Self::FnKeywordDeprecated { .. } => "W0211",
             Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
+            Self::PagesSayNoLanguage { .. } => "W0702",
         }
     }
 }
@@ -143,6 +149,9 @@ impl TypeWarningKind {
             Self::FnKeywordDeprecated { name } => format!("`fn` is now `calc`: write `calc {name}`"),
             Self::UnusedParameter { function, parameter } => format!("`{function}` never uses its parameter `{parameter}`"),
             Self::LambdaKeywordDeprecated => "a lambda is written without `fn` now: `x -> ...` or `(a, b) -> ...`".to_string(),
+            Self::PagesSayNoLanguage { server } => format!(
+                "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
+            ),
         }
     }
 
@@ -184,6 +193,9 @@ impl TypeWarningKind {
             Self::UnusedParameter { parameter, .. } => Some(format!(
                 "remove it, or name it `_{parameter}` to say it is unused on purpose"
             )),
+            Self::PagesSayNoLanguage { .. } => Some(
+                "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
+            ),
         }
     }
 }

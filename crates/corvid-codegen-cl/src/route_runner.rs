@@ -54,6 +54,9 @@ pub struct RunnerRoute {
     /// checks its bytes are that format and the server sends them raw
     /// (`docs/proposals/built-servers-answer-with-media.md`).
     pub media: Option<corvid_ast::MediaName>,
+    /// The language its server's pages are written in (`page language:`),
+    /// which the runner writes on a page that does not say its own.
+    pub page_language: Option<String>,
 }
 
 /// A `live` declaration, as the runner evaluates it: the delivered table's
@@ -200,6 +203,8 @@ pub struct RunnerUpload {
     pub max_bytes: u64,
     /// The media types the contract advertises for the format.
     pub accepted_mime: Vec<String>,
+    /// `disk_over_mb`: a file past this size is held on disk.
+    pub disk_over_bytes: Option<u64>,
 }
 
 impl RunnerBody {
@@ -231,11 +236,14 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
     let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
     let mut routes = Vec::new();
     let mut refused = Vec::new();
-    for route in ir.servers.iter().flat_map(|server| &server.routes) {
-        let label = format!("{} {}", method_name(route.method), route.path);
-        match runner_route(ir, route, &plain) {
-            Ok(runner) => routes.push(runner),
-            Err(reason) => refused.push(format!("route `{label}`: {reason}")),
+    for server in &ir.servers {
+        for route in &server.routes {
+            let label = format!("{} {}", method_name(route.method), route.path);
+            match runner_route(ir, route, &plain) {
+                // A page is written in its server's language.
+                Ok(runner) => routes.push(RunnerRoute { page_language: server.page_language.clone(), ..runner }),
+                Err(reason) => refused.push(format!("route `{label}`: {reason}")),
+            }
         }
     }
     for action in &ir.actions {
@@ -268,10 +276,20 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
     if agent.params.iter().any(|param| is_caller(&param.ty)) && !action.policy.requires_auth() {
         return Err("it reads its caller but requires no sign-in".into());
     }
-    if matches!(agent.return_ty, Type::Stream(_)) {
-        return Err("an action that answers a stream runs under `corvid serve` only for now".into());
-    }
-    if !crate::native_json_encodable_type(&agent.return_ty, &ir.types) {
+    // A stream is answered item by item, as a route's is.
+    let stream = match &agent.return_ty {
+        Type::Stream(item) => {
+            if !crate::native_json_encodable_type(item, &ir.types) {
+                return Err(format!("its stream's items, `{}`, have no native JSON form", corvid_ir::type_name_among(&ir.types, item)));
+            }
+            if action.approval.is_some() {
+                return Err("an action behind `@approval` that answers a stream runs under `corvid serve` only for now".into());
+            }
+            true
+        }
+        _ => false,
+    };
+    if !stream && !crate::native_json_encodable_type(&agent.return_ty, &ir.types) {
         return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &agent.return_ty)));
     }
     let inputs: Vec<_> = agent.params.iter().filter(|param| !is_caller(&param.ty)).collect();
@@ -297,7 +315,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         path: format!("{ACTIONS_PATH}{}", action.name),
         handler: agent.name.clone(),
         page: false,
-        stream: false,
+        stream,
         path_fields: Vec::new(),
         query_fields: None,
         body: Some(RunnerBody::Action),
@@ -318,6 +336,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         live: None,
         verified: None,
         media: None,
+        page_language: None,
     })
 }
 
@@ -410,7 +429,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media, page_language: None })
 }
 
 /// The policy an upload route's runner reads its file under, or what about
@@ -426,12 +445,9 @@ fn runner_upload(route: &IrRoute) -> Result<Option<RunnerUpload>, String> {
     let Some(max_bytes) = policy.max_bytes else {
         return Err("internal compiler error: the upload route has no size limit".into());
     };
-    if policy.disk_over_bytes.is_some() {
-        return Err("an upload held on disk (`disk_over_mb`) runs under `corvid serve` only for now".into());
-    }
     let format = route.upload_format.clone();
     let accepted_mime = corvid_abi::app_contract::resolved_mime_for_upload(format.as_deref().unwrap_or(""), &policy.mime);
-    Ok(Some(RunnerUpload { format, max_bytes, accepted_mime }))
+    Ok(Some(RunnerUpload { format, max_bytes, accepted_mime, disk_over_bytes: policy.disk_over_bytes }))
 }
 
 /// A `live` declaration as the runner evaluates it, or what about it a
@@ -505,10 +521,11 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 },
                 "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor, "order": live.order })),
                 "upload": match &route.body {
-                    Some(RunnerBody::Upload(upload)) => Some(serde_json::json!({ "format": upload.format, "max_bytes": upload.max_bytes, "accepted_mime": upload.accepted_mime })),
+                    Some(RunnerBody::Upload(upload)) => Some(serde_json::json!({ "format": upload.format, "max_bytes": upload.max_bytes, "accepted_mime": upload.accepted_mime, "disk_over_bytes": upload.disk_over_bytes })),
                     _ => None,
                 },
                 "media": route.media,
+                "page_language": route.page_language,
                 "verified": route.verified.as_ref().map(|clause| serde_json::json!({ "scheme": clause.scheme, "secret": clause.secret, "window_secs": clause.window_secs })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {

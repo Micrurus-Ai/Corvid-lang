@@ -79,6 +79,7 @@ A server that declares `retries answered for: 24 hours` keeps each action call's
 ```
 
 - **`state`:** `running`, or for a durable run `queued` or `waiting` (with `waiting: {reason, finished, total, next_check_ms}` while its provider's batch runs). It ends as `succeeded`, `failed` or `cancelled`.
+  - A run of an action that returns `Stream<T>` is `running` until its stream ends, and then ends as the stream did: `succeeded` after its `completed` event, `failed` after its `failed` event, and `cancelled` when its person cancels it. Its `result.body` is, for now, the stream's events as text.
 - **`groups`:** one entry per fan-out. Pending items are `total` minus `running` and the three ended counts. A nested fan-out names its `parent` group and branch.
 - **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered.
 
@@ -102,6 +103,14 @@ A cancelled run ends with `"state": "cancelled"`, and its result is:
 ```
 
 Its branch counts are kept: cancelled branches count in `cancelled`. Nothing a cancelled run did is undone. Its steps are in its activity record, where an undoable action offers undo as always.
+
+The person's record of the call (`GET /__activity`) says the same, never `failed`:
+
+```json
+{"status": "cancelled", "at_ms": 1766400000000, "reason": "the person who started the run stopped it"}
+```
+
+The server's log says `POST /actions/<name>: stopped, because the person who started the run cancelled it`.
 
 ## Who may read or cancel a run
 

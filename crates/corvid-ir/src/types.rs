@@ -258,6 +258,9 @@ pub struct IrServer {
     pub retries_answered_ms: Option<u64>,
     /// `runs at once:` (durable run concurrency DC-1), checked to 1..=256.
     pub runs_at_once: Option<u32>,
+    /// `page language: "fr"`, checked as a `Locale` is: the language both
+    /// servers write on a page that does not say its own.
+    pub page_language: Option<String>,
     pub span: Span,
 }
 
