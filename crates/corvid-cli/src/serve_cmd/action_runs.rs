@@ -70,9 +70,24 @@ pub(super) fn stopped_by_person<E>(progress: Option<&RunProgress>, outcome: &Res
 /// The answer of a run its person cancelled, with the plain line the
 /// server's log keeps for it: the person stopped it, and nothing failed.
 pub(super) fn stopped_response(route: &str) -> Response {
-    eprintln!("corvid serve: {route}: stopped, because the person who started the run cancelled it");
+    log_stopped(route);
     let status = StatusCode::from_u16(CANCELLED_STATUS).unwrap_or(StatusCode::OK);
     (status, Json(cancelled_result())).into_response()
+}
+
+/// The line the server's log keeps for a run of `route` its person
+/// cancelled, whether it stopped at a call or part-way through its stream:
+/// the person stopped it, and nothing failed.
+pub(super) fn log_stopped(route: &str) {
+    eprintln!("corvid serve: {route}: stopped, because the person who started the run cancelled it");
+}
+
+/// Whether a run's stream that ended `ended` was stopped by the person who
+/// started the run (cancel a run CR-1): they asked, through `progress`, and
+/// the stream did not complete first. The one rule for the stream's record
+/// and the server's log.
+pub(super) fn stream_stopped_by_person(progress: Option<&RunProgress>, ended: &corvid_runtime::activity::StreamEnded) -> bool {
+    progress.is_some_and(RunProgress::cancel_requested) && *ended != corvid_runtime::activity::StreamEnded::Completed
 }
 
 /// The HTTP status a cancelled run's result carries.

@@ -450,6 +450,39 @@ async fn a_streamed_actions_run_ends_with_its_stream() {
     assert_eq!(record["execution"]["items_sent"], 1, "{record}");
 }
 
+/// The server's log tells a streamed run its person cancelled part-way from
+/// a stream that failed: the first logs the person's stop and no failure,
+/// as a run that is not a stream does; the second still logs a failure.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streamed_run_its_person_cancelled_is_logged_as_stopped() {
+    let (provider, served, ana, _) = serve().await;
+    let failure_line = "POST /actions/tell failed";
+
+    let receipt = start(&served, "tell", json!({"items": ["held", "two", "three"]}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    provider_called(&provider, 1).await;
+    let (cancel_path, headers) = (format!("/runs/{run}/cancel"), ana.clone());
+    let (status, _, cancelling) = blocking(served.port, move |port| request(port, "POST", &cancel_path, "", &headers)).await.unwrap();
+    assert_eq!(status, 202, "{cancelling}");
+    provider.release.notify_one();
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "cancelled", "{last}");
+    let log = served.log_once_it_holds(STOPPED_LINE);
+    assert!(log.contains(&format!("POST /actions/tell: {STOPPED_LINE}")), "the person's stop is logged: {log}");
+    assert!(!log.contains(failure_line), "nothing failed: {log}");
+
+    // A stream that really fails is still logged as a failure, and not as
+    // anyone's stop.
+    let receipt = start(&served, "tell", json!({"items": ["one", "fail", "three"]}), &ana).await;
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "failed", "{last}");
+    let log = served.log_once_it_holds(failure_line);
+    assert_eq!(log.matches(failure_line).count(), 1, "the failure is logged once: {log}");
+    assert_eq!(log.matches(STOPPED_LINE).count(), 1, "only the cancelled run was logged as stopped: {log}");
+}
+
 /// A streamed run whose items come to more than a run keeps (8 MB) runs to
 /// its end and ends as its stream did, with the count of what it sent and
 /// that the items were not kept, never `cancelled` and never "the caller
