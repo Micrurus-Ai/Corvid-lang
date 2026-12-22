@@ -926,8 +926,13 @@ fn the_image_builds_only_from_an_archive_its_release_vouches_for() {
         .map(|line| line.trim_end().trim_end_matches('\\'))
         .collect::<Vec<_>>()
         .join(" ")
-        .replace("/opt", &opt.display().to_string())
-        .replace("/tmp/", &format!("{}/", work.path().display()));
+        // One pass over the stage's own paths: on Linux the test's folder is
+        // itself under `/tmp/`, so replacing one after the other would
+        // rewrite the first replacement.
+        .replace("/opt", "\u{1}opt")
+        .replace("/tmp/", "\u{1}tmp/")
+        .replace("\u{1}opt", &opt.display().to_string())
+        .replace("\u{1}tmp/", &format!("{}/", work.path().display()));
 
     // A release folder holding the archive and its checksums.
     let release = work.path().join("release");
