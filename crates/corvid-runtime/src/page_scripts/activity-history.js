@@ -87,11 +87,19 @@ function errorText(error) {
     return "the action's declared error";
 }
 
+// How many items a call that answered a stream sent, when it did.
+function itemsSent(execution) {
+    const n = execution.items_sent;
+    if (typeof n !== "number") return "";
+    return " (" + n + (n === 1 ? " item" : " items") + " sent)";
+}
+
 function result(execution) {
     switch (execution?.status) {
-        case "succeeded": return "Done";
-        case "failed": return "Failed: " + errorText(execution.error);
+        case "succeeded": return "Done" + itemsSent(execution);
+        case "failed": return "Failed: " + errorText(execution.error) + itemsSent(execution);
         case "refused": return "Not run: " + execution.reason;
+        case "cancelled": return "Stopped: " + execution.reason + itemsSent(execution);
         default: return "Not run yet";
     }
 }

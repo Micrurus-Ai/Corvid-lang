@@ -101,7 +101,8 @@ pub(super) fn refused(state: &ServeState, id: Option<&str>, reason: &str) {
 
 /// What the run of `agent` did, on the call's record: its result, its
 /// declared error, a failure in public words, or, when an `approve` inside
-/// it queued, the approval it waits for.
+/// it queued, the approval it waits for. A run that answered a stream is
+/// recorded when the stream ends, by [`stream_ends`].
 pub(super) fn ran(state: &ServeState, id: Option<&str>, agent: &str, outcome: &Result<Value, RunError>) {
     let Some(id) = id else { return };
     if let Err(RunError::Interp(error)) = outcome {
@@ -111,6 +112,17 @@ pub(super) fn ran(state: &ServeState, id: Option<&str>, agent: &str, outcome: &R
         }
     }
     logged(state.activity.set_execution(id, &execution_of(state, agent, outcome)));
+}
+
+/// What ends the record of a call that answered a stream: the record stays
+/// pending while the stream is sent, and is written once it ends, in the
+/// words a built server writes it in ([`Execution::streamed`]).
+pub(super) fn stream_ends(state: &Arc<ServeState>, id: Option<String>) -> Option<super::route_stream::OnStreamEnd> {
+    let id = id?;
+    let state = Arc::clone(state);
+    Some(Box::new(move |ended, items_sent| {
+        logged(state.activity.set_execution(&id, &Execution::streamed(&ended, items_sent, super::epoch_ms())));
+    }))
 }
 
 /// A succeeded reversible run's change: the rows it wrote, kept for undo,
