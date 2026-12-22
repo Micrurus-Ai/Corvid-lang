@@ -7,7 +7,8 @@ use std::process::Command;
 
 #[test]
 fn verify_the_install_with_the_commands_in_the_book() {
-    let page = include_str!("../../../docs/book/01-install.md");
+    // A Windows checkout may give the page `\r\n` line endings.
+    let page = include_str!("../../../docs/book/01-install.md").replace("\r\n", "\n");
     let (_, section) = page
         .split_once("\n## Verify the install\n")
         .expect("install check");

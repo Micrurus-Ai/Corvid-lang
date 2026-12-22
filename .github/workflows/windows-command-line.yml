@@ -1,0 +1,42 @@
+name: windows-command-line
+
+# The command line's own tests, every one of them, on Windows. Windows is a
+# platform the release ships, and these tests start servers, build programs,
+# pipe output and walk paths, which is where Windows differs. A first run
+# (2026-12-22) found a built server's probes leaving their traces behind and
+# a test that read the book with Unix line endings.
+#
+# The whole suite takes about two hours on a Windows runner, most of it
+# compiling, so it runs nightly and on request, not on every push. The
+# focused Windows checks in ci.yml still run on every push to main.
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-command-line
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  command-line:
+    name: The command line's tests on Windows
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # Built programs link the native runtime, and the Python tests load
+      # the `corvid_python` plugin beside the test binary.
+      - name: Build the native runtime and the Python plugin
+        run: cargo build --locked -p corvid-native-runtime -p corvid-python
+
+      - name: cargo test -p corvid-cli
+        run: cargo test --locked -p corvid-cli --no-fail-fast
