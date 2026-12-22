@@ -62,7 +62,14 @@ pub(super) fn holding_rules<E>(
 /// answer.
 pub(super) fn refused_values(mut refused: RefusedInput, sent: Sent, by_rules: &corvid_vm::AlsoRefused) -> Response {
     by_rules.add_to_input(sent, &mut refused);
-    (StatusCode::BAD_REQUEST, Json(refused.to_json())).into_response()
+    json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text())
+}
+
+/// `text`, JSON already written, as the answer with `status`: what
+/// [`Json`] would answer for it, with each refused value as it was sent
+/// ([`RefusedInput::to_json_text`]).
+pub(super) fn json_text_answer(status: StatusCode, text: String) -> Response {
+    (status, [(axum::http::header::CONTENT_TYPE, "application/json")], text).into_response()
 }
 
 /// 400 for a JSON body that does not match the route's declared type.

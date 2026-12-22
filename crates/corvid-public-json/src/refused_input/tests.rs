@@ -497,3 +497,28 @@ fn request_text_is_refused_by_why_and_never_by_a_sentence() {
     assert_eq!((twice.message().as_str(), twice.found()), ("Give one value here.", "1"));
     assert_eq!(RefusedInput::new("invalid_query", Vec::new()), None);
 }
+
+/// An entry's `value` is written as it was sent, a number a
+/// `serde_json::Value` would write as another number among them, and an
+/// answer with none such is written as the `Value` writes it.
+#[test]
+fn an_answer_writes_each_refused_value_as_it_was_sent() {
+    let sent = crate::sent_json::SentJson::read(br#"{"a": 1e-500, "b": "x"}"#).unwrap();
+    let (tiny, text) = sent.reading(|json| {
+        let refused = |path: &str, at: &serde_json::Value| JsonDecodeError::new(path, "Int", "found").of_value(at);
+        (refused("a", &json["a"]), refused("b", &json["b"]))
+    });
+    let answer = RefusedInput::new("invalid_body", vec![Refused::from_decoder(Sent::Body, &tiny), Refused::from_decoder(Sent::Body, &text)]).unwrap();
+    let written = answer.to_json_text();
+    // The same answer as the `Value` form, with the number as sent.
+    let mut expected = answer.to_json();
+    assert!(expected["refused"][0].get(VALUE_KEY).is_none(), "the `Value` form names no other number: {expected}");
+    expected["refused"][0][VALUE_KEY] = serde_json::json!("PLACE");
+    let expected = expected.to_string().replace("\"PLACE\"", "1e-500");
+    assert_eq!(written, expected);
+    assert!(written.contains(r#""value":1e-500}"#), "{written}");
+    assert!(written.contains(r#""value":"x"}"#), "{written}");
+
+    let plain = RefusedInput::new("invalid_body", vec![Refused::from_decoder(Sent::Body, &text)]).unwrap();
+    assert_eq!(plain.to_json_text(), plain.to_json().to_string());
+}

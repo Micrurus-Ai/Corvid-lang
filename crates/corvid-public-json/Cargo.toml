@@ -16,7 +16,10 @@ corvid-currency = { workspace = true }
 corvid-time = { workspace = true }
 corvid-decimal = { workspace = true }
 corvid-crypto = { workspace = true }
-serde_json = { workspace = true }
+serde = { workspace = true }
+# `raw_value` writes a number in a refusal as it was sent (`sent_json`);
+# it only adds a type, so turning it on changes nothing else in the build.
+serde_json = { workspace = true, features = ["raw_value"] }
 
 [dev-dependencies]
 # Checks that the published Duration pattern is the parser's own rule.

@@ -37,6 +37,10 @@ pub struct JsonDecodeError {
     /// decoder sets it where it refuses a value; a refusal's entry writes
     /// it as `value`.
     pub value: Option<J>,
+    /// `value` as the JSON text that was sent, when `value` would write a
+    /// number other than the one sent: `1e-500` where `value` holds `0.0`
+    /// ([`crate::sent_json`]). `None` when `value` writes what was sent.
+    pub value_as_sent: Option<String>,
     /// What a page calls the field this refusal is about: its `shown as`,
     /// or the label made from its name ([`corvid_ir::IrField::shown_label`]).
     /// The decoder sets it where it refuses a record's field, which is
@@ -58,7 +62,7 @@ pub const MOST_REFUSED: usize = 50;
 
 impl JsonDecodeError {
     pub fn new(path: &str, expected: impl Into<String>, found: impl Into<String>) -> Self {
-        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false, value: None, label: None, why: Why::NotAccepted }
+        Self { path: path.to_string(), expected: expected.into(), found: found.into(), rule: None, also: Vec::new(), stopped_at_most: false, value: None, value_as_sent: None, label: None, why: Why::NotAccepted }
     }
 
     /// The refusal of a place where nothing was sent and a value is
@@ -95,8 +99,11 @@ impl JsonDecodeError {
     /// This refusal, of `value`, the JSON that was sent there. Only for a
     /// value that may be shown back: never one that is or can hold a
     /// `Secret`.
+    /// When `value` holds a number a `Value` writes differently from how
+    /// it was sent, the JSON as sent is kept too ([`crate::sent_json`]).
     pub fn of_value(mut self, value: &J) -> Self {
         self.value = Some(value.clone());
+        self.value_as_sent = crate::sent_json::json_as_sent(value);
         self
     }
 
@@ -344,12 +351,20 @@ pub fn unusable_answer(kind: &str, call: &str, problem: &str) -> String {
 /// Parse JSON text. Text that is not JSON fails at the root path,
 /// naming where the text stopped making sense.
 pub fn parse_json_text(text: &str) -> Result<J, JsonDecodeError> {
-    serde_json::from_str(text).map_err(|error| {
-        let position = format!("line {}, column {}", error.line(), error.column());
-        let found = match error.classify() {
-            serde_json::error::Category::Eof => format!("text that ends early, at {position}"),
-            _ => format!("text that is not valid JSON at {position}"),
-        };
-        JsonDecodeError::new("", "JSON text", found)
-    })
+    serde_json::from_str(text).map_err(not_json)
+}
+
+/// [`parse_json_text`], keeping the text of each number as it was sent
+/// ([`crate::sent_json`]): what `T.from_json(text)` reads.
+pub fn read_json_text(text: &str) -> Result<crate::sent_json::SentJson, JsonDecodeError> {
+    crate::sent_json::SentJson::read(text.as_bytes()).map_err(not_json)
+}
+
+fn not_json(error: serde_json::Error) -> JsonDecodeError {
+    let position = format!("line {}, column {}", error.line(), error.column());
+    let found = match error.classify() {
+        serde_json::error::Category::Eof => format!("text that ends early, at {position}"),
+        _ => format!("text that is not valid JSON at {position}"),
+    };
+    JsonDecodeError::new("", "JSON text", found)
 }

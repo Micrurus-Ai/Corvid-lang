@@ -78,8 +78,10 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
                 eprintln!("error: give the input as `--json` or as flags, not both");
                 return Ok(1);
             }
-            let value: serde_json::Value = serde_json::from_str(text).context("`--json` is not JSON")?;
-            match decode_json_input(endpoint, &value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None }) {
+            // Read keeping each number's text, so a refused number is
+            // told as it was written.
+            let sent = corvid_public_json::sent_json::SentJson::read(text.as_bytes()).context("`--json` is not JSON")?;
+            match sent.reading(|value| decode_json_input(endpoint, value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None })) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
                     print_refusal(&refused, Named::AsSent);

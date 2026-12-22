@@ -1,7 +1,7 @@
 //! The decoder: JSON plus a Corvid type in, a built value or a located
 //! [`JsonDecodeError`] out.
 
-use crate::error::{parse_json_text, JsonDecodeError, UnknownFields};
+use crate::error::{JsonDecodeError, UnknownFields};
 use crate::refusal_words::{Kind, Why};
 use corvid_ast::Measured;
 use corvid_ir::{IrField, IrType};
@@ -162,8 +162,8 @@ pub fn decode_text<B: ValueBuilder>(
     unknown_fields: UnknownFields,
     builder: &mut B,
 ) -> Result<B::Value, JsonDecodeError> {
-    let json = parse_json_text(text)?;
-    decode(&json, expected, types_by_id, unknown_fields, builder)
+    let sent = crate::error::read_json_text(text)?;
+    sent.reading(|json| decode(json, expected, types_by_id, unknown_fields, builder))
 }
 
 struct Decoder<'a, B: ValueBuilder> {
@@ -254,22 +254,13 @@ impl<B: ValueBuilder> Decoder<'_, B> {
     fn decode_value(&mut self, json: &J, expected: &Type, path: &mut String) -> Result<B::Value, JsonDecodeError> {
         match expected {
             Type::Int => match json {
-                J::Number(n) => {
-                    if let Some(i) = n.as_i64() {
-                        Ok(self.builder.int(i))
-                    } else if n.as_f64().is_some_and(|f| !n.is_u64() && f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0) {
-                        // `8.0`: a whole number an `Int` holds, refused
-                        // for its decimal point. Told so, since "out of
-                        // range" sends the reader to the wrong fix. Above
-                        // 2^53 a float no longer names one whole number.
-                        Err(JsonDecodeError::new(path, "Int", format!("{n}, a whole number written with a decimal point"))
-                            .because(Why::NotA(Kind::WholeNumberWithoutAPoint)))
-                    } else if n.is_u64() || n.as_f64().is_some_and(|f| f.fract() == 0.0) {
-                        Err(JsonDecodeError::new(path, "Int", format!("the out-of-range integer {n}")).because(Why::NotA(Kind::WholeNumberInRange)))
-                    } else {
-                        Err(JsonDecodeError::new(path, "Int", format!("the fractional number {n}")))
-                    }
-                }
+                J::Number(n) => match n.as_i64() {
+                    Some(i) => Ok(self.builder.int(i)),
+                    // Read from the number's text as it was sent, never
+                    // from the float it was read into, which may be
+                    // another number (`1e-500` reads as `0.0`).
+                    None => int_from_text(path, &crate::sent_json::number_as_sent(json).unwrap_or_else(|| n.to_string())).map(|i| self.builder.int(i)),
+                },
                 other => Err(mismatch(path, "Int", other)),
             },
             Type::Float => match json {
@@ -891,6 +882,23 @@ fn untainted(mut ty: &Type) -> &Type {
 /// Whether `ir_type` is a choice whose options all carry no data.
 pub fn is_plain_choice(ir_type: &IrType) -> bool {
     !ir_type.variants.is_empty() && ir_type.variants.iter().all(|variant| variant.fields.is_empty())
+}
+
+/// The `Int` a JSON number written as `text` is, or its refusal, which
+/// names the number as written and says what it is: a whole number
+/// written with a point (`8.0`) or an exponent (`1e2`), one an `Int`
+/// cannot hold, or a fraction (`1.00000000000000001`). Told so, since
+/// "out of range" for `8.0` sends the reader to the wrong fix.
+fn int_from_text(path: &str, text: &str) -> Result<i64, JsonDecodeError> {
+    use crate::number_text::{NumberText, Written};
+    let found = match crate::number_text::read(text) {
+        NumberText::Whole(value, Written::Plain) => return Ok(value),
+        NumberText::Whole(_, Written::WithAPoint) => format!("{text}, a whole number written with a decimal point"),
+        NumberText::Whole(_, Written::WithAnExponent) => format!("{text}, a whole number written with an exponent"),
+        NumberText::WholeOutOfRange => format!("the out-of-range integer {text}"),
+        NumberText::Fraction | NumberText::NotANumber => format!("the fractional number {text}"),
+    };
+    Err(JsonDecodeError::new(path, "Int", found).because(Why::not_a_whole_number(text)))
 }
 
 fn mismatch(path: &str, expected: &str, found: &J) -> JsonDecodeError {

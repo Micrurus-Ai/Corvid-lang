@@ -184,8 +184,10 @@ pub(super) async fn run_route(
                     "non-upload route reached the streaming upload request path",
                 );
             };
-            let json: serde_json::Value = match serde_json::from_slice(&body) {
-                Ok(j) => j,
+            // Read keeping each number's text, so a refused number is
+            // answered as it was sent.
+            let sent = match corvid_public_json::sent_json::SentJson::read(&body) {
+                Ok(sent) => sent,
                 Err(e) => return bad_request("invalid_json", &e.to_string()),
             };
             // Route bodies follow the published contract, which declares
@@ -195,7 +197,7 @@ pub(super) async fn run_route(
             // `T.from_json` on an outside API; its declared fields are read
             // and the rest skipped.
             let unknown = if meta.webhook.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
-            match holding_rules(&state, Sent::Body, || corvid_vm::decode_public_json_every_refusal(&json, ty, &types_by_id, unknown)) {
+            match holding_rules(&state, Sent::Body, || sent.reading(|json| corvid_vm::decode_public_json_every_refusal(json, ty, &types_by_id, unknown))) {
                 Ok(Ok(v)) => Some(v),
                 Ok(Err(e)) => return invalid_body(&e),
                 Err(refused) => return refused,

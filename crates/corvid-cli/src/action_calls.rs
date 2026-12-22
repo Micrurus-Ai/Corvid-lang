@@ -123,15 +123,50 @@ pub(crate) fn decode_json_input(
     types_by_id: &HashMap<DefId, &IrType>,
     rules: Rules<'_>,
 ) -> Result<Vec<Value>, serde_json::Value> {
+    json_input_or_refusal(endpoint, json, types_by_id, rules).map_err(|refused| refused.to_json())
+}
+
+/// Why an action's JSON input was refused: the values its types refused,
+/// or the answer of a rule of the program's own.
+pub(crate) enum JsonInputRefused {
+    Values(RefusedInput),
+    Rule(serde_json::Value),
+}
+
+impl JsonInputRefused {
+    pub(crate) fn to_json(&self) -> serde_json::Value {
+        match self {
+            JsonInputRefused::Values(refused) => refused.to_json(),
+            JsonInputRefused::Rule(body) => body.clone(),
+        }
+    }
+
+    /// The answer as text, each refused value as it was sent
+    /// ([`RefusedInput::to_json_text`]): what the HTTP endpoint answers.
+    pub(crate) fn to_json_text(&self) -> String {
+        match self {
+            JsonInputRefused::Values(refused) => refused.to_json_text(),
+            JsonInputRefused::Rule(body) => body.to_string(),
+        }
+    }
+}
+
+/// [`decode_json_input`], with the refusal still a refused input.
+pub(crate) fn json_input_or_refusal(
+    endpoint: &ActionEndpoint,
+    json: &serde_json::Value,
+    types_by_id: &HashMap<DefId, &IrType>,
+    rules: Rules<'_>,
+) -> Result<Vec<Value>, JsonInputRefused> {
     let sent = json_input_sent(endpoint);
     match corvid_vm::decode_all_holding_rules(rules.ir, rules.runtime, &input_places(endpoint), || json_input(endpoint, json, types_by_id)) {
         // An input that did not decode: the decoder's answer, its `refused`
         // list also naming each value a calc rule refuses.
         Ok(decoded) => decoded.map_err(|mut undecoded| {
             undecoded.by_rules.add_to_input(sent, &mut undecoded.error);
-            undecoded.error.to_json()
+            JsonInputRefused::Values(undecoded.error)
         }),
-        Err(refused) => Err(rule_refusal(sent, &refused)),
+        Err(refused) => Err(JsonInputRefused::Rule(rule_refusal(sent, &refused))),
     }
 }
 
