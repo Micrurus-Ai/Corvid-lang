@@ -11,7 +11,7 @@ type Expense:
     paid_by: String
 ```
 
-`form_for` uses the label on a blank form, a filled form and a form sent back for correction. A refusal names the field by that label. An assistant sees it as the field description in the action's input schema. The name in code and the JSON key stay the same. A separate `@json(key: "...")` still controls the JSON key.
+`form_for` uses the label on a blank form, a filled form and a form sent back for correction. A refusal names the field by that label. An assistant sees it as the field's `title` in the action's input schema; the field's `description` still says its rule in words, as it does for a field without a label, so a field written `amount: Decimal shown as "Amount" where between(0.01, 100000)` is published with `"title": "Amount"` and a description ending `a number between 0.01 and 100000`. A label on a field with no rule is a title alone. The name in code and the JSON key stay the same. A separate `@json(key: "...")` still controls the JSON key.
 
 The quoted label must contain more than spaces. Without a label, the form turns `paid_by` into “Paid by”.
 

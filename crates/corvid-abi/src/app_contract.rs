@@ -2411,6 +2411,43 @@ action order(quantity: Int where between(1, 99) else \"Order between 1 and 99\",
         assert_eq!(total["description"], "an exact decimal number written as a string, such as \"19.99\"; Write a total to the cent");
     }
 
+    /// A field's label is its schema's `title`, which is what JSON Schema
+    /// has a title for, and the description still says the rule in words:
+    /// a labelled field is described exactly as the same field unlabelled.
+    /// A label with no rule is a title alone; the author's own words for a
+    /// rule are the description, as they are the refusal.
+    #[test]
+    fn a_labelled_field_keeps_its_rule_in_its_schema() {
+        let contract = contract_for(
+            "\
+public type Payment:
+    amount: Decimal shown as \"Amount\" where between(0.01, 100000)
+    tip: Decimal where between(0.01, 100000)
+    note: String shown as \"Note\"
+    seats: Int shown as \"Seats\" where between(1, 6) else \"Book 1 to 6 seats\"
+    copies: Int where between(1, 9)
+
+action pay(payment: Payment) -> Decimal requires anyone:
+    return payment.amount
+",
+        );
+        let schemas = crate::openapi::component_schemas(&contract.types);
+        let properties = &schemas["Payment"]["properties"];
+        let annotations = |name: &str| (properties[name].get("title").cloned(), properties[name].get("description").cloned());
+        let rule = serde_json::json!("an exact decimal number written as a string, such as \"19.99\"; a number between 0.01 and 100000");
+        assert_eq!(annotations("amount"), (Some(serde_json::json!("Amount")), Some(rule.clone())), "{properties}");
+        assert_eq!(annotations("tip"), (None, Some(rule)), "{properties}");
+        assert_eq!(annotations("note"), (Some(serde_json::json!("Note")), None), "{properties}");
+        assert_eq!(annotations("seats"), (Some(serde_json::json!("Seats")), Some(serde_json::json!("Book 1 to 6 seats"))), "{properties}");
+        assert_eq!(annotations("copies"), (None, None), "{properties}");
+        // The keys a validator reads are unchanged by the label.
+        assert_eq!((&properties["seats"]["minimum"], &properties["seats"]["maximum"]), (&serde_json::json!(1), &serde_json::json!(6)));
+        assert_eq!(properties["amount"]["x-corvid-minimum"], properties["tip"]["x-corvid-minimum"]);
+        // The published contract carries the same schemas.
+        let openapi = crate::openapi::emit_openapi(&contract);
+        assert_eq!(&openapi["components"]["schemas"]["Payment"]["properties"], properties);
+    }
+
     #[test]
     fn a_secret_never_appears_in_the_contract() {
         let contract = contract_for(
