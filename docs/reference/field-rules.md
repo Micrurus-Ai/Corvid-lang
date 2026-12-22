@@ -242,8 +242,10 @@ names every value a rule refused, each where it sits in what was sent
 (`link`, `orders[1].sku`) and in which part of the request (`query` or
 `body`), with the rule's message, and says whether nothing was sent
 there (`missing`). It carries what was sent as `value`, as JSON,
-unless the value is or can hold a `Secret` or is longer than 200
-characters. A number is written exactly as it was sent: `1e-500`
+unless the value is or can hold a `Secret`, is longer than 200
+characters, or holds a number too large for a 64-bit float (`1e400`),
+which a JSON reader such as serde_json cannot read; `found` then names
+the number as it was sent. A number is written exactly as it was sent: `1e-500`
 stays `1e-500` and `18446744073709551617` stays whole, never the
 nearest 64-bit float. It names the field as the form does, in `label`: the
 field's `shown as`, or the label made from its name. A form a person

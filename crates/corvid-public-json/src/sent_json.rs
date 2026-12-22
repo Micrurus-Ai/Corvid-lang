@@ -35,21 +35,40 @@ pub struct SentJson {
     /// The text of each number a `Value` writes differently, by the place
     /// of the number in `json`; found on the first refusal that asks.
     numbers: OnceLock<HashMap<usize, Box<str>>>,
+    /// Whether a number was too large for a `Value` to hold, and is held
+    /// as a stand-in until the decoder refuses it ([`SentJson::read`]).
+    holds_too_large: bool,
 }
 
 impl SentJson {
     /// Read `bytes` as JSON, or the reason they are not JSON.
+    ///
+    /// A number too large for a `Value` to hold (`1e400`, a 400-digit
+    /// integer) does not make the JSON unreadable: it is a value the
+    /// decoder refuses at its field, as it refuses it in a query. Such a
+    /// number is read as the stand-in `0.0` and its text kept, so the
+    /// decoder reads the text ([`number_as_sent`]) and refuses it, and a
+    /// value that holds any JSON refuses it too ([`number_too_large_in`]).
+    /// A body with no such number is read once, as before.
     pub fn read(bytes: &[u8]) -> Result<Self, serde_json::Error> {
-        let json = serde_json::from_slice(bytes)?;
+        let (json, holds_too_large) = match serde_json::from_slice(bytes) {
+            Ok(json) => (json, false),
+            Err(error) => match holding_numbers_too_large(bytes) {
+                // Text that is not JSON for another reason is still not
+                // JSON, and is told where, as every place keeps its column.
+                Some(held) => (serde_json::from_slice(&held)?, true),
+                None => return Err(error),
+            },
+        };
         // JSON that reads is UTF-8 throughout.
         let text = String::from_utf8(bytes.to_vec()).unwrap_or_default();
-        Ok(Self { json: Box::new(json), text, numbers: OnceLock::new() })
+        Ok(Self { json: Box::new(json), text, numbers: OnceLock::new(), holds_too_large })
     }
 
     /// JSON that was not sent as text, such as the `{}` an action with no
     /// input reads when nothing was sent: its numbers are as it holds them.
     pub fn from_value(json: J) -> Self {
-        Self { json: Box::new(json), text: String::new(), numbers: OnceLock::new() }
+        Self { json: Box::new(json), text: String::new(), numbers: OnceLock::new(), holds_too_large: false }
     }
 
     /// The JSON as a `Value`.
@@ -120,6 +139,123 @@ fn find_numbers(json: &J, raw: &str, numbers: &mut HashMap<usize, Box<str>>) {
 
 fn place(json: &J) -> usize {
     json as *const J as usize
+}
+
+/// `bytes` with each number too large for a `Value` to hold written as
+/// `0.0` and spaces, as long as the number was, so every other place in
+/// the text stays where it was; `None` when there is no such number.
+///
+/// Digits outside a string are a number's in JSON; a string is passed
+/// over, escapes and all. Only text that is a JSON number and that the
+/// JSON reader refuses is replaced, so text that is not JSON for any
+/// other reason is still not JSON after it.
+fn holding_numbers_too_large(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut held: Option<Vec<u8>> = None;
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                at += 1;
+                while at < bytes.len() && bytes[at] != b'"' {
+                    at += if bytes[at] == b'\\' { 2 } else { 1 };
+                }
+                at += 1;
+            }
+            b'-' | b'0'..=b'9' => {
+                let length = bytes[at..].iter().position(|byte| !matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')).unwrap_or(bytes.len() - at);
+                let number = &bytes[at..at + length];
+                if too_large_to_hold(number) {
+                    let held = held.get_or_insert_with(|| bytes.to_vec());
+                    held[at..at + length].fill(b' ');
+                    held[at..at + 3].copy_from_slice(b"0.0");
+                }
+                at += length;
+            }
+            _ => at += 1,
+        }
+    }
+    held
+}
+
+/// Whether `text` is a JSON number the JSON reader cannot hold. Such a
+/// number is at least five characters long (`1e309`).
+fn too_large_to_hold(text: &[u8]) -> bool {
+    is_a_json_number(text) && text.len() >= 3 && serde_json::from_slice::<J>(text).is_err()
+}
+
+/// Whether `text` is written as JSON writes a number:
+/// `-?(0|[1-9][0-9]*)(.[0-9]+)?([eE][+-]?[0-9]+)?`.
+fn is_a_json_number(text: &[u8]) -> bool {
+    fn digits(text: &[u8], at: &mut usize) -> bool {
+        let start = *at;
+        while text.get(*at).is_some_and(u8::is_ascii_digit) {
+            *at += 1;
+        }
+        *at > start
+    }
+    let mut at = usize::from(text.first() == Some(&b'-'));
+    match text.get(at) {
+        Some(b'0') => at += 1,
+        Some(b'1'..=b'9') => {
+            digits(text, &mut at);
+        }
+        _ => return false,
+    }
+    if text.get(at) == Some(&b'.') {
+        at += 1;
+        if !digits(text, &mut at) {
+            return false;
+        }
+    }
+    if matches!(text.get(at), Some(b'e' | b'E')) {
+        at += 1;
+        if matches!(text.get(at), Some(b'+' | b'-')) {
+            at += 1;
+        }
+        if !digits(text, &mut at) {
+            return false;
+        }
+    }
+    at == text.len()
+}
+
+/// The first number under `json` that was sent too large for a `Value`
+/// to hold, and its path under `json` as a refusal names it (`a.b[2]`),
+/// when `json` is part of JSON being read. For a place that holds any
+/// JSON, which has no field to refuse it at: the stand-in it was read as
+/// is never taken for the number.
+pub fn number_too_large_in(json: &J) -> Option<(String, &J)> {
+    let reading = READING.with(Cell::get);
+    // SAFETY: as in `with_numbers`.
+    if reading.is_null() || !unsafe { &*reading }.holds_too_large {
+        return None;
+    }
+    fn find<'a>(json: &'a J, path: &mut String) -> Option<&'a J> {
+        match json {
+            J::Number(_) => number_as_sent(json).filter(|text| too_large_to_hold(text.as_bytes())).map(|_| json),
+            J::Array(items) => items.iter().enumerate().find_map(|(index, item)| {
+                let mark = path.len();
+                path.push_str(&format!("[{index}]"));
+                let found = find(item, path);
+                if found.is_none() {
+                    path.truncate(mark);
+                }
+                found
+            }),
+            J::Object(fields) => fields.iter().find_map(|(key, value)| {
+                let mark = path.len();
+                crate::decode::push_path_key(path, key);
+                let found = find(value, path);
+                if found.is_none() {
+                    path.truncate(mark);
+                }
+                found
+            }),
+            J::Null | J::Bool(_) | J::String(_) => None,
+        }
+    }
+    let mut path = String::new();
+    find(json, &mut path).map(|found| (path, found))
 }
 
 /// The numbers of the JSON being read on this thread, when `json` is part
@@ -247,6 +383,59 @@ mod tests {
         assert_eq!(number_as_sent(&body.json()["a"]), None);
         let held: J = serde_json::from_str(r#"{"a": 1e-500}"#).unwrap();
         body.reading(|_| assert_eq!(number_as_sent(&held["a"]), None));
+    }
+
+    #[test]
+    fn a_number_too_large_to_hold_is_read_and_kept_as_sent() {
+        let long = format!("1{}", "0".repeat(399));
+        let text = format!(r#"{{"a": 1e400, "b": [-1e400, 2], "c": 1e999999, "d": {long}, "e": "1e400 \" 1e400", "f": 1.5, "g": 1.7976931348623157e308}}"#);
+        let body = sent(&text);
+        body.reading(|json| {
+            assert_eq!(number_as_sent(&json["a"]).as_deref(), Some("1e400"));
+            assert_eq!(number_as_sent(&json["b"][0]).as_deref(), Some("-1e400"));
+            assert_eq!(number_as_sent(&json["c"]).as_deref(), Some("1e999999"));
+            assert_eq!(number_as_sent(&json["d"]).as_deref(), Some(long.as_str()));
+            // A string's text is its own, and numbers a `Value` holds are
+            // read as before.
+            assert_eq!(json["e"], "1e400 \" 1e400");
+            assert_eq!((json["b"][1].as_i64(), json["f"].as_f64(), json["g"].as_f64()), (Some(2), Some(1.5), Some(f64::MAX)));
+            assert_eq!(json_as_sent(&json["b"]).as_deref(), Some("[-1e400,2]"));
+            // A place that takes JSON as it is finds the first one, by path.
+            assert_eq!(number_too_large_in(json).map(|(path, _)| path), Some("a".to_string()));
+            assert_eq!(number_too_large_in(&json["b"]).map(|(path, _)| path), Some("[0]".to_string()));
+            assert_eq!(number_too_large_in(&json["f"]), None);
+        });
+        let bare = sent("-1e400");
+        bare.reading(|json| assert_eq!(number_as_sent(json).as_deref(), Some("-1e400")));
+    }
+
+    #[test]
+    fn a_body_with_no_number_too_large_finds_none() {
+        let body = sent(r#"{"a": 1e-500, "b": [1, 2.5]}"#);
+        body.reading(|json| assert_eq!(number_too_large_in(json), None));
+    }
+
+    #[test]
+    fn text_that_is_not_json_for_another_reason_is_still_not_json() {
+        for text in [r#"{"a": 1e400,"#, r#"{"a": 1e400 "b": 1}"#, r#"{"a": 01e400}"#, r#"{"a": 1e400, "b": tru}"#, r#"[1e400.5]"#, r#"[--1e400]"#, r#"{"a": "1e400}"#, "1e400 1e400"] {
+            assert!(SentJson::read(text.as_bytes()).is_err(), "`{text}`");
+        }
+        // The fault is told where it is in the text as sent.
+        let error = SentJson::read(br#"{"a": 1e400 "b": 1}"#).err().expect("not JSON");
+        assert_eq!((error.line(), error.column()), (1, 13), "{error}");
+        // Text with no number too large is refused as the JSON reader refuses it.
+        let error = SentJson::read(b"{\"a\": }").err().expect("not JSON");
+        assert_eq!(error.to_string(), serde_json::from_slice::<J>(b"{\"a\": }").unwrap_err().to_string());
+    }
+
+    #[test]
+    fn a_json_number_is_known_by_how_json_writes_one() {
+        for number in ["0", "-0", "1e400", "-1.5E+3", "10", "0.5e-2"] {
+            assert!(is_a_json_number(number.as_bytes()), "`{number}`");
+        }
+        for not in ["", "-", "01", "1.", ".5", "1e", "1e+", "+1", "1.2.3", "--1", "1e4e4"] {
+            assert!(!is_a_json_number(not.as_bytes()), "`{not}`");
+        }
     }
 
     #[test]

@@ -155,6 +155,16 @@ fn from_json_refuses_a_float_that_reads_as_zero() {
     assert!(matches!(read("1e-320"), Ok(Value::Float(f)) if f == 1e-320));
 }
 
+/// `T.from_json(text)` refuses a number too large to hold as a value, not
+/// as text that is not JSON, for a `Float` and an `Int` alike.
+#[test]
+fn from_json_refuses_a_number_too_large_to_hold_as_a_value() {
+    let read = |text: &str, ty: &Type| decode_public_json_text(text, ty, &HashMap::new(), UnknownFields::Ignore);
+    assert_eq!(read("1e400", &Type::Float).unwrap_err().found, "the number 1e400, too large to hold");
+    assert_eq!(read("-1e400", &Type::Int).unwrap_err().found, "the out-of-range integer -1e400");
+    assert!(matches!(read("1.7976931348623157e308", &Type::Float), Ok(Value::Float(f)) if f == f64::MAX));
+}
+
 #[test]
 fn result_uses_ok_and_err_keys() {
     let ty = Type::Result(Box::new(Type::Int), Box::new(Type::String));

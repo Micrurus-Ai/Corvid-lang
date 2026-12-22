@@ -683,3 +683,65 @@ fn a_float_sent_a_number_that_reads_as_zero_is_refused_as_sent() {
     let mut builder = Counting::default();
     assert!(decode(&serde_json::json!(0.0), &Type::Float, &HashMap::new(), UnknownFields::Reject, &mut builder).is_ok());
 }
+
+/// An uncertain value's refusal names its key as every refusal names one:
+/// `confidence` at the top, `[0].confidence` in a list, never
+/// `.confidence`.
+#[test]
+fn an_uncertain_values_refusal_names_its_key_as_a_field_is_named() {
+    let uncertain = Type::Uncertain(Box::new(Type::Int));
+    let path = |json: J, ty: &Type| {
+        let mut builder = Counting::default();
+        decode(&json, ty, &HashMap::new(), UnknownFields::Reject, &mut builder).unwrap_err().path
+    };
+    assert_eq!(path(json!({"value": 1, "confidence": 2}), &uncertain), "confidence");
+    assert_eq!(path(json!({"value": "one", "confidence": 0.5}), &uncertain), "value");
+    assert_eq!(path(json!({"value": 1, "confidence": 0.5, "note": 1}), &uncertain), "note");
+    let list = Type::List(Box::new(uncertain.clone()));
+    assert_eq!(path(json!([{"value": 1, "confidence": 2}]), &list), "[0].confidence");
+}
+
+/// A number too large to hold, which the reader keeps as text with a
+/// stand-in zero, is refused wherever it is read, with the sentence a
+/// query gets, and the stand-in is never taken: not by a `Float`, an
+/// `Int`, an `Option`, a `JsonValue` nor an uncertain value's confidence.
+#[test]
+fn a_number_too_large_to_hold_is_refused_where_it_is_read() {
+    let read = |text: &str, ty: &Type| {
+        let sent = crate::sent_json::SentJson::read(text.as_bytes()).unwrap();
+        let mut builder = Counting::default();
+        sent.reading(|json| decode_every_refusal(json, ty, &HashMap::new(), UnknownFields::Reject, &mut builder)).map(|_| ())
+    };
+    let long = format!("1{}", "0".repeat(399));
+    for number in ["1e400", "-1e400", "1e999999", long.as_str()] {
+        let error = read(number, &Type::Float).expect_err(number);
+        assert_eq!(error.found, format!("the number {number}, too large to hold"), "`{number}`");
+        assert_eq!(error.value_as_sent.as_deref(), Some(number), "`{number}`");
+        assert_eq!(error.why, Why::not_a_float(number), "`{number}`");
+        assert_eq!(error.why.message(), "Write a number between -1.7976931348623157e308 and 1.7976931348623157e308.", "`{number}`");
+
+        let error = read(number, &Type::Int).expect_err(number);
+        assert_eq!(error.found, format!("the out-of-range integer {number}"), "`{number}`");
+        assert_eq!(error.value_as_sent.as_deref(), Some(number), "`{number}`");
+        assert_eq!(error.why.message(), "Write a whole number between -9223372036854775808 and 9223372036854775807.", "`{number}`");
+
+        let error = read(number, &Type::Option(Box::new(Type::Float))).expect_err(number);
+        assert_eq!(error.value_as_sent.as_deref(), Some(number), "`{number}`");
+
+        let error = read(&format!(r#"{{"data": [1, {number}]}}"#), &Type::JsonValue).expect_err(number);
+        assert_eq!((error.path.as_str(), error.found.as_str()), ("data[1]", format!("the number {number}, too large to hold").as_str()), "`{number}`");
+        assert_eq!(error.value_as_sent.as_deref(), Some(number), "`{number}`");
+        assert_eq!(error.why, Why::NotA(Kind::NumberInRange), "`{number}`");
+
+        let uncertain = Type::Uncertain(Box::new(Type::Int));
+        let error = read(&format!(r#"{{"value": 1, "confidence": {number}}}"#), &uncertain).expect_err(number);
+        assert_eq!(error.path, "confidence", "`{number}`");
+    }
+    // A `JsonValue` with no number too large is taken as before.
+    assert!(read(r#"{"data": [1, 1e-5, 1.7976931348623157e308]}"#, &Type::JsonValue).is_ok());
+    // An uncertain value's confidence of zero is still taken; one too near
+    // zero to hold is not taken for zero.
+    let uncertain = Type::Uncertain(Box::new(Type::Int));
+    assert!(read(r#"{"value": 1, "confidence": 0.0}"#, &uncertain).is_ok());
+    assert!(read(r#"{"value": 1, "confidence": 1e-500}"#, &uncertain).is_err());
+}
