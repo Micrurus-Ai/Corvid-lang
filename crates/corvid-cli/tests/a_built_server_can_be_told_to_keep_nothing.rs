@@ -4,8 +4,8 @@
 //! neither, both, or another value it refuses to start, naming both.
 //! Told to keep nothing, it signs people in and answers them as
 //! `corvid serve` does, says what serve says at start, checks CSRF tokens
-//! with the secret it keeps for the run, and removes its directory when it
-//! stops.
+//! with the secret it keeps for the run, answers a retried call once for
+//! as long as it runs, and removes its directory when it stops.
 
 mod serve_support;
 
@@ -27,6 +27,8 @@ action note(text: String) -> String requires authenticated:
     return text
 
 server notes:
+    retries answered for: 1 hour
+
     route GET "/notes" -> json String requires authenticated:
         return "kept"
 "#;
@@ -105,7 +107,8 @@ fn a_built_server_told_to_keep_nothing_signs_people_in_as_corvid_serve_does() {
     let served = run(clean(Command::new(env!("CARGO_BIN_EXE_corvid")).args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(served_project.path()))
         .env("CORVID_SERVE_DATA_DIR", &state)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET));
-    let served_answers = answers(served.port, &serve_support::seed_actor_with(&state, "omar", None));
+    let served_omar = serve_support::seed_actor_with(&state, "omar", None);
+    let served_answers = answers(served.port, &served_omar);
 
     // The built server: told to keep nothing, with no CSRF secret given.
     let built_project = project();
@@ -124,6 +127,25 @@ fn a_built_server_told_to_keep_nothing_signs_people_in_as_corvid_serve_does() {
     assert_eq!(built.kept_line, serve_says, "the built server says what corvid serve says when it keeps nothing");
     assert_eq!(served_answers.iter().map(|(status, _)| *status).collect::<Vec<_>>(), vec![401, 200, 401, 200], "{served_answers:#?}");
     assert_eq!(built_answers, served_answers, "the built server answers a signed-in person as corvid serve does");
+
+    // A retried call is answered once while the server runs, its answer
+    // kept in the directory made for this run, as `corvid serve` keeps it
+    // in memory when it keeps nothing (and on disk here, where it has a
+    // directory so a person can be signed in by hand).
+    let retried = |port: u16, headers: &[(String, String)]| {
+        let keyed = serve_support::with(headers, ("Idempotency-Key", "note-1"));
+        (0..2)
+            .map(|_| {
+                let (status, answer_headers, body) = serve_support::request(port, "POST", "/actions/note", r#"{"text": "once"}"#, &keyed).expect("an answer");
+                let replayed = answer_headers.iter().any(|(name, value)| name == "idempotent-replayed" && value == "true");
+                (status, replayed, body)
+            })
+            .collect::<Vec<_>>()
+    };
+    let built_retried = retried(built.port, &headers);
+    assert_eq!(built_retried.iter().map(|(status, replayed, _)| (*status, *replayed)).collect::<Vec<_>>(), vec![(200, false), (200, true)], "{built_retried:?}");
+    assert_eq!(built_retried, retried(served.port, &served_omar), "the built server answers a retried call as corvid serve does");
+    assert!(own.join("answered_calls.sqlite").is_file(), "kept in the run's own directory, which is removed when the server stops");
 }
 
 /// A stop sent as soon as the server has said it is listening is heard,
