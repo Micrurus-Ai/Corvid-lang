@@ -1769,6 +1769,9 @@ enum SignInEnvelopeBody {{
     Text(String),
     Json(serde_json::Value),
     Html(String),
+    /// A media route's answer (`-> image png`): the bytes, in their
+    /// canonical base64url text, sent raw under their media type.
+    Media {{ media_type: String, bytes: String }},
 }}
 
 /// The approvals request `path` names: what is asked, of which approval,
@@ -1849,6 +1852,13 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
         SignInEnvelopeBody::Text(text) => (status, text).into_response(),
         SignInEnvelopeBody::Json(value) => (status, axum::Json(value)).into_response(),
         SignInEnvelopeBody::Html(page) => (status, axum::response::Html(page)).into_response(),
+        SignInEnvelopeBody::Media {{ media_type, bytes }} => {{
+            use base64::Engine as _;
+            match base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(bytes.as_bytes()) {{
+                Ok(bytes) => (status, [(axum::http::header::CONTENT_TYPE, media_type)], bytes).into_response(),
+                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(serde_json::json!({{ "error": "media_response_format", "detail": "the route's answer could not be read" }}))).into_response(),
+            }}
+        }}
     }};
     let headers = response.headers_mut();
     if let Some(location) = envelope.location.and_then(|location| HeaderValue::from_str(&location).ok()) {{
