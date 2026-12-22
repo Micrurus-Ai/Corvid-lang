@@ -145,6 +145,86 @@ impl AnsweredCalls {
     }
 }
 
+/// The header a replayed answer carries, `true`, so a client can tell a
+/// kept answer from a run.
+pub const REPLAYED_HEADER: &str = "idempotent-replayed";
+
+/// Which call's answer to keep: its person, its action and its key.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct KeptCall {
+    pub actor: String,
+    pub action: String,
+    pub key: String,
+}
+
+/// What a call with an `Idempotency-Key` may do.
+#[derive(Debug, PartialEq)]
+pub enum Admitted {
+    /// The first call with this key: run it, then keep its answer for
+    /// this call ([`AnsweredCalls::answer`]).
+    First(KeptCall),
+    /// A retry: give back this answer, marked with [`REPLAYED_HEADER`],
+    /// without running the action.
+    Answered(KeptAnswer),
+}
+
+/// Why a call with an `Idempotency-Key` is refused before it runs, in the
+/// words both servers answer it with.
+#[derive(Debug, PartialEq)]
+pub enum RetryRefusal {
+    /// The action needs no sign-in, so its callers cannot be told apart.
+    NeedsSignIn { action: String },
+    /// The key is not 1 to 255 visible ASCII characters.
+    InvalidKey,
+    /// The key was used for another input to the action.
+    KeyReused { action: String },
+    /// The first call with the key still runs.
+    StillRunning,
+    /// The store could not be read or written.
+    StoreFailed(String),
+}
+
+impl RetryRefusal {
+    /// The status the refusal is answered with.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NeedsSignIn { .. } | Self::InvalidKey => 400,
+            Self::KeyReused { .. } => 422,
+            Self::StillRunning => 409,
+            Self::StoreFailed(_) => 500,
+        }
+    }
+
+    /// The refusal's body: its code and a sentence saying what to do.
+    pub fn body(&self) -> serde_json::Value {
+        let (error, detail) = match self {
+            Self::NeedsSignIn { action } => ("retries_need_sign_in", format!("`{action}` needs no sign-in, so a retry cannot be told apart from another caller's call")),
+            Self::InvalidKey => ("invalid_idempotency_key", "an `Idempotency-Key` is 1 to 255 visible ASCII characters".to_string()),
+            Self::KeyReused { action } => ("idempotency_key_reused", format!("this `Idempotency-Key` was used for another input to `{action}`; send a new key for a new call")),
+            Self::StillRunning => ("retry_in_progress", "the first call with this key is still running; retry once it has answered".to_string()),
+            Self::StoreFailed(problem) => ("store_failed", problem.clone()),
+        };
+        serde_json::json!({ "error": error, "detail": detail })
+    }
+}
+
+impl AnsweredCalls {
+    /// Admit a call to `action` that carries the key `raw_key`, by the
+    /// person `actor` (`None` when the action needs no sign-in), with the
+    /// input `body` sent as `content_type`: the one decision both servers
+    /// make, in the order `corvid serve` has always made it.
+    pub fn admit(&self, actor: Option<&str>, action: &str, raw_key: &[u8], content_type: &str, body: &[u8], now_ms: u64) -> Result<Admitted, RetryRefusal> {
+        let Some(actor) = actor else { return Err(RetryRefusal::NeedsSignIn { action: action.to_string() }) };
+        let Some(key) = checked_key(raw_key) else { return Err(RetryRefusal::InvalidKey) };
+        match self.arrive(actor, action, &key, &input_hash(content_type, body), now_ms).map_err(RetryRefusal::StoreFailed)? {
+            Arrival::First => Ok(Admitted::First(KeptCall { actor: actor.to_string(), action: action.to_string(), key })),
+            Arrival::Answered(kept) => Ok(Admitted::Answered(kept)),
+            Arrival::KeyReused => Err(RetryRefusal::KeyReused { action: action.to_string() }),
+            Arrival::StillRunning => Err(RetryRefusal::StillRunning),
+        }
+    }
+}
+
 /// Whether an answer's header is kept for its retries: every one but those
 /// that carry a secret, a session's cookie or a credential, which a retry
 /// must never be handed from a store.
