@@ -16,7 +16,7 @@ From the list of what a built server does not do yet in [native callers](../docs
 
 **Three tiers.** The grant routes are what a person uses to let an assistant act for them. A built server now has the person's half (making and taking back the grant) as well as the assistant's half (calling with it), so a production deployment needs no `corvid serve` beside it for assistants.
 
-**Not yet one copy.** `corvid serve`'s `serve_cmd/delegations.rs` still holds its own copy of these checks. Moving it to call `delegation_grants` changes a file in the other session's area, so that session was asked first. Until that lands, the test below holds the two copies to the same answers.
+**One copy.** `corvid serve`'s `serve_cmd/delegations.rs` held its own copy of these checks. After asking the session that owns it, it now checks the session and answers from `delegation_grants`, in a refactor commit of its own. Serve's `drop_confirmations_under` went with it, and serve's record of a decided confirmation is now `decide_confirmation` too. No answer under `corvid serve` changed.
 
 **Tested.**
 
@@ -25,7 +25,10 @@ From the list of what a built server does not do yet in [native callers](../docs
   - not JSON, no label, no lifetime, beyond the cap, no actions, an unknown mode, an action not offered, `allow` beyond the source, an action the person may not call, nobody signed in, and no CSRF token;
   - each person's list;
   - the assistant's call with the token that server made;
-  - another person's revoke, a revoke without CSRF, the revoke, the revoke again, the list after, and the assistant's call after.
+  - the person losing the role the action requires: the assistant's call is refused `403`, and so is the person granting it anew. With the role back, the grant works again, since authority is read fresh on every call;
+  - another person's revoke, a revoke without CSRF, the revoke, the revoke again, the list after, and the assistant's call after, refused `401` on the very next call.
+- The same test reads each server's log and traces, and every answer but the one that made the grant. The token is in none of them. The traces are checked to hold the assistant's calls, so an empty trace cannot pass the check.
+- `corvid serve`'s own suites, unchanged: `serve_actions`, `serve_activity` (including a revoke ending a waiting confirmation), `act_remote`, `serve_durable_runs`, and the `corvid-cli` unit tests.
 - `delegation_grants`'s unit tests:
   - revoking a grant ends the confirmation waiting under it, records it revoked and refused, and traces both events;
   - a grant lists without its token, and as expired once past its lifetime.
