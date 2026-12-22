@@ -344,7 +344,11 @@ pub extern "C" fn corvid_runtime_shutdown() {
     }
     drop(bridge);
     if let Some(trace) = trace_to_remove {
-        crate::trace_directory::remove_run(&trace);
+        // Said, not swallowed: a trace that stays is a run nobody made in
+        // the traces directory, and the reason is what fixes it.
+        if let Err(e) = crate::trace_directory::remove_run(&trace) {
+            eprintln!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", trace.display());
+        }
     }
     crate::grounded_handles::emit_debug_leak_warning();
     crate::observation_handles::emit_debug_leak_warning();
