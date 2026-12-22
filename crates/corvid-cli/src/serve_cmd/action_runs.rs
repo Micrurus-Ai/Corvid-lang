@@ -83,12 +83,6 @@ pub(super) const FINISHED_RUN_RETENTION_MS: u64 = 15 * 60 * 1000;
 /// How often a live subscription rechecks access while nothing changes.
 const ACCESS_RECHECK: Duration = Duration::from_secs(1);
 
-/// The largest reply body a finished run keeps for its status read, for a
-/// reply that is not a stream. A stream's items are kept up to
-/// `corvid_runtime::streamed_result::ITEMS_KEPT_LIMIT_BYTES`, and counted
-/// past it.
-pub(super) const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
-
 /// One admitted run: who started it, what it is doing, and how it ended.
 pub(super) struct ActionRun {
     id: String,
@@ -198,16 +192,25 @@ pub(super) fn start(
 /// A finished run's result from its settled reply: the reply's status, and
 /// its body as JSON. A streamed run's body is its result in its own words
 /// (`actions::StreamedRunResult`), whatever the stream's size; any other
-/// reply is read up to [`RESULT_LIMIT_BYTES`]. The one reading for
-/// transient and durable runs alike.
+/// reply is kept as `corvid_runtime::kept_answer` keeps it: up to its
+/// limit, and past it said not kept, with its size, never an empty body
+/// given as the answer. The one reading for transient and durable runs
+/// alike.
 pub(super) async fn reply_result(response: Response) -> (u16, serde_json::Value) {
+    use futures::StreamExt;
     let status = response.status().as_u16();
     if let Some(streamed) = response.extensions().get::<super::actions::StreamedRunResult>() {
         return (status, streamed.0.clone());
     }
-    let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
-    let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
-    (status, body)
+    let mut answer = corvid_runtime::kept_answer::KeptAnswer::new();
+    let mut parts = response.into_body().into_data_stream();
+    while let Some(part) = parts.next().await {
+        match part {
+            Ok(part) => answer.keep(&part),
+            Err(_) => return (status, answer.unread()),
+        }
+    }
+    (status, answer.finish())
 }
 
 /// The `202` run receipt for run `id`, the same for every run: its progress
