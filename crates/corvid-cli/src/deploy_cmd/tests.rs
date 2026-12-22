@@ -878,3 +878,28 @@ fn deploy_sbom_names_app_source_and_corvid_runtime() {
         "the SBOM's app-source checksum must match the deploy package's source SHA-256"
     );
 }
+
+/// The package's SBOM names the release the image runs, not the CLI that
+/// wrote it, and refers to the graph of that release's Rust crates the
+/// image carries; the Dockerfile puts that graph where the SBOM says.
+#[test]
+fn deploy_sbom_names_the_release_the_image_runs_and_where_its_rust_crates_are() {
+    let parsed: serde_json::Value = serde_json::from_str(&render_spdx_sbom("pea", "deadbeef").unwrap()).unwrap();
+    let runtime = parsed["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["SPDXID"] == "SPDXRef-Corvid-Runtime")
+        .unwrap();
+    assert_eq!(runtime["versionInfo"], default_corvid_version());
+    assert_eq!(runtime["externalRefs"][0]["referenceLocator"], IMAGE_RUST_DEPENDENCY_GRAPH);
+    assert!(runtime["comment"].as_str().unwrap().contains(IMAGE_RUST_DEPENDENCY_GRAPH));
+
+    let app_root = tempfile::tempdir().unwrap();
+    let dockerfile = render_dockerfile_with_plan(DeploymentPlan::new("pea", &DeployNeeds::default()), app_root.path());
+    assert!(dockerfile.contains(&format!("/distribution/lib/{RUST_DEPENDENCY_GRAPH}")), "{dockerfile}");
+    // What the stage collects into /licenses is what the image keeps under
+    // the directory the SBOM names.
+    let image_dir = IMAGE_RUST_DEPENDENCY_GRAPH.strip_suffix(RUST_DEPENDENCY_GRAPH).unwrap();
+    assert!(dockerfile.contains(&format!("COPY --from=python-runtime /licenses/ {image_dir}")), "{dockerfile}");
+}

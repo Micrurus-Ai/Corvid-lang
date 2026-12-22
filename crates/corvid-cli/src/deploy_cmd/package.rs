@@ -314,6 +314,7 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     let app_name = plan.app_name;
     let container_entrypoint = plan.container_entrypoint;
     let port = plan.port;
+    let rust_graph = RUST_DEPENDENCY_GRAPH;
 
     format!(
         r#"# syntax=docker/dockerfile:1
@@ -389,7 +390,8 @@ FROM ${{CORVID_DISTRIBUTION}} AS corvid-distribution
 FROM debian:bookworm-slim AS python-runtime
 RUN apt-get update && apt-get install -y --no-install-recommends libpython3.11 \
  && cp -L /usr/lib/*-linux-gnu/libpython3.11.so.1.0 /libpython3.11.so.1.0
-# Older releases can omit the Python package or dependency inventory.
+# Older releases can omit the Python package, the dependency inventory or
+# the graph of how its Rust crates depend on each other.
 RUN --mount=from=corvid-distribution,source=/opt/corvid,target=/distribution \
     set -eu; mkdir /licenses /runtime-py /python-plugin; \
     if [ -f /distribution/lib/libcorvid_python.so ]; then \
@@ -398,7 +400,7 @@ RUN --mount=from=corvid-distribution,source=/opt/corvid,target=/distribution \
     if [ -d /distribution/runtime-py/corvid_runtime ]; then \
         cp -R /distribution/runtime-py/corvid_runtime /runtime-py/; \
     fi; \
-    for file in /distribution/LICENSE* /distribution/lib/corvid-rust-notices.txt; do \
+    for file in /distribution/LICENSE* /distribution/lib/corvid-rust-notices.txt /distribution/lib/{rust_graph}; do \
         if [ -f "$file" ]; then cp "$file" /licenses/; fi; \
     done
 
@@ -498,22 +500,25 @@ pub(super) fn render_startup_checks(plan: DeploymentPlan<'_>) -> String {
     checks
 }
 
-/// Render a minimal SPDX 2.3 JSON SBOM for the deploy package.
-///
-/// 43M: ships SBOM-as-artifact alongside the Dockerfile +
-/// attestation. Enumerates the app's Corvid source (by SHA-256)
-/// and the Corvid runtime that the image links against. The
-/// per-Rust-dependency expansion (every transitively-linked
-/// `cargo`-managed crate) lands in 43V's completeness sweep
-/// using `cargo metadata` — held back here to keep this slice
-/// scoped to "an SBOM exists and is structurally valid" rather
-/// than "every linked dep is enumerated", which is its own
-/// completeness contract.
+/// Where the image keeps the graph of the Rust crates its `corvid` links,
+/// with which depends on which, as the release archive ships it in `lib/`
+/// (`install/rust_notices.py` writes it).
+pub(super) const RUST_DEPENDENCY_GRAPH: &str = "corvid-rust-dependencies.json";
+pub(super) const IMAGE_RUST_DEPENDENCY_GRAPH: &str = "/usr/share/doc/corvid/corvid-rust-dependencies.json";
+
+/// Render the deploy package's SPDX 2.3 JSON SBOM: the app's Corvid source
+/// (by SHA-256) and the Corvid release the image runs. That release is
+/// the one the Dockerfile pins by default, which for a CLI built from
+/// source is found only when the image is built, so the Rust crates it
+/// links are not copied here: the image carries the release's own graph
+/// of them, versions and relationships, at [`IMAGE_RUST_DEPENDENCY_GRAPH`],
+/// and the runtime package refers to it.
 pub(super) fn render_spdx_sbom(app_name: &str, source_sha256: &str) -> Result<String> {
     let now = time::OffsetDateTime::now_utc()
         .format(&time::format_description::well_known::Rfc3339)
         .context("format SBOM timestamp")?;
     let corvid_version = env!("CARGO_PKG_VERSION");
+    let runtime_release = default_corvid_version();
     let namespace = format!(
         "https://corvid-lang.org/spdx/{app_name}/{source_sha256}"
     );
@@ -549,7 +554,18 @@ pub(super) fn render_spdx_sbom(app_name: &str, source_sha256: &str) -> Result<St
                 "SPDXID": "SPDXRef-Corvid-Runtime",
                 "name": "corvid",
                 "downloadLocation": CORVID_REPOSITORY_URL,
-                "versionInfo": corvid_version,
+                "versionInfo": runtime_release,
+                "comment": format!(
+                    "The Corvid release the image is built from unless `--build-arg CORVID_VERSION` names another. \
+                     The Rust crates it links, with their versions and which depends on which, are in the image at {IMAGE_RUST_DEPENDENCY_GRAPH}."
+                ),
+                "externalRefs": [
+                    {
+                        "referenceCategory": "OTHER",
+                        "referenceType": "corvid-rust-dependency-graph",
+                        "referenceLocator": IMAGE_RUST_DEPENDENCY_GRAPH,
+                    },
+                ],
                 "filesAnalyzed": false,
                 "licenseConcluded": "NOASSERTION",
                 "licenseDeclared": "NOASSERTION",

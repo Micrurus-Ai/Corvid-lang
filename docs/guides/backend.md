@@ -93,6 +93,17 @@ Notes on the shape:
   whose segment is not its type is answered with a 400 naming the
   parameter before the handler runs. The contract and the generated
   clients carry the type, and `live` paths read parameters the same way.
+- A path matches exactly as declared, on `corvid serve` and on a built
+  server alike. A trailing slash is another path: a route declared
+  `"/order"` does not answer `/order/`, `/order//` or `//order`, which
+  are answered `404`. A parameter takes one segment that is not empty, so
+  `/refunds/` and `/refunds/7/` reach no route; its `%XX` escapes are
+  decoded once (`a%2Fb` is the value `a/b`), and a segment that is not
+  text once decoded reaches no route. Where two declared paths both take
+  a request, the one that writes out the first segment where they differ
+  wins over the one with a parameter there: `/refunds/latest` is answered
+  by its own route, not by `/refunds/{refund}`. The query
+  string is not part of the path.
 - `query Search` reads the query string into the record `Search`, with
   the same types per field, plus `Option` (left out of the URL when
   absent, `None` in the handler) and `List` (the name repeated:

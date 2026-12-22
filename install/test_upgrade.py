@@ -28,8 +28,16 @@ def main(work):
     if WINDOWS:
         wrapper = work / "run.ps1"
         wrapper.write_text(r"""$ErrorActionPreference = 'Stop'
+# The release's SHA256SUMS.txt lists the archive last served, by the name
+# it was asked for, with its real digest or, under BAD_SUM, another.
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorAction) {
     if ($env:OFFLINE) { throw 'offline fixture' }
+    if ($Uri.EndsWith('/SHA256SUMS.txt')) {
+        $digest = if ($env:BAD_SUM) { '0' * 64 } else { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($env:FIXTURE))).Replace('-', '').ToLowerInvariant() }
+        Set-Content -LiteralPath $OutFile -Value "$digest  $env:SERVED_ASSET" -Encoding ASCII
+        return
+    }
+    $env:SERVED_ASSET = $Uri.Substring($Uri.LastIndexOf('/') + 1)
     Copy-Item -LiteralPath $env:FIXTURE -Destination $OutFile
 }
 # A file Windows holds for a moment, as a scanner does after a program runs:
@@ -123,10 +131,19 @@ exec /bin/mv "$@"''',
             # size, which the fixture does not answer. The loop once ran
             # until `-o` and never ended without one under a shell whose
             # `shift` fails quietly, as macOS's `sh` does.
+            # The release's SHA256SUMS.txt lists the archive last served,
+            # by the name it was asked for, with its real digest or, under
+            # BAD_SUM, another.
             "curl": '''test -z "${OFFLINE:-}" || exit 1
 while [ "$#" -gt 0 ] && [ "$1" != "-o" ]; do shift; done
 [ "$#" -ge 2 ] || exit 0
-cp "$FIXTURE" "$2"''',
+case "$3" in
+  */SHA256SUMS.txt)
+    if [ -n "${BAD_SUM:-}" ]; then digest=0000000000000000000000000000000000000000000000000000000000000000
+    else digest="$({ sha256sum "$FIXTURE" 2>/dev/null || shasum -a 256 "$FIXTURE"; } | cut -d' ' -f1)"; fi
+    printf '%s  %s\n' "$digest" "$(cat "$FIXTURE.served")" > "$2" ;;
+  *) printf '%s' "${3##*/}" > "$FIXTURE.served"; cp "$FIXTURE" "$2" ;;
+esac''',
             "git": '''echo "$*" > "$CLONE_LOG"
 test -n "${BUILD_LOG:-}" || exit 3
 mkdir "$7"''',
@@ -271,6 +288,19 @@ mkdir "$7"''',
         # PowerShell can wrap the diagnostic to the console width.
         assert hashlib.sha256(invalid).hexdigest() in "".join(attempt.stderr.split()).lower(), attempt.stderr
         check_version("v1")
+
+    # A download that does not match the SHA-256 its release publishes
+    # stops the install, and nothing is built from source in its place.
+    package("v2")
+    env.update(BAD_SUM="1", CLONE_LOG=str(work / "bad-sum-clone.log"))
+    attempt = subprocess.run(command, env=env, cwd=work, capture_output=True, text=True)
+    said = attempt.stdout + attempt.stderr
+    assert attempt.returncode != 0, said
+    assert "butitsreleasesays" + "0" * 64 in "".join(said.split()), said
+    assert not (work / "bad-sum-clone.log").exists(), "a download that did not match was built from source"
+    assert not (root / ".corvid-installing").exists()
+    check_version("v1")
+    del env["BAD_SUM"], env["CLONE_LOG"]
 
     archive.write_bytes(b"incomplete download")
     run(False)

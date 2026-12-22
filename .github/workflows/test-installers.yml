@@ -103,6 +103,10 @@ jobs:
       # The release check that finds bitcode left in the Windows runtime.
       - name: Read Windows runtime libraries member by member
         run: python -m unittest install/test_windows_archive.py
+      # The release's inventory names every Rust crate it links, and which
+      # depends on which, and refuses an incomplete one before publishing.
+      - name: Every linked Rust crate is in the inventory, with its dependencies
+        run: python -m unittest install/test_archive_sbom.py
       # The release check's wait for a folder Windows still holds.
       - name: Move a folder once it is released
         run: python -m unittest install/test_held_folders.py
@@ -138,15 +142,23 @@ jobs:
 
       - name: Build from source with this branch's install.sh
         env:
-          # The source build, chosen explicitly, of the newest nightly.
-          CORVID_VERSION: nightly
           CORVID_REPO: ${{ github.repository }}
           CORVID_HOME: ${{ runner.temp }}/.corvid
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euxo pipefail
+          # The source build, chosen explicitly, of the newest nightly. The
+          # tag is looked up with this run's token: the installer asks
+          # GitHub's API without one, and a shared runner's address used
+          # up GitHub's 60 such requests an hour twice on 2026-12-22.
+          # Which nightly is newest is the installer's own choice, held
+          # offline by install/test_newest_nightly.py.
+          tag="$(gh api "repos/$CORVID_REPO/releases?per_page=30" \
+            --jq '[.[] | select(.tag_name | startswith("nightly-"))] | sort_by(.published_at) | last | .tag_name')"
+          test -n "$tag"
           # Run the script directly (not via curl|sh) so we test this branch's
           # install.sh, not main's.
-          sh install/install.sh --from-source
+          CORVID_VERSION="$tag" sh install/install.sh --from-source
 
       - name: corvid is on PATH
         run: |

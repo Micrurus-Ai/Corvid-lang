@@ -35,8 +35,15 @@ def verify(archive, expected_version, work, upgrade_archive=None, upgrade_versio
     if os.name == "nt":
         wrapper = work / "candidate.ps1"
         wrapper.write_text("""$ErrorActionPreference = 'Stop'
+# The release's checksums list the candidate's real SHA-256, as a release does.
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing, $ErrorAction) {
-    if (([uri]$Uri).Segments[-1] -ne [IO.Path]::GetFileName($env:CORVID_TEST_ARCHIVE)) {
+    $name = [IO.Path]::GetFileName($env:CORVID_TEST_ARCHIVE)
+    if (([uri]$Uri).Segments[-1] -eq 'SHA256SUMS.txt') {
+        $digest = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($env:CORVID_TEST_ARCHIVE))).Replace('-', '').ToLowerInvariant()
+        Set-Content -LiteralPath $OutFile -Value "$digest  $name" -Encoding ASCII
+        return
+    }
+    if (([uri]$Uri).Segments[-1] -ne $name) {
         throw "Unexpected archive request: $Uri"
     }
     Copy-Item -LiteralPath $env:CORVID_TEST_ARCHIVE -Destination $OutFile
@@ -56,6 +63,12 @@ set -eu
 # A request with no `-o` asks a download's size; answer nothing.
 while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
 [ "$#" -ge 3 ] || exit 0
+# The release's checksums list the candidate's real SHA-256, as a release does.
+if [ "${3##*/}" = SHA256SUMS.txt ]; then
+    digest="$({ sha256sum "$CORVID_TEST_ARCHIVE" 2>/dev/null || shasum -a 256 "$CORVID_TEST_ARCHIVE"; } | cut -d' ' -f1)"
+    printf '%s  %s\n' "$digest" "${CORVID_TEST_ARCHIVE##*/}" > "$2"
+    exit 0
+fi
 [ "${3##*/}" = "${CORVID_TEST_ARCHIVE##*/}" ]
 cp "$CORVID_TEST_ARCHIVE" "$2"
 ''', encoding="utf-8")
@@ -200,7 +213,7 @@ def exercise_installation(root, expected_version, work, browser_matrix):
     # Python on demand: the plugin the runtime opens on the first Python call.
     python_plugin = root / "lib" / ("corvid_python.dll" if windows else
                                     "libcorvid_python.dylib" if sys.platform == "darwin" else "libcorvid_python.so")
-    for required in (lsp, runtime, python_plugin, root / "lib/corvid-rust-notices.txt",
+    for required in (lsp, runtime, python_plugin, root / "lib/corvid-rust-notices.txt", root / "lib/corvid-rust-dependencies.json",
                      root / "std/ui.cor", root / "runtime-py/corvid_runtime/__init__.py",
                      root / "extensions/corvid.vsix", root / "LICENSE"):
         if not required.is_file() or not required.stat().st_size:

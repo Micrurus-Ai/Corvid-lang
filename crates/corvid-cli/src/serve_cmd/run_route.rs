@@ -3,7 +3,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::RawPathParams;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -18,7 +17,7 @@ use crate::request_text::urlencoded_record;
 use corvid_runtime::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
 
 use super::caller::{enforce_route_policy, optional_route_actor, stub_actor_value, EnforcedRouteActor};
-use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body, refused_values};
+use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body, no_route_answers, refused_values};
 use super::reply::{capture_pending_invocation_if_queued, finish, reply_encoding};
 use super::route_table::{bind_path, RouteMeta};
 use super::upload_body::{parse_multipart_upload, RouteRequestBody};
@@ -31,11 +30,18 @@ use super::{browser_form, epoch_ms, request_traces, ServeState};
 pub(super) async fn run_route(
     state: Arc<ServeState>,
     meta: Arc<RouteMeta>,
-    raw_path: RawPathParams,
+    request_path: &str,
     raw_query: String,
     headers: axum::http::HeaderMap,
     body: RouteRequestBody,
 ) -> Response {
+    // Which route a path reaches is decided by the rule a built server
+    // carries too (`corvid_runtime::route_path`), and the path's named
+    // segments are read by it, decoded once.
+    let Some(named) = corvid_runtime::route_path::reaches(&meta.route_path, request_path) else {
+        return no_route_answers();
+    };
+
     // Verified webhooks (B16): a provider's signature is checked over the
     // exact bytes that arrived before anything else reads the request.
     // The checker refuses `requires` and uploads on a verified route, so
@@ -87,7 +93,7 @@ pub(super) async fn run_route(
         state.ir.types.iter().map(|t| (t.id, t)).collect();
 
     // Path params → a `path` struct value.
-    let path_lookup: HashMap<&str, &str> = raw_path.iter().collect();
+    let path_lookup: HashMap<&str, &str> = named.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
     let path_value = match bind_path(&meta.path_params, &types_by_id, |name| path_lookup.get(name).copied().map(Into::into)) {
         Ok(value) => value,
         Err(error) => return bad_request(error_code(Sent::Path, WhichRules::BuiltIn), &error),

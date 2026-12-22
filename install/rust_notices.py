@@ -7,6 +7,8 @@ import subprocess
 
 
 PRODUCTS = {"corvid-cli", "corvid-lsp", "corvid-native-runtime"}
+# Written beside the notices, and shipped beside them in `lib/`.
+GRAPH = "corvid-rust-dependencies.json"
 NOTICE_PREFIXES = ("license", "licence", "copying", "copyright", "notice")
 # Some crates omit the license files from their published Cargo package.
 # These copies come from the repository revision recorded by Cargo packaging.
@@ -32,31 +34,68 @@ def upstream_notices(commit, repository):
     return [(f"{url}/blob/{commit}/{name}", local / name) for name in names]
 
 
-def dependencies(metadata):
+def walk(metadata):
+    """Cargo's resolved graph from the shipped products: every package a
+    normal or build edge reaches, and the edges followed. The notices and
+    the dependency graph are both read from this one walk."""
     packages = {p["id"]: p for p in metadata["packages"]}
     members = set(metadata["workspace_members"])
-    pending = [i for i in members if packages[i]["name"] in PRODUCTS]
-    if {packages[i]["name"] for i in pending} != PRODUCTS:
+    products = [i for i in members if packages[i]["name"] in PRODUCTS]
+    if {packages[i]["name"] for i in products} != PRODUCTS:
         raise ValueError("Missing Corvid distribution component in Cargo workspace")
     nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
-    visited = set()
+    edges = {}
+    pending = list(products)
     while pending:
         current = pending.pop()
-        if current in visited:
+        if current in edges:
             continue
-        visited.add(current)
-        for dep in nodes[current]["deps"]:
-            if any(k["kind"] in (None, "build") for k in dep["dep_kinds"]):
-                pending.append(dep["pkg"])
-    return sorted((packages[i] for i in visited - members), key=lambda p: p["id"])
+        followed = sorted({dep["pkg"] for dep in nodes[current]["deps"]
+                           if any(k["kind"] in (None, "build") for k in dep["dep_kinds"])})
+        edges[current] = followed
+        pending.extend(followed)
+    return packages, members, products, edges
+
+
+def dependencies(metadata):
+    packages, members, _, edges = walk(metadata)
+    return sorted((packages[i] for i in set(edges) - members), key=lambda p: p["id"])
+
+
+def graph(metadata, target):
+    """How the crates in a distribution depend on each other, for
+    `archive_sbom.py`: each reached package with its version, whether it
+    is Corvid's own, and the packages it depends on. A package from a
+    registry or a repository is named by Cargo's id; one from a local path,
+    whose id holds the build machine's path, by its name and version."""
+    packages, members, products, edges = walk(metadata)
+
+    def ref(i):
+        package = packages[i]
+        if package["source"] is None:
+            return f"path:{package['name']}@{package['version']}"
+        return i
+
+    return {
+        "target": target,
+        "products": sorted(ref(i) for i in products),
+        "crates": sorted((
+            {"id": ref(i), "name": packages[i]["name"], "version": packages[i]["version"],
+             "corvid": i in members, "dependencies": sorted(ref(d) for d in edges[i])}
+            for i in edges
+        ), key=lambda crate: crate["id"]),
+    }
 
 
 def collect(target, output):
     data = subprocess.check_output([
         "cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target,
     ])
-    packages = dependencies(json.loads(data))
+    metadata = json.loads(data)
+    packages = dependencies(metadata)
     output.parent.mkdir(parents=True, exist_ok=True)
+    # Beside the notices: the same crates, with how they depend on each other.
+    output.with_name(GRAPH).write_text(json.dumps(graph(metadata, target), indent=1) + "\n", encoding="utf-8")
     with output.open("wb") as out:
         def line(value):
             out.write((value + "\n").encode("utf-8"))
