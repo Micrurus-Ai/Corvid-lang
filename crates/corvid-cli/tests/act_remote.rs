@@ -26,6 +26,11 @@ action archive_card(card: Int) -> String requires permission("board.edit"):
     assistants: confirm "Archive a card."
     return "archived " + card.to_string()
 
+action count(from: Int) -> Stream<Int> requires permission("board.edit"):
+    assistants: allow "Count up from a number."
+    yield from
+    yield from + 1
+
 traces: none
 
 server app:
@@ -60,7 +65,7 @@ fn start(dir: &Path) -> (Served, u16) {
 /// The person makes a grant through the server and keeps its token in a
 /// file only they can read.
 fn grant_file(dir: &Path, port: u16, person: &[(String, String)]) -> std::path::PathBuf {
-    let body = json!({"label": "Terminal", "actions": [{"action": "move_card", "mode": "allow"}, {"action": "archive_card", "mode": "confirm"}], "expires_in_secs": 3600});
+    let body = json!({"label": "Terminal", "actions": [{"action": "move_card", "mode": "allow"}, {"action": "archive_card", "mode": "confirm"}, {"action": "count", "mode": "allow"}],"expires_in_secs": 3600});
     let (status, _, made) = serve_support::request(port, "POST", "/__delegations", &body.to_string(), person).expect("the grant is made");
     assert_eq!(status, 201, "{made}");
     let file = dir.join("grant.txt");
@@ -104,6 +109,12 @@ fn an_operator_calls_a_signed_in_action_with_a_grant_they_made() {
     let (ok, stdout, stderr) = act(dir.path(), &["--server", &server, "--token-file", token, "move_card", "--card", "3", "--to", "Done"]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains("moved 3 to Done"), "{stdout}");
+
+    // An action that answers a stream takes no retry key, so the command
+    // sends none, and the stream is sent.
+    let (ok, stdout, stderr) = act(dir.path(), &["--server", &server, "--token-file", token, "count", "--from", "3"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("event: completed"), "{stdout}");
 
     // The grant offers this one with confirmation only, so the server says so.
     let (ok, _, stderr) = act(dir.path(), &["--server", &server, "--token-file", token, "archive_card", "--card", "3"]);
