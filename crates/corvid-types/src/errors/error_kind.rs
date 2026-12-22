@@ -16,7 +16,9 @@ pub enum TypeErrorKind {
     // comment is the error reference's text.
     /// A constant given to a refined field breaks its refinement:
     /// `Search("dune", 500)` where `limit: Int where between(1, 50)`.
-    RefinementOutOfRange { type_name: String, field: String, refinement: String, value: String, in_test: bool },
+    /// It says what a run that built the value would stop with: the
+    /// rule's `else` words when it has them.
+    RefinementOutOfRange { type_name: String, field: String, refinement: String, message: Option<String>, value: String, in_test: bool },
 
     /// `Int` arithmetic on constants that can never succeed:
     /// `9223372036854775807 + 1`, `total = 10 / 0`. It was found only
@@ -664,7 +666,9 @@ pub enum TypeErrorKind {
     ParamRefinementInvalid { callable: String, param: String, message: String },
     /// A constant argument outside its parameter's refinement:
     /// `random_token(8)` where `bytes: Int where between(16, 1024)`.
-    ArgumentOutOfRange { callable: String, param: String, refinement: String, value: String },
+    /// It says what a run that made the call would stop with: the rule's
+    /// `else` words when it has them.
+    ArgumentOutOfRange { callable: String, param: String, refinement: String, message: Option<String>, value: String },
     /// A field refinement whose form does not fit the
     /// field's type (or whose bounds are inverted).
     RefinementInvalid {
@@ -1133,14 +1137,19 @@ impl TypeErrorKind {
                     other => other.describe(),
                 })
             }
-            Self::RefinementOutOfRange { type_name, field, refinement, value, .. } => {
-                format!("`{type_name}.{field}` must be {refinement}, but this value is {value}")
+            // The sentence a run stops with, from its one writer, so a
+            // literal and a constant call that build the same value are
+            // told alike.
+            Self::RefinementOutOfRange { type_name, field, refinement, message, value, .. } => {
+                let (before, after) = corvid_ast::rule_refusal(&format!("{type_name}.{field}"), refinement, message.as_deref());
+                format!("{before}{value}{after}")
             }
             Self::ParamRefinementInvalid { callable, param, message } => {
                 format!("parameter `{param}` of `{callable}`: {message}")
             }
-            Self::ArgumentOutOfRange { callable, param, refinement, value } => {
-                format!("`{param}` is {value}, outside `{refinement}`, in this call to `{callable}`")
+            Self::ArgumentOutOfRange { callable, param, refinement, message, value } => {
+                let (before, after) = corvid_ast::argument_refusal(param, refinement, message.as_deref(), callable);
+                format!("{before}{value}{after}")
             }
             Self::ImpossibleConflictCase { case, possible } => {
                 format!("this conflict is never `{case}`: it can only be {possible}")
