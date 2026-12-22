@@ -171,6 +171,25 @@ dl() {
     fi
 }
 
+# Checks the downloaded archive `$1` against the SHA-256 its release
+# publishes in SHA256SUMS.txt, beside it. A release that cannot be checked,
+# or a download that does not match, stops the install: nothing is
+# installed, and it never falls back to building from source.
+verify_archive() {
+    sums_url="${url%/*}/SHA256SUMS.txt"
+    dl "$sums_url" "$tmp/SHA256SUMS.txt" 2>>"$tmp/dl.log" \
+        || die "could not download ${sums_url}, the release's checksums, so the download cannot be checked; nothing was installed"
+    expected="$(awk -v name="$asset" '$2 == name || $2 == "*" name { print $1; exit }' "$tmp/SHA256SUMS.txt")"
+    [ -n "$expected" ] || die "${sums_url} lists no checksum for ${asset}; nothing was installed"
+    if   have sha256sum; then actual="$(sha256sum "$1" | awk '{ print $1 }')"
+    elif have shasum;    then actual="$(shasum -a 256 "$1" | awk '{ print $1 }')"
+    else die "need sha256sum or shasum on PATH to check the download"
+    fi
+    [ "$actual" = "$expected" ] \
+        || die "the downloaded ${asset} has SHA-256 ${actual}, but its release says ${expected}; nothing was installed. Run the installer again, and report it if this repeats."
+    ok "Checked against the release's SHA-256"
+}
+
 # Says what is about to be downloaded and, where it can be read, how big it
 # is: the archive is a few hundred megabytes, and a silent wait reads as a
 # hang on a slow link. The size is a courtesy, so nothing here can fail the
@@ -180,7 +199,8 @@ announce_download() {
     megabytes=""
     if have curl; then
         megabytes="$(curl -fsSLI --proto '=https' --tlsv1.2 "$1" 2>/dev/null |
-            tr -d '' |
+            tr -d '
+' |
             awk 'tolower($1) == "content-length:" { bytes = $2 } END { if (bytes > 0) printf "%d", bytes / 1048576 }' 2>/dev/null)" || megabytes=""
     fi
     if [ -n "$megabytes" ] && [ "$megabytes" -gt 0 ] 2>/dev/null; then
@@ -327,6 +347,7 @@ installed=0
 if [ "$from_source" -eq 1 ]; then
     step "Building from the selected source release"
 elif announce_download "$url" "$asset" && dl "$url" "$tmp/$asset" 2>"$tmp/dl.log"; then
+    verify_archive "$tmp/$asset"
     step "Extracting to $ROOT"
     tar -xzf "$tmp/$asset" -C "$tmp/archive"
     payload="$tmp/archive/corvid-${target}"
