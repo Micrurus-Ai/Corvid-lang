@@ -579,10 +579,7 @@ pub(crate) fn cmd_serve(
         route.upload_policy.as_ref().is_some_and(|policy| policy.disk_over_bytes.is_some())
     });
     let held_uploads = if holds_uploads {
-        let base = match &data_dir {
-            Some(dir) => Ok(dir.join("uploads")),
-            None => corvid_runtime::held_upload::UploadDir::default_base(),
-        };
+        let base = corvid_runtime::held_upload::UploadDir::base(data_dir.as_deref());
         match base.and_then(|base| corvid_runtime::held_upload::UploadDir::open(&base)) {
             Ok(dir) => Some(Arc::new(dir)),
             Err(problem) => {

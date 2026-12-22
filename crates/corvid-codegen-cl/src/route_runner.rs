@@ -203,6 +203,8 @@ pub struct RunnerUpload {
     pub max_bytes: u64,
     /// The media types the contract advertises for the format.
     pub accepted_mime: Vec<String>,
+    /// `disk_over_mb`: a file past this size is held on disk.
+    pub disk_over_bytes: Option<u64>,
 }
 
 impl RunnerBody {
@@ -434,12 +436,9 @@ fn runner_upload(route: &IrRoute) -> Result<Option<RunnerUpload>, String> {
     let Some(max_bytes) = policy.max_bytes else {
         return Err("internal compiler error: the upload route has no size limit".into());
     };
-    if policy.disk_over_bytes.is_some() {
-        return Err("an upload held on disk (`disk_over_mb`) runs under `corvid serve` only for now".into());
-    }
     let format = route.upload_format.clone();
     let accepted_mime = corvid_abi::app_contract::resolved_mime_for_upload(format.as_deref().unwrap_or(""), &policy.mime);
-    Ok(Some(RunnerUpload { format, max_bytes, accepted_mime }))
+    Ok(Some(RunnerUpload { format, max_bytes, accepted_mime, disk_over_bytes: policy.disk_over_bytes }))
 }
 
 /// A `live` declaration as the runner evaluates it, or what about it a
@@ -513,7 +512,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 },
                 "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor, "order": live.order })),
                 "upload": match &route.body {
-                    Some(RunnerBody::Upload(upload)) => Some(serde_json::json!({ "format": upload.format, "max_bytes": upload.max_bytes, "accepted_mime": upload.accepted_mime })),
+                    Some(RunnerBody::Upload(upload)) => Some(serde_json::json!({ "format": upload.format, "max_bytes": upload.max_bytes, "accepted_mime": upload.accepted_mime, "disk_over_bytes": upload.disk_over_bytes })),
                     _ => None,
                 },
                 "media": route.media,

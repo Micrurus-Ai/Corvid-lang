@@ -704,6 +704,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let upload_text = module
         .declare_function("corvid_upload_text", Linkage::Import, &upload_text_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare upload_text: {e}"), Span::new(0, 0)))?;
+    let upload_bytes = module
+        .declare_function("corvid_upload_bytes", Linkage::Import, &upload_text_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare upload_bytes: {e}"), Span::new(0, 0)))?;
     let mut response_header_sig = module.make_signature();
     response_header_sig.params.push(AbiParam::new(I64));
     response_header_sig.params.push(AbiParam::new(I64));
@@ -1339,6 +1342,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         bool_to_string,
         response_header,
         upload_text,
+        upload_bytes,
         runtime_shutdown: runtime_shutdown_id,
         runtime_embed_init: embed_init_id,
         library_enter: library_enter_id,

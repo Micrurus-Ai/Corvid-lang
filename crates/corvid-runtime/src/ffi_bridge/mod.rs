@@ -99,6 +99,7 @@ mod browser_answer_exports;
 mod form_exports;
 pub use action_endpoint_exports::{ACTIVITY_END_CALLER_LEFT_ENV, ACTIVITY_END_ITEMS_ENV, ACTIVITY_LINE, RETURNED_ERROR_LINE};
 pub use retried_call_exports::{KEEP_ANSWER_ENV, KEEP_LINE};
+pub use upload_route_exports::HELD_UPLOADS_CHECK_ENV;
 pub use route_runner_exports::{ANSWER_LINE, BAD_REQUEST_EXIT, COMMITTED_LINE, FORBIDDEN_EXIT, REPORT_COMMITS_ENV, RUN_LINE, ANSWER_EXIT, UNAUTHENTICATED_EXIT};
 pub(crate) mod last_failure;
 pub(crate) mod library_lock;

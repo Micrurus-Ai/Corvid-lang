@@ -277,6 +277,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_upload_text(bytes) -> String`: `upload.text()`, the
     /// content read as text as the interpreter reads it.
     pub upload_text: FuncId,
+    /// `corvid_upload_bytes(bytes) -> Bytes`: `upload.bytes()`, the
+    /// record's content, or the file held on disk read when asked.
+    pub upload_bytes: FuncId,
     pub runtime_shutdown: FuncId,
     pub runtime_embed_init: FuncId,
     /// `corvid_library_enter()`, first in each exported agent's wrapper.
