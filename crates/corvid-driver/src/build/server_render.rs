@@ -1199,7 +1199,10 @@ async fn handle_app(
         .and_then(|header| header.to_str().ok())
         .and_then(|header| header.parse::<usize>().ok())
         .unwrap_or(0);
-    if content_length > MAX_REQUEST_BYTES {{
+    // An upload route's body is bounded by its own `@upload` limit, which
+    // its reader enforces as the body arrives, as under `corvid serve`.
+    let to_an_upload = || match_route(&path).into_iter().any(|(index, _)| ROUTES[index].0 == method.as_str() && ROUTES[index].3 == "upload");
+    if content_length > MAX_REQUEST_BYTES && !to_an_upload() {{
         return error_response(
             state,
             413,
