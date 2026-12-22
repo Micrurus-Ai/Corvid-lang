@@ -809,7 +809,8 @@ stmt              ::= return_stmt
 # `return status 422 <page>`: a route that answers `html` refuses the
 # request with that status, 400 through 499, and the page that says why
 # (E0740 outside that range, E0741 outside such a route, E0742 for a page
-# that is not a `String`, E0064 for a missing page). `status` is
+# that is not a `String`, E0064 for a missing page, E0744 for a `std:ui`
+# `redirect_page` call, which moves the browser on). `status` is
 # contextual: read so only straight after `return` and before a whole
 # number, so `return status` and `return status(x)` keep their meaning.
 return_stmt       ::= 'return' ('status' INT expr | expr)? NEWLINE

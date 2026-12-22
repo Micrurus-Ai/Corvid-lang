@@ -9,7 +9,8 @@
 //! each as a page and never with a `Location`; requests in turn and at
 //! once, so a status cannot pass from one request to another; a page that
 //! moves the browser on stays a redirect, and one that refuses and moves
-//! on is not sent; a form that cannot be read is refused as before; a page
+//! on is not sent (the compiler refuses `ui.redirect_page` written straight
+//! after the number, so this one is held in a name first); a form that cannot be read is refused as before; a page
 //! drawn with Corvid's look keeps it; and a refusal reached after an
 //! approval carries its status in the approval's answer.
 
@@ -48,7 +49,8 @@ server tickets:
         return ui.redirect_page("en", "Booked", "/book")
 
     route POST "/refused-and-moved" form Booking -> html:
-        return status 409 ui.redirect_page("en", "Booked", "/book")
+        moved = ui.redirect_page("en", "Booked", "/book")
+        return status 409 moved
 
     @approval(role: "manager", risk: "hold", data: "booking", expires_ms: 900000, max_cost_usd: $0.0, irreversible: false)
     route POST "/hold" body Booking -> html requires authenticated:

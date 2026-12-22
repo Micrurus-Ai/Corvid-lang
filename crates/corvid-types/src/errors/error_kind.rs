@@ -412,6 +412,9 @@ pub enum TypeErrorKind {
     RefusalOutsidePage,
     /// `return status N <page>` whose page is not a `String`.
     RefusalPageNotText { got: String },
+    /// `return status N <page>` whose page is a call of `std:ui`'s
+    /// `redirect_page`: a refusal page stays where it is.
+    RefusalPageMovesOn { code: i64, callee: String },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -1033,6 +1036,7 @@ impl TypeErrorKind {
             Self::RefusalStatusOutOfRange { .. } => "E0740",
             Self::RefusalOutsidePage => "E0741",
             Self::RefusalPageNotText { .. } => "E0742",
+            Self::RefusalPageMovesOn { .. } => "E0744",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1492,6 +1496,9 @@ impl TypeErrorKind {
             Self::RefusalOutsidePage => "only a route that returns HTML can send a refusal page".to_string(),
             Self::RefusalPageNotText { got } => {
                 format!("a refusal page is the page's text, a `String`, and this is `{got}`")
+            }
+            Self::RefusalPageMovesOn { code, callee } => {
+                format!("this page refuses the request with status {code} and also moves the browser on with `{callee}`; a refusal page stays where it is")
             }
             Self::ActorFromInput { place, at } => {
                 format!("a `Caller` cannot be part of {place}{at}: the sender could name any caller")
@@ -2496,6 +2503,9 @@ impl TypeErrorKind {
             Self::RefusalPageNotText { .. } => Some(
                 "give the page as text, as the route's other returns do: `return status 422 \"<h1>Choose at most four seats</h1>\"`".into(),
             ),
+            Self::RefusalPageMovesOn { code, .. } => Some(format!(
+                "return the refusal without the move, or the move without a status: `return status {code} \"<h1>...</h1>\"` stays, and a page from `redirect_page` returned with no status moves the browser on"
+            )),
             Self::ActorFromInput { .. } => Some(
                 "a `Caller` comes only from the verified session: give an action a `Caller` parameter of its own, or read `actor` in a route that requires a sign-in".into(),
             ),
