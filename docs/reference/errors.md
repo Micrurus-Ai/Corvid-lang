@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**222 of 256** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**223 of 257** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -270,6 +270,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0740` | `TypeErrorKind::RefusalStatusOutOfRange` | `return status N <page>` with a number outside 400 through 499: a page refuses a request, and only those statuses say so. | Yes |
 | `E0741` | `TypeErrorKind::RefusalOutsidePage` | `return status N <page>` outside a route that answers `html`. | Yes |
 | `E0742` | `TypeErrorKind::RefusalPageNotText` | `return status N <page>` whose page is not a `String`. | Yes |
+| `E0743` | `TypeErrorKind::RefusalPageMovesOn` | `return status N <page>` whose page is a call of `std:ui`'s `redirect_page`: a refusal page stays where it is. | Yes |
 
 ## E08xx: Connectors
 

@@ -14,6 +14,11 @@ use corvid_ast::{AgentAttribute, Decl, Effect, Expr, Ident, Param, Span, WeakEff
 use corvid_resolve::{Binding, DeclKind, DefId, ModuleLookup, ResolvedModule};
 use std::collections::HashMap;
 
+/// Whether `path` is the bundled `std:ui`, as the module resolution names it.
+pub(super) fn is_std_ui(path: &std::path::Path) -> bool {
+    path == std::path::Path::new("<corvid:std>").join("ui.cor")
+}
+
 impl<'a> Checker<'a> {
     pub(super) fn validate_python_import_effects(&mut self, file: &corvid_ast::File) {
         for decl in &file.decls {
@@ -542,7 +547,7 @@ impl<'a> Checker<'a> {
                     return Type::Unknown;
                 };
                 self.check_args_against_imported_params(name, &function.params, args, module);
-                if module.path == std::path::Path::new("<corvid:std>").join("ui.cor") {
+                if is_std_ui(&module.path) {
                     self.check_bound_control(&function.name.name, args);
                 }
                 self.imported_type_ref_to_type(&function.return_ty, module)
