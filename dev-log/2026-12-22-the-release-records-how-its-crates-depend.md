@@ -28,6 +28,6 @@ Readiness item 203a, slice 1 of `docs/proposals/a-deployment-names-every-rust-cr
   - an archive without the graph is refused.
 - By hand on this Mac: `rust_notices.py x86_64-unknown-linux-gnu` on the real workspace wrote 446 crates in the graph and 413 in the notices, the same third-party crates. An inventory built from those two files has 452 components and 1,478 dependency edges.
 
-**Not tested.** A full release run; the next nightly is the first to publish an inventory with edges. The `release archive check` workflow runs `package_release.sh` on this pull request where it is triggered.
+**Not tested.** A full release run; the next nightly is the first to publish an inventory with edges. The `release archive check` workflow, which runs `package_release.sh` and requires the graph in the archive, runs in the merge queue and on `main`, not on the pull request.
 
 **Still open (slice 2).** The deployment's `sbom.spdx.json` still names only the app's source and `corvid`. It is to name the release archive the image runs, refer to that release's inventory, and the Dockerfile is to put the verified inventory in the image. Item 203a stays open until then.

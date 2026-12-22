@@ -2124,14 +2124,20 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
         description:
             "`corvid deploy package` emits an SPDX 2.3 JSON SBOM \
              (`sbom.spdx.json`) naming the app's Corvid source (by \
-             SHA-256) and the Corvid runtime the image links \
-             against, with the relationship between them declared. \
-             The list does not yet include every indirect Rust dependency. \
-             A complete list of direct and indirect Rust dependencies is planned.",
+             SHA-256) and the Corvid release the image is built from, \
+             with the relationship between them declared. The Rust crates \
+             that release links, direct and indirect, with versions and \
+             which depends on which, are not copied into it: the image \
+             carries the release's own graph of them at \
+             `/usr/share/doc/corvid/corvid-rust-dependencies.json`, and the \
+             SBOM's runtime package refers to it. A release older than that \
+             graph ships only its list of crates, in \
+             `corvid-rust-notices.txt` beside it.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_is_structurally_valid_spdx_2_3",
             "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_names_app_source_and_corvid_runtime",
+            "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_names_the_release_the_image_runs_and_where_its_rust_crates_are",
         ],
         adversarial_test_refs: &[
             "crates/corvid-cli/src/deploy_cmd/tests.rs::deploy_sbom_names_app_source_and_corvid_runtime",
