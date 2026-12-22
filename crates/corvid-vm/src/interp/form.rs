@@ -3,7 +3,7 @@
 //! the one drawing in `corvid_runtime::browser_forms`, which a built
 //! program calls too, and turns a refusal into an error at the call.
 
-use crate::conv::value_to_json;
+use crate::public_json::encode_public_json;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::{ListValue, MapValue, Value};
 use corvid_ast::Span;
@@ -35,6 +35,13 @@ fn record_of(value: &Value, span: Span) -> Result<DefId, InterpError> {
     }
 }
 
+/// `value`, of type `ty`, as its public JSON: what native code hands the
+/// drawing too, so an `Option` that holds nothing is `null` and one that
+/// holds a value is that value, on both tiers.
+fn public_json(value: &Value, ty: &Type, types: &HashMap<DefId, &IrType>, span: Span) -> Result<serde_json::Value, InterpError> {
+    encode_public_json(value, ty, types).map_err(|_| invalid_form(span))
+}
+
 /// The declared type of a value a form sends as one piece of text, or
 /// `None` for a value no form control holds. The drawing checks the type
 /// again, as it does for a built program's.
@@ -55,7 +62,8 @@ fn text_type(value: &Value) -> Option<Type> {
 /// `form_for("POST /save", initial, label)`: a form for a declared route.
 pub(super) fn render(target: &str, initial: &Value, label: &str, number: Option<u32>, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
     let record = record_of(initial, span)?;
-    html(browser_forms::route_form(target, record, &value_to_json(initial), label, number, types), span)
+    let initial = public_json(initial, &Type::Struct(record), types, span)?;
+    html(browser_forms::route_form(target, record, &initial, label, number, types), span)
 }
 
 /// `address_for("GET /notes/{id}", id, values)`: the route's path with
@@ -64,7 +72,11 @@ pub(super) fn render(target: &str, initial: &Value, label: &str, number: Option<
 pub(super) fn address(target: &str, given: &[Value], types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
     let given = given
         .iter()
-        .map(|value| Ok((text_type(value).ok_or_else(|| invalid_form(span))?, value_to_json(value))))
+        .map(|value| {
+            let ty = text_type(value).ok_or_else(|| invalid_form(span))?;
+            let json = public_json(value, &ty, types, span)?;
+            Ok((ty, json))
+        })
         .collect::<Result<Vec<_>, InterpError>>()?;
     html(browser_forms::route_address(target, &given, types), span)
 }
@@ -72,7 +84,8 @@ pub(super) fn address(target: &str, given: &[Value], types: &HashMap<DefId, &IrT
 /// `form_for(action, initial, label)`: a form editing the action's input.
 pub(super) fn render_action(path: &str, initial: &Value, label: &str, number: Option<u32>, types: &HashMap<DefId, &IrType>, span: Span) -> Result<Value, InterpError> {
     let record = record_of(initial, span)?;
-    html(browser_forms::action_form(path, record, &value_to_json(initial), label, number, types), span)
+    let initial = public_json(initial, &Type::Struct(record), types, span)?;
+    html(browser_forms::action_form(path, record, &initial, label, number, types), span)
 }
 
 /// `button_for(action, value, label)`: one button that posts `value` as
@@ -86,7 +99,8 @@ pub(super) fn render_action_button(
     span: Span,
 ) -> Result<Value, InterpError> {
     let ty = text_type(value).ok_or_else(|| invalid_form(span))?;
-    html(browser_forms::action_button(path, &ty, &value_to_json(value), label, field, types), span)
+    let json = public_json(value, &ty, types, span)?;
+    html(browser_forms::action_button(path, &ty, &json, label, field, types), span)
 }
 
 /// `form_for(target, label)`: the form for `record` with nothing filled in.
@@ -108,7 +122,10 @@ pub(super) fn browser_fields(initial: &Value, types: &HashMap<DefId, &IrType>, s
     let Value::Struct(values) = initial else {
         return Err(refusal(browser_forms::INVALID_BROWSER_STATE.to_string(), span));
     };
-    let fields = browser_forms::browser_fields(values.type_id(), &value_to_json(initial), types).map_err(|sentence| refusal(sentence, span))?;
+    let record = values.type_id();
+    let json = encode_public_json(initial, &Type::Struct(record), types)
+        .map_err(|_| refusal(browser_forms::INVALID_BROWSER_STATE.to_string(), span))?;
+    let fields = browser_forms::browser_fields(record, &json, types).map_err(|sentence| refusal(sentence, span))?;
     Ok(Value::Map(MapValue::new(fields.into_iter().map(|(path, row)| {
         (Value::String(path.into()), Value::List(ListValue::new(row.into_iter().map(|text| Value::String(text.into())))))
     }))))
