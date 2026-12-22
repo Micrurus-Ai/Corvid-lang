@@ -220,8 +220,7 @@ fn current_user_tag(temp: &Path) -> Result<String, String> {
 }
 
 fn user_tag(user: &str) -> String {
-    let digest = Sha256::digest(user.as_bytes());
-    digest[..8].iter().map(|byte| format!("{byte:02x}")).collect()
+    corvid_hex::encode_prefix(&Sha256::digest(user.as_bytes()), 16)
 }
 
 #[cfg(unix)]
