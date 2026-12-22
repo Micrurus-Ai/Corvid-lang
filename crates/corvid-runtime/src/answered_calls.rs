@@ -50,6 +50,9 @@ impl AnsweredCalls {
             None => Connection::open_in_memory(),
         }
         .map_err(|e| e.to_string())?;
+        // Another process's call holds the store for one short transaction;
+        // wait for it rather than refuse.
+        conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
         conn.execute_batch(
             "create table if not exists answered_calls (
                 actor_id text not null,
@@ -70,8 +73,14 @@ impl AnsweredCalls {
     /// Record a call's arrival, or say what an earlier one with its key
     /// left. An answer older than the declared time, and a call unanswered
     /// for too long, no longer hold the key.
+    ///
+    /// One immediate transaction: the look and the claim are one step, so
+    /// of several calls with one key arriving at once, through this store
+    /// or another process's connection to the same file, exactly one is
+    /// the first.
     pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, String> {
-        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let conn = held.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
         let found: Option<(String, i64, Option<i64>, Option<String>, Option<Vec<u8>>)> = conn
             .query_row(
                 "select input_hash, started_ms, status, headers, body from answered_calls where actor_id = ?1 and action = ?2 and key = ?3",
@@ -91,6 +100,7 @@ impl AnsweredCalls {
                     return Ok(Arrival::KeyReused);
                 }
                 return Ok(match (status, body) {
+                    // Nothing was written, so the transaction ends unchanged.
                     (Some(status), Some(body)) => Arrival::Answered(KeptAnswer {
                         status: status as u16,
                         headers: headers.and_then(|h| serde_json::from_str(&h).ok()).unwrap_or_default(),
@@ -106,6 +116,7 @@ impl AnsweredCalls {
             params![actor, action, key, input_hash, now_ms as i64],
         )
         .map_err(|e| e.to_string())?;
+        conn.commit().map_err(|e| e.to_string())?;
         Ok(Arrival::First)
     }
 
@@ -180,5 +191,33 @@ mod tests {
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", UNFINISHED_AFTER_MS).unwrap(), Arrival::First, "a call that never finished frees its key");
         calls.answer("ana", "move_card", "k1", &answer("1")).unwrap();
         assert_eq!(calls.sweep(UNFINISHED_AFTER_MS + 24 * 60 * 60 * 1000 + 1).unwrap(), 1);
+    }
+
+    #[test]
+    fn calls_from_separate_connections_with_one_key_run_once() {
+        // A built server answers each request in its own process, each
+        // with its own connection to the store: a key arriving on several
+        // at once must still be the first call exactly once.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        AnsweredCalls::open(Some(&path), 60_000).unwrap();
+        const CALLERS: usize = 8;
+        for round in 0..40 {
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(CALLERS));
+            let firsts: usize = (0..CALLERS)
+                .map(|_| {
+                    let (barrier, path) = (barrier.clone(), path.clone());
+                    std::thread::spawn(move || {
+                        let calls = AnsweredCalls::open(Some(&path), 60_000).unwrap();
+                        barrier.wait();
+                        calls.arrive("ana", "move_card", &format!("k{round}"), "h1", 0).unwrap() == Arrival::First
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|caller| usize::from(caller.join().unwrap()))
+                .sum();
+            assert_eq!(firsts, 1, "round {round}: {firsts} callers ran the action");
+        }
     }
 }
