@@ -34,10 +34,12 @@ const DELIVERY_HEADERS: [&str; 4] = ["x-corvid-request-id", "connection", "conte
 
 /// The store beside the activity history, at the path `corvid serve`
 /// keeps it in.
+///
+/// A server told to keep nothing (`CORVID_SERVE_STATE=memory`) gives its
+/// runners the directory it made for this run, where its sign-ins are
+/// kept, and removes it when it stops: answers kept there last as long as
+/// the server runs, as `corvid serve` keeps them in memory.
 fn store(kept_ms: u64) -> Result<AnsweredCalls, String> {
-    if crate::data_dir::keeps_nothing() {
-        return Err("this server keeps nothing between runs, so it cannot keep answers for retried calls; give it a data directory (`CORVID_SERVE_DATA_DIR`)".into());
-    }
     let data_dir = crate::data_dir::from_environment()?.ok_or("CORVID_SERVE_DATA_DIR is not set")?;
     AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)
 }
