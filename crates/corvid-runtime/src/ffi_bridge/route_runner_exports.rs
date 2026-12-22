@@ -267,7 +267,9 @@ pub(super) struct RouteEntry {
     page_language: Option<String>,
     /// The route's `verified` clause, when it is a provider's signed call.
     #[serde(default)]
-    verified: Option<super::webhook_delivery_exports::VerifiedEntry>,
+    verified: Option<super::webhook_delivery_exports::VerifiedEntry>,    /// The route's upload policy, when it takes `body Upload<Format>`.
+    #[serde(default)]
+    upload: Option<super::upload_route_exports::UploadEntry>,
 }
 
 impl RouteEntry {
@@ -1074,6 +1076,11 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     }
     let request = request();
     let entry = &request.table.routes[request.route];
+    // An upload is read as it arrives, by the reader `corvid serve` calls.
+    if let Some(upload) = &entry.upload {
+        let record = super::upload_route_exports::upload_json(upload);
+        return unsafe { super::typed_json::native_value_from_json(&record, plan, plan_len, typeinfos) };
+    }
     // A verified delivery's body was read, and checked, when the route
     // was selected.
     let bytes = match super::webhook_delivery_exports::verified_body() {

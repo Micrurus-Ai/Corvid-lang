@@ -31,6 +31,8 @@ serde_json = { workspace = true }
 toml = { workspace = true }
 tokio = { workspace = true }
 futures = "0.3"
+multer = "3"
+bytes = "1"
 # `collation` registers the comparisons exact table columns use (B09 P8a).
 rusqlite = { version = "0.43", features = ["bundled", "collation", "functions"] }
 postgres = "0.19"

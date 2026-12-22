@@ -111,7 +111,8 @@ fn ask_both(served: &Running, built: &Running, method: &str, path: &str, content
     from_serve
 }
 
-/// The first refused entry of a refusal.
+/// The first refused entry of a refusal, the answer read whole by
+/// serde_json, as a generated Rust client reads it.
 fn first_refused(answer: &Answer) -> serde_json::Value {
     let body: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("JSON: {answer:?}"));
     body["refused"][0].clone()
@@ -185,15 +186,19 @@ fn a_float_too_small_to_hold_is_refused_on_both_servers() {
             assert_eq!(answer.body, *held, "{method} {path} {body}");
         }
     }
-    // Too large for a `Float`: request text is told the range; a JSON body
-    // is refused by the JSON reader before its field is read (item 281).
+    // Too large for a `Float`: told the range however it was sent, a JSON
+    // body's number under its field as request text is.
     for (method, path, content_type, body) in requests("1e400") {
         let answer = ask_both(&served, &built, method, &path, content_type, &body);
         assert_eq!(answer.status, 400, "{method} {path} {body}: {answer:?}");
+        assert!(answer.body.contains(TOO_LARGE), "{method} {path} {body}: {answer:?}");
         if content_type == "application/json" {
-            assert!(answer.body.contains("invalid_json") && answer.body.contains("number out of range"), "{method} {path} {body}: {answer:?}");
-        } else {
-            assert!(answer.body.contains(TOO_LARGE), "{method} {path} {body}: {answer:?}");
+            let refused = first_refused(&answer);
+            assert_eq!(refused["message"], TOO_LARGE, "{method} {path} {body}: {answer:?}");
+            // No 64-bit float reader reads `1e400` back: `value` is left
+            // out, and `found` names it.
+            assert!(!answer.body.contains("\"value\":"), "{method} {path} {body}: {}", answer.body);
+            assert_eq!(refused["found"], "the number 1e400, too large to hold", "{method} {path} {body}");
         }
     }
 }

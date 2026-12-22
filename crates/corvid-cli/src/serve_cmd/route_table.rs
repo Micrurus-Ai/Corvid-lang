@@ -53,12 +53,7 @@ pub(super) struct RouteMeta {
     pub(super) page_language: Option<String>,
 }
 
-pub(super) struct RouteUploadPolicy {
-    pub(super) max_bytes: u64,
-    pub(super) accepted_mime: Vec<String>,
-    /// `disk_over_mb`: a file past this size is held on disk.
-    pub(super) disk_over_bytes: Option<u64>,
-}
+pub(super) use corvid_runtime::upload_reading::UploadPolicy as RouteUploadPolicy;
 
 /// Live declarations are reached through SUBSCRIBE frames on the page socket.
 pub(super) fn http_routes(server: &corvid_ir::IrServer) -> impl Iterator<Item = &corvid_ir::IrRoute> {

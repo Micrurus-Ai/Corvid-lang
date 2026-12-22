@@ -388,15 +388,26 @@ async fn run_with(
     }
     let ended = super::action_runs::ended_state(&outcome);
     let failed_to_run = outcome.is_err();
-    super::activity_log::ran(state, activity.as_deref(), &endpoint.agent, &outcome);
+    // A stream's record is written when the stream ends, not now.
+    let streamed = matches!(&outcome, Ok(Value::Stream(_)));
+    if !streamed {
+        super::activity_log::ran(state, activity.as_deref(), &endpoint.agent, &outcome);
+    }
     if let (Some(id), Some(log)) = (activity.as_deref(), &change_log) {
         super::activity_log::changed(state, id, &outcome, log);
     }
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(value) if super::reply::returned_an_error(value));
-    // The action ran and refused: `finish` answers with the status its
-    // declared error type gives, as it answers a route's.
-    let mut response = finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, reply_encoding(state, &endpoint.agent), route);
+    let reply = reply_encoding(state, &endpoint.agent);
+    let mut response = match outcome {
+        Ok(Value::Stream(stream)) => {
+            let stream_ty = reply.ty.clone();
+            super::route_stream::route_stream_response(stream, &stream_ty, reply, route, super::activity_log::stream_ends(state, activity))
+        }
+        // The action ran and refused: `finish` answers with the status its
+        // declared error type gives, as it answers a route's.
+        outcome => finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, reply, route),
+    };
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }

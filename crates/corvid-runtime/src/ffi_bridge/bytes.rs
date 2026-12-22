@@ -64,6 +64,16 @@ pub unsafe extern "C" fn corvid_bytes_to_utf8(bytes: CorvidString, payload: *mut
     unsafe { write_parse_result(bytes_of(&bytes).to_utf8(), payload) }
 }
 
+/// `upload.text()` on a native upload's content: its bytes read as text
+/// as the interpreter reads them (`upload_reading::upload_text`).
+///
+/// # Safety
+/// The receiver must be a live native Bytes string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_upload_text(bytes: CorvidString) -> CorvidString {
+    string_from_rust(crate::upload_reading::upload_text(unsafe { bytes_of(&bytes) }.as_slice()))
+}
+
 /// `bytes.length()`. A length past the `Int` range stops the program
 /// with the interpreter's message.
 ///

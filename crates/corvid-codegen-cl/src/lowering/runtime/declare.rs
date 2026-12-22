@@ -698,6 +698,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_sqrt: {e}"), Span::new(0, 0)))?;
 
     // Native dispatch N4 — `response.header(name)` as an Option<String>.
+    let mut upload_text_sig = module.make_signature();
+    upload_text_sig.params.push(AbiParam::new(I64));
+    upload_text_sig.returns.push(AbiParam::new(I64));
+    let upload_text = module
+        .declare_function("corvid_upload_text", Linkage::Import, &upload_text_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare upload_text: {e}"), Span::new(0, 0)))?;
     let mut response_header_sig = module.make_signature();
     response_header_sig.params.push(AbiParam::new(I64));
     response_header_sig.params.push(AbiParam::new(I64));
@@ -1332,6 +1338,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         float_sqrt,
         bool_to_string,
         response_header,
+        upload_text,
         runtime_shutdown: runtime_shutdown_id,
         runtime_embed_init: embed_init_id,
         library_enter: library_enter_id,

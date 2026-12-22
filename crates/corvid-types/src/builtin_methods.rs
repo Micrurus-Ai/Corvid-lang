@@ -948,6 +948,18 @@ pub const RESPONSE_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::M
 /// fields; the interpreter builds and reads records from this one list.
 pub const RESPONSE_FIELDS: [&str; 3] = ["status", "headers", "body"];
 
+/// The fields of an `Upload<Format>` held in memory, in order: the file's
+/// name and media type as the request gave them, its size in bytes, and
+/// its content. Programs read them through the accessors, never as
+/// fields; `corvid serve` builds the interpreter's record and native code
+/// lays out its own from this one list.
+pub const UPLOAD_FIELDS: [&str; 4] = ["filename", "content_type", "size", "bytes"];
+
+/// The type id native code gives the record it holds an `Upload<Format>`
+/// as: one record for every format, since the format only decides which
+/// media types a server accepts. Just below `FailureKind`'s.
+pub const UPLOAD_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5 - 65_536 - 5);
+
 /// The fields of the compiler-known `JsonError` record, in display
 /// order. The checker types `error.path` from this list and the
 /// runtime builds `JsonError` values from it.
@@ -985,7 +997,7 @@ pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(CONFL
 /// compiler-known record takes the next free id below these and joins
 /// this list; the test beside it fails if two share an id, which would
 /// make the interpreter mistake one record for the other.
-pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 10] = [
+pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 11] = [
     ("Failure", FAILURE_TYPE_ID),
     ("FailureKind", FAILURE_KIND_TYPE_ID),
     ("JsonError", JSON_ERROR_TYPE_ID),
@@ -996,6 +1008,7 @@ pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 10] = [
     ("model.Outputs", MODEL_OUTPUTS_TYPE_ID),
     ("Ranked", RANKED_TYPE_ID),
     ("TextChunk", TEXT_CHUNK_TYPE_ID),
+    ("Upload", UPLOAD_TYPE_ID),
 ];
 
 /// The ids native code gives the record it holds a `Response<Body>`
