@@ -289,30 +289,26 @@ pub(crate) fn cmd_connectors(command: ConnectorsCommand) -> Result<u8> {
             ConnectorsOauthCommand::Rotate {
                 provider,
                 token_id,
+                out,
+                client_id,
                 access_token,
                 refresh_token,
-                client_id,
                 client_secret,
-            } => {
-                let output = connectors_cmd::run_oauth_rotate(connectors_cmd::OauthRotateArgs {
+            } => connectors_cmd::run_oauth_rotate(
+                connectors_cmd::OauthRotateArgs {
                     provider,
                     token_id,
-                    access_token,
-                    refresh_token,
+                    out,
                     client_id,
-                    client_secret,
-                })?;
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "provider": output.provider,
-                        "access_token": output.access_token,
-                        "refresh_token": output.refresh_token,
-                        "expires_at_ms": output.expires_at_ms,
-                    }))?
-                );
-                Ok(0)
-            }
+                    old_access_token: access_token,
+                    old_refresh_token: refresh_token,
+                    old_client_secret: client_secret,
+                },
+                &|name| std::env::var(name).ok(),
+                &connectors_cmd::provider_refresh_hook,
+                &mut std::io::stdout(),
+                &mut std::io::stderr(),
+            ),
         },
         ConnectorsCommand::VerifyWebhook {
             signature,
