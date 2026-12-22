@@ -154,7 +154,25 @@ mod tests {
     fn the_sweep_removes_a_runs_large_values_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let two_days_ago = SystemTime::now() - Duration::from_secs(48 * 3600);
-        let age = |path: &Path| std::fs::File::open(path).unwrap().set_modified(two_days_ago).unwrap();
+        // Windows opens a directory only with backup semantics, and setting
+        // its time needs the right to write attributes; a plain read-only
+        // open of `gone.values` was refused with "Access is denied".
+        let age = |path: &Path| {
+            #[cfg(windows)]
+            let file = {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                std::fs::OpenOptions::new()
+                    .access_mode(FILE_WRITE_ATTRIBUTES)
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                    .open(path)
+                    .unwrap()
+            };
+            #[cfg(not(windows))]
+            let file = std::fs::File::open(path).unwrap();
+            file.set_modified(two_days_ago).unwrap();
+        };
         let old = dir.path().join("old.jsonl");
         let fresh = dir.path().join("fresh.jsonl");
         let orphan = dir.path().join("gone.values");
