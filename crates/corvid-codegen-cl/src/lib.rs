@@ -164,11 +164,14 @@ fn compile_object(
     if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some()) {
         return Err(CodegenError::not_supported("typed Python imports (use the interpreter)", tool.span));
     }
-    // The VM enforces action policies for a supplied Caller at invocation.
-    // Preserve that boundary for direct library builds as well as auto-dispatch.
-    // A route runner hands an action only the caller its server verified,
-    // and the action holds that caller against its `requires` on entry.
-    for action in ir.actions.iter().filter(|_| route_runner.is_none()) {
+    // An action that takes a `Caller` holds it against its `requires` on
+    // entry. In a built program a caller comes only from where it is
+    // verified: a route runner's server, or nowhere at all in a program
+    // that starts at `main`, whose command line cannot carry one (refused
+    // below, as `corvid run` refuses it). A library's catalog calls any
+    // agent by name with arguments its host writes, so a host could name
+    // any caller; a library keeps the refusal.
+    for action in ir.actions.iter().filter(|_| matches!(entry, ObjectEntry::Library)) {
         if let Some(agent) = ir.agents.iter().find(|agent| agent.id == action.agent) {
             if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
                 return Err(CodegenError::not_supported(
@@ -439,16 +442,16 @@ pub fn native_entry_refusal(ir: &IrFile) -> Option<String> {
 }
 
 fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
-    if ir.agents.is_empty() {
-        return Err(CodegenError::no_entry_agent(no_entry_agent_message(&[])));
+    entry_agent(ir).ok_or_else(|| CodegenError::no_entry_agent(no_entry_agent_message(&ir.own_agent_names())))
+}
+
+/// The agent a built program starts with: the only agent, or the one named
+/// `main`. The native scan asks it too, so both judge the same agent.
+pub fn entry_agent(ir: &IrFile) -> Option<&corvid_ir::IrAgent> {
+    match ir.agents.as_slice() {
+        [only] => Some(only),
+        agents => agents.iter().find(|agent| agent.name == "main"),
     }
-    if ir.agents.len() == 1 {
-        return Ok(&ir.agents[0]);
-    }
-    if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
-        return Ok(main);
-    }
-    Err(CodegenError::no_entry_agent(no_entry_agent_message(&ir.own_agent_names())))
 }
 
 /// What a build says when a program has several agents and none is named

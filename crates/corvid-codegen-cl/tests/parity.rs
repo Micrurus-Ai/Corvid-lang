@@ -116,6 +116,8 @@ mod option_questions;
 mod reading_numbers;
 #[path = "parity/range.rs"]
 mod range;
+#[path = "parity/caller_actions.rs"]
+mod caller_actions;
 #[path = "parity/conflicts.rs"]
 mod conflicts;
 #[path = "parity/function_values.rs"]
