@@ -115,11 +115,9 @@ fn a_built_server_told_to_keep_nothing_signs_people_in_as_corvid_serve_does() {
     let built = run(clean(&mut serve_support::built_server(built_project.path())).env("CORVID_SERVE_STATE", "memory"));
     let own = its_own_directory(&built);
     assert!(own.is_dir(), "the built server keeps this run's sign-ins in {}", own.display());
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(std::fs::metadata(&own).unwrap().permissions().mode() & 0o777, 0o700, "only the server's user reads it");
-    }
+    // Only the server's user reads it, by the runtime's own check: `0700`
+    // on Unix, an access list for that user alone on Windows.
+    assert_eq!(corvid_runtime::private_dir::others_can_read(&own), Ok(false), "only the server's user reads {}", own.display());
     let kept_secret = std::fs::read_to_string(own.join("csrf-secret")).expect("the CSRF secret it keeps for this run");
     let headers = serve_support::seed_session_checked_with(&own, "omar", "public", None, 9_000_000_000_000, kept_secret.trim().as_bytes());
     let built_answers = answers(built.port, &headers);
