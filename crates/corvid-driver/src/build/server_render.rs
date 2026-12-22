@@ -2042,7 +2042,10 @@ fn match_route(path: &str) -> Vec<(usize, String)> {{
 }}
 
 /// Which route a path reaches: `corvid serve`'s own rule, written here from
-/// `corvid_runtime::route_path` when the server is built.
+/// `corvid_runtime::route_path` when the server is built. The whole module
+/// is copied so the two servers share one text; a function only `corvid
+/// serve` calls is unused here, and that is not the person's to fix.
+#[allow(dead_code)]
 mod route_path {{
 {route_path_source}
 }}
