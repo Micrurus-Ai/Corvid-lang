@@ -256,11 +256,63 @@ fn note(span: Span, message: String) -> Diagnostic {
 /// The expression as written, on one line, cut when long.
 fn quoted(source: &str, span: Span) -> String {
     let text = source.get(span.start..span.end.min(source.len())).unwrap_or("this expression");
-    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let one_line = on_one_line(text);
     if one_line.chars().count() <= 80 {
         return one_line;
     }
     format!("{}...", one_line.chars().take(77).collect::<String>())
+}
+
+/// `text` with each run of spaces and line breaks between its tokens made
+/// one space, and every string literal kept as written: `order("   ")`
+/// is quoted with its three spaces, the value the error is about.
+fn on_one_line(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.trim();
+    while let Some(c) = rest.chars().next() {
+        if c == '"' {
+            // A string literal, `"""` or `"`, up to and with its close.
+            let (open, close) = if rest.starts_with("\"\"\"") { (3, "\"\"\"") } else { (1, "\"") };
+            let body = &rest[open..];
+            let mut end = body.len();
+            let mut escaped = false;
+            for (at, ch) in body.char_indices() {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if body[at..].starts_with(close) {
+                    end = at + close.len();
+                    break;
+                }
+            }
+            let literal_end = open + end;
+            out.push_str(&rest[..literal_end]);
+            rest = &rest[literal_end..];
+        } else if c.is_whitespace() {
+            out.push(' ');
+            rest = rest.trim_start();
+        } else {
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_one_line;
+
+    /// Spaces between tokens are made one; a string literal's own are
+    /// kept, escaped quotes and all.
+    #[test]
+    fn a_quoted_expression_keeps_its_string_literals_as_written() {
+        assert_eq!(on_one_line("order(\"   \",\n        5)"), "order(\"   \", 5)");
+        assert_eq!(on_one_line("  f( \"a  \\\"  b\" ,  2 )  "), "f( \"a  \\\"  b\" , 2 )");
+        assert_eq!(on_one_line("f(\"\"\"two  spaces\"\"\",   1)"), "f(\"\"\"two  spaces\"\"\", 1)");
+        assert_eq!(on_one_line("f(\"unclosed   text"), "f(\"unclosed   text");
+    }
 }
 
 /// Where inside a calc the evaluation stopped, when it is not the
