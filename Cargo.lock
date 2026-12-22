@@ -1425,6 +1425,7 @@ dependencies = [
  "corvid-time",
  "corvid-types",
  "regex",
+ "serde",
  "serde_json",
 ]
 

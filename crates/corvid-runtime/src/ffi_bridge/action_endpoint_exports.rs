@@ -34,6 +34,7 @@ use std::sync::{Mutex, OnceLock};
 use corvid_public_json::action_input_refusals as refusals;
 use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
 use corvid_public_json::request_text::field_cannot_be_text;
+use corvid_public_json::sent_json::SentJson;
 use corvid_types::text_parameters::QueryFieldShape;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -259,7 +260,9 @@ fn not_built(error: &str, detail: &str) -> ! {
 
 /// The call's input, read once.
 enum Input {
-    Json(Value),
+    /// Read keeping each number's text, so a refused number is answered
+    /// as it was sent, as `corvid serve` answers it.
+    Json(SentJson),
     Form(HashMap<String, Vec<String>>),
 }
 
@@ -274,18 +277,18 @@ static INPUTS: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
     match call.media {
         Media::Json => {
-            let json: Value = if call.body.is_empty() && entry.params.is_empty() {
-                json!({})
+            let sent = if call.body.is_empty() && entry.params.is_empty() {
+                SentJson::from_value(json!({}))
             } else {
-                serde_json::from_slice(&call.body).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()))
+                SentJson::read(&call.body).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()))
             };
             if !entry.whole {
-                let Some(object) = json.as_object() else { answer_refused(&refusals::input_not_an_object().to_json()) };
+                let Some(object) = sent.json().as_object() else { answer_refused(&refusals::input_not_an_object().to_json()) };
                 if let Some(unknown) = object.keys().find(|key| !entry.params.iter().any(|param| param.name == **key)) {
                     answer_refused(&refusals::no_such_parameter(&entry.name, unknown).to_json());
                 }
             }
-            Input::Json(json)
+            Input::Json(sent)
         }
         Media::Form => {
             let text = std::str::from_utf8(&call.body).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
@@ -320,8 +323,10 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
     };
     let param = entry.params.get(index as usize).unwrap_or_else(|| stop(format!("internal compiler error: `{}` has no input parameter {index}", entry.name)));
     let bits = match INPUT.get_or_init(|| input(entry, call)) {
-        Input::Json(json) if entry.whole => {
-            let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) });
+        Input::Json(sent) if entry.whole => {
+            let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
+                sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) })
+            });
             match decoded {
                 Ok(bits) => bits,
                 // Every refused value, a calc rule's among them.
@@ -335,15 +340,16 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                 },
             }
         }
-        Input::Json(json) => {
-            let given = json.get(&param.name);
+        Input::Json(sent) => {
             // A value left to a calc rule is listed under this parameter,
             // and placed after the refusals of the parameters before it,
             // as `corvid serve` lists it: if any parameter is refused, the
             // rules of every value passed over are run when the call begins.
             let before = REFUSED.lock().unwrap().len();
             let (decoded, mut passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
-                corvid_public_json::passing_over_under(&param.name, || unsafe { super::typed_json::native_parameter_from_json_every_refusal(given, param.rule.as_ref(), plan, plan_len, typeinfos) })
+                corvid_public_json::passing_over_under(&param.name, || {
+                    sent.reading(|json| unsafe { super::typed_json::native_parameter_from_json_every_refusal(json.get(&param.name), param.rule.as_ref(), plan, plan_len, typeinfos) })
+                })
             });
             for one in &mut passed {
                 one.refused_before += before;

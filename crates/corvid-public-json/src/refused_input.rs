@@ -1,7 +1,8 @@
 //! A refused input: the values of a request that were refused, and the
 //! body that answers them (docs/proposals/one-shape-for-a-refused-input.md).
 //!
-//! [`RefusedInput::to_json`] is the one place that body is written, and
+//! [`RefusedInput::to_json`] is the one place that body is written (as
+//! text, with each value as it was sent, [`RefusedInput::to_json_text`]), and
 //! [`Refused::entry`] the one place an entry of its `refused` list is.
 //! `corvid serve` and a built server both answer through them, so a refused
 //! value reads the same whichever server ran the program.
@@ -166,6 +167,11 @@ pub struct Refused {
     /// or can hold a `Secret`. Each constructor sets it from what it is
     /// given; [`Refused::value_shown`] is what an entry writes.
     pub value: Option<Value>,
+    /// `value` as the JSON text that was sent, when `value` would write a
+    /// number other than the one sent (`1e-500` where `value` holds `0.0`,
+    /// [`crate::sent_json`]). An entry then writes this text as its
+    /// `value` ([`RefusedInput::to_json_text`]), never the other number.
+    pub value_as_sent: Option<String>,
     /// What a page calls the field: its `shown as`, when whoever made this
     /// refusal held the field and it has one. `None` otherwise, and
     /// [`Refused::label`] then makes the label from the field's name, as a
@@ -187,7 +193,7 @@ impl Refused {
     /// [`Refused::because`] what it was refused for.
     pub fn by_decoder(sent: Sent, path: impl Into<String>, expected: impl Into<String>, found: impl Into<String>, rule: Option<&str>) -> Self {
         let by = RefusedBy::Decoder { expected: expected.into(), found: found.into(), rule: rule.map(str::to_string), why: Why::NotAccepted };
-        Self { path: path.into(), under: None, sent, by, value: None, label: None }
+        Self { path: path.into(), under: None, sent, by, value: None, value_as_sent: None, label: None }
     }
 
     /// This refusal, made because of `why`: what [`Refused::message`]
@@ -203,7 +209,7 @@ impl Refused {
     /// The first refusal `error` carries, with the value the decoder says
     /// was sent there and the label it gave the field.
     pub fn from_decoder(sent: Sent, error: &JsonDecodeError) -> Self {
-        Self { path: error.path.clone(), under: None, sent, by: error.refused_by(), value: error.value.clone(), label: error.label.clone() }
+        Self { path: error.path.clone(), under: None, sent, by: error.refused_by(), value: error.value.clone(), value_as_sent: error.value_as_sent.clone(), label: error.label.clone() }
     }
 
     /// This refusal, of a field a page calls `label`: its `shown as`, or
@@ -219,6 +225,7 @@ impl Refused {
     /// `Secret`.
     pub fn of_value(mut self, value: Value) -> Self {
         self.value = Some(value);
+        self.value_as_sent = None;
         self
     }
 
@@ -243,13 +250,13 @@ impl Refused {
         let found = found.into();
         let value = serde_json::from_str::<Value>(&found).ok().filter(|value| value.as_str() != Some(crate::REDACTED_SECRET));
         let by = RefusedBy::OwnRule { slot: slot.into(), name: name.into(), words: words.map(str::to_string), found };
-        Self { path: path.into(), under: None, sent, by, value, label: None }
+        Self { path: path.into(), under: None, sent, by, value, value_as_sent: None, label: None }
     }
 
     /// Request text with nothing sent under the required `name`, whose
     /// type is `rule`.
     pub fn missing_text(sent: Sent, name: impl Into<String>, rule: impl Into<String>) -> Self {
-        Self { path: name.into(), under: None, sent, by: RefusedBy::MissingText { rule: rule.into() }, value: None, label: None }
+        Self { path: name.into(), under: None, sent, by: RefusedBy::MissingText { rule: rule.into() }, value: None, value_as_sent: None, label: None }
     }
 
     /// Request text under `name` that is not a value of its type or rule:
@@ -258,7 +265,7 @@ impl Refused {
     /// [`Refused::of_value`] says what was sent.
     pub fn text(sent: Sent, name: impl Into<String>, why: Why, text: Option<&str>, rule: impl Into<String>) -> Self {
         let by = RefusedBy::Text { why, text: text.map(str::to_string), rule: rule.into() };
-        Self { path: name.into(), under: None, sent, by, value: None, label: None }
+        Self { path: name.into(), under: None, sent, by, value: None, value_as_sent: None, label: None }
     }
 
     /// Request text under `name` that the field's `where` rule refused,
@@ -379,9 +386,24 @@ impl Refused {
     /// What an entry shows of the value that was sent: the value carried,
     /// unless nothing was sent there or it is longer than
     /// [`LONGEST_VALUE_SHOWN`] characters of JSON.
+    ///
+    /// A value whose JSON as sent differs from how `value` writes it is not
+    /// this: `value` would name another number. It is
+    /// [`Refused::value_as_sent_shown`].
     pub fn value_shown(&self) -> Option<&Value> {
+        if self.value_as_sent.is_some() {
+            return None;
+        }
         let value = self.value.as_ref().filter(|_| !self.missing())?;
         (value.to_string().chars().count() <= LONGEST_VALUE_SHOWN).then_some(value)
+    }
+
+    /// The JSON text of the value that was sent, as it was sent, when an
+    /// entry shows it and `value` would write it differently: what
+    /// [`RefusedInput::to_json_text`] writes as the entry's `value`.
+    pub fn value_as_sent_shown(&self) -> Option<&str> {
+        let text = self.value_as_sent.as_deref().filter(|_| self.value.is_some() && !self.missing())?;
+        (text.chars().count() <= LONGEST_VALUE_SHOWN).then_some(text)
     }
 
     /// This refusal as an entry of an answer's `refused` list:
@@ -544,6 +566,65 @@ impl RefusedInput {
             RefusedBy::MissingText { .. } | RefusedBy::Text { .. } => {}
         }
         body
+    }
+
+    /// [`RefusedInput::to_json`] as the text a server answers with: each
+    /// entry's `value` is what was sent, as it was sent, even a number a
+    /// `serde_json::Value` cannot hold (`1e-500`, `1.00000000000000001`).
+    /// Both servers write a refused input's answer through here.
+    pub fn to_json_text(&self) -> String {
+        let body = self.to_json();
+        let as_sent: Vec<Option<&str>> = self.refused.iter().map(Refused::value_as_sent_shown).collect();
+        if as_sent.iter().all(Option::is_none) {
+            return body.to_string();
+        }
+        serde_json::to_string(&WithValuesAsSent { body: &body, as_sent: &as_sent }).expect("JSON writes")
+    }
+}
+
+/// An answer's body, each entry of its `refused` list with the `value`
+/// that was sent written as it was sent. The entry has no `value` of its
+/// own then ([`Refused::value_shown`]), and `value` is its last key in
+/// either order a JSON object keeps, so it is written last.
+struct WithValuesAsSent<'a> {
+    body: &'a Value,
+    as_sent: &'a [Option<&'a str>],
+}
+
+impl serde::Serialize for WithValuesAsSent<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{SerializeMap, SerializeSeq};
+        struct Entry<'a>(&'a Value, Option<&'a str>);
+        impl serde::Serialize for Entry<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let (Value::Object(fields), Some(text)) = (self.0, self.1) else { return self.0.serialize(serializer) };
+                let mut map = serializer.serialize_map(Some(fields.len() + 1))?;
+                for (key, value) in fields {
+                    map.serialize_entry(key, value)?;
+                }
+                map.serialize_entry(VALUE_KEY, &crate::sent_json::raw_json(text))?;
+                map.end()
+            }
+        }
+        struct Entries<'a>(&'a [Value], &'a [Option<&'a str>]);
+        impl serde::Serialize for Entries<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut seq = serializer.serialize_seq(Some(self.0.len()))?;
+                for (index, entry) in self.0.iter().enumerate() {
+                    seq.serialize_element(&Entry(entry, self.1.get(index).copied().flatten()))?;
+                }
+                seq.end()
+            }
+        }
+        let Value::Object(fields) = self.body else { return self.body.serialize(serializer) };
+        let mut map = serializer.serialize_map(Some(fields.len()))?;
+        for (key, value) in fields {
+            match (key.as_str(), value) {
+                ("refused", Value::Array(entries)) => map.serialize_entry(key, &Entries(entries, self.as_sent))?,
+                _ => map.serialize_entry(key, value)?,
+            }
+        }
+        map.end()
     }
 }
 
