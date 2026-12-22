@@ -140,36 +140,12 @@ fn build_real_client_for(
             github_pat_real_client(token_id.to_string(), pat).map_err(map_runtime_error)
         }
         "gmail" => {
-            let access = std::env::var("GMAIL_ACCESS_TOKEN")
-                .context("gmail real mode requires `GMAIL_ACCESS_TOKEN`")?;
-            let refresh = std::env::var("GMAIL_REFRESH_TOKEN")
-                .context("gmail real mode requires `GMAIL_REFRESH_TOKEN`")?;
-            let client_id = std::env::var("GMAIL_CLIENT_ID")
-                .context("gmail real mode requires `GMAIL_CLIENT_ID`")?;
-            let client_secret = std::env::var("GMAIL_CLIENT_SECRET")
-                .context("gmail real mode requires `GMAIL_CLIENT_SECRET`")?;
-            let initial = OAuth2Tokens {
-                access_token: access,
-                refresh_token: refresh,
-                expires_at_ms: 0,
-            };
+            let (initial, client_id, client_secret) = oauth_credentials_from_env("gmail")?;
             gmail_real_client(token_id.to_string(), initial, client_id, client_secret)
                 .map_err(map_runtime_error)
         }
         "slack" => {
-            let access = std::env::var("SLACK_ACCESS_TOKEN")
-                .context("slack real mode requires `SLACK_ACCESS_TOKEN`")?;
-            let refresh = std::env::var("SLACK_REFRESH_TOKEN")
-                .context("slack real mode requires `SLACK_REFRESH_TOKEN`")?;
-            let client_id = std::env::var("SLACK_CLIENT_ID")
-                .context("slack real mode requires `SLACK_CLIENT_ID`")?;
-            let client_secret = std::env::var("SLACK_CLIENT_SECRET")
-                .context("slack real mode requires `SLACK_CLIENT_SECRET`")?;
-            let initial = OAuth2Tokens {
-                access_token: access,
-                refresh_token: refresh,
-                expires_at_ms: 0,
-            };
+            let (initial, client_id, client_secret) = oauth_credentials_from_env("slack")?;
             slack_real_client(token_id.to_string(), initial, client_id, client_secret)
                 .map_err(map_runtime_error)
         }
@@ -179,6 +155,30 @@ fn build_real_client_for(
              or `--mode replay` for `{other}`"
         )),
     }
+}
+
+/// The environment variable that holds one of a provider's OAuth2
+/// credentials: `GMAIL_CLIENT_SECRET` for `("gmail", "CLIENT_SECRET")`.
+/// `connectors run --mode real` and `connectors oauth rotate` both read
+/// through it, so the names are one list.
+pub(crate) fn oauth_env_name(provider: &str, what: &str) -> String {
+    format!("{}_{what}", provider.to_uppercase())
+}
+
+/// A provider's OAuth2 credentials, read from the environment: its
+/// access and refresh tokens, client id and client secret. The tokens
+/// are marked expired, so the first use refreshes them.
+pub(crate) fn oauth_credentials_from_env(provider: &str) -> Result<(OAuth2Tokens, String, String)> {
+    let read = |what: &str| {
+        let name = oauth_env_name(provider, what);
+        std::env::var(&name).with_context(|| format!("{provider} needs `{name}` set in the environment"))
+    };
+    let tokens = OAuth2Tokens {
+        access_token: read("ACCESS_TOKEN")?,
+        refresh_token: read("REFRESH_TOKEN")?,
+        expires_at_ms: 0,
+    };
+    Ok((tokens, read("CLIENT_ID")?, read("CLIENT_SECRET")?))
 }
 
 #[cfg(test)]
