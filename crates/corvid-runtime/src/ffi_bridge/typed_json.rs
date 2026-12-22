@@ -1034,6 +1034,19 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         }
     }
 
+    /// A trace records an upload's digest, never its content, as the
+    /// interpreter records one.
+    fn upload_digest(&mut self, content: &Slot) -> Option<String> {
+        if !matches!(self.secret_form, Some(SecretForm::Recorded)) {
+            return None;
+        }
+        // Native code holds the content as canonical base64url text, which
+        // always reads; were it ever not to, the digest is left empty and
+        // the content is still never written.
+        let bytes = corvid_public_json::ValueReader::string(self, content).ok().and_then(|text| corvid_crypto::Bytes::from_base64_url(&text).ok());
+        Some(bytes.map(|bytes| crate::upload_reading::upload_sha256_hex(&bytes)).unwrap_or_default())
+    }
+
     fn int(&mut self, value: &Slot) -> Result<i64, String> {
         Ok(value.bits)
     }

@@ -54,6 +54,14 @@ pub trait ValueReader {
         let _ = value;
         Err(no_json_form(&Type::Secret))
     }
+    /// The SHA-256 of an upload's content, for a reader that writes the
+    /// form a trace records: an `Upload` is then written as its name, media
+    /// type, size and this digest, never its content, as the interpreter
+    /// records one. `None`, the default, writes the record as it is.
+    fn upload_digest(&mut self, content: &Self::Value) -> Option<String> {
+        let _ = content;
+        None
+    }
     /// A `Tensor`, written in its one JSON form (`TensorValue::to_json`).
     /// The interpreter and native code hold tensors; any other reader
     /// refuses.
@@ -169,7 +177,9 @@ impl<R: ValueReader> Encoder<'_, R> {
                     .types_by_id
                     .get(id)
                     .ok_or_else(|| format!("the type `{}` has no declaration", ty.display_name()))?;
-                if decl.variants.is_empty() {
+                if *id == corvid_types::UPLOAD_TYPE_ID {
+                    self.upload(decl, value)?
+                } else if decl.variants.is_empty() {
                     self.record(decl, value)?
                 } else {
                     self.sum(decl, value)?
@@ -227,6 +237,24 @@ impl<R: ValueReader> Encoder<'_, R> {
             .map(|(field, field_value)| self.encode(field_value, &field.ty))
             .collect::<Result<Vec<_>, _>>()?;
         Ok(variant_json(&decl.name, &variant.name, encoded))
+    }
+
+    /// An `Upload` held as its record: as it is, or, for a reader that
+    /// records, its name, media type, size and digest, never its content.
+    fn upload(&mut self, decl: &IrType, value: &R::Value) -> Result<J, String> {
+        let fields = self.reader.record(decl, value)?;
+        let [.., content] = fields.as_slice() else {
+            return Err("an upload's record has no content".to_string());
+        };
+        let Some(digest) = self.reader.upload_digest(content) else {
+            return self.record(decl, value);
+        };
+        let mut object = Map::new();
+        for (field, field_value) in decl.fields.iter().zip(&fields).take(3) {
+            object.insert(field.name.clone(), self.encode(field_value, &field.ty)?);
+        }
+        object.insert("sha256".to_string(), J::String(digest));
+        Ok(J::Object(object))
     }
 
     fn record(&mut self, decl: &IrType, value: &R::Value) -> Result<J, String> {

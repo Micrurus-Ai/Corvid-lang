@@ -187,6 +187,19 @@ pub enum RunnerBody {
     Form(Vec<(String, QueryFieldShape)>, String),
     /// An action's input: JSON or a form, as the call's media type says.
     Action,
+    /// `body Upload<Format>`: the first file part of a multipart request,
+    /// read by the runtime's one reader under the route's policy.
+    Upload(RunnerUpload),
+}
+
+/// A route's declared upload policy, as the runner's reader enforces it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerUpload {
+    /// The format tag, named in a refusal.
+    pub format: Option<String>,
+    pub max_bytes: u64,
+    /// The media types the contract advertises for the format.
+    pub accepted_mime: Vec<String>,
 }
 
 impl RunnerBody {
@@ -196,6 +209,7 @@ impl RunnerBody {
             RunnerBody::Json => "json",
             RunnerBody::Form(..) => "form",
             RunnerBody::Action => "action",
+            RunnerBody::Upload(_) => "upload",
         }
     }
 }
@@ -342,8 +356,9 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     if !matches!(route.method, HttpMethod::Get | HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch | HttpMethod::Delete) {
         return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
     }
-    if route.upload_format.is_some() || route.upload_policy.is_some() {
-        return Err("an upload runs under `corvid serve` only for now".into());
+    let upload = runner_upload(route)?;
+    if upload.is_some() && route.approval_policy.is_some() {
+        return Err("an upload behind `@approval` runs under `corvid serve` only for now".into());
     }
     let Some(handler_arguments) = ir.agents.iter().find(|agent| agent.name == route.handler_agent).map(|agent| agent.params.len()) else {
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
@@ -379,6 +394,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     let policy = route.policy.as_ref().map(|policy| RunnerPolicy { authenticated: policy.authenticated, roles: policy.roles.clone(), permissions: policy.permissions.clone() });
     let body = match &route.body_ty {
         None => None,
+        Some(_) if upload.is_some() => upload.map(RunnerBody::Upload),
         Some(Type::Bytes) => return Err("a `Bytes` body runs under `corvid serve` only for now".into()),
         Some(body_ty) if route.form_encoded => Some(RunnerBody::Form(record_fields(ir, body_ty, plain, "form", "a form")?, form_plan(ir, body_ty)?)),
         Some(body_ty) => {
@@ -389,6 +405,27 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         }
     };
     Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media })
+}
+
+/// The policy an upload route's runner reads its file under, or what about
+/// it a built server does not do yet. The accepted media types are the
+/// contract's, by the function `corvid serve` calls.
+fn runner_upload(route: &IrRoute) -> Result<Option<RunnerUpload>, String> {
+    if route.upload_format.is_none() && route.upload_policy.is_none() {
+        return Ok(None);
+    }
+    let Some(policy) = &route.upload_policy else {
+        return Err("internal compiler error: the upload route has no policy".into());
+    };
+    let Some(max_bytes) = policy.max_bytes else {
+        return Err("internal compiler error: the upload route has no size limit".into());
+    };
+    if policy.disk_over_bytes.is_some() {
+        return Err("an upload held on disk (`disk_over_mb`) runs under `corvid serve` only for now".into());
+    }
+    let format = route.upload_format.clone();
+    let accepted_mime = corvid_abi::app_contract::resolved_mime_for_upload(format.as_deref().unwrap_or(""), &policy.mime);
+    Ok(Some(RunnerUpload { format, max_bytes, accepted_mime }))
 }
 
 /// A `live` declaration as the runner evaluates it, or what about it a
@@ -460,6 +497,10 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     _ => None,
                 },
                 "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor, "order": live.order })),
+                "upload": match &route.body {
+                    Some(RunnerBody::Upload(upload)) => Some(serde_json::json!({ "format": upload.format, "max_bytes": upload.max_bytes, "accepted_mime": upload.accepted_mime })),
+                    _ => None,
+                },
                 "media": route.media,
                 "verified": route.verified.as_ref().map(|clause| serde_json::json!({ "scheme": clause.scheme, "secret": clause.secret, "window_secs": clause.window_secs })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),

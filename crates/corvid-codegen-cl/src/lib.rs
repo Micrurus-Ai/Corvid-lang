@@ -69,6 +69,7 @@ mod failure_record;
 mod imported_record;
 mod json_error_record;
 mod response_record;
+mod upload_record;
 mod route_parameter_record;
 mod regex_match_record;
 mod model_outputs_record;
@@ -235,6 +236,8 @@ fn compile_object(
     // `Response<Body>` becomes a record per body type, after `JsonError`
     // so a body holding one already names its record (native dispatch N4).
     response_record::represent_responses_as_records(&mut ir);
+    // An `Upload<Format>` becomes one record for every format.
+    upload_record::represent_uploads_as_records(&mut ir);
     regex_match_record::represent_regex_match_as_record(&mut ir);
     // A model's `Outputs` becomes a record per model (native local models
     // NL-2c).
