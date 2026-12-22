@@ -866,6 +866,18 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         IrExprKind::BuiltinMethod {
             kind: corvid_types::BuiltinMethodKind::ListLength, receiver, ..
         } => scan_expr(receiver, current_return_ty, context),
+        // An `Upload`'s accessors: field reads of its record, and `text()`
+        // read by the runtime (`upload_record` in codegen).
+        IrExprKind::BuiltinMethod {
+            kind:
+                corvid_types::BuiltinMethodKind::UploadFilename
+                | corvid_types::BuiltinMethodKind::UploadContentType
+                | corvid_types::BuiltinMethodKind::UploadSize
+                | corvid_types::BuiltinMethodKind::UploadBytes
+                | corvid_types::BuiltinMethodKind::UploadText,
+            receiver,
+            ..
+        } => scan_expr(receiver, current_return_ty, context),
         // Native dispatch N4 — a `Response`'s accessors.
         IrExprKind::BuiltinMethod {
             kind:

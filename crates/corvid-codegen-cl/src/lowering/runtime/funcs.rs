@@ -274,6 +274,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_response_header(headers, name) -> Option<String>`:
     /// `response.header(name)` (native dispatch N4).
     pub response_header: FuncId,
+    /// `corvid_upload_text(bytes) -> String`: `upload.text()`, the
+    /// content read as text as the interpreter reads it.
+    pub upload_text: FuncId,
     pub runtime_shutdown: FuncId,
     pub runtime_embed_init: FuncId,
     /// `corvid_library_enter()`, first in each exported agent's wrapper.

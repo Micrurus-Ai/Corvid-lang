@@ -13,7 +13,7 @@
 //!   not (another user's, or readable by others). On Windows it must be
 //!   owned by the server's user and gets a protected access list granting
 //!   that user only, which every file inside inherits
-//!   (`held_upload_windows`). Each file is `0600` on Unix and named at
+//!   (`private_dir`). Each file is `0600` on Unix and named at
 //!   random, never with the person's filename. On a platform where the
 //!   server cannot prove a directory private, holding a file on disk
 //!   refuses to start rather than assume.
@@ -35,6 +35,9 @@ use std::path::{Path, PathBuf};
 
 const LOCK_FILE: &str = ".lock";
 
+/// What the directory keeps, as its errors name it.
+const HELD: &str = "uploads held on disk";
+
 /// This server's private directory for held uploads.
 #[derive(Debug)]
 pub struct UploadDir {
@@ -51,10 +54,10 @@ impl UploadDir {
     /// configured, otherwise a per-user directory under the system's
     /// temporary directory ([`UploadDir::default_base`]).
     pub fn open(base: &Path) -> Result<Self, String> {
-        private_dir(base)?;
+        crate::private_dir::make(base, HELD)?;
         sweep(base);
         let dir = base.join(random_name()?);
-        private_dir(&dir)?;
+        crate::private_dir::make(&dir, HELD)?;
         let lock = crate::process_lock::hold(&dir.join(LOCK_FILE)).map_err(|e| match e {
             CannotHold::Create(e) => format!("cannot create `{}`: {e}", dir.join(LOCK_FILE).display()),
             CannotHold::Lock(e) => format!("cannot lock `{}`: {e}", dir.display()),
@@ -197,52 +200,6 @@ pub(crate) fn random_name() -> Result<String, String> {
 }
 
 #[cfg(unix)]
-fn private_dir(dir: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-    let show = dir.display();
-    if !dir.exists() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| format!("cannot create `{show}` for uploads held on disk: {e}"))?;
-    }
-    let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("cannot read `{show}`: {e}"))?;
-    if !meta.is_dir() {
-        return Err(format!("`{show}` is not a directory, so uploads cannot be held in it privately"));
-    }
-    let owner = meta.uid();
-    let mine = current_uid(dir.parent().unwrap_or(dir))?;
-    if owner != mine {
-        return Err(format!(
-            "`{show}` belongs to another user, so uploads held there would not be private; give the server its own directory"
-        ));
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("cannot make `{show}` private: {e}"))?;
-    }
-    Ok(())
-}
-
-#[cfg(windows)]
-#[path = "held_upload_windows.rs"]
-pub(crate) mod windows_private;
-
-#[cfg(windows)]
-fn private_dir(dir: &Path) -> Result<(), String> {
-    windows_private::private_dir(dir)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn private_dir(dir: &Path) -> Result<(), String> {
-    Err(format!(
-        "holding uploads on disk needs a directory the server can prove private, and on this platform it cannot check `{}` yet; remove `disk_over_mb` or serve from Linux, macOS or Windows",
-        dir.display()
-    ))
-}
-
-#[cfg(unix)]
 fn private_file(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
@@ -253,27 +210,9 @@ fn private_file(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
-/// The server's own user id: the owner of a file it creates. Std has no
-/// call for the effective user id, and a file the process just made
-/// cannot be owned by anyone else.
-#[cfg(unix)]
-fn current_uid(writable: &Path) -> Result<u32, String> {
-    use std::os::unix::fs::MetadataExt;
-    let probe = writable.join(format!(".corvid-probe-{}", random_name()?));
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&probe)
-        .map_err(|e| format!("cannot create a file in `{}`: {e}", writable.display()))?;
-    let uid = file.metadata().map(|m| m.uid());
-    drop(file);
-    let _ = std::fs::remove_file(&probe);
-    uid.map_err(|e| format!("cannot read `{}`: {e}", probe.display()))
-}
-
 #[cfg(unix)]
 fn current_user_tag(temp: &Path) -> Result<String, String> {
-    current_uid(temp).map(|uid| uid.to_string())
+    crate::private_dir::current_uid(temp).map(|uid| uid.to_string())
 }
 
 #[cfg(not(unix))]

@@ -493,13 +493,22 @@ jobs:
 
       # Uploads held on disk get a private directory on Windows through its
       # access list, not Unix modes; the rule is checked on Windows itself.
+      # The access-list code and its own tests are in `private_windows`.
       - name: cargo test -p corvid-runtime --lib held_upload
         run: cargo test -p corvid-runtime --lib held_upload
+
+      - name: cargo test -p corvid-runtime --lib private_windows
+        run: cargo test -p corvid-runtime --lib private_windows
 
       # A file that holds a credential (a rotated connector token pair) is
       # made private through its access list on Windows; checked there.
       - name: cargo test -p corvid-runtime --lib private_file
         run: cargo test -p corvid-runtime --lib private_file
+
+      # A server's CSRF secret and its traces directory are made private
+      # through the same access lists (`private_dir`); checked there.
+      - name: cargo test -p corvid-runtime --lib private_dir trace_directory kept_secret_tests
+        run: cargo test -p corvid-runtime --lib -- private_dir trace_directory kept_secret_tests
 
       # A check at start or a readiness probe removes its trace when it
       # ends; Windows refuses to delete a file still open, so the tracer
@@ -795,6 +804,13 @@ jobs:
       # this is what a keyboard and a screen reader are given.
       - name: A refused form in a browser
         run: python3 scripts/verify_refused_form_in_a_browser.py --cli target/debug/corvid --channel chromium
+
+      # A form's own check, before it is sent, says the sentence the server
+      # would answer, in a real browser on `corvid serve` and on a built
+      # server: the control's validation message is the server's refusal.
+      # The servers' own test reads the sentences each control carries.
+      - name: A form's own check says the rule's words in a browser
+        run: python3 scripts/verify_form_check_says_the_rules_words.py --cli target/debug/corvid --channel chromium
 
       # A page that edits a record in place, with optional fields, in a real
       # browser on `corvid serve` and on a built server: each optional

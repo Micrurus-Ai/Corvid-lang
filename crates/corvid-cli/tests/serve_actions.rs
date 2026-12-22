@@ -144,8 +144,8 @@ fn a_refused_form_comes_back_holding_what_was_typed() {
     assert!(page.contains("name=\"position\" value=\"900\""), "{page}");
     // Each refused field is marked and tied to its sentence; the first is
     // where focus starts. A field that was accepted is not marked.
-    assert!(page.contains(r#"id="corvid-field-card" aria-invalid="true" aria-describedby="corvid-refused-card" autofocus name="card""#), "{page}");
-    assert!(page.contains(r#"id="corvid-field-position" aria-invalid="true" aria-describedby="corvid-refused-position" name="position""#), "{page}");
+    assert!(page.contains(r#"id="corvid-field-card" aria-invalid="true" aria-describedby="corvid-refused-card" autofocus data-corvid-unreadable="Write a whole number." name="card""#), "{page}");
+    assert!(page.contains(r#"id="corvid-field-position" aria-invalid="true" aria-describedby="corvid-refused-position" data-corvid-refused="Write a number between 0 and 500." data-corvid-unreadable="Write a whole number." name="position""#), "{page}");
     assert!(page.contains(r#"<p id="corvid-refused-card" class="corvid-refused">"#) && page.contains(r#"<p id="corvid-refused-position" class="corvid-refused">"#), "{page}");
     assert!(!page.contains("corvid-field-to"), "{page}");
     // The list at the top names each refused field and links to it.
@@ -646,7 +646,9 @@ fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
     let editor = seed_actor(&data, "ana", Some("editor"));
-    std::fs::write(data.join("csrf-secret"), CSRF_SECRET).unwrap();
+    // Kept as the server keeps it: readable by its own user alone, or the
+    // server refuses it.
+    corvid_runtime::private_file::write_private(&data.join("csrf-secret"), CSRF_SECRET.as_bytes()).unwrap();
     std::fs::write(&src, GUARDED).unwrap();
     let start = || {
         serve_support::serve_on_its_own_port(

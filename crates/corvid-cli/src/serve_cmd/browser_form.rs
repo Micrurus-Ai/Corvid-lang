@@ -125,7 +125,9 @@ pub(super) async fn failures_as_pages(
             .ok()
             // The program's forms say what the button of this one said.
             .and_then(|posted| corvid_runtime::refused_form::refused_route_form_page_among(&state.ir.forms, &target, &refused.record, posted, &json, &back, &types()));
-        if let Some(form) = drawn {
+        if let Some(mut form) = drawn {
+            // The form drawn again is sent and checked as the one it replaces.
+            state.page_scripts.attach_forms_script(&mut form);
             return keeping_headers((status, Html(form)).into_response(), &parts.headers);
         }
     }

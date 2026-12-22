@@ -128,6 +128,7 @@ pub mod agent_frames;
 pub mod caller_tokens;
 pub mod data_keys;
 pub mod held_upload;
+pub mod upload_reading;
 pub mod process_lock;
 pub mod approval_decider;
 pub mod approval_decision;
@@ -135,7 +136,10 @@ pub mod approval_decisions;
 pub mod approval_activity;
 pub mod granted_approval;
 pub mod approved_results;
+pub mod private_dir;
 pub mod private_file;
+#[cfg(windows)]
+pub(crate) mod private_windows;
 pub mod llm;
 pub mod model_declarations;
 pub mod models;

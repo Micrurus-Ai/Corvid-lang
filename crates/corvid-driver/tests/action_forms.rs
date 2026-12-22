@@ -70,7 +70,7 @@ agent page() -> String:
     assert!(html.contains(r#"<input type="hidden" name="corvid_csrf" value="">"#), "the page script fills the token: {html}");
     assert!(html.contains(r#"name="card" value="3""#), "{html}");
     // An enum field is a choice of its variants, with the value selected.
-    assert!(html.contains(r#"<select name="to"><option>Todo</option><option selected>Done</option></select>"#), "{html}");
+    assert!(html.contains(r#"<select data-corvid-unreadable="Choose one of Todo, Done." name="to"><option>Todo</option><option selected>Done</option></select>"#), "{html}");
     assert!(html.contains(r#"name="position" value="7""#), "{html}");
     assert!(!html.contains("by"), "the caller is never part of the form: {html}");
     assert!(html.ends_with(r#"<button type="submit">Move</button></form>"#), "{html}");
@@ -290,6 +290,6 @@ agent page() -> String:
 "#,
     )
     .await;
-    assert!(html.contains(r#"<input required type="number" step="any" name="grams" value="2.0">"#), "{html}");
+    assert!(html.contains(r#"<input required type="number" step="any" data-corvid-unreadable="Write a number." name="grams" value="2.0">"#), "{html}");
     assert!(html.contains(r#"<input type="hidden" name="grams" value="0.5">"#), "{html}");
 }
