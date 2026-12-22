@@ -51,7 +51,8 @@ Lists the signed-in person's own activity in their tenant, newest first, up to `
   - `{"status": "pending"}`, while it waits or runs;
   - `{"status": "succeeded", "at_ms", "result"}`;
   - `{"status": "failed", "at_ms", "error"}`, where a declared error result is its JSON form and any other failure is `{"public": "..."}`;
-  - `{"status": "refused", "at_ms", "reason"}`, for a check that stopped it before it ran.
+  - `{"status": "refused", "at_ms", "reason"}`, for a check that stopped it before it ran;
+  - `{"status": "cancelled", "at_ms", "reason": "the person who started the run stopped it"}`, for a run its person cancelled (`POST /runs/<run>/cancel`) before it ended, whether it stopped at its next call or was taken out of the queue.
 
   An action that answers a stream stays `pending` while its stream is sent, and is written once, when the stream ends, with `items_sent`, the number of items sent:
   - `{"status": "succeeded", "at_ms", "result": null, "items_sent"}` after the `completed` event; a stream has no single answer, so `result` is `null`;

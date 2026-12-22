@@ -360,6 +360,7 @@ async fn run_with(
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
     let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
+    let cancel_asked = progress.clone();
     let runtime = match progress {
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,
@@ -377,6 +378,14 @@ async fn run_with(
         None => runtime,
     };
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
+    // A run its person asked to stop that did not finish first ends
+    // cancelled (cancel a run CR-1), here, for every kind of run: its
+    // answer, its record and the server's log all say so, never `failed`.
+    if super::action_runs::stopped_by_person(cancel_asked.as_deref(), &outcome) {
+        super::activity_log::stopped_by_person(state, activity.as_deref());
+        let response = super::action_runs::stopped_response(&route);
+        return JobRun::Ended { response: with_run_header(state, &runtime, response), ended: corvid_runtime::run_progress::RunState::Cancelled, failed_to_run: false };
+    }
     // A run in a durable job that waits on a provider has not ended: its
     // activity continues on its next run.
     if in_job {

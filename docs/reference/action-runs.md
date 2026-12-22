@@ -103,6 +103,14 @@ A cancelled run ends with `"state": "cancelled"`, and its result is:
 
 Its branch counts are kept: cancelled branches count in `cancelled`. Nothing a cancelled run did is undone. Its steps are in its activity record, where an undoable action offers undo as always.
 
+The person's record of the call (`GET /__activity`) says the same, never `failed`:
+
+```json
+{"status": "cancelled", "at_ms": 1766400000000, "reason": "the person who started the run stopped it"}
+```
+
+The server's log says `POST /actions/<name>: stopped, because the person who started the run cancelled it`.
+
 ## Who may read or cancel a run
 
 Only the person, in the tenant, who started the run, through a session or an assistant grant that still covers the action. The action's own `requires` is checked again on every request. Anyone else gets `404`, so a run's existence is never revealed.

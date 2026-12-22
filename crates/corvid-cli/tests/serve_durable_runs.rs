@@ -488,6 +488,12 @@ fn a_waiting_durable_run_is_cancelled_and_never_runs_again() {
     assert_eq!(status, 200, "{cancelled}");
     assert_eq!(cancelled["state"], "cancelled", "{cancelled}");
     assert_eq!(cancelled["result"]["status"], 499, "{cancelled}");
+    // The person's record of the call ends with it: cancelled, not left
+    // waiting, and not failed.
+    let (status, _, history) = request(app.port, "GET", "/__activity", "", &ana).unwrap();
+    assert_eq!(status, 200, "{history}");
+    assert_eq!(history["activity"][0]["execution"]["status"], "cancelled", "{history}");
+    assert_eq!(history["activity"][0]["execution"]["reason"], "the person who started the run stopped it", "{history}");
 
     app.restart();
     app.check_now();
