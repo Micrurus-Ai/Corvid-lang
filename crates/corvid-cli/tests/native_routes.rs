@@ -290,24 +290,38 @@ fn a_route_native_code_cannot_run_yet_is_refused_at_build_by_name() {
     let source = write_program(
         dir.path(),
         r#"
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        reviewer: "approvals.decide"
+
+agent keep(name: String) -> Int:
+    approve KeepUpload(name)
+    return 1
+
 traces: none
 
 server hooks:
     route GET "/hooks" -> json String:
         return "ok"
 
-    route POST "/hooks" body Bytes -> json Int:
-        return 1
+    @approval(role: "reviewer", risk: "upload", data: "internal", expires_ms: 900000, max_cost_usd: $0.0, irreversible: false)
+    @upload(max_mb: 8, mime: "text/plain")
+    route POST "/hooks" body Upload<Text> -> json Int requires authenticated:
+        return keep(body.filename())
 "#,
     );
     let out = build_server(dir.path(), &source);
-    assert!(!out.status.success(), "the build should refuse a `Bytes` body");
+    assert!(!out.status.success(), "the build should refuse an upload behind `@approval`");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let said = format!("{stdout}{stderr}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("route `POST /hooks`"), "{said}");
-    assert!(said.contains("`Bytes` body"), "{said}");
+    assert!(said.contains("an upload behind `@approval`"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }
