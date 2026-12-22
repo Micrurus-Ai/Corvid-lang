@@ -9,3 +9,15 @@
 
 /// The largest request body a Corvid server reads, in bytes.
 pub const REQUEST_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024;
+
+/// How much of a body too large to read a built server still takes, and
+/// drops, before it answers `413`. A server that answers and closes the
+/// connection while the body is still arriving cuts the client off: the
+/// client's next write fails, and on Windows the close is a reset that can
+/// throw the answer away before the client reads it. A body declared
+/// larger than this is answered at once.
+pub const REFUSED_BODY_DRAIN_BYTES: usize = 4 * REQUEST_BODY_LIMIT_BYTES;
+
+/// How long a built server waits for the rest of a body too large to read
+/// before it answers `413` anyway.
+pub const REFUSED_BODY_DRAIN_MILLIS: u64 = 2_000;
