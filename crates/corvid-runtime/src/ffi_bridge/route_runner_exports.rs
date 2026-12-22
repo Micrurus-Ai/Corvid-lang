@@ -258,6 +258,9 @@ pub(super) struct RouteEntry {
     /// What a `live` entry's evaluation reads, when it is one.
     #[serde(default)]
     live: Option<super::live_runner_exports::LiveEntry>,
+    /// The route's `verified` clause, when it is a provider's signed call.
+    #[serde(default)]
+    verified: Option<super::webhook_delivery_exports::VerifiedEntry>,
 }
 
 impl RouteEntry {
@@ -377,6 +380,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         super::state::not_a_run();
         check_tables(&table);
     }
+    super::webhook_delivery_exports::check_when_asked(table.routes.iter().map(|entry| (entry.route.as_str(), entry.verified.as_ref())));
     // The lines the server prints at start, in `corvid serve`'s order:
     // where model answers come from, then what it keeps.
     if std::env::var("CORVID_KEPT_STATE_LINE").ok().as_deref() == Some("1") {
@@ -476,6 +480,11 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
     announce_run(&label);
+    // A provider's signed call is checked over the bytes that arrived
+    // before anything reads them, as `corvid serve` checks it.
+    if let Some(verified) = request().table.routes[route].verified.as_ref() {
+        super::webhook_delivery_exports::verify_delivery(&label, verified);
+    }
     route as i64
 }
 
@@ -1058,9 +1067,17 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     }
     let request = request();
     let entry = &request.table.routes[request.route];
-    let mut bytes = Vec::new();
-    use std::io::Read;
-    std::io::stdin().read_to_end(&mut bytes).unwrap_or_else(|error| stop(format!("the request's body could not be read: {error}")));
+    // A verified delivery's body was read, and checked, when the route
+    // was selected.
+    let bytes = match super::webhook_delivery_exports::verified_body() {
+        Some(verified) => verified.to_vec(),
+        None => {
+            let mut bytes = Vec::new();
+            use std::io::Read;
+            std::io::stdin().read_to_end(&mut bytes).unwrap_or_else(|error| stop(format!("the request's body could not be read: {error}")));
+            bytes
+        }
+    };
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");
@@ -1072,7 +1089,11 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     // it was sent, as `corvid serve` answers it.
     let sent = corvid_public_json::sent_json::SentJson::read(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
     let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
-        sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal(json, plan, plan_len, typeinfos) })
+        // A provider defines a webhook's body and adds fields to it without
+        // notice: its declared fields are read and the rest skipped, as
+        // `corvid serve` reads it. Any other body refuses an undeclared one.
+        let unknown = if entry.verified.is_some() { corvid_public_json::UnknownFields::Ignore } else { corvid_public_json::UnknownFields::Reject };
+        sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, unknown) })
     });
     let body = match decoded {
         Ok(bits) => bits,

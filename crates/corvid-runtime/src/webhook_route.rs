@@ -47,6 +47,11 @@ impl RouteWebhook {
     pub fn load(route: &corvid_ir::IrRoute, runtime: &Runtime) -> Result<Option<Self>, String> {
         let Some(clause) = &route.verified else { return Ok(None) };
         let place = format!("route `{} {}`", route.method.as_str(), route.path);
+        Self::from_clause(&place, clause, runtime).map(Some)
+    }
+
+    /// The verification `clause` declares, for the route `place` names.
+    pub fn from_clause(place: &str, clause: &corvid_ir::IrWebhookVerification, runtime: &Runtime) -> Result<Self, String> {
         // The checker accepts only the schemes the verifier implements;
         // `the_checker_and_the_verifier_know_the_same_schemes` holds the
         // two lists equal.
@@ -67,13 +72,16 @@ impl RouteWebhook {
             Some(seconds) => ReplayWindow::Within { max_age_ms: seconds.saturating_mul(1_000) },
             None => ReplayWindow::ReplaysAccepted,
         };
-        Ok(Some(RouteWebhook { provider, secret, window }))
+        Ok(RouteWebhook { provider, secret, window })
     }
 
-    /// The headers this route's scheme reads, so a server hands on only
-    /// those (and the delivery id's).
-    pub fn header_names(&self) -> Vec<&'static str> {
-        self.provider.signature_headers().iter().copied().chain(self.provider.delivery_id_header()).collect()
+    /// The headers a delivery under `scheme` is read by: its signature's
+    /// and its delivery id's, written in lowercase as a server's header
+    /// map names them. A built server hands its route runner only these.
+    pub fn header_names(scheme: &str) -> Vec<String> {
+        WebhookProvider::from_slug(scheme)
+            .map(|provider| provider.signature_headers().iter().copied().chain(provider.delivery_id_header()).map(str::to_ascii_lowercase).collect())
+            .unwrap_or_default()
     }
 
     /// Check one delivery against the bytes that arrived, with `headers`

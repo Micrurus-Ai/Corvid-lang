@@ -46,6 +46,10 @@ pub struct RunnerRoute {
     /// What a `live` declaration's evaluation reads, when the entry is one
     /// (`docs/proposals/live-routes-in-a-built-server.md`).
     pub live: Option<RunnerLive>,
+    /// The route's `verified` clause: the runner checks the provider's
+    /// signature over the body before anything reads it
+    /// (`docs/proposals/built-servers-serve-verified-webhooks.md`).
+    pub verified: Option<corvid_ir::IrWebhookVerification>,
 }
 
 /// A `live` declaration, as the runner evaluates it: the delivered table's
@@ -290,6 +294,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         }),
         approval: action.approval.clone().map(|policy| RunnerApproval { policy, arguments: agent.params.len() }),
         live: None,
+        verified: None,
     })
 }
 
@@ -332,9 +337,6 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     }
     if route.upload_format.is_some() || route.upload_policy.is_some() {
         return Err("an upload runs under `corvid serve` only for now".into());
-    }
-    if route.verified.is_some() {
-        return Err("a `verified` webhook runs under `corvid serve` only for now".into());
     }
     let Some(handler_arguments) = ir.agents.iter().find(|agent| agent.name == route.handler_agent).map(|agent| agent.params.len()) else {
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
@@ -379,7 +381,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone() })
 }
 
 /// A `live` declaration as the runner evaluates it, or what about it a
@@ -451,6 +453,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     _ => None,
                 },
                 "live": route.live.as_ref().map(|live| serde_json::json!({ "keys": live.keys, "watched": live.watched, "reads_actor": live.reads_actor, "order": live.order })),
+                "verified": route.verified.as_ref().map(|clause| serde_json::json!({ "scheme": clause.scheme, "secret": clause.secret, "window_secs": clause.window_secs })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();

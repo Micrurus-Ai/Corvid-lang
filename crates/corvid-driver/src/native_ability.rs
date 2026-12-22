@@ -566,9 +566,11 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         }
     }
     // A verified route's handler still in the program would be handed to
-    // a host with no signature check. A server build drops route
-    // handlers before this scan, so only a library build reaches this.
-    for route in ir.servers.iter().flat_map(|server| &server.routes) {
+    // a host with no signature check. A built server's route runner checks
+    // the provider's signature before the handler runs, as `corvid serve`
+    // does (`corvid_runtime::webhook_route`), so only another build is
+    // refused.
+    for route in ir.servers.iter().flat_map(|server| &server.routes).filter(|_| !route_runner) {
         if route.verified.is_some() && ir.agents.iter().any(|agent| agent.name == route.handler_agent) {
             return Err(NotNativeReason::VerifiedRouteNotNative { path: route.path.clone() });
         }
