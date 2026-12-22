@@ -52,6 +52,9 @@ action tell(items: List<String>) -> Stream<String> requires permission("board.ed
 traces: none
 "#;
 
+/// The size of the fake model's answer to a prompt that mentions "large".
+const LARGE_ANSWER_BYTES: usize = 1024 * 1024;
+
 #[derive(Default)]
 struct Provider {
     calls: AtomicUsize,
@@ -68,7 +71,10 @@ async fn chat(State(provider): State<Arc<Provider>>, Json(request): Json<Value>)
     if text.contains("fail") {
         return axum::http::StatusCode::BAD_REQUEST.into_response();
     }
-    Json(json!({"choices": [{"message": {"role": "assistant", "content": "ok"}}]})).into_response()
+    // A prompt that mentions "large" is answered with a megabyte of text,
+    // so a few of them outgrow what a run keeps.
+    let content = if text.contains("large") { "x".repeat(LARGE_ANSWER_BYTES) } else { "ok".to_string() };
+    Json(json!({"choices": [{"message": {"role": "assistant", "content": content}}]})).into_response()
 }
 
 struct Served {
@@ -392,17 +398,32 @@ async fn a_streamed_actions_run_ends_with_its_stream() {
     assert_eq!(last["state"], "succeeded", "{last}");
     let ended = run_status(&served, &run, &ana).await;
     assert_eq!(ended["state"], "succeeded", "{ended}");
-    let body = ended["result"]["body"].as_str().unwrap_or_else(|| panic!("the stream's events: {ended}"));
-    assert_eq!(body.matches("event: chunk").count(), 3, "{body}");
+    // The result says what was sent and how it ended, as JSON: the items as
+    // their own values, never the stream's event text.
+    assert_eq!(
+        ended["result"],
+        json!({"status": 200, "body": {"items": ["ok", "ok", "ok"], "items_sent": 3, "ended": "completed"}}),
+        "{ended}"
+    );
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(record["execution"]["status"], "succeeded", "{record}");
+    assert_eq!(record["execution"]["items_sent"], 3, "the record counts what the result counts: {record}");
 
-    // A stream that fails after its first item ends its run failed.
+    // A stream that fails after its first item ends its run failed, its
+    // result keeping the item sent and the stream's own failure.
     let receipt = start(&served, "tell", json!({"items": ["one", "fail", "three"]}), &ana).await;
     let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
     let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
     assert_eq!(last["state"], "failed", "a stream that failed does not end its run succeeded: {last}");
     let ended = run_status(&served, receipt["run"].as_str().unwrap(), &ana).await;
     assert_eq!(ended["state"], "failed", "{ended}");
-    assert!(ended["result"]["body"].as_str().is_some_and(|body| body.contains("event: failed")), "{ended}");
+    let body = &ended["result"]["body"];
+    assert_eq!((&body["items"], &body["items_sent"], &body["ended"]), (&json!(["ok"]), &json!(1), &json!("failed")), "{ended}");
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(record["execution"]["status"], "failed", "{record}");
+    assert_eq!(record["execution"]["items_sent"], 1, "{record}");
+    assert!(body["detail"].is_string(), "a failed stream says why: {ended}");
+    assert_eq!(body["detail"], record["execution"]["error"]["public"], "the result and the record give the same reason: {ended} {record}");
 
     // A stream its person cancels while an item is held: the held item is
     // sent, the next is never asked for, and the run ends cancelled.
@@ -421,6 +442,42 @@ async fn a_streamed_actions_run_ends_with_its_stream() {
     let ended = run_status(&served, &run, &ana).await;
     assert_eq!(ended["result"]["status"], 499, "{ended}");
     assert_eq!(provider.calls.load(Ordering::SeqCst), before + 1, "the items after the cancel were never asked for");
+    // The person's record says they stopped it, with the item that was sent,
+    // never that it failed.
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(record["execution"]["status"], "cancelled", "a stream its person cancelled is recorded as cancelled: {record}");
+    assert_eq!(record["execution"]["reason"], "the person who started the run stopped it", "{record}");
+    assert_eq!(record["execution"]["items_sent"], 1, "{record}");
+}
+
+/// A streamed run whose items come to more than a run keeps (8 MB) runs to
+/// its end and ends as its stream did, with the count of what it sent and
+/// that the items were not kept, never `cancelled` and never "the caller
+/// left": nobody left. Its record counts the same items.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streamed_run_past_what_a_run_keeps_ends_as_its_stream_did() {
+    let (provider, served, ana, _) = serve().await;
+    let items: Vec<String> = (0..10).map(|n| format!("large {n}")).collect();
+    assert!(items.len() * LARGE_ANSWER_BYTES > 8 * 1024 * 1024, "the items outgrow what a run keeps");
+    let receipt = start(&served, "tell", json!({ "items": items }), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    let ended = run_status(&served, &run, &ana).await;
+    let record = newest_record(&served, &ana).await;
+    assert_eq!(last["state"], "succeeded", "the stream completed, so the run did: {last} {ended} {record}");
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 10, "every item was asked for");
+    let body = &ended["result"]["body"];
+    assert_eq!((&ended["result"]["status"], &body["items_sent"], &body["ended"]), (&json!(200), &json!(10), &json!("completed")), "{ended}");
+    assert!(body.get("items").is_none(), "no partial list of items is given as if it were all of them: {ended}");
+    assert!(
+        body["items_not_kept"].as_str().is_some_and(|why| why.contains("8 MB")),
+        "the result says the items were not kept, and why: {ended}"
+    );
+    assert_eq!(record["execution"]["status"], "succeeded", "{record}");
+    assert_eq!(record["execution"]["items_sent"], 10, "{record}");
+    assert!(!record.to_string().contains("the caller left"), "nobody left: {record}");
 }
 
 /// Cancel a run CR-1: the person who started a fan-out cancels it while an

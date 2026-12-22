@@ -19,7 +19,8 @@
 //! - `GET /runs/<run>`: the run's state, its groups' counts, and at the end
 //!   the action's declared result, as its ordinary reply would have carried
 //!   it. A run of an action that answers a stream is `running` until the
-//!   stream ends, and ends as the stream did.
+//!   stream ends, and ends as the stream did; its result is the stream in
+//!   JSON: the items, how many were sent, and how it ended.
 //! - `GET /runs/<run>/progress`: Server-Sent Events, one `progress` event per
 //!   snapshot, the current one first, a final one carrying `succeeded` or
 //!   `failed`, then the stream closes. Access is checked again every second
@@ -82,7 +83,10 @@ pub(super) const FINISHED_RUN_RETENTION_MS: u64 = 15 * 60 * 1000;
 /// How often a live subscription rechecks access while nothing changes.
 const ACCESS_RECHECK: Duration = Duration::from_secs(1);
 
-/// The largest reply body a finished run keeps for its status read.
+/// The largest reply body a finished run keeps for its status read, for a
+/// reply that is not a stream. A stream's items are kept up to
+/// `corvid_runtime::streamed_result::ITEMS_KEPT_LIMIT_BYTES`, and counted
+/// past it.
 pub(super) const RESULT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 
 /// One admitted run: who started it, what it is doing, and how it ended.
@@ -174,9 +178,7 @@ pub(super) fn start(
     tokio::spawn(async move {
         let (response, ended) =
             super::actions::run_admitted(&task_state, &action, Some(&enforced), inputs, trace, Some(progress.clone())).await;
-        let status = response.status().as_u16();
-        let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
-        let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+        let (status, body) = reply_result(response).await;
         // A run asked to stop that did not finish first ends cancelled (cancel
         // a run CR-1); one that finished first keeps its result. The run's
         // record and log were written where it stopped (`actions::run_with`).
@@ -191,6 +193,21 @@ pub(super) fn start(
         progress.finish(ended);
     });
     receipt(&id)
+}
+
+/// A finished run's result from its settled reply: the reply's status, and
+/// its body as JSON. A streamed run's body is its result in its own words
+/// (`actions::StreamedRunResult`), whatever the stream's size; any other
+/// reply is read up to [`RESULT_LIMIT_BYTES`]. The one reading for
+/// transient and durable runs alike.
+pub(super) async fn reply_result(response: Response) -> (u16, serde_json::Value) {
+    let status = response.status().as_u16();
+    if let Some(streamed) = response.extensions().get::<super::actions::StreamedRunResult>() {
+        return (status, streamed.0.clone());
+    }
+    let bytes = axum::body::to_bytes(response.into_body(), RESULT_LIMIT_BYTES).await.unwrap_or_default();
+    let body = serde_json::from_slice(&bytes).unwrap_or_else(|_| serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()));
+    (status, body)
 }
 
 /// The `202` run receipt for run `id`, the same for every run: its progress

@@ -34,14 +34,20 @@ pub(super) use corvid_runtime::route_stream_events::{CHUNK, COMPLETED, FAILED};
 /// call, whose record is written then.
 pub(super) type OnStreamEnd = Box<dyn FnOnce(StreamEnded, u64) + Send>;
 
+/// Told each item as it is sent, as the public JSON its `chunk` event
+/// carries: a run, which keeps its items for its result.
+pub(super) type OnStreamItem = Box<dyn FnMut(&serde_json::Value) + Send>;
+
 /// Answer a `Stream<T>` route: flush each item the moment it arrives.
-/// `on_end` hears how the stream ended as its last event is sent, or, when
-/// the caller goes away first, as the stream is dropped.
+/// `on_item` hears each item as it is sent. `on_end` hears how the stream
+/// ended as its last event is sent, or, when the caller goes away first, as
+/// the stream is dropped.
 pub(super) fn route_stream_response(
     stream: StreamValue,
     stream_ty: &Type,
     reply: ReplyEncoding,
     route: String,
+    mut on_item: Option<OnStreamItem>,
     on_end: Option<OnStreamEnd>,
 ) -> Response {
     let item_ty = match stream_ty {
@@ -54,6 +60,9 @@ pub(super) fn route_stream_response(
             match stream.next().await {
                 Some(Ok(item)) => match reply.encode(&item, &item_ty) {
                     Ok(payload) => {
+                        if let Some(on_item) = on_item.as_mut() {
+                            on_item(&payload);
+                        }
                         ending.sent += 1;
                         yield Ok::<_, std::convert::Infallible>(
                             Event::default().event(CHUNK).data(payload.to_string()),

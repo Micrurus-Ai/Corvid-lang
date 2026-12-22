@@ -79,9 +79,30 @@ A server that declares `retries answered for: 24 hours` keeps each action call's
 ```
 
 - **`state`:** `running`, or for a durable run `queued` or `waiting` (with `waiting: {reason, finished, total, next_check_ms}` while its provider's batch runs). It ends as `succeeded`, `failed` or `cancelled`.
-  - A run of an action that returns `Stream<T>` is `running` until its stream ends, and then ends as the stream did: `succeeded` after its `completed` event, `failed` after its `failed` event, and `cancelled` when its person cancels it. Its `result.body` is, for now, the stream's events as text.
+  - A run of an action that returns `Stream<T>` is `running` until its stream ends, and then ends as the stream did: `succeeded` after its `completed` event, `failed` after its `failed` event, and `cancelled` when its person cancels it.
 - **`groups`:** one entry per fan-out. Pending items are `total` minus `running` and the three ended counts. A nested fan-out names its `parent` group and branch.
-- **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered.
+- **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered. A reply that is not a stream is kept up to 8 MB.
+
+### A streamed run's result
+
+For an action that returns `Stream<T>`, `result.body` is the stream in JSON, never its event text:
+
+```json
+{"status": 200, "body": {"items": ["first", "second"], "items_sent": 2, "ended": "completed"}}
+```
+
+- **`items`:** each item sent, in order, as the same JSON its `chunk` event carried.
+- **`items_sent`:** how many items were sent. The person's record of the call (`GET /__activity`) has the same count in `execution.items_sent`.
+- **`ended`:** `completed` or `failed`, as the stream ended. A failed one has **`detail`**, the sentence its `failed` event carried, which is also the record's `error.public`.
+- **`status`:** `200`, the status the stream was answered with before its first item. `ended`, and the run's `state`, say how it ended.
+
+A run keeps up to 8 MB of items, counted as their JSON text. A stream that sends more still runs to its end and ends as it did, `succeeded` when it completed. Its result then has no `items`, so no part of them is taken for all of them, and says why:
+
+```json
+{"items_sent": 10, "ended": "completed", "items_not_kept": "the items came to more than 8 MB, more than a run keeps, so only their count is kept"}
+```
+
+To read a long stream's items, call the action without `Prefer: respond-async` and read the stream itself. A run's items cannot be followed live through `/runs/<run>/progress` yet; that is planned. A streamed run its person cancels has the result every cancelled run has (below). A built server answers no run receipts yet.
 
 `GET /runs/<run>/progress` sends the same snapshots as Server-Sent Events (`event: progress`). The current one comes first, then one each time it changes. The last one carries the run's end state, and the stream then closes. Event ids increase within a run, including across a server restart for a durable run, so a client that reconnects keeps the newest.
 
@@ -109,6 +130,8 @@ The person's record of the call (`GET /__activity`) says the same, never `failed
 ```json
 {"status": "cancelled", "at_ms": 1766400000000, "reason": "the person who started the run stopped it"}
 ```
+
+A streamed run's record also has `items_sent`, the items sent before it stopped.
 
 The server's log says `POST /actions/<name>: stopped, because the person who started the run cancelled it`.
 
