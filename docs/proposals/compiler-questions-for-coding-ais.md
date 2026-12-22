@@ -48,7 +48,7 @@ $ corvid mcp serve
 ## CQ-2 design: who calls it, in every tier
 
 `callers_of(name)` answers with one entry per use. Each entry has:
-- the **use**: `call`, `form` (`form_for`), `button` (`button_for`), `assistant exposure` (the action's `assistants:` line), or `route handler`;
+- the **use**: `call`, `form` (`form_for`), `button` (`button_for`), `assistant exposure` (the action's `assistants:` line), `route handler`, or `mock` (a test file's `mock lookup(...)` or `mock ai.lookup(...)`, which replaces the tool or prompt while its tests run; added 2026-12-22);
 - the **declaration that holds it**, by kind and name (`agent board_controls`, `route POST /cards/move`, `action archive_card`, `test moves_a_card`);
 - the **file, line and column**.
 
