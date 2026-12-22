@@ -25,6 +25,7 @@ use corvid_ast::{HttpMethod, RouteResponseKind};
 use corvid_driver::{run_ir_with_runtime, Value};
 use corvid_ir::IrType;
 use corvid_resolve::DefId;
+use corvid_runtime::activity::StreamEnded;
 
 pub(super) use crate::action_calls::{catalog_marking_durable, decode_json_input, ActionEndpoint};
 use crate::action_calls::{decode_text_input, TextInputRefusal};
@@ -277,11 +278,17 @@ pub(super) async fn execute(
     inputs: Vec<Value>,
     trace: serde_json::Value,
 ) -> Response {
-    run_admitted(state, endpoint, enforced, inputs, trace, None).await.0
+    // The caller reads the reply as it comes, a stream item by item.
+    match run_with(state, endpoint, enforced, inputs, trace, None, None).await {
+        Ran::Ended { response, .. } => response,
+        Ran::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
+    }
 }
 
 /// [`execute`], with the run's fan-out reporting live to `progress` when a
 /// caller follows it (live fan-out progress FP-2), and how the run ended.
+/// The reply is read to its end first, so an action that answered a stream
+/// has ended with its stream.
 pub(super) async fn run_admitted(
     state: &Arc<ServeState>,
     endpoint: &ActionEndpoint,
@@ -290,10 +297,41 @@ pub(super) async fn run_admitted(
     trace: serde_json::Value,
     progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
 ) -> (Response, corvid_runtime::run_progress::RunState) {
-    match run_with(state, endpoint, enforced, inputs, trace, progress, None).await {
+    match settled(run_with(state, endpoint, enforced, inputs, trace, progress, None).await).await {
         JobRun::Ended { response, ended, .. } => (response, ended),
         // Only a run in a durable job waits; `run_with` reports none here.
         JobRun::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
+    }
+}
+
+/// How a run ended: when its action returned, or, for an action that
+/// answered a stream, when that stream ended, which its reply's end hook
+/// hears.
+enum RunEnd {
+    Returned(corvid_runtime::run_progress::RunState),
+    WithStream(Arc<std::sync::Mutex<Option<StreamEnded>>>),
+}
+
+/// A run of an action, before its reply is read.
+enum Ran {
+    Ended { response: Response, ended: RunEnd, failed_to_run: bool },
+    Waiting { until_ms: u64, reason: String },
+}
+
+/// `ran`, its reply read to its end when it answered a stream, and so with
+/// the state it ended in. A stream's reply always ends its stream once read
+/// or dropped: by its last event, or as the caller having left. One whose
+/// end was never heard did not complete, so it is failed.
+async fn settled(ran: Ran) -> JobRun {
+    match ran {
+        Ran::Waiting { until_ms, reason } => JobRun::Waiting { until_ms, reason },
+        Ran::Ended { response, ended: RunEnd::Returned(ended), failed_to_run } => JobRun::Ended { response, ended, failed_to_run },
+        Ran::Ended { response, ended: RunEnd::WithStream(heard), failed_to_run } => {
+            let (parts, body) = response.into_parts();
+            let bytes = axum::body::to_bytes(body, super::action_runs::RESULT_LIMIT_BYTES).await.unwrap_or_default();
+            let ended = heard.lock().unwrap().as_ref().map_or(corvid_runtime::run_progress::RunState::Failed, StreamEnded::run_state);
+            JobRun::Ended { response: Response::from_parts(parts, axum::body::Body::from(bytes)), ended, failed_to_run }
+        }
     }
 }
 
@@ -321,7 +359,7 @@ pub(super) async fn run_admitted_in_job(
     job_id: String,
     progress: Arc<corvid_runtime::run_progress::RunProgress>,
 ) -> JobRun {
-    run_with(state, endpoint, Some(enforced), inputs, trace, Some(progress), Some((queue, job_id))).await
+    settled(run_with(state, endpoint, Some(enforced), inputs, trace, Some(progress), Some((queue, job_id))).await).await
 }
 
 async fn run_with(
@@ -332,7 +370,7 @@ async fn run_with(
     trace: serde_json::Value,
     progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
     job: Option<(Arc<corvid_runtime::queue::DurableQueueRuntime>, String)>,
-) -> JobRun {
+) -> Ran {
     // The call's record (agent activity AA-1): a confirmed assistant call
     // already has one, made when it was proposed; any other call for a
     // signed-in person starts one now.
@@ -382,7 +420,7 @@ async fn run_with(
     if in_job {
         if let Err(corvid_driver::RunError::Interp(error)) = &outcome {
             if let corvid_vm::InterpErrorKind::Runtime(corvid_runtime::RuntimeError::JobWaiting { until_ms, reason }) = &error.kind {
-                return JobRun::Waiting { until_ms: *until_ms, reason: reason.clone() };
+                return Ran::Waiting { until_ms: *until_ms, reason: reason.clone() };
             }
         }
     }
@@ -399,19 +437,30 @@ async fn run_with(
     capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(value) if super::reply::returned_an_error(value));
     let reply = reply_encoding(state, &endpoint.agent);
-    let mut response = match outcome {
+    let (mut response, ended) = match outcome {
         Ok(Value::Stream(stream)) => {
             let stream_ty = reply.ty.clone();
-            super::route_stream::route_stream_response(stream, &stream_ty, reply, route, super::activity_log::stream_ends(state, activity))
+            // One end of the stream ends both the call's record and its run.
+            let heard = Arc::new(std::sync::Mutex::new(None));
+            let hears = heard.clone();
+            let record = super::activity_log::stream_ends(state, activity);
+            let on_end: super::route_stream::OnStreamEnd = Box::new(move |end: StreamEnded, items_sent| {
+                *hears.lock().unwrap() = Some(end.clone());
+                if let Some(record) = record {
+                    record(end, items_sent);
+                }
+            });
+            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, Some(on_end));
+            (response, RunEnd::WithStream(heard))
         }
         // The action ran and refused: `finish` answers with the status its
         // declared error type gives, as it answers a route's.
-        outcome => finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, reply, route),
+        outcome => (finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, reply, route), RunEnd::Returned(ended)),
     };
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
-    JobRun::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
+    Ran::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }
 
 /// The action's arguments, in declaration order, from a JSON or form body.

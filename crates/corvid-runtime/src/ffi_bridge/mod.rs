@@ -96,7 +96,7 @@ pub mod held_run_exports;
 pub use approval_wait_exports::corvid_route_hold_argument;
 mod browser_answer_exports;
 mod form_exports;
-pub use action_endpoint_exports::{ACTIVITY_LINE, RETURNED_ERROR_LINE};
+pub use action_endpoint_exports::{ACTIVITY_END_CALLER_LEFT_ENV, ACTIVITY_END_ITEMS_ENV, ACTIVITY_LINE, RETURNED_ERROR_LINE};
 pub use route_runner_exports::{ANSWER_LINE, BAD_REQUEST_EXIT, COMMITTED_LINE, FORBIDDEN_EXIT, REPORT_COMMITS_ENV, RUN_LINE, ANSWER_EXIT, UNAUTHENTICATED_EXIT};
 pub(crate) mod last_failure;
 pub(crate) mod library_lock;
