@@ -206,30 +206,22 @@ async fn answered_once(
     let Some(actor) = actor else {
         return refuse(StatusCode::BAD_REQUEST, "retries_need_sign_in", format!("`{}` needs no sign-in, so a retry cannot be told apart from another caller's call", endpoint.name));
     };
-    let key = match key.to_str() {
-        Ok(key) if !key.is_empty() && key.len() <= 255 && key.bytes().all(|b| b.is_ascii_graphic()) => key.to_string(),
-        _ => return refuse(StatusCode::BAD_REQUEST, "invalid_idempotency_key", "an `Idempotency-Key` is 1 to 255 visible ASCII characters".into()),
+    let Some(key) = corvid_runtime::answered_calls::checked_key(key.as_bytes()) else {
+        return refuse(StatusCode::BAD_REQUEST, "invalid_idempotency_key", "an `Idempotency-Key` is 1 to 255 visible ASCII characters".into());
     };
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let input_hash = {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(content_type.as_bytes());
-        hasher.update(b"\n");
-        hasher.update(body);
-        corvid_hex::encode(&hasher.finalize())
-    };
+    let input_hash = corvid_runtime::answered_calls::input_hash(content_type, body);
     let now = corvid_runtime::tracing::now_ms();
     match calls.arrive(actor, &endpoint.name, &key, &input_hash, now) {
         Err(problem) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", problem),
-        Ok(super::answered_calls::Arrival::KeyReused) => {
+        Ok(corvid_runtime::answered_calls::Arrival::KeyReused) => {
             return refuse(StatusCode::UNPROCESSABLE_ENTITY, "idempotency_key_reused", format!("this `Idempotency-Key` was used for another input to `{}`; send a new key for a new call", endpoint.name));
         }
-        Ok(super::answered_calls::Arrival::StillRunning) => {
+        Ok(corvid_runtime::answered_calls::Arrival::StillRunning) => {
             return refuse(StatusCode::CONFLICT, "retry_in_progress", "the first call with this key is still running; retry once it has answered".into());
         }
-        Ok(super::answered_calls::Arrival::Answered(kept)) => return replayed(kept),
-        Ok(super::answered_calls::Arrival::First) => {}
+        Ok(corvid_runtime::answered_calls::Arrival::Answered(kept)) => return replayed(kept),
+        Ok(corvid_runtime::answered_calls::Arrival::First) => {}
     }
     let answer = run.await;
     let (parts, response_body) = answer.into_parts();
@@ -237,7 +229,7 @@ async fn answered_once(
         Ok(bytes) => bytes,
         Err(problem) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "answer_unreadable", problem.to_string()),
     };
-    let kept = super::answered_calls::KeptAnswer {
+    let kept = corvid_runtime::answered_calls::KeptAnswer {
         status: parts.status.as_u16(),
         headers: parts
             .headers
@@ -254,7 +246,7 @@ async fn answered_once(
 }
 
 /// A kept answer given back to a retry, marked as one.
-fn replayed(kept: super::answered_calls::KeptAnswer) -> Response {
+fn replayed(kept: corvid_runtime::answered_calls::KeptAnswer) -> Response {
     let mut response = Response::new(axum::body::Body::from(kept.body));
     *response.status_mut() = StatusCode::from_u16(kept.status).unwrap_or(StatusCode::OK);
     for (name, value) in kept.headers {

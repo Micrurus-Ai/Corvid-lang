@@ -53,7 +53,6 @@ use corvid_driver::{
 use corvid_runtime::approval_queue::ApprovalQueueRuntime;
 use corvid_runtime::approvals::ProgrammaticApprover;
 
-mod answered_calls;
 mod approval_endpoints;
 mod approval_reader;
 mod approvals_page;
@@ -252,7 +251,7 @@ pub(crate) fn cmd_serve(
     let answered_calls = match ir.servers.iter().find_map(|server| server.retries_answered_ms) {
         Some(kept_ms) => {
             let path = data_dir.as_ref().map(|dir| dir.join("answered_calls.sqlite"));
-            match answered_calls::AnsweredCalls::open(path.as_deref(), kept_ms) {
+            match corvid_runtime::answered_calls::AnsweredCalls::open(path.as_deref(), kept_ms) {
                 Ok(calls) => {
                     // Answers kept past the declared time go when serve starts.
                     if let Err(problem) = calls.sweep(corvid_runtime::tracing::now_ms()) {

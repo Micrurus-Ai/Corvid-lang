@@ -1,5 +1,5 @@
-//! Retried action calls answer once (RA-1): the kept answers behind
-//! `Idempotency-Key` on `POST /actions/<name>`.
+//! Retried action calls answer once: the kept answers behind
+//! `Idempotency-Key` on `POST /actions/<name>`, one store both servers use.
 //!
 //! A server that declares `retries answered for: <duration>` keeps each
 //! call's answer, by person, action and key, for that long. A retry with
@@ -19,7 +19,7 @@ const UNFINISHED_AFTER_MS: u64 = 10 * 60 * 1000;
 
 /// A kept answer: its status, the headers a client reads, and its body.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct KeptAnswer {
+pub struct KeptAnswer {
     pub status: u16,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
@@ -27,7 +27,7 @@ pub(super) struct KeptAnswer {
 
 /// What a call with a key finds.
 #[derive(Debug, PartialEq)]
-pub(super) enum Arrival {
+pub enum Arrival {
     /// The first call with this key: run it, then [`AnsweredCalls::answer`].
     First,
     /// A retry: give back this answer without running the action.
@@ -38,13 +38,13 @@ pub(super) enum Arrival {
     StillRunning,
 }
 
-pub(super) struct AnsweredCalls {
+pub struct AnsweredCalls {
     conn: Mutex<Connection>,
     kept_ms: u64,
 }
 
 impl AnsweredCalls {
-    pub(super) fn open(path: Option<&std::path::Path>, kept_ms: u64) -> Result<Self, String> {
+    pub fn open(path: Option<&std::path::Path>, kept_ms: u64) -> Result<Self, String> {
         let conn = match path {
             Some(path) => Connection::open(path),
             None => Connection::open_in_memory(),
@@ -70,7 +70,7 @@ impl AnsweredCalls {
     /// Record a call's arrival, or say what an earlier one with its key
     /// left. An answer older than the declared time, and a call unanswered
     /// for too long, no longer hold the key.
-    pub(super) fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, String> {
+    pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let found: Option<(String, i64, Option<i64>, Option<String>, Option<Vec<u8>>)> = conn
             .query_row(
@@ -110,7 +110,7 @@ impl AnsweredCalls {
     }
 
     /// Keep the first call's answer for its retries.
-    pub(super) fn answer(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer) -> Result<(), String> {
+    pub fn answer(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer) -> Result<(), String> {
         let headers = serde_json::to_string(&answer.headers).map_err(|e| e.to_string())?;
         self.conn
             .lock()
@@ -124,7 +124,7 @@ impl AnsweredCalls {
     }
 
     /// Forget answers older than the declared time.
-    pub(super) fn sweep(&self, now_ms: u64) -> Result<usize, String> {
+    pub fn sweep(&self, now_ms: u64) -> Result<usize, String> {
         let before = now_ms.saturating_sub(self.kept_ms) as i64;
         self.conn
             .lock()
@@ -132,6 +132,24 @@ impl AnsweredCalls {
             .execute("delete from answered_calls where started_ms < ?1", params![before])
             .map_err(|e| e.to_string())
     }
+}
+
+/// An `Idempotency-Key` as both servers take it: 1 to 255 visible ASCII
+/// characters, or `None`.
+pub fn checked_key(raw: &[u8]) -> Option<String> {
+    let key = std::str::from_utf8(raw).ok()?;
+    (!key.is_empty() && key.len() <= 255 && key.bytes().all(|b| b.is_ascii_graphic())).then(|| key.to_string())
+}
+
+/// What a retry must repeat to get the kept answer: the call's media type
+/// and its body, as one SHA-256 in hex.
+pub fn input_hash(content_type: &str, body: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(content_type.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(body);
+    corvid_hex::encode(&hasher.finalize())
 }
 
 #[cfg(test)]
