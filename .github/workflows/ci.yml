@@ -493,13 +493,22 @@ jobs:
 
       # Uploads held on disk get a private directory on Windows through its
       # access list, not Unix modes; the rule is checked on Windows itself.
+      # The access-list code and its own tests are in `private_windows`.
       - name: cargo test -p corvid-runtime --lib held_upload
         run: cargo test -p corvid-runtime --lib held_upload
+
+      - name: cargo test -p corvid-runtime --lib private_windows
+        run: cargo test -p corvid-runtime --lib private_windows
 
       # A file that holds a credential (a rotated connector token pair) is
       # made private through its access list on Windows; checked there.
       - name: cargo test -p corvid-runtime --lib private_file
         run: cargo test -p corvid-runtime --lib private_file
+
+      # A server's CSRF secret and its traces directory are made private
+      # through the same access lists (`private_dir`); checked there.
+      - name: cargo test -p corvid-runtime --lib private_dir trace_directory kept_secret_tests
+        run: cargo test -p corvid-runtime --lib -- private_dir trace_directory kept_secret_tests
 
       # A check at start or a readiness probe removes its trace when it
       # ends; Windows refuses to delete a file still open, so the tracer

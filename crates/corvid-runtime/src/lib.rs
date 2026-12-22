@@ -135,7 +135,10 @@ pub mod approval_decisions;
 pub mod approval_activity;
 pub mod granted_approval;
 pub mod approved_results;
+pub mod private_dir;
 pub mod private_file;
+#[cfg(windows)]
+pub(crate) mod private_windows;
 pub mod llm;
 pub mod model_declarations;
 pub mod models;
