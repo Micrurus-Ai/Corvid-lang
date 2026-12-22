@@ -1,7 +1,8 @@
 #!/bin/bash
 # Package the built release for TARGET as dist/corvid-TARGET.FORMAT, where
 # FORMAT is tar.gz or zip. Run after the release binaries are built under
-# target/TARGET/release and their notices are in target/corvid-rust-notices.txt.
+# target/TARGET/release and their notices are in target/corvid-rust-notices.txt,
+# with how those crates depend on each other in target/corvid-rust-dependencies.json.
 #
 # The release workflow and the pull-request release archive check both call
 # this script, so the archive a pull request checks is laid out exactly as
@@ -38,7 +39,7 @@ case "$target" in
   *)         exe= ;;
 esac
 cp "$release/corvid$exe" "$release/corvid-lsp$exe" "$stage/bin/"
-cp target/corvid-rust-notices.txt "$stage/lib/"
+cp target/corvid-rust-notices.txt target/corvid-rust-dependencies.json "$stage/lib/"
 cp LICENSE "$stage/"
 cp dist/corvid.vsix "$stage/extensions/"
 # The runtime staticlib sits under `lib/` beside `bin/`, where

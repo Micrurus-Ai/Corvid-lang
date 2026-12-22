@@ -10,6 +10,8 @@ import tomllib
 import zipfile
 from urllib.parse import quote
 
+from rust_notices import GRAPH, PRODUCTS
+
 
 def members(path):
     if path.suffix == ".zip":
@@ -49,6 +51,47 @@ def editor_components(data):
     return result
 
 
+def rust_components(graph, notices):
+    """The Rust crates a distribution links, as components, and how they
+    depend on each other, from the graph `rust_notices.py` wrote beside the
+    notices. Refuses a graph that names a crate it does not list, leaves
+    one unreached, or lists other crates than the notices do."""
+    crates = {crate["id"]: crate for crate in graph["crates"]}
+    if len(crates) != len(graph["crates"]):
+        raise ValueError("A Rust crate is listed twice in the dependency graph")
+    products = graph["products"]
+    if sorted(crates[p]["name"] for p in products if p in crates) != sorted(PRODUCTS):
+        raise ValueError(f"The dependency graph's products are not {', '.join(sorted(PRODUCTS))}")
+    for crate in crates.values():
+        for dependency in crate["dependencies"]:
+            if dependency not in crates:
+                raise ValueError(f"{crate['name']} {crate['version']} depends on {dependency}, "
+                                 "which the dependency graph does not list")
+    reached, pending = set(), list(products)
+    while pending:
+        current = pending.pop()
+        if current not in reached:
+            reached.add(current)
+            pending.extend(crates[current]["dependencies"])
+    if set(crates) - reached:
+        unreached = sorted(crates[i]["name"] for i in set(crates) - reached)
+        raise ValueError(f"The dependency graph lists crates no product reaches: {', '.join(unreached)}")
+    third_party = sorted((c["name"], c["version"]) for c in crates.values() if not c["corvid"])
+    if third_party != sorted(notices):
+        missing = sorted(set(notices) - set(third_party))
+        extra = sorted(set(third_party) - set(notices))
+        raise ValueError("The Rust notices and the dependency graph list different crates: "
+                         f"only in the notices {missing}, only in the graph {extra}")
+    components = []
+    for crate in sorted(crates.values(), key=lambda c: c["id"]):
+        result = component(crate["name"], crate["version"], "corvid" if crate["corvid"] else "cargo")
+        result["bom-ref"] = crate["id"]
+        components.append(result)
+    dependencies = [{"ref": crate["id"], "dependsOn": crate["dependencies"]}
+                    for crate in sorted(crates.values(), key=lambda c: c["id"])]
+    return components, products, dependencies
+
+
 def hashes(digest):
     return [{"alg": "SHA-256", "content": digest}]
 
@@ -56,22 +99,26 @@ def hashes(digest):
 def inventory(path):
     root = path.name.removesuffix(".tar.gz").removesuffix(".zip")
     notices = "lib/corvid-rust-notices.txt"
+    graph = "lib/" + GRAPH
     runtime = "runtime-py/pyproject.toml"
     editor = "extensions/corvid.vsix"
     files = {}
     packages = []
+    rows, links = None, None
     for name, content in members(path):
         prefix, slash, relative = name.partition("/")
         if prefix != root or not slash or relative in files:
             raise ValueError(f"Unexpected or duplicate archive member: {name}")
-        if relative in (notices, runtime, editor):
+        if relative in (notices, graph, runtime, editor):
             data = content.read()
             digest = hashlib.sha256(data).hexdigest()
             if relative == notices:
-                rows = re.findall(rb"^=== ([\w-]+) (\S+) ===\r?\nDeclared license:", data, re.M)
+                rows = [(n.decode(), v.decode()) for n, v in
+                        re.findall(rb"^=== ([\w-]+) (\S+) ===\r?\nDeclared license:", data, re.M)]
                 if not rows:
                     raise ValueError("Empty Rust dependency inventory")
-                packages.extend(component(n.decode(), v.decode(), "cargo") for n, v in rows)
+            elif relative == graph:
+                links = json.loads(data)
             elif relative == runtime:
                 project = tomllib.loads(data.decode())["project"]
                 packages.append(component(project["name"], project["version"], "pypi"))
@@ -80,15 +127,17 @@ def inventory(path):
         else:
             digest = hashlib.file_digest(content, "sha256").hexdigest()
         files[relative] = {"type": "file", "name": relative, "hashes": hashes(digest)}
-    if not {notices, runtime, editor}.issubset(files):
+    if not {notices, graph, runtime, editor}.issubset(files):
         raise ValueError("Archive is missing component metadata")
+    crates, products, dependencies = rust_components(links, rows)
     unique = {(c["group"], c["name"], c["version"]): c for c in packages}
     with path.open("rb") as source:
         digest = hashlib.file_digest(source, "sha256").hexdigest()
     return {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
-            "metadata": {"component": {"type": "application", "name": root,
+            "metadata": {"component": {"type": "application", "name": root, "bom-ref": root,
                                        "hashes": hashes(digest)}},
-            "components": [unique[k] for k in sorted(unique)] + [files[k] for k in sorted(files)]}
+            "components": crates + [unique[k] for k in sorted(unique)] + [files[k] for k in sorted(files)],
+            "dependencies": [{"ref": root, "dependsOn": products}] + dependencies}
 
 
 if __name__ == "__main__":
