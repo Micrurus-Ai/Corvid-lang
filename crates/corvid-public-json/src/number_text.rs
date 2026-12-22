@@ -93,6 +93,43 @@ pub fn read(text: &str) -> NumberText {
     }
 }
 
+/// What a `Float` reads a number's text as.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FloatText {
+    /// A number a `Float` holds, rounded to the nearest one as a `Float`
+    /// rounds: `0.1`, `1e-320`, and zero however it is written.
+    Holds(f64),
+    /// A number too large for a `Float`, which would read as an infinity:
+    /// `1e400`.
+    TooLarge,
+    /// A number that is not zero but is too near zero for a `Float`, which
+    /// would read as zero: `1e-500`, `-2e-324`.
+    TooNearZero,
+    /// Not the text of a number: `two`, `inf`, `nan`, `+5`.
+    NotANumber,
+}
+
+/// What a `Float` reads `text` as. A leading `+`, and words such as `inf`
+/// or `nan`, are not a number. Whether a number that reads as zero was
+/// zero is decided from its digits, never from the float, which is the
+/// very thing that lost it (docs/proposals/a-float-too-small-to-hold-is-refused.md).
+pub fn float(text: &str) -> FloatText {
+    if text.starts_with('+') || !text.bytes().any(|byte| byte.is_ascii_digit()) {
+        return FloatText::NotANumber;
+    }
+    let Ok(value) = text.parse::<f64>() else {
+        return FloatText::NotANumber;
+    };
+    if value.is_infinite() {
+        return FloatText::TooLarge;
+    }
+    let mantissa = text.split(['e', 'E']).next().unwrap_or(text);
+    if value == 0.0 && mantissa.bytes().any(|byte| (b'1'..=b'9').contains(&byte)) {
+        return FloatText::TooNearZero;
+    }
+    FloatText::Holds(value)
+}
+
 /// The exponent written as `[+|-]digits`, held within a bound past which
 /// every exponent reads alike: a number's digits are far fewer than it.
 fn exponent_value(text: &str) -> Option<i128> {
@@ -145,6 +182,39 @@ mod tests {
     fn a_whole_number_an_int_cannot_hold_is_out_of_range() {
         for large in ["9223372036854775808", "-9223372036854775809", "18446744073709551617", "9999999999999999999999999999999999999", "1e19", "1e999999999999999999999", "99999999999999999999.0"] {
             assert_eq!(read(large), NumberText::WholeOutOfRange, "`{large}`");
+        }
+    }
+
+    #[test]
+    fn a_float_refuses_a_number_that_is_not_zero_but_reads_as_zero() {
+        let long = format!("0.{}1", "0".repeat(400));
+        for near_zero in ["1e-500", "-1e-500", "2e-324", "0.1e-400", long.as_str()] {
+            assert_eq!(float(near_zero), FloatText::TooNearZero, "`{near_zero}`");
+        }
+    }
+
+    #[test]
+    fn a_float_holds_zero_however_it_is_written_and_rounds_the_rest() {
+        for zero in ["0", "-0", "0.0", "-0.0", "0e5", "0.000", "0e-999", "00"] {
+            assert_eq!(float(zero), FloatText::Holds(0.0), "`{zero}`");
+        }
+        // The smallest number above zero, which `3e-324` rounds to, and
+        // a subnormal, held rounded.
+        assert_eq!(float("5e-324"), FloatText::Holds(f64::from_bits(1)));
+        assert_eq!(float("3e-324"), FloatText::Holds(f64::from_bits(1)));
+        assert_eq!(float("1e-320"), FloatText::Holds(1e-320));
+        assert_eq!(float("0.1"), FloatText::Holds(0.1));
+        assert_eq!(float("1.5e308"), FloatText::Holds(1.5e308));
+        assert_eq!(float("-2.5"), FloatText::Holds(-2.5));
+    }
+
+    #[test]
+    fn a_float_refuses_a_number_too_large_and_text_that_is_not_a_number() {
+        for large in ["1e400", "-1e400", "1.8e308"] {
+            assert_eq!(float(large), FloatText::TooLarge, "`{large}`");
+        }
+        for text in ["", "two", "inf", "-inf", "infinity", "nan", "NaN", "+5", "1e", "1.2.3"] {
+            assert_eq!(float(text), FloatText::NotANumber, "`{text}`");
         }
     }
 

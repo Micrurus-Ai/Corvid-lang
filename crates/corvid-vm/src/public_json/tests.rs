@@ -147,6 +147,15 @@ fn from_json_names_a_refused_number_as_it_was_written() {
 }
 
 #[test]
+fn from_json_refuses_a_float_that_reads_as_zero() {
+    let read = |text: &str| decode_public_json_text(text, &Type::Float, &HashMap::new(), UnknownFields::Ignore);
+    assert_eq!(read("1e-500").unwrap_err().found, "the number 1e-500, too near zero to hold");
+    assert_eq!(read("-1e-500").unwrap_err().found, "the number -1e-500, too near zero to hold");
+    assert!(matches!(read("0.0"), Ok(Value::Float(f)) if f == 0.0));
+    assert!(matches!(read("1e-320"), Ok(Value::Float(f)) if f == 1e-320));
+}
+
+#[test]
 fn result_uses_ok_and_err_keys() {
     let ty = Type::Result(Box::new(Type::Int), Box::new(Type::String));
     assert_eq!(round_trip(json!({"ok": 3}), &ty), json!({"tag": "ok", "ok": 3}));

@@ -30,7 +30,7 @@ A `Float` refuses a number that is not zero but reads as zero. It is told:
 
 `5e-324` is the smallest number a `Float` holds above zero (it reads as `4.9406564584124654e-324`), written as a person would type it. The refusal is `400`, like any refused value, and its entry carries `value` as it was sent (`1e-500`) and `found` as "the number 1e-500, too near zero to hold".
 
-A number written as zero in any spelling (`0`, `0.0`, `-0.0`, `0e5`, `0.000`) is zero and is taken, as before. A number a `Float` holds as a *subnormal* (`1e-320`, which reads as `9.99988671826831e-321`) is taken, rounded, as before (see the alternatives).
+A number written as zero in any spelling (`0`, `0.0`, `-0.0`, `0e5`, `0.000`) is zero and is taken, as before. A number a `Float` holds as a *subnormal* (`1e-320`, held as the nearest float, with fewer significant digits than a larger number keeps) is taken, rounded, as before (see the alternatives).
 
 While here, request text (a query, a form, a path, a flag) that names a number too large for a `Float` (`1e400`) was refused with "Write a number.", which tells a person who wrote a number to write one. It is now told:
 
