@@ -490,7 +490,7 @@ server app:
 test initial_controls:
     form = form_for("POST /save", Filter("<milk>", 1.25, false), "Save & close")
     assert form.contains("value=\"&lt;milk&gt;\"")
-    assert form.contains("step=\"any\" name=\"ratio\"")
+    assert form.contains("step=\"any\" data-corvid-unreadable=\"Write a number.\" name=\"ratio\"")
     assert form.contains("<option selected>false</option>")
     assert form.contains("Save &amp; close")
 "#;

@@ -181,10 +181,10 @@ fn the_forms_control_for_an_optional_field_carries_its_rule_and_is_not_required(
         assert_eq!(status, 200, "{server}: {page}");
         let page = page.as_str().expect("a page");
         for control in [
-            r#"<label>Name<input required minlength="1" name="name"></label>"#,
-            r#"<label>Note<input minlength="1" name="note"></label>"#,
-            r#"<label>Age<input type="number" step="1" min="0" max="150" name="age"></label>"#,
-            r#"<label>Tip<input inputmode="decimal" pattern="[+\-]?[0-9]+(\.[0-9]{1,2})?" name="tip"></label>"#,
+            r#"<label>Name<input required minlength="1" data-corvid-refused="Write text of 1 to 40 characters." name="name"></label>"#,
+            r#"<label>Note<input minlength="1" data-corvid-refused="Write text of 1 to 10 characters." name="note"></label>"#,
+            r#"<label>Age<input type="number" step="1" min="0" max="150" data-corvid-refused="Write an age from 0 to 150" data-corvid-unreadable="Write a whole number." name="age"></label>"#,
+            r#"<label>Tip<input inputmode="decimal" pattern="[+\-]?[0-9]+(\.[0-9]{1,2})?" data-corvid-refused="Write an amount with at most 2 decimal places." data-corvid-unreadable="Write an amount such as 12.50." data-corvid-readable="[+\-]?[0-9]+(\.[0-9]+)?" name="tip"></label>"#,
         ] {
             assert!(page.contains(control), "{server}: {control} in {page}");
         }

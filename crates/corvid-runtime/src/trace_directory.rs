@@ -3,7 +3,8 @@
 //!
 //! A trace holds what people sent, so it is kept no longer than `keep:`:
 //! files past it are deleted by [`TraceDirectory::sweep`]. The directory
-//! is created private to the program's user on Unix. `corvid serve`
+//! is created private to the program's user (`private_dir`): `0700` on
+//! Unix, an access list for that user alone on Windows. `corvid serve`
 //! records one run per request here; `traces: none` records nothing, and
 //! no directory is opened.
 
@@ -29,7 +30,7 @@ impl TraceDirectory {
             }
             corvid_ast::DatabaseLocation::Path(path) => format!("the traces location `{path}` cannot be read"),
         })?;
-        private_dir(&dir)?;
+        crate::private_dir::make(&dir, "traces")?;
         Ok(Self { dir, keep })
     }
 
@@ -112,32 +113,6 @@ pub fn remove_run(trace: &Path) -> bool {
     true
 }
 
-#[cfg(unix)]
-fn private_dir(dir: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    if !dir.exists() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .map_err(|e| format!("cannot create the traces directory `{}`: {e}", dir.display()))?;
-    }
-    let meta = std::fs::metadata(dir).map_err(|e| format!("cannot read `{}`: {e}", dir.display()))?;
-    if !meta.is_dir() {
-        return Err(format!("the traces location `{}` is not a directory", dir.display()));
-    }
-    if meta.permissions().mode() & 0o077 != 0 {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| format!("cannot make `{}` private: {e}", dir.display()))?;
-    }
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn private_dir(dir: &Path) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot create the traces directory `{}`: {e}", dir.display()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,6 +135,18 @@ mod tests {
         assert!(other.exists(), "a file that is not a trace is never touched");
     }
 
+    /// Runs on every system, Windows included, where the access list is
+    /// what makes the directory private (readiness 276).
+    #[test]
+    fn a_new_traces_directory_is_readable_by_its_owner_only() {
+        let base = tempfile::tempdir().unwrap();
+        let dir = base.path().join("traces");
+        let location = corvid_ast::DatabaseLocation::Path(dir.display().to_string());
+        TraceDirectory::open(&location, Duration::from_secs(60)).unwrap();
+        assert!(dir.is_dir());
+        assert!(!crate::private_file::others_can_read(&dir).unwrap(), "the traces directory can be read by others");
+    }
+
     /// A run's large values go with it (large values LV-2): its `.values`
     /// directory is removed with its trace, an orphaned one past its keep
     /// goes too, and a fresh run's stays.
@@ -167,7 +154,25 @@ mod tests {
     fn the_sweep_removes_a_runs_large_values_with_it() {
         let dir = tempfile::tempdir().unwrap();
         let two_days_ago = SystemTime::now() - Duration::from_secs(48 * 3600);
-        let age = |path: &Path| std::fs::File::open(path).unwrap().set_modified(two_days_ago).unwrap();
+        // Windows opens a directory only with backup semantics, and setting
+        // its time needs the right to write attributes; a plain read-only
+        // open of `gone.values` was refused with "Access is denied".
+        let age = |path: &Path| {
+            #[cfg(windows)]
+            let file = {
+                use std::os::windows::fs::OpenOptionsExt;
+                const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+                const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+                std::fs::OpenOptions::new()
+                    .access_mode(FILE_WRITE_ATTRIBUTES)
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                    .open(path)
+                    .unwrap()
+            };
+            #[cfg(not(windows))]
+            let file = std::fs::File::open(path).unwrap();
+            file.set_modified(two_days_ago).unwrap();
+        };
         let old = dir.path().join("old.jsonl");
         let fresh = dir.path().join("fresh.jsonl");
         let orphan = dir.path().join("gone.values");

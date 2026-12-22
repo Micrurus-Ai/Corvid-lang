@@ -50,13 +50,22 @@ pub(super) fn page(
 
 /// The action's `400` for a browser's form: `Ok` with the form again when
 /// it can be drawn, or `Err` with the answer as it was, for the page that
-/// says what to fix.
-pub(super) async fn answer(ir: &corvid_ir::IrFile, endpoint: &ActionEndpoint, posted: &Bytes, answer: Response, back: &str) -> Result<Response, Response> {
+/// says what to fix. The form drawn again loads the script a form drawn by
+/// a route's page loads (`scripts`), so it is sent and checked as that one is.
+pub(super) async fn answer(
+    ir: &corvid_ir::IrFile,
+    endpoint: &ActionEndpoint,
+    posted: &Bytes,
+    answer: Response,
+    back: &str,
+    scripts: &super::browser_asset::PageScripts,
+) -> Result<Response, Response> {
     let (parts, body) = answer.into_parts();
     let body = axum::body::to_bytes(body, 1 << 20).await.unwrap_or_default();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
     match page(ir, endpoint, posted, &json, back) {
-        Some(page) => {
+        Some(mut page) => {
+            scripts.attach_forms_script(&mut page);
             // Headers the refusal carried (a trace id, a cookie) stay.
             let mut page = (parts.status, Html(page)).into_response();
             for (name, value) in &parts.headers {

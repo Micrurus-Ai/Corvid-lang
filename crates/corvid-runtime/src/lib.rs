@@ -136,7 +136,10 @@ pub mod approval_decisions;
 pub mod approval_activity;
 pub mod granted_approval;
 pub mod approved_results;
+pub mod private_dir;
 pub mod private_file;
+#[cfg(windows)]
+pub(crate) mod private_windows;
 pub mod llm;
 pub mod model_declarations;
 pub mod models;
@@ -373,7 +376,7 @@ pub use review_queue::{
     ReviewQueueError, ReviewQueuePolicy, ReviewQueueRecord, ReviewQueueRuntime, ReviewReason,
     ReviewStatus,
 };
-pub use runtime::{estimate_tokens, DEFAULT_COMPLETION_TOKEN_ESTIMATE, audio_media_type, image_media_type, AudioInput, ImageModel, OpenAiPainter, OpenAiSpeaker, OpenAiTranscriber, Painter, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Speaker, SpeechModel, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
+pub use runtime::{estimate_tokens, DEFAULT_COMPLETION_TOKEN_ESTIMATE, audio_media_type, image_media_type, media_answer_mismatch, MEDIA_RESPONSE_FORMAT, AudioInput, ImageModel, OpenAiPainter, OpenAiSpeaker, OpenAiTranscriber, Painter, Runtime, RuntimeBuilder, TokenizerInput, TokenizerOutput, Speaker, SpeechModel, Transcriber, TranscriptSegment, TranscriptStream, TranscriptionModel};
 pub use secret_arguments::{wipe_json, RevealedToolArguments, CORVID_SECRET_SCRUBBED_KEY, DECODED_KEY_TO_TOOL, REDACTED_SECRET};
 pub use secrets::{SecretAuditMetadata, SecretRead, SecretRuntime};
 #[cfg(feature = "python")]

@@ -70,3 +70,23 @@ mod tests {
         }
     }
 }
+
+/// Why a route's media answer cannot be sent: `None` when `bytes` are the
+/// format the route promised (`promised`, a media type of `kind`), or the
+/// sentence both servers answer `500 media_response_format` with. A route
+/// never sends something other than it promises.
+pub fn media_answer_mismatch(kind: corvid_ast::MediaKind, promised: &str, bytes: &[u8]) -> Option<String> {
+    let found = match kind {
+        corvid_ast::MediaKind::Audio => audio_media_type(bytes),
+        corvid_ast::MediaKind::Image => image_media_type(bytes),
+    };
+    if found == Some(promised) {
+        return None;
+    }
+    let what = found.map_or_else(|| format!("bytes that are not {}", kind.word()), |found| format!("`{found}`"));
+    Some(format!("the route answers `{promised}` and its body gave {what}"))
+}
+
+/// The public error code a media answer that is not its promised format is
+/// answered with.
+pub const MEDIA_RESPONSE_FORMAT: &str = "media_response_format";
