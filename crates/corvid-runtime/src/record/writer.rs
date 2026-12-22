@@ -50,6 +50,17 @@ impl JsonlTraceWriter {
         }
     }
 
+    /// Flush and close the file, so it can be removed; later appends
+    /// write nothing. Windows refuses to delete a file any handle still
+    /// holds open, and every clone of a tracer shares this one.
+    pub(crate) fn close(&self) {
+        if let Ok(mut guard) = self.inner.file.lock() {
+            if let Some(mut file) = guard.take() {
+                let _ = file.flush();
+            }
+        }
+    }
+
     pub(crate) fn append(&self, event: &TraceEvent) {
         if let Ok(mut guard) = self.inner.file.lock() {
             if let Some(file) = guard.as_mut() {

@@ -501,6 +501,12 @@ jobs:
       - name: cargo test -p corvid-runtime --lib private_file
         run: cargo test -p corvid-runtime --lib private_file
 
+      # A check at start or a readiness probe removes its trace when it
+      # ends; Windows refuses to delete a file still open, so the tracer
+      # closes it first. Only Windows can show the difference.
+      - name: cargo test -p corvid-runtime --lib a_closed_trace
+        run: cargo test -p corvid-runtime --lib a_closed_trace
+
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine
       # library has no backend for it) once failed two nightlies before
