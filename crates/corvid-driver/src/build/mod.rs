@@ -636,6 +636,9 @@ pub fn build_server_to_disk(
     // A program with routes and an `identity` block signs people in through
     // its runner.
     let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
+    // A program whose `identity` block declares `delegation: up_to` lets a
+    // person grant an assistant some of their actions (`/__delegations`).
+    let grants = signs_in && crate::declared_identity(&native.source).is_some_and(|identity| identity.delegation.is_some());
     // A program with routes and tables has its runner check the tables
     // before the server listens, as `corvid serve` does.
     // The script that sends a page's forms, written from the program's
@@ -684,7 +687,7 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, native.checks_tables, &forms_script, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, native.checks_tables, &forms_script, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
