@@ -1482,6 +1482,7 @@ dependencies = [
  "corvid-abi",
  "corvid-ast",
  "corvid-codegen-cl",
+ "corvid-connector-runtime",
  "corvid-crypto",
  "corvid-currency",
  "corvid-decimal",
