@@ -204,58 +204,36 @@ async fn answered_once(
     let Some(calls) = &state.answered_calls else {
         return refuse(StatusCode::BAD_REQUEST, refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1.into());
     };
-    let Some(actor) = actor else {
-        return refuse(StatusCode::BAD_REQUEST, "retries_need_sign_in", format!("`{}` needs no sign-in, so a retry cannot be told apart from another caller's call", endpoint.name));
-    };
-    let key = match key.to_str() {
-        Ok(key) if !key.is_empty() && key.len() <= 255 && key.bytes().all(|b| b.is_ascii_graphic()) => key.to_string(),
-        _ => return refuse(StatusCode::BAD_REQUEST, "invalid_idempotency_key", "an `Idempotency-Key` is 1 to 255 visible ASCII characters".into()),
-    };
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
-    let input_hash = {
-        use sha2::{Digest, Sha256};
-        let mut hasher = Sha256::new();
-        hasher.update(content_type.as_bytes());
-        hasher.update(b"\n");
-        hasher.update(body);
-        corvid_hex::encode(&hasher.finalize())
+    let call = match calls.admit(actor, &endpoint.name, key.as_bytes(), content_type, body, corvid_runtime::tracing::now_ms()) {
+        Ok(corvid_runtime::answered_calls::Admitted::First(call)) => call,
+        Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return replayed(kept),
+        Err(refusal) => return (StatusCode::from_u16(refusal.status()).unwrap_or(StatusCode::BAD_REQUEST), Json(refusal.body())).into_response(),
     };
-    let now = corvid_runtime::tracing::now_ms();
-    match calls.arrive(actor, &endpoint.name, &key, &input_hash, now) {
-        Err(problem) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "store_failed", problem),
-        Ok(super::answered_calls::Arrival::KeyReused) => {
-            return refuse(StatusCode::UNPROCESSABLE_ENTITY, "idempotency_key_reused", format!("this `Idempotency-Key` was used for another input to `{}`; send a new key for a new call", endpoint.name));
-        }
-        Ok(super::answered_calls::Arrival::StillRunning) => {
-            return refuse(StatusCode::CONFLICT, "retry_in_progress", "the first call with this key is still running; retry once it has answered".into());
-        }
-        Ok(super::answered_calls::Arrival::Answered(kept)) => return replayed(kept),
-        Ok(super::answered_calls::Arrival::First) => {}
-    }
     let answer = run.await;
     let (parts, response_body) = answer.into_parts();
     let bytes = match axum::body::to_bytes(response_body, usize::MAX).await {
         Ok(bytes) => bytes,
         Err(problem) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "answer_unreadable", problem.to_string()),
     };
-    let kept = super::answered_calls::KeptAnswer {
+    let kept = corvid_runtime::answered_calls::KeptAnswer {
         status: parts.status.as_u16(),
         headers: parts
             .headers
             .iter()
-            .filter(|(name, _)| *name != axum::http::header::SET_COOKIE)
+            .filter(|(name, _)| corvid_runtime::answered_calls::keeps_header(name.as_str()))
             .filter_map(|(name, value)| value.to_str().ok().map(|value| (name.to_string(), value.to_string())))
             .collect(),
         body: bytes.to_vec(),
     };
-    if let Err(problem) = calls.answer(actor, &endpoint.name, &key, &kept) {
+    if let Err(problem) = calls.answer(&call.actor, &call.action, &call.key, &kept) {
         eprintln!("corvid serve: an answer could not be kept for retries: {problem}");
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))
 }
 
 /// A kept answer given back to a retry, marked as one.
-fn replayed(kept: super::answered_calls::KeptAnswer) -> Response {
+fn replayed(kept: corvid_runtime::answered_calls::KeptAnswer) -> Response {
     let mut response = Response::new(axum::body::Body::from(kept.body));
     *response.status_mut() = StatusCode::from_u16(kept.status).unwrap_or(StatusCode::OK);
     for (name, value) in kept.headers {
@@ -263,7 +241,7 @@ fn replayed(kept: super::answered_calls::KeptAnswer) -> Response {
             response.headers_mut().append(name, value);
         }
     }
-    response.headers_mut().insert("idempotent-replayed", axum::http::HeaderValue::from_static("true"));
+    response.headers_mut().insert(corvid_runtime::answered_calls::REPLAYED_HEADER, axum::http::HeaderValue::from_static("true"));
     response
 }
 
@@ -398,6 +376,7 @@ async fn run_with(
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
     let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
+    let cancel_asked = progress.clone();
     let runtime = match progress {
         Some(progress) => runtime.with_run_progress(progress),
         None => runtime,
@@ -415,6 +394,18 @@ async fn run_with(
         None => runtime,
     };
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
+    // A run its person asked to stop that did not finish first ends
+    // cancelled (cancel a run CR-1), here, for every kind of run: its
+    // answer, its record and the server's log all say so, never `failed`.
+    if super::action_runs::stopped_by_person(cancel_asked.as_deref(), &outcome) {
+        super::activity_log::stopped_by_person(state, activity.as_deref());
+        let response = super::action_runs::stopped_response(&route);
+        return Ran::Ended {
+            response: with_run_header(state, &runtime, response),
+            ended: RunEnd::Returned(corvid_runtime::run_progress::RunState::Cancelled),
+            failed_to_run: false,
+        };
+    }
     // A run in a durable job that waits on a provider has not ended: its
     // activity continues on its next run.
     if in_job {
@@ -455,7 +446,7 @@ async fn run_with(
         }
         // The action ran and refused: `finish` answers with the status its
         // declared error type gives, as it answers a route's.
-        outcome => (finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, reply, route), RunEnd::Returned(ended)),
+        outcome => (finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, reply, route), RunEnd::Returned(ended)),
     };
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);

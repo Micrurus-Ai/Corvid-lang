@@ -39,10 +39,18 @@ pub fn with_look(document: &mut String) {
 /// `ui.typeface` (docs/proposals/keep-the-look-change-a-colour.md). The
 /// values follow the stylesheet, so they are the ones it draws with.
 ///
+/// `page_language` is the server's `page language:`, when it declares one:
+/// a page whose `<html>` does not say its language is given that one
+/// (`crate::page_language`). Both servers finish a page here, so both
+/// write it alike.
+///
 /// A value that cannot be used is an error naming it. The page is then not
 /// to be sent: a look is declared, and never quietly put back to the
 /// default.
-pub fn with_the_look_it_declares(document: &mut String) -> Result<(), String> {
+pub fn with_the_look_it_declares(document: &mut String, page_language: Option<&str>) -> Result<(), String> {
+    if let Some(language) = page_language {
+        crate::page_language::with_language(document, language);
+    }
     crate::page_icon::with_icon(document);
     if has_its_own_look(document) {
         return Ok(());

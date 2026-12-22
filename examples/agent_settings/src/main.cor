@@ -75,6 +75,7 @@ calc agent_list(workspace: Workspace) -> ui.View:
 traces: none
 
 server app:
+    page language: "en"
     route GET "/agents" -> html:
         workspace = Workspace([WorkspaceAgent("reader", "Reader", true), WorkspaceAgent("writer", "Writer", false)])
         return ui.interactive_page("Workspace agents", [agent_list(workspace)])

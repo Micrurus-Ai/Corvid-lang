@@ -19,6 +19,8 @@ calc shelf() -> List<Book>:
     return [Book("Dune", "Frank Herbert"), Book("Emma", "Jane Austen")]
 
 server library:
+    page language: "en"
+
     route GET "/" -> html:
         books = shelf()
         titles = ui.unordered_list(books.map(b -> ui.list_item([ui.inline_text(b.title)])))
@@ -32,6 +34,7 @@ server library:
 
 Run it with `corvid serve src/main.cor` and open <http://127.0.0.1:8080/>.
 
+- `page language: "en"` says the server's pages are written in English. Each page is sent with `lang="en"`, so a screen reader reads it in the right voice. See [The language of a served page](#the-language-of-a-served-page).
 - `ui.page("Library", ...)` is the whole page. Its title is the browser tab's name, and the page's heading when the content has none of its own.
 - `ui.unordered_list` and `ui.table` draw the records. Each row of the table is a list of views, one per column.
 - `form_for("POST /books", "Add book")` draws a field for each field of `Book`, with nothing filled in. The rule `len_between(1, 80)` makes each field required in the browser, and the server checks it again.
@@ -439,6 +442,8 @@ import "std:ui" as ui
 traces: none
 
 server notes:
+    page language: "en"
+
     route GET "/" -> html:
         return ui.page("Notes", [ui.text("Ready & listening")])
 
@@ -462,6 +467,8 @@ import "std:ui" as ui
 traces: none
 
 server shop:
+    page language: "en"
+
     route GET "/" -> html:
         ours = [ui.accent("#7c3aed"), ui.corners(6), ui.typeface("Georgia")]
         return ui.page("Shop", ours + [ui.h1("Shop"), ui.link("See the orders", "/orders")])
@@ -475,6 +482,36 @@ An accent is a hex colour (`#7c3aed` or `#73e`); the text on a solid button is m
 To take the look over, pass your CSS to `ui.styled_page(language, title, css, content)`. Corvid's stylesheet is then left out, and the page is exactly what you wrote. A page with a `style` element anywhere in it, or one that links a stylesheet, is also left alone. `ui.styled_page(language, title, "", content)` is a page with no look at all.
 
 The stylesheet is served with the page. A page's HTML written to a file by a program and opened from disk has no look, because nothing serves the stylesheet; exporting a page with its look is planned.
+
+### The language of a served page
+
+A screen reader reads a page in the voice of the language the page names, and a browser offers to translate it from that language. Say once, in the server, what language its pages are written in:
+
+```corvid interp
+import "std:ui" as ui
+
+traces: none
+
+server bibliotheque:
+    page language: "fr"
+
+    route GET "/" -> html:
+        return ui.page("Bibliothèque", [ui.text("Bienvenue")])
+
+    route GET "/english" -> html:
+        return ui.page_in_language("en", "Library", [ui.text("Welcome")])
+```
+
+- The text is a language tag: `"en"`, `"fr"`, `"pt-BR"`, `"sw"`. It is checked when the program is checked, as a `Locale` is, and a tag that is not a language is an error that names it (`E0743`).
+- Both `corvid serve` and a built server write `lang="fr"` on each page whose `<html>` says no language of its own, such as one from `ui.page`.
+- A page that already says its language keeps it: `ui.page_in_language("en", ...)` above is sent with `lang="en"`, and so is HTML you write with its own `<html lang="...">`.
+- A page with no `<html>` element, such as a route that returns only `"<h1>Bonjour</h1>"`, is sent as it is.
+
+A server whose routes answer `html` and that says no language is warned about once, by `corvid check` (`W0702`):
+
+> the pages of server `library` do not say their language: add `page language: "en"` (or the language they are written in) to the server
+
+Add the line with the language your pages are written in. Corvid never guesses it: a guess of English would be wrong for a program written for Swahili speakers. The pages Corvid writes itself, such as the sign-in page, still say `lang="en"`, which is true of their words.
 
 ### A panel at the side
 

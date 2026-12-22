@@ -141,3 +141,22 @@ fn a_refusal_page_is_spaced_like_any_return() {
     let checked = Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(["check", "main.cor"]).output().unwrap();
     assert!(checked.status.success(), "{checked:?}");
 }
+
+/// `page language: "fr"` on a server (readiness item 240) is written with
+/// one space after its colon and none before it, a formatted file is left
+/// as it is, and it still checks with no warning about its pages.
+#[test]
+fn a_page_language_line_is_spaced_like_any_server_line() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("main.cor");
+    let formatted = "traces: none\n\nserver bibliotheque:\n    page language: \"fr\"\n    route GET \"/\" -> html:\n        return \"<h1>Bienvenue</h1>\"\n";
+    fs::write(&path, formatted.replace("page language: \"fr\"", "page   language :\"fr\"")).unwrap();
+    let corvid = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_corvid")).current_dir(tmp.path()).args(args).output().unwrap();
+    let out = corvid(&["fmt", "main.cor"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), formatted);
+    assert_eq!(corvid(&["fmt", "--check", "main.cor"]).status.code(), Some(0), "a formatted file is left as it is");
+    let checked = corvid(&["check", "main.cor"]);
+    assert!(checked.status.success(), "{checked:?}");
+    assert!(!String::from_utf8_lossy(&checked.stderr).contains("W0702"), "{checked:?}");
+}

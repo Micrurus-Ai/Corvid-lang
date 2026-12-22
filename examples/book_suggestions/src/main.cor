@@ -35,6 +35,7 @@ agent suggest_title(shelf: Shelf) -> BookSuggestion:
 traces: none
 
 server suggestions:
+    page language: "en"
     route POST "/suggest" form Shelf -> html:
         return match suggest_title(body):
             Ok(book) -> ui.page("Suggestion", [ui.text(book.title)])

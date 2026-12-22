@@ -1,0 +1,121 @@
+//! A retried action call answered once in a built server's route runner
+//! (`docs/proposals/built-servers-answer-retries-once.md`).
+//!
+//! The decision is the store's, the one `corvid serve` makes
+//! ([`crate::answered_calls::AnsweredCalls::admit`]), in the file serve
+//! keeps it in under the data directory. A runner serves one request, so
+//! the store is a file several runners share; its arrival is one immediate
+//! transaction, and of several calls with one key exactly one runs.
+//!
+//! - A refusal is answered in serve's words before the action runs.
+//! - A kept answer is answered as it was first given, with every header it
+//!   was kept with and [`REPLAYED_HEADER`](crate::answered_calls::REPLAYED_HEADER).
+//! - A first call runs, and the runner names it to the server on a line of
+//!   its own ([`KEEP_LINE`]). The server composes the answer, then hands it
+//!   back to a short run of the runner ([`keep_when_asked`]) that keeps it,
+//!   since only the server sees the answer's final headers.
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use super::route_runner_exports::{answer_envelope, bad_request, now_ms, stop};
+use crate::answered_calls::{Admitted, AnsweredCalls, KeptAnswer, KeptCall, REPLAYED_HEADER};
+
+/// The start of the line on standard error that names the call whose
+/// answer the server keeps for its retries, as JSON ([`KeptCall`]).
+pub const KEEP_LINE: &str = "corvid-keep-answer: ";
+
+/// The environment variable that asks the runner to keep an answer.
+pub const KEEP_ANSWER_ENV: &str = "CORVID_KEEP_ANSWER";
+
+/// Headers the built server writes on every answer it gives, about the
+/// delivery and not the answer: a retry gets its own.
+const DELIVERY_HEADERS: [&str; 4] = ["x-corvid-request-id", "connection", "content-length", "date"];
+
+/// The store beside the activity history, at the path `corvid serve`
+/// keeps it in.
+fn store(kept_ms: u64) -> Result<AnsweredCalls, String> {
+    if crate::data_dir::keeps_nothing() {
+        return Err("this server keeps nothing between runs, so it cannot keep answers for retried calls; give it a data directory (`CORVID_SERVE_DATA_DIR`)".into());
+    }
+    let data_dir = crate::data_dir::from_environment()?.ok_or("CORVID_SERVE_DATA_DIR is not set")?;
+    AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)
+}
+
+/// Admit an action call that carries an `Idempotency-Key`, after its caller
+/// is checked and its input decoded, as `corvid serve` admits it. Returns
+/// only for the first call with the key, once the server has been told to
+/// keep its answer.
+pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw_key: &str, content_type: &str, body: &[u8]) {
+    let Some(kept_ms) = kept_ms else { bad_request(corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.0, corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.1) };
+    let admitted = store(kept_ms)
+        .map_err(crate::answered_calls::RetryRefusal::StoreFailed)
+        .and_then(|calls| calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now_ms()));
+    match admitted {
+        Ok(Admitted::First(call)) => eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default()),
+        Ok(Admitted::Answered(kept)) => replay(kept),
+        Err(refusal) => answer_envelope(refusal.status(), refusal.body()),
+    }
+}
+
+/// Give back a kept answer, as it was first given, marked as a replay.
+fn replay(kept: KeptAnswer) -> ! {
+    let mut headers: Vec<(String, String)> = kept.headers;
+    headers.push((REPLAYED_HEADER.to_string(), "true".to_string()));
+    let envelope = json!({
+        "status": kept.status,
+        "location": Value::Null,
+        "set_cookies": [],
+        "headers": headers,
+        "body": { "kept": corvid_crypto::Bytes::new(&kept.body).to_base64_url() },
+    });
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(envelope.to_string().as_bytes());
+    let _ = out.flush();
+    std::process::exit(super::route_runner_exports::ANSWER_EXIT)
+}
+
+/// The answer the server gave a first call, handed back to keep.
+#[derive(Deserialize)]
+struct AnswerToKeep {
+    call: KeptCall,
+    status: u16,
+    headers: Vec<(String, String)>,
+    /// The body, base64url.
+    body: String,
+}
+
+/// Keep the answer the server gave a first call, when the server asks
+/// ([`KEEP_ANSWER_ENV`]): every header but those carrying a secret and
+/// those about the delivery. Ends the run.
+pub(super) fn keep_when_asked(kept_ms: Option<u64>) {
+    if std::env::var(KEEP_ANSWER_ENV).ok().as_deref() != Some("1") {
+        return;
+    }
+    super::state::not_a_run();
+    let mut line = String::new();
+    {
+        use std::io::Read;
+        std::io::stdin().read_to_string(&mut line).unwrap_or_else(|error| stop(format!("the answer to keep could not be read: {error}")));
+    }
+    let given: AnswerToKeep = serde_json::from_str(line.trim()).unwrap_or_else(|error| stop(format!("the answer to keep does not read: {error}")));
+    let body = corvid_crypto::Bytes::from_base64_url(&given.body).unwrap_or_else(|error| stop(format!("the answer to keep does not read: {error}")));
+    let kept = KeptAnswer {
+        status: given.status,
+        headers: given
+            .headers
+            .into_iter()
+            .filter(|(name, _)| crate::answered_calls::keeps_header(name) && !DELIVERY_HEADERS.iter().any(|own| name.eq_ignore_ascii_case(own)))
+            .collect(),
+        body: body.as_slice().to_vec(),
+    };
+    let kept_ms = kept_ms.unwrap_or_else(|| stop("internal compiler error: an answer was kept by a program that keeps none".into()));
+    match store(kept_ms).and_then(|calls| calls.answer(&given.call.actor, &given.call.action, &given.call.key, &kept)) {
+        Ok(()) => std::process::exit(0),
+        Err(problem) => {
+            eprintln!("corvid: an answer could not be kept for retries: {problem}");
+            std::process::exit(1)
+        }
+    }
+}

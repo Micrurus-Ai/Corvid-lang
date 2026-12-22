@@ -196,6 +196,8 @@ pub(super) fn render_axum_server_source(
     let activity_end_items_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_ITEMS_ENV);
     let activity_end_caller_left_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_CALLER_LEFT_ENV);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
+    let keep_line = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_LINE);
+    let keep_answer_env = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_ANSWER_ENV);
     let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
     let sign_in_route_count = corvid_runtime::sign_in::ROUTES.len();
     let sign_in_routes = corvid_runtime::sign_in::ROUTES
@@ -369,6 +371,11 @@ const ACTIVITY_END_CALLER_LEFT_ENV: &str = {activity_end_caller_left_env};
 // The line on the runner's standard error that says an action's answer is a
 // declared error it returned.
 const RETURNED_ERROR_LINE: &str = {returned_error_line};
+// The line on the runner's standard error that names the action call whose
+// answer this server keeps for its retries, and how it asks the runner to
+// keep it.
+const KEEP_LINE: &str = {keep_line};
+const KEEP_ANSWER_ENV: &str = {keep_answer_env};
 // Corvid's look for a page: where every built-in page links it, and the
 // stylesheet (`corvid_runtime::page_look`).
 const LOOK_PATH: &str = {look_path};
@@ -1437,7 +1444,9 @@ async fn handle_app(
                     .filter(|_| request_headers.get_all("authorization").iter().count() == 1)
                     .and_then(|value| value.strip_prefix("Bearer ").map(|token| token.trim().to_string())),
                 "respond_async": respond_async,
-                "idempotency_key": request_headers.contains_key("idempotency-key"),
+                // Its bytes as text, so a key that is not visible ASCII is
+                // refused by the one check, as `corvid serve` refuses it.
+                "idempotency_key": request_headers.get("idempotency-key").map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
                 "live": live_call,
             }});
             let credentials = format!("{{credentials}}\n").into_bytes();
@@ -1470,6 +1479,7 @@ async fn handle_app(
         Err(HandlerError::Spawn(_)) => None,
     }};
     let returned_error = output.as_ref().ok().and_then(|out| out.returned_error);
+    let keep = output.as_ref().ok().and_then(|out| out.keep.clone());
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
             let content_type = if page {{ "text/html; charset=utf-8" }} else {{ "application/json" }};
@@ -1534,6 +1544,11 @@ async fn handle_app(
             )
         }}
     }};
+    // The first call with its key: its answer is kept for its retries,
+    // before it is given, so a retry that follows finds it.
+    if let Some(call) = keep {{
+        response = keep_answer(call, response).await;
+    }}
     if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
         response.headers_mut().insert("corvid-run", value);
     }}
@@ -1852,6 +1867,9 @@ struct SignInEnvelope {{
     location: Option<String>,
     #[serde(default)]
     set_cookies: Vec<String>,
+    /// Every header of an answer kept for a retried call, as it was given.
+    #[serde(default)]
+    headers: Vec<(String, String)>,
     body: SignInEnvelopeBody,
 }}
 
@@ -1865,6 +1883,9 @@ enum SignInEnvelopeBody {{
     /// A media route's answer (`-> image png`): the bytes, in their
     /// canonical base64url text, sent raw under their media type.
     Media {{ media_type: String, bytes: String }},
+    /// An answer kept for a retried call: its body, base64url, its type
+    /// among its headers.
+    Kept(String),
 }}
 
 /// The approvals request `path` names: what is asked, of which approval,
@@ -1952,8 +1973,24 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
                 Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(serde_json::json!({{ "error": "media_response_format", "detail": "the route's answer could not be read" }}))).into_response(),
             }}
         }}
+        SignInEnvelopeBody::Kept(bytes) => {{
+            use base64::Engine as _;
+            match base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(bytes.as_bytes()) {{
+                Ok(bytes) => {{
+                    let mut response = (status, bytes).into_response();
+                    response.headers_mut().remove(axum::http::header::CONTENT_TYPE);
+                    response
+                }}
+                Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(serde_json::json!({{ "error": "handler_failed", "detail": HANDLER_FAILED_DETAIL }}))).into_response(),
+            }}
+        }}
     }};
     let headers = response.headers_mut();
+    for (name, value) in envelope.headers {{
+        if let (Ok(name), Ok(value)) = (axum::http::HeaderName::try_from(name), HeaderValue::try_from(value)) {{
+            headers.append(name, value);
+        }}
+    }}
     if let Some(location) = envelope.location.and_then(|location| HeaderValue::from_str(&location).ok()) {{
         headers.insert(axum::http::header::LOCATION, location);
     }}
@@ -2170,6 +2207,9 @@ struct HandlerOutput {{
     /// The status the runner said its answer has, when the answer is a
     /// declared error an action returned.
     returned_error: Option<u16>,
+    /// The call whose answer this server keeps for its retries, as the
+    /// runner named it, when it is the first call with its key.
+    keep: Option<String>,
 }}
 
 /// The run id a route runner announced on `stderr`, and the rest of what it
@@ -2293,6 +2333,47 @@ enum Run {{
     Browser(Vec<u8>),
 }}
 
+/// Keep `response`, the answer to the first call with its key, for its
+/// retries: the runner keeps it in the store `corvid serve` keeps, by the
+/// call it named. An answer that could not be kept is still given, and
+/// its key frees itself as an unfinished call's does.
+async fn keep_answer(call: String, response: Response) -> Response {{
+    use base64::Engine as _;
+    let (parts, body) = response.into_parts();
+    let bytes = match axum::body::to_bytes(body, usize::MAX).await {{
+        Ok(bytes) => bytes,
+        Err(error) => {{
+            eprintln!("corvid server: an answer could not be kept for retries: {{error}}");
+            return Response::from_parts(parts, axum::body::Body::empty());
+        }}
+    }};
+    let headers: Vec<(String, String)> = parts.headers.iter().filter_map(|(name, value)| value.to_str().ok().map(|value| (name.to_string(), value.to_string()))).collect();
+    let call: serde_json::Value = serde_json::from_str(&call).unwrap_or(serde_json::Value::Null);
+    let given = serde_json::json!({{
+        "call": call,
+        "status": parts.status.as_u16(),
+        "headers": headers,
+        "body": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&bytes),
+    }})
+    .to_string();
+    let kept = tokio::task::spawn_blocking(move || -> Result<(), String> {{
+        let mut child = Command::new(HANDLER).env(KEEP_ANSWER_ENV, "1").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
+        if let Some(mut stdin) = child.stdin.take() {{
+            use std::io::Write;
+            stdin.write_all(given.as_bytes()).map_err(|error| error.to_string())?;
+        }}
+        let out = child.wait_with_output().map_err(|error| error.to_string())?;
+        if out.status.success() {{ Ok(()) }} else {{ Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }}
+    }})
+    .await;
+    match kept {{
+        Ok(Ok(())) => {{}}
+        Ok(Err(problem)) => eprintln!("corvid server: an answer could not be kept for retries: {{problem}}"),
+        Err(error) => eprintln!("corvid server: an answer could not be kept for retries: {{error}}"),
+    }}
+    Response::from_parts(parts, axum::body::Body::from(bytes))
+}}
+
 /// End the activity entry `id` of an action call whose run this server
 /// stopped, or that ended without answering, with the sentence its caller
 /// was answered. The runner leaves an entry its run ended as it is.
@@ -2388,6 +2469,8 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     // The status the runner said its returned error is answered with; 0
     // while it has said none.
     let returned_error = Arc::new(std::sync::atomic::AtomicU16::new(0));
+    // The call whose answer is kept for its retries, once named.
+    let keep = Arc::new(Mutex::new(None::<String>));
     let stdout_reader = {{
         let seen = stdout_seen.clone();
         let mut pipe = child.stdout.take();
@@ -2406,6 +2489,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         let answered = answered.clone();
         let activity = activity.clone();
         let returned_error = returned_error.clone();
+        let keep = keep.clone();
         let pipe = child.stderr.take();
         std::thread::spawn(move || {{
             let Some(pipe) = pipe else {{ return }};
@@ -2416,6 +2500,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                 }}
                 if let Some(status) = line.strip_prefix(RETURNED_ERROR_LINE).and_then(|status| status.trim().parse::<u16>().ok()) {{
                     returned_error.store(status, Ordering::Release);
+                    continue;
+                }}
+                if let Some(call) = line.strip_prefix(KEEP_LINE) {{
+                    *keep.lock().unwrap() = Some(call.trim().to_string());
                     continue;
                 }}
                 match line.strip_prefix(ANSWER_LINE).and_then(|length| length.trim().parse::<usize>().ok()) {{
@@ -2456,6 +2544,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                     stderr,
                     run,
                     returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0),
+                    keep: keep.lock().unwrap().take(),
                 }});
             }}
             Ok(None) => {{
@@ -2479,7 +2568,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                         // server.
                         finish_after_answer(ending);
                     }}
-                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0) }});
+                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), keep: keep.lock().unwrap().take() }});
                 }}
                 if started.elapsed() >= timeout {{
                     let _ = child.kill();

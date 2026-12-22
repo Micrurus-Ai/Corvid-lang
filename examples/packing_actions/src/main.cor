@@ -23,5 +23,6 @@ test packing_actions_are_available_at_their_source_before_mount:
 traces: none
 
 server packing_list:
+    page language: "en"
     route GET "/" -> html:
         return packing_page()
