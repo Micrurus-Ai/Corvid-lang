@@ -646,7 +646,9 @@ fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
     let data = dir.path().join("state");
     std::fs::create_dir_all(&data).unwrap();
     let editor = seed_actor(&data, "ana", Some("editor"));
-    std::fs::write(data.join("csrf-secret"), CSRF_SECRET).unwrap();
+    // Kept as the server keeps it: readable by its own user alone, or the
+    // server refuses it.
+    corvid_runtime::private_file::write_private(&data.join("csrf-secret"), CSRF_SECRET.as_bytes()).unwrap();
     std::fs::write(&src, GUARDED).unwrap();
     let start = || {
         serve_support::serve_on_its_own_port(

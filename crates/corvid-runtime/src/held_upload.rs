@@ -27,7 +27,6 @@
 //! - **Read once.** The SHA-256 a trace records is computed while the
 //!   file is written, so a large file is never read again to digest it.
 
-use crate::private_dir::private_dir;
 use crate::process_lock::CannotHold;
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
@@ -35,6 +34,9 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 const LOCK_FILE: &str = ".lock";
+
+/// What the directory keeps, as its errors name it.
+const HELD: &str = "uploads held on disk";
 
 /// This server's private directory for held uploads.
 #[derive(Debug)]
@@ -52,10 +54,10 @@ impl UploadDir {
     /// configured, otherwise a per-user directory under the system's
     /// temporary directory ([`UploadDir::default_base`]).
     pub fn open(base: &Path) -> Result<Self, String> {
-        private_dir(base)?;
+        crate::private_dir::make(base, HELD)?;
         sweep(base);
         let dir = base.join(random_name()?);
-        private_dir(&dir)?;
+        crate::private_dir::make(&dir, HELD)?;
         let lock = crate::process_lock::hold(&dir.join(LOCK_FILE)).map_err(|e| match e {
             CannotHold::Create(e) => format!("cannot create `{}`: {e}", dir.join(LOCK_FILE).display()),
             CannotHold::Lock(e) => format!("cannot lock `{}`: {e}", dir.display()),

@@ -9,7 +9,9 @@ use std::io::Write;
 use std::path::Path;
 
 /// Whether someone other than the file's owner (and the system and its
-/// administrators, who can read anything) may read `path`.
+/// administrators, who can read anything) may read `path`. It answers for
+/// a directory too: whether others may list or enter it
+/// ([`crate::private_dir`]).
 pub fn others_can_read(path: &Path) -> Result<bool, String> {
     #[cfg(unix)]
     {
@@ -36,12 +38,7 @@ pub fn others_can_read(path: &Path) -> Result<bool, String> {
 /// checked, nothing is written and the error says why.
 pub fn write_private(path: &Path, contents: &[u8]) -> Result<(), String> {
     let show = path.display();
-    let dir = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    let name = path.file_name().ok_or_else(|| format!("`{show}` names no file"))?.to_string_lossy();
-    let staged = dir.join(format!(".{name}.{}.partial", crate::held_upload::random_name()?));
+    let staged = staged_beside(path)?;
     let result = write_staged(&staged, contents).and_then(|()| {
         std::fs::rename(&staged, path).map_err(|e| format!("cannot move the new file into place at `{show}`: {e}"))
     });
@@ -49,6 +46,34 @@ pub fn write_private(path: &Path, contents: &[u8]) -> Result<(), String> {
         let _ = std::fs::remove_file(&staged);
     }
     result
+}
+
+/// [`write_private`], except that a file already at `path` is kept: then
+/// nothing is written and the answer is `false`. The new file is linked
+/// into place, which never replaces one, so when two processes both write
+/// a first copy, one of them wins whole, and no reader ever sees a file
+/// half written.
+pub fn write_private_new(path: &Path, contents: &[u8]) -> Result<bool, String> {
+    let show = path.display();
+    let staged = staged_beside(path)?;
+    let result = write_staged(&staged, contents).and_then(|()| match std::fs::hard_link(&staged, path) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("cannot put the new file in place at `{show}`: {e}")),
+    });
+    let _ = std::fs::remove_file(&staged);
+    result
+}
+
+/// A new staging file's path in `path`'s own directory, so the move into
+/// place stays on one filesystem.
+fn staged_beside(path: &Path) -> Result<std::path::PathBuf, String> {
+    let dir = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let name = path.file_name().ok_or_else(|| format!("`{}` names no file", path.display()))?.to_string_lossy();
+    Ok(dir.join(format!(".{name}.{}.partial", crate::held_upload::random_name()?)))
 }
 
 fn write_staged(staged: &Path, contents: &[u8]) -> Result<(), String> {
@@ -112,6 +137,19 @@ mod tests {
         assert!(!others_can_read(&file).unwrap(), "the written file can be read by others");
         let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
         assert_eq!(left, vec![std::ffi::OsString::from("tokens.json")], "a staged file was left behind");
+    }
+
+    /// Runs on every system, Windows included.
+    #[test]
+    fn a_new_private_file_is_written_once_and_never_replaces_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("csrf-secret");
+        assert!(write_private_new(&file, b"first").unwrap(), "the first copy is written");
+        assert!(!others_can_read(&file).unwrap(), "the written file can be read by others");
+        assert!(!write_private_new(&file, b"second").unwrap(), "a second copy is not");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "first", "the first copy is kept");
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec![std::ffi::OsString::from("csrf-secret")], "a staged file was left behind");
     }
 
     #[test]

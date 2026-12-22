@@ -39,29 +39,33 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// Make `dir` the server's own private directory, creating it if missing,
-/// or say why it cannot be.
-pub(crate) fn private_dir(dir: &Path) -> Result<(), String> {
+/// or say why it cannot be; `kept` names what it keeps, for the errors
+/// (see [`crate::private_dir::make`]). The access list is checked with
+/// [`others_can_read`] once set.
+pub(crate) fn private_dir(dir: &Path, kept: &str) -> Result<(), String> {
     let show = dir.display();
     if !dir.exists() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{show}` for uploads held on disk: {e}"))?;
+        std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{show}` for {kept}: {e}"))?;
     }
     let meta = std::fs::symlink_metadata(dir).map_err(|e| format!("cannot read `{show}`: {e}"))?;
     if !meta.is_dir() {
-        return Err(format!("`{show}` is not a directory, so uploads cannot be held in it privately"));
+        return Err(crate::private_dir::not_a_directory(dir, kept));
     }
     let user = TokenSid::read(TokenUser).map_err(|e| format!("cannot read the server's own user: {e}"))?;
     let default_owner = TokenSid::read(TokenOwner).map_err(|e| format!("cannot read the server's own user: {e}"))?;
     let path = wide(dir);
     if !owned_by(&path, &[&user, &default_owner]).map_err(|e| format!("cannot read who owns `{show}`: {e}"))? {
-        return Err(format!(
-            "`{show}` belongs to another user, so uploads held there would not be private; give the server its own directory"
-        ));
+        return Err(crate::private_dir::another_users(dir, kept));
     }
     let sid = user.sid_string().map_err(|e| format!("cannot read the server's own user: {e}"))?;
     // Protected (`P`): nothing inherited from the parent. One entry: full
     // control (`FA`) for the server's user, inherited by files (`OI`) and
     // directories (`CI`) created inside.
-    restrict_to(&path, &format!("D:P(A;OICI;FA;;;{sid})")).map_err(|e| format!("cannot make `{show}` private: {e}"))
+    restrict_to(&path, &format!("D:P(A;OICI;FA;;;{sid})")).map_err(|e| format!("cannot make `{show}` private: {e}"))?;
+    if others_can_read(dir).map_err(|e| format!("cannot check who may read `{show}`: {e}"))? {
+        return Err(format!("`{show}` could still be read by other users after it was made private, so no {kept} are kept there"));
+    }
+    Ok(())
 }
 
 /// Make the file at `path` its creator's alone: a protected access list
@@ -291,6 +295,14 @@ fn last_error() -> String {
     std::io::Error::last_os_error().to_string()
 }
 
+/// For tests elsewhere in the crate: give `path` an access list that lets
+/// everyone read it, the Windows form of `chmod 644`.
+#[cfg(test)]
+pub(crate) fn let_everyone_read(path: &Path) {
+    let sid = TokenSid::read(TokenUser).unwrap().sid_string().unwrap();
+    restrict_to(&wide(path), &format!("D:P(A;;FA;;;{sid})(A;;FR;;;WD)")).unwrap();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,7 +359,7 @@ mod tests {
     fn the_directory_and_its_files_grant_the_servers_user_only() {
         let base = tempfile::tempdir().unwrap();
         let dir = base.path().join("held");
-        private_dir(&dir).expect("a directory the server creates is made private");
+        private_dir(&dir, "uploads held on disk").expect("a directory the server creates is made private");
         let sid = trustee_in_sddl(&TokenSid::read(TokenUser).unwrap().sid_string().unwrap());
         let listed = access_list(&dir);
         assert!(listed.starts_with("D:P"), "protected, nothing inherited: {listed}");
@@ -360,7 +372,7 @@ mod tests {
         assert_eq!(inherited.matches("(A;").count(), 1, "a file inside inherits the one entry: {inherited}");
         assert!(inherited.contains(&sid), "{inherited}");
 
-        private_dir(&dir).expect("making it private again is harmless");
+        private_dir(&dir, "uploads held on disk").expect("making it private again is harmless");
     }
 
     /// A file only its owner and the system can read is private; one that
@@ -388,7 +400,7 @@ mod tests {
         let base = tempfile::tempdir().unwrap();
         let not_a_dir = base.path().join("held");
         std::fs::write(&not_a_dir, b"").unwrap();
-        let refused = private_dir(&not_a_dir).unwrap_err();
+        let refused = private_dir(&not_a_dir, "uploads held on disk").unwrap_err();
         assert!(refused.contains("is not a directory"), "{refused}");
     }
 }
