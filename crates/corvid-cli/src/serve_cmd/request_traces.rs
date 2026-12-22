@@ -42,8 +42,17 @@ pub(super) struct RequestTraces {
 /// newest are dropped and counted.
 const EXPORT_QUEUE: usize = 256;
 
-/// One task sends finished runs to the collector, in order, from a bounded
-/// queue; it starts with the first export, inside the server's runtime.
+/// How many runs are sent to the collector at once. One at a time, a
+/// collector that cannot be reached held each run behind the one before,
+/// so the sixth run was said only after six failed connects (#1149); with
+/// several at once each run is said within the connect bound of its
+/// request, and the server still holds only so many connections to a slow
+/// collector.
+const EXPORTS_AT_ONCE: usize = 8;
+
+/// One task takes finished runs from a bounded queue, in order, and sends
+/// up to [`EXPORTS_AT_ONCE`] of them to the collector at a time; it starts
+/// with the first export, inside the server's runtime.
 #[derive(Debug)]
 struct ExportQueue {
     exporter: corvid_runtime::run_export::RunExporter,
@@ -64,11 +73,21 @@ impl ExportQueue {
             let (tx, mut rx) = tokio::sync::mpsc::channel::<std::path::PathBuf>(EXPORT_QUEUE);
             let exporter = self.exporter.clone();
             *worker = Some(tokio::spawn(async move {
+                let mut sending = tokio::task::JoinSet::new();
                 while let Some(trace) = rx.recv().await {
-                    if let Err(error) = exporter.export_run(&trace).await {
-                        eprintln!("corvid serve: could not export the run `{}`: {error}", trace.display());
+                    while sending.len() >= EXPORTS_AT_ONCE {
+                        sending.join_next().await;
                     }
+                    let exporter = exporter.clone();
+                    sending.spawn(async move {
+                        if let Err(error) = exporter.export_run(&trace).await {
+                            eprintln!("corvid serve: could not export the run `{}`: {error}", trace.display());
+                        }
+                    });
                 }
+                // The queue is closed: every run taken from it is sent,
+                // or said, before the server stops.
+                while sending.join_next().await.is_some() {}
             }));
             *sender = Some(tx);
         }

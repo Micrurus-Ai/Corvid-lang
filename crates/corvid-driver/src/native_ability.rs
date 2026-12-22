@@ -98,9 +98,10 @@ pub enum NotNativeReason {
     /// A `try` native code cannot catch exactly yet (recoverable
     /// failures TE-3), with the reason from the shared outage plan.
     TryElseNotNative { reason: String },
-    /// An agent takes a `Caller`. The interpreter checks a called
-    /// action's `requires` against the actor passed in; native code
-    /// does not yet, so it refuses rather than skip the check.
+    /// The entry agent takes a `Caller`. A caller comes only from a
+    /// verified sign-in, and a built program's command line cannot carry
+    /// one. (An action deeper in the program checks its caller on entry,
+    /// natively as in the interpreter.)
     CallerNotNative { agent: String },
     /// A `verified` route's handler (verified webhooks, B16). `corvid
     /// serve` checks the provider's signature before the handler runs;
@@ -194,7 +195,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::CallerNotNative { agent } => write!(
                 f,
-                "`{agent}` takes a `Caller`, whose action policy the interpreter checks on every call; native code does not yet (shared actions, on the roadmap)"
+                "`{agent}`, where a built program starts, takes a `Caller`, and a command line cannot carry one: a caller comes only from a signed-in request. Serve the program, or reach the action from a route"
             ),
             Self::VerifiedRouteNotNative { path } => write!(
                 f,
@@ -573,10 +574,21 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             return Err(NotNativeReason::VerifiedRouteNotNative { path: route.path.clone() });
         }
     }
-    for agent in &ir.agents {
-        if !route_runner && agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
-            return Err(NotNativeReason::CallerNotNative { agent: agent.name.clone() });
+    // A `Caller` comes only from a verified sign-in. An action that takes
+    // one checks it on entry in native code as in the interpreter, and a
+    // built program's only way in is its entry agent's command line, which
+    // cannot carry one, as `corvid run` says too. A route runner's entry
+    // is the request its server verified.
+    if !route_runner {
+        if let Some(entry) = corvid_codegen_cl::entry_agent(ir) {
+            if entry.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
+                *place.agent.borrow_mut() = Some(entry.name.clone());
+                place.span.set(Some(entry.span));
+                return Err(NotNativeReason::CallerNotNative { agent: entry.name.clone() });
+            }
         }
+    }
+    for agent in &ir.agents {
         if let Some(ty) = agent.params.iter().map(|p| &p.ty).chain(std::iter::once(&agent.return_ty))
             .find(|ty| matches!(ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(ty)) {
             // The map is in the agent's signature: say which agent, and
@@ -1259,6 +1271,41 @@ mod tests {
     use corvid_ir::{IrAgent, IrBlock, IrFile};
     use corvid_resolve::DefId;
     use corvid_types::Type;
+
+    const DESK: &str = "identity staff:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed(\"desk\")
+    roles:
+        reviewer: \"desk.use\"
+
+action close_ticket(id: Int, by: Caller) -> Int requires permission(\"desk.use\"):
+    return id
+
+";
+
+    /// A program that declares an action taking a `Caller` builds as
+    /// native code: the action checks its caller on entry, as in the
+    /// interpreter. It was refused for the declaration alone.
+    #[test]
+    fn a_program_with_an_action_that_takes_a_caller_is_native() {
+        let source = format!("{DESK}agent main() -> Int:\n    return 7\n");
+        let ir = crate::compile_to_ir(&source).expect("a program with a caller action");
+        assert_eq!(native_ability(&ir), Ok(()));
+    }
+
+    /// The entry agent cannot take a `Caller`: a built program starts
+    /// from its command line, which cannot carry one.
+    #[test]
+    fn an_entry_agent_that_takes_a_caller_is_refused_by_name() {
+        let source = format!("{DESK}agent main(by: Caller) -> Int:\n    return close_ticket(7, by)\n");
+        let ir = crate::compile_to_ir(&source).expect("a main that takes a caller");
+        let refusal = native_refusal(&ir, false).expect_err("a command line cannot carry a caller");
+        assert_eq!(refusal.reason, NotNativeReason::CallerNotNative { agent: "main".into() });
+        let described = refusal.describe(&ir, &source);
+        assert!(described.contains("a command line cannot carry one"), "{described}");
+    }
 
     /// A refusal says where it was found (market readiness, item 12):
     /// the agent and the line of the expression, and the method by name.

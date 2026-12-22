@@ -176,7 +176,7 @@ impl<'a> Checker<'a> {
             self.errors.push(TypeError::new(
                 TypeErrorKind::TypeMismatch {
                     expected:
-                        "a record of bounded integers, text, booleans or choices without payloads"
+                        "a record of bounded integers, text, booleans or choices without payloads, or an Option of one"
                             .into(),
                     got: self.type_name(&ty),
                     context: "browser state".into(),
@@ -215,36 +215,48 @@ impl<'a> Checker<'a> {
                         return false;
                     }
                     let field_ty = self.browser_member_type(ty, &field.ty);
+                    let rule = field.refinement.as_ref();
                     match field_ty {
-                        Type::Bool => field.refinement.is_some(),
-                        Type::String => match field.refinement {
-                            None => false,
-                            Some(corvid_ast::Refinement::LenBetween { min, max, .. }) => {
-                                min > max || max > (1 << 53) - 1
-                            }
-                            _ => true,
+                        // An optional field is its inner type's control,
+                        // which may be left empty: `null` to the page
+                        // script, `None` to the program. Its rule holds the
+                        // value when there is one. A record inside an
+                        // `Option` is not one control.
+                        Type::Option(inner) => match *inner {
+                            Type::Int => rule.and_then(corvid_ast::browser_integer_range).is_none(),
+                            inner => !self.valid_browser_value(&inner, rule),
                         },
-                        _ if self
-                            .record_decl(&field_ty)
-                            .is_some_and(|r| !r.variants.is_empty()) =>
-                        {
-                            field.refinement.is_some()
-                                || self
-                                    .record_decl(&field_ty)
-                                    .unwrap()
-                                    .variants
-                                    .iter()
-                                    .any(|v| !v.fields.is_empty())
-                        }
-                        _ => {
-                            field.refinement.is_some()
-                                || !self.valid_browser_record(&field_ty, parents)
-                        }
+                        Type::Bool | Type::String => !self.valid_browser_value(&field_ty, rule),
+                        _ if self.is_browser_choice(&field_ty) => !self.valid_browser_value(&field_ty, rule),
+                        _ => rule.is_some() || !self.valid_browser_record(&field_ty, parents),
                     }
                 })
         });
         parents.pop();
         !invalid
+    }
+
+    /// Whether `ty` is a choice of plain options.
+    fn is_browser_choice(&self, ty: &Type) -> bool {
+        self.record_decl(ty).is_some_and(|r| !r.variants.is_empty())
+    }
+
+    /// Whether a page script holds a value of `ty`, a text, a truth or a
+    /// choice of plain options, under `rule`: text under a length, the
+    /// others under no rule.
+    fn valid_browser_value(&self, ty: &Type, rule: Option<&corvid_ast::Refinement>) -> bool {
+        match ty {
+            Type::Bool => rule.is_none(),
+            Type::String => match rule {
+                None => true,
+                Some(corvid_ast::Refinement::LenBetween { min, max, .. }) => min <= max && *max <= (1 << 53) - 1,
+                _ => false,
+            },
+            _ => {
+                rule.is_none()
+                    && self.record_decl(ty).is_some_and(|r| !r.variants.is_empty() && r.variants.iter().all(|v| v.fields.is_empty()))
+            }
+        }
     }
 
     /// A route's form record may not have a field named like a hidden

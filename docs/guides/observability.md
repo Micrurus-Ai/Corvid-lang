@@ -71,9 +71,13 @@
 > naming it. Without `export:` nothing is sent, whatever the environment
 > holds.
 >
-> - `corvid serve` sends runs from a queue of 256, one at a time; when the
->   collector falls that far behind, newer runs are dropped and the count is
->   reported. Runs still queued are sent when the server stops.
+> - `corvid serve` sends runs from a queue of 256, up to eight at a time;
+>   when the collector falls that far behind, newer runs are dropped and the
+>   count is reported. Runs still queued are sent when the server stops.
+> - A collector is given two seconds to take a connection, and ten for the
+>   whole send. A run it does not take is said once in the server's log
+>   ("could not export the run"), on `corvid serve` and a built server
+>   alike, and the request it served is answered as before.
 > - A durable action that pauses (waiting for an approval or a job) is sent
 >   when it finishes, not when it pauses.
 > - A collector that needs a credential, as most hosted ones do, gets it

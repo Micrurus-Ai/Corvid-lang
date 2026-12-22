@@ -1290,6 +1290,8 @@ calc name_editor(initial: AgentProfile) -> ui.View:
 
 The nameplate updates as the user types or an opted-in assistant submits a valid change. The browser writes the name as plain text and keeps the input focused. Use the same pattern for nested fields, booleans, bounded integers, and named choices. The layout function runs when the page is rendered. Only the bound text needs to change during editing.
 
+A field may be optional. Declare `note: Option<String> where len_between(1, 80)` and bind it with `ui.field("Note", bind profile.note)`. Its control is never required: emptying it leaves the field holding `None`, as an empty control on a posted form does, and a value the rule refuses is told the same sentence the posted form says, "Note: Write text of 1 to 80 characters." An optional whole number is a number field with the rule's range, and an optional choice or `Bool` is a list whose first option is empty. An assistant sends `null` for a field that holds nothing.
+
 ### Give a custom container the same syntax
 
 A child block passes one list to the function named before the colon. Each line adds one child. A nested block adds the view returned by its container.

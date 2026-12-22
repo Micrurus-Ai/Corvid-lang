@@ -141,6 +141,48 @@ agent main() -> String:
     assert_eq!(native.as_deref(), Ok(interpreted.as_str()), "a built program lists what the interpreter lists");
 }
 
+/// A form opens holding the values of a record's optional fields: a value
+/// in its control, and nothing in a field that holds nothing. The
+/// interpreter handed the drawing its own tagged form of an `Option`,
+/// which the drawing does not read, and refused the form; it hands public
+/// JSON now, as a built program does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_form_opens_holding_optional_values_alike_on_both_tiers() {
+    let (interpreted, native) = both_tiers_with(
+        r#"
+choice Shade:
+    Light
+    Dark
+
+type Profile:
+    name: String
+    note: Option<String> where len_between(1, 80)
+    age: Option<Int> where between(0, 150)
+    shade: Option<Shade>
+
+action save(profile: Profile) -> String requires anyone:
+    return profile.name
+
+traces: none
+
+agent main() -> String:
+    held = form_for(save, Profile("Ada", Some("call back"), Some(36), Some(Dark)), "Save")
+    empty = form_for(save, Profile("Ada", None, None, None), "Save")
+    return held + "\n" + empty
+"#,
+        &[],
+    )
+    .await;
+    let interpreted = interpreted.expect("the interpreter draws a form holding optional values");
+    let (held, empty) = interpreted.split_once('\n').expect("two forms");
+    assert!(held.contains(r#"name="note" value="call back""#), "{held}");
+    assert!(held.contains(r#"name="age" value="36""#), "{held}");
+    assert!(held.contains("<option selected>Dark</option>"), "{held}");
+    assert!(empty.contains(r#"name="note" value="""#) && empty.contains(r#"name="age" value="""#), "{empty}");
+    assert!(empty.contains(r#"<option value="" selected></option>"#), "{empty}");
+    assert_eq!(native.as_deref(), Ok(interpreted.as_str()), "a built program draws what the interpreter draws");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_empty_path_part_is_refused_alike_on_both_tiers() {
     let (interpreted, native) = both_tiers(
