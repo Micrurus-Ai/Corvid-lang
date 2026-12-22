@@ -1312,6 +1312,8 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
     use crate::route_stream_events::{frame, CHUNK, COMPLETED};
     use std::io::Write;
     STREAMING.store(true, std::sync::atomic::Ordering::Release);
+    // An action's call is recorded as its stream opens.
+    super::action_endpoint_exports::answers_a_stream();
     let send_chunk = |data: &str| {
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(frame(CHUNK, data).as_bytes());

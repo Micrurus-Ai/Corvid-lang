@@ -244,13 +244,18 @@ impl<R: ValueReader> Encoder<'_, R> {
     }
 }
 
+/// Why a stream has no public JSON: it is sent item by item. What a
+/// person's record of an action that answered a stream says, on both
+/// servers.
+pub const STREAM_HAS_NO_SINGLE_JSON_FORM: &str = "a stream has no single JSON form";
+
 fn no_json_form(ty: &Type) -> String {
     match ty {
         Type::Weak(_, _) => "a weak reference has no JSON form".into(),
         Type::Function { .. } => "a function has no JSON form".into(),
         Type::DbHandle => "a database handle has no JSON form".into(),
         Type::JsonBuilder => "a JSON builder has no JSON form; call json_object_finish".into(),
-        Type::Stream(_) => "a stream has no single JSON form".into(),
+        Type::Stream(_) => STREAM_HAS_NO_SINGLE_JSON_FORM.into(),
         Type::Partial(_) => "a partial value has no JSON form".into(),
         Type::ResumeToken(_) => "a resume token has no JSON form".into(),
         other => format!("`{}` has no JSON form", other.display_name()),

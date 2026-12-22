@@ -606,6 +606,18 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     0
 }
 
+/// The action answers a stream, now opening: its record says so, as
+/// `corvid serve` records a call whose answer is sent item by item, and a
+/// reversible run's changes so far are offered for undo.
+pub(super) fn answers_a_stream() {
+    if super::held_run_exports::running() || ACTIVITY.lock().unwrap().is_none() {
+        return;
+    }
+    offer_undo();
+    let result = json!({ "public": corvid_public_json::STREAM_HAS_NO_SINGLE_JSON_FORM });
+    end_activity(|| Execution::answered(result, false, now_ms()));
+}
+
 /// Whether `answer`, a handler's encoded answer, is an `Err` it returned
 /// when the type it declares can return one (`error_status` is not 0).
 pub(super) fn is_declared_error(answer: &Value, error_status: i64) -> bool {

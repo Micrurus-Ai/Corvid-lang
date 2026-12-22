@@ -1744,6 +1744,11 @@ action wipe(column: Int) -> Int requires authenticated:
 action watch() -> Stream<String> requires anyone:
     return tick()
 
+@approval(role: "reviewer", risk: "board_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action follow(column: Int) -> Stream<String> requires authenticated:
+    approve Follow(column)
+    return tick()
+
 action ping() -> String requires anyone:
     return "pong"
 
@@ -1768,7 +1773,9 @@ server board:
     let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(!out.status.success(), "the build should refuse: {said}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
-    assert!(said.contains("action `watch`: an action that answers a stream runs under `corvid serve` only for now"), "{said}");
+    // A built server streams an action's answer as `corvid serve` does.
+    assert!(!said.contains("action `watch`"), "an action that answers a stream is served: {said}");
+    assert!(said.contains("action `follow`: an action behind `@approval` that answers a stream runs under `corvid serve` only for now"), "{said}");
     // A built server serves an action behind `@approval` as `corvid serve`
     // does, so it is not refused.
     assert!(!said.contains("action `wipe`"), "an action behind `@approval` is served: {said}");
