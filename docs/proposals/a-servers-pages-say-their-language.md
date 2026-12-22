@@ -1,6 +1,6 @@
 # A server's pages say their language
 
-Status: proposed 2026-12-21. It adds a line to the `server` grammar, which the interface side parses too, so it waits one working day for an objection before it is built (AGENTS.md, "Decide by these rules, then build").
+Status: built (slices 1 and 2), 2026-12-22. Proposed 2026-12-21; the grammar waited one working day for an objection and had none. Slice 3 (the examples) is done with them: every example server with a page route declares `page language: "en"`. Slice 4 is open. As built, the language is written by `corvid_runtime::page_look::with_the_look_it_declares`, the step that finishes a page a program wrote, which calls `corvid_runtime::page_language`; `with_look` finishes the pages Corvid writes itself, which keep `lang="en"` until slice 4. The tag is written as the source writes it. The error is E0743 and the warning W0702.
 
 Readiness item 240.
 

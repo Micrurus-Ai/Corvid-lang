@@ -54,6 +54,9 @@ pub struct RunnerRoute {
     /// checks its bytes are that format and the server sends them raw
     /// (`docs/proposals/built-servers-answer-with-media.md`).
     pub media: Option<corvid_ast::MediaName>,
+    /// The language its server's pages are written in (`page language:`),
+    /// which the runner writes on a page that does not say its own.
+    pub page_language: Option<String>,
 }
 
 /// A `live` declaration, as the runner evaluates it: the delivered table's
@@ -233,11 +236,14 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
     let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
     let mut routes = Vec::new();
     let mut refused = Vec::new();
-    for route in ir.servers.iter().flat_map(|server| &server.routes) {
-        let label = format!("{} {}", method_name(route.method), route.path);
-        match runner_route(ir, route, &plain) {
-            Ok(runner) => routes.push(runner),
-            Err(reason) => refused.push(format!("route `{label}`: {reason}")),
+    for server in &ir.servers {
+        for route in &server.routes {
+            let label = format!("{} {}", method_name(route.method), route.path);
+            match runner_route(ir, route, &plain) {
+                // A page is written in its server's language.
+                Ok(runner) => routes.push(RunnerRoute { page_language: server.page_language.clone(), ..runner }),
+                Err(reason) => refused.push(format!("route `{label}`: {reason}")),
+            }
         }
     }
     for action in &ir.actions {
@@ -330,6 +336,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         live: None,
         verified: None,
         media: None,
+        page_language: None,
     })
 }
 
@@ -422,7 +429,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media, page_language: None })
 }
 
 /// The policy an upload route's runner reads its file under, or what about
@@ -518,6 +525,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                     _ => None,
                 },
                 "media": route.media,
+                "page_language": route.page_language,
                 "verified": route.verified.as_ref().map(|clause| serde_json::json!({ "scheme": clause.scheme, "secret": clause.secret, "window_secs": clause.window_secs })),
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {

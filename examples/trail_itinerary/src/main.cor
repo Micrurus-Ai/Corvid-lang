@@ -36,6 +36,7 @@ test moved_document_keeps_the_query_in_its_fallback_link:
 traces: none
 
 server trail_itinerary:
+    page language: "en"
     route GET "/" -> html:
         return ui.page("Trail itinerary", [ui.link("River lookout", lookout_path())])
 

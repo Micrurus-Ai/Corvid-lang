@@ -33,6 +33,7 @@ calc catalog(products: List<View>) -> String:
 traces: none
 
 server shop:
+    page language: "en"
     route GET "/" -> html:
         return catalog([ui.link("Notebook · 450 cents", "/notebook"), ui.link("Pencil · 125 cents", "/pencil")])
 

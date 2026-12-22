@@ -48,6 +48,9 @@ pub(super) struct RouteMeta {
     /// B16), resolved at startup. The signature is checked before
     /// anything else runs.
     pub(super) webhook: Option<webhook::RouteWebhook>,
+    /// Its server's `page language:`, written on a page that does not say
+    /// its own.
+    pub(super) page_language: Option<String>,
 }
 
 pub(super) use corvid_runtime::upload_reading::UploadPolicy as RouteUploadPolicy;

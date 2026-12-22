@@ -287,6 +287,7 @@ agent board_page(by: Caller) -> String:
 traces: none
 
 server project_board:
+    page language: "en"
     route GET "/" -> html requires permission("board.view"):
         return board_page(actor)
 

@@ -265,6 +265,10 @@ pub(super) struct RouteEntry {
     /// The media a route answers with (`-> image png`), when it does.
     #[serde(default)]
     media: Option<corvid_ast::MediaName>,
+    /// The language its server's pages are written in (`page language:`),
+    /// written on a page that does not say its own.
+    #[serde(default)]
+    page_language: Option<String>,
     /// The route's `verified` clause, when it is a provider's signed call.
     #[serde(default)]
     verified: Option<super::webhook_delivery_exports::VerifiedEntry>,    /// The route's upload policy, when it takes `body Upload<Format>`.
@@ -1193,10 +1197,12 @@ pub unsafe extern "C" fn corvid_route_answered(
                 crate::page_forms::attach_forms_script(&mut document, &tag);
             }
             // Corvid's look, for a page that brings none of its own, with
-            // the values the page declares. A value Corvid cannot use is
-            // not put back to the default: the page is not sent, as under
-            // `corvid serve`.
-            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document) {
+            // the values the page declares, and the server's `page
+            // language:` on a page that says none. A value Corvid cannot
+            // use is not put back to the default: the page is not sent, as
+            // under `corvid serve`.
+            let page_language = REQUEST.get().and_then(|request| request.table.routes[request.route].page_language.as_deref());
+            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language) {
                 eprintln!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
