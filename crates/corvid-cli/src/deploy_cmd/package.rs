@@ -380,6 +380,18 @@ RUN set -eux; \
       url="https://github.com/${{CORVID_REPO}}/releases/download/${{CORVID_VERSION}}/${{asset}}"; \
     fi; \
     curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/corvid.tar.gz "$url"; \
+    # The archive is checked against the SHA-256 its release publishes \
+    # beside it before anything is unpacked, as the installers do. \
+    sums="${{url%/*}}/SHA256SUMS.txt"; \
+    curl -fsSL --proto '=https' --tlsv1.2 -o /tmp/SHA256SUMS.txt "$sums" \
+      || {{ echo "could not download $sums, the release's checksums, so $asset cannot be checked" >&2; exit 1; }}; \
+    expected="$(awk -v name="$asset" '$2 == name || $2 == "*" name {{ print $1; exit }}' /tmp/SHA256SUMS.txt)"; \
+    if [ -z "$expected" ]; then echo "$sums lists no checksum for $asset" >&2; exit 1; fi; \
+    actual="$(sha256sum /tmp/corvid.tar.gz | cut -d ' ' -f 1)"; \
+    if [ "$actual" != "$expected" ]; then \
+      echo "the downloaded $asset has SHA-256 $actual, but its release says $expected; the image was not built" >&2; \
+      exit 1; \
+    fi; \
     mkdir -p /opt; \
     tar -xzC /opt -f /tmp/corvid.tar.gz; \
     mv "/opt/corvid-${{target}}" /opt/corvid; \

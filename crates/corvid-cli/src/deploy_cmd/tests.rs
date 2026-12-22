@@ -903,3 +903,89 @@ fn deploy_sbom_names_the_release_the_image_runs_and_where_its_rust_crates_are() 
     let image_dir = IMAGE_RUST_DEPENDENCY_GRAPH.strip_suffix(RUST_DEPENDENCY_GRAPH).unwrap();
     assert!(dockerfile.contains(&format!("COPY --from=python-runtime /licenses/ {image_dir}")), "{dockerfile}");
 }
+
+/// The image's first stage runs the release it downloaded only when the
+/// archive matches the SHA-256 its release publishes. This runs that
+/// stage's own script, with a stand-in `curl` serving a release from a
+/// folder, once with the right sum and once with another.
+#[cfg(unix)]
+#[test]
+fn the_image_builds_only_from_an_archive_its_release_vouches_for() {
+    use std::os::unix::fs::PermissionsExt;
+    let app_root = tempfile::tempdir().unwrap();
+    let dockerfile = render_dockerfile_with_plan(DeploymentPlan::new("pea", &DeployNeeds::default()), app_root.path());
+    let start = dockerfile.find("RUN set -eux;").expect("the stage that downloads the release");
+    let end = start + dockerfile[start..].find("test -x /opt/corvid/bin/corvid").unwrap() + "test -x /opt/corvid/bin/corvid".len();
+
+    let work = tempfile::tempdir().unwrap();
+    let opt = work.path().join("opt");
+    // Docker joins a RUN's lines; the shell sees one command list.
+    let script = dockerfile[start + "RUN ".len()..end]
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .map(|line| line.trim_end().trim_end_matches('\\'))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("/opt", &opt.display().to_string())
+        .replace("/tmp/", &format!("{}/", work.path().display()));
+
+    // A release folder holding the archive and its checksums.
+    let release = work.path().join("release");
+    let payload = work.path().join("payload/corvid-x86_64-unknown-linux-gnu/bin");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir_all(&payload).unwrap();
+    std::fs::write(payload.join("corvid"), "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(payload.join("corvid"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let archive = release.join("corvid-x86_64-unknown-linux-gnu.tar.gz");
+    let packed = std::process::Command::new("tar")
+        .arg("-czf").arg(&archive).arg("-C").arg(work.path().join("payload")).arg("corvid-x86_64-unknown-linux-gnu")
+        .status().unwrap();
+    assert!(packed.success());
+    let digest = format!("{:x}", sha2::Sha256::digest(std::fs::read(&archive).unwrap()));
+
+    let tools = work.path().join("tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    // `curl -o FILE URL`: serve the URL's last part from the release folder.
+    std::fs::write(
+        tools.join("curl"),
+        format!("#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\ncp \"{}/${{3##*/}}\" \"$2\"\n", release.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(tools.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    // The stage runs on Debian, where `sha256sum` is coreutils'; macOS has `shasum`.
+    if which_sha256sum().is_none() {
+        std::fs::write(tools.join("sha256sum"), "#!/bin/sh\nexec shasum -a 256 \"$@\"\n").unwrap();
+        std::fs::set_permissions(tools.join("sha256sum"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let build = |sum: &str| {
+        std::fs::write(release.join("SHA256SUMS.txt"), format!("{sum}  corvid-x86_64-unknown-linux-gnu.tar.gz\n")).unwrap();
+        let _ = std::fs::remove_dir_all(&opt);
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(&script)
+            .env("PATH", format!("{}:{}", tools.display(), std::env::var("PATH").unwrap()))
+            .env("TARGETARCH", "amd64")
+            .env("CORVID_VERSION", "v9.9.9")
+            .env("CORVID_REPO", "owner/repo")
+            .output()
+            .unwrap()
+    };
+
+    let matched = build(&digest);
+    assert!(matched.status.success(), "{}", String::from_utf8_lossy(&matched.stderr));
+    assert!(opt.join("corvid/bin/corvid").is_file());
+
+    let other = "0".repeat(64);
+    let refused = build(&other);
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "an archive its release does not vouch for was unpacked");
+    assert!(said.contains(&format!("has SHA-256 {digest}, but its release says {other}")), "{said}");
+    assert!(!opt.join("corvid").exists(), "the archive was unpacked before it was checked");
+}
+
+#[cfg(unix)]
+fn which_sha256sum() -> Option<std::path::PathBuf> {
+    std::env::var_os("PATH")
+        .and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join("sha256sum")).find(|path| path.is_file()))
+}
