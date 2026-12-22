@@ -77,6 +77,7 @@ mod generator_stream {
     }
 }
 mod route_runner_exports;
+mod upload_route_exports;
 mod webhook_delivery_exports;
 pub use webhook_delivery_exports::{ROUTE_HEADERS_ENV, WEBHOOKS_CHECK_ENV};
 mod live_runner_exports;

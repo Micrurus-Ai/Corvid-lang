@@ -167,3 +167,9 @@ where
 async fn write_held(mut writer: HeldUploadWriter, chunk: bytes::Bytes) -> std::io::Result<HeldUploadWriter> {
     tokio::task::spawn_blocking(move || writer.write(&chunk).map(|()| writer)).await.map_err(std::io::Error::other)?
 }
+
+/// `upload.text()`: the file's content as text, each byte sequence that is
+/// not UTF-8 read as U+FFFD, as both servers read it.
+pub fn upload_text(content: &[u8]) -> String {
+    String::from_utf8_lossy(content).into_owned()
+}
