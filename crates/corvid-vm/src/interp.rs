@@ -1525,7 +1525,7 @@ impl<'ir> Interpreter<'ir> {
                             Ok(v) => values.push(v),
                             Err(v) => return Ok(ExprFlow::Propagate(v)),
                         },
-                        Err(e) if matches!(e.kind, InterpErrorKind::ParallelArmCancelled) => {}
+                        Err(e) if e.kind.is_stop() => {}
                         Err(e) => {
                             failure.get_or_insert(e);
                         }
@@ -2222,7 +2222,7 @@ impl<'ir> Interpreter<'ir> {
                 // then runs to completion.
                 if let Some(gate) = &self.arm_gate {
                     if gate.before_dispatch(tool.effect_reversible).is_err() {
-                        return Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span));
+                        return Err(self.gate_stop(span));
                     }
                 }
 

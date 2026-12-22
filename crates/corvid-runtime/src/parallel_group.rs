@@ -91,6 +91,16 @@ impl ArmOutcome {
     }
 }
 
+/// Why an arm, or a run's own code, must stop before its next call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopCause {
+    /// A sibling arm of its group, or of a group it runs inside, failed.
+    SiblingFailed,
+    /// The person who started the run cancelled it (cancel a run CR-1).
+    /// Nothing failed.
+    PersonStopped,
+}
+
 /// The answer [`ArmGate::before_dispatch`] gives an arm that must stop
 /// before its next tool call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +177,13 @@ impl ArmGate {
     /// undone. As crossing reaches up, an arm past a non-reversible step
     /// has every enclosing arm past one too, so it is never stopped.
     pub fn is_cancelled(&self) -> bool {
+        self.stop_cause().is_some()
+    }
+
+    /// Why this arm must stop, if it must ([`ArmGate::is_cancelled`]): a
+    /// run's gate is cancelled only by the person who started the run, and
+    /// any other gate only by a failure in its group.
+    pub fn stop_cause(&self) -> Option<StopCause> {
         let mut arm = Some(self);
         let mut crossed_below = false;
         while let Some(gate) = arm {
@@ -175,11 +192,11 @@ impl ArmGate {
             // step inside it; another gate, its own arms unless crossed.
             let stops = if gate.run_root { !crossed_below } else { !gate.crossed.load(Ordering::SeqCst) };
             if gate.cancel.load(Ordering::SeqCst) && stops {
-                return true;
+                return Some(if gate.run_root { StopCause::PersonStopped } else { StopCause::SiblingFailed });
             }
             arm = gate.enclosing.as_deref();
         }
-        false
+        None
     }
 
     /// Whether the arm dispatched a non-reversible tool.
@@ -311,7 +328,16 @@ impl ArmGroup {
     /// Whether a failure cancelled the group, or the arm it runs inside:
     /// no further arm starts.
     pub fn cancelled(&self) -> bool {
-        self.cancel.load(Ordering::SeqCst) || self.enclosing.as_deref().is_some_and(ArmGate::is_cancelled)
+        self.stop_cause().is_some()
+    }
+
+    /// Why no further arm of the group starts, if none does: a failure in
+    /// this group, or whatever stopped the arm it runs inside.
+    pub fn stop_cause(&self) -> Option<StopCause> {
+        if self.cancel.load(Ordering::SeqCst) {
+            return Some(StopCause::SiblingFailed);
+        }
+        self.enclosing.as_deref().and_then(ArmGate::stop_cause)
     }
 
     /// Whether the group as a whole was cancelled rather than completed or
@@ -402,6 +428,24 @@ mod tests {
         assert!(!crossed.is_cancelled(), "past a non-reversible step, it goes on");
         assert!(other.is_cancelled(), "the sibling stops, though one branch crossed");
         assert!(run.is_cancelled(), "the run's own code stops at its next call");
+    }
+
+    /// A stop the person asked for is told apart from a sibling's failure,
+    /// for the run's own code, a branch, and an arm inside a failed one.
+    #[test]
+    fn a_persons_stop_is_not_a_siblings_failure() {
+        let run_cancel = Arc::new(AtomicBool::new(false));
+        let run = ArmGate::for_run(run_cancel.clone());
+        let branch = inside(false, None, Some(run.clone()));
+        assert_eq!(branch.stop_cause(), None);
+        run_cancel.store(true, Ordering::SeqCst);
+        assert_eq!(run.stop_cause(), Some(StopCause::PersonStopped));
+        assert_eq!(branch.stop_cause(), Some(StopCause::PersonStopped));
+
+        let failed = Arc::new(inside(true, None, Some(ArmGate::for_run(Arc::new(AtomicBool::new(false))))));
+        let nested = inside(false, None, Some(failed.clone()));
+        assert_eq!(failed.stop_cause(), Some(StopCause::SiblingFailed));
+        assert_eq!(nested.stop_cause(), Some(StopCause::SiblingFailed), "the arm it runs inside was cancelled by a failure");
     }
 
     #[test]

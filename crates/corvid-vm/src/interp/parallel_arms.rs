@@ -20,7 +20,7 @@ use crate::env::Env;
 use crate::errors::{InterpError, InterpErrorKind};
 use corvid_ast::Span;
 use corvid_ir::IrExpr;
-use corvid_runtime::parallel_group::{ArmGroup, ArmOutcome, ArmPlan, GroupForm};
+use corvid_runtime::parallel_group::{ArmGroup, ArmOutcome, ArmPlan, GroupForm, StopCause};
 
 /// One arm: its name in the trace, what it evaluates, and the locals it
 /// sees.
@@ -33,16 +33,30 @@ pub(super) struct Arm<'e> {
 fn outcome_of(outcome: &Result<ExprFlow, InterpError>) -> ArmOutcome {
     match outcome {
         Ok(_) => ArmOutcome::Completed,
-        Err(e) if matches!(e.kind, InterpErrorKind::ParallelArmCancelled) => ArmOutcome::Cancelled,
+        Err(e) if e.kind.is_stop() => ArmOutcome::Cancelled,
         Err(_) => ArmOutcome::Errored,
     }
 }
 
+/// The stop for `cause`, defaulting to a sibling's failure: replay stops a
+/// recorded-cancelled arm at its recorded call with no live cause.
+fn stop(cause: Option<StopCause>, span: Span) -> InterpError {
+    InterpError::new(InterpErrorKind::stopped(cause.unwrap_or(StopCause::SiblingFailed)), span)
+}
+
 impl<'ir> Interpreter<'ir> {
+    /// The error this code stops with when its gate says stop: the run's
+    /// person stopped it, or a sibling's failure cancelled its arm.
+    pub(super) fn gate_stop(&self, span: Span) -> InterpError {
+        stop(self.arm_gate.as_deref().and_then(corvid_runtime::parallel_group::ArmGate::stop_cause), span)
+    }
+
     /// Runs `arms`, at most `limit` at a time (`None`: all at once), and
     /// returns each one's outcome, in arm order. After a real failure no
     /// further arm starts; one that never started is cancelled.
-    /// A cancelled arm's outcome is `InterpErrorKind::ParallelArmCancelled`;
+    /// A cancelled arm's outcome is a stop (`InterpErrorKind::is_stop`):
+    /// `ParallelArmCancelled` for a sibling's failure, `StoppedByPerson`
+    /// when the run's person stopped it;
     /// choosing the block's result from the outcomes is the caller's. When
     /// the arm this group runs inside was cancelled, so that no arm failed but
     /// some were cancelled, the whole group is: this returns that
@@ -152,7 +166,7 @@ impl<'ir> Interpreter<'ir> {
             // cancelled and cost nothing.
             settled
                 .into_iter()
-                .map(|s| s.unwrap_or_else(|| (Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span)), super::Decimal::ZERO)))
+                .map(|s| s.unwrap_or_else(|| (Err(stop(group.stop_cause(), span)), super::Decimal::ZERO)))
                 .collect()
         };
 
@@ -175,7 +189,7 @@ impl<'ir> Interpreter<'ir> {
         let only: Vec<ArmOutcome> = outcomes.iter().map(|(outcome, _)| *outcome).collect();
         group.finish(self.runtime, &outcomes);
         if ArmGroup::was_cancelled(&only) {
-            return Err(InterpError::new(InterpErrorKind::ParallelArmCancelled, span));
+            return Err(stop(group.stop_cause(), span));
         }
         Ok(results.into_iter().map(|(outcome, _)| outcome).collect())
     }
