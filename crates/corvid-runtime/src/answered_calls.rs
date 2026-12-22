@@ -145,6 +145,13 @@ impl AnsweredCalls {
     }
 }
 
+/// Whether an answer's header is kept for its retries: every one but those
+/// that carry a secret, a session's cookie or a credential, which a retry
+/// must never be handed from a store.
+pub fn keeps_header(name: &str) -> bool {
+    !["set-cookie", "cookie", "authorization", "proxy-authorization"].iter().any(|secret| name.eq_ignore_ascii_case(secret))
+}
+
 /// An `Idempotency-Key` as both servers take it: 1 to 255 visible ASCII
 /// characters, or `None`.
 pub fn checked_key(raw: &[u8]) -> Option<String> {
@@ -218,6 +225,16 @@ mod tests {
                 .map(|caller| usize::from(caller.join().unwrap()))
                 .sum();
             assert_eq!(firsts, 1, "round {round}: {firsts} callers ran the action");
+        }
+    }
+
+    #[test]
+    fn no_header_that_carries_a_secret_is_kept() {
+        for secret in ["Set-Cookie", "cookie", "Authorization", "proxy-authorization"] {
+            assert!(!keeps_header(secret), "{secret}");
+        }
+        for kept in ["content-type", "location", "corvid-run"] {
+            assert!(keeps_header(kept), "{kept}");
         }
     }
 }

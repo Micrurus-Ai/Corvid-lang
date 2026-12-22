@@ -234,7 +234,7 @@ async fn answered_once(
         headers: parts
             .headers
             .iter()
-            .filter(|(name, _)| *name != axum::http::header::SET_COOKIE)
+            .filter(|(name, _)| corvid_runtime::answered_calls::keeps_header(name.as_str()))
             .filter_map(|(name, value)| value.to_str().ok().map(|value| (name.to_string(), value.to_string())))
             .collect(),
         body: bytes.to_vec(),
