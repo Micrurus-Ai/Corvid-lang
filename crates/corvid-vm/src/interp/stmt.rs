@@ -555,9 +555,7 @@ impl<'ir> Interpreter<'ir> {
                             Ok(v) => binds.push((arm.local_id, v)),
                             Err(v) => return Ok(Flow::Return(v)),
                         },
-                        Err(e)
-                            if matches!(e.kind, InterpErrorKind::ParallelArmCancelled) =>
-                        {
+                        Err(e) if e.kind.is_stop() => {
                             // Cancelled — skip; a sibling's real error
                             // will surface below or has a lower index.
                         }

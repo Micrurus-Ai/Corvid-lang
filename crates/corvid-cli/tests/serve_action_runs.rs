@@ -99,6 +99,18 @@ impl Served {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+
+    /// Every error a run kept in its trace ended with (`run_completed`),
+    /// for an app that keeps traces under `CORVID_TEST_TRACE_DIR`.
+    fn traced_run_errors(&self) -> Vec<String> {
+        let Ok(runs) = std::fs::read_dir(self._dir.path().join("traces")) else { return Vec::new() };
+        runs.flatten()
+            .filter_map(|run| std::fs::read_to_string(run.path()).ok())
+            .flat_map(|trace| trace.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()).collect::<Vec<_>>())
+            .filter(|event| event["kind"] == "run_completed")
+            .filter_map(|event| event["error"].as_str().map(str::to_string))
+            .collect()
+    }
 }
 
 impl Drop for Served {
@@ -111,6 +123,12 @@ impl Drop for Served {
 /// The fake provider, and a served app whose model it is, with `ana` signed
 /// in as an editor and `bo` as another editor. Answers each one's headers.
 async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, String)>) {
+    serve_app(APP).await
+}
+
+/// [`serve`], serving `program`, whose traces, if it keeps them, are kept under
+/// `CORVID_TEST_TRACE_DIR`, the served app's `traces` directory.
+async fn serve_app(program: &str) -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, String)>) {
     let provider = Arc::new(Provider::default());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let model = format!("openai-compat:http://{}/v1:local-model", listener.local_addr().unwrap());
@@ -123,7 +141,7 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
     std::fs::create_dir_all(&data).unwrap();
     let ana = serve_support::seed_actor(&data, "ana", "editor");
     let bo = serve_support::seed_actor(&data, "bo", "editor");
-    std::fs::write(&src, APP).unwrap();
+    std::fs::write(&src, program).unwrap();
     let (mut child, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
             .arg("serve")
@@ -135,6 +153,7 @@ async fn serve() -> (Arc<Provider>, Served, Vec<(String, String)>, Vec<(String, 
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", model)
+            .env("CORVID_TEST_TRACE_DIR", dir.path().join("traces"))
             .env_remove("CORVID_TEST_MOCK_LLM")
             .stderr(Stdio::piped())
             .current_dir(dir.path()),
@@ -304,6 +323,42 @@ async fn a_run_the_person_cancelled_is_recorded_as_cancelled() {
     let log = served.log_once_it_holds(STOPPED_LINE);
     assert!(log.contains(&format!("POST /actions/answer_twice: {STOPPED_LINE}")), "{log}");
     assert!(!log.contains("POST /actions/answer_twice failed"), "nothing failed: {log}");
+}
+
+/// The run's trace keeps what it ended with: a run its person cancelled
+/// ended because the person stopped it, never because a sibling failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_the_person_cancelled_is_traced_as_stopped_by_its_person() {
+    let traced_app = APP.replace("traces: none", "traces:\n    location: env(\"CORVID_TEST_TRACE_DIR\")\n    keep: 720 hours");
+    let (provider, served, ana, _) = serve_app(&traced_app).await;
+    let receipt = start(&served, "answer_twice", json!({}), &ana).await;
+    let run = receipt["run"].as_str().unwrap().to_string();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while provider.calls.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the first call never reached the model");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let (cancel_path, headers) = (format!("/runs/{run}/cancel"), ana.clone());
+    let (status, _, cancelling) = blocking(served.port, move |port| request(port, "POST", &cancel_path, "", &headers)).await.unwrap();
+    assert_eq!(status, 202, "{cancelling}");
+    provider.release.notify_one();
+    let (path, headers) = (receipt["progress"].as_str().unwrap().to_string(), ana.clone());
+    let last = blocking(served.port, move |port| Progress::open(port, &path, &headers).1.until(|snapshot| snapshot["state"] != "running")).await;
+    assert_eq!(last["state"], "cancelled", "{last}");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let errors = loop {
+        let errors = served.traced_run_errors();
+        if !errors.is_empty() || Instant::now() > deadline {
+            break errors;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert!(
+        errors.iter().any(|error| error.contains("the person who started the run stopped it")),
+        "the run's trace says its person stopped it: {errors:?}"
+    );
+    assert!(!errors.iter().any(|error| error.contains("sibling")), "nothing failed: {errors:?}");
 }
 
 /// Holding a run's ID grants nothing: another person cannot read it. When

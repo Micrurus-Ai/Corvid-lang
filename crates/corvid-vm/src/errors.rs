@@ -56,6 +56,21 @@ impl InterpErrorKind {
         self.outage_kind().is_some()
     }
 
+    /// Whether this is a stop, not a failure: an arm a sibling's failure
+    /// cancelled, or a run, or a branch of it, its person stopped. A group
+    /// counts such an arm cancelled, and never takes it as its result.
+    pub fn is_stop(&self) -> bool {
+        matches!(self, Self::ParallelArmCancelled | Self::StoppedByPerson)
+    }
+
+    /// The stop for `cause`, in its own words.
+    pub fn stopped(cause: corvid_runtime::parallel_group::StopCause) -> Self {
+        match cause {
+            corvid_runtime::parallel_group::StopCause::SiblingFailed => Self::ParallelArmCancelled,
+            corvid_runtime::parallel_group::StopCause::PersonStopped => Self::StoppedByPerson,
+        }
+    }
+
     /// What kind of outage this is, or `None` when it is not one.
     pub fn outage_kind(&self) -> Option<corvid_ast::FailureKind> {
         use corvid_ast::FailureKind;
@@ -78,6 +93,7 @@ impl InterpErrorKind {
             | Self::FanOutOverBudget { .. }
             | Self::FanOutLimit { .. }
             | Self::ParallelArmCancelled
+            | Self::StoppedByPerson
             | Self::ConfidenceFloorBreached { .. }
             | Self::TokenLimitExceeded { .. }
             | Self::NotImplemented(_)
@@ -162,6 +178,12 @@ pub enum InterpErrorKind {
     /// `parallel` block — the block reports the sibling's real error.
     ParallelArmCancelled,
 
+    /// The person who started the run cancelled it (cancel a run CR-1),
+    /// so it stopped before its next model or tool call, or a branch of it
+    /// did, or a branch never started. Nothing failed: never an outage, so
+    /// no `try` takes it, and it is never told as a sibling's failure.
+    StoppedByPerson,
+
     /// A streaming prompt fell below its declared confidence floor.
     ConfidenceFloorBreached { floor: f64, actual: f64 },
 
@@ -244,6 +266,8 @@ impl fmt::Display for InterpErrorKind {
             Self::ParallelArmCancelled => {
                 write!(f, "parallel arm cancelled after a sibling failed (reversible boundary)")
             }
+            // The one sentence for a person's stop, as their record says it.
+            Self::StoppedByPerson => f.write_str(corvid_runtime::activity::PERSON_STOPPED),
             // One wording for a fan-out that does not start, on every tier.
             Self::FanOutOverBudget { items, per_item, remaining } => {
                 f.write_str(&corvid_runtime::parallel_group::fan_out_over_budget_message(*items, *per_item, *remaining))
