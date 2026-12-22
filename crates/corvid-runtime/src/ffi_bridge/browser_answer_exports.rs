@@ -99,6 +99,15 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         route_form: route_form.as_deref(),
     };
     let answer = refused_form_again(table, &request, &asked, public_base.as_deref())
+        .map(|mut again| {
+            // The form drawn again loads the script the form it replaces
+            // loaded, by the rule `corvid serve` follows, so it is sent and
+            // checked as that one is. The server passes the script's tag.
+            if let (Some(page), Ok(tag)) = (again.page.as_mut(), std::env::var(crate::page_forms::FORMS_SCRIPT_TAG_ENV)) {
+                crate::page_forms::attach_forms_script(page, &tag);
+            }
+            again
+        })
         .or_else(|| browser_answers::for_browser(&asked, &answered, &ways, public_base.as_deref()));
     let Some(answer) = answer else {
         std::process::exit(0);
