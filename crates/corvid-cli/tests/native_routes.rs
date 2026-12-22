@@ -1772,7 +1772,8 @@ server board:
     // A built server serves an action behind `@approval` as `corvid serve`
     // does, so it is not refused.
     assert!(!said.contains("action `wipe`"), "an action behind `@approval` is served: {said}");
-    assert!(said.contains("`retries answered for:` keeps answers for retried calls under `corvid serve` only for now"), "{said}");
+    // A built server answers retried calls once, as `corvid serve` does.
+    assert!(!said.contains("retries answered for"), "a program that keeps answers for retries is served: {said}");
     assert!(said.contains("action `digest`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"), "{said}");
     assert!(!said.contains("action `ping`"), "an action a built server serves is not refused: {said}");
     assert!(!dir.path().join("target").join("server").join(if cfg!(windows) { "shop_server.exe" } else { "shop_server" }).exists(), "no server is built");

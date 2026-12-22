@@ -1,6 +1,6 @@
 # Built servers answer retried calls once
 
-**Status:** proposed 2026-12-22 by the Mac session. No grammar change. One of the open parts of [native callers](native-callers.md).
+**Status:** built 2026-12-22 by the Mac session. No grammar change. One of the open parts of [native callers](native-callers.md).
 
 A server that declares `retries answered for: 24 hours` keeps each action call's answer for that long, by person, action and `Idempotency-Key`. A retry with the same key and the same input gets the kept answer, marked `Idempotent-Replayed: true`, and the action does not run again ([action runs](../reference/action-runs.md#retrying-a-call-safely)). `corvid serve` does this. `corvid build --target server` refuses the program: "`retries answered for:` keeps answers for retried calls under `corvid serve` only for now". A built server answers any key `400 retries_not_declared`.
 
