@@ -244,7 +244,10 @@ mod user_tag_tests {
         let base = UploadDir::default_base().unwrap();
         let name = base.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("corvid-uploads-"), "{name}");
-        assert_ne!(name, format!("corvid-uploads-{user}"), "the directory names the user `{user}`");
+        // Compared, never printed: a failing test must not write the
+        // user's id or name either.
+        let named_for_the_user = name == format!("corvid-uploads-{user}");
+        assert!(!named_for_the_user, "the directory is named for the user's id or name itself");
         assert_eq!(name, format!("corvid-uploads-{}", user_tag(&user)), "one user, one directory");
         assert_ne!(user_tag("1000"), user_tag("1001"), "two users never share a directory");
         assert_eq!(user_tag("1000").len(), 16);
