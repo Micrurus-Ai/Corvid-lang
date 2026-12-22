@@ -25,7 +25,20 @@ pub struct OtelExporterConfig {
     pub deployment_environment: String,
     pub headers: BTreeMap<String, String>,
     pub timeout_ms: u64,
+    /// How long a collector is given to take a connection, within
+    /// `timeout_ms`. A collector that cannot be reached fails this soon,
+    /// not after the whole export's time or the system's own retries.
+    pub connect_timeout_ms: u64,
 }
+
+/// How long a collector is given to take a connection: long enough for a
+/// connection whose first attempt is lost and sent again (one second
+/// later on Linux), and short enough that a collector that cannot be
+/// reached holds a run's export, and a built server's runner that sends
+/// it as it ends, for two seconds at most. A closed port on Windows takes
+/// about as long to be refused; a connection nothing answered waited the
+/// export's whole ten seconds.
+pub const COLLECTOR_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 
 impl OtelExporterConfig {
     pub fn local(service_name: impl Into<String>) -> Self {
@@ -37,6 +50,7 @@ impl OtelExporterConfig {
             deployment_environment: String::new(),
             headers: BTreeMap::new(),
             timeout_ms: 10_000,
+            connect_timeout_ms: COLLECTOR_CONNECT_TIMEOUT.as_millis() as u64,
         }
     }
 }
@@ -107,6 +121,7 @@ impl OtelHttpExporter {
     pub fn new(config: OtelExporterConfig) -> Result<Self, OtelExportError> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_millis(config.timeout_ms))
+            .connect_timeout(Duration::from_millis(config.connect_timeout_ms.min(config.timeout_ms)))
             .build()?;
         Ok(Self { config, client })
     }
