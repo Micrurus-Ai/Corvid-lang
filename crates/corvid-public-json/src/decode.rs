@@ -264,16 +264,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 other => Err(mismatch(path, "Int", other)),
             },
             Type::Float => match json {
-                J::Number(n) => match n.as_f64() {
-                    // A float read as zero may have been sent as a number
-                    // that is not zero (`1e-500`): read its text as sent.
-                    Some(f) if f == 0.0 && n.is_f64() => match crate::sent_json::number_as_sent(json) {
-                        Some(text) => float_from_text(path, &text).map(|f| self.builder.float(f)),
-                        None => Ok(self.builder.float(f)),
-                    },
-                    Some(f) => Ok(self.builder.float(f)),
-                    None => Err(JsonDecodeError::new(path, "Float", format!("the number {n}"))),
-                },
+                J::Number(n) => float_of(path, json, n).map(|f| self.builder.float(f)),
                 other => Err(mismatch(path, "Float", other)),
             },
             Type::String => match json {
@@ -358,7 +349,13 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 if let Some(extra) = fields.keys().find(|key| key.as_str() != "value" && key.as_str() != "confidence") {
                     return Err(JsonDecodeError::new(&format!("{path}.{extra}"), expected_form, "another key").because(Why::NotAField));
                 }
-                let Some(confidence) = confidence.as_f64().filter(|c| (0.0..=1.0).contains(c)) else {
+                // Read as a `Float` is, so a number too large or too near
+                // zero to hold is not taken for the zero it was read as.
+                let held = match confidence {
+                    J::Number(n) => float_of(path, confidence, n).ok(),
+                    _ => None,
+                };
+                let Some(confidence) = held.filter(|c| (0.0..=1.0).contains(c)) else {
                     let from_0_to_1 = "a number from 0 to 1";
                     return Err(JsonDecodeError::new(&format!("{path}.confidence"), from_0_to_1, json_kind(confidence))
                         .because(Why::Rule { allowed: from_0_to_1.to_string(), measured: Measured::Number, words: None }));
@@ -385,6 +382,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             // type and every fixed size.
             Type::Tensor { element, shape } => {
                 let wanted = || corvid_models::tensor_type_text(*element, shape);
+                refuse_a_number_too_large(path, json)?;
                 let tensor = corvid_models::TensorValue::from_json(json)
                     .map_err(|problem| JsonDecodeError::new(path, wanted(), problem))?;
                 if !corvid_models::tensor_fits(*element, shape, tensor.element(), &tensor.shape) {
@@ -395,7 +393,10 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     .tensor(tensor)
                     .ok_or_else(|| JsonDecodeError::new(path, "a type with a JSON form here", "a tensor, which only the interpreter holds"))
             }
-            Type::JsonValue => Ok(self.builder.json(json)),
+            Type::JsonValue => {
+                refuse_a_number_too_large(path, json)?;
+                Ok(self.builder.json(json))
+            }
             // A builder that accepts secrets gets the text; every other
             // decode is refused as before. The message never quotes the
             // JSON, which may be the secret.
@@ -905,6 +906,36 @@ fn int_from_text(path: &str, text: &str) -> Result<i64, JsonDecodeError> {
         NumberText::Fraction | NumberText::NotANumber => format!("the fractional number {text}"),
     };
     Err(JsonDecodeError::new(path, "Int", found).because(Why::not_a_whole_number(text)))
+}
+
+/// The `Float` a JSON number `n`, read as `json`, is, or its refusal. A
+/// float read as zero may have been sent as a number that is not zero
+/// (`1e-500`), or as one too large to hold that was read as the stand-in
+/// zero (`1e400`, [`crate::sent_json::SentJson::read`]): its text as sent
+/// is read.
+fn float_of(path: &str, json: &J, n: &serde_json::Number) -> Result<f64, JsonDecodeError> {
+    match n.as_f64() {
+        Some(f) if f == 0.0 && n.is_f64() => match crate::sent_json::number_as_sent(json) {
+            Some(text) => float_from_text(path, &text),
+            None => Ok(f),
+        },
+        Some(f) => Ok(f),
+        None => Err(JsonDecodeError::new(path, "Float", format!("the number {n}"))),
+    }
+}
+
+/// The refusal of the first number under `json` that was sent too large
+/// to hold, at its own path under `path`, for a place that takes JSON as
+/// it is (a `JsonValue`, a tensor's data), where no `Float` reads it: the
+/// stand-in zero it was read as is never taken for it.
+fn refuse_a_number_too_large(path: &str, json: &J) -> Result<(), JsonDecodeError> {
+    let Some((inner, number)) = crate::sent_json::number_too_large_in(json) else {
+        return Ok(());
+    };
+    let text = crate::sent_json::number_as_sent(number).unwrap_or_default();
+    Err(JsonDecodeError::new(&path_under(path, &inner), "a number", format!("the number {text}, too large to hold"))
+        .because(Why::NotA(Kind::NumberInRange))
+        .of_value(number))
 }
 
 /// The `Float` a JSON number written as `text` is, or its refusal, which
