@@ -310,8 +310,8 @@ mod tests {
 
     #[test]
     fn no_header_that_carries_a_secret_is_kept() {
-        for secret in ["Set-Cookie", "cookie", "Authorization", "proxy-authorization"] {
-            assert!(!keeps_header(secret), "{secret}");
+        for (place, credential_header) in ["Set-Cookie", "cookie", "Authorization", "proxy-authorization"].iter().enumerate() {
+            assert!(!keeps_header(credential_header), "header number {place} would be kept");
         }
         for kept in ["content-type", "location", "corvid-run"] {
             assert!(keeps_header(kept), "{kept}");

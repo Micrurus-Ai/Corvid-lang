@@ -176,8 +176,10 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     for data in [&serve_data, &built_data] {
         let kept = std::fs::read(data.join("answered_calls.sqlite")).expect("the store is in the data directory");
         let text = String::from_utf8_lossy(&kept);
-        for secret in ["token-ana", "token-bo", "corvid_session", "corvid_csrf"] {
-            assert!(!text.contains(secret), "the kept answers hold `{secret}`");
+        // Each person's session token and the names of the session and
+        // CSRF cookies; a failure names which by its place, never its text.
+        for (place, held) in ["token-ana", "token-bo", "corvid_session", "corvid_csrf"].iter().enumerate() {
+            assert!(!text.contains(held), "the kept answers hold session text number {place}");
         }
     }
 }
