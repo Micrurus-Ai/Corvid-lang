@@ -432,6 +432,15 @@ pub(super) fn emit_traced_agent_call_results(
         }
         emit_release(builder, module, runtime, entry_name_val);
     }
+    // A handler whose body `yield`s makes its stream by running, as its
+    // reader asks for items: its call opens the stream, as any call to a
+    // streaming agent does, and its entry holds its `@budget`.
+    if let Some(&entry) = runtime.streaming_entries.get(&agent.id) {
+        let Type::Stream(item_ty) = &agent.return_ty else {
+            return Err(CodegenError::cranelift(format!("streaming agent `{}` is not typed a stream", agent.name), agent.span));
+        };
+        return Ok(vec![super::streaming::lower_streaming_call(builder, module, runtime, entry, decoded_args, item_ty)]);
+    }
     if let Some(bound) = agent.cost_budget {
         emit_budget_scope_begin(builder, module, runtime, bound, agent.span)?;
     }

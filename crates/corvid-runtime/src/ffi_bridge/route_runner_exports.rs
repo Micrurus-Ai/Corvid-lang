@@ -1280,8 +1280,11 @@ static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// nothing.
 pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) -> Option<i32> {
     use std::sync::atomic::Ordering;
-    // An action's call that stops is ended on its person's record first.
-    super::action_endpoint_exports::call_stopped(typed);
+    // An action's call that stops is ended on its person's record first: a
+    // stream's by its `failed` event (`end_stream`), any other's here.
+    if !STREAMING.load(Ordering::Acquire) {
+        super::action_endpoint_exports::call_stopped(typed);
+    }
     if STREAMING.load(Ordering::Acquire) {
         let body = match typed {
             Some(stop) => json!({ "error": stop.code(), "detail": stop.detail() }),
@@ -1309,12 +1312,30 @@ pub(super) fn serving_a_route() -> bool {
 /// Whether this run serves a route, set when the route is selected.
 static ROUTE_RUNNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Write the stream's terminal event, once.
+/// How many of the stream's items were written.
+static SENT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Write the stream's terminal event, once. An action's call is recorded
+/// as ended first, so a caller who reads the event finds the record ended:
+/// succeeded with the items sent, or failed with the sentence the `failed`
+/// event carries, as `corvid serve` records it.
 fn end_stream(event: &str, data: &str) {
+    use crate::activity::StreamEnded;
     use std::io::Write;
-    if ENDED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+    use std::sync::atomic::Ordering;
+    if ENDED.swap(true, Ordering::AcqRel) {
         return;
     }
+    let ended = if event == crate::route_stream_events::COMPLETED {
+        StreamEnded::Completed
+    } else {
+        let detail = serde_json::from_str::<serde_json::Value>(data)
+            .ok()
+            .and_then(|body| body.get("detail").and_then(serde_json::Value::as_str).map(str::to_string))
+            .unwrap_or_else(|| crate::public_failure_text::HANDLER_FAILED.1.to_string());
+        StreamEnded::Failed { detail }
+    };
+    super::action_endpoint_exports::stream_ended(&ended, SENT.load(Ordering::Acquire));
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(crate::route_stream_events::frame(event, data).as_bytes());
     let _ = out.flush();
@@ -1339,6 +1360,9 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
     use crate::route_stream_events::{frame, CHUNK, COMPLETED};
     use std::io::Write;
     STREAMING.store(true, std::sync::atomic::Ordering::Release);
+    // An action's call is offered for undo as its stream opens; its record
+    // waits for the stream's end.
+    super::action_endpoint_exports::answers_a_stream();
     let send_chunk = |data: &str| {
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(frame(CHUNK, data).as_bytes());
@@ -1362,7 +1386,10 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
             unsafe { corvid_release(item as *const u8) };
         }
         match encoded {
-            Ok(json) => send_chunk(&json.to_string()),
+            Ok(json) => {
+                send_chunk(&json.to_string());
+                SENT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            }
             Err(reason) => {
                 let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
                 end_stream(crate::route_stream_events::FAILED, &json!({ "error": error, "detail": detail }).to_string());
