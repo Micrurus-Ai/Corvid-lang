@@ -3675,7 +3675,9 @@ server forms:
             .unwrap();
         assert_eq!(response.status().as_u16(), status);
         if status == 200 {
-            assert_eq!(response.text().await.unwrap(), "milk & tea");
+            // The route's text is a part of a page, sent as a whole page.
+            let page = response.text().await.unwrap();
+            assert!(page.ends_with("<body><main>milk & tea</main></body></html>"), "{page}");
         }
     }
 }

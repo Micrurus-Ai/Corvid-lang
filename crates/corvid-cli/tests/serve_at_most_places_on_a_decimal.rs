@@ -146,7 +146,7 @@ fn a_form_refuses_an_amount_with_too_many_places_in_words() {
         // No places, one and two pass, with the scale kept as typed.
         for inside in ["12", "12.5", "1.50", "0.01", "100000.00"] {
             let (status, _, page) = form("/invoices", &format!("customer=Ada&amount={inside}"), &[]);
-            assert_eq!((status, page.as_str()), (200, Some(format!("Ada owes {inside}").as_str())), "{server}: {page}");
+            assert_eq!((status, serve_support::the_part(&page)), (200, format!("Ada owes {inside}")), "{server}: {page}");
         }
         // Too many places in range, the right places out of range, and
         // both: one sentence, and the whole entry.
@@ -158,7 +158,7 @@ fn a_form_refuses_an_amount_with_too_many_places_in_words() {
         }
         // With no places allowed, a point is one too many.
         let (status, _, page) = form("/counted", "units=7", &[]);
-        assert_eq!((status, page.as_str()), (200, Some("counted 7")), "{server}: {page}");
+        assert_eq!((status, serve_support::the_part(&page).as_str()), (200, "counted 7"), "{server}: {page}");
         let (status, _, refused) = form("/counted", "units=7.0", &[]);
         assert_eq!(status, 400, "{server}: {refused}");
         assert_eq!(refused["refused"], json!([entry(Sent::Form, "units", "Units", "at_most_places(0)", "Write an amount with no decimal places.", "7.0")]), "{server}: {refused}");

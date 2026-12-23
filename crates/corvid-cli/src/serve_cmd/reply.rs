@@ -91,13 +91,17 @@ pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
 /// `page_status` is the refusal a page was returned with
 /// (`return status 422 <page>`), when it was. `page_language` is the
 /// route's server's `page language:`, written on a page that does not say
-/// its own.
+/// its own. `fetched_by_a_script` is what the request's headers say
+/// (`corvid_runtime::page_part::fetched_by_a_script`): a part of a page a
+/// script fetched is sent as it is, and any other is sent as a whole page.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     outcome: Result<Value, RunError>,
     page_status: Option<u16>,
     response_kind: RouteResponseKind,
     page_scripts: &browser_asset::PageScripts,
     page_language: Option<&str>,
+    fetched_by_a_script: bool,
     reply: ReplyEncoding,
     route: String,
 ) -> Response {
@@ -113,7 +117,8 @@ pub(super) fn finish(
             page_scripts.attach(&mut document);
             // A value of the look the page declares and Corvid cannot use
             // is not put back to the default: the page is not sent.
-            if let Err(why) = browser_asset::with_the_look_it_declares(&mut document, page_language) {
+            let asked = corvid_runtime::page_part::PageRequest { route: &route, fetched_by_a_script };
+            if let Err(why) = browser_asset::with_the_look_it_declares(&mut document, page_language, asked) {
                 eprintln!("corvid serve: {route}: {why}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
             }
@@ -129,12 +134,15 @@ pub(super) fn finish(
                 }
             };
             let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::OK);
+            // The address answers a part to a script and a whole page to a
+            // person, so a cache keeps the two apart, as a built server says.
+            let vary = (axum::http::header::VARY, axum::http::HeaderValue::from_static(corvid_runtime::page_part::VARY));
             if let Some(location) = answer.location.and_then(|destination| axum::http::HeaderValue::from_str(&destination).ok()) {
-                return (status, [(axum::http::header::LOCATION, location)], axum::response::Html(document)).into_response();
+                return (status, [(axum::http::header::LOCATION, location), vary], axum::response::Html(document)).into_response();
             }
             // A destination no header can carry leaves the page as it is.
             let status = if status == StatusCode::SEE_OTHER { StatusCode::OK } else { status };
-            (status, axum::response::Html(document)).into_response()
+            (status, [vary], axum::response::Html(document)).into_response()
         }
         // `-> audio mp3`, `-> image png` (routes with media MR-1): the raw
         // bytes with the format's media type, after checking they are that

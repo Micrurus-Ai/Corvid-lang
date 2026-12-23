@@ -1,6 +1,6 @@
 # A built server serves assistants: `/mcp` and the person's confirmation
 
-Status: proposed 2026-12-23. Slices below.
+Status: built 2026-12-23. Every slice is built: `corvid serve` and a built server answer an assistant from the same code.
 
 ## What is missing
 

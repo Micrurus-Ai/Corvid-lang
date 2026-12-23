@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
-use crate::mcp_protocol;
+use corvid_runtime::assistant_answers as mcp_protocol;
 
 /// The project the server answers about: its entry source, and the
 /// folder its own files are in.

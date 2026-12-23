@@ -72,6 +72,7 @@ mod actions;
 mod assistant_endpoint;
 mod browser_asset;
 mod browser_form;
+mod refused_body;
 mod refused_form;
 mod caller;
 mod delegations;
@@ -98,7 +99,7 @@ use caller::{
     stub_actor_value, EnforcedRouteActor,
 };
 use durable_settings::durable_run_settings;
-use plain_answers::{auth_error, bad_request, no_route};
+use plain_answers::{bad_request, no_route};
 use reply::{
     approval_queued_id, capture_pending_invocation_if_queued, finish, reply_encoding, ReplyEncoding,
 };
@@ -917,6 +918,9 @@ pub(crate) fn cmd_serve(
     app = app.layer(axum::middleware::from_fn(move |request, next| empty_segments::refuse(declared.clone(), request, next)));
     // A person's browser is shown a failure as a page, on every route.
     app = app.layer(axum::middleware::from_fn_with_state(state.clone(), browser_form::failures_as_pages));
+    // A body too large to read is taken before its `413` is sent, so the
+    // client is not cut off while it still sends.
+    app = app.layer(axum::middleware::from_fn(refused_body::take_before_refusing));
     if access_log {
         app = app.layer(axum::middleware::from_fn(log_request));
     }

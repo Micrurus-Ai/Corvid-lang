@@ -159,9 +159,9 @@ pub fn decide(activity: &ActivityStore, auth: &SessionAuthRuntime, id: &str, act
     (Decided::Run(pending), done)
 }
 
-/// A confirmed call that did not run, on its record, with why.
-pub fn did_not_run(activity: &ActivityStore, pending: &WaitingConfirmation, reason: &str, now_ms: u64) -> Option<crate::errors::RuntimeError> {
-    let entry = pending.activity.as_deref()?;
+/// A confirmed call that did not run, on its history `entry`, with why.
+pub fn did_not_run(activity: &ActivityStore, entry: Option<&str>, reason: &str, now_ms: u64) -> Option<crate::errors::RuntimeError> {
+    let entry = entry?;
     activity.set_execution(entry, &Execution::Refused { at_ms: now_ms, reason: reason.into() }).err()
 }
 

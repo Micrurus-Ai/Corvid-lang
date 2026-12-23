@@ -41,6 +41,9 @@ pub(super) async fn run_route(
     let Some(named) = corvid_runtime::route_path::reaches(&meta.route_path, request_path) else {
         return no_route_answers();
     };
+    // Whether a page script fetched this, to put a part of a page into the
+    // page it is on, by the rule a built server's runner reads too.
+    let fetched_by_a_script = corvid_runtime::page_part::fetched_by_a_script(|name| headers.get(name).and_then(|value| value.to_str().ok()));
 
     // Verified webhooks (B16): a provider's signature is checked over the
     // exact bytes that arrived before anything else reads the request.
@@ -257,7 +260,16 @@ pub(super) async fn run_route(
     };
     capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
-    let mut response = finish(outcome, page_status, meta.response_kind, &state.page_scripts, meta.page_language.as_deref(), reply_encoding(&state, &meta.handler_agent), route);
+    let mut response = finish(
+        outcome,
+        page_status,
+        meta.response_kind,
+        &state.page_scripts,
+        meta.page_language.as_deref(),
+        fetched_by_a_script,
+        reply_encoding(&state, &meta.handler_agent),
+        route,
+    );
     if let Some(posted) = posted_form {
         response.extensions_mut().insert(posted);
     }

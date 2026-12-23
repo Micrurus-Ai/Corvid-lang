@@ -280,7 +280,9 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     let order = request(&built_addr, "GET", "/orders/7?status=late&tag=a&tag=b");
     assert_eq!(serde_json::from_str::<serde_json::Value>(&order.body).unwrap(), serde_json::json!({ "id": 7, "status": "late", "tags": ["a", "b"] }));
     let page = request(&built_addr, "GET", "/");
-    assert_eq!(page.body, "<h1>Shop</h1>");
+    // A part of a page is sent as a whole page, named by its heading.
+    assert!(page.body.starts_with("<!doctype html><html><head>") && page.body.contains("<title>Shop</title>"), "{page:?}");
+    assert!(page.body.ends_with("<body><main><h1>Shop</h1></main></body></html>"), "{page:?}");
     assert!(page.content_type.starts_with("text/html"), "{page:?}");
 }
 
@@ -1585,7 +1587,9 @@ fn every_app_has_an_icon_from_both_servers() {
     let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
     for (server, addr) in [("corvid serve", &served_addr), ("the built server", &built_addr)] {
         let answer = request(addr, "GET", FAVICON_PATH);
-        assert_eq!((answer.status, answer.body.as_str()), (200, "the author's icon"), "{server}: {answer:?}");
+        // Its text is a part of a page, sent as a whole page.
+        assert_eq!(answer.status, 200, "{server}: {answer:?}");
+        assert!(answer.body.ends_with("<body><main>the author's icon</main></body></html>"), "{server}: {answer:?}");
     }
 }
 
@@ -2003,11 +2007,12 @@ fn a_built_server_runs_an_action_for_an_assistant_with_a_grant_as_corvid_serve_d
     assert_eq!(pinned.body, "\"ana pinned it\"", "the action runs as the grant's person: {pinned:?}");
 
     // A grant that needs the person's confirmation is asked for through
-    // `/mcp` under `corvid serve`; a built server says it does not ask yet.
+    // `/mcp`, on both servers alike.
     let served = send_as(&served_addr, "POST", "/actions/tag_card", r#"{"card":7}"#, &assistant);
     let built = send_as(&built_addr, "POST", "/actions/tag_card", r#"{"card":7}"#, &assistant);
     assert_eq!((served.status, serde_json::from_str::<serde_json::Value>(&served.body).unwrap()["error"].as_str().map(str::to_string)), (403, Some("confirmation_required".into())), "{served:?}");
-    assert_eq!((built.status, serde_json::from_str::<serde_json::Value>(&built.body).unwrap()["error"].as_str().map(str::to_string)), (501, Some("confirmations_not_built".into())), "{built:?}");
+    assert_eq!(built.status, served.status, "corvid serve gave {served:?}, the built server {built:?}");
+    assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
 
     // The person reads each call as the assistant's, the same from both.
     let feed = send_as(&built_addr, "GET", "/__activity", "", &ana);

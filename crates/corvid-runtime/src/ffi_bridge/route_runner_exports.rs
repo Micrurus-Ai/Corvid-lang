@@ -1236,13 +1236,18 @@ pub unsafe extern "C" fn corvid_route_answered(
             if let Ok(tag) = std::env::var(crate::page_forms::FORMS_SCRIPT_TAG_ENV) {
                 crate::page_forms::attach_forms_script(&mut document, &tag);
             }
-            // Corvid's look, for a page that brings none of its own, with
-            // the values the page declares, and the server's `page
-            // language:` on a page that says none. A value Corvid cannot
-            // use is not put back to the default: the page is not sent, as
-            // under `corvid serve`.
+            // A part of a page finished into a whole one, unless a script
+            // fetched it, as its server's headers say; then Corvid's look,
+            // for a page that brings none of its own, with the values the
+            // page declares, and the server's `page language:` on a page
+            // that says none. A value Corvid cannot use is not put back to
+            // the default: the page is not sent, as under `corvid serve`.
             let page_language = REQUEST.get().and_then(|request| request.table.routes[request.route].page_language.as_deref());
-            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language) {
+            let asked = crate::page_part::PageRequest {
+                route: REQUEST.get().map_or("", |request| request.label()),
+                fetched_by_a_script: std::env::var(crate::page_part::FETCH_HEADERS_ENV).is_ok_and(|given| crate::page_part::fetched_by_a_script_from_json(&given)),
+            };
+            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language, asked) {
                 eprintln!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
