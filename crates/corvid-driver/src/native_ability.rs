@@ -371,6 +371,9 @@ pub struct NativeRefusal {
     pub reason: NotNativeReason,
     /// The agent whose body holds it, when the reason is in a body.
     pub agent: Option<String>,
+    /// The type, tool or prompt declaration that holds it, when the
+    /// reason is in a declaration.
+    pub declaration: Option<String>,
     /// The innermost expression the scan refused.
     pub span: Option<corvid_ast::Span>,
 }
@@ -433,6 +436,9 @@ impl NativeRefusal {
 struct RefusalPlace {
     span: std::cell::Cell<Option<corvid_ast::Span>>,
     agent: std::cell::RefCell<Option<String>>,
+    /// The type, tool or prompt declaration whose text holds the span,
+    /// when no agent does.
+    declaration: std::cell::RefCell<Option<String>>,
 }
 
 impl NativeRefusal {
@@ -444,13 +450,21 @@ impl NativeRefusal {
     /// since its span could belong to any of them.
     pub fn location(&self, ir: &IrFile, source: &str) -> Option<RefusalLocation> {
         let span = self.span.filter(|span| span.start < span.end)?;
-        let (module, source) = match self.written_agent(ir) {
-            Some(agent) => match ir.agent_sources.get(agent) {
-                Some(module) => (Some(module.clone()), std::fs::read_to_string(module).ok()?),
+        let in_module = |module: &std::path::PathBuf| Some((Some(module.clone()), std::fs::read_to_string(module).ok()?));
+        let (module, source) = match (self.written_agent(ir), &self.declaration) {
+            (Some(agent), _) => match ir.agent_sources.get(agent) {
+                Some(module) => in_module(module)?,
                 None => (None, source.to_string()),
             },
-            None if ir.imports.iter().all(|import| matches!(import.source, IrImportSource::Python)) => (None, source.to_string()),
-            None => return None,
+            // A declaration's file is recorded by name; a name declared in
+            // more than one file gives no place.
+            (None, Some(name)) => match ir.declaration_sources.get(name) {
+                Some(Some(module)) => in_module(module)?,
+                Some(None) => return None,
+                None => (None, source.to_string()),
+            },
+            (None, None) if ir.imports.iter().all(|import| matches!(import.source, IrImportSource::Python)) => (None, source.to_string()),
+            (None, None) => return None,
         };
         (span.end <= source.len()).then(|| RefusalLocation { module, source: std::sync::Arc::new(source), span })
     }
@@ -470,7 +484,7 @@ pub(crate) fn native_refusal_for_route_runner(ir: &IrFile, has_tools_lib: bool) 
 
 fn native_refusal_judged(ir: &IrFile, has_tools_lib: bool, route_runner: bool) -> Result<(), NativeRefusal> {
     let place = RefusalPlace::default();
-    scan_program(ir, has_tools_lib, &place, route_runner).map_err(|reason| NativeRefusal { reason, agent: place.agent.take(), span: place.span.take() })
+    scan_program(ir, has_tools_lib, &place, route_runner).map_err(|reason| NativeRefusal { reason, agent: place.agent.take(), declaration: place.declaration.take(), span: place.span.take() })
 }
 
 #[derive(Clone, Copy)]
@@ -577,22 +591,22 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // from its own start, so in a program of several files the agent whose
     // span holds it may be in another file: none is named there, never a
     // wrong one.
-    let found_at = |span: corvid_ast::Span| {
-        place.span.set(Some(span));
-        let holder = ir
-            .agents
-            .iter()
-            .filter(|_| ir.agent_sources.is_empty())
-            .find(|agent| agent.span.start <= span.start && span.end <= agent.span.end);
-        *place.agent.borrow_mut() = holder.map(|agent| agent.name.clone());
+    // Each answer names the declaration or agent it is written in, so the
+    // refusal is placed in that one's file, in a program of any size.
+    let found_at = |found: &corvid_codegen_cl::GroundedUse| {
+        place.span.set(Some(found.span));
+        match &found.written_in {
+            corvid_codegen_cl::WrittenIn::Agent(agent) => *place.agent.borrow_mut() = Some(agent.clone()),
+            corvid_codegen_cl::WrittenIn::Declaration(name) => *place.declaration.borrow_mut() = Some(name.clone()),
+        }
     };
-    if let Some((found, span)) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
-        found_at(span);
-        return Err(NotNativeReason::GroundedNumber { found });
+    if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
+        found_at(&found);
+        return Err(NotNativeReason::GroundedNumber { found: found.found });
     }
-    if let Some((found, span)) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
-        found_at(span);
-        return Err(NotNativeReason::GroundedOption { found });
+    if let Some(found) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
+        found_at(&found);
+        return Err(NotNativeReason::GroundedOption { found: found.found });
     }
     for import in &ir.imports {
         match import.source {
@@ -1427,6 +1441,41 @@ agent main() -> Float:
         assert!(refusal.location(&ir, in_root).is_some_and(|located| located.module.is_none()));
     }
 
+    /// A refusal of a declaration (a grounded number in a type's field)
+    /// names the module the declaration is in and its line, and the agent
+    /// of a refusal in a body is named in a program of several files too
+    /// (market readiness, item 298). Both used to name no place with an
+    /// import. A name declared in two files names none, never a wrong one.
+    #[test]
+    fn a_refused_declaration_in_a_program_of_several_files_names_its_file_and_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("main.cor");
+        let module = dir.path().join("lib").join("shapes.cor");
+        std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+        std::fs::write(&module, "public agent seven() -> Int:\n    return 7\n\npublic type Basket:\n    totals: Map<String, Grounded<Int>>\n").unwrap();
+        let source = "import \"./lib/shapes\" use seven\n\nagent main() -> Int:\n    return seven()\n";
+        let ir = crate::compile_to_ir_with_config_at_path(source, &root, None).expect("a program of two files");
+        let refusal = native_refusal(&ir, false).expect_err("a grounded number in a map field is not native yet");
+        let described = refusal.describe(&ir, &root, source);
+        assert!(described.contains("a field of `Basket`"), "{described}");
+        assert!(described.ends_with("(lib/shapes.cor line 4)"), "{described}");
+
+        // A grounded use in the root file's body, with a module imported,
+        // names its agent and line.
+        std::fs::write(&module, "public agent seven() -> Int:\n    return 7\n").unwrap();
+        let in_body = "import \"./lib/shapes\" use seven\n\ntool grounded_echo(s: String) -> Grounded<Int>\n\nagent main() -> Int:\n    n = seven()\n    g = grounded_echo(\"4\")\n    items = [g, g]\n    items.map(x -> x)\n    return n\n";
+        let ir = crate::compile_to_ir_with_config_at_path(in_body, &root, None).expect("a program of two files");
+        let refusal = native_refusal(&ir, false).expect_err("mapping grounded numbers is not native yet");
+        assert!(refusal.describe(&ir, &root, in_body).ends_with("(in `main`, line 9)"), "{}", refusal.describe(&ir, &root, in_body));
+
+        // The same type name in both files: which one is not known.
+        std::fs::write(&module, "public agent seven() -> Int:\n    return 7\n\npublic type Basket:\n    totals: Map<String, Grounded<Int>>\n").unwrap();
+        let both = "import \"./lib/shapes\" use seven\n\ntype Basket:\n    totals: Map<String, Grounded<Int>>\n\nagent main() -> Int:\n    return seven()\n";
+        let ir = crate::compile_to_ir_with_config_at_path(both, &root, None).expect("a program of two files");
+        let refusal = native_refusal(&ir, false).expect_err("a grounded number in a map field is not native yet");
+        assert!(refusal.location(&ir, both).is_none(), "a name in two files is given no place");
+    }
+
     /// A method the table does not find by its receiver is named by its
     /// kind, in the form methods are written in.
     #[test]
@@ -2062,6 +2111,7 @@ agent main() -> Int:
         let ir = IrFile {
             root_dir: None,
             agent_sources: Default::default(),
+            declaration_sources: Default::default(),
             line_starts: Default::default(),
             import_fingerprint: None,
             imports: vec![],

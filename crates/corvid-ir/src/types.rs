@@ -28,6 +28,12 @@ pub struct IrFile {
     /// offset into its agent's file, so this says which file a run
     /// error's span is in.
     pub agent_sources: std::collections::HashMap<String, std::path::PathBuf>,
+    /// The file of each type, tool and prompt that came from an imported
+    /// module, by name, so a refusal of one is shown in its own file. A
+    /// name declared in more than one file maps to `None`: which file it
+    /// means is not known, so no place is given, never a wrong one. A name
+    /// not listed is declared in the root file only.
+    pub declaration_sources: std::collections::HashMap<String, Option<std::path::PathBuf>>,
     /// The offset each line of the root file starts at, in order, so a
     /// span of a root agent can be given as a line where the source text
     /// is not at hand (a native binary's run-time error). Empty when the

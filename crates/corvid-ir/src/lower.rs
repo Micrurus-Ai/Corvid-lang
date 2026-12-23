@@ -47,6 +47,10 @@ pub fn lower_with_modules(
 
     let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
     loaded.sort_by(|a, b| a.path.cmp(&b.path));
+    // The root file's own declarations, so a module's declaration of the
+    // same name is known to be ambiguous.
+    let root_declarations: std::collections::HashSet<String> =
+        ir.types.iter().map(|t| t.name.clone()).chain(ir.tools.iter().map(|t| t.name.clone())).chain(ir.prompts.iter().map(|p| p.name.clone())).collect();
     for module in loaded {
         let Some(module_checked) = checked_modules.get(&module.path) else {
             continue;
@@ -62,6 +66,11 @@ pub fn lower_with_modules(
         .numbering_forms_after(ir.forms.len());
         let module_ir = module_lowerer.lower_file(module.file.as_ref());
         ir.forms.extend(module_ir.forms);
+        let declared = module_ir.types.iter().map(|t| &t.name).chain(module_ir.tools.iter().map(|t| &t.name)).chain(module_ir.prompts.iter().map(|p| &p.name));
+        for name in declared {
+            let source = if root_declarations.contains(name) || ir.declaration_sources.contains_key(name) { None } else { Some(module.path.clone()) };
+            ir.declaration_sources.insert(name.clone(), source);
+        }
         ir.types.extend(module_ir.types);
         ir.tools.extend(module_ir.tools);
         ir.prompts.extend(module_ir.prompts);
@@ -720,6 +729,7 @@ impl<'a> Lowerer<'a> {
         IrFile {
             root_dir: None,
             agent_sources: Default::default(),
+            declaration_sources: Default::default(),
             line_starts: Default::default(),
             import_fingerprint: None,
             imports,
