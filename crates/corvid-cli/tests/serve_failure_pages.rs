@@ -103,7 +103,7 @@ fn a_form_whose_route_fails_gets_a_page_with_a_way_back() {
     // It works when the input is good, so the failure below is the route's.
     let (status, _, body) = post("people=4", &asked);
     // (The helper reads a body that is valid JSON as JSON.)
-    assert_eq!((status, &body), (200, &serde_json::json!(25)));
+    assert_eq!((status, serve_support::the_part(&body).as_str()), (200, "25"));
 
     let (status, headers, body) = post("people=0", &asked);
     assert_eq!(status, 500, "{body}");
@@ -137,7 +137,7 @@ fn a_followed_link_that_fails_gets_a_page_saying_what_the_json_says() {
 
     // A success is untouched, whatever was asked for.
     let (status, headers, body) = get("/each/4", &browser);
-    assert_eq!((status, &body), (200, &serde_json::json!(25)));
+    assert_eq!((status, serve_support::the_part(&body).as_str()), (200, "25"));
     assert!(content_type(&headers).starts_with("application/json"), "{headers:?}");
 
     for path in ["/each/0", "/each/many", "/nothing-here"] {
@@ -274,5 +274,5 @@ fn a_forms_number_is_left_out_of_what_the_program_reads() {
     let (status, _, body) = post("/actions/place_hold", "book=Dune&days=3&corvid_form=1");
     assert_eq!((status, &body), (200, &serde_json::json!("Dune")));
     let (status, _, body) = post("/books", "title=Dune&corvid_form=2");
-    assert_eq!((status, body.as_str()), (200, Some("Dune")));
+    assert_eq!((status, serve_support::the_part(&body).as_str()), (200, "Dune"));
 }

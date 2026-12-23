@@ -490,7 +490,7 @@ async fn run_with(
         }
         // The action ran and refused: `finish` answers with the status its
         // declared error type gives, as it answers a route's.
-        outcome => (finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, reply, route), RunEnd::Returned(ended)),
+        outcome => (finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, false, reply, route), RunEnd::Returned(ended)),
     };
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);

@@ -4,10 +4,11 @@
 //! `<html>` says no language of its own. A page that already says one
 //! (`ui.page_in_language`, or the program's own HTML) keeps what it says.
 //! Both servers call this from the step that finishes a page
-//! (`crate::page_look::with_the_look_it_declares`).
+//! (`crate::page_look::with_the_look_it_declares`), after a part of a page
+//! has been finished into a whole one (`crate::page_part`).
 
 /// Write `lang="<language>"` on the page's `<html>` when it has no `lang`.
-/// A page with no `<html>` element (a fragment) is left as it is, as is a
+/// A page with no `<html>` element (a part a script fetched) is left as it is, as is a
 /// language that is not a tag: the checker reads every declared language
 /// as a `Locale` before a server starts, so one never reaches here.
 pub fn with_language(document: &mut String, language: &str) {
@@ -58,10 +59,18 @@ fn says_its_language(after_name: &str) -> bool {
 /// Where the name of the page's `<html>` start tag ends, read in any
 /// case; `<html-x>` or `<htmlfoo>` is not it.
 fn html_name_end(document: &str) -> Option<usize> {
+    start_tag_name_end(document, "html")
+}
+
+/// Where the name of the first `<name>` start tag ends, read in any case;
+/// a longer name that begins with it (`<header>` for `head`) is not it.
+/// `name` is lower case.
+pub(crate) fn start_tag_name_end(document: &str, name: &str) -> Option<usize> {
     let lower = document.to_ascii_lowercase();
+    let open = format!("<{name}");
     let mut from = 0;
-    while let Some(found) = lower[from..].find("<html") {
-        let name_end = from + found + "<html".len();
+    while let Some(found) = lower[from..].find(&open) {
+        let name_end = from + found + open.len();
         match lower.as_bytes().get(name_end) {
             Some(b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'/') => return Some(name_end),
             _ => from = name_end,

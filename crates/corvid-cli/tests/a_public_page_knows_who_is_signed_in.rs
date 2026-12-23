@@ -67,7 +67,7 @@ fn serve(source: &str, seed: impl FnOnce(&Path)) -> Served {
 }
 
 fn text(answer: &serde_json::Value) -> String {
-    answer.as_str().map(str::to_string).unwrap_or_else(|| answer.to_string())
+    serve_support::the_part(answer)
 }
 
 #[test]

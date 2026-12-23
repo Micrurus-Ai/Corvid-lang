@@ -82,7 +82,10 @@ class CorvidClient:
         self._base = base_url.rstrip("/")
         self._timeout = timeout
         self._opener = _http.build_opener(_NoRedirect())
-        self._headers = {}
+        # A program reading a route is fetching, as a page's script does,
+        # so it says so the way a browser's fetch does: an html route then
+        # answers its part as written, not finished into a whole page.
+        self._headers = {"Sec-Fetch-Dest": "empty"}
         if session:
             self._headers["Cookie"] = "corvid_session=" + session
             if csrf:

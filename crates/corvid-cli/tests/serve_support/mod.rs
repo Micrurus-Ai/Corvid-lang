@@ -12,6 +12,19 @@ use std::time::Duration;
 
 pub const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
+/// What a route that answers `html` returned, read from the answer: a part
+/// of a page is sent as a whole page with the part in its `main`
+/// (docs/proposals/a-part-of-a-page-is-sent-as-a-page.md), so that part;
+/// any other answer as it is, as text.
+pub fn the_part(answer: &Value) -> String {
+    let text = answer.as_str().map(str::to_string).unwrap_or_else(|| answer.to_string());
+    let finished = text.starts_with("<!doctype html><html") && text.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    match (finished, text.find("<body><main>"), text.rfind("</main></body></html>")) {
+        (true, Some(start), Some(end)) if start + "<body><main>".len() <= end => text[start + "<body><main>".len()..end].to_string(),
+        _ => text,
+    }
+}
+
 /// Sign `actor` in, with `role`, in the served app's auth store under
 /// `data`; the headers a request from them carries.
 pub fn seed_actor(data: &Path, actor: &str, role: &str) -> Vec<(String, String)> {
