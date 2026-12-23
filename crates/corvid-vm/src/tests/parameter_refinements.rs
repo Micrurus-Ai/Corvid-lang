@@ -36,7 +36,7 @@ async fn a_computed_argument_outside_the_refinement_stops_the_call_before_it_run
 
     assert_eq!(run_agent(&ir, "call_agent", vec![Value::Int(7)], &rt).await.unwrap(), Value::Int(7));
     let error = run_agent(&ir, "call_agent", vec![Value::Int(500)], &rt).await.unwrap_err();
-    assert_eq!(error.kind.to_string(), "`limit` is 500, outside `between(1, 50)`, in this call to `page`");
+    assert_eq!(error.kind.to_string(), "`limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`)");
     assert!(!error.is_outage(), "a caller's bug, never caught by `try ... else`");
 
     let error = run_agent(&ir, "call_tool", vec![Value::Int(0)], &rt).await.unwrap_err();

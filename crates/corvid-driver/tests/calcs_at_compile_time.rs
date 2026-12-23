@@ -77,7 +77,7 @@ fn a_constant_call_that_can_never_succeed_is_a_compile_error() {
 
     // A record's refinement, broken by what a calc gives.
     let sku = refusal("Order", "Order(make_sku(5), 1)");
-    assert!(sku.contains("`Order(make_sku(5), 1)` can never succeed") && sku.contains("`Order.sku` must be len_between(10, 10)"), "{sku}");
+    assert!(sku.contains("`Order(make_sku(5), 1)` can never succeed") && sku.contains("`Order.sku`: Write text of exactly 10 characters (this value is "), "{sku}");
 
     // A parameter's refinement, through another calc.
     let over = refusal("Int", "percent(share(900, 3))");

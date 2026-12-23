@@ -43,21 +43,21 @@ async fn text_of_only_spaces_is_refused_where_a_length_alone_let_it_through() {
     assert_eq!(ran(&made("  x  ")).await, Ok("  x  ".to_string()));
     for blank in ["   ", "\\t", " \\n "] {
         let refused = ran(&made(blank)).await.expect_err("blank text is refused");
-        assert!(refused.contains("`Ticket.subject` must be len_between(1, 80) and not_blank"), "{blank:?}: {refused}");
+        assert!(refused.contains("`Ticket.subject`: Write text of 1 to 80 characters that is not blank (this value is "), "{blank:?}: {refused}");
     }
     // The length still holds.
     let long = ran(&made(&"x".repeat(81))).await.expect_err("too long");
-    assert!(long.contains("must be len_between(1, 80) and not_blank"), "{long}");
+    assert!(long.contains("which `len_between(1, 80) and not_blank` refuses)"), "{long}");
 }
 
 #[tokio::test]
 async fn it_stands_alone_in_either_order_and_on_a_parameter() {
     let alone = "type Note:\n    text: String where not_blank\n\nagent made(text: String) -> String:\n    return Note(text).text\n\nagent main() -> String:\n    return made(\" \")\n";
     let refused = ran(alone).await.expect_err("blank");
-    assert!(refused.contains("`Note.text` must be not_blank"), "{refused}");
+    assert!(refused.contains("`Note.text`: Write text that is not blank (this value is "), "{refused}");
     // Written the other way round, it is the same rule.
     let other_way = "type Ticket:\n    subject: String where not_blank and len_between(1, 80)\n\nagent made(subject: String) -> String:\n    return Ticket(subject).subject\n\nagent main() -> String:\n    return made(\"  \")\n";
-    assert!(ran(other_way).await.expect_err("blank").contains("must be len_between(1, 80) and not_blank"));
+    assert!(ran(other_way).await.expect_err("blank").contains("which `len_between(1, 80) and not_blank` refuses)"));
     // A parameter is held when the call starts: text that arrives blank
     // at run time is refused there.
     let parameter = "agent titled(title: String where not_blank) -> String:\n    return title\n\nagent passed(text: String) -> String:\n    return titled(text)\n\nagent main() -> String:\n    return passed(\"   \")\n";
@@ -65,7 +65,7 @@ async fn it_stands_alone_in_either_order_and_on_a_parameter() {
     assert!(on_a_parameter.contains("not_blank"), "{on_a_parameter}");
     // Blank text written in the call itself is refused before anything runs.
     let written = errors("agent titled(title: String where not_blank) -> String:\n    return title\n\nagent main() -> String:\n    return titled(\"   \")\n");
-    assert!(written.iter().any(|m| m.contains("`title` is \"   \", outside `not_blank`, in this call to `titled`")), "{written:?}");
+    assert!(written.iter().any(|m| m.contains("`title`: Write text that is not blank (this value is \"   \", which `not_blank` refuses, in this call to `titled`)")), "{written:?}");
 }
 
 /// A form's one-line field holds the rule in the browser with a
@@ -179,14 +179,14 @@ async fn a_built_program_refuses_blank_text_as_the_interpreter_does() {
     }
     for (blank, shown) in [("   ", "\"   \""), ("\\t", "\"\\t\""), ("\u{00a0}\u{2003}", "\"\u{00a0}\u{2003}\"")] {
         let (interpreted, native) = both_ways(&made(blank)).await;
-        let sentence = format!("`Ticket.subject` must be len_between(1, 80) and not_blank, but this value is {shown}");
+        let sentence = format!("`Ticket.subject`: Write text of 1 to 80 characters that is not blank (this value is {shown}, which `len_between(1, 80) and not_blank` refuses)");
         assert!(interpreted.as_ref().expect_err("blank").contains(&sentence), "{blank:?}: {interpreted:?}");
         assert_eq!(native, Err(sentence), "{blank:?}");
     }
     // The length still holds on both.
     let (interpreted, native) = both_ways(&made(&"x".repeat(81))).await;
     let long = native.expect_err("too long");
-    assert!(long.starts_with("`Ticket.subject` must be len_between(1, 80) and not_blank, but this value is "), "{long}");
+    assert!(long.starts_with("`Ticket.subject`: Write text of 1 to 80 characters that is not blank (this value is ") && long.ends_with(", which `len_between(1, 80) and not_blank` refuses)"), "{long}");
     assert!(interpreted.expect_err("too long").contains(&long));
 
     // Alone, a rule with no length asks for a character at least.
@@ -194,7 +194,7 @@ async fn a_built_program_refuses_blank_text_as_the_interpreter_does() {
     for text in ["", " "] {
         let (interpreted, native) = both_ways(&alone(text)).await;
         let sentence = native.expect_err("blank");
-        assert_eq!(sentence, format!("`Note.text` must be not_blank, but this value is \"{text}\""));
+        assert_eq!(sentence, format!("`Note.text`: Write text that is not blank (this value is \"{text}\", which `not_blank` refuses)"));
         assert!(interpreted.expect_err("blank").contains(&sentence));
     }
 
@@ -202,6 +202,6 @@ async fn a_built_program_refuses_blank_text_as_the_interpreter_does() {
     let parameter = "agent titled(title: String where not_blank) -> String:\n    return title\n\nagent passed(text: String) -> String:\n    return titled(text)\n\nagent main() -> String:\n    return passed(\"   \")\n";
     let (interpreted, native) = both_ways(parameter).await;
     let sentence = native.expect_err("blank");
-    assert_eq!(sentence, "`title` is \"   \", outside `not_blank`, in this call to `titled`");
+    assert_eq!(sentence, "`title`: Write text that is not blank (this value is \"   \", which `not_blank` refuses, in this call to `titled`)");
     assert!(interpreted.expect_err("blank").contains(&sentence));
 }

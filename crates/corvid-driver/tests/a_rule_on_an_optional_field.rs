@@ -82,7 +82,7 @@ async fn a_record_built_in_code_holds_the_rule_on_each_optional_field() {
     assert_eq!(both_engines(&program(note, "hello")).await, Ok("some hello".into()));
     for (outside, shown) in [("", "\"\""), ("eleven char", "\"eleven char\"")] {
         let stopped = both_engines(&program(note, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`Contact.note` must be len_between(1, 10), but this value is {shown}"));
+        stopped_with(&stopped, &format!("`Contact.note`: Write text of 1 to 10 characters (this value is {shown}, which `len_between(1, 10)` refuses)"));
     }
 
     let age = "agent answer(text: String) -> String:\n    return shown_int(Contact(\"ana\", None, maybe_int(text), None, None).age)\n";
@@ -98,14 +98,14 @@ async fn a_record_built_in_code_holds_the_rule_on_each_optional_field() {
     assert_eq!(both_engines(&program(tip, "12.5")).await, Ok("some 12.5".into()));
     for outside in ["1.005", "100.01", "-1"] {
         let stopped = both_engines(&program(tip, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`Contact.tip` must be between(0, 100) and at_most_places(2), but this value is {outside}"));
+        stopped_with(&stopped, &format!("`Contact.tip`: Write a number between 0 and 100 with at most 2 decimal places (this value is {outside}, which `between(0, 100) and at_most_places(2)` refuses)"));
     }
 
     let tags = "agent answer(text: String) -> String:\n    tags: Option<List<String>> = None\n    if text != \"-\":\n        tags = Some(text.split(\",\"))\n    contact = Contact(\"ana\", None, None, None, tags)\n    return match contact.tags:\n        Some(list) -> \"some \" + list.length().to_string()\n        None -> \"none\"\n";
     assert_eq!(both_engines(&program(tags, "-")).await, Ok("none".into()));
     assert_eq!(both_engines(&program(tags, "a,b")).await, Ok("some 2".into()));
     let stopped = both_engines(&program(tags, "a,b,c")).await.unwrap_err();
-    stopped_with(&stopped, "`Contact.tags` must be len_between(1, 2), but this value is a list of 3 items");
+    stopped_with(&stopped, "`Contact.tags`: Send a list of 1 to 2 items (this value is a list of 3 items, which `len_between(1, 2)` refuses)");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -120,12 +120,12 @@ async fn an_update_and_an_assignment_hold_the_rule_too() {
     assert_eq!(both_engines(&program(assigned, "-")).await, Ok("none".into()));
     assert_eq!(both_engines(&program(assigned, "second")).await, Ok("some second".into()));
     let stopped = both_engines(&program(assigned, "")).await.unwrap_err();
-    stopped_with(&stopped, "`Contact.note` must be len_between(1, 10), but this value is \"\"");
+    stopped_with(&stopped, "`Contact.note`: Write text of 1 to 10 characters (this value is \"\", which `len_between(1, 10)` refuses)");
 
     let updated = "agent answer(text: String) -> String:\n    base = Contact(\"ana\", None, None, None, None)\n    changed = Contact { note: maybe_text(text), ..base }\n    return shown_text(changed.note)\n";
     assert_eq!(both_engines(&program(updated, "fine")).await, Ok("some fine".into()));
     let stopped = both_engines(&program(updated, "far too long")).await.unwrap_err();
-    stopped_with(&stopped, "`Contact.note` must be len_between(1, 10), but this value is \"far too long\"");
+    stopped_with(&stopped, "`Contact.note`: Write text of 1 to 10 characters (this value is \"far too long\", which `len_between(1, 10)` refuses)");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -142,14 +142,14 @@ async fn a_ruled_optional_parameter_is_checked_when_the_call_starts() {
     assert_eq!(both_engines(&program(body, "bo")).await, Ok("hello some bo".into()));
     for (outside, shown) in [("b", "\"b\""), ("   ", "\"   \""), ("much too long", "\"much too long\"")] {
         let stopped = both_engines(&program(body, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`nickname` is {shown}, outside `len_between(2, 8) and not_blank`, in this call to `greet`"));
+        stopped_with(&stopped, &format!("`nickname`: Write text of 2 to 8 characters that is not blank (this value is {shown}, which `len_between(2, 8) and not_blank` refuses, in this call to `greet`)"));
     }
     let counted = "agent count(limit: Option<Int> where between(1, 50)) -> String:\n    return \"limit \" + shown_int(limit)\n\n\
                    agent answer(text: String) -> String:\n    return count(maybe_int(text))\n";
     assert_eq!(both_engines(&program(counted, "-")).await, Ok("limit none".into()));
     assert_eq!(both_engines(&program(counted, "50")).await, Ok("limit some 50".into()));
     let stopped = both_engines(&program(counted, "500")).await.unwrap_err();
-    stopped_with(&stopped, "`limit` is 500, outside `between(1, 50)`, in this call to `count`");
+    stopped_with(&stopped, "`limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `count`)");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -191,7 +191,7 @@ fn address_book_steps() -> Vec<(String, Result<String, String>)> {
     vec![
         ("added(\"-\")".to_string(), Ok("entry 1 none".to_string())),
         ("added(\"555-0100\")".to_string(), Ok("entry 2 some 555-0100".to_string())),
-        ("added(\"55\")".to_string(), Err("`Entry.phone` must be len_between(3, 15), but this value is \"55\"".to_string())),
+        ("added(\"55\")".to_string(), Err("`Entry.phone`: Write text of 3 to 15 characters (this value is \"55\", which `len_between(3, 15)` refuses)".to_string())),
         // Only the rows the rule admits were stored.
         ("count()".to_string(), Ok("2".to_string())),
     ]

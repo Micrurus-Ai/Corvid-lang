@@ -1652,7 +1652,7 @@ agent search(query: String, limit: Int) -> String:
         };
         let (status, text) = call("search", r#"["books", 500]"#);
         assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
-        assert!(text.as_deref().unwrap_or("").contains("`Search.limit` must be between(1, 50), but this value is 500"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("`Search.limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses)"), "{text:?}");
         let (status, text) = call("search", r#"["", 5]"#);
         assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
         assert!(text.as_deref().unwrap_or("").contains("`Search.query` must be"), "{text:?}");
@@ -1757,7 +1757,7 @@ agent resize(n: Int) -> Int:
         ok("rename_second", "[1]", "\"adalinus\"");
         failed("tally", r#"["c"]"#, r#"the map has no key \"c\" to change"#);
         ok("tally", r#"["b"]"#, "2");
-        failed("resize", "[500]", "`Page.limit` must be between(1, 50), but this value is 500");
+        failed("resize", "[500]", "`Page.limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses)");
         ok("resize", "[50]", "50");
         std::mem::forget(lib);
     }
@@ -1830,7 +1830,7 @@ agent greet(name: String where len_between(1, 5)) -> String:
         let ok = |name: &str, args: &str, answer: &str| {
             assert_eq!(call(name, args), (CorvidCallStatus::Ok, Some(answer.to_string())), "{name}{args}: the host is still running");
         };
-        failed("page", "[500]", "`limit` is 500, outside `between(1, 50)`, in this call to `page`");
+        failed("page", "[500]", "`limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`)");
         ok("page", "[50]", "50");
         failed("doubled", "[0]", "in this call to `clamp`");
         ok("doubled", "[4]", "9");

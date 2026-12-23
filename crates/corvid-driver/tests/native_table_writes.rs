@@ -110,7 +110,7 @@ async fn a_value_outside_its_rule_is_stopped_before_add_writes_it_on_both() {
     let main = "agent main() -> String:\n    return added(\"Big\", 50)\n";
     let (interpreted, (succeeded, printed, stderr)) = both_ways(main).await;
     let refused = interpreted.expect_err("the interpreter stops the run");
-    let sentence = "`Card.points` must be between(0, 10), but this value is 50";
+    let sentence = "`Card.points`: Write a number between 0 and 10 (this value is 50, which `between(0, 10)` refuses)";
     assert!(refused.contains(sentence), "the interpreter said: {refused}");
     assert!(!succeeded, "the built binary stops: printed {printed}");
     assert!(stderr.contains(sentence), "the built binary said: {stderr}");
@@ -170,7 +170,7 @@ async fn a_row_changed_and_saved_in_a_match_arm_is_the_same_on_both() {
     let main = "calc fifty() -> Int:\n    return 50\n\nagent main() -> String:\n    design = added(\"Design\", 3)\n    saved = match Card.get(1):\n        Some(card) -> Card.save(Card { points: fifty(), ..card })\n        None -> Err(Deleted)\n    return match saved:\n        Ok(_) -> \"saved\"\n        Err(_) -> \"conflict\"\n";
     let (interpreted, (succeeded, printed, stderr)) = both_ways(main).await;
     let refused = interpreted.expect_err("the interpreter stops the run");
-    let sentence = "`Card.points` must be between(0, 10), but this value is 50";
+    let sentence = "`Card.points`: Write a number between 0 and 10 (this value is 50, which `between(0, 10)` refuses)";
     assert!(refused.contains(sentence), "the interpreter said: {refused}");
     assert!(!succeeded, "the built binary stops: printed {printed}");
     assert!(stderr.contains(sentence), "the built binary said: {stderr}");

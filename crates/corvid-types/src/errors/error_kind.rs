@@ -17,8 +17,9 @@ pub enum TypeErrorKind {
     /// A constant given to a refined field breaks its refinement:
     /// `Search("dune", 500)` where `limit: Int where between(1, 50)`.
     /// It says what a run that built the value would stop with: the
-    /// rule's `else` words when it has them.
-    RefinementOutOfRange { type_name: String, field: String, refinement: String, message: Option<String>, value: String, in_test: bool },
+    /// rule's `else` words when it has them, and otherwise the plain
+    /// sentence a server says, such as "Write a number between 1 and 50".
+    RefinementOutOfRange { type_name: String, field: String, rule: corvid_ast::Refinement, measured: corvid_ast::Measured, value: String, in_test: bool },
 
     /// `Int` arithmetic on constants that can never succeed:
     /// `9223372036854775807 + 1`, `total = 10 / 0`. It was found only
@@ -670,8 +671,9 @@ pub enum TypeErrorKind {
     /// A constant argument outside its parameter's refinement:
     /// `random_token(8)` where `bytes: Int where between(16, 1024)`.
     /// It says what a run that made the call would stop with: the rule's
-    /// `else` words when it has them.
-    ArgumentOutOfRange { callable: String, param: String, refinement: String, message: Option<String>, value: String },
+    /// `else` words when it has them, and otherwise the plain sentence a
+    /// server says, such as "Write a number between 16 and 1024".
+    ArgumentOutOfRange { callable: String, param: String, rule: corvid_ast::Refinement, measured: corvid_ast::Measured, value: String },
     /// A field refinement whose form does not fit the
     /// field's type (or whose bounds are inverted).
     RefinementInvalid {
@@ -1148,15 +1150,15 @@ impl TypeErrorKind {
             // The sentence a run stops with, from its one writer, so a
             // literal and a constant call that build the same value are
             // told alike.
-            Self::RefinementOutOfRange { type_name, field, refinement, message, value, .. } => {
-                let (before, after) = corvid_ast::rule_refusal(&format!("{type_name}.{field}"), refinement, message.as_deref());
+            Self::RefinementOutOfRange { type_name, field, rule, measured, value, .. } => {
+                let (before, after) = corvid_ast::rule_refusal(&format!("{type_name}.{field}"), rule, *measured);
                 format!("{before}{value}{after}")
             }
             Self::ParamRefinementInvalid { callable, param, message } => {
                 format!("parameter `{param}` of `{callable}`: {message}")
             }
-            Self::ArgumentOutOfRange { callable, param, refinement, message, value } => {
-                let (before, after) = corvid_ast::argument_refusal(param, refinement, message.as_deref(), callable);
+            Self::ArgumentOutOfRange { callable, param, rule, measured, value } => {
+                let (before, after) = corvid_ast::argument_refusal(param, rule, *measured, callable);
                 format!("{before}{value}{after}")
             }
             Self::ImpossibleConflictCase { case, possible } => {

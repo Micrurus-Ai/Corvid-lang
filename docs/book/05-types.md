@@ -528,7 +528,7 @@ that reads a `Person` can rely on `0 <= age <= 150`. A constant out of
 range is a compile error:
 
 ```text
-`Person.age` must be between(0, 150), but this value is 969
+`Person.age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)
 ```
 
 A value computed at run time is checked where the record is built, by

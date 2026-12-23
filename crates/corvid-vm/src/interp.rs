@@ -362,8 +362,8 @@ impl<'ir> Interpreter<'ir> {
                     InterpErrorKind::ArgumentOutOfRange {
                         callable: callable.to_string(),
                         param: param.name.clone(),
-                        refinement: refinement.describe(),
-                        message: refinement.message().map(str::to_string),
+                        rule: refinement.clone(),
+                        measured: param.ty.rule_measures(),
                         value: shown,
                     },
                     span,
@@ -3608,18 +3608,18 @@ pub(crate) fn hold_refinement(
     value: &Value,
     span: corvid_ast::Span,
 ) -> Result<(), InterpError> {
-    match crate::conv::refinement_breach(field, value) {
-        Some(shown) => Err(InterpError::new(
+    match (crate::conv::refinement_breach(field, value), &field.refinement) {
+        (Some(shown), Some(rule)) => Err(InterpError::new(
             InterpErrorKind::RefinementViolated {
                 type_name: type_name.to_string(),
                 field: field.name.clone(),
-                refinement: field.refinement.as_ref().map(|r| r.describe()).unwrap_or_default(),
-                message: field.refinement.as_ref().and_then(|r| r.message()).map(str::to_string),
+                rule: rule.clone(),
+                measured: field.ty.rule_measures(),
                 value: shown,
             },
             span,
         )),
-        None => Ok(()),
+        _ => Ok(()),
     }
 }
 

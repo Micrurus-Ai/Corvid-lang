@@ -9079,11 +9079,11 @@ fn a_decimal_constant_outside_its_range_is_a_compile_error() {
     let inside = errors("agent main() -> Decimal:\n    a = Invoice(0.01, 0)\n    b = Invoice(100000.00, 50)\n    c = Invoice { amount: 100000, tip: 50.0 }\n    return charge(0.30) + charge(999.99) + a.amount + b.amount + c.amount\n");
     assert_eq!(inside, Vec::<String>::new());
     for (body, said) in [
-        ("agent main() -> Decimal:\n    return Invoice(0.009, 1).amount\n", "`Invoice.amount` must be between(0.01, 100000), but this value is 0.009"),
-        ("agent main() -> Decimal:\n    return Invoice(100000.01, 1).amount\n", "`Invoice.amount` must be between(0.01, 100000), but this value is 100000.01"),
-        ("agent main() -> Decimal:\n    return Invoice(100001, 1).amount\n", "`Invoice.amount` must be between(0.01, 100000), but this value is 100001"),
-        ("agent main() -> Decimal:\n    return Invoice { amount: 5, tip: -0.01 }.tip\n", "`Invoice.tip` must be between(0, 50), but this value is -0.01"),
-        ("agent main() -> Decimal:\n    return Invoice { amount: 5, tip: 51 }.tip\n", "`Invoice.tip` must be between(0, 50), but this value is 51"),
+        ("agent main() -> Decimal:\n    return Invoice(0.009, 1).amount\n", "`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 0.009, which `between(0.01, 100000)` refuses)"),
+        ("agent main() -> Decimal:\n    return Invoice(100000.01, 1).amount\n", "`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 100000.01, which `between(0.01, 100000)` refuses)"),
+        ("agent main() -> Decimal:\n    return Invoice(100001, 1).amount\n", "`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 100001, which `between(0.01, 100000)` refuses)"),
+        ("agent main() -> Decimal:\n    return Invoice { amount: 5, tip: -0.01 }.tip\n", "`Invoice.tip`: Write a number between 0 and 50 (this value is -0.01, which `between(0, 50)` refuses)"),
+        ("agent main() -> Decimal:\n    return Invoice { amount: 5, tip: 51 }.tip\n", "`Invoice.tip`: Write a number between 0 and 50 (this value is 51, which `between(0, 50)` refuses)"),
     ] {
         let found = errors(body);
         assert!(found.iter().any(|m| m == said), "{body}: {found:?}");
@@ -9165,13 +9165,15 @@ fn a_decimal_constant_with_too_many_places_is_a_compile_error() {
     };
     let inside = errors("agent main() -> Decimal:\n    a = Invoice(0.01, 0)\n    b = Invoice(100000.00, 12)\n    c = Invoice { amount: 12.5, units: 7 }\n    return charge(1.50) + charge(12) + charge(0.5) + a.amount + b.amount + c.amount\n");
     assert_eq!(inside, Vec::<String>::new());
-    let joined = "`Invoice.amount` must be between(0.01, 100000) and at_most_places(2), but this value is";
+    let joined = |value: &str| {
+        format!("`Invoice.amount`: Write a number between 0.01 and 100000 with at most 2 decimal places (this value is {value}, which `between(0.01, 100000) and at_most_places(2)` refuses)")
+    };
     for (body, said) in [
-        ("agent main() -> Decimal:\n    return Invoice(1.005, 1).amount\n", format!("{joined} 1.005")),
-        ("agent main() -> Decimal:\n    return Invoice(1.500, 1).amount\n", format!("{joined} 1.500")),
-        ("agent main() -> Decimal:\n    return Invoice(100000.01, 1).amount\n", format!("{joined} 100000.01")),
-        ("agent main() -> Decimal:\n    return Invoice(0.001, 1).amount\n", format!("{joined} 0.001")),
-        ("agent main() -> Decimal:\n    return Invoice { amount: 5, units: 1.0 }.units\n", "`Invoice.units` must be at_most_places(0), but this value is 1.0".to_string()),
+        ("agent main() -> Decimal:\n    return Invoice(1.005, 1).amount\n", joined("1.005")),
+        ("agent main() -> Decimal:\n    return Invoice(1.500, 1).amount\n", joined("1.500")),
+        ("agent main() -> Decimal:\n    return Invoice(100000.01, 1).amount\n", joined("100000.01")),
+        ("agent main() -> Decimal:\n    return Invoice(0.001, 1).amount\n", joined("0.001")),
+        ("agent main() -> Decimal:\n    return Invoice { amount: 5, units: 1.0 }.units\n", "`Invoice.units`: Write an amount with no decimal places (this value is 1.0, which `at_most_places(0)` refuses)".to_string()),
     ] {
         let found = errors(body);
         assert!(found.iter().any(|m| *m == said), "{body}: {found:?}");
@@ -9198,12 +9200,12 @@ fn a_built_in_rule_on_an_optional_field_holds_the_value_it_holds() {
     );
     assert_eq!(errors(&accepted), Vec::<String>::new());
     for (body, said) in [
-        ("    return Contact(Some(\"\"), None, None, None, None)\n", "`Contact.note` must be len_between(1, 10), but this value is \"\""),
-        ("    return Contact(Some(\"eleven char\"), None, None, None, None)\n", "`Contact.note` must be len_between(1, 10), but this value is \"eleven char\""),
+        ("    return Contact(Some(\"\"), None, None, None, None)\n", "`Contact.note`: Write text of 1 to 10 characters (this value is \"\", which `len_between(1, 10)` refuses)"),
+        ("    return Contact(Some(\"eleven char\"), None, None, None, None)\n", "`Contact.note`: Write text of 1 to 10 characters (this value is \"eleven char\", which `len_between(1, 10)` refuses)"),
         ("    return Contact(None, Some(151), None, None, None)\n", "`Contact.age`: Write an age from 0 to 150 (this value is 151, which `between(0, 150)` refuses)"),
-        ("    return Contact(None, None, Some(1.005), None, None)\n", "`Contact.tip` must be between(0, 100) and at_most_places(2), but this value is 1.005"),
-        ("    return Contact(None, None, None, None, Some(\"   \"))\n", "`Contact.nickname` must be not_blank, but this value is \"   \""),
-        ("    c = Contact(None, None, None, None, None)\n    return Contact { note: Some(\"\"), ..c }\n", "`Contact.note` must be len_between(1, 10), but this value is \"\""),
+        ("    return Contact(None, None, Some(1.005), None, None)\n", "`Contact.tip`: Write a number between 0 and 100 with at most 2 decimal places (this value is 1.005, which `between(0, 100) and at_most_places(2)` refuses)"),
+        ("    return Contact(None, None, None, None, Some(\"   \"))\n", "`Contact.nickname`: Write text that is not blank (this value is \"   \", which `not_blank` refuses)"),
+        ("    c = Contact(None, None, None, None, None)\n    return Contact { note: Some(\"\"), ..c }\n", "`Contact.note`: Write text of 1 to 10 characters (this value is \"\", which `len_between(1, 10)` refuses)"),
     ] {
         let found = errors(&format!("{types}agent main() -> Contact:\n{body}"));
         assert!(found.iter().any(|m| m == said), "{body}: {found:?}");

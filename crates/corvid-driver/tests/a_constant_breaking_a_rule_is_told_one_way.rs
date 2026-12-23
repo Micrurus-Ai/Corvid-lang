@@ -3,8 +3,9 @@
 //! for a parameter); built by a constant call to a calc, the compiler runs
 //! the call and refuses it (E0269). Both say the one sentence a run stops
 //! with, written by `corvid_ast::rule_refusal` (and `argument_refusal`):
-//! the author's `else` words when the rule has them, the rule's own
-//! sentence when it has none (readiness item 244).
+//! the author's `else` words when the rule has them, and when it has none
+//! the plain sentence a server says, with the rule as the source spells it
+//! after the value (readiness items 244 and 291).
 
 use corvid_driver::compile_to_ir;
 
@@ -52,11 +53,11 @@ fn refusal(returns: &str, expression: &str) -> (String, String) {
 fn a_literal_and_a_constant_call_that_break_a_rule_say_one_sentence() {
     let good = ["\"Ana\"", "5", "12.50", "\"a note\"", "3"];
     let cases: [(usize, &str, &str); 7] = [
-        (0, "\"   \"", "`Order.name` must be len_between(1, 10) and not_blank, but this value is \"   \""),
-        (0, "\"\"", "`Order.name` must be len_between(1, 10) and not_blank, but this value is \"\""),
-        (1, "100", "`Order.quantity` must be between(1, 99), but this value is 100"),
-        (2, "1.005", "`Order.total` must be between(0.01, 1000) and at_most_places(2), but this value is 1.005"),
-        (2, "0.001", "`Order.total` must be between(0.01, 1000) and at_most_places(2), but this value is 0.001"),
+        (0, "\"   \"", "`Order.name`: Write text of 1 to 10 characters that is not blank (this value is \"   \", which `len_between(1, 10) and not_blank` refuses)"),
+        (0, "\"\"", "`Order.name`: Write text of 1 to 10 characters that is not blank (this value is \"\", which `len_between(1, 10) and not_blank` refuses)"),
+        (1, "100", "`Order.quantity`: Write a number between 1 and 99 (this value is 100, which `between(1, 99)` refuses)"),
+        (2, "1.005", "`Order.total`: Write a number between 0.01 and 1000 with at most 2 decimal places (this value is 1.005, which `between(0.01, 1000) and at_most_places(2)` refuses)"),
+        (2, "0.001", "`Order.total`: Write a number between 0.01 and 1000 with at most 2 decimal places (this value is 0.001, which `between(0.01, 1000) and at_most_places(2)` refuses)"),
         (3, "\"\"", "`Order.note`: Write a note of up to 20 letters (this value is \"\", which `len_between(1, 20)` refuses)"),
         (4, "10", "`Order.count`: Order 1 to 9 (this value is 10, which `between(1, 9)` refuses)"),
     ];
@@ -76,7 +77,7 @@ fn a_literal_and_a_constant_call_that_break_a_rule_say_one_sentence() {
     // A parameter's rule, with the author's words and without.
     let parameters = [
         ("limited", "`limit`: Ask for 1 to 50 (this value is 500, which `between(1, 50)` refuses, in this call to `limited`)"),
-        ("plain", "`limit` is 500, outside `between(1, 50)`, in this call to `plain`"),
+        ("plain", "`limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `plain`)"),
     ];
     for (callable, sentence) in parameters {
         let literal = refusal("Int", &format!("{callable}(500)"));
