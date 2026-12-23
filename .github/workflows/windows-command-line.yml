@@ -6,9 +6,12 @@ name: windows-command-line
 # (2026-12-22) found a built server's probes leaving their traces behind and
 # a test that read the book with Unix line endings.
 #
-# The whole suite takes about two hours on a Windows runner, most of it
-# compiling, so it runs nightly and on request, not on every push. The
-# focused Windows checks in ci.yml still run on every push to main.
+# The whole suite takes two to three hours on a Windows runner, most of it
+# compiling (each test that compares the two servers builds its own), so it
+# runs nightly and on request, not on every push. The focused Windows checks
+# in ci.yml still run on every push to main. Its limit was 180 minutes until
+# a run on 2026-12-23 (51160289596) was cancelled still passing tests; making
+# the suite faster, not its limit longer, is readiness item 292.
 
 on:
   schedule:
@@ -26,7 +29,7 @@ jobs:
   command-line:
     name: The command line's tests on Windows
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
 
