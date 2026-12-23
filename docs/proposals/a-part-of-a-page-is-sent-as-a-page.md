@@ -91,5 +91,5 @@ What it alters in this repository, from a search of every `-> html` route's retu
 
 ## Out of scope
 
-- A document that begins with a doctype but has no `<html>` start tag (`<!doctype html><title>…</title><p>…`): the author began a whole page, and it is left as written, without a language. Writing `lang` on such a page would mean adding an `<html>` element the author left out. Filed as readiness item 307.
+- A document that begins with a doctype but has no `<html>` start tag (`<!doctype html><title>…</title><p>…`): the author began a whole page, and it is left as written, without a language. Writing `lang` on such a page would mean adding an `<html>` element the author left out. Filed as readiness item 307, and built on 2026-12-23: a whole page that leaves out its `<html>`, `<head>` or `</head>` tag has each written where a browser reads the element as beginning or ending (`page_part::with_the_tags_it_left_out`), so the page a browser builds is the same, and the steps that write the language and the look find them.
 - Finishing the parts Corvid itself sends to page scripts (none today).

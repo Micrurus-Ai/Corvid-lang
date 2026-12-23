@@ -537,7 +537,7 @@ Both `corvid serve` and a built server send it as a whole page, so a screen read
 - The part is put in a `main` element, unless it has one of its own, and gets Corvid's look as any page does.
 - The language is the server's `page language`. A server that declares none sends the page with no language, and `corvid check` says so (`W0702`).
 - A page refused with a status (`return status 422 "<h1>…</h1>"`) keeps its status.
-- A document that has an `<html>`, `<head>` or `<body>` tag, or begins with a doctype, is a whole page and is sent as you wrote it.
+- A document that has an `<html>`, `<head>` or `<body>` tag, or begins with a doctype, is a whole page and is sent as you wrote it. HTML lets a whole page leave out its `<html>` and head tags (`<!doctype html><title>Shop</title><p>Open</p>`); those are written in where a browser reads them as being, so the page is the same to a browser and still says the server's language and gets Corvid's look: `<!doctype html><html lang="fr"><head><title>Shop</title>…</head><p>Open</p>`.
 
 A page script that fetches part of a page to put into the page it is on gets the part alone. A browser names what it is loading in the header `Sec-Fetch-Dest`, which a script cannot change: `empty` for every `fetch` and `XMLHttpRequest`, `document` for a page a person opens. Only a page a person reads (`document`, or `iframe`, `frame`, `embed`, `object`) is finished; htmx's `HX-Request: true` also gets the part alone. A request that says nothing, such as `curl`, gets the whole page. Each page a route sends says `Vary: Sec-Fetch-Dest, HX-Request`, so a cache never gives one the other's answer.
 

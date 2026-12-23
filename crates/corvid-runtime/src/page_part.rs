@@ -68,10 +68,19 @@ pub fn is_part_of_a_page(document: &str) -> bool {
 /// Finish a part of a page into a whole page, as `ui.page` writes one: the
 /// character set, the viewport and a title, and the part in `main` unless
 /// it has its own. The language and the look are added after, by the steps
-/// that add them to every page. A whole page, or a part a script fetched,
-/// is left as it is.
+/// that add them to every page. A part a script fetched is left as it is.
+///
+/// A whole page that leaves out its `<html>` or its head's tags, as HTML
+/// allows (`<!doctype html><title>Shop</title><p>Open</p>`), has them
+/// written where a browser reads them as being ([`with_the_tags_it_left_out`]),
+/// so the same steps give it the language and the look. A whole page with
+/// every tag is left as written.
 pub fn as_a_whole_page(document: &mut String, request: PageRequest<'_>) {
-    if request.fetched_by_a_script || !is_part_of_a_page(document) {
+    if !is_part_of_a_page(document) {
+        with_the_tags_it_left_out(document);
+        return;
+    }
+    if request.fetched_by_a_script {
         return;
     }
     // A part with a `<title>` of its own keeps it: a browser names the
@@ -89,6 +98,102 @@ pub fn as_a_whole_page(document: &mut String, request: PageRequest<'_>) {
     *document = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{title}</head><body>{body}</body></html>"
     );
+}
+
+/// Write the `<html>`, `<head>` and `</head>` tags a whole page left out,
+/// each where a browser's reading of the page puts the element it implies,
+/// so the page a browser builds is the same and the steps that write the
+/// language on `<html>` and the look before `</head>` find them.
+///
+/// - `<html>` goes after the doctype and the white space and comments that
+///   follow it, unless the page has an `<html>` start tag anywhere: one
+///   that comes later already gives the page its attributes, and a second
+///   is never written.
+/// - When the page has no `</head>`, the head ends at the first thing a
+///   head cannot hold: text, or an element that is not `base`, `link`,
+///   `meta`, `title`, `style`, `script`, `noscript`, `noframes` or
+///   `template`. `</head>` is written there, and `<head>` at the head's
+///   start when the page has no `<head>` right after its `<html>`.
+fn with_the_tags_it_left_out(document: &mut String) {
+    let start = document.len() - after_doctype(document).len();
+    let html_end = if start_tag_name_end(&document[start..], "html") == Some("<html".len()) {
+        let Some(end) = tag_end(&document[start + 1..]) else { return };
+        start + 1 + end
+    } else if start_tag_name_end(document, "html").is_none() {
+        document.insert_str(start, "<html>");
+        start + "<html>".len()
+    } else {
+        return;
+    };
+    if end_tag_start(document, "head").is_some() {
+        return;
+    }
+    let head_start = document.len() - after_space_and_comments(&document[html_end..]).len();
+    let (contents, write_start) = if start_tag_name_end(&document[head_start..], "head") == Some("<head".len()) {
+        let Some(end) = tag_end(&document[head_start + 1..]) else { return };
+        (head_start + 1 + end, false)
+    } else {
+        (head_start, true)
+    };
+    let head_end = contents + head_length(&document[contents..]);
+    document.insert_str(head_end, "</head>");
+    if write_start {
+        document.insert_str(head_start, "<head>");
+    }
+}
+
+/// The elements a head holds, as a browser reads a head.
+const IN_A_HEAD: [&str; 11] = ["base", "basefont", "bgsound", "link", "meta", "title", "style", "script", "noscript", "noframes", "template"];
+
+/// Those of [`IN_A_HEAD`] whose contents run to their end tag.
+const WITH_CONTENTS: [&str; 6] = ["title", "style", "script", "noscript", "noframes", "template"];
+
+/// How much of the text at a head's start the head holds: white space,
+/// comments and the elements in [`IN_A_HEAD`], each with its contents. A
+/// comment or an element that never ends holds the rest of the page.
+fn head_length(rest: &str) -> usize {
+    let mut at = 0;
+    loop {
+        let here = &rest[at..];
+        let past_space = here.trim_start_matches(|c: char| c.is_ascii_whitespace());
+        at += here.len() - past_space.len();
+        if let Some(comment) = past_space.strip_prefix("<!--") {
+            let Some(end) = comment.find("-->") else { return rest.len() };
+            at += "<!--".len() + end + "-->".len();
+            continue;
+        }
+        let Some(after_open) = past_space.strip_prefix('<') else { return at };
+        let name = after_open.chars().take_while(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+        if !IN_A_HEAD.contains(&name.as_str()) {
+            return at;
+        }
+        let Some(end) = tag_end(after_open) else { return rest.len() };
+        at += 1 + end;
+        if WITH_CONTENTS.contains(&name.as_str()) {
+            let Some(close) = end_tag_start(&rest[at..], &name) else { return rest.len() };
+            at += close;
+            let Some(end) = tag_end(&rest[at + 1..]) else { return rest.len() };
+            at += 1 + end;
+        }
+    }
+}
+
+/// Where the first `</name>` end tag starts, read in any case; a longer
+/// name that begins with it (`</header>` for `head`) is not it. `name` is
+/// lower case.
+fn end_tag_start(document: &str, name: &str) -> Option<usize> {
+    start_tag_name_end(document, &format!("/{name}")).map(|name_end| name_end - name.len() - "</".len())
+}
+
+/// The document after its doctype and the white space and comments around
+/// it; the document after its leading white space and comments when it
+/// has no doctype.
+fn after_doctype(document: &str) -> &str {
+    let start = after_space_and_comments(document);
+    if !begins_with_doctype(start) {
+        return start;
+    }
+    tag_end(&start[1..]).map_or("", |end| after_space_and_comments(&start[1 + end..]))
 }
 
 /// The longest title made from a part's text when it has no heading.
@@ -273,8 +378,63 @@ mod tests {
             "<p>x</p><BODY>",
         ] {
             assert!(!is_part_of_a_page(whole), "{whole}");
-            assert_eq!(finished(whole), whole, "a whole page is left as written");
         }
+        let whole = "<!doctype html><html><head><title>x</title></head><body><p>x</p></body></html>";
+        assert_eq!(finished(whole), whole, "a whole page with all its tags is left as written");
+    }
+
+    #[test]
+    fn a_page_that_leaves_out_its_html_and_head_tags_has_them_written_where_a_browser_reads_them() {
+        assert_eq!(finished("<!doctype html><title>Shop</title><p>Open</p>"), "<!doctype html><html><head><title>Shop</title></head><p>Open</p>");
+        // The doctype is read in any case, after a byte order mark, white
+        // space and comments; a comment after it stays outside `<html>`,
+        // where a browser puts it.
+        assert_eq!(
+            finished("\u{feff} <!-- by hand -->\n<!DOCTYPE html>\n<!-- shop --><meta charset=\"utf-8\">\n<title>a < b</title><p>Open"),
+            "\u{feff} <!-- by hand -->\n<!DOCTYPE html>\n<!-- shop --><html><head><meta charset=\"utf-8\">\n<title>a < b</title></head><p>Open"
+        );
+        // The head ends at the first thing a head cannot hold: text, or an
+        // element of the body. A script's or a style's text, even one that
+        // reads like a tag, is inside the head, as is white space.
+        assert_eq!(
+            finished("<!doctype html><script>let x = '<p>';</script><STYLE>p{}</STYLE> Open"),
+            "<!doctype html><html><head><script>let x = '<p>';</script><STYLE>p{}</STYLE> </head>Open"
+        );
+        assert_eq!(finished("<!doctype html><body><p>x</p>"), "<!doctype html><html><head></head><body><p>x</p>");
+        assert_eq!(finished("<p>x</p><BODY>"), "<html><head></head><p>x</p><BODY>");
+        assert_eq!(finished("<!doctype html><linked>x"), "<!doctype html><html><head></head><linked>x", "`<linked>` is not `<link>`");
+        // A page with its `<html>` gets only the head; one with its `<head>`
+        // only the head's end; one with its head's end only `<html>`.
+        assert_eq!(finished("<!doctype html><HTML class=\"x\"><title>x</title><p>x"), "<!doctype html><HTML class=\"x\"><head><title>x</title></head><p>x");
+        assert_eq!(finished("<!doctype html><head><title>x</title><p>x"), "<!doctype html><html><head><title>x</title></head><p>x");
+        assert_eq!(finished("<head><title>x</title></head><p>x</p>"), "<html><head><title>x</title></head><p>x</p>");
+        assert_eq!(finished("<HTML><p>x</p></HTML>"), "<HTML><head></head><p>x</p></HTML>");
+        // A page whose `<html>` comes later is not given a second one, and
+        // `</header>` is not the head's end.
+        assert_eq!(finished("<!doctype html><p>x</p><html lang=\"de\">"), "<!doctype html><p>x</p><html lang=\"de\">");
+        assert_eq!(finished("<!doctype html><title>x</title><header>y</header>"), "<!doctype html><html><head><title>x</title></head><header>y</header>");
+        // A head that never ends (a title with no end tag) ends with the page.
+        assert_eq!(finished("<!doctype html><title>x"), "<!doctype html><html><head><title>x</head>");
+    }
+
+    #[test]
+    fn a_page_that_leaves_out_its_html_says_the_declared_language_and_gets_the_look() {
+        let finish = |page: &str, fetched_by_a_script: bool| {
+            let mut page = page.to_string();
+            crate::page_look::with_the_look_it_declares(&mut page, Some("fr"), PageRequest { route: "GET /", fetched_by_a_script }).expect("finished");
+            page
+        };
+        let page = finish("<!doctype html><title>Shop</title><p>Open</p>", false);
+        assert_eq!(
+            page,
+            format!("<!doctype html><html lang=\"fr\"><head><title>Shop</title>{}{}</head><p>Open</p>", crate::page_icon::ICON_LINK, crate::page_look::LOOK_LINK)
+        );
+        // A whole page a script fetched is finished all the same, as one
+        // with every tag already is.
+        assert_eq!(finish("<!doctype html><title>Shop</title><p>Open</p>", true), page);
+        // One that says its own language keeps it.
+        let own = finish("<!doctype html><html lang=\"de\"><title>Laden</title><p>Offen</p>", false);
+        assert!(own.starts_with("<!doctype html><html lang=\"de\"><head><title>Laden</title>"), "{own}");
     }
 
     #[test]
