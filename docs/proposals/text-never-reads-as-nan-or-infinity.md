@@ -52,7 +52,7 @@ Every other place Corvid reads a `Float` from outside text already refuses all f
 
 `"+5".parse_float()` read `5.0`, and a query, a form, a path or a flag of `corvid act` refused `+5` for a `Float` with "Write a number.", which is wrong advice to a person who wrote one. The owner decided on 2026-12-23 that both take it: **one leading `+` is a number's sign**, in `number_text::float`, so `parse_float` and every reading of request text agree because they are the same function. A second sign (`++5`, `+-5`), or a `+` before something that is not a number (`+inf`, `+`), is not a number. A form and a query write the sign as `%2B`, since a bare `+` in them means a space; a browser does that by itself.
 
-A JSON body is unchanged: JSON has no leading `+`, and the JSON reader refuses it before any field is read. An `Int` read from request text still refuses `+7`; that is a separate decision, readiness item 319.
+A JSON body is unchanged: JSON has no leading `+`, and the JSON reader refuses it before any field is read. An `Int` read from request text takes one leading `+` the same way, through the same step: the owner decided that on 2026-12-23 (readiness item 319), and it was built as its own pull request.
 
 ### A program that means infinity
 
@@ -126,7 +126,7 @@ Under [What may change](../stability.md), this is a **change of meaning**: a pro
 - **Arithmetic that makes NaN or an infinity.** `1.0 / 0.0` is an infinity, `0.0 / 0.0` and `inf - inf` are NaN, and `x.pow(0.5)` with `x = -1.0` is NaN, on both engines (`float_arith` in `corvid-vm/src/interp/expr.rs` follows IEEE 754 and says so; the native code emits a plain `fdiv`). Only `sqrt` of a negative number stops. So NaN can still be made inside a program; this proposal only stops it coming in from text. It is a larger decision (it changes what correct programs compute) and is readiness item 317.
 - **A NaN shown to a model.** A `Float` interpolated into a prompt is written as JSON number text, and NaN is written `null` (`number_text::float_json`), on both engines. That is where arithmetic's NaN surfaces; it belongs with the item above.
 - **An infinity or NaN literal, or named constants** such as `Float.infinity`. Not added; "no limit" is an `Option`.
-- **A leading `+` on an `Int` in request text** (`?count=+7` is refused, while `"+7".parse_int()` reads `7`). Readiness item 319.
+- **A leading `+` on an `Int` in request text** (`?count=+7`). Decided by the owner on 2026-12-23 (readiness item 319) and built in its own pull request: it takes one leading `+`, as a `Float` does.
 
 ## The owner's decisions, 2026-12-23
 
