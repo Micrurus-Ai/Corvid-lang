@@ -2003,11 +2003,12 @@ fn a_built_server_runs_an_action_for_an_assistant_with_a_grant_as_corvid_serve_d
     assert_eq!(pinned.body, "\"ana pinned it\"", "the action runs as the grant's person: {pinned:?}");
 
     // A grant that needs the person's confirmation is asked for through
-    // `/mcp` under `corvid serve`; a built server says it does not ask yet.
+    // `/mcp`, on both servers alike.
     let served = send_as(&served_addr, "POST", "/actions/tag_card", r#"{"card":7}"#, &assistant);
     let built = send_as(&built_addr, "POST", "/actions/tag_card", r#"{"card":7}"#, &assistant);
     assert_eq!((served.status, serde_json::from_str::<serde_json::Value>(&served.body).unwrap()["error"].as_str().map(str::to_string)), (403, Some("confirmation_required".into())), "{served:?}");
-    assert_eq!((built.status, serde_json::from_str::<serde_json::Value>(&built.body).unwrap()["error"].as_str().map(str::to_string)), (501, Some("confirmations_not_built".into())), "{built:?}");
+    assert_eq!(built.status, served.status, "corvid serve gave {served:?}, the built server {built:?}");
+    assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
 
     // The person reads each call as the assistant's, the same from both.
     let feed = send_as(&built_addr, "GET", "/__activity", "", &ana);

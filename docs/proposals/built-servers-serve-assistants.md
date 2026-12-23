@@ -1,6 +1,6 @@
 # A built server serves assistants: `/mcp` and the person's confirmation
 
-Status: proposed 2026-12-23. Slices below.
+Status: built 2026-12-23. Slices 2 to 4 are built; slice 1, moving `corvid serve` onto the shared code, waits for its owner (below).
 
 ## What is missing
 

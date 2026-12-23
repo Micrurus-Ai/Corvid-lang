@@ -96,6 +96,15 @@ pub fn held_for_confirmation(action: &str, confirmation: &str) -> Value {
     })
 }
 
+/// The refusal of a call to `POST /actions/<name>` under a grant that names
+/// the action at `confirm`: the person confirms it, through `/mcp`.
+pub fn confirmation_required(action: &str) -> Value {
+    json!({
+        "error": "confirmation_required",
+        "detail": format!("`{action}` needs the person's confirmation for this grant; call it through {MCP_PATH}"),
+    })
+}
+
 /// The answer when a held call could not be kept.
 pub fn not_held() -> Value {
     json!({ "isError": true, "content": [{ "type": "text", "text": "the request could not be kept for confirmation" }] })

@@ -15,8 +15,13 @@
 //! server runs the action's own route for the caller, marked as the
 //! assistant's, and starts the runner once more with that answer
 //! ([`Answered`]), which it turns into the tool result `corvid serve` gives.
-//! A call that waits for the person's confirmation is refused by name for
-//! now (`docs/proposals/built-servers-serve-assistants.md`).
+//! A call that waits for the person's confirmation is held the same way:
+//! the server runs the action's route with the call marked to be held,
+//! which checks the input and keeps the request for the person. The person
+//! decides it at `POST /__confirmations/<id>/confirm` or `/decline`, which
+//! the server hands here too ([`Decide`]); a confirmed call is run by the
+//! server through the action's route again, continuing its history entry
+//! (`docs/proposals/built-servers-serve-assistants.md`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -39,6 +44,25 @@ struct AssistantRequest {
     /// turned into the assistant's tool result. Set by the server alone.
     #[serde(default)]
     answered: Option<Answered>,
+    /// The person's decision on a held call, at
+    /// `/__confirmations/<id>/confirm` or `/decline`.
+    #[serde(default)]
+    decide: Option<Decide>,
+}
+
+/// The person's decision on their assistant's held call.
+#[derive(Deserialize)]
+struct Decide {
+    id: String,
+    confirm: bool,
+}
+
+/// A call the person confirmed, as the server runs it: the confirmation,
+/// and the history entry it continues.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct ConfirmedCall {
+    pub id: String,
+    pub activity: Option<String>,
 }
 
 /// What the runner asks the server to run, printed with
@@ -49,6 +73,12 @@ pub struct RunAction {
     pub action: String,
     pub arguments: Value,
     pub rpc_id: Value,
+    /// The confirmation to hold the call under, in place of running it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<String>,
+    /// The person's confirmation the call runs under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed: Option<ConfirmedCall>,
 }
 
 /// The answer of the action the server ran, handed back to the runner.
@@ -59,6 +89,16 @@ pub struct Answered {
     pub status: u16,
     /// The answer's body as text, as the action's route sent it.
     pub body: String,
+    /// Whether the call was held for the person, which answers with what the
+    /// assistant is told.
+    #[serde(default)]
+    pub held: bool,
+    /// The confirmation a refused confirmed call ran under.
+    #[serde(default)]
+    pub confirmed: Option<ConfirmedCall>,
+    /// Whether the action's route refused the caller.
+    #[serde(default)]
+    pub caller_refused: bool,
 }
 
 /// Answer the assistant's request, when this run is one, and end the run.
@@ -70,7 +110,10 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     // The action the server ran is answered as a tool result; the caller
     // was checked when the call was asked, and by the action's route.
     if let Some(answered) = request.answered {
-        answer_envelope(200, answers::result(answered.rpc_id, answers::tool_result(&answered.action, answered.status, answered.body.as_bytes())));
+        relay(answered);
+    }
+    if let Some(decision) = request.decide {
+        decide(table, &decision, request.credentials);
     }
     let signed_in = PolicyEntry { authenticated: true, roles: Vec::new(), permissions: Vec::new() };
     // The assistant acts for a person through their session, or through a
@@ -123,21 +166,77 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
             // Without asking, only where both the source and any grant say
             // `allow`; every other call waits for the person.
             let grant_allows = grant.as_ref().is_none_or(|grant| grant.mode_for(&tool.name) == Some(crate::DelegationMode::Allow));
-            if !(tool.allows && grant_allows) {
-                answer_envelope(
-                    501,
-                    json!({
-                        "error": "confirmations_not_built",
-                        "detail": format!("an assistant's call to `{name}` waits for the person's confirmation, which is asked for under `corvid serve` only for now"),
-                    }),
-                );
-            }
             let arguments = asked["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
-            run_action(&RunAction { action: tool.name.clone(), arguments, rpc_id: id })
+            let hold = (!(tool.allows && grant_allows)).then(crate::sign_in::pkce::random_token);
+            run_action(&RunAction { action: tool.name.clone(), arguments, rpc_id: id, hold, confirmed: None })
         }
         _ => answers::error(id, answers::METHOD_NOT_FOUND, &format!("Method not found: {method}")),
     };
     answer_envelope(200, reply)
+}
+
+/// What the assistant or the person is answered, from the answer of the
+/// action the server ran.
+fn relay(answered: Answered) -> ! {
+    // A held call answers with what the assistant is told.
+    if answered.held && answered.status == 200 {
+        let told = serde_json::from_str(&answered.body).unwrap_or(Value::Null);
+        answer_envelope(200, answers::result(answered.rpc_id, told));
+    }
+    // A confirmed call the route refused did not run, and its entry says
+    // why, as under `corvid serve`: the person, or the inputs it was held
+    // with, which are answered as a conflict.
+    if let Some(confirmed) = &answered.confirmed {
+        let body: Value = serde_json::from_str(&answered.body).unwrap_or(Value::Null);
+        let (status, reason) = if answered.caller_refused {
+            (answered.status, "the person may no longer call it")
+        } else {
+            (409, "its inputs no longer read as the action's")
+        };
+        did_not_run(confirmed, reason);
+        answer_envelope(status, body);
+    }
+    answer_envelope(200, answers::result(answered.rpc_id, answers::tool_result(&answered.action, answered.status, answered.body.as_bytes())))
+}
+
+/// The person decides their assistant's held call, by the code `corvid
+/// serve` decides it with. Only the person it was asked of may decide.
+fn decide(table: &RouteTable, decision: &Decide, credentials: Credentials) -> ! {
+    let signed_in = PolicyEntry { authenticated: true, roles: Vec::new(), permissions: Vec::new() };
+    let caller = authorize(table, &signed_in, &format!("POST /__confirmations/{}", decision.id), credentials);
+    let store = super::action_endpoint_exports::activity_store().unwrap_or_else(|error| super::route_runner_exports::stop(error));
+    let (decided, done) = crate::assistant_confirmations::decide(&store, &session_store(), &decision.id, &caller.actor.id, &caller.actor.tenant_id, decision.confirm, now_ms());
+    told(done);
+    let pending = match decided {
+        crate::assistant_confirmations::Decided::Answered(answer) => answer_envelope(answer.status, answer.body.unwrap_or(Value::Null)),
+        crate::assistant_confirmations::Decided::Run(pending) => pending,
+    };
+    let confirmed = ConfirmedCall { id: pending.id.clone(), activity: pending.activity.clone() };
+    if !table.assistant_tools.iter().any(|tool| tool.name == pending.action) {
+        did_not_run(&confirmed, "the action is no longer offered to assistants");
+        answer_envelope(404, json!({ "error": "unknown_confirmation" }));
+    }
+    run_action(&RunAction { action: pending.action, arguments: pending.inputs, rpc_id: Value::Null, hold: None, confirmed: Some(confirmed) })
+}
+
+/// Record that a confirmed call did not run, and why.
+fn did_not_run(confirmed: &ConfirmedCall, reason: &str) {
+    let Ok(store) = super::action_endpoint_exports::activity_store() else { return };
+    if let Some(failure) = crate::assistant_confirmations::did_not_run(&store, confirmed.activity.as_deref(), reason, now_ms()) {
+        eprintln!("corvid: the activity store failed: {failure}");
+    }
+}
+
+/// Trace what a decision did, and report a record that could not be written.
+fn told(done: crate::delegation_grants::Done) {
+    if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
+        for (event, trace) in done.traces {
+            runtime.emit_host_event(event, trace);
+        }
+    }
+    for failure in done.store_failures {
+        eprintln!("corvid: the activity store failed: {failure}");
+    }
 }
 
 /// Ask the server to run the action, and end the run.
