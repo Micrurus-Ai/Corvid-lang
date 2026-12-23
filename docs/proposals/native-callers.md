@@ -146,7 +146,7 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
   - [x] `retries answered for:` and its store of answers, done 2026-12-22 (#1166, and #1188 for a server that keeps nothing). A keyed call to an action that answers a stream is refused, `400 retry_key_on_a_stream`; `corvid serve`'s half of that refusal is still open.
   - [x] An action that answers a stream, recorded by how its stream ended, done 2026-12-22 (#1175).
   - [ ] A page in answer to a browser's form, with the built server's pages for failures.
-  - [ ] `/mcp` and the confirmation routes. (`POST /__activity/<id>/undo` is served, NC-4d.)
+  - [ ] `/mcp` and the confirmation routes, designed in [a built server serves assistants](built-servers-serve-assistants.md). (`POST /__activity/<id>/undo` is served, NC-4d.)
   - [ ] A form whose record holds a field no text can carry is refused at that field, before the refinements of the fields ahead of it are held; serve holds them in order. Both refuse the form; they can name different fields.
 
 **Alternatives considered.**
