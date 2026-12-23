@@ -145,6 +145,8 @@ The built program reads the `corvid.toml` beside it and answers from the `answer
 - `CORVID_ANSWERS=live` asks the model its settings name (`CORVID_MODEL` and the provider's key), as `corvid run --live` does. `CORVID_ANSWERS=recorded` answers from the recordings.
 - `CORVID_RECORDED_ANSWERS_DIR=<folder>` answers from that folder instead of the one beside the binary.
 
+A built library reads only the `corvid.toml` its host names with `CORVID_CONFIG`, so it answers from the `answers/` beside that file when the file says `answers = "recorded"`.
+
 A built program whose recordings were left behind refuses each question, naming the file it looked in. It never asks a live model instead. `CORVID_CONFIG` names a different `corvid.toml`; the recordings are then the `answers/` beside that file.
 
 ## Changing answers while a server runs

@@ -14,7 +14,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::approvals::{ProgrammaticApprover, StdinApprover};
-use crate::llm::mock::EnvVarMockAdapter;
 use crate::redact::RedactionSet;
 use crate::runtime::{Runtime, RuntimeBuilder};
 use crate::tracing::{fresh_run_id, Tracer};
@@ -267,9 +266,6 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
             crate::catalog_c_api::decide_registered_approval(req)
         })));
 
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        b = b.default_model(&model);
-    }
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {
             b = b.rollout_seed(parsed);
@@ -293,10 +289,12 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
             b = b.replay_from(PathBuf::from(path));
         }
     }
-    if std::env::var("CORVID_TEST_MOCK_LLM").ok().as_deref() == Some("1") {
-        b = b.llm(Arc::new(EnvVarMockAdapter::from_env()));
-    }
-    b = crate::llm::providers::with_providers_from_env(b);
+    // The models, through the one wiring a built program and the
+    // interpreter take: the test stand-in, the recorded answers the
+    // configuration its host names chose, `CORVID_MODEL`, then every
+    // provider.
+    let recorded = crate::llm::answer_source::recorded_answers_for_library().map_err(|reason| format!("corvid: {reason}"))?;
+    b = crate::llm::providers::with_model_wiring(b, recorded);
 
     if let Ok(spec) = std::env::var("CORVID_TEST_MOCK_INT_TOOLS") {
         for pair in spec.split(';') {
