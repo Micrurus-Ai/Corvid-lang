@@ -184,6 +184,8 @@ pub(super) fn render_axum_server_source(
     let handler_not_started_detail = format!("{:?}", handler_not_started().detail);
     let (timeout_before, timeout_after) = (format!("{:?}", TIMEOUT_DETAIL[0]), format!("{:?}", TIMEOUT_DETAIL[1]));
     let body_limit = crate::request_limits::REQUEST_BODY_LIMIT_BYTES;
+    let drain_bytes = crate::request_limits::REFUSED_BODY_DRAIN_BYTES;
+    let drain_millis = crate::request_limits::REFUSED_BODY_DRAIN_MILLIS;
     // What the route runner tells the server, from the runtime that says it.
     let bad_request_exit = corvid_runtime::ffi_bridge::BAD_REQUEST_EXIT;
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
@@ -422,6 +424,11 @@ const HANDLER_TIMEOUT_DETAIL: [&str; 2] = [{timeout_before}, {timeout_after}];
 // The largest body either Corvid server reads
 // (`corvid_driver::request_limits`).
 const MAX_REQUEST_BYTES: usize = {body_limit};
+/// How much of a body too large to read is still taken, and dropped,
+/// before it is answered `413`, and for how long
+/// (`corvid_driver::request_limits`).
+const REFUSED_BODY_DRAIN_BYTES: usize = {drain_bytes};
+const REFUSED_BODY_DRAIN_MILLIS: u64 = {drain_millis};
 // Mirrors `corvid-runtime::auth::csrf` (the canonical
 // implementation + adversarial tests live there). Inlined here
 // so the rendered server stays standalone; the `build_server`
@@ -1251,6 +1258,9 @@ async fn handle_app(
     // its reader enforces as the body arrives, as under `corvid serve`.
     let to_an_upload = || match_route(&path).into_iter().any(|(index, _)| ROUTES[index].0 == method.as_str() && ROUTES[index].3 == "upload");
     if content_length > MAX_REQUEST_BYTES && !to_an_upload() {{
+        if content_length <= REFUSED_BODY_DRAIN_BYTES {{
+            drain(request.into_body().into_data_stream(), 0).await;
+        }}
         return error_response(
             state,
             413,
@@ -1292,7 +1302,7 @@ async fn handle_app(
             }};
             // The form posted to the development sign-in page.
             if route == "dev" && method == Method::POST {{
-                match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+                match read_body(request.into_body()).await {{
                     Ok(bytes) => sign_in["body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
                     Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
                 }}
@@ -1326,7 +1336,7 @@ async fn handle_app(
             // A form from the reviewer's page carries its CSRF token in its
             // text, which the runner reads it from.
             if form {{
-                match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+                match read_body(request.into_body()).await {{
                     Ok(bytes) => asked["form_body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
                     Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
                 }}
@@ -1358,7 +1368,7 @@ async fn handle_app(
             }};
             // The body follows the request's line, as it arrived.
             let mut payload = format!("{{asked}}\n").into_bytes();
-            match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+            match read_body(request.into_body()).await {{
                 Ok(bytes) => payload.extend_from_slice(&bytes),
                 Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
             }}
@@ -1471,7 +1481,7 @@ async fn handle_app(
         }});
         Some(Given::Streamed(format!("{{media_type}}\n").into_bytes(), chunks))
     }} else {{
-        match axum::body::to_bytes(request.into_body(), MAX_REQUEST_BYTES).await {{
+        match read_body(request.into_body()).await {{
             Ok(bytes) => Some(Given::Whole(bytes.to_vec())),
             Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
         }}
@@ -1955,6 +1965,42 @@ fn approvals_route(path: &str) -> Option<(&'static str, Option<String>, Method)>
     .find_map(|(pattern, asked, method)| {{
         route_path::reaches(pattern, path).map(|named| (asked, named.into_iter().next().map(|(_, id)| id), method))
     }})
+}}
+
+/// A request's whole body, when it is no larger than this server reads.
+/// Past that, what is still arriving is taken and dropped, up to a bound
+/// (`drain`), so the `413` that answers it reaches the client.
+async fn read_body(body: axum::body::Body) -> Result<axum::body::Bytes, ()> {{
+    use tokio_stream::StreamExt;
+    let mut stream = body.into_data_stream();
+    let mut kept: Vec<u8> = Vec::new();
+    while let Some(chunk) = stream.next().await {{
+        let chunk = chunk.map_err(|_| ())?;
+        if kept.len() + chunk.len() > MAX_REQUEST_BYTES {{
+            drain(stream, kept.len() + chunk.len()).await;
+            return Err(());
+        }}
+        kept.extend_from_slice(&chunk);
+    }}
+    Ok(kept.into())
+}}
+
+/// Take and drop what is still arriving of a body this server refuses, up
+/// to `REFUSED_BODY_DRAIN_BYTES` in all and for at most
+/// `REFUSED_BODY_DRAIN_MILLIS`. Answering while it arrives would close the
+/// connection under the client: its next write fails, and on Windows the
+/// close is a reset that can lose the answer.
+async fn drain(mut stream: axum::body::BodyDataStream, mut taken: usize) {{
+    use tokio_stream::StreamExt;
+    let reading = async {{
+        while taken <= REFUSED_BODY_DRAIN_BYTES {{
+            match stream.next().await {{
+                Some(Ok(chunk)) => taken += chunk.len(),
+                _ => break,
+            }}
+        }}
+    }};
+    let _ = tokio::time::timeout(Duration::from_millis(REFUSED_BODY_DRAIN_MILLIS), reading).await;
 }}
 
 /// The grant route `path` names: whether it names one grant, and which.
