@@ -138,6 +138,13 @@ pub(crate) fn lower_file(
         .iter()
         .map(|action| (action.agent, serde_json::json!({ "action": action.name, "roles": action.policy.roles, "permissions": action.policy.permissions }).to_string()))
         .collect();
+    // An action whose `@approval` declares a risk shows it on every approval
+    // card while its agent runs, as the interpreter does.
+    runtime.declared_risks = ir
+        .actions
+        .iter()
+        .filter_map(|action| Some((action.agent, action.approval.as_ref()?.risk.clone())))
+        .collect();
     // Library targets (cdylib/staticlib) dispatch tool calls through the
     // runtime registry; native binaries call the linked tool wrapper.
     runtime.tools_via_registry = tools_via_registry;

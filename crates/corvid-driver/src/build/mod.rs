@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 mod models_beside;
 pub(crate) use models_beside::place_models_beside;
+mod answers_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
@@ -190,15 +191,15 @@ fn build_native_entry(
                 crate::native_ability::native_refusal(judged, tools_supplied)
             };
             // The message says where, and the diagnostic points there.
-            if let Err((reason, place)) = refusal.map_err(|refusal| (refusal.describe(judged, &source), refusal.place_in(judged, &source))) {
+            if let Err((reason, place)) = refusal.map_err(|refusal| (refusal.describe(judged, source_path, &source), refusal.location(judged, &source))) {
                 return Ok(NativeBuildOutput {
                     source,
                     output_path: None,
                     server_routes: Vec::new(),
                     checks_tables: false,
                     diagnostics: vec![Diagnostic {
-                        origin: None,
-                        span: place.unwrap_or(corvid_ast::Span::new(0, 0)),
+                        origin: place.as_ref().and_then(|located| Some((located.module.clone()?, located.source.clone()))),
+                        span: place.map_or(corvid_ast::Span::new(0, 0), |located| located.span),
                         message: format!("`{}` cannot be built as native code yet: {reason}", source_path.display()),
                         hint: Some(
                             "run it with `corvid run`, serve it with `corvid serve`, or package it with `corvid build --target web`".into(),
@@ -260,6 +261,10 @@ fn build_native_entry(
             }
             .map_err(native_build_failure)?;
             carry_config_beside(source_path, &produced)?;
+            // And the recordings it answers from, when its project says so.
+            if let Some(placed) = answers_beside::place_answers_beside(source_path, &produced)? {
+                eprintln!("placed answers `{}` beside the binary", placed.display());
+            }
             // The models it imports travel beside it too (NL-2b).
             for placed in place_models_beside(source_path, &ir, &produced)? {
                 eprintln!("placed model `{}` beside the binary", placed.display());

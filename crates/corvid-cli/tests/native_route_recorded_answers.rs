@@ -1,8 +1,8 @@
-//! A built server answers a prompt from a project's recorded answers when
-//! it is started with `CORVID_RECORDED_ANSWERS_DIR`, as `corvid serve`
-//! answers it from `[models] answers = "recorded"`. Started with neither a
-//! model nor the variable, its prompt fails and the log names the variable,
-//! since `CORVID_ANSWERS` and `corvid.toml` do not reach a built server
+//! A built server answers a prompt from its project's recorded answers, as
+//! `corvid serve` answers it from `[models] answers = "recorded"`: from the
+//! folder `CORVID_RECORDED_ANSWERS_DIR` names, or with none named, from the
+//! `answers/` its build placed beside it. Told `CORVID_ANSWERS=live` with no
+//! model named, its prompt fails and the log says how to choose
 //! (`docs/reference/recorded-answers.md`, "A built program or server").
 
 mod serve_support;
@@ -71,7 +71,7 @@ fn start_built(dir: &Path, env: &[(&str, &Path)], log: &Path) -> (ChildGuard, St
 }
 
 #[test]
-fn a_built_server_answers_from_recorded_answers_when_started_with_their_directory() {
+fn a_built_server_answers_from_its_projects_recorded_answers() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("corvid.toml"), "name = \"notes\"\nversion = \"0.1.0\"\n\n[models]\nanswers = \"recorded\"\n").unwrap();
     std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -103,10 +103,18 @@ fn a_built_server_answers_from_recorded_answers_when_started_with_their_director
     assert_eq!(answered, served, "the built server answers from the recordings as `corvid serve` does");
     assert!(answered.1.contains("Milk is on the list."), "{answered:?}");
 
-    // Started with neither a model nor the directory, the prompt fails and
-    // the log names the variable a built server reads.
-    let log = dir.path().join("without.log");
+    // Started with no directory, it answers from the recordings its build
+    // placed beside it, as its project says
+    // (docs/proposals/a-built-program-follows-its-answers-line.md).
+    let log = dir.path().join("beside.log");
     let (built, addr) = start_built(dir.path(), &[], &log);
+    assert_eq!(get(&addr, "/summary"), served, "the built server follows its project's answers line");
+    drop(built);
+
+    // Told by name to ask a live model, with none named, the prompt fails
+    // and the log says how to choose.
+    let log = dir.path().join("live.log");
+    let (built, addr) = start_built(dir.path(), &[("CORVID_ANSWERS", Path::new("live"))], &log);
     let (status, body) = get(&addr, "/summary");
     assert_eq!(status, 500, "{body}");
     drop(built);

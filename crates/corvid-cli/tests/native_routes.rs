@@ -280,7 +280,9 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     let order = request(&built_addr, "GET", "/orders/7?status=late&tag=a&tag=b");
     assert_eq!(serde_json::from_str::<serde_json::Value>(&order.body).unwrap(), serde_json::json!({ "id": 7, "status": "late", "tags": ["a", "b"] }));
     let page = request(&built_addr, "GET", "/");
-    assert_eq!(page.body, "<h1>Shop</h1>");
+    // A part of a page is sent as a whole page, named by its heading.
+    assert!(page.body.starts_with("<!doctype html><html><head>") && page.body.contains("<title>Shop</title>"), "{page:?}");
+    assert!(page.body.ends_with("<body><main><h1>Shop</h1></main></body></html>"), "{page:?}");
     assert!(page.content_type.starts_with("text/html"), "{page:?}");
 }
 
@@ -1585,7 +1587,9 @@ fn every_app_has_an_icon_from_both_servers() {
     let ((_served, served_addr), (_built, built_addr)) = both_servers(dir.path(), &source, &data);
     for (server, addr) in [("corvid serve", &served_addr), ("the built server", &built_addr)] {
         let answer = request(addr, "GET", FAVICON_PATH);
-        assert_eq!((answer.status, answer.body.as_str()), (200, "the author's icon"), "{server}: {answer:?}");
+        // Its text is a part of a page, sent as a whole page.
+        assert_eq!(answer.status, 200, "{server}: {answer:?}");
+        assert!(answer.body.ends_with("<body><main>the author's icon</main></body></html>"), "{server}: {answer:?}");
     }
 }
 

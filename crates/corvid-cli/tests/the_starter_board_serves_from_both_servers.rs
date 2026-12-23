@@ -1,7 +1,12 @@
 //! The board `corvid new board` makes builds as a native server, and the
 //! built server answers a morning's work on the board as `corvid serve`
 //! does: the board as an editor and a viewer see it, a card added, a card
-//! taken, a card moved, and what each refuses.
+//! taken, a card moved, and what each refuses. Then an afternoon through
+//! the board's JSON actions, as an assistant or another program calls them:
+//! the cards and the board read, a card refused for its points, a move from
+//! a stale revision answered with the conflict, a card selected, a goal
+//! planned from the recorded answers and one nobody recorded, and the board
+//! asked what to do next.
 //!
 //! The project is made once, migrated and seeded, then copied, so each
 //! server has its own database and session store holding the same rows
@@ -9,6 +14,7 @@
 
 mod serve_support;
 
+use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -86,6 +92,11 @@ fn start_built(project: &Path, data: &Path) -> (Guard, u16) {
     let mut command = Command::new(server_binary(project));
     command.envs(SERVER_ENV)
         .env("CORVID_SERVE_DATA_DIR", data)
+        // `corvid serve` answers from `answers/` as the project's
+        // `corvid.toml` says, and so does the built server, from the copy
+        // `corvid build` placed beside it: nobody tells it where they are.
+        .env_remove(corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV)
+        .env_remove("CORVID_ANSWERS")
         .env("CORVID_PORT", "0")
         .current_dir(project)
         .stderr(Stdio::inherit());
@@ -133,6 +144,47 @@ fn a_morning_on_the_board(port: u16, ada: &[(String, String)], vic: &[(String, S
     ]
 }
 
+/// Every key naming a moment is taken out: the two servers run at
+/// different times.
+fn without_times(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.retain(|key, _| !key.ends_with("_ms") && !key.ends_with("_at"));
+            map.values_mut().for_each(without_times);
+        }
+        Value::Array(items) => items.iter_mut().for_each(without_times),
+        _ => {}
+    }
+}
+
+/// An afternoon through the board's JSON actions, after the morning: what
+/// each server answers.
+fn an_afternoon_through_its_actions(port: u16, ada: &[(String, String)], vic: &[(String, String)]) -> Vec<(&'static str, u16, Value)> {
+    let mut steps = Vec::new();
+    let mut call = |step: &'static str, action: &str, input: Value, person: &[(String, String)]| {
+        let (status, _, mut answer) =
+            serve_support::request(port, "POST", &format!("/actions/{action}"), &input.to_string(), person).expect("the board answers");
+        without_times(&mut answer);
+        steps.push((step, status, answer));
+    };
+    call("the cards", "list_cards", json!({}), ada);
+    call("the board", "read_board", json!({}), ada);
+    call("a card refused for its points", "add_card", json!({ "title": "Too big", "label": "Fix", "points": 40 }), ada);
+    call("a card moved", "move_card", json!({ "card": 1, "to": "Done", "position": 0, "revision": 1 }), ada);
+    call("a move from a stale revision", "move_card", json!({ "card": 1, "to": "Planned", "position": 0, "revision": 1 }), ada);
+    call("a move of a card that is not there", "move_card", json!({ "card": 99, "to": "Done", "position": 0, "revision": 1 }), ada);
+    call("a card selected", "select_card", json!({ "card": 2 }), ada);
+    call("the board with a selection", "read_board", json!({}), ada);
+    call("a goal planned from the recorded answers", "plan_goal", json!({ "goal": "Launch the newsletter" }), ada);
+    call("a goal nobody recorded", "plan_goal", json!({ "goal": "Paint the office" }), ada);
+    call("the board asked", "ask", json!({ "message": "What should I do next?" }), ada);
+    call("the cards after it all", "list_cards", json!({}), ada);
+    call("Vic reads the cards", "list_cards", json!({}), vic);
+    call("Vic plans a goal", "plan_goal", json!({ "goal": "Launch the newsletter" }), vic);
+    call("nobody signed in", "list_cards", json!({}), &[]);
+    steps
+}
+
 #[test]
 fn the_starter_board_builds_and_serves_a_morning_as_corvid_serve_does() {
     let home = tempfile::tempdir().unwrap();
@@ -151,13 +203,13 @@ fn the_starter_board_builds_and_serves_a_morning_as_corvid_serve_does() {
     let (built_ada, built_vic) = people(&built_data);
     assert_eq!((&ada, &vic), (&built_ada, &built_vic), "the same people sign in to both");
 
-    let served = {
+    let (served, served_afternoon) = {
         let (_server, port) = start_served(&served_project, &served_data);
-        a_morning_on_the_board(port, &ada, &vic)
+        (a_morning_on_the_board(port, &ada, &vic), an_afternoon_through_its_actions(port, &ada, &vic))
     };
-    let built = {
+    let (built, built_afternoon) = {
         let (_server, port) = start_built(&built_project, &built_data);
-        a_morning_on_the_board(port, &ada, &vic)
+        (a_morning_on_the_board(port, &ada, &vic), an_afternoon_through_its_actions(port, &ada, &vic))
     };
 
     for ((what, served), (_, built)) in served.iter().zip(&built) {
@@ -176,4 +228,19 @@ fn the_starter_board_builds_and_serves_a_morning_as_corvid_serve_does() {
     let after = &answer("the board afterwards, as Ada").body;
     let done = &after[after.find("id=\"column-Done\"").expect("the Done column")..];
     assert!(done.contains("Write the notes"), "the card Ada added and moved is in Done: {after}");
+
+    for ((what, status, served), (_, built_status, built)) in served_afternoon.iter().zip(&built_afternoon) {
+        assert_eq!((built_status, built), (status, served), "{what}: the built server answered differently from `corvid serve`");
+    }
+    assert_eq!(served_afternoon.len(), built_afternoon.len());
+    let status = |what: &str| served_afternoon.iter().find(|(said, _, _)| *said == what).unwrap().1;
+    assert_eq!(status("the cards"), 200);
+    assert_eq!(status("a card refused for its points"), 400);
+    assert_eq!(status("a card moved"), 200);
+    assert_eq!(status("a move from a stale revision"), 409);
+    assert_eq!(status("a goal planned from the recorded answers"), 200);
+    assert_eq!(status("Vic plans a goal"), 403);
+    assert_eq!(status("nobody signed in"), 401);
+    let planned = &served_afternoon.iter().find(|(said, _, _)| *said == "a goal planned from the recorded answers").unwrap().2;
+    assert_eq!(planned["ok"][0]["title"], "Choose a name and a sender address", "the plan is the recorded one: {planned}");
 }

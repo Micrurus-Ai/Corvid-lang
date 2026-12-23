@@ -32,6 +32,10 @@ export function prepareRoute(
     if (query) path += "?" + query;
   }
   const headers = new Headers(withCsrf(method, defaults));
+  // A program reading a route is fetching, not opening a page: an html
+  // route then answers its part as written. A browser sets this itself
+  // (and ignores it here); Node and other runtimes need it said.
+  headers.set("sec-fetch-dest", "empty");
   if (shape.response === "stream" || shape.response === undefined) headers.set("accept", "text/event-stream");
   const value = args[next];
   let body: BodyInit | undefined;

@@ -73,7 +73,9 @@ fn send_slowly(port: u16, length: usize) -> String {
 fn both_servers_take_a_body_too_large_and_answer_413() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
-    let over = corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES + 1024 * 1024;
+    // Well past the limit, so a server that stops reading at it is caught
+    // on every system: a smaller excess fits in the system's buffers.
+    let over = corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES + 5 * 1024 * 1024;
     for (name, server) in [("corvid serve", serve(dir.path())), ("the built server", built(dir.path()))] {
         let answer = send_slowly(server.1, over);
         assert!(answer.starts_with("HTTP/1.1 413"), "{name}: {answer}");

@@ -178,7 +178,7 @@ pub fn run_with_target(
 
     // The reason in words, with the agent and line it was found at.
     let mut scan: Result<(), String> =
-        crate::native_ability::native_refusal(&ir, tools_lib.is_some()).map_err(|refusal| refusal.describe(&ir, &source));
+        crate::native_ability::native_refusal(&ir, tools_lib.is_some()).map_err(|refusal| refusal.describe(&ir, path, &source));
     // The command-line boundary's own rule: an entry agent that takes or
     // returns what native code cannot carry runs on the interpreter.
     if scan.is_ok() {
@@ -965,22 +965,8 @@ agent main() -> String:
 pub fn load_recorded_answers(
     source_path: &Path,
 ) -> Result<Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>, String> {
-    let found = load_corvid_config_with_path_for(source_path);
-    let declared = match std::env::var("CORVID_ANSWERS") {
-        Ok(value) => corvid_types::config::ModelsConfig { answers: Some(value), ..Default::default() },
-        Err(_) => found.as_ref().map(|(_, config)| config.models.clone()).unwrap_or_default(),
-    };
-    // Checked before the source: a model named for unrecorded questions
-    // in a project that does not answer from recordings is a mistake to
-    // say, not a line to ignore.
-    let unrecorded = declared.unrecorded_model()?.map(str::to_string);
-    if declared.source()? != corvid_types::config::AnswerSource::Recorded {
-        return Ok(None);
-    }
-    Ok(Some(std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::for_project(
-        answers_dir_for(source_path),
-        unrecorded.as_deref(),
-    ))))
+    let declared = load_corvid_config_with_path_for(source_path).map(|(_, config)| config.models).unwrap_or_default();
+    corvid_runtime::llm::answer_source::recorded_answers_for(declared, answers_dir_for(source_path))
 }
 
 /// B21: where a project's recorded answers live: `answers/` beside

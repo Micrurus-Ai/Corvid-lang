@@ -2,11 +2,13 @@
 
 AGENTS.md ("Accessible by default") promises that the built-in look keeps
 text at readable contrast in light and dark, and shows where focus is. This
-draws the elements `std:ui` writes with `page-look.css` and holds it to both:
+draws the elements `std:ui` writes with `page-look.css` and holds it to these:
 
 - text, placeholders included, is at 4.5:1 or more against what is behind it;
 - a focused control has an outline at 3:1 or more, which high-contrast mode
-  keeps (it removes shadows).
+  keeps (it removes shadows);
+- a link in a sentence is underlined, so it is told from the words around
+  it by more than its colour, and a link in a page's navigation is not.
 
 It needs no Corvid binary. It checks the stylesheet, not a served page.
 
@@ -22,7 +24,7 @@ LOOK = Path(__file__).resolve().parents[1] / "crates/corvid-runtime/src/page-loo
 # One of each element whose text the stylesheet colours, in the shapes
 # std/ui.cor writes.
 PAGE = """<header>Site</header><main><h1>Board</h1><p>Tell the board what changed.</p><h4>Minor</h4><small>3 points</small>
-<a href="#">A link</a><figure><svg width="9" height="9"></svg><figcaption>Figure words</figcaption></figure>
+<a href="#">A link</a><p>Read <a href="#" id="in-a-sentence">the guide</a> before you start.</p><nav aria-label="Pages"><a href="#" id="in-navigation">Home</a></nav><figure><svg width="9" height="9"></svg><figcaption>Figure words</figcaption></figure>
 <table><caption>Orders</caption><thead><tr><th>Name</th></tr></thead><tbody><tr><td>Cell</td></tr></tbody></table><dl><dt>When</dt><dd>Today</dd></dl>
 <section><h2>Column</h2><section><h2>Card</h2><p>Planned, position 1</p><mark>Selected</mark><form method="post"><button type="submit">Move</button></form></section></section>
 <span data-corvid-tag="blue">Feature</span><span data-corvid-tag="green">Research</span><span data-corvid-tag="amber">Fix</span><span data-corvid-tag="violet">Other</span><span data-corvid-tag="grey">Chore</span>
@@ -82,6 +84,14 @@ def problems(page, scheme):
         ratio = control.evaluate(FOCUS)
         if ratio < 3:
             found.append(f"{scheme}: `{what}` shows focus at {ratio:.2f}:1, below 3:1 (0 is no outline)")
+    # A link in a sentence is told from the words around it by more than its
+    # colour (WCAG 1.4.1), so it is underlined. A link in a page's navigation
+    # stands on its own and is not.
+    underline = "el => getComputedStyle(el).textDecorationLine"
+    if "underline" not in page.locator("#in-a-sentence").evaluate(underline):
+        found.append(f"{scheme}: a link in a sentence is not underlined, so only its colour tells it from the words around it")
+    if page.locator("#in-navigation").evaluate(underline) != "none":
+        found.append(f"{scheme}: a link in a page's navigation is underlined before it is pointed at")
     # A date field's calendar button is reached by Tab after its day, month
     # and year. The field holds focus but no longer matches `:focus`, so it
     # must still show where focus is.
@@ -114,7 +124,7 @@ def main():
         browser.close()
     if found:
         raise SystemExit("\n".join(found))
-    print("page look: text is readable and focus is shown, in light and dark")
+    print("page look: text is readable, focus is shown and a link in a sentence is underlined, in light and dark")
 
 
 if __name__ == "__main__":
