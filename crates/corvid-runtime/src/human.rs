@@ -181,8 +181,9 @@ fn parse_human_value(raw: &str, expected_type: &str) -> Result<Value, RuntimeErr
             .parse::<i64>()
             .map(Value::from)
             .map_err(|err| RuntimeError::Other(format!("invalid Int input: {err}"))),
-        "Float" => raw
-            .parse::<f64>()
+        // Read as `parse_float` reads text, so a person's answer never
+        // becomes NaN or an infinity.
+        "Float" => crate::string::parse_float(raw)
             .map(Value::from)
             .map_err(|err| RuntimeError::Other(format!("invalid Float input: {err}"))),
         "Bool" => match raw.to_ascii_lowercase().as_str() {
@@ -197,5 +198,22 @@ fn parse_human_value(raw: &str, expected_type: &str) -> Result<Value, RuntimeErr
                 "expected JSON for `{expected_type}` human input: {err}"
             ))
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A person's answer for a `Float` is read as `parse_float` reads text:
+    /// never as NaN or an infinity, and a leading `+` is a sign.
+    #[test]
+    fn a_float_answer_is_read_as_parse_float_reads_text() {
+        assert_eq!(parse_human_value("2.5", "Float").ok(), Some(Value::from(2.5)));
+        assert_eq!(parse_human_value("+5", "Float").ok(), Some(Value::from(5.0)));
+        for typed in ["nan", "inf", "-Infinity", "1e400", "1e-500"] {
+            let refused = parse_human_value(typed, "Float").expect_err(typed).to_string();
+            assert!(refused.contains("invalid Float input: ") && refused.contains(&format!("`{typed}`")), "{typed}: {refused}");
+        }
     }
 }

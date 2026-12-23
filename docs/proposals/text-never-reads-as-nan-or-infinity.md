@@ -1,6 +1,6 @@
 # Text never reads as NaN or an infinity
 
-Status: Proposed 2026-12-23; waiting for the owner's written approval (a change to what a correct program reads). Readiness item 243. It also decides the case [a `Float` too small to hold is refused](a-float-too-small-to-hold-is-refused.md) left to this item: a program's own `"1e-500".parse_float()`.
+Status: proposed and built 2026-12-23 (#1223), on both engines. Readiness item 243. It changes what a correct program reads, so under [What may change](../stability.md) it needed the owner's written approval: the owner approved it on 2026-12-23, to ship in 0.2.7 without a warning release, and decided that a leading `+` is a number's sign everywhere a `Float` is read from text (see [A leading `+`](#a-leading-)). It also decides the case [a `Float` too small to hold is refused](a-float-too-small-to-hold-is-refused.md) left to this item: a program's own `"1e-500".parse_float()`.
 
 ## The problem
 
@@ -39,7 +39,7 @@ Every other place Corvid reads a `Float` from outside text already refuses all f
 | Text | Today | Proposed |
 | --- | --- | --- |
 | `2.5`, ` 7 `, `.5`, `1.`, `-0.0`, `1e3`, `1e-320` | the number | the number, unchanged |
-| `+5`, `+2.5` | the number | the number, unchanged (see open question 2) |
+| `+5`, `+2.5` | the number | the number, unchanged (see [A leading `+`](#a-leading-)) |
 | `nan`, `inf`, `infinity`, in any case, with or without a sign | NaN or an infinity | `Err("not a number: `inf`")`, the error `abc` gets today |
 | `1e400`, `-1e400` | an infinity | `Err("too large for a Float: `1e400`. Write a number between -1.7976931348623157e308 and 1.7976931348623157e308.")` |
 | `1e-500`, `-2e-324` | `0.0` or `-0.0` | `Err("too near zero for a Float: `1e-500`. Write 0, or a number no nearer to zero than 5e-324.")` |
@@ -47,6 +47,12 @@ Every other place Corvid reads a `Float` from outside text already refuses all f
 - **Why `nan` and `inf` get the same error as `abc`.** To a `Float` read from text they are not numbers, and `not a number: `<text>`` already says so. A program that matches the error's start, or shows it to a person, keeps working and keeps reading plainly.
 - **The two new sentences are the ones a server already says** for the same number in a query or a form (`refusal_words.rs`, `NumberInRange` and `NumberNotNearZero`), with the text named in front, as `parse_float`'s errors always name it. One wording, from one place.
 - **The signature does not change**: still `String.parse_float() -> Result<Float, String>`. A program already handles `Err`, because `"abc"` and `""` were always errors.
+
+### A leading `+`
+
+`"+5".parse_float()` read `5.0`, and a query, a form, a path or a flag of `corvid act` refused `+5` for a `Float` with "Write a number.", which is wrong advice to a person who wrote one. The owner decided on 2026-12-23 that both take it: **one leading `+` is a number's sign**, in `number_text::float`, so `parse_float` and every reading of request text agree because they are the same function. A second sign (`++5`, `+-5`), or a `+` before something that is not a number (`+inf`, `+`), is not a number. A form and a query write the sign as `%2B`, since a bare `+` in them means a space; a browser does that by itself.
+
+A JSON body is unchanged: JSON has no leading `+`, and the JSON reader refuses it before any field is read. An `Int` read from request text still refuses `+7`; that is a separate decision, readiness item 319.
 
 ### A program that means infinity
 
@@ -66,7 +72,7 @@ A file that writes `inf` for "no limit" is read the same way, with `"inf"` in pl
 | Where | Reads through | Proposed |
 | --- | --- | --- |
 | `text.parse_float()`, both engines | `corvid_runtime::string::parse_float` | changes, as above |
-| A query, a form, a path, a flag of `corvid act` | `number_text::float` | unchanged; already refuses |
+| A query, a form, a path, a flag of `corvid act` | `number_text::float` | already refuses these; now takes a leading `+` |
 | A JSON body, `--json`, `T.from_json(text)`, a model's typed answer | the JSON reader | unchanged; JSON has no NaN or infinity |
 | A person's answer to `ask` for a `Float` (standard input) | its own `raw.parse::<f64>()` in `corvid-runtime/src/human.rs` | reads through `parse_float`, so `nan` there is refused too |
 
@@ -99,7 +105,7 @@ The proof is the existing both-engine test, `crates/corvid-codegen-cl/tests/pari
 
 Under [What may change](../stability.md), this is a **change of meaning**: a program that calls `"inf".parse_float()` today gets `Ok(inf)`, and after this change gets `Err`. No reference page promised the old answer (`functions.md` says only `Result<Float, String>`, and the book shows `"2.5"`), so a case can be made that it is a new refusal of a mistake. But a program that read `inf` on purpose was correct by what it was given, so this proposal treats it as the stricter kind:
 
-- **The owner approves it in writing**, on this proposal, before it is built.
+- **The owner approves it in writing**, on this proposal, before it is built. Approved 2026-12-23, to ship in 0.2.7 without a warning release.
 - **Run against this repository's programs**, as the page asks: no example, recipe, reference application or book page calls `parse_float` on anything but `"2.5"`. The tests that change are `parity/reading_numbers.rs` (the lines above) and none other found by `git grep parse_float` on 2026-12-23.
 - **A warning in the release before** is asked for "wherever the compiler can see the affected code". The compiler cannot see the text a program reads at run time, so there is nothing for a warning to point at. The owner decides whether it ships in 0.2.7 without a warning release, as [a part of a page is sent as a page](a-part-of-a-page-is-sent-as-a-page.md) did.
 - **Release notes**, `docs/releases/next-text-never-reads-as-nan-or-infinity.md`, under "What changed meaning", with this heading and body:
@@ -112,18 +118,18 @@ Under [What may change](../stability.md), this is a **change of meaning**: a pro
 
 ## Slices
 
-1. **`parse_float` reads through `number_text::float`**, on both engines, with the two sentences, the parity test's new lines, the release note and a learnings entry. One pull request; it is one function.
-2. **`ask` for a `Float` reads through `parse_float`**, with a test that `nan` typed at the prompt is refused. Small enough to go in slice 1 if the owner prefers.
+1. **`parse_float` reads through `number_text::float`**, on both engines, with the two sentences, the parity test's new lines, the release note and a learnings entry; `number_text::float` takes one leading `+`. Built in #1223.
+2. **`ask` for a `Float` reads through `parse_float`**, with a test that `nan` typed at the prompt is refused. Built in the same pull request.
 
 ## Out of scope
 
-- **Arithmetic that makes NaN or an infinity.** `1.0 / 0.0` is an infinity, `0.0 / 0.0` and `inf - inf` are NaN, and `x.pow(0.5)` with `x = -1.0` is NaN, on both engines (`float_arith` in `corvid-vm/src/interp/expr.rs` follows IEEE 754 and says so; the native code emits a plain `fdiv`). Only `sqrt` of a negative number stops. So NaN can still be made inside a program; this proposal only stops it coming in from text. It is a larger decision (it changes what correct programs compute) and is to be filed as its own item.
+- **Arithmetic that makes NaN or an infinity.** `1.0 / 0.0` is an infinity, `0.0 / 0.0` and `inf - inf` are NaN, and `x.pow(0.5)` with `x = -1.0` is NaN, on both engines (`float_arith` in `corvid-vm/src/interp/expr.rs` follows IEEE 754 and says so; the native code emits a plain `fdiv`). Only `sqrt` of a negative number stops. So NaN can still be made inside a program; this proposal only stops it coming in from text. It is a larger decision (it changes what correct programs compute) and is readiness item 317.
 - **A NaN shown to a model.** A `Float` interpolated into a prompt is written as JSON number text, and NaN is written `null` (`number_text::float_json`), on both engines. That is where arithmetic's NaN surfaces; it belongs with the item above.
 - **An infinity or NaN literal, or named constants** such as `Float.infinity`. Not added; "no limit" is an `Option`.
-- **Whether a leading `+` is a number.** `parse_float` keeps reading `+5`; request text refuses it. See open question 2.
+- **A leading `+` on an `Int` in request text** (`?count=+7` is refused, while `"+7".parse_int()` reads `7`). Readiness item 319.
 
-## Open questions for the owner
+## The owner's decisions, 2026-12-23
 
-1. **Approve the change of meaning**, and say whether it ships in 0.2.7 without a warning release, since no warning can point at text read at run time.
-2. **A leading `+`.** This proposal keeps `"+5".parse_float()` reading `5.0`, so the only texts that change are the five kinds above; `parse_float` takes the `+` off before calling `number_text::float`. A query or form refuses `+5` today. Should the two agree, and which way?
-3. **Arithmetic's NaN** (the first item under Out of scope): file it as its own readiness item now, to be decided in its own proposal.
+1. **The change of meaning is approved**, to ship in 0.2.7 without a warning release, since no warning can point at text read at run time.
+2. **A leading `+`: both take it.** `parse_float` keeps reading `+5`, and a query, a form, a path and a flag of `corvid act` now take it too, through `number_text::float`.
+3. **Arithmetic's NaN** is readiness item 317, to be decided in its own proposal.
