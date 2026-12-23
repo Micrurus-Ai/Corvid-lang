@@ -1,6 +1,6 @@
 # A built program follows its project's `answers` line
 
-**Status:** proposed 2026-12-23. Nothing built yet. Market-readiness item 300.
+**Status:** built 2026-12-23 for built programs and built servers; libraries are the open slice. Market-readiness item 300.
 
 ## The problem
 
@@ -38,18 +38,19 @@ $ ./target/release/main            # answers from target/release/answers/
 $ CORVID_ANSWERS=live ./target/release/main   # asks a live model, by name
 ```
 
-1. **The setting is embedded in the build.** For a project that answers from recordings, `corvid build` writes a small declaration into the program: answers are recorded, plus the model named for unrecorded questions, if any. The program registers it with the runtime before the runtime starts, as it already does for its `traces:` declaration (`corvid_register_traces`). Every native target carries it: a built program, a built server's route runner and job runner, and a library. The build cache's key includes the declaration, so changing the line rebuilds.
-2. **The recordings are placed beside the binary.** `corvid build` copies `answers/` to `answers/` next to the binary it makes, as it already places a program's local models there (`place_models_beside`). At run time, the program reads them relative to its own executable.
-3. **The person starting it may choose by name.** `CORVID_ANSWERS=live` or `CORVID_ANSWERS=recorded` overrides the embedded line, exactly as it does for `corvid run` (`load_recorded_answers` reads the same variable). `CORVID_RECORDED_ANSWERS_DIR` still names a different folder for the recordings. Both variables keep the meaning they have today.
-4. **Missing recordings stop the program at start.** A program built to answer from recordings that finds no `answers/` beside itself, and is not told otherwise, stops before it serves anything. The message names the folder it looked for and the two variables. It never falls through to a live model.
-5. **A project that says `live`**, or has no `answers` line, builds exactly as today. Nothing is embedded and nothing is placed.
+1. **The setting travels in the `corvid.toml` the program already carries.** `corvid build` has copied the project's `corvid.toml` beside every native binary since the configuration-location work ([config-location](config-location.md)), and the binary reads its model prices from that file, or from the one `CORVID_CONFIG` names. It now reads `[models] answers` and `unrecorded` from the same file. No new embedded declaration is needed, and a binary and its configuration cannot disagree about which file they read.
+2. **The recordings are placed beside the binary.** For a recorded project, `corvid build` copies `answers/` to `answers/` next to the binary, as it already places a program's local models there. It replaces an earlier build's copy, so an answer the project removed is not served. The program reads the `answers/` beside the configuration it carries.
+3. **The person starting it may choose by name.** `CORVID_ANSWERS=live` or `CORVID_ANSWERS=recorded` overrides the line, exactly as it does for `corvid run`. `CORVID_RECORDED_ANSWERS_DIR` still names a different folder. Both keep the meaning they have today.
+4. **Recordings left behind are refused by name.** A program built to answer from recordings, started without its `answers/`, refuses each question and names the file it looked in. It never falls through to a live model. It does not stop at start: a program that asks no model would then refuse to run for nothing.
+5. **A project that says `live`**, or has no `answers` line, builds exactly as today, and nothing is placed.
 6. **`corvid run` keeps pointing its binary at the project's own `answers/`**, so an answer pasted in while developing is read on the next call, as on the interpreter.
-7. **The built server's start line** says where answers come from. It now reads that from the registered declaration, through the same `model_answers_line` that `corvid serve` uses. No answer under `corvid serve` changes.
+7. **One decision, one place.** `corvid_runtime::llm::answer_source` decides where answers come from. `corvid run`, `corvid serve` and `corvid test` call it with the project's `[models]`; a built program calls it with the `[models]` it carries. The built server's start line reads it too, through the same `model_answers_line` that `corvid serve` uses. No answer under `corvid serve` changes.
 8. **`corvid build`'s note is removed.** It described the gap this design closes.
 
 ## Alternatives considered
 
 - **Embed the recordings in the binary.** This gives one file to deploy. It was rejected because recordings change after a build: the missing-answer message tells the developer to paste a line into a file, and the reader picks up a changed file on the next call. Embedded recordings cannot be added to, so a missing answer would need a rebuild.
+- **Embed the setting in the binary, as `traces:` is.** It was rejected once the carried `corvid.toml` was found: that file already reaches every native target and is what the binary reads its prices from, so embedding would make a second copy of the same setting that could disagree with it.
 - **Bake in the project's absolute path to `answers/`.** It was rejected because it breaks the moment the binary moves to another machine.
 - **Leave it to the environment, and improve the note.** This is today's behaviour. It was rejected because the cost choice should come from the source, not from whoever remembers a variable.
 - **Refuse to build a recorded project.** It was rejected because the starter is a recorded project, and building it must work.
@@ -66,15 +67,8 @@ This changes what a correct program does: a built binary of a recorded project n
 
 ## Slices
 
-1. **Built programs.**
-   - The runtime's registration call, and the code generator's call to it before the runtime starts.
-   - The driver hands the code generator the project's declaration and puts it in the cache key; `corvid build` places `answers/`.
-   - The runtime picks its answer source from the override, then the declaration, then today's behaviour; it stops at start when the recordings are missing.
-   - Test: one program runs under `--target interpreter` and `--target native`, with `CORVID_MODEL` set and no `CORVID_RECORDED_ANSWERS_DIR`. Both answer from the recordings; `CORVID_ANSWERS=live` changes both alike; a binary moved away from its `answers/` stops by name.
-2. **Built servers.**
-   - Route runners and job runners carry the declaration; the server places `answers/` beside itself; the start line reads the declaration.
-   - Test: `the_starter_board_serves_from_both_servers` starts the built board without `CORVID_RECORDED_ANSWERS_DIR`.
-3. **Libraries.** A library registers the declaration in `corvid_library_declare`, and finds its recordings beside the library file.
+1. **Built programs and built servers** (built). `answer_source` is shared by the driver and the runtime; `corvid build` places `answers/`; the built server's start line reads the same decision. Held by `a_built_program_follows_its_answers_line`, which runs the starter on the interpreter and as a built program, started elsewhere with a live model named, and compares their answers. It also checks that `CORVID_ANSWERS=live` changes both alike, and that a binary moved without its recordings refuses by name. `native_route_recorded_answers` holds the built server to `corvid serve`'s answer with no folder named.
+2. **Libraries.** A library reads only `CORVID_CONFIG` today (config location). It should follow the same line, with its recordings beside that file, and `corvid build` should place `answers/` beside the library.
 
 ## Not in scope
 
