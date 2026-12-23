@@ -129,3 +129,18 @@ fn float_literals_with_exponents() {
         true,
     );
 }
+
+/// `%` on two `Float`s is the exact remainder on both tiers. Native code
+/// computed `a - trunc(a / b) * b`, which rounds the quotient first: it
+/// gave `0.0` for `1e17 % 3.0` (the exact answer is `1.0`), lost the sign
+/// of `-0.0`, and overflowed in the division for `1e308 % 1e-10`.
+#[test]
+fn float_remainder_is_exact_on_both_tiers() {
+    let text = assert_parity_text(
+        "agent f() -> String:\n    big = 1e17 % 3.0\n    a = (-7.5) % 2.0\n    b = 7.5 % (-2.0)\n    c = (-7.5) % (-2.0)\n    d = 5.5 % 2.5\n    e = (-0.0) % 1.0\n    g = 1e308 % 1e-10\n    return big.to_string() + \" \" + a.to_string() + \" \" + b.to_string() + \" \" + c.to_string() + \" \" + d.to_string() + \" \" + e.to_string() + \" \" + g.to_string()\n",
+    );
+    let words: Vec<&str> = text.split(' ').collect();
+    assert_eq!(&words[..6], ["1.0", "-1.5", "1.5", "-1.5", "0.5", "-0.0"], "{text}");
+    let tiny: f64 = words[6].parse().expect("a number");
+    assert!(tiny.is_finite() && (0.0..1e-10).contains(&tiny), "1e308 % 1e-10 is a finite remainder below the divisor, got {text}");
+}
