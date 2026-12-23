@@ -3,7 +3,8 @@ keyboard or a screen reader would meet.
 
 Each page is opened in Chromium in a light and in a dark colour scheme,
 checked with axe-core, and walked with Tab to find any control that takes
-focus without showing it.
+focus without showing it. Focus is followed into a component's open shadow
+root, so a component is judged by the control inside it that has focus.
 
     # One app that is already running:
     python scripts/accessibility_walk.py --url http://127.0.0.1:8080
@@ -46,7 +47,6 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-from axe_playwright_python.sync_playwright import Axe
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,20 +54,37 @@ MOST_PAGES = 40
 SKIPPED_ROUTES = ("/.well-known", "/openapi", "/auth/", "/__", "{")
 
 
+# The control that holds focus, and whether focus is drawn on it.
+#
+# A component that keeps its controls in an open shadow root (the booking
+# example's `<calendar-date>`) is what `document.activeElement` names when
+# a day inside it has focus. So focus is followed down through each open
+# shadow root to the element that really holds it, and focus counts as
+# drawn when that element shows an outline or a shadow, or when the
+# component around it does (its own `:focus-within` style). For an element
+# with no shadow root the two are the same element, judged as before. A
+# closed shadow root cannot be looked into, so its host is judged alone.
+FOCUSED_CONTROL = """() => {
+    const host = document.activeElement;
+    if (!host || host === document.body) return null;
+    let el = host;
+    while (el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    const shows = (node) => {
+        const s = getComputedStyle(node);
+        return (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none';
+    };
+    const drawn = shows(el) || (el !== host && shows(host));
+    const text = (el.innerText || el.value || el.name || host.innerText || '').slice(0, 40);
+    return {tag: host.tagName.toLowerCase(), text, drawn};
+}"""
+
+
 def focus_not_drawn(page):
     """Tab through the page; each control that takes focus without showing it."""
     unseen = []
     for _ in range(40):
         page.keyboard.press("Tab")
-        found = page.evaluate(
-            """() => {
-                const el = document.activeElement;
-                if (!el || el === document.body) return null;
-                const s = getComputedStyle(el);
-                const drawn = (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none';
-                return {tag: el.tagName.toLowerCase(), text: (el.innerText || el.value || el.name || '').slice(0, 40), drawn};
-            }"""
-        )
+        found = page.evaluate(FOCUSED_CONTROL)
         if found is None:
             break
         if not found["drawn"]:
@@ -222,6 +239,9 @@ def main():
     args = parser.parse_args()
     if bool(args.url) == args.every_example:
         parser.error("give either --url or --every-example")
+    # Imported here so the focus check's test needs only Playwright.
+    from axe_playwright_python.sync_playwright import Axe
+
     axe = Axe()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
