@@ -23,4 +23,4 @@ Considered: keeping the error kinds' rule spelling and words, and adding the pla
 
 **Not tested locally.** The build machine's disk fell under 5 GB free after the check, so no test was run after the change; CI runs them. That includes the new unit test `a_rule_without_words_is_told_in_plain_words` (corvid-ast), the new parity test `a_rule_without_words_is_told_in_plain_words_on_both_tiers` (interpreter and built binary), the updated driver, types, vm, runtime and parity tests, the error reference check (`docs/reference/errors.md` was edited by hand to the regenerated text; its drift test checks it) and `verify --corpus`.
 
-**Found on the way.** The model-repair message for a decoded value (`corvid_vm::conv::ConvError::RefinementViolated`, "field `age` on `Person` must be a number between 0 and 150, and 969 is not") is a third shape for the same refusal; filed as readiness item 307.
+**Found on the way.** The model-repair message for a decoded value (`corvid_vm::conv::ConvError::RefinementViolated`, "field `age` on `Person` must be a number between 0 and 150, and 969 is not") is a third shape for the same refusal; filed as readiness item 313.
