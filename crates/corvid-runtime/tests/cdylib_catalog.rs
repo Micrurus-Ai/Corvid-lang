@@ -1655,7 +1655,7 @@ agent search(query: String, limit: Int) -> String:
         assert!(text.as_deref().unwrap_or("").contains("`Search.limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses)"), "{text:?}");
         let (status, text) = call("search", r#"["", 5]"#);
         assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
-        assert!(text.as_deref().unwrap_or("").contains("`Search.query` must be"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("`Search.query`: Write text of 1 to 20 characters (this value is \"\", which `len_between(1, 20)` refuses)"), "{text:?}");
         assert_eq!(call("search", r#"["books", 5]"#), (CorvidCallStatus::Ok, Some("\"books:5\"".to_string())), "the host is still running");
         std::mem::forget(lib);
     }
