@@ -141,7 +141,7 @@ An action that takes a `Caller` parameter has its `requires` checked against tha
 - Still to do, each refused by name today:
   - [x] An assistant's grant (NC-4c), done 2026-12-16.
   - [x] The routes a person makes, lists and revokes a grant with (`/__delegations`), done 2026-12-22. What they check and answer is `corvid_runtime::delegation_grants`; the runner answers them under `CORVID_DELEGATIONS`, and `a_person_makes_and_revokes_a_grant_alike_on_both_servers` sends every refusal to both servers.
-  - [ ] The confirmation a `confirm` grant asks for: a built server answers `501 confirmations_not_built` for now.
+  - [x] The confirmation a `confirm` grant asks for, and `/mcp` with it, done 2026-12-23 ([built servers serve assistants](built-servers-serve-assistants.md)). `an_assistant_reaches_the_same_tools_on_both_servers` sends both servers the same calls, every refusal and decision included.
   - [ ] A run receipt and the run's progress (`Prefer: respond-async`, `/runs/<run>`), for any action and for a durable one.
   - [x] `retries answered for:` and its store of answers, done 2026-12-22 (#1166, and #1188 for a server that keeps nothing). A keyed call to an action that answers a stream is refused, `400 retry_key_on_a_stream`; `corvid serve`'s half of that refusal is still open.
   - [x] An action that answers a stream, recorded by how its stream ended, done 2026-12-22 (#1175).

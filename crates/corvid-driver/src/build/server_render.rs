@@ -816,11 +816,16 @@ struct AnsweredAction {{
 struct LiveCall;
 
 /// Marks an action request this server makes for an assistant, at its
-/// runner's word, from `POST /mcp`. It is set only by this server, never by
-/// a header a client sends.
-#[derive(Clone, Copy)]
+/// runner's word, from `POST /mcp` or a person's confirmation: the
+/// confirmation a call is held under in place of running, or the one it
+/// runs under. It is set only by this server, never by a header a client
+/// sends.
+#[derive(Clone, Default)]
 #[allow(dead_code)]
-struct AssistantCall;
+struct AssistantCall {{
+    hold: Option<String>,
+    confirmed: Option<serde_json::Value>,
+}}
 
 /// Marks an answer that refused the caller (no session, or too little
 /// authority), which an assistant's call is answered with as it is, as
@@ -1431,6 +1436,31 @@ async fn handle_app(
         }}
         return assistant_answer(state, method_text, path, request_id, started, payload, credentials).await;
     }}
+    // The person decides their assistant's held call, with their session
+    // alone, as under `corvid serve`.
+    if ASSISTANTS {{
+        if let Some((id, confirm)) = confirmation_route(&path) {{
+            if method != Method::POST {{
+                return method_not_allowed(state, &method_text, &path, &[Method::POST.as_str()], request_id, started);
+            }}
+            let asked = {{
+                let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+                serde_json::json!({{
+                    "decide": {{ "id": id, "confirm": confirm }},
+                    "cookie": header("cookie"),
+                    "csrf_header": header("x-csrf-token"),
+                }})
+            }};
+            let mut credentials = axum::http::HeaderMap::new();
+            for name in ["cookie", "x-csrf-token"] {{
+                for value in request.headers().get_all(name) {{
+                    credentials.append(name, value.clone());
+                }}
+            }}
+            let payload = format!("{{asked}}\n").into_bytes();
+            return assistant_answer(state, method_text, path, request_id, started, payload, credentials).await;
+        }}
+    }}
     // The signed-in person's record of what their actions did, answered by
     // the runner as `corvid serve` answers it.
     if !ROUTES.is_empty() {{
@@ -1502,7 +1532,7 @@ async fn handle_app(
     let live_call = request.extensions().get::<LiveCall>().is_some();
     // An action's call this server makes for an assistant, which its record
     // and trace name.
-    let assistant_call = request.extensions().get::<AssistantCall>().is_some();
+    let assistant_call = request.extensions().get::<AssistantCall>().cloned();
     // A `verified` route's delivery is read whole, declared body or not:
     // its signature covers the bytes that arrived.
     let webhook_headers: &[&str] = matched.as_ref().map_or(&[], |(index, _)| WEBHOOK_HEADERS[*index]);
@@ -1566,7 +1596,9 @@ async fn handle_app(
                 // refused by the one check, as `corvid serve` refuses it.
                 "idempotency_key": request_headers.get("idempotency-key").map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
                 "live": live_call,
-                "assistant": assistant_call,
+                "assistant": assistant_call.is_some(),
+                "hold": assistant_call.as_ref().and_then(|call| call.hold.clone()),
+                "confirmed": assistant_call.as_ref().and_then(|call| call.confirmed.clone()),
             }});
             let credentials = format!("{{credentials}}\n").into_bytes();
             Some(match body {{
@@ -2072,6 +2104,14 @@ fn grant_bearer(headers: &axum::http::HeaderMap) -> Option<String> {{
     value.to_str().ok()?.strip_prefix("Bearer ").map(|token| token.trim().to_string())
 }}
 
+/// The confirmation route `path` names: the confirmation, and whether it
+/// confirms or declines.
+fn confirmation_route(path: &str) -> Option<(String, bool)> {{
+    [("/__confirmations/{{id}}/confirm", true), ("/__confirmations/{{id}}/decline", false)]
+        .into_iter()
+        .find_map(|(pattern, confirm)| route_path::reaches(pattern, path).and_then(|named| named.into_iter().next()).map(|(_, id)| (id, confirm)))
+}}
+
 /// The grant route `path` names: whether it names one grant, and which.
 /// Reached by the rule every route is (`route_path`), at the paths
 /// `corvid serve` declares them.
@@ -2134,16 +2174,32 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
     }};
     *call.headers_mut() = credentials;
     call.headers_mut().insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    call.extensions_mut().insert(AssistantCall);
+    let hold = asked["hold"].as_str().map(str::to_string);
+    let confirmed = Some(asked["confirmed"].clone()).filter(|confirmed| !confirmed.is_null());
+    call.extensions_mut().insert(AssistantCall {{ hold: hold.clone(), confirmed: confirmed.clone() }});
     let response = handle_app(State(state.clone()), Method::POST, call).await;
-    if response.extensions().get::<CallerRefused>().is_some() {{
+    let caller_refused = response.extensions().get::<CallerRefused>().is_some();
+    let status = response.status().as_u16();
+    // A confirmed call is answered as the action's route answers it, but
+    // for a refusal, whose reason its history entry records.
+    if confirmed.is_some() && !caller_refused && status != 400 {{
         return response;
     }}
-    let status = response.status().as_u16();
+    if confirmed.is_none() && caller_refused {{
+        return response;
+    }}
     // Read as `corvid serve` reads it for the tool result: its first MiB.
     let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap_or_default();
     let answered = serde_json::json!({{
-        "answered": {{ "action": action, "rpc_id": asked["rpc_id"], "status": status, "body": String::from_utf8_lossy(&bytes) }},
+        "answered": {{
+            "action": action,
+            "rpc_id": asked["rpc_id"],
+            "status": status,
+            "body": String::from_utf8_lossy(&bytes),
+            "held": hold.is_some(),
+            "confirmed": confirmed,
+            "caller_refused": caller_refused,
+        }},
     }});
     runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await
     }})

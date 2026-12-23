@@ -152,6 +152,15 @@ struct CallHead {
     /// a client sends.
     #[serde(default)]
     assistant: bool,
+    /// For an assistant's call that waits for the person: the confirmation
+    /// it is held under. The call's input is checked, and the request kept
+    /// for the person, in place of running the action.
+    #[serde(default)]
+    hold: Option<String>,
+    /// For an assistant's call the person confirmed: the confirmation, and
+    /// the history entry the call continues.
+    #[serde(default)]
+    confirmed: Option<ConfirmedCall>,
     /// Whether the call asks for a run receipt (`Prefer: respond-async`).
     #[serde(default)]
     respond_async: bool,
@@ -172,6 +181,14 @@ enum Media {
     Json,
     Form,
     Other,
+}
+
+/// An assistant's call the person confirmed, as the server hands it over.
+#[derive(Deserialize, Clone)]
+struct ConfirmedCall {
+    id: String,
+    #[serde(default)]
+    activity: Option<String>,
 }
 
 /// One call to an action: what its headers say and its body.
@@ -257,12 +274,9 @@ pub(super) fn admit_grant(table: &RouteTable, entry: &ActionEntry, policy: Optio
         .unwrap_or_else(|refusal| answer_policy_refusal(refusal));
     match (grant.mode_for(&entry.name), entry.assistants) {
         (Some(DelegationMode::Allow), Some(AssistantMode::Allow)) => {}
-        // `corvid serve` asks the person through `/mcp`, which a built
-        // server does not serve yet.
-        (Some(_), Some(_)) => not_built(
-            "confirmations_not_built",
-            &format!("`{}` needs the person's confirmation for this grant, which is asked for under `corvid serve` only for now", entry.name),
-        ),
+        // A narrower mode is held for the person, which `/mcp` asks for.
+        (Some(_), Some(_)) if call.head.hold.is_some() => {}
+        (Some(_), Some(_)) => answer_envelope(403, crate::assistant_answers::confirmation_required(&entry.name)),
         _ => answer_envelope(403, refusals::not_granted(&entry.name)),
     }
     call.grant = Some((grant.id, grant.label));
@@ -507,6 +521,11 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         unsafe { super::decoded_rules::answer_refused_with_rules(refused, sent, &passed, super::decoded_rules::rule_not_checked_for(sent)) }
     }
     super::decoded_rules::hold_action_inputs(sent);
+    // An assistant's call that waits for the person is kept for them now,
+    // its input checked, and never runs here.
+    if let Some(confirmation) = &call.head.hold {
+        hold_for_the_person(entry, request.caller.as_ref(), call, confirmation);
+    }
     if call.head.idempotency_key.is_some() && request.table().retries_answered_ms.is_none() {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
@@ -525,7 +544,12 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     }
     if let Some(caller) = &request.caller {
         let inputs: serde_json::Map<String, Value> = INPUTS.lock().unwrap().iter().cloned().collect();
+        // A confirmed call continues the entry made when it was held.
+        let continued = call.head.confirmed.as_ref().and_then(|confirmed| confirmed.activity.clone());
         let recorded = activity_store().and_then(|store| {
+            if let Some(id) = continued {
+                return Ok((store, id));
+            }
             let id = store
                 .record(&ActivityRequest {
                     tenant_id: caller.actor.tenant_id.clone(),
@@ -563,7 +587,17 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             "tenant": request.caller.as_ref().map(|caller| caller.actor.tenant_id.clone()),
             "surface": if call.head.live { "live" } else { "http" },
         });
-        if call.grant.is_some() || call.head.assistant {
+        if let Some(confirmed) = &call.head.confirmed {
+            // The person's own confirmation, as `corvid serve` traces it.
+            let caller = request.caller.as_ref().map(|caller| caller.actor.id.clone()).unwrap_or_default();
+            let (name, trace) = crate::assistant_confirmations::trace(&confirmed.id, &entry.name, &caller, "confirmed");
+            runtime.emit_host_event(name, trace);
+            event["surface"] = json!("assistant");
+            event["confirmation"] = json!(confirmed.id);
+            if let Some(activity) = &confirmed.activity {
+                event["activity"] = json!(activity);
+            }
+        } else if call.grant.is_some() || call.head.assistant {
             event["surface"] = json!("assistant");
             event["mode"] = json!("allow");
         }
@@ -574,6 +608,42 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         runtime.emit_host_event("action", event);
     }
     0
+}
+
+/// Keep an assistant's call for the person to confirm, under
+/// `confirmation`, through the code `corvid serve` keeps it with, and answer
+/// what the assistant is told. The inputs are kept as the action's own
+/// input decoder reads them back: the whole-input record, or one field per
+/// parameter.
+fn hold_for_the_person(entry: &ActionEntry, caller: Option<&crate::route_policy::AuthorizedCaller>, call: &ActionCall, confirmation: &str) -> ! {
+    let Some(caller) = caller else { stop("internal compiler error: a call held for the person names no person".into()) };
+    let inputs: Vec<(String, Value)> = INPUTS.lock().unwrap().clone();
+    let shown = Value::Object(inputs.iter().cloned().collect());
+    let kept = match (entry.whole, inputs.first()) {
+        (true, Some((_, record))) => record.clone(),
+        _ => shown.clone(),
+    };
+    let store = activity_store().unwrap_or_else(|error| stop(error));
+    let asked = crate::assistant_confirmations::Asked {
+        id: confirmation.to_string(),
+        action: &entry.name,
+        tenant_id: &caller.actor.tenant_id,
+        actor_id: &caller.actor.id,
+        shown_inputs: shown,
+        kept_inputs: kept,
+        grant: call.grant.as_ref().map(|(id, label)| (id.as_str(), label.as_str())),
+        now_ms: now_ms(),
+    };
+    let (answer, done) = crate::assistant_confirmations::hold(&store, asked);
+    if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
+        for (event, trace) in done.traces {
+            runtime.emit_host_event(event, trace);
+        }
+    }
+    for failure in done.store_failures {
+        eprintln!("corvid: the activity store failed: {failure}");
+    }
+    answer_envelope(200, answer)
 }
 
 /// The action answered with success: a reversible run's changes are kept

@@ -13,8 +13,9 @@
 //! action's answer as a tool result, a refused input as a tool error, an
 //! `approve` inside it as `approval_required`, and the person's history
 //! records each call as their assistant's. A call that waits for the
-//! person's confirmation is held under `corvid serve` and refused by name
-//! on a built server until it is held there too.
+//! person's confirmation is held, alike on both, and decided only by that
+//! person: declined, confirmed and run, refused once its grant is revoked
+//! or the person lost the authority, and never decided twice.
 
 mod serve_support;
 
@@ -110,7 +111,7 @@ fn mask(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             for (name, field) in fields.iter_mut() {
-                if matches!(name.as_str(), "approval_id" | "poll" | "delegation" | "requested_ms" | "ended_ms" | "at_ms" | "expires_ms" | "created_ms") || (name == "id" && field.is_string()) {
+                if matches!(name.as_str(), "approval_id" | "poll" | "delegation" | "confirmation_id" | "confirm" | "decline" | "requested_ms" | "ended_ms" | "at_ms" | "expires_ms" | "created_ms") || (name == "id" && field.is_string()) {
                     *field = json!("<varies>");
                 } else {
                     mask(field);
@@ -122,12 +123,32 @@ fn mask(value: &mut Value) {
     }
 }
 
-/// What one server answered, in order; what it answered a call that waits
-/// for the person, which the two servers answer differently for now; and
-/// what the person's history says of the calls.
+/// Take `role` from `actor`. A change of role ends the person's sessions,
+/// so they sign in again, with session `n`; the headers their requests then
+/// carry.
+fn take_role(data: &Path, actor: &str, role: &str, n: u32) -> Vec<(String, String)> {
+    use corvid_runtime::{mint_csrf_token, SessionAuthRuntime, SessionCreate};
+    let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
+    assert!(auth.revoke_actor_role(actor, role, 2).unwrap(), "{actor} held {role}");
+    let (token, binding) = (format!("token-{actor}-{n}"), format!("csrf-{actor}-{n}"));
+    auth.create_session(SessionCreate {
+        id: format!("session-{actor}-{n}"),
+        actor_id: actor.into(),
+        tenant_id: "public".into(),
+        raw_token: token.clone(),
+        issued_ms: 4,
+        expires_ms: 9_000_000_000_000,
+        csrf_binding_id: binding.clone(),
+    })
+    .unwrap();
+    let csrf = mint_csrf_token(&binding, serve_support::CSRF_SECRET.as_bytes()).unwrap();
+    vec![("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")), ("X-CSRF-Token".to_string(), csrf)]
+}
+
+/// What one server answered, in order, and what the person's history says
+/// of the calls.
 struct Seen {
     answers: Vec<(String, (u16, Value))>,
-    held: (u16, Value),
     history: Value,
 }
 
@@ -136,11 +157,16 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     let ana = serve_support::seed_actor(data, "ana", "editor");
     let carol = serve_support::seed_actor_with(data, "carol", None);
     let mut seen = Vec::new();
-    let mut call = |what: &str, body: &str, headers: &[(String, String)]| {
-        let (status, _, mut answer) = serve_support::request(port, "POST", "/mcp", body, headers).expect("the server answers");
-        mask(&mut answer);
-        seen.push((what.to_string(), (status, answer)));
+    // Each answer is kept masked; the call gives it back as it came.
+    let mut send = |what: &str, method: &str, path: &str, body: &str, headers: &[(String, String)]| -> Value {
+        let (status, _, answer) = serve_support::request(port, method, path, body, headers).expect("the server answers");
+        let mut masked = answer.clone();
+        mask(&mut masked);
+        seen.push((what.to_string(), (status, masked)));
+        answer
     };
+    let mut call = |what: &str, body: &str, headers: &[(String, String)]| send(what, "POST", "/mcp", body, headers);
+    let held = |answer: &Value| answer["result"]["structuredContent"]["confirmation_id"].as_str().expect("a confirmation").to_string();
 
     call("initialize", &rpc("initialize", json!({ "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": { "name": "desk", "version": "1" } })), &ana);
     call("initialized", &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }).to_string(), &ana);
@@ -156,9 +182,10 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     call("no such tool", &rpc("tools/call", json!({ "name": "burn_board", "arguments": {} })), &ana);
 
     // Through a grant, what the grant names.
-    let made = json!({ "label": "Desk assistant", "actions": [{ "action": "pin_card", "mode": "allow" }], "expires_in_secs": 3600 }).to_string();
+    let made = json!({ "label": "Desk assistant", "actions": [{ "action": "pin_card", "mode": "allow" }, { "action": "tag_card", "mode": "confirm" }], "expires_in_secs": 3600 }).to_string();
     let (status, _, grant) = serve_support::request(port, "POST", "/__delegations", &made, &ana).expect("the server answers");
     assert_eq!(status, 201, "{grant}");
+    let grant_id = grant["id"].as_str().expect("an id").to_string();
     let assistant = vec![("Authorization".to_string(), format!("Bearer {}", grant["token"].as_str().expect("a token")))];
     call("the grant's tools", &rpc("tools/list", json!({})), &assistant);
     call("beyond the grant", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": "todo" } })), &assistant);
@@ -173,27 +200,56 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     call("an approval inside", &rpc("tools/call", json!({ "name": "wipe_column", "arguments": { "column": 2 } })), &ana);
     call("the grant's assistant pins", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 8 } })), &assistant);
     call("a call without CSRF", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 7 } })), &without_csrf(&ana));
-    drop(call);
 
-    let (status, _, mut held) =
-        serve_support::request(port, "POST", "/mcp", &rpc("tools/call", json!({ "name": "tag_card", "arguments": { "card": 7, "tag": "urgent" } })), &ana).expect("the server answers");
-    mask(&mut held);
+    // Held for the person where either says `confirm`.
+    let tag = |card: Value| rpc("tools/call", json!({ "name": "tag_card", "arguments": { "card": card, "tag": "urgent" } }));
+    let first = held(&call("ana's assistant asks", &tag(json!(7)), &ana));
+    let second = held(&call("ana's assistant asks again", &tag(json!(8)), &ana));
+    let granted = held(&call("the grant's assistant asks", &tag(json!(9)), &assistant));
+    let unheld = held(&call("asked before a role is lost", &tag(json!(10)), &ana));
+    call("a held call's refused input", &tag(json!("seven")), &ana);
+    drop(call);
+    send("the grant calls the action itself", "POST", "/actions/tag_card", r#"{"card":7,"tag":"urgent"}"#, &assistant);
+
+    // Decided by that person alone, once.
+    let confirm = |id: &str| format!("/__confirmations/{id}/confirm");
+    let decline = |id: &str| format!("/__confirmations/{id}/decline");
+    send("carol confirms ana's", "POST", &confirm(&first), "", &carol);
+    send("nobody signed in confirms", "POST", &confirm(&first), "", &[]);
+    send("confirmed without CSRF", "POST", &confirm(&first), "", &without_csrf(&ana));
+    send("no such confirmation", "POST", &confirm("not-one"), "", &ana);
+    send("ana confirms", "POST", &confirm(&first), "", &ana);
+    send("ana confirms again", "POST", &confirm(&first), "", &ana);
+    send("ana declines", "POST", &decline(&second), "", &ana);
+    send("ana declines again", "POST", &decline(&second), "", &ana);
+    let (status, _, _) = serve_support::request(port, "DELETE", &format!("/__delegations/{grant_id}"), "", &ana).expect("the server answers");
+    assert_eq!(status, 204);
+    send("confirmed once the grant is revoked", "POST", &confirm(&granted), "", &ana);
+    let ana = take_role(data, "ana", "editor", 2);
+    send("confirmed once the role is lost", "POST", &confirm(&unheld), "", &ana);
+
     let (status_seen, _, mut history) = serve_support::request(port, "GET", "/__activity", "", &ana).expect("the server answers");
     assert_eq!(status_seen, 200, "{history}");
     mask(&mut history);
-    Seen { answers: seen, held: (status, held), history }
+    Seen { answers: seen, history }
 }
 
-/// What the history says of each call: the action, who asked, and how it
-/// ended, newest first. The call held for the person under `corvid serve`
-/// is left out, as a built server refuses it for now.
+/// What the history says of each call: the action, who asked, whether the
+/// person confirmed it, and how it ended, newest first.
 fn what_was_recorded(history: &Value) -> Vec<Value> {
     history["activity"]
         .as_array()
         .expect("a list")
         .iter()
-        .filter(|entry| entry["action"] != "tag_card")
-        .map(|entry| json!({ "action": entry["action"], "requested_by": entry["requested_by"], "execution": entry["execution"]["status"], "approval": entry["approval"]["status"] }))
+        .map(|entry| {
+            json!({
+                "action": entry["action"],
+                "requested_by": entry["requested_by"],
+                "confirmation": entry["confirmation"]["status"],
+                "execution": entry["execution"],
+                "approval": entry["approval"]["status"],
+            })
+        })
         .collect()
 }
 
@@ -215,7 +271,7 @@ fn both_servers_answer_an_assistant_alike() {
     let answer = |what: &str| &served.answers.iter().find(|(name, _)| name == what).unwrap().1;
     assert_eq!(listed(&answer("ana's tools").1), ["pin_card", "tag_card", "count_cards", "wipe_column"], "{:#?}", served.answers);
     assert_eq!(listed(&answer("carol's tools").1), ["count_cards"], "{:#?}", served.answers);
-    assert_eq!(listed(&answer("the grant's tools").1), ["pin_card"], "{:#?}", served.answers);
+    assert_eq!(listed(&answer("the grant's tools").1), ["pin_card", "tag_card"], "{:#?}", served.answers);
     assert_eq!(answer("initialized").0, 202);
     assert_eq!(answer("signed out").0, 401);
     assert_eq!(answer("no CSRF token").0, 403);
@@ -229,11 +285,6 @@ fn both_servers_answer_an_assistant_alike() {
     assert_eq!(tool["description"], "Tag a card.");
     assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
 
-    for ((what, served), (_, built)) in served.answers.iter().zip(&built_seen.answers) {
-        assert_eq!(served, built, "{what}: `corvid serve` answered {served:?}, the built server {built:?}");
-    }
-    assert_eq!(served.answers.len(), built_seen.answers.len());
-
     let structured = |what: &str| answer(what).1["result"]["structuredContent"].clone();
     assert_eq!(structured("ana's assistant pins"), json!({ "status": "done", "result": "ana pinned it" }));
     assert_eq!(structured("ana's assistant counts"), json!({ "status": "done", "result": 3 }));
@@ -242,14 +293,36 @@ fn both_servers_answer_an_assistant_alike() {
     assert_eq!(structured("an approval inside")["status"], "approval_required", "{:#?}", served.answers);
     assert_eq!(answer("a call without CSRF").0, 403, "{:#?}", served.answers);
 
-    // The person's history names each call their assistant made, alike.
+    // Held, and decided by the person alone, once.
+    assert_eq!(structured("ana's assistant asks")["status"], "confirmation_required", "{:#?}", served.answers);
+    assert_eq!(structured("the grant's assistant asks")["status"], "confirmation_required", "{:#?}", served.answers);
+    assert_eq!(answer("a held call's refused input").1["result"]["isError"], json!(true), "{:#?}", served.answers);
+    assert_eq!(answer("the grant calls the action itself").1["error"], "confirmation_required", "{:#?}", served.answers);
+    for (what, status) in [
+        ("carol confirms ana's", 403),
+        ("nobody signed in confirms", 401),
+        ("confirmed without CSRF", 403),
+        ("no such confirmation", 404),
+        ("ana confirms", 200),
+        ("ana confirms again", 404),
+        ("ana declines", 200),
+        ("ana declines again", 404),
+        ("confirmed once the grant is revoked", 404),
+        ("confirmed once the role is lost", 403),
+    ] {
+        assert_eq!(answer(what).0, status, "`corvid serve`, {what}: {:#?}", served.answers);
+    }
+    assert_eq!(answer("ana confirms").1, json!(7), "the confirmed call runs: {:#?}", served.answers);
+
+    for ((what, served), (_, built)) in served.answers.iter().zip(&built_seen.answers) {
+        assert_eq!(served, built, "{what}: `corvid serve` answered {served:?}, the built server {built:?}");
+    }
+    assert_eq!(served.answers.len(), built_seen.answers.len());
+
+    // The person's history says the same of every call on both.
     let recorded = what_was_recorded(&served.history);
     assert!(recorded.iter().any(|entry| entry["requested_by"]["kind"] == "assistant" && entry["action"] == "pin_card"), "{recorded:#?}");
+    assert!(recorded.iter().any(|entry| entry["confirmation"] == "confirmed" && entry["execution"]["status"] == "succeeded"), "{recorded:#?}");
+    assert!(recorded.iter().any(|entry| entry["confirmation"] == "declined"), "{recorded:#?}");
     assert_eq!(recorded, what_was_recorded(&built_seen.history));
-
-    // A call that waits for the person is held under `corvid serve`, and is
-    // refused by name on a built server until it is held there too.
-    assert_eq!(served.held.1["result"]["structuredContent"]["status"], "confirmation_required", "{:?}", served.held);
-    assert_eq!(built_seen.held.0, 501, "{:?}", built_seen.held);
-    assert_eq!(built_seen.held.1["error"], "confirmations_not_built", "{:?}", built_seen.held);
 }
