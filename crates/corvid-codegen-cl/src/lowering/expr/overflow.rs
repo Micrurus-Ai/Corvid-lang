@@ -92,6 +92,44 @@ where
     Ok(result)
 }
 
+/// After a `Float` operation: when `answer` is not a finite number, call
+/// `corvid_float_arith_failed(op, left, right, line, held)`, which says the
+/// interpreter's sentence and stops, or, for an operation the expansion
+/// hoisted in a library, holds it; the slot test after the statement
+/// unwinds before `answer` is read. One ordered compare: `|answer| < inf`
+/// is false for NaN and for both infinities.
+#[allow(clippy::too_many_arguments)]
+pub fn check_float_answer(
+    builder: &mut FunctionBuilder,
+    op: BinaryOp,
+    left: ClValue,
+    right: ClValue,
+    answer: ClValue,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    span: Span,
+) {
+    let held = runtime.arith_held.replace(false);
+    let magnitude = builder.ins().fabs(answer);
+    let infinity = builder.ins().f64const(f64::INFINITY);
+    let finite = builder.ins().fcmp(FloatCC::LessThan, magnitude, infinity);
+    let failure = builder.create_block();
+    let success = builder.create_block();
+    builder.ins().brif(finite, success, &[], failure, &[]);
+    builder.set_cold_block(failure);
+    builder.switch_to_block(failure);
+    builder.seal_block(failure);
+    let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, span.start) } else { 0 };
+    let failed = module.declare_func_in_func(runtime.float_arith_failed, builder.func);
+    let code = builder.ins().iconst(I64, corvid_ast::float_arith::op_code(op));
+    let line = builder.ins().iconst(I64, i64::from(line));
+    let held = builder.ins().iconst(I64, i64::from(held));
+    builder.ins().call(failed, &[code, left, right, line, held]);
+    builder.ins().jump(success, &[]);
+    builder.switch_to_block(success);
+    builder.seal_block(success);
+}
+
 /// Stop the program for a failure of `kind` at `span`: call
 /// `corvid_runtime_fail(kind, line)`, which prints the cause and the
 /// line and exits. The line is 0, and left out of the message, when the

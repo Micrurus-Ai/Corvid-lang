@@ -31,7 +31,7 @@ pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
 };
-pub(super) use overflow::{trap_if, trap_if_kind, with_overflow_trap};
+pub(super) use overflow::{check_float_answer, trap_if, trap_if_kind, with_overflow_trap};
 pub(super) use scalar_call::combine_text_scalar_values;
 pub(super) use refinement::{hold_parameter_refinement, hold_refinement};
 pub(super) use try_propagate::{lower_try_propagate_option, lower_try_propagate_result};
@@ -509,7 +509,10 @@ pub(super) fn lower_expr(
                 FloatAbs => builder.ins().fabs(number),
                 FloatMin => float_call(builder, module, runtime.float_min, number, other()),
                 FloatMax => float_call(builder, module, runtime.float_max, number, other()),
-                FloatPow => float_call(builder, module, runtime.float_pow, number, other()),
+                FloatPow => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.float_pow, &[number, other(), line])
+                }
                 _ => unreachable!("checked by native_number_method"),
             })
         }
@@ -1364,9 +1367,10 @@ pub(super) fn lower_expr(
             }
             let l = lower_expr(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
             let r = lower_expr(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
-            // An integer operation the expansion hoisted in a library holds
-            // its failure instead of trapping (library failures LF-3).
-            if runtime.outage_plan.library && expr.ty == Type::Int {
+            // An `Int` or `Float` operation the expansion hoisted in a
+            // library holds its failure instead of trapping (library
+            // failures LF-3).
+            if runtime.outage_plan.library && matches!(expr.ty, Type::Int | Type::Float) {
                 runtime.arith_held.set(runtime.outage_checked.replace(false));
             }
             let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;

@@ -1658,6 +1658,7 @@ mod decimal;
 mod amount_places;
 pub(crate) use amount_places::digits_in_words;
 mod constant_int;
+mod constant_float;
 mod bytes;
 mod crypto_arguments;
 mod secrets;

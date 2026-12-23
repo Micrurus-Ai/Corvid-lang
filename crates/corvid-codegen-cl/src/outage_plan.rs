@@ -186,6 +186,13 @@ impl OutagePlan {
             return false;
         }
         match &expr.kind {
+            // `Int` arithmetic that overflows or divides by zero, and a
+            // `Float` answer that is not a finite number.
+            IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
+                if expr.ty == corvid_types::Type::Float =>
+            {
+                true
+            }
             IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
             | IrExprKind::UnOp { op: UnaryOp::Neg, .. } => expr.ty == corvid_types::Type::Int,
             // A list read out of bounds (LF-3b); a map's lookup is an
@@ -257,11 +264,12 @@ impl OutagePlan {
     }
 
     /// Whether the assignment `stmt` can fail in a library build (library
-    /// failures LF-3c): integer arithmetic in a compound assignment, a list
-    /// index out of bounds, a map key a compound assignment needs but the
-    /// map lacks, or a value outside a record field's `where` refinement.
-    /// The expansion tests the slot after each such assignment, and
-    /// lowering holds its failures, both from this one answer.
+    /// failures LF-3c): `Int` or `Float` arithmetic in a compound
+    /// assignment, a list index out of bounds, a map key a compound
+    /// assignment needs but the map lacks, or a value outside a record
+    /// field's `where` refinement. The expansion tests the slot after each
+    /// such assignment, and lowering holds its failures, both from this one
+    /// answer.
     pub fn assignment_can_fail(&self, stmt: &IrStmt) -> bool {
         use corvid_ast::BinaryOp;
         use corvid_types::Type;
@@ -269,7 +277,7 @@ impl OutagePlan {
         if !self.library {
             return false;
         }
-        let integer_arithmetic = value.ty == Type::Int
+        let integer_arithmetic = matches!(value.ty, Type::Int | Type::Float)
             && matches!(op, Some(BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod));
         if crate::native_local_compound(stmt) {
             return integer_arithmetic;

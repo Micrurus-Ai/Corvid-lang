@@ -5,16 +5,17 @@
 //!
 //! Strict ops trap on `Int` overflow / div-zero (via
 //! `with_overflow_trap` from `expr::overflow`). Wrapping ops
-//! follow Rust's `wrapping_*` semantics. Floats follow IEEE 754
-//! — no trap, NaN/Inf propagate naturally.
+//! follow Rust's `wrapping_*` semantics. A `Float` operation gives the
+//! IEEE answer when it is a finite number and stops otherwise, naming the
+//! operation and its values, as the interpreter does.
 
 use super::*;
 
 /// Strict (eager) binary operator lowering: arithmetic and comparison
 /// for both `Int` and `Float`. Mixed `Int + Float` operands are
 /// promoted to `F64` first (matches the interpreter's widening rule).
-/// `Int` arithmetic traps on overflow / div-zero; `Float` follows IEEE
-/// 754 (no trap, NaN/Inf propagate naturally).
+/// `Int` arithmetic traps on overflow / div-zero; `Float` arithmetic
+/// stops on an answer that is not a finite number.
 pub fn lower_binop_strict(
     builder: &mut FunctionBuilder,
     op: BinaryOp,
@@ -77,18 +78,24 @@ pub fn lower_binop_strict(
             Ok(builder.ins().srem(l, r))
         }
 
-        // ---- Float arithmetic, IEEE 754 (no trap) ---------------------
-        (BinaryOp::Add, ArithDomain::Float) => Ok(builder.ins().fadd(l, r)),
-        (BinaryOp::Sub, ArithDomain::Float) => Ok(builder.ins().fsub(l, r)),
-        (BinaryOp::Mul, ArithDomain::Float) => Ok(builder.ins().fmul(l, r)),
-        (BinaryOp::Div, ArithDomain::Float) => Ok(builder.ins().fdiv(l, r)),
-        (BinaryOp::Mod, ArithDomain::Float) => {
-            // Cranelift has no `frem`. Compute `a - trunc(a / b) * b`,
-            // matching Rust's `f64::%` semantics.
-            let div = builder.ins().fdiv(l, r);
-            let trunc = builder.ins().trunc(div);
-            let mul = builder.ins().fmul(trunc, r);
-            Ok(builder.ins().fsub(l, mul))
+        // ---- Float arithmetic: the IEEE answer, checked finite ----------
+        (BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, ArithDomain::Float) => {
+            let answer = match op {
+                BinaryOp::Add => builder.ins().fadd(l, r),
+                BinaryOp::Sub => builder.ins().fsub(l, r),
+                BinaryOp::Mul => builder.ins().fmul(l, r),
+                BinaryOp::Div => builder.ins().fdiv(l, r),
+                _ => {
+                    // Cranelift has no `frem`, and `a - trunc(a / b) * b`
+                    // rounds the quotient first (it gave `0.0` for
+                    // `1e17 % 3.0`), so call the runtime's exact remainder.
+                    let rem = module.declare_func_in_func(runtime.float_rem, builder.func);
+                    let call = builder.ins().call(rem, &[l, r]);
+                    builder.inst_results(call)[0]
+                }
+            };
+            check_float_answer(builder, op, l, r, answer, module, runtime, span);
+            Ok(answer)
         }
 
         // ---- Comparisons -----------------------------------------------

@@ -693,7 +693,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     };
     let float_min = float_pair("corvid_float_min")?;
     let float_max = float_pair("corvid_float_max")?;
-    let float_pow = float_pair("corvid_float_pow")?;
+    let float_rem = float_pair("corvid_float_rem")?;
     // `sqrt`, which can stop: the number, then the line.
     let mut sqrt_sig = module.make_signature();
     sqrt_sig.params.push(AbiParam::new(F64));
@@ -702,6 +702,27 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let float_sqrt = module
         .declare_function("corvid_float_sqrt", Linkage::Import, &sqrt_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_sqrt: {e}"), Span::new(0, 0)))?;
+    // `pow` on a `Float`, which can stop: the base, the exponent, the line.
+    let mut pow_sig = module.make_signature();
+    pow_sig.params.push(AbiParam::new(F64));
+    pow_sig.params.push(AbiParam::new(F64));
+    pow_sig.params.push(AbiParam::new(I64));
+    pow_sig.returns.push(AbiParam::new(F64));
+    let float_pow = module
+        .declare_function("corvid_float_pow", Linkage::Import, &pow_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_pow: {e}"), Span::new(0, 0)))?;
+    // A `Float` operation whose answer is not a finite number: the
+    // operator's number, the two operands, the line, and whether a library
+    // holds the failure.
+    let mut float_failed_sig = module.make_signature();
+    float_failed_sig.params.push(AbiParam::new(I64));
+    float_failed_sig.params.push(AbiParam::new(F64));
+    float_failed_sig.params.push(AbiParam::new(F64));
+    float_failed_sig.params.push(AbiParam::new(I64));
+    float_failed_sig.params.push(AbiParam::new(I64));
+    let float_arith_failed = module
+        .declare_function("corvid_float_arith_failed", Linkage::Import, &float_failed_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_arith_failed: {e}"), Span::new(0, 0)))?;
 
     // Native dispatch N4 — `response.header(name)` as an Option<String>.
     let mut upload_text_sig = module.make_signature();
@@ -1342,6 +1363,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         float_min,
         float_max,
         float_pow,
+        float_rem,
+        float_arith_failed,
         int_abs,
         int_pow,
         float_sqrt,

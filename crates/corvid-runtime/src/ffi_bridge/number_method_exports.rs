@@ -11,9 +11,31 @@ pub extern "C" fn corvid_float_max(left: f64, right: f64) -> f64 {
     crate::number_methods::float_max(left, right)
 }
 
+/// `a % b` on two `Float`s, the exact remainder the interpreter computes.
+/// The code after the call checks the answer as it checks every `Float`
+/// operation's.
 #[no_mangle]
-pub extern "C" fn corvid_float_pow(base: f64, exponent: f64) -> f64 {
-    crate::number_methods::float_pow(base, exponent)
+pub extern "C" fn corvid_float_rem(dividend: f64, divisor: f64) -> f64 {
+    crate::number_methods::float_rem(dividend, divisor)
+}
+
+/// A `Float` operation in a built program whose answer was not a finite
+/// number: say the interpreter's sentence for it
+/// ([`corvid_ast::FloatArithFault::sentence`]) and the line, and stop. When
+/// `held` is 1 the operation was hoisted in a library and the code tests
+/// the slot next, so the failure is held for the host instead (library
+/// failures LF-3), as an overflowing `Int` operation's is.
+#[no_mangle]
+pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, line: i64, held: i64) {
+    let Some(op) = corvid_ast::float_arith::op_of_code(op) else {
+        failed(format!("Float arithmetic failed (operator {op})"), line)
+    };
+    let sentence = corvid_ast::FloatArithFault::of(op, left, right).sentence(op, left, right);
+    if held == 1 {
+        super::outage::hold_arithmetic_failure(&sentence);
+        return;
+    }
+    failed(sentence, line)
 }
 
 /// What a number method that failed says in a built program: its sentence
@@ -44,6 +66,15 @@ pub extern "C" fn corvid_int_pow(base: i64, exponent: i64, line: i64) -> i64 {
     match crate::number_methods::int_pow(base, exponent) {
         Ok(answer) => answer,
         Err(sentence) if held(&sentence, line) => 0,
+        Err(sentence) => failed(sentence, line),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn corvid_float_pow(base: f64, exponent: f64, line: i64) -> f64 {
+    match crate::number_methods::float_pow(base, exponent) {
+        Ok(answer) => answer,
+        Err(sentence) if held(&sentence, line) => 0.0,
         Err(sentence) => failed(sentence, line),
     }
 }

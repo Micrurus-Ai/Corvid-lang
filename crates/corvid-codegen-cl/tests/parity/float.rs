@@ -1,5 +1,5 @@
 use super::assert_parity_bool;
-use super::scalar_harness::assert_parity_text;
+use super::scalar_harness::{assert_parity_stop, assert_parity_text};
 
 #[test]
 fn float_addition_eq_check() {
@@ -53,24 +53,13 @@ fn float_unary_negation() {
     );
 }
 
+/// Division by zero stops both tiers, as it does for an `Int`; it was an
+/// infinity, and `0.0 / 0.0` a NaN that compared false with everything
+/// (`docs/proposals/float-arithmetic-stops-on-nan-or-infinity.md`).
 #[test]
-fn float_div_by_zero_is_infinity_not_trap() {
-    assert_parity_bool(
-        "agent f() -> Bool:\n    return 1.0 / 0.0 > 1.0\n",
-        true,
-    );
-}
-
-#[test]
-fn nan_inequality_is_true() {
-    assert_parity_bool(
-        "agent f() -> Bool:\n    return (0.0 / 0.0) != (0.0 / 0.0)\n",
-        true,
-    );
-    assert_parity_bool(
-        "agent f() -> Bool:\n    return (0.0 / 0.0) == (0.0 / 0.0)\n",
-        false,
-    );
+fn float_division_by_zero_stops_both_tiers() {
+    assert_parity_stop("agent f() -> Bool:\n    zero = 0.0\n    return 1.0 / zero > 1.0\n", "division by zero: `1.0 / 0.0`");
+    assert_parity_stop("agent f() -> Bool:\n    zero = 0.0\n    return (zero / zero) != (zero / zero)\n", "division by zero: `0.0 / 0.0`");
 }
 
 #[test]
@@ -106,9 +95,9 @@ fn float_results_print_alike() {
 #[test]
 fn scalars_to_string_alike() {
     let text = assert_parity_text(
-        "agent f() -> String:\n    return 0.1.to_string() + \" \" + 2.0.to_string() + \" \" + (0 - 7).to_string() + \" \" + true.to_string() + \" \" + (1 < 0).to_string() + \" \" + (1.0 / 0.0).to_string()\n",
+        "agent f() -> String:\n    return 0.1.to_string() + \" \" + 2.0.to_string() + \" \" + (0 - 7).to_string() + \" \" + true.to_string() + \" \" + (1 < 0).to_string() + \" \" + (-1.5).to_string()\n",
     );
-    assert_eq!(text, "0.1 2.0 -7 true false inf");
+    assert_eq!(text, "0.1 2.0 -7 true false -1.5");
 }
 
 /// An integer literal where a `Float` is meant is a `Float` on both

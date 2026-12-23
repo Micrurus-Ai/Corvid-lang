@@ -147,21 +147,18 @@ fn int_arith(
     }
 }
 
-fn float_arith(op: BinaryOp, a: f64, b: f64, _span: Span) -> Result<f64, InterpError> {
-    // Float arithmetic follows IEEE 754: `1.0 / 0.0 = +Inf`, `0.0 / 0.0
-    // = NaN`, `Inf - Inf = NaN`. NaN propagation is the platform's
-    // safety story for floats — telling callers "something went wrong
-    // upstream" without aborting. Int arithmetic still traps on
-    // overflow / div-by-zero because integers have no defined `Inf`.
-    use BinaryOp::*;
-    Ok(match op {
-        Add => a + b,
-        Sub => a - b,
-        Mul => a * b,
-        Div => a / b,
-        Mod => a % b,
-        _ => unreachable!("non-arithmetic op routed here"),
-    })
+fn float_arith(op: BinaryOp, a: f64, b: f64, span: Span) -> Result<f64, InterpError> {
+    // The IEEE answer when it is a finite number; otherwise the run stops
+    // naming the operation and its values, as `Int` overflow does. One
+    // function, which a built program's sentence and the checker's
+    // constant folding use too.
+    match corvid_ast::checked_float_arith(op, a, b) {
+        Some(Ok(answer)) => Ok(answer),
+        Some(Err(fault)) => {
+            Err(InterpError::new(InterpErrorKind::FloatArithmetic(fault.sentence(op, a, b)), span))
+        }
+        None => unreachable!("non-arithmetic op routed here"),
+    }
 }
 
 fn eval_ordering(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Value, InterpError> {
@@ -634,10 +631,9 @@ pub(super) fn eval_builtin_method(
             want_float(&recv, span)?,
             want_float(&args[0], span)?,
         ))),
-        FloatPow => Ok(Value::Float(corvid_runtime::number_methods::float_pow(
-            want_float(&recv, span)?,
-            want_float(&args[0], span)?,
-        ))),
+        FloatPow => corvid_runtime::number_methods::float_pow(want_float(&recv, span)?, want_float(&args[0], span)?)
+            .map(Value::Float)
+            .map_err(|sentence| InterpError::new(InterpErrorKind::FloatArithmetic(sentence), span)),
         FloatSqrt => corvid_runtime::number_methods::float_sqrt(want_float(&recv, span)?)
             .map(Value::Float)
             .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span)),

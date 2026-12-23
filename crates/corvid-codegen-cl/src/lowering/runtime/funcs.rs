@@ -260,16 +260,23 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
     pub float_to_string: FuncId,
-    /// `corvid_float_min`, `corvid_float_max`, `corvid_float_pow`: the
-    /// `Float` methods `corvid_runtime::number_methods` computes.
+    /// `corvid_float_min`, `corvid_float_max`: the `Float` methods
+    /// `corvid_runtime::number_methods` computes.
     pub float_min: FuncId,
     pub float_max: FuncId,
-    pub float_pow: FuncId,
-    /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`: the number
-    /// methods that can stop, each given the line it is on.
+    /// `corvid_float_rem`: `%` on two `Float`s, the exact remainder.
+    pub float_rem: FuncId,
+    /// `corvid_float_arith_failed(op, left, right, line, held)`: a `Float`
+    /// operation whose answer is not a finite number says why and stops,
+    /// or is held in a library.
+    pub float_arith_failed: FuncId,
+    /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`,
+    /// `corvid_float_pow`: the number methods that can stop, each given
+    /// the line it is on.
     pub int_abs: FuncId,
     pub int_pow: FuncId,
     pub float_sqrt: FuncId,
+    pub float_pow: FuncId,
     pub bool_to_string: FuncId,
     /// `corvid_response_header(headers, name) -> Option<String>`:
     /// `response.header(name)` (native dispatch N4).

@@ -216,6 +216,12 @@ pub enum RuntimeError {
     /// fallback cannot change it.
     LocalModelFailed { model: String, message: String },
 
+    /// A local model file ran and answered with a number that is not
+    /// finite (NaN or an infinity), which no `Float` in a program can
+    /// hold. An unusable reply, as a remote model's reply that does not
+    /// fit is: `try` can retry or catch it.
+    LocalModelUnusable { model: String, message: String },
+
     /// A failure served from a replay trace. The trace keeps the text,
     /// the outage kind (none when it was not an outage) and the call that
     /// failed, so the same rule decides it in the replay as in the
@@ -273,6 +279,7 @@ impl RuntimeError {
             Self::TimedOut { .. } => Some(FailureKind::Timeout),
             Self::AdapterFailed { .. } | Self::NoRecordedAnswer { .. } | Self::AnswerNotCited { .. } => Some(FailureKind::Model),
             Self::DatabaseFailed { .. } => Some(FailureKind::Database),
+            Self::LocalModelUnusable { .. } => Some(FailureKind::Unusable),
             Self::Recorded { kind, .. } => *kind,
             Self::UnknownTool(_)
             | Self::UnknownPrompt(_)
@@ -471,7 +478,9 @@ impl fmt::Display for RuntimeError {
                  here; it does not quietly do nothing."
             ),
             Self::DatabaseFailed { database, message } => write!(f, "database `{database}`: {message}"),
-            Self::LocalModelFailed { model, message } => write!(f, "model `{model}`: {message}"),
+            Self::LocalModelFailed { model, message } | Self::LocalModelUnusable { model, message } => {
+                write!(f, "model `{model}`: {message}")
+            }
             Self::Recorded { message, .. } => f.write_str(message),
             Self::NoRecordedAnswer { message, .. } => f.write_str(message),
             Self::AnswerNotCited { prompt } => write!(

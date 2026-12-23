@@ -71,6 +71,12 @@ pub enum TypeWarningKind {
     /// because a program that stores only what it rounded is correct where
     /// the compiler cannot see it.
     AmountNotBoundedForCurrency { amount: Option<String>, currency: String, digits: Option<u8> },
+    /// `Float` arithmetic that stops the run every time it is reached:
+    /// written entirely as constants with no finite answer (`1.0 / 0.0`,
+    /// `1e308 * 10.0`), or divided by a written zero. A warning, not an
+    /// error, because these stops are new in 0.2.7 and a program that
+    /// compiled keeps compiling for the period `docs/stability.md` gives.
+    FloatArithmeticAlwaysStops { reason: String },
 }
 
 impl TypeWarningKind {
@@ -93,6 +99,7 @@ impl TypeWarningKind {
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
+            Self::FloatArithmeticAlwaysStops { .. } => "W0215",
         }
     }
 }
@@ -171,6 +178,9 @@ impl TypeWarningKind {
                     "nothing bounds how many digits after the point {amount} has, and `format_currency` stops the program when an amount has more than {shows}"
                 )
             }
+            Self::FloatArithmeticAlwaysStops { reason } => {
+                format!("this arithmetic stops the run every time it is reached: {reason}")
+            }
         }
     }
 
@@ -226,6 +236,9 @@ impl TypeWarningKind {
                     ),
                 })
             }
+            Self::FloatArithmeticAlwaysStops { .. } => Some(
+                "check the divisor or the size first and say what the answer is then, such as `None` for \"no value yet\"".into(),
+            ),
         }
     }
 }

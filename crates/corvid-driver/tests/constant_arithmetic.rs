@@ -50,7 +50,9 @@ fn arithmetic_that_succeeds_or_is_not_constant_is_left_alone() {
         // Known only when run: still checked there.
         "agent main(n: Int) -> Int:\n    return 9223372036854775807 + n\n",
         "agent main(n: Int) -> Int:\n    return 10 / n\n",
-        // Floats follow IEEE 754 and never trap.
+        // Constant `Float` arithmetic that always stops is a warning
+        // (`W0215`), not an error: the stop is new in 0.2.7
+        // (`float_arithmetic_always_stops.rs`).
         "agent main() -> Float:\n    return 1.0 / 0.0\n",
         // An agent that asks for wrapping arithmetic gets it.
         "@wrapping\nagent main() -> Int:\n    return 9223372036854775807 + 1\n",
