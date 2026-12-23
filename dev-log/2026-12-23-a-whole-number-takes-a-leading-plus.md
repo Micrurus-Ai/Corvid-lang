@@ -17,7 +17,8 @@ Readiness item 319, found while building 243 (#1223).
 - After the change, these pass:
   - `corvid-public-json --lib`. This includes `refusal_words`' whole-number test, which now holds `++7` as not a number and `+7.0` as a whole number with a point.
   - The two-server test. It sends `+7` to an `Int` as a form, a query and a path to `corvid serve` and a built server, and through `corvid act`, and checks that `++7` is still refused.
-  - `cargo check --workspace --tests`.
-  - The results are in the pull request.
+  - `corvid-public-json --lib`: 94 passed.
+  - The two-server test: 2 passed.
+  - `cargo check --workspace --tests` ran clean.
 
 **Not tested.** The full workspace suite, and Windows and macOS; CI runs them. A browser's own `<input type="number">` does not accept a leading `+`, so a generated form never sends one.
