@@ -104,19 +104,21 @@ fn build_native_entry(
             // serve` serves its actions, so a built server does, and never
             // runs its entry agent for every path instead.
             let serves_routes = product == NativeProduct::ServerEntry && (ir.servers.iter().any(|server| !server.routes.is_empty()) || !ir.actions.is_empty());
+            // What the contract says about the actions, read once: which run
+            // only as durable jobs, and which are offered to assistants.
+            let (durable, assistant_tools) = if serves_routes && !ir.actions.is_empty() {
+                match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
+                    Ok(contract) => (contract.durable_action_names(), corvid_abi::assistant_tools::offered(&contract)),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
+                }
+            } else {
+                Default::default()
+            };
             let server_routes = if serves_routes {
                 // An action that runs only as a durable job (it can reach a
                 // `with batch` prompt) is called for a run receipt, which a
                 // built server does not give yet. The contract decides
                 // which actions those are, as it does for `corvid serve`.
-                let durable = if ir.actions.is_empty() {
-                    Vec::new()
-                } else {
-                    match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
-                        Ok(contract) => contract.durable_action_names(),
-                        Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
-                    }
-                };
                 let durable: Vec<String> = durable
                     .iter()
                     .map(|action| format!("action `{action}`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"))
@@ -249,7 +251,7 @@ fn build_native_entry(
                         });
                     // The server asks its runner about these before it
                     // listens: the tables `corvid serve` checks at start.
-                    let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone(), retries_answered_ms: ir.servers.iter().find_map(|server| server.retries_answered_ms) };
+                    let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone(), retries_answered_ms: ir.servers.iter().find_map(|server| server.retries_answered_ms), assistant_tools: assistant_tools.clone() };
                     corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &facts)
                 }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {

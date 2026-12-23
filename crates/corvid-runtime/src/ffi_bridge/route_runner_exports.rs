@@ -110,6 +110,9 @@ pub(super) struct RouteTable {
     /// the program declares `retries answered for:`.
     #[serde(default)]
     pub(super) retries_answered_ms: Option<u64>,
+    /// The actions offered to assistants, as `tools/list` shows them.
+    #[serde(default)]
+    pub(super) assistant_tools: Vec<corvid_abi::assistant_tools::AssistantTool>,
 }
 
 /// A `form_for` call as the route table carries it: its number, what it
