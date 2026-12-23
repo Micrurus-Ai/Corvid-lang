@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**225 of 259** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**227 of 261** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -203,6 +203,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0516` | `TypeErrorKind::FloatLiteralInexact` | An integer literal where a `Float` is meant that no `Float` holds exactly (beyond 2^53), so reading it as one would round it. | Yes |
 | `E0517` | `TypeErrorKind::HmacKeyType` | An HMAC key that is neither `Bytes` nor a `Secret`. | Yes |
 | `E0518` | `TypeErrorKind::IntLiteralOutOfRange` | A whole-number literal beyond `Int`'s range where no `Decimal`, or `Float` that holds it exactly, is meant. | Yes |
+| `E0519` | `TypeErrorKind::AmountNeverFitsCurrency` | An amount that always has more digits after the point than the currency it is shown in, written in the source, shows, such as `(price * 1.0825).format_currency("USD", "en-US")` with a price of two places: formatting never rounds, so the call stops the program every time it runs. | Yes |
 
 ## E06xx: Tables and databases
 
@@ -339,6 +340,12 @@ This page is generated from the compiler's diagnostic kinds by
 | Code | Error | Meaning | Help |
 | --- | --- | --- | --- |
 | `W0301` | `TypeWarningKind::BuiltinTypeHidden` | A type the file declares or imports has the name of a built-in type, so in this file the name means the program's type and the built-in is hidden. Allowed, so a built-in added later never breaks a program, but said, because a value a built-in returns (such as `from_json`'s `JsonError`) is still the built-in type. | Yes |
+
+## W05xx: Warnings: scalars
+
+| Code | Error | Meaning | Help |
+| --- | --- | --- | --- |
+| `W0501` | `TypeWarningKind::AmountNotBoundedForCurrency` | A `Decimal` reaches `format_currency` with nothing to say it has no more digits after the point than the currency shows: no `at_most_places` on the field or parameter it came from, and no rounding on the way. Formatting never rounds, so such an amount stops the program when it has too many. A warning, not an error, because a program that stores only what it rounded is correct where the compiler cannot see it. | Yes |
 
 ## W07xx: Warnings: identity
 

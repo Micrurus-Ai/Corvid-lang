@@ -14,12 +14,12 @@ choice Category:
 table Expense in money:
     key id: Int numbered
     what: String where len_between(1, 80) and not_blank
-    amount: Decimal
+    amount: Decimal where at_most_places(2)
     category: Category
 
 type NewExpense:
     what: String where len_between(1, 80) and not_blank
-    amount: Decimal
+    amount: Decimal where at_most_places(2)
     category: Category
 
 calc name_of(category: Category) -> String:
@@ -29,7 +29,7 @@ calc name_of(category: Category) -> String:
         Office -> "Office"
         Other -> "Other"
 
-calc spent(amount: Decimal) -> String:
+calc spent(amount: Decimal where at_most_places(2)) -> String:
     return amount.format_currency("USD", "en-US")
 
 calc or_nothing(amount: Option<Decimal>) -> Decimal:

@@ -124,6 +124,13 @@ pub enum TypeErrorKind {
     /// A `Decimal` division or remainder by the literal zero.
     DecimalDivisionByZero,
 
+    /// An amount that always has more digits after the point than the
+    /// currency it is shown in, written in the source, shows, such as
+    /// `(price * 1.0825).format_currency("USD", "en-US")` with a price of
+    /// two places: formatting never rounds, so the call stops the program
+    /// every time it runs.
+    AmountNeverFitsCurrency { amount: Option<String>, places: u8, currency: String, digits: u8 },
+
     /// A string literal in a `TimeZone` slot that names no IANA zone.
     UnknownTimeZone { name: String, suggestion: Option<String> },
 
@@ -965,6 +972,7 @@ impl TypeErrorKind {
             Self::DecimalDivisionNeedsRounding { .. } => "E0507",
             Self::DecimalPlacesOutOfRange { .. } => "E0508",
             Self::DecimalDivisionByZero { .. } => "E0509",
+            Self::AmountNeverFitsCurrency { .. } => "E0519",
             Self::UnknownTimeZone { .. } => "E0510",
             Self::UnknownCurrencyOrLocale { .. } => "E0511",
             Self::TimeOperatorMismatch { .. } => "E0212",
@@ -1238,6 +1246,14 @@ impl TypeErrorKind {
                 format!("a `Decimal` rounds to between 0 and 28 places, not {places}")
             }
             Self::DecimalDivisionByZero => "this `Decimal` division is by zero".into(),
+            Self::AmountNeverFitsCurrency { amount, places, currency, digits } => {
+                let amount = amount.as_ref().map_or_else(|| "this amount".to_string(), |amount| format!("`{amount}`"));
+                format!(
+                    "{amount} always has at least {} after the point and {currency} shows {}, so `format_currency` would stop the program every time this runs: it never rounds",
+                    crate::checker::digits_in_words(*places),
+                    crate::checker::digits_in_words(*digits)
+                )
+            }
             Self::UnknownCurrencyOrLocale { problem } => problem.clone(),
             Self::UnknownTimeZone { name, .. } => {
                 format!("`{name}` is not a time zone in the IANA database")
@@ -1929,6 +1945,12 @@ impl TypeErrorKind {
                 "places is the number of digits after the point, from 0 to 28".into(),
             ),
             Self::DecimalDivisionByZero => Some("divide by a non-zero value".into()),
+            Self::AmountNeverFitsCurrency { amount, digits, .. } => {
+                let amount = amount.as_ref().map_or_else(|| "(...)".to_string(), |amount| amount.clone());
+                Some(format!(
+                    "round it first, with the rounding you mean, such as `{amount}.round_half_even({digits})`; for a currency chosen at run time, round to `currency.minor_digits()`"
+                ))
+            }
             Self::ConstantArithmeticFault { fault: corvid_ast::IntArithFault::Overflow, .. } => Some(
                 "an `Int` holds -9223372036854775808 to 9223372036854775807; use a `Decimal` for a larger exact number, or mark the agent `@wrapping` if the arithmetic is meant to wrap".into(),
             ),

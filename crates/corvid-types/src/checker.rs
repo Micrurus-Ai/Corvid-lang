@@ -562,6 +562,10 @@ struct Checker<'a> {
     /// receiver of a `round_<mode>` call, the one place such a division
     /// is accepted. See `checker/decimal.rs`.
     rounded_division: Option<Span>,
+    /// What each local and parameter says about how many digits after the
+    /// point an amount can have, and each `format_currency` call, judged
+    /// once the file is checked. See `checker/amount_places.rs`.
+    amounts: amount_places::AmountFacts,
     /// Every root-file type reference resolved so far, by span. See
     /// [`Checked::type_refs`].
     type_refs: HashMap<Span, Type>,
@@ -1163,6 +1167,7 @@ impl<'a> Checker<'a> {
             confidence_dropped_sites: HashSet::new(),
             confidence_lost_sites: HashSet::new(),
             rounded_division: None,
+            amounts: Default::default(),
             type_refs: HashMap::new(),
             secret_type_refs: HashSet::new(),
             local_prompts: Vec::new(),
@@ -1522,6 +1527,7 @@ impl<'a> Checker<'a> {
         }
         self.check_traces(file);
         self.check_schedule_policies(file);
+        self.check_amounts_fit_their_currency();
     }
 
     /// The effect registry a declaration's effect row is read against:
@@ -1613,6 +1619,7 @@ impl<'a> Checker<'a> {
         for p in params {
             if let Some(Binding::Local(local_id)) = self.bindings.get(&p.name.span) {
                 let ty = self.type_ref_to_type(&p.ty);
+                self.note_amount_param(*local_id, p, &ty);
                 if matches!(ty, Type::Weak(_, _)) {
                     self.weak_refresh.insert(*local_id, self.effect_frontier);
                 } else {
@@ -1648,6 +1655,8 @@ mod traces;
 mod schedule_policy;
 mod decl_extern_c;
 mod decimal;
+mod amount_places;
+pub(crate) use amount_places::digits_in_words;
 mod constant_int;
 mod bytes;
 mod crypto_arguments;
