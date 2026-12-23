@@ -81,19 +81,6 @@ pub(super) fn begin(
     logged(state.activity.record(&request))
 }
 
-/// The person's decision on an assistant's request, and, for anything but a
-/// confirmation, the call's end: it never runs.
-pub(super) fn decided(state: &ServeState, id: Option<&str>, by: &str, status: &str) {
-    let Some(id) = id else { return };
-    logged(state.activity.decide_confirmation(id, by, status, super::epoch_ms()));
-}
-
-/// A check stopped the call before it ran.
-pub(super) fn refused(state: &ServeState, id: Option<&str>, reason: &str) {
-    let Some(id) = id else { return };
-    logged(state.activity.set_execution(id, &Execution::Refused { at_ms: super::epoch_ms(), reason: reason.into() }));
-}
-
 /// What the run of `agent` did, on the call's record: its result, its
 /// declared error, a failure in public words, or, when an `approve` inside
 /// it queued, the approval it waits for. A run that answered a stream is

@@ -111,14 +111,7 @@ pub(super) async fn answer_action(
         match (grant.mode_for(&endpoint.name), source) {
             (Some(corvid_runtime::DelegationMode::Allow), Some(corvid_ast::AssistantMode::Allow)) => {}
             (Some(_), Some(_)) => {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Json(serde_json::json!({
-                        "error": "confirmation_required",
-                        "detail": format!("`{}` needs the person's confirmation for this grant; call it through {}", endpoint.name, super::assistant_endpoint::MCP_PATH),
-                    })),
-                )
-                    .into_response();
+                return (StatusCode::FORBIDDEN, Json(corvid_runtime::assistant_answers::confirmation_required(&endpoint.name))).into_response();
             }
             _ => {
                 return (
