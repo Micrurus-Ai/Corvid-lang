@@ -82,6 +82,31 @@ pub unsafe extern "C" fn corvid_route_hold_argument(value: i64, plan: *const u8,
     0
 }
 
+/// The request's input as its identity names it
+/// (`crate::queue_approver::request_identity`): each argument as it will
+/// be held, an upload as its recording form, never its bytes.
+fn identity_input() -> Result<Vec<Value>, String> {
+    HELD_ARGUMENTS
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|argument| if argument.upload { crate::kept_uploads::recording_form(&argument.json, &upload_sha256(&argument.json)?) } else { Ok(argument.json.clone()) })
+        .collect()
+}
+
+/// The SHA-256 of the upload whose record is `record`: the one computed
+/// while a file held on disk arrived, or the digest of the content the
+/// record holds.
+fn upload_sha256(record: &Value) -> Result<String, String> {
+    let [.., bytes] = corvid_types::UPLOAD_FIELDS;
+    let content = record.get(bytes).and_then(Value::as_str).unwrap_or_default();
+    if let (true, Some(file)) = (content.is_empty(), super::upload_route_exports::held()) {
+        return Ok(file.sha256_hex().to_string());
+    }
+    let content = corvid_crypto::Bytes::from_base64_url(content).map_err(|error| format!("an upload's content does not read: {error}"))?;
+    Ok(crate::upload_reading::upload_sha256_hex(&content))
+}
+
 /// The environment variable that asks the runner whether it can keep an
 /// upload for approval.
 pub const KEPT_UPLOADS_CHECK_ENV: &str = "CORVID_KEPT_UPLOADS_CHECK";
@@ -161,7 +186,11 @@ pub(super) fn approver(label: &str) -> Arc<dyn Approver> {
                 max_cost_usd: entry.policy.max_cost_usd,
                 irreversible: entry.policy.irreversible,
             };
-            Arc::new(QueueApprover::new(Arc::new(queue), requester, policy))
+            // The same request asked again while its approval waits joins
+            // it, named as `corvid serve` names it.
+            let input = identity_input().unwrap_or_else(|reason| stop(format!("the request could not be named for its approval: {reason}")));
+            let request = crate::queue_approver::request_identity(label, &caller.actor.id, &input);
+            Arc::new(QueueApprover::new(Arc::new(queue), requester, policy).for_request(request))
         }
         _ => Arc::new(ProgrammaticApprover::always_no()),
     }
@@ -181,14 +210,22 @@ pub(super) fn answer(failure: RuntimeError) -> RuntimeError {
             // then answers `409` when decided, and the log says why. An
             // upload's file is kept before the row naming it is written.
             let dir = data_dir();
-            let holding = kept(&dir, arguments).and_then(|arguments| {
-                let names: Vec<String> = arguments.iter().filter_map(crate::kept_uploads::kept_name).map(str::to_string).collect();
-                HeldRequestStore::open(&dir).and_then(|store| store.hold(&approval_id, &handler, arguments)).inspect_err(|_| {
-                    if let Ok(kept) = KeptUploads::open(&dir) {
-                        names.iter().for_each(|name| kept.delete(name));
-                    }
+            // A request asked again joined the approval of the one that
+            // waits; that request is held already, with its file and its
+            // last failure, and this one's file is never kept.
+            let joined = HeldRequestStore::open(&dir).and_then(|store| store.get(&approval_id)).is_ok_and(|held| held.is_some());
+            let holding = if joined {
+                Ok(())
+            } else {
+                kept(&dir, arguments).and_then(|arguments| {
+                    let names: Vec<String> = arguments.iter().filter_map(crate::kept_uploads::kept_name).map(str::to_string).collect();
+                    HeldRequestStore::open(&dir).and_then(|store| store.hold(&approval_id, &handler, arguments)).inspect_err(|_| {
+                        if let Ok(kept) = KeptUploads::open(&dir) {
+                            names.iter().for_each(|name| kept.delete(name));
+                        }
+                    })
                 })
-            });
+            };
             if let Err(error) = holding {
                 eprintln!("corvid: could not hold the request for approval `{approval_id}`: {error}");
             }
