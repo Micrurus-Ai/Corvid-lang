@@ -190,6 +190,9 @@ struct ArmContext {
     slots: ArmSlots,
     runtime: Option<Arc<Runtime>>,
     gate: Option<Arc<ArmGate>>,
+    /// The `@approval` risks of the actions it runs inside
+    /// (`declared_risk`), starting with those of the code that started it.
+    risks: Vec<String>,
 }
 
 impl ArmContext {
@@ -199,6 +202,7 @@ impl ArmContext {
             slots: swap_arm_slots(self.slots),
             runtime: swap_arm_runtime(self.runtime),
             gate: CURRENT_GATE.with(|gate| std::mem::replace(&mut *gate.borrow_mut(), self.gate)),
+            risks: super::declared_risk::swap(self.risks),
         }
     }
 }
@@ -266,7 +270,7 @@ impl<R: 'static> Arm<R> {
             CURRENT.with(|current| current.set(arm_yielder as *const ArmYielder));
             run()
         });
-        let context = ArmContext { slots: ArmSlots::inherited(), runtime, gate };
+        let context = ArmContext { slots: ArmSlots::inherited(), runtime, gate, risks: super::declared_risk::inherited() };
         Self { coroutine, yielder, context: Some(context), observations: Rc::new(RefCell::new(ArmStacks {
             observations: ArmObservations::within_running(),
             frames: crate::agent_frames::NativeFrames::within_running(),

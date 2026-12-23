@@ -111,6 +111,7 @@ pub use route_runner_exports::{ANSWER_LINE, BAD_REQUEST_EXIT, COMMITTED_LINE, FO
 pub(crate) mod last_failure;
 pub(crate) mod library_lock;
 mod agent_frame_exports;
+pub(crate) mod declared_risk;
 pub(crate) mod budget_exports;
 // Where corosensei has a backend; see the dependency in Cargo.toml.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]

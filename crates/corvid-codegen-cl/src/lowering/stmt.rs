@@ -49,7 +49,12 @@ fn roll_back_open_block(builder: &mut FunctionBuilder, module: &mut ObjectModule
 }
 
 /// An agent's return leaves its trace frame (native agent nesting NN-1).
+/// An action holding its `@approval`'s declared risk lets it go too.
 fn leave_agent_frame(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    if runtime.holds_declared_risk.get() {
+        let leave = module.declare_func_in_func(runtime.declared_risk_leave, builder.func);
+        builder.ins().call(leave, &[]);
+    }
     if runtime.in_agent_body.get() {
         let leave = module.declare_func_in_func(runtime.agent_leave, builder.func);
         builder.ins().call(leave, &[]);
