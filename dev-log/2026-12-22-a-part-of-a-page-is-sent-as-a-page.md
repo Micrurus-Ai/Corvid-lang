@@ -41,7 +41,7 @@ Readiness item 285, issue #1200. Proposal: `docs/proposals/a-part-of-a-page-is-s
 - The rest of the workspace's tests; CI runs them (`full-ci`). Other tests that read an `html` route's text answer exactly may need the same change.
 - A real htmx page swapping a part in, and a browser's own `fetch`: the headers they send were sent by hand in the test, not by a browser or htmx.
 - The walk over every example (`--every-example`).
-- The owner's approval of the change of meaning, which the stability page asks for; see the proposal.
+- The owner approved the change of meaning on 2026-12-23, to ship in 0.2.7 without a warning release (recorded on the proposal).
 
 ## Filed
 

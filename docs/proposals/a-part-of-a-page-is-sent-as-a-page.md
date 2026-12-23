@@ -1,6 +1,6 @@
 # A part of a page is sent as a page
 
-Status: proposed and built 2026-12-22, on `corvid serve` and in a built server. Readiness item 285, issue #1200. It changes what a correct program's route sends, so under [What may change](../stability.md) it waits for the owner's written approval before it is merged (see [Stability](#stability)).
+Status: proposed and built 2026-12-22, on `corvid serve` and in a built server. Readiness item 285, issue #1200. It changes what a correct program's route sends, so under [What may change](../stability.md) it needed the owner's written approval: the owner approved it on 2026-12-23, to ship in 0.2.7 without a warning release, as 0.2.7's other pre-1.0 changes do (see [Stability](#stability)).
 
 ## The gap
 
