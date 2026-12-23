@@ -1,6 +1,6 @@
 # A built program follows its project's `answers` line
 
-**Status:** built 2026-12-23 for built programs and built servers; libraries are the open slice. Market-readiness item 300.
+**Status:** built 2026-12-23: built programs, built servers and built libraries. Market-readiness item 300.
 
 ## The problem
 
@@ -68,7 +68,7 @@ This changes what a correct program does: a built binary of a recorded project n
 ## Slices
 
 1. **Built programs and built servers** (built). `answer_source` is shared by the driver and the runtime; `corvid build` places `answers/`; the built server's start line reads the same decision. Held by `a_built_program_follows_its_answers_line`, which runs the starter on the interpreter and as a built program, started elsewhere with a live model named, and compares their answers. It also checks that `CORVID_ANSWERS=live` changes both alike, and that a binary moved without its recordings refuses by name. `native_route_recorded_answers` holds the built server to `corvid serve`'s answer with no folder named.
-2. **Libraries.** A library reads only `CORVID_CONFIG` today (config location). It should follow the same line, with its recordings beside that file, and `corvid build` should place `answers/` beside the library.
+2. **Libraries** (built). A library reads only the configuration its host names with `CORVID_CONFIG` (config location), so it follows that file's `answers` line, with its recordings in the `answers/` beside that file. Its runtime now takes the same model wiring as a built program. Nothing is placed beside the library, because a library reads nothing beside itself. Held by `a_built_library_follows_its_answers_line`, which runs a program on the interpreter, builds it as a library, calls the library's agent with a hosted model named and no key, and compares the two answers.
 
 ## Not in scope
 
