@@ -51,7 +51,12 @@ pub unsafe extern "C" fn corvid_approve_sync(
     } else {
         runtime
     };
-    let result = super::wait(&state.tokio_handle(), async move { runtime.approval_gate(&label_for_call, args).await });
+    // The risk the running action's `@approval` declares is shown on the
+    // card, through the same scope the interpreter puts it in.
+    let risk = super::declared_risk::current();
+    let result = super::wait(&state.tokio_handle(), async move {
+        crate::approvals::with_declared_risk(risk, runtime.approval_gate(&label_for_call, args)).await
+    });
     // A held run that stops at the request's next step, or at a step no
     // reviewer granted, has said so on its grant line, which the runner
     // decides by; nothing failed, so it logs nothing, as `corvid serve`.

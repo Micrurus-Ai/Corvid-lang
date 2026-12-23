@@ -634,6 +634,15 @@ pub(super) fn define_agent(
             let enter = module.declare_func_in_func(runtime.agent_enter, builder.func);
             builder.ins().call(enter, &[name]);
         }
+        // The risk its `@approval` declares, held until it returns.
+        let risk = runtime.declared_risks.get(&agent.id).cloned();
+        if let Some(risk) = &risk {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, risk, agent.span)?;
+            let enter = module.declare_func_in_func(runtime.declared_risk_enter, builder.func);
+            builder.ins().call(enter, &[text]);
+            emit_release(&mut builder, module, runtime, text);
+        }
+        let outer_risk = runtime.holds_declared_risk.replace(risk.is_some());
         let outer_body = runtime.in_agent_body.replace(framed);
         let outer_page = runtime.returns_page_status.replace(runtime.page_handlers.contains(&agent.id));
         // A function a calc rule reaches counts a round as its body begins,
@@ -740,6 +749,7 @@ pub(super) fn define_agent(
             BlockOutcome::Terminated => {}
         }
         runtime.in_agent_body.set(outer_body);
+        runtime.holds_declared_risk.set(outer_risk);
         runtime.returns_page_status.set(outer_page);
 
         builder.finalize();
