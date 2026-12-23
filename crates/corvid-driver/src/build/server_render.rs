@@ -172,6 +172,11 @@ pub(super) fn render_axum_server_source(
     // it listens that its runners can, as `corvid serve` checks at start.
     let holds_uploads = routes.iter().any(|route| matches!(&route.body, Some(corvid_codegen_cl::route_runner::RunnerBody::Upload(upload)) if upload.disk_over_bytes.is_some()));
     let held_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::HELD_UPLOADS_CHECK_ENV);
+    // A route that keeps an upload for approval: the server checks before
+    // it listens that the kept-uploads folder is private, and removes what
+    // a stopped server left in it.
+    let keeps_uploads = routes.iter().any(|route| route.approval.is_some() && matches!(&route.body, Some(corvid_codegen_cl::route_runner::RunnerBody::Upload(_))));
+    let kept_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::KEPT_UPLOADS_CHECK_ENV);
     let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
     // What says a page script fetched a page, for the runner's one rule
     // (`corvid_runtime::page_part`), and the `Vary` a page answers with.
@@ -351,6 +356,8 @@ const VERIFIES_WEBHOOKS: bool = {verifies_webhooks};
 const WEBHOOKS_CHECK_ENV: &str = {webhooks_check_env};
 const HOLDS_UPLOADS: bool = {holds_uploads};
 const HELD_UPLOADS_CHECK_ENV: &str = {held_uploads_check_env};
+const KEEPS_UPLOADS: bool = {keeps_uploads};
+const KEPT_UPLOADS_CHECK_ENV: &str = {kept_uploads_check_env};
 const ROUTE_HEADERS_ENV: &str = {route_headers_env};
 const PAGE_FETCH_HEADERS: [&str; 2] = {page_fetch_headers};
 const PAGE_FETCH_HEADERS_ENV: &str = {page_fetch_headers_env};
@@ -703,7 +710,8 @@ async fn serve() -> std::io::Result<()> {{
     validate_runtime_config()?;
     check_tables()?;
     check_webhooks()?;
-    check_held_uploads()?;{live_start}
+    check_held_uploads()?;
+    check_kept_uploads()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
     let address = format!("{{host}}:{{port}}");
     let listener = TcpListener::bind(&address)
@@ -2390,6 +2398,23 @@ fn check_held_uploads() -> std::io::Result<()> {{
         return Ok(());
     }}
     let out = Command::new(HANDLER).env(HELD_UPLOADS_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
+    if out.status.success() {{
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
+}}
+
+/// Whether this server can keep an upload for approval in a private
+/// folder beside its held requests. The runner opens it as `corvid serve`
+/// will, and removes the files a stopped server kept and never came to
+/// hold (`corvid_runtime::kept_uploads`); one that cannot be made private
+/// refuses to start, naming why.
+fn check_kept_uploads() -> std::io::Result<()> {{
+    if !KEEPS_UPLOADS {{
+        return Ok(());
+    }}
+    let out = Command::new(HANDLER).env(KEPT_UPLOADS_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
     if out.status.success() {{
         return Ok(());
     }}

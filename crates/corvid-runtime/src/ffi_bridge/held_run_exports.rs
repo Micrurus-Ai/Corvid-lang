@@ -55,6 +55,11 @@ pub struct HeldRun {
     /// Only check that every argument still reads, then end.
     #[serde(default)]
     pub check: bool,
+    /// The kept file of a held upload argument, checked against its
+    /// SHA-256 by the runner that started this run
+    /// (`crate::kept_uploads`). The argument's content stands for it.
+    #[serde(default)]
+    pub kept: Vec<crate::kept_uploads::KeptFile>,
 }
 
 /// What a held run printed when it answered.
@@ -143,6 +148,13 @@ pub(super) fn select(table: &RouteTable) -> Option<usize> {
         .held_entry(&held.handler)
         .unwrap_or_else(|| stop(format!("internal compiler error: no entry behind `@approval` calls `{}`", held.handler)));
     let check = held.check;
+    let mut kept = held.kept.into_iter();
+    if let Some(file) = kept.next() {
+        if kept.next().is_some() {
+            stop("internal compiler error: a held request names two kept uploads, and a route takes one".into());
+        }
+        super::upload_route_exports::hold_kept(file);
+    }
     if check && held.arguments.is_empty() {
         print_line(&HeldCheck { changed: None });
         super::process_end::end_process(0);

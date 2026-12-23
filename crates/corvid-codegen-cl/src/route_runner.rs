@@ -383,9 +383,6 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
     }
     let upload = runner_upload(route)?;
-    if upload.is_some() && route.approval_policy.is_some() {
-        return Err("an upload behind `@approval` runs under `corvid serve` only for now".into());
-    }
     let Some(handler_arguments) = ir.agents.iter().find(|agent| agent.name == route.handler_agent).map(|agent| agent.params.len()) else {
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
     };

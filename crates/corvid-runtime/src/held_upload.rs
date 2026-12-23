@@ -132,7 +132,7 @@ impl HeldUploadWriter {
         file.flush()?;
         drop(file);
         let sha256_hex = corvid_hex::encode(&std::mem::take(&mut self.hasher).finalize());
-        Ok(HeldUpload { path: std::mem::take(&mut self.path), size: self.size, sha256_hex })
+        Ok(HeldUpload { path: std::mem::take(&mut self.path), size: self.size, sha256_hex, owns_file: true })
     }
 }
 
@@ -145,14 +145,28 @@ impl Drop for HeldUploadWriter {
 }
 
 /// A finished upload held on disk. Its file is deleted when the last
-/// reference drops.
+/// reference drops, unless it is a file kept for approval, which the held
+/// store owns ([`HeldUpload::kept`]).
 pub struct HeldUpload {
     path: PathBuf,
     size: u64,
     sha256_hex: String,
+    owns_file: bool,
 }
 
 impl HeldUpload {
+    /// A file kept for an approval (`crate::kept_uploads`), whose SHA-256
+    /// was checked, for an approved run to read. The held store deletes it
+    /// when the decision is final, so dropping this leaves it.
+    pub fn kept(file: crate::kept_uploads::KeptFile) -> Self {
+        HeldUpload { path: file.path, size: file.size, sha256_hex: file.sha256, owns_file: false }
+    }
+
+    /// Whether the file goes when this does.
+    pub fn owns_file(&self) -> bool {
+        self.owns_file
+    }
+
     pub fn size(&self) -> u64 {
         self.size
     }
@@ -191,6 +205,9 @@ impl std::fmt::Debug for HeldUpload {
 
 impl Drop for HeldUpload {
     fn drop(&mut self) {
+        if !self.owns_file {
+            return;
+        }
         let _ = std::fs::remove_file(&self.path);
     }
 }
@@ -217,13 +234,13 @@ pub(crate) fn random_name() -> Result<String, String> {
 }
 
 #[cfg(unix)]
-fn private_file(path: &Path) -> io::Result<File> {
+pub(crate) fn private_file(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;
     OpenOptions::new().write(true).create_new(true).mode(0o600).open(path)
 }
 
 #[cfg(not(unix))]
-fn private_file(path: &Path) -> io::Result<File> {
+pub(crate) fn private_file(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
