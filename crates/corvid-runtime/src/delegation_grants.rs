@@ -73,7 +73,7 @@ pub const CONFIRMATION_EVENT: &str = "assistant.confirmation";
 
 /// The trace of a waiting confirmation decided `status`.
 pub fn confirmation_trace(pending: &WaitingConfirmation, status: &str) -> Value {
-    json!({ "confirmation": pending.id, "action": pending.action, "actor": pending.actor_id, "status": status })
+    crate::assistant_confirmations::trace(&pending.id, &pending.action, &pending.actor_id, status).1
 }
 
 /// `POST /__delegations` with `{"label", "actions": [{"action", "mode"}],

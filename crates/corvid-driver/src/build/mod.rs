@@ -104,19 +104,21 @@ fn build_native_entry(
             // serve` serves its actions, so a built server does, and never
             // runs its entry agent for every path instead.
             let serves_routes = product == NativeProduct::ServerEntry && (ir.servers.iter().any(|server| !server.routes.is_empty()) || !ir.actions.is_empty());
+            // What the contract says about the actions, read once: which run
+            // only as durable jobs, and which are offered to assistants.
+            let (durable, assistant_tools) = if serves_routes && !ir.actions.is_empty() {
+                match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
+                    Ok(contract) => (contract.durable_action_names(), corvid_abi::assistant_tools::offered(&contract)),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
+                }
+            } else {
+                Default::default()
+            };
             let server_routes = if serves_routes {
                 // An action that runs only as a durable job (it can reach a
                 // `with batch` prompt) is called for a run receipt, which a
                 // built server does not give yet. The contract decides
                 // which actions those are, as it does for `corvid serve`.
-                let durable = if ir.actions.is_empty() {
-                    Vec::new()
-                } else {
-                    match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
-                        Ok(contract) => contract.durable_action_names(),
-                        Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
-                    }
-                };
                 let durable: Vec<String> = durable
                     .iter()
                     .map(|action| format!("action `{action}`: it runs as a durable job, called for a run receipt, which is given under `corvid serve` only for now"))
@@ -249,7 +251,7 @@ fn build_native_entry(
                         });
                     // The server asks its runner about these before it
                     // listens: the tables `corvid serve` checks at start.
-                    let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone(), retries_answered_ms: ir.servers.iter().find_map(|server| server.retries_answered_ms) };
+                    let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone(), retries_answered_ms: ir.servers.iter().find_map(|server| server.retries_answered_ms), assistant_tools: assistant_tools.clone() };
                     corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &facts)
                 }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {
@@ -650,6 +652,9 @@ pub fn build_server_to_disk(
             return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics });
         }
     };
+    // An action offered to assistants is reached at `POST /mcp`, as under
+    // `corvid serve`.
+    let assistants = !corvid_abi::assistant_tools::offered(&contract).is_empty();
     let forms_script = crate::forms_script::forms_script_for(&contract);
     // The live socket, for a program with a `live` route, with the live
     // client's modules written from the same contract.
@@ -687,7 +692,7 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, native.checks_tables, &forms_script, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

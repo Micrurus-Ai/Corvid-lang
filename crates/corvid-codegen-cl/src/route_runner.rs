@@ -177,6 +177,9 @@ pub struct RunnerFacts {
     /// How long the program keeps each action call's answer for its
     /// retries (`retries answered for:`), when it declares it.
     pub retries_answered_ms: Option<u64>,
+    /// The actions offered to assistants, with what `tools/list` shows of
+    /// each (`corvid_abi::assistant_tools::offered`).
+    pub assistant_tools: Vec<corvid_abi::assistant_tools::AssistantTool>,
 }
 
 /// How a route's body is read.
@@ -546,7 +549,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
             serde_json::json!({ "number": form.number, kind: target, "label": form.label })
         })
         .collect();
-    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables, "declared_schemas": facts.declared_schemas, "asks_a_model": facts.asks_a_model, "forms": forms, "retries_answered_ms": facts.retries_answered_ms }).to_string()
+    serde_json::json!({ "routes": routes, "identity": identity, "checked_tables": facts.checked_tables, "declared_schemas": facts.declared_schemas, "asks_a_model": facts.asks_a_model, "forms": forms, "retries_answered_ms": facts.retries_answered_ms, "assistant_tools": facts.assistant_tools }).to_string()
 }
 
 /// An approval's policy as the route table carries it, with its cost
