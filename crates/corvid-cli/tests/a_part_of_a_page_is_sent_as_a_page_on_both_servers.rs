@@ -42,6 +42,12 @@ server paris:
     route GET "/whole" -> html:
         return "<!doctype html><html><head><title>Ganz</title></head><body><p>Ganz</p></body></html>"
 
+    route GET "/doctype" -> html:
+        return "<!DOCTYPE html><title>Boutique</title><p>Ouvert</p>"
+
+    route GET "/no-head" -> html:
+        return "<!doctype html><html><body><p>Ouvert</p></body></html>"
+
 server plain:
     route GET "/hello" -> html:
         return "<h1>Hello</h1>"
@@ -103,6 +109,10 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
     let fr = " lang=\"fr\"";
     let escaped_part = "<header><h2 class=\"a>b\">Fish <em>&amp;</em> chips > 3</h2></header>";
     let whole = format!("<!doctype html><html lang=\"fr\"><head><title>Ganz</title>{ICON_LINK}{LOOK_LINK}</head><body><p>Ganz</p></body></html>");
+    // A whole page that leaves out its `<html>` or its head has the tags a
+    // browser reads there written, so it says the language and gets the look.
+    let doctype = format!("<!DOCTYPE html><html lang=\"fr\"><head><title>Boutique</title>{ICON_LINK}{LOOK_LINK}</head><p>Ouvert</p>");
+    let no_head = format!("<!doctype html><html lang=\"fr\"><head>{ICON_LINK}{LOOK_LINK}</head><body><p>Ouvert</p></body></html>");
     let cases: Vec<(&str, u16, String, &str)> = vec![
         // A heading: the declared language, the heading as the title.
         ("/bonjour", 200, finished(fr, "Bonjour", "<h1>Bonjour</h1>"), "<h1>Bonjour</h1>"),
@@ -117,6 +127,11 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
         ("/picture", 200, finished(fr, "/picture", "<img src=\"/x.png\" alt=\"\">"), "<img src=\"/x.png\" alt=\"\">"),
         // A whole page is sent as before.
         ("/whole", 200, whole.clone(), whole.as_str()),
+        // A page begun with a doctype that leaves out `<html>`, and one
+        // that leaves out its head, are whole pages however they are asked
+        // for.
+        ("/doctype", 200, doctype.clone(), doctype.as_str()),
+        ("/no-head", 200, no_head.clone(), no_head.as_str()),
         // A server with no `page language` says none; it is not guessed.
         ("/hello", 200, finished("", "Hello", "<h1>Hello</h1>"), "<h1>Hello</h1>"),
     ];

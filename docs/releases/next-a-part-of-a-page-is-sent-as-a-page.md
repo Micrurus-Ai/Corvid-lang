@@ -35,7 +35,7 @@ A browser built a page around the part with no language and no title, so a scree
 - **A person using the page**: sees the same content, now with a title, the look, and the language the server declares.
 - **A page script that fetches the part** and puts it into its page: nothing changes. A browser sends `Sec-Fetch-Dest: empty` with every `fetch` and `XMLHttpRequest`, and htmx sends `HX-Request: true`; either one gets the part as it was written. So does any request a browser makes for something other than a page a person reads (`Sec-Fetch-Dest` other than `document`, `iframe`, `frame`, `embed` or `object`).
 - **A program or a test that reads the body** without either header (`curl`, a client library): gets the whole page. The part is inside its `<main>`. Twelve of Corvid's own test programs read an `html` route's answer as plain text this way and were changed to read it from `<main>`; an answer a program reads is better served by a `json` route.
-- **A document with an `<html>`, `<head>` or `<body>` tag, or one that begins with a doctype**: unchanged.
+- **A document with an `<html>`, `<head>` or `<body>` tag, or one that begins with a doctype**: unchanged, except that a whole page that leaves out its `<html>` or its head's tags, as HTML allows (`<!doctype html><title>Shop</title><p>Open</p>`), has them written where a browser reads them as being. A browser builds the same page from it, and it now says the server's `page language` and, when it brings no styling of its own, gets Corvid's look, as a page with every tag already did.
 
 ## What to do
 
