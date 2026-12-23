@@ -23,7 +23,7 @@ fn a_value_in_range_builds_the_same_record_on_both_tiers() {
 fn an_int_out_of_range_stops_where_the_record_is_built() {
     assert_parity_stop(
         &program("agent build(n: Int) -> Int:\n    search = Search(\"dune\", n)\n    return search.limit\n\nagent main() -> Int:\n    return build(500)\n"),
-        "`Search.limit` must be between(1, 50), but this value is 500",
+        "`Search.limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses)",
     );
 }
 
@@ -31,7 +31,7 @@ fn an_int_out_of_range_stops_where_the_record_is_built() {
 fn a_field_assignment_out_of_range_stops_there() {
     assert_parity_stop(
         &program("agent shrink(n: Int) -> Int:\n    search = Search(\"dune\", 10)\n    search.limit = n\n    return search.limit\n\nagent main() -> Int:\n    return shrink(0 - 3)\n"),
-        "`Search.limit` must be between(1, 50), but this value is -3",
+        "`Search.limit`: Write a number between 1 and 50 (this value is -3, which `between(1, 50)` refuses)",
     );
 }
 
@@ -41,11 +41,22 @@ fn a_field_assignment_out_of_range_stops_there() {
 fn a_string_out_of_length_stops_with_the_value_quoted() {
     assert_parity_stop(
         &program("agent name(q: String) -> Int:\n    search = Search(q, 5)\n    return search.limit\n\nagent main() -> Int:\n    return name(\"a \\\"long\\\" query of many words\")\n"),
-        "`Search.query` must be len_between(1, 20), but this value is \"a \\\"long\\\" query of many words\"",
+        "`Search.query`: Write text of 1 to 20 characters (this value is \"a \\\"long\\\" query of many words\", which `len_between(1, 20)` refuses)",
     );
 }
 
-const BOARD: &str = "type BoardError:\n    | ColumnFull(limit: Int where between(1, 50))\n    | Closed\n\n";
+/// A rule without `else` words is told in the plain sentence a server
+/// says for it, with the rule as the source spells it after the value,
+/// the same on both tiers (readiness item 291).
+#[test]
+fn a_rule_without_words_is_told_in_plain_words_on_both_tiers() {
+    assert_parity_stop(
+        "type Order:\n    name: String where len_between(1, 10) and not_blank\n\nagent named(name: String) -> String:\n    return Order(name).name\n\nagent main() -> String:\n    return named(\"   \")\n",
+        "`Order.name`: Write text of 1 to 10 characters that is not blank (this value is \"   \", which `len_between(1, 10) and not_blank` refuses)",
+    );
+}
+
+const BOARD: &str ="type BoardError:\n    | ColumnFull(limit: Int where between(1, 50))\n    | Closed\n\n";
 
 /// A variant's payload field takes a refinement as a record field does:
 /// in range it builds the same value on both tiers, and out of range it
@@ -58,7 +69,7 @@ fn a_variant_payload_holds_its_refinement_on_both_tiers() {
     assert_eq!(text, "12");
     assert_parity_stop(
         &format!("{BOARD}agent build(n: Int) -> Int:\n    e = ColumnFull(n)\n    return match e:\n        ColumnFull(limit) -> limit\n        Closed -> 0\n\nagent main() -> Int:\n    return build(80)\n"),
-        "`ColumnFull.limit` must be between(1, 50), but this value is 80",
+        "`ColumnFull.limit`: Write a number between 1 and 50 (this value is 80, which `between(1, 50)` refuses)",
     );
 }
 
@@ -77,11 +88,11 @@ fn a_refined_parameter_admits_a_value_in_range_on_both_tiers() {
 fn a_computed_argument_outside_a_parameter_refinement_stops_the_call() {
     assert_parity_stop(
         "agent page(limit: Int where between(1, 50)) -> Int:\n    return limit\n\nagent main() -> Int:\n    n = 25\n    return page(n * 20)\n",
-        "`limit` is 500, outside `between(1, 50)`, in this call to `page`",
+        "`limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`)",
     );
     assert_parity_stop(
         "agent titled(name: String where len_between(1, 5)) -> Int:\n    return name.length()\n\nagent main() -> Int:\n    words = \"too \" + \"long\"\n    return titled(words)\n",
-        "`name` is \"too long\", outside `len_between(1, 5)`, in this call to `titled`",
+        "`name`: Write text of 1 to 5 characters (this value is \"too long\", which `len_between(1, 5)` refuses, in this call to `titled`)",
     );
 }
 
@@ -106,7 +117,7 @@ agent main() -> Int:
     names = [\"a\", \"b\", \"c\", \"d\"]
     return count(names)
 ",
-        "`names` is a list of 4 items, outside `len_between(1, 3)`, in this call to `count`",
+        "`names`: Send a list of 1 to 3 items (this value is a list of 4 items, which `len_between(1, 3)` refuses, in this call to `count`)",
     );
 }
 
@@ -116,7 +127,7 @@ agent main() -> Int:
 fn a_tool_argument_outside_its_refinement_stops_before_the_tool_runs() {
     assert_parity_stop(
         "tool double_int(n: Int where between(1, 50)) -> Int\n\nagent main() -> Int:\n    n = 250\n    return double_int(n * 2)\n",
-        "`n` is 500, outside `between(1, 50)`, in this call to `double_int`",
+        "`n`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `double_int`)",
     );
 }
 

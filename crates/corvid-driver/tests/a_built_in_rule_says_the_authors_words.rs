@@ -78,7 +78,7 @@ async fn a_value_built_in_code_stops_with_the_authors_words_on_both_engines() {
         // A rule with no words says its own sentence, as before.
         (
             "    order = Order(count_of(given + \"5\"), \"Ana\", amount_of(given + \"12.50\"), [], count_of(given + \"10\"))\n    return order.name\n",
-            "`Order.plain` must be between(1, 9), but this value is 10",
+            "`Order.plain`: Write a number between 1 and 9 (this value is 10, which `between(1, 9)` refuses)",
         ),
         // A call with a ruled parameter.
         ("    return page(count_of(given + \"500\"))\n", "`limit`: Ask for 1 to 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`)"),

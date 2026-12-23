@@ -87,7 +87,7 @@ agent main(bytes: Int) -> Bool:
     // before a token is drawn; a constant one does not compile.
     let ir = ir_of(&src);
     let error = run_agent(&ir, "main", vec![Value::Int(8)], &empty_runtime()).await.expect_err("refused");
-    assert_eq!(error.kind.to_string(), "`bytes` is 8, outside `between(16, 1024)`, in this call to `random_token`");
+    assert_eq!(error.kind.to_string(), "`bytes`: Write a number between 16 and 1024 (this value is 8, which `between(16, 1024)` refuses, in this call to `random_token`)");
 }
 
 #[tokio::test]

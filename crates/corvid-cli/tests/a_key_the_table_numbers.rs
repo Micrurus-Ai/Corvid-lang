@@ -95,7 +95,7 @@ fn a_fields_rule_holds_for_a_row_that_is_added() {
     let ran = run(dir.path());
     let out = said(&ran);
     assert!(!ran.status.success(), "an empty title breaks the field's rule: {out}");
-    assert!(out.contains("`Card.title` must be"), "{out}");
+    assert!(out.contains("`Card.title`: Write text of 1 to 40 characters (this value is \"\", which `len_between(1, 40)` refuses)"), "{out}");
     // The rule is held before the database is asked, so nothing was
     // stored and no number was used: the next row is the first.
     std::fs::write(dir.path().join("src").join("main.cor"), format!("{BOARD}\nagent main() -> Int:\n    card = Card.add(\"Design\", \"To do\")\n    return card.id\n")).unwrap();

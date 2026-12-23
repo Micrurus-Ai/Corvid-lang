@@ -80,7 +80,7 @@ async fn a_named_field_outside_its_rule_stops_both() {
         let main = format!("agent main() -> String:\n    card = {built}\n    return card.title\n");
         let (interpreted, (succeeded, printed, stderr)) = both_ways(&main).await;
         let refused = interpreted.expect_err("the interpreter stops the run");
-        let sentence = "`Card.points` must be between(0, 10), but this value is 11";
+        let sentence = "`Card.points`: Write a number between 0 and 10 (this value is 11, which `between(0, 10)` refuses)";
         assert!(refused.contains(sentence), "the interpreter said: {refused}");
         assert!(!succeeded, "the built binary stops: printed {printed}");
         assert!(stderr.contains(sentence), "the built binary said: {stderr}");

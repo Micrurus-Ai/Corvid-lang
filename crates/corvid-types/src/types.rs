@@ -662,6 +662,27 @@ impl Type {
         }
     }
 
+    /// What a built-in rule on a slot of this type measures, which decides
+    /// the words a person is told when it refuses a value
+    /// (`corvid_ast::Refinement::told`): a `List`'s items, a `String`'s
+    /// characters, and otherwise the number itself. Said of the value the
+    /// slot holds ([`Type::ruled`]), seen through `Tainted` and
+    /// `Uncertain`, which hold the same value at run time. The interpreter's
+    /// stop and native code's stop both ask it.
+    pub fn rule_measures(&self) -> corvid_ast::Measured {
+        fn held(ty: &Type) -> &Type {
+            match ty {
+                Type::Tainted(inner) | Type::Uncertain(inner) => held(inner),
+                other => other,
+            }
+        }
+        match held(held(self).ruled()) {
+            Type::List(_) => corvid_ast::Measured::Items,
+            Type::String => corvid_ast::Measured::Characters,
+            _ => corvid_ast::Measured::Number,
+        }
+    }
+
     /// Whether a value of this type carries a confidence and no sources:
     /// an `Uncertain<T>`, marked untrusted or not.
     pub fn is_uncertain(&self) -> bool {

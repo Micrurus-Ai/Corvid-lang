@@ -61,13 +61,13 @@ impl<'a> Checker<'a> {
     /// here, and a computed value is checked when the record is built.
     pub(super) fn check_constant_refinement(&mut self, type_name: &str, field: &corvid_ast::Field, value: &Expr) {
         let Some(refinement) = &field.refinement else { return };
-        if let Some(shown) = constant_outside(refinement, value) {
+        if let Some((shown, measured)) = constant_outside(refinement, value) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::RefinementOutOfRange {
                     type_name: type_name.to_string(),
                     field: field.name.name.clone(),
-                    refinement: refinement.describe(),
-                    message: refinement.message().map(str::to_string),
+                    rule: refinement.clone(),
+                    measured,
                     value: shown,
                     in_test: self.in_test_body,
                 },
@@ -80,13 +80,13 @@ impl<'a> Checker<'a> {
     /// compile error, by the rule a refined field's constant follows.
     pub(super) fn check_constant_argument(&mut self, callable: &str, param: &corvid_ast::Param, value: &Expr) {
         let Some(refinement) = &param.refinement else { return };
-        if let Some(shown) = constant_outside(refinement, value) {
+        if let Some((shown, measured)) = constant_outside(refinement, value) {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ArgumentOutOfRange {
                     callable: callable.to_string(),
                     param: param.name.name.clone(),
-                    refinement: refinement.describe(),
-                    message: refinement.message().map(str::to_string),
+                    rule: refinement.clone(),
+                    measured,
                     value: shown,
                 },
                 value.span(),
@@ -285,17 +285,18 @@ impl<'a> Checker<'a> {
 
 /// `value` as shown in a message, when it is a constant `refinement`
 /// refuses; `None` for a value that is admitted or not a constant.
-fn constant_outside(refinement: &corvid_ast::Refinement, value: &Expr) -> Option<String> {
+fn constant_outside(refinement: &corvid_ast::Refinement, value: &Expr) -> Option<(String, corvid_ast::Measured)> {
+    use corvid_ast::Measured;
     // A calc rule is run, not read: the compiler runs it on constants
     // after lowering (calcs at compile time), with the calc's own answer.
     if refinement.calc().is_some() {
         return None;
     }
-    let (admitted, shown) = match constant_value(value)? {
-        Constant::Int(n) => (refinement.admits_int(n), n.to_string()),
-        Constant::Text(text) => (refinement.admits_text(text), format!("{text:?}")),
-        Constant::Decimal(value) => (refinement.admits_decimal(&value), value.to_string()),
+    let (admitted, shown, measured) = match constant_value(value)? {
+        Constant::Int(n) => (refinement.admits_int(n), n.to_string(), Measured::Number),
+        Constant::Text(text) => (refinement.admits_text(text), format!("{text:?}"), Measured::Characters),
+        Constant::Decimal(value) => (refinement.admits_decimal(&value), value.to_string(), Measured::Number),
     };
-    (!admitted).then_some(shown)
+    (!admitted).then_some((shown, measured))
 }
 

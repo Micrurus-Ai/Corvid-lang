@@ -57,7 +57,7 @@ async fn a_value_at_each_bound_passes_and_one_past_it_is_refused() {
     }
     for outside in ["0.009", "0", "0.00", "100000.01", "100000.000001"] {
         let stopped = run(body, outside).await.unwrap_err();
-        stopped_with(&stopped, &format!("`Invoice.amount` must be between(0.01, 100000), but this value is {outside}"));
+        stopped_with(&stopped, &format!("`Invoice.amount`: Write a number between 0.01 and 100000 (this value is {outside}, which `between(0.01, 100000)` refuses)"));
     }
 }
 
@@ -69,9 +69,9 @@ async fn whole_bounds_on_a_decimal_are_compared_exactly_too() {
     assert_eq!(run(body, "0").await, Ok("0".into()));
     assert_eq!(run(body, "50.00").await, Ok("50.00".into()));
     let over = run(body, "50.01").await.unwrap_err();
-    stopped_with(&over, "`Invoice.tip` must be between(0, 50), but this value is 50.01");
+    stopped_with(&over, "`Invoice.tip`: Write a number between 0 and 50 (this value is 50.01, which `between(0, 50)` refuses)");
     let under = run(body, "-0.01").await.unwrap_err();
-    stopped_with(&under, "`Invoice.tip` must be between(0, 50), but this value is -0.01");
+    stopped_with(&under, "`Invoice.tip`: Write a number between 0 and 50 (this value is -0.01, which `between(0, 50)` refuses)");
 }
 
 /// A record update, a field assignment and arithmetic that carries a
@@ -81,17 +81,17 @@ async fn a_record_update_and_a_field_assignment_are_checked_too() {
     let update = "agent main(text: String) -> String:\n    base = Invoice(\"ana\", 10, 0)\n    changed = Invoice { amount: amount_of(text), ..base }\n    return changed.amount.to_string()\n";
     assert_eq!(run(update, "100000.00").await, Ok("100000.00".into()));
     let stopped = run(update, "100000.01").await.unwrap_err();
-    stopped_with(&stopped, "`Invoice.amount` must be between(0.01, 100000), but this value is 100000.01");
+    stopped_with(&stopped, "`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 100000.01, which `between(0.01, 100000)` refuses)");
 
     let assigned = "agent main(text: String) -> String:\n    invoice = Invoice(\"ana\", 10, 0)\n    invoice.amount = amount_of(text)\n    return invoice.amount.to_string()\n";
     assert_eq!(run(assigned, "0.01").await, Ok("0.01".into()));
     let stopped = run(assigned, "0.009").await.unwrap_err();
-    stopped_with(&stopped, "`Invoice.amount` must be between(0.01, 100000), but this value is 0.009");
+    stopped_with(&stopped, "`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 0.009, which `between(0.01, 100000)` refuses)");
 
     let grown = "agent main(text: String) -> String:\n    invoice = Invoice(\"ana\", 99999.99, 0)\n    invoice.amount += amount_of(text)\n    return invoice.amount.to_string()\n";
     assert_eq!(run(grown, "0.01").await, Ok("100000.00".into()));
     let stopped = run(grown, "0.02").await.unwrap_err();
-    stopped_with(&stopped, "`Invoice.amount` must be between(0.01, 100000), but this value is 100000.01");
+    stopped_with(&stopped, "`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 100000.01, which `between(0.01, 100000)` refuses)");
 }
 
 /// A call with a ruled parameter is stopped before the callee runs.
@@ -102,7 +102,7 @@ async fn a_call_with_a_ruled_parameter_is_checked_when_it_starts() {
     assert_eq!(run(body, "999.99").await, Ok("charged 999.99".into()));
     for outside in ["0.29", "999.991"] {
         let stopped = run(body, outside).await.unwrap_err();
-        stopped_with(&stopped, &format!("`amount` is {outside}, outside `between(0.30, 999.99)`, in this call to `charge`"));
+        stopped_with(&stopped, &format!("`amount`: Write a number between 0.30 and 999.99 (this value is {outside}, which `between(0.30, 999.99)` refuses, in this call to `charge`)"));
     }
 }
 
@@ -136,8 +136,8 @@ fn ledger_steps() -> Vec<(String, Result<String, String>)> {
         ("paid(\"100000.00\")".to_string(), Ok("payment 2 of 100000.00".to_string())),
     ];
     for outside in ["0.009", "100000.01"] {
-        steps.push((format!("paid(\"{outside}\")"), Err(format!("`Payment.amount` must be between(0.01, 100000), but this value is {outside}"))));
-        steps.push((format!("kept(9, \"{outside}\")"), Err(format!("`Receipt.amount` must be between(0.01, 100000), but this value is {outside}"))));
+        steps.push((format!("paid(\"{outside}\")"), Err(format!("`Payment.amount`: Write a number between 0.01 and 100000 (this value is {outside}, which `between(0.01, 100000)` refuses)"))));
+        steps.push((format!("kept(9, \"{outside}\")"), Err(format!("`Receipt.amount`: Write a number between 0.01 and 100000 (this value is {outside}, which `between(0.01, 100000)` refuses)"))));
     }
     steps.push(("kept(9, \"19.90\")".to_string(), Ok("kept 19.90".to_string())));
     steps.push(("total()".to_string(), Ok("100019.91".to_string())));
