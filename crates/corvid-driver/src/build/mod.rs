@@ -652,6 +652,9 @@ pub fn build_server_to_disk(
             return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics });
         }
     };
+    // An action offered to assistants is reached at `POST /mcp`, as under
+    // `corvid serve`.
+    let assistants = !corvid_abi::assistant_tools::offered(&contract).is_empty();
     let forms_script = crate::forms_script::forms_script_for(&contract);
     // The live socket, for a program with a `live` route, with the live
     // client's modules written from the same contract.
@@ -689,7 +692,7 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, native.checks_tables, &forms_script, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

@@ -105,6 +105,7 @@ pub(super) fn render_axum_server_source(
     routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
     signs_in: bool,
     grants: bool,
+    assistants: bool,
     checks_tables: bool,
     forms_script: &str,
     events: &ServedEventScripts,
@@ -260,6 +261,10 @@ pub(super) fn render_axum_server_source(
     // The variable that asks the runner to answer a grant route
     // (`corvid_runtime::ffi_bridge::DELEGATIONS_ENV`).
     let delegations_env = format!("{:?}", corvid_runtime::ffi_bridge::DELEGATIONS_ENV);
+    // The variable that asks the runner to answer `POST /mcp`
+    // (`corvid_runtime::ffi_bridge::ASSISTANT_ENV`), and where it is served.
+    let assistant_env = format!("{:?}", corvid_runtime::ffi_bridge::ASSISTANT_ENV);
+    let mcp_path = format!("{:?}", corvid_runtime::assistant_answers::MCP_PATH);
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     let stream_chunk = format!("{:?}", corvid_runtime::route_stream_events::CHUNK);
@@ -362,6 +367,9 @@ const SIGNS_IN: bool = {signs_in};
 /// a signed-in person can grant an assistant some of their actions at
 /// `/__delegations`, as under `corvid serve`.
 const GRANTS: bool = {grants};
+/// Whether an action has an `assistants:` line, so an assistant reaches the
+/// offered actions at `POST /mcp`, as under `corvid serve`.
+const ASSISTANTS: bool = {assistants};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
@@ -1375,6 +1383,28 @@ async fn handle_app(
             return runner_answer(state, method_text, path, request_id, started, Run::Delegations(payload), true).await;
         }}
     }}
+    // The assistant endpoint, answered by the runner with the replies
+    // `corvid serve` gives, for the person whose session or grant it is.
+    if ASSISTANTS && path == {mcp_path} {{
+        if method != Method::POST {{
+            return method_not_allowed(state, &method_text, &path, &[Method::POST.as_str()], request_id, started);
+        }}
+        let asked = {{
+            let header = |name: &str| request.headers().get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
+            serde_json::json!({{
+                "cookie": header("cookie"),
+                "csrf_header": header("x-csrf-token"),
+                "bearer": grant_bearer(request.headers()),
+            }})
+        }};
+        // The body follows the request's line, as it arrived.
+        let mut payload = format!("{{asked}}\n").into_bytes();
+        match read_body(request.into_body()).await {{
+            Ok(bytes) => payload.extend_from_slice(&bytes),
+            Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+        }}
+        return runner_answer(state, method_text, path, request_id, started, Run::Assistant(payload), true).await;
+    }}
     // The signed-in person's record of what their actions did, answered by
     // the runner as `corvid serve` answers it.
     if !ROUTES.is_empty() {{
@@ -1501,10 +1531,7 @@ async fn handle_app(
                 "cookie": header("cookie"),
                 "csrf_header": header("x-csrf-token"),
                 "content_type": header("content-type"),
-                // A grant is one `Authorization` header, as `corvid serve` reads it.
-                "bearer": header("authorization")
-                    .filter(|_| request_headers.get_all("authorization").iter().count() == 1)
-                    .and_then(|value| value.strip_prefix("Bearer ").map(|token| token.trim().to_string())),
+                "bearer": grant_bearer(&request_headers),
                 "respond_async": respond_async,
                 // Its bytes as text, so a key that is not visible ASCII is
                 // refused by the one check, as `corvid serve` refuses it.
@@ -2003,6 +2030,14 @@ async fn drain(mut stream: axum::body::BodyDataStream, mut taken: usize) {{
     let _ = tokio::time::timeout(Duration::from_millis(REFUSED_BODY_DRAIN_MILLIS), reading).await;
 }}
 
+/// The grant a request presents: one `Authorization: Bearer` header, as
+/// `corvid serve` reads it.
+fn grant_bearer(headers: &axum::http::HeaderMap) -> Option<String> {{
+    let mut given = headers.get_all("authorization").iter();
+    let (Some(value), None) = (given.next(), given.next()) else {{ return None }};
+    value.to_str().ok()?.strip_prefix("Bearer ").map(|token| token.trim().to_string())
+}}
+
 /// The grant route `path` names: whether it names one grant, and which.
 /// Reached by the rule every route is (`route_path`), at the paths
 /// `corvid serve` declares them.
@@ -2438,6 +2473,7 @@ enum Run {{
     Feed(Vec<u8>),
     Approvals(Vec<u8>),
     Delegations(Vec<u8>),
+    Assistant(Vec<u8>),
     Browser(Vec<u8>),
 }}
 
@@ -2554,6 +2590,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         }}
         Run::Delegations(request) => {{
             command.env({delegations_env}, "1").stdin(Stdio::piped());
+            body = Some(Given::Whole(request));
+        }}
+        Run::Assistant(request) => {{
+            command.env({assistant_env}, "1").stdin(Stdio::piped());
             body = Some(Given::Whole(request));
         }}
         Run::Browser(request) => {{

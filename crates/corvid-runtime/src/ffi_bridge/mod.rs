@@ -98,6 +98,8 @@ mod approval_endpoint_exports;
 pub use approval_endpoint_exports::APPROVALS_ENV;
 mod delegation_endpoint_exports;
 pub use delegation_endpoint_exports::DELEGATIONS_ENV;
+mod assistant_endpoint_exports;
+pub use assistant_endpoint_exports::ASSISTANT_ENV;
 pub mod held_run_exports;
 pub use approval_wait_exports::corvid_route_hold_argument;
 mod browser_answer_exports;

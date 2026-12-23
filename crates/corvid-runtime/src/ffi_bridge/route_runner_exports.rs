@@ -456,6 +456,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     super::approval_endpoint_exports::answer_when_asked(&table);
     // The grants a person makes, lists and revokes.
     super::delegation_endpoint_exports::answer_when_asked(&table);
+    super::assistant_endpoint_exports::answer_when_asked(&table);
     // A held request run again once approved, with its held arguments.
     if let Some(route) = super::held_run_exports::select(&table) {
         ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
