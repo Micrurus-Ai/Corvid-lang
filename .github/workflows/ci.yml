@@ -789,6 +789,12 @@ jobs:
           python3 -m playwright install --with-deps chromium
           python3 scripts/measure_actions_against_screenshots.py --cli target/debug/corvid --scripted
 
+      # The accessibility walk's focus check, on a page with no server: a
+      # component that draws focus on the control inside it passes, and a
+      # control drawing no focus is still reported.
+      - name: The accessibility walk follows focus into a component
+        run: python3 scripts/test_accessibility_walk.py
+
       # The board from `corvid new board`, in a real browser: a move by
       # keyboard and by dragging, a second tab's stale revision, an
       # assistant's confirmed move, a revoked grant and a restart. It ran
