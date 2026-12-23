@@ -240,7 +240,7 @@ fn method(
         result = format!("Union[{result}, CorvidApprovalPending]");
     }
     format!(
-        "\n    def {name}({}) -> {result}:\n        return self._call({call})\n",
+        "\n    def {name}({}) -> {result}:\n        answer: {result} = self._call({call})\n        return answer\n",
         args.join(", ")
     )
 }
