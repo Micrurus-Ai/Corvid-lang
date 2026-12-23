@@ -5,7 +5,9 @@
 //!
 //! The same request is the same action or route, the same input as sent,
 //! and the same person, while the first still waits. Anything else is a
-//! request of its own.
+//! request of its own. Both servers name a request by the one function
+//! (`corvid_runtime::queue_approver::request_identity`), and the same steps
+//! run against `corvid serve` and a built server.
 
 mod serve_support;
 
@@ -49,7 +51,13 @@ fn waiting(port: u16, reviewer: &[(String, String)]) -> Vec<serde_json::Value> {
 }
 
 #[test]
-fn asking_again_while_the_first_waits_joins_it() {
+fn asking_again_while_the_first_waits_joins_it_on_both_servers() {
+    for built in [false, true] {
+        asking_again_while_the_first_waits_joins_it(built);
+    }
+}
+
+fn asking_again_while_the_first_waits_joins_it(built: bool) {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.cor");
     std::fs::write(&source, PROGRAM).unwrap();
@@ -58,18 +66,21 @@ fn asking_again_while_the_first_waits_joins_it() {
     let editor = seed_actor_with(&data, "editor-1", Some("editor"));
     let other = seed_actor_with(&data, "editor-2", Some("editor"));
     let reviewer = seed_actor_with(&data, "reviewer-1", Some("reviewer"));
-    let (child, port) = serve_support::serve_on_its_own_port(
-        Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
-            .arg(&source)
-            .arg("--listen")
-            .arg("127.0.0.1:0")
-            .env("CORVID_SERVE_DATA_DIR", &data)
-            .env("CORVID_CSRF_SECRET", CSRF_SECRET)
-            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
-            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
-    );
+    let mut command = if built {
+        serve_support::built_server(dir.path())
+    } else {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+        command.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0");
+        command
+    };
+    command
+        .env("CORVID_SERVE_DATA_DIR", &data)
+        .env("CORVID_CSRF_SECRET", CSRF_SECRET)
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
     let _served = Served(child);
+    let server = if built { "a built server" } else { "corvid serve" };
     let ask = |path: &str, body: serde_json::Value, who: &[(String, String)]| {
         let (status, _, answer) = request(port, "POST", path, &body.to_string(), who).unwrap();
         assert_eq!(status, 202, "{answer}");
@@ -79,10 +90,10 @@ fn asking_again_while_the_first_waits_joins_it() {
     // Asked twice: one request waits, and the second answer is the first.
     let first = ask("/actions/wipe_column", json!({"column": 4}), &editor);
     let again = ask("/actions/wipe_column", json!({"column": 4}), &editor);
-    assert_eq!(again, first, "the same request asked again joins the one that waits");
+    assert_eq!(again, first, "{server}: the same request asked again joins the one that waits");
     let listed = waiting(port, &reviewer);
     assert_eq!(listed.len(), 1, "{listed:?}");
-    assert_eq!(listed[0]["asked_again"], 1, "the reviewer sees it was asked again: {listed:?}");
+    assert_eq!(listed[0]["asked_again"], 1, "{server}: the reviewer sees it was asked again: {listed:?}");
 
     // A different input, or the same input from someone else, is a
     // request of its own.
@@ -106,5 +117,5 @@ fn asking_again_while_the_first_waits_joins_it() {
 
     // The joined request runs once, with the input it was held with.
     let (status, _, decided) = request(port, "POST", &format!("/__approvals/{after}/approve"), "", &reviewer).unwrap();
-    assert_eq!((status, &decided["result"]), (200, &json!(40)), "{decided}");
+    assert_eq!((status, &decided["result"]), (200, &json!(40)), "{server}: {decided}");
 }
