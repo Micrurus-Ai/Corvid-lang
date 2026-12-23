@@ -55,11 +55,18 @@ The temporary folder that `disk_over_mb` uses (`held_upload::UploadDir`) is not 
 **Deleted when the decision is final.** The held store owns the kept files of what it holds.
 - Removing a held request deletes every kept file its arguments name: when it is decided, denied or expires (`HeldRequestStore::remove`, `held_requests::forget`).
 - Carrying it to the next approval of the same request (`carry`) keeps them.
-- At start, a kept file that no held request names is removed, so a crash between keeping and holding leaves nothing behind for long.
+- At start, a kept file that no held request names, and that is older than an hour, is removed. A crash between keeping and holding therefore leaves nothing behind for long.
+
+**Keeping comes before holding, and the sweep spares a new file.** A request is held in two writes: the kept file, then the store's row naming it. Two servers may share a data directory, so one server's start sweep can run between the other's two writes. Two orders were considered:
+
+- *Row first, file after.* A reviewer could approve in the moment between the two writes. The run would then find no file and refuse a request that was about to be complete.
+- *File first, row after, with an hour's grace in the sweep* (chosen). A file is always there before any row names it. The sweep removes only files no row names that were written more than an hour ago, far longer than the gap between two writes on one server. A file left by a crash is gone at the first start after that hour.
+
+A row that names a missing file still refuses the approved run with the sentence above, so a file removed by hand is never run around.
 
 **A request sent again while its approval waits joins it without a second copy.** Joining matches on the request as the approver sees it, and that names the file by its SHA-256. The same file sent again therefore joins the waiting request, and the new copy is dropped when its request ends.
 
-**What the approver sees** is the upload's name, media type, size and SHA-256, never its contents. It comes from the same recording form on both servers.
+**What the approver and the trace show** is the upload's name, media type and size, and its SHA-256. They never show its bytes, and never the `kept` name or any path into the data directory. `kept` is the store's own and is removed before the arguments reach the approver's page, the approval's JSON or a trace. The text comes from the same recording form on both servers, so it is the same text. The two-server test holds it: the approver's view of the request and the trace's record of the upload are compared on both servers.
 
 ## Who builds what
 
@@ -99,7 +106,7 @@ Nothing that works today changes. A route that a built server refused now builds
 1. **The shared store and the built server** (item 282).
    - `held_requests` keeps, reads, checks and deletes upload files; `unstorable` stops refusing an upload.
    - The built server holds and re-runs an upload request.
-   - Test: an upload route behind `@approval` on both servers. The file is held, the approver reads its name, size and checksum, and approving runs the handler on the same bytes, compared on both servers once serve's half lands. A kept file changed while held refuses the run. The kept file is gone once the approval is decided, and once one is denied.
+   - Test: an upload route behind `@approval` on both servers. The file is held, the approver reads its name, size and checksum, and approving runs the handler on the same bytes, compared on both servers once serve's half lands. A kept file changed while held refuses the run. The kept file is gone once the approval is decided, and once one is denied. The approver's view and the trace show name, media type, size and sha256, and no `kept` name or path, alike on both servers. A start sweep spares a file newer than the grace period and no row, and removes one older than it.
 2. **`corvid serve`** (item 323). Its held arguments go through the shared code, and the test from slice 1 runs on both servers.
 
 Until slice 2 lands, the slice 1 test runs on the built server and says so. The checklist item stays open until both servers pass it (rule: done means both).
