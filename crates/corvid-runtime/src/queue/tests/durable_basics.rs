@@ -189,3 +189,50 @@ fn durable_queue_records_retry_wait_and_dead_letter() {
     assert_eq!(dlq.len(), 1);
     assert_eq!(dlq[0].id, terminal.id);
 }
+
+/// A job budget that is not a number of dollars, zero or more, used to be
+/// stored as 0.0 without a word. Every way a job is enqueued refuses it by
+/// name and stores nothing; zero stays the budget of a job that carries
+/// none.
+#[test]
+fn a_job_budget_that_is_not_a_dollar_amount_is_refused() {
+    let memory = QueueRuntime::new();
+    let durable = DurableQueueRuntime::open_in_memory().unwrap();
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        let refusals = [
+            memory
+                .enqueue("embed", serde_json::json!({}), 0, bad, None, None)
+                .unwrap_err(),
+            durable
+                .enqueue("embed", serde_json::json!({}), 0, bad, None, None)
+                .unwrap_err(),
+            durable
+                .enqueue_typed_idempotent(
+                    "embed",
+                    serde_json::json!({}),
+                    None,
+                    0,
+                    bad,
+                    None,
+                    None,
+                    Some("key-1".to_string()),
+                    None,
+                )
+                .unwrap_err(),
+        ];
+        for err in refusals {
+            let err = err.to_string();
+            assert!(
+                err.contains("std.queue job budget_usd must be a number of dollars, zero or more, such as 0.25"),
+                "{err}"
+            );
+        }
+    }
+    assert!(memory.get("job_1").is_none());
+    assert!(durable.list().unwrap().is_empty());
+
+    let none = durable
+        .enqueue("embed", serde_json::json!({}), 0, 0.0, None, None)
+        .unwrap();
+    assert_eq!(none.budget_usd, 0.0);
+}

@@ -198,3 +198,58 @@ fn durable_queue_escalates_or_terminates_stalled_loops_with_audit() {
     assert_eq!(audit[0].event_kind, "loop_stalled_terminate");
     assert_eq!(audit[0].status_after, "loop_stall_terminated");
 }
+
+/// A spend limit that is not a number of dollars, zero or more, used to be
+/// dropped, so the loop ran with no spend limit at all. It is refused by
+/// name, and nothing is stored.
+#[test]
+fn a_loop_spend_limit_that_is_not_a_dollar_amount_is_refused() {
+    let queue = DurableQueueRuntime::open_in_memory().unwrap();
+    let job = queue
+        .enqueue("brief", serde_json::json!({}), 0, 0.0, None, None)
+        .unwrap();
+    for bad in [-0.5, f64::NAN, f64::INFINITY] {
+        let err = queue
+            .set_loop_limits(&job.id, Some(3), None, Some(bad), None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("std.queue loop limit max_spend_usd must be a number of dollars, zero or more"),
+            "{err}"
+        );
+    }
+    assert!(queue.loop_limits(&job.id).unwrap().is_none());
+
+    // Zero is a limit of no spend at all: the first cent stops the loop.
+    queue
+        .set_loop_limits(&job.id, None, None, Some(0.0), None)
+        .unwrap();
+    let report = queue
+        .record_loop_usage_at(&job.id, 1, 0, 0.01, 0, "worker-a", 10_000)
+        .unwrap();
+    assert!(report
+        .violated_bounds
+        .iter()
+        .any(|bound| bound.starts_with("max_spend_usd:0.010000>0.000000")));
+}
+
+/// A step's spend that is negative or not a number used to be recorded as
+/// nothing, hiding what the step spent. It is refused by name.
+#[test]
+fn a_loop_step_spend_that_is_not_a_dollar_amount_is_refused() {
+    let queue = DurableQueueRuntime::open_in_memory().unwrap();
+    let job = queue
+        .enqueue("brief", serde_json::json!({}), 0, 0.0, None, None)
+        .unwrap();
+    for bad in [-0.01, f64::NAN, f64::NEG_INFINITY] {
+        let err = queue
+            .record_loop_usage_at(&job.id, 1, 0, bad, 0, "worker-a", 10_000)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("std.queue loop usage spend_usd must be a number of dollars, zero or more"),
+            "{err}"
+        );
+    }
+    assert!(queue.loop_usage(&job.id).unwrap().is_none());
+}

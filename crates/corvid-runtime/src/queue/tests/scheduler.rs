@@ -550,3 +550,35 @@ fn run_once_runs_one_for_the_missed_and_then_each_on_time() {
     assert_eq!(next.recoveries[0].fire_ms, at(8, 6, 0));
     assert_eq!(queue.list().unwrap().len(), 2);
 }
+
+/// A schedule budget that is not a number of dollars, zero or more, used
+/// to be stored as 0.0 without a word. It is refused by name.
+#[test]
+fn a_schedule_budget_that_is_not_a_dollar_amount_is_refused() {
+    let queue = DurableQueueRuntime::open_in_memory().unwrap();
+    let err = queue
+        .upsert_schedule(QueueScheduleManifest {
+            id: "nightly".to_string(),
+            cron: "0 2 * * *".to_string(),
+            zone: "UTC".to_string(),
+            task: "nightly".to_string(),
+            payload: serde_json::json!({}),
+            max_retries: 0,
+            budget_usd: f64::NAN,
+            effect_summary: None,
+            replay_key_prefix: None,
+            missed_policy: ScheduleMissedPolicy::FireOnceOnRecovery,
+            max_missed: None,
+            last_checked_ms: 0,
+            last_fire_ms: None,
+            created_ms: 0,
+            updated_ms: 0,
+        })
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("std.queue schedule budget_usd must be a number of dollars, zero or more"),
+        "{err}"
+    );
+    assert!(queue.list_schedules().unwrap().is_empty());
+}
