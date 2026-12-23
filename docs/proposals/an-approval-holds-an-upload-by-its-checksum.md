@@ -1,6 +1,6 @@
 # An approval holds an upload by its checksum
 
-**Status:** proposed 2026-12-23. Nothing built. One design for both servers: the built server's half is market-readiness item 282, `corvid serve`'s half is item 323.
+**Status:** proposed 2026-12-23. One design for both servers: the built server's half is market-readiness item 282, `corvid serve`'s half is item 323.
 
 ## The problem
 
@@ -18,21 +18,20 @@ server records:
 When the request reaches `approve`, the approval is queued and the request is held until a reviewer decides. It is held in `held_requests.sqlite`, the one store every Corvid server reads and writes, as its handler's name and its arguments in the public JSON of their types. Neither server holds an upload properly today:
 
 - `corvid build --target server` refuses the route: "an upload behind `@approval` runs under `corvid serve` only for now".
-- `corvid serve` holds it by accident. An upload in memory is written to the store with its contents as text. An upload held on disk is not written at all. No test covers either.
-- The store itself refuses an upload (`held_requests::unstorable`, "an upload is not kept beside the approval store"), so a server with a data directory refuses to start with such a route.
+- `corvid serve` refuses to start with such a route when it has a data directory, because the store refuses an upload (`held_requests::unstorable`, "an upload is not kept beside the approval store"). Without a data directory nothing is held across a restart, so it does not hold one either.
 
-So an app that asks a person before acting on a file cannot be built natively. Under `corvid serve`, it writes the file's bytes where nobody decided they would go.
+So an app that asks a person before acting on a file cannot be built natively, and cannot keep its waiting requests under `corvid serve`. Neither server writes the file's bytes anywhere nobody decided they would go: each refuses.
 
 ## The design
 
 **The held request names the file; it never carries the bytes.** When a request with an upload is held, the server keeps the file and holds the upload as its recording form plus where it is kept:
 
 ```json
-{"name": "claim.pdf", "media_type": "application/pdf", "size": 1843921,
+{"filename": "claim.pdf", "content_type": "application/pdf", "size": 1843921,
  "sha256": "9f2c…", "kept": "u-5k2q8w1r"}
 ```
 
-- `name`, `media_type`, `size` and `sha256` are exactly the form the public JSON encoder already writes for an upload when it records one (`corvid_public_json::encode`, `upload`). It is one form, so a trace, the approver's page and the held store say the same thing.
+- `filename`, `content_type`, `size` and `sha256` are exactly the form the public JSON encoder already writes for an upload when it records one (`corvid_public_json::encode`, `upload`). It is one form, so a trace, the approver's page and the held store say the same thing.
 - `kept` is the file's name in the kept-uploads folder: random, never the person's filename.
 
 **Kept files live beside the held store, in the data directory.** The folder is `kept_uploads/` beside `held_requests.sqlite`.
@@ -86,7 +85,7 @@ A row that names a missing file still refuses the approved run with the sentence
 
 ## Alternatives considered
 
-- **Hold the bytes in the store.** Rejected: a person's file would sit inside a database file kept for audits, with no rule for when it goes. It is also what `corvid serve` does by accident today.
+- **Hold the bytes in the store.** Rejected: a person's file would sit inside a database file kept for audits, with no rule for when it goes.
 - **Keep the file in the per-process upload folder.** Rejected for the reason above: it is swept when its process is gone, and a held request is not.
 - **Make the person send the file again when the approval is decided.** Rejected: the built server runs an approved request itself, with no person waiting to send anything. It would also turn one request into two.
 - **Name the file by its SHA-256 alone and share kept files between requests.** Rejected for now: two requests holding the same file would need counting before a delete. A random name per held request is simpler, and correct.
@@ -99,7 +98,7 @@ A row that names a missing file still refuses the approved run with the sentence
 
 ## Stability
 
-Nothing that works today changes. A route that a built server refused now builds. A server with a data directory and such a route, which refused to start, now starts. A held request already stored keeps its form; one written by today's `corvid serve` with an upload's contents inline is read as before until it is decided.
+Nothing that works today changes. A route that a built server refused now builds. A server with a data directory and such a route, which refused to start, now starts. A held request already stored keeps its form. No stored request holds an upload today, since both servers refused one.
 
 ## Slices
 
