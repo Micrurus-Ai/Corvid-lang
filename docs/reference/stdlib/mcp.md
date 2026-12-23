@@ -37,6 +37,19 @@ failure); `url` makes one JSON-RPC POST per call.
   stdin in `corvid run`) BEFORE any transport I/O. Denial is an
   `Err` value naming the loosening path — a recoverable outcome,
   not a crash.
+- **Under `corvid serve`, a person says yes.** Nobody is at the
+  server's terminal, so an untrusted server's call asks the
+  request's approval. In an action or route declared with
+  `@approval(...)`, a signed-in caller's call waits in the approval
+  queue as `mcp:<server>:<tool>`, and runs once a reviewer approves
+  it on the approvals page. Today the compiler does not count the
+  call as an `approve`, so such an action also needs an `approve`
+  statement of its own, which the reviewer approves first; counting
+  the call itself is planned. Anywhere else nobody can say yes, and the
+  call is refused with the sentence above. A trusted server's call
+  runs, as under `corvid run`. `corvid run`, `corvid test` and
+  `corvid serve` read `[mcp.servers.*]` through one step, so a server
+  one of them reaches, all of them reach.
 - **Traced + replay-quarantined.** `mcp_call` is a standard tool
   dispatch: `tool_call`/`tool_result` events record every call,
   and a replayed run substitutes the recorded result — it never
