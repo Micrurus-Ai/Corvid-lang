@@ -32,5 +32,6 @@ What the client sends, accepts and refuses is the same.
 
 ## Not tested
 
-- The four new tests print that they were skipped when a checker is not installed. CI does not install both beside this crate yet, so until it does they protect only a machine that has them. `CORVID_REQUIRE_PYTHON_TYPE_CHECKERS=1` turns a missing checker into a failure.
-- macOS and Linux.
+- macOS.
+
+The four new tests are skipped, with a printed line, on a machine without the checkers. The `python-features` job installs both and sets `CORVID_REQUIRE_PYTHON_TYPE_CHECKERS=1`, which turns a missing checker into a failure, so they always run in CI, on Linux.
