@@ -147,6 +147,11 @@ struct CallHead {
     /// The `Authorization: Bearer` token the call carries, a person's grant.
     #[serde(default)]
     bearer: Option<String>,
+    /// Whether the server runs this call for an assistant, at its runner's
+    /// word, from `POST /mcp`: set by the server alone, never from a header
+    /// a client sends.
+    #[serde(default)]
+    assistant: bool,
     /// Whether the call asks for a run receipt (`Prefer: respond-async`).
     #[serde(default)]
     respond_async: bool,
@@ -528,6 +533,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
                     action: entry.name.clone(),
                     requested_by: match &call.grant {
                         Some((id, label)) => RequestedBy::Assistant { delegation: Some(id.clone()), label: Some(label.clone()) },
+                        None if call.head.assistant => RequestedBy::Assistant { delegation: None, label: None },
                         None => RequestedBy::Person,
                     },
                     inputs: Value::Object(inputs),
@@ -557,9 +563,11 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             "tenant": request.caller.as_ref().map(|caller| caller.actor.tenant_id.clone()),
             "surface": if call.head.live { "live" } else { "http" },
         });
-        if let Some((id, label)) = &call.grant {
+        if call.grant.is_some() || call.head.assistant {
             event["surface"] = json!("assistant");
             event["mode"] = json!("allow");
+        }
+        if let Some((id, label)) = &call.grant {
             event["delegation"] = json!(id);
             event["label"] = json!(label);
         }

@@ -192,6 +192,7 @@ pub(super) fn render_axum_server_source(
     let unauthenticated_exit = corvid_runtime::ffi_bridge::UNAUTHENTICATED_EXIT;
     let forbidden_exit = corvid_runtime::ffi_bridge::FORBIDDEN_EXIT;
     let answer_exit = corvid_runtime::ffi_bridge::ANSWER_EXIT;
+    let run_action_exit = corvid_runtime::ffi_bridge::RUN_ACTION_EXIT;
     let run_line = format!("{:?}", corvid_runtime::ffi_bridge::RUN_LINE);
     let ready_check_env = format!("{:?}", corvid_runtime::ffi_bridge::READY_CHECK_ENV);
     let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
@@ -374,6 +375,9 @@ const ASSISTANTS: bool = {assistants};
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
 const ANSWER_EXIT: i32 = {answer_exit};
+/// The exit status of a runner that asks this server to run an action for
+/// an assistant (`corvid_runtime::ffi_bridge::RUN_ACTION_EXIT`).
+const RUN_ACTION_EXIT: i32 = {run_action_exit};
 // The start of the route runner's first line on standard error when it
 // records its run: the run's id follows, returned in `Corvid-Run`.
 const RUN_LINE: &str = {run_line};
@@ -810,6 +814,20 @@ struct AnsweredAction {{
 #[derive(Clone, Copy)]
 #[allow(dead_code)]
 struct LiveCall;
+
+/// Marks an action request this server makes for an assistant, at its
+/// runner's word, from `POST /mcp`. It is set only by this server, never by
+/// a header a client sends.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct AssistantCall;
+
+/// Marks an answer that refused the caller (no session, or too little
+/// authority), which an assistant's call is answered with as it is, as
+/// under `corvid serve`.
+#[derive(Clone, Copy)]
+#[allow(dead_code)]
+struct CallerRefused;
 
 /// Read a request's body to keep, no further than one byte past the
 /// largest body this server reads, and hand the request on with the same
@@ -1397,13 +1415,21 @@ async fn handle_app(
                 "bearer": grant_bearer(request.headers()),
             }})
         }};
+        // An action the runner asks to run is called with the caller's own
+        // credentials, and nothing else the request sent.
+        let mut credentials = axum::http::HeaderMap::new();
+        for name in ["cookie", "x-csrf-token", "authorization"] {{
+            for value in request.headers().get_all(name) {{
+                credentials.append(name, value.clone());
+            }}
+        }}
         // The body follows the request's line, as it arrived.
         let mut payload = format!("{{asked}}\n").into_bytes();
         match read_body(request.into_body()).await {{
             Ok(bytes) => payload.extend_from_slice(&bytes),
             Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
         }}
-        return runner_answer(state, method_text, path, request_id, started, Run::Assistant(payload), true).await;
+        return assistant_answer(state, method_text, path, request_id, started, payload, credentials).await;
     }}
     // The signed-in person's record of what their actions did, answered by
     // the runner as `corvid serve` answers it.
@@ -1474,6 +1500,9 @@ async fn handle_app(
     let request_headers = request.headers().clone();
     // A page's call over the live socket, which its record names.
     let live_call = request.extensions().get::<LiveCall>().is_some();
+    // An action's call this server makes for an assistant, which its record
+    // and trace name.
+    let assistant_call = request.extensions().get::<AssistantCall>().is_some();
     // A `verified` route's delivery is read whole, declared body or not:
     // its signature covers the bytes that arrived.
     let webhook_headers: &[&str] = matched.as_ref().map_or(&[], |(index, _)| WEBHOOK_HEADERS[*index]);
@@ -1537,6 +1566,7 @@ async fn handle_app(
                 // refused by the one check, as `corvid serve` refuses it.
                 "idempotency_key": request_headers.get("idempotency-key").map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
                 "live": live_call,
+                "assistant": assistant_call,
             }});
             let credentials = format!("{{credentials}}\n").into_bytes();
             Some(match body {{
@@ -1595,7 +1625,11 @@ async fn handle_app(
         Ok(out) if matched.is_some() && refusal_status(out.code).is_some() => {{
             pass_on(&out.stderr);
             let status = refusal_status(out.code).unwrap_or(400);
-            complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started)
+            let mut response = complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started);
+            if matches!(out.code, Some(UNAUTHENTICATED_EXIT) | Some(FORBIDDEN_EXIT)) {{
+                response.extensions_mut().insert(CallerRefused);
+            }}
+            response
         }}
         Ok(out) => {{
             log_failure(&request_id, &method_text, &path, "handler_failed", out.stderr.trim());
@@ -2060,10 +2094,63 @@ fn activity_feed_route(path: &str) -> Option<(Option<String>, bool)> {{
 /// person's activity feed, from the envelope it prints. A feed's answer is
 /// `private`: one person's, never kept by a cache.
 async fn runner_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, run: Run, private: bool) -> Response {{
-    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
+    let output = runner_output(run).await;
+    answer_output(state, method_text, path, request_id, started, output, private)
+}}
+
+/// What the runner said for `run`, waited for on a thread set aside for
+/// blocking work.
+async fn runner_output(run: Run) -> Result<HandlerOutput, HandlerError> {{
+    match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
         Ok(output) => output,
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
+    }}
+}}
+
+/// An assistant's request, answered by the runner. When the runner asks for
+/// an action to be run, this server runs the action's own route for the
+/// caller, marked as the assistant's, exactly as it runs a page's call, and
+/// hands the answer back to the runner, which turns it into the tool result
+/// `corvid serve` gives. A refusal of the caller is answered as it is, as
+/// under `corvid serve`.
+///
+/// Its future is boxed and its type written out, as the action's route it
+/// runs is answered by `handle_app`, which answers this request too.
+fn assistant_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, payload: Vec<u8>, credentials: axum::http::HeaderMap) -> std::pin::Pin<Box<dyn std::future::Future<Output = Response> + Send>> {{
+    Box::pin(async move {{
+    let output = runner_output(Run::Assistant(payload)).await;
+    let asked = match &output {{
+        Ok(out) if out.code == Some(RUN_ACTION_EXIT) => serde_json::from_str::<serde_json::Value>(out.stdout.trim()).ok(),
+        _ => None,
     }};
+    let Some(asked) = asked else {{
+        return answer_output(state, method_text, path, request_id, started, output, true);
+    }};
+    let action = asked["action"].as_str().unwrap_or_default().to_string();
+    let body = serde_json::to_vec(&asked["arguments"]).unwrap_or_default();
+    let Ok(mut call) = Request::post(format!("/actions/{{action}}")).body(axum::body::Body::from(body)) else {{
+        log_failure(&request_id, &method_text, &path, "handler_failed", "the assistant's call could not be made");
+        return error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started);
+    }};
+    *call.headers_mut() = credentials;
+    call.headers_mut().insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    call.extensions_mut().insert(AssistantCall);
+    let response = handle_app(State(state.clone()), Method::POST, call).await;
+    if response.extensions().get::<CallerRefused>().is_some() {{
+        return response;
+    }}
+    let status = response.status().as_u16();
+    // Read as `corvid serve` reads it for the tool result: its first MiB.
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap_or_default();
+    let answered = serde_json::json!({{
+        "answered": {{ "action": action, "rpc_id": asked["rpc_id"], "status": status, "body": String::from_utf8_lossy(&bytes) }},
+    }});
+    runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await
+    }})
+}}
+
+/// The runner's `output` as this server's response.
+fn answer_output(state: AppState, method_text: String, path: String, request_id: String, started: Instant, output: Result<HandlerOutput, HandlerError>, private: bool) -> Response {{
     let envelope = match output {{
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
         Ok(out) if refusal_status(out.code).is_some() => {{

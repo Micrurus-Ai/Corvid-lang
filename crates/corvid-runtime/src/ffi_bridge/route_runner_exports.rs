@@ -59,6 +59,13 @@ pub const FORBIDDEN_EXIT: i32 = 5;
 /// the program declared, with that stop's own code.
 pub const ANSWER_EXIT: i32 = 6;
 
+/// The exit status of a runner that answered an assistant's call by asking
+/// the server to run an action: what it printed names the action and its
+/// input, and the server runs the action's own route, `POST
+/// /actions/<name>`, for the caller, then hands its answer back
+/// (`assistant_endpoint_exports`).
+pub const RUN_ACTION_EXIT: i32 = 7;
+
 /// The start of the line on standard error that tells the server the run's
 /// id. The server takes it out of what it logs.
 pub const RUN_LINE: &str = "corvid-run: ";

@@ -9,8 +9,12 @@
 //! tool, so the answer never says it exists. Through a grant, only what the
 //! grant names is listed.
 //!
-//! A built server lists the tools but does not run them yet: a call to a
-//! listed tool is refused by name there, where `corvid serve` runs it.
+//! A call the source and any grant allow runs at once, alike on both: the
+//! action's answer as a tool result, a refused input as a tool error, an
+//! `approve` inside it as `approval_required`, and the person's history
+//! records each call as their assistant's. A call that waits for the
+//! person's confirmation is held under `corvid serve` and refused by name
+//! on a built server until it is held there too.
 
 mod serve_support;
 
@@ -25,6 +29,7 @@ const PROGRAM: &str = r#"identity users:
         tenant: fixed("public")
     roles:
         editor: "board.edit"
+        reviewer: "approvals.decide"
     delegation: up_to 8 hours
 
 action pin_card(card: Int, by: Caller) -> String requires permission("board.edit"):
@@ -41,6 +46,12 @@ action count_cards(column: String) -> Int requires authenticated:
 
 action hide_card(card: Int) -> Int requires permission("board.edit"):
     return card
+
+@approval(role: "reviewer", risk: "board_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action wipe_column(column: Int) -> Int requires permission("board.edit"):
+    assistants: allow "Clear a column."
+    approve WipeColumn(column)
+    return column
 
 agent main() -> String:
     return "board"
@@ -93,11 +104,31 @@ fn listed(answer: &Value) -> Vec<&str> {
     answer["result"]["tools"].as_array().map(|tools| tools.iter().filter_map(|tool| tool["name"].as_str()).collect()).unwrap_or_default()
 }
 
-/// What one server answered, in order, and what it answered a call to a
-/// tool it listed, which the two servers answer differently for now.
+/// What differs by run (an approval's id and where it is polled, a
+/// record's times) masked, so two servers' answers can be compared.
+fn mask(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for (name, field) in fields.iter_mut() {
+                if matches!(name.as_str(), "approval_id" | "poll" | "delegation" | "requested_ms" | "ended_ms" | "at_ms" | "expires_ms" | "created_ms") || (name == "id" && field.is_string()) {
+                    *field = json!("<varies>");
+                } else {
+                    mask(field);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(mask),
+        _ => {}
+    }
+}
+
+/// What one server answered, in order; what it answered a call that waits
+/// for the person, which the two servers answer differently for now; and
+/// what the person's history says of the calls.
 struct Seen {
     answers: Vec<(String, (u16, Value))>,
-    call: (u16, Value),
+    held: (u16, Value),
+    history: Value,
 }
 
 fn the_calls(port: u16, data: &Path) -> Seen {
@@ -106,7 +137,8 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     let carol = serve_support::seed_actor_with(data, "carol", None);
     let mut seen = Vec::new();
     let mut call = |what: &str, body: &str, headers: &[(String, String)]| {
-        let (status, _, answer) = serve_support::request(port, "POST", "/mcp", body, headers).expect("the server answers");
+        let (status, _, mut answer) = serve_support::request(port, "POST", "/mcp", body, headers).expect("the server answers");
+        mask(&mut answer);
         seen.push((what.to_string(), (status, answer)));
     };
 
@@ -132,15 +164,41 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     call("beyond the grant", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": "todo" } })), &assistant);
     let unknown = vec![("Authorization".to_string(), "Bearer cdg_not-a-grant".to_string())];
     call("no such grant", &rpc("tools/list", json!({})), &unknown);
+
+    // Run at once where the source and any grant allow it.
+    call("ana's assistant pins", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 7 } })), &ana);
+    call("ana's assistant counts", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": "todo" } })), &ana);
+    call("a refused input", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": 5 } })), &ana);
+    call("no arguments", &rpc("tools/call", json!({ "name": "count_cards" })), &ana);
+    call("an approval inside", &rpc("tools/call", json!({ "name": "wipe_column", "arguments": { "column": 2 } })), &ana);
+    call("the grant's assistant pins", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 8 } })), &assistant);
+    call("a call without CSRF", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 7 } })), &without_csrf(&ana));
     drop(call);
 
-    let (status, _, answer) =
-        serve_support::request(port, "POST", "/mcp", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": "todo" } })), &ana).expect("the server answers");
-    Seen { answers: seen, call: (status, answer) }
+    let (status, _, mut held) =
+        serve_support::request(port, "POST", "/mcp", &rpc("tools/call", json!({ "name": "tag_card", "arguments": { "card": 7, "tag": "urgent" } })), &ana).expect("the server answers");
+    mask(&mut held);
+    let (status_seen, _, mut history) = serve_support::request(port, "GET", "/__activity", "", &ana).expect("the server answers");
+    assert_eq!(status_seen, 200, "{history}");
+    mask(&mut history);
+    Seen { answers: seen, held: (status, held), history }
+}
+
+/// What the history says of each call: the action, who asked, and how it
+/// ended, newest first. The call held for the person under `corvid serve`
+/// is left out, as a built server refuses it for now.
+fn what_was_recorded(history: &Value) -> Vec<Value> {
+    history["activity"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|entry| entry["action"] != "tag_card")
+        .map(|entry| json!({ "action": entry["action"], "requested_by": entry["requested_by"], "execution": entry["execution"]["status"], "approval": entry["approval"]["status"] }))
+        .collect()
 }
 
 #[test]
-fn both_servers_list_an_assistants_tools_alike() {
+fn both_servers_answer_an_assistant_alike() {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
     let (serve_data, built_data) = (dir.path().join("serve-state"), dir.path().join("built-state"));
@@ -155,7 +213,7 @@ fn both_servers_list_an_assistants_tools_alike() {
 
     // What `corvid serve` answers is what a built server is held to.
     let answer = |what: &str| &served.answers.iter().find(|(name, _)| name == what).unwrap().1;
-    assert_eq!(listed(&answer("ana's tools").1), ["pin_card", "tag_card", "count_cards"], "{:#?}", served.answers);
+    assert_eq!(listed(&answer("ana's tools").1), ["pin_card", "tag_card", "count_cards", "wipe_column"], "{:#?}", served.answers);
     assert_eq!(listed(&answer("carol's tools").1), ["count_cards"], "{:#?}", served.answers);
     assert_eq!(listed(&answer("the grant's tools").1), ["pin_card"], "{:#?}", served.answers);
     assert_eq!(answer("initialized").0, 202);
@@ -176,10 +234,22 @@ fn both_servers_list_an_assistants_tools_alike() {
     }
     assert_eq!(served.answers.len(), built_seen.answers.len());
 
-    // A call to a listed tool runs under `corvid serve`, and is refused by
-    // name on a built server until it runs there too.
-    assert_eq!(served.call.0, 200, "{:?}", served.call);
-    assert_eq!(served.call.1["result"]["structuredContent"]["result"], json!(3), "{:?}", served.call);
-    assert_eq!(built_seen.call.0, 501, "{:?}", built_seen.call);
-    assert_eq!(built_seen.call.1["error"], "assistant_calls_not_built", "{:?}", built_seen.call);
+    let structured = |what: &str| answer(what).1["result"]["structuredContent"].clone();
+    assert_eq!(structured("ana's assistant pins"), json!({ "status": "done", "result": "ana pinned it" }));
+    assert_eq!(structured("ana's assistant counts"), json!({ "status": "done", "result": 3 }));
+    assert_eq!(structured("the grant's assistant pins"), json!({ "status": "done", "result": "ana pinned it" }));
+    assert_eq!(answer("a refused input").1["result"]["isError"], json!(true), "{:#?}", served.answers);
+    assert_eq!(structured("an approval inside")["status"], "approval_required", "{:#?}", served.answers);
+    assert_eq!(answer("a call without CSRF").0, 403, "{:#?}", served.answers);
+
+    // The person's history names each call their assistant made, alike.
+    let recorded = what_was_recorded(&served.history);
+    assert!(recorded.iter().any(|entry| entry["requested_by"]["kind"] == "assistant" && entry["action"] == "pin_card"), "{recorded:#?}");
+    assert_eq!(recorded, what_was_recorded(&built_seen.history));
+
+    // A call that waits for the person is held under `corvid serve`, and is
+    // refused by name on a built server until it is held there too.
+    assert_eq!(served.held.1["result"]["structuredContent"]["status"], "confirmation_required", "{:?}", served.held);
+    assert_eq!(built_seen.held.0, 501, "{:?}", built_seen.held);
+    assert_eq!(built_seen.held.1["error"], "confirmations_not_built", "{:?}", built_seen.held);
 }
