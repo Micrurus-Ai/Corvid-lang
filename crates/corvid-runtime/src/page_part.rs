@@ -62,9 +62,7 @@ pub fn fetched_by_a_script_from_json(given: &str) -> bool {
 /// `<body>` start tag, and does not begin with a doctype. A document begun
 /// as a whole page in any of those ways is its author's shape.
 pub fn is_part_of_a_page(document: &str) -> bool {
-    let start = after_space_and_comments(document);
-    let begins_with_doctype = start.len() >= 9 && start[..9].eq_ignore_ascii_case("<!doctype");
-    !begins_with_doctype && ["html", "head", "body"].iter().all(|name| start_tag_name_end(document, name).is_none())
+    !begins_with_doctype(after_space_and_comments(document)) &&["html", "head", "body"].iter().all(|name| start_tag_name_end(document, name).is_none())
 }
 
 /// Finish a part of a page into a whole page, as `ui.page` writes one: the
@@ -216,9 +214,17 @@ fn tag_end(after_open: &str) -> Option<usize> {
     None
 }
 
-/// The document after leading white space and comments.
+/// Whether some text begins with a doctype, read in any case. It is read
+/// by letters, so text whose ninth byte falls inside a letter is never
+/// split.
+fn begins_with_doctype(text: &str) -> bool {
+    text.get(..9).is_some_and(|start| start.eq_ignore_ascii_case("<!doctype"))
+}
+
+/// The document after a leading byte order mark, white space and comments.
+/// A byte order mark is not text: a browser reads the page after it.
 fn after_space_and_comments(document: &str) -> &str {
-    let mut rest = document.trim_start();
+    let mut rest = document.strip_prefix('\u{feff}').unwrap_or(document).trim_start();
     while let Some(comment) = rest.strip_prefix("<!--") {
         rest = comment.find("-->").map_or("", |end| comment[end + 3..].trim_start());
     }
@@ -269,6 +275,16 @@ mod tests {
             assert!(!is_part_of_a_page(whole), "{whole}");
             assert_eq!(finished(whole), whole, "a whole page is left as written");
         }
+    }
+
+    #[test]
+    fn a_page_that_begins_with_a_byte_order_mark_or_a_wide_letter_is_read_safely() {
+        // A byte order mark before the doctype is not text: the page is
+        // whole. Text whose ninth byte falls inside a letter is read
+        // without splitting it.
+        assert!(!is_part_of_a_page("\u{feff}<!doctype html><title>x</title><p>x"));
+        assert!(is_part_of_a_page("ééééé"));
+        assert!(finished("ééééé").contains("<main>ééééé</main>"));
     }
 
     #[test]
