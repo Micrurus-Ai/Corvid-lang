@@ -30,8 +30,13 @@ Readiness item 307. Follows #1201 (`docs/proposals/a-part-of-a-page-is-sent-as-a
 
 ## Tested
 
-TESTED
+- **Seen failing first.** The two new `page_part` unit tests failed before the function existed (`<!doctype html><title>Shop</title><p>Open</p>` came back as written). With the call to `with_the_tags_it_left_out` taken out and the tests kept, `a_part_of_a_page_is_sent_as_a_page_on_both_servers` failed on `/doctype` (sent without `<html lang="fr">` or the look); with it back, it passes.
+- corvid-runtime library tests matching `page_` (`page_part`, `page_look`, `page_language`, `page_icon`, `page_forms`, `page_scripts`, `page_answer`): 40 passed, 3 of them new.
+- `a_part_of_a_page_is_sent_as_a_page_on_both_servers`, with the new `/doctype` and `/no-head` routes, each asked four ways a page is opened and four ways a part is fetched, compared as whole bodies from `corvid serve` and a built server: passed. `a_servers_pages_say_their_language_on_both_servers`: 2 passed.
+- `cargo check --workspace`: clean.
+- `cargo run -q -p corvid-cli -- verify --corpus tests/corpus`: every program agrees except the deliberate `tests/corpus/should_fail/tier_disagree.cor`, which diverges as it should.
 
 ## Not tested
 
-NOTTESTED
+- The rest of the workspace's tests; CI runs them (`full-ci`). A test elsewhere that compares a whole page with no head, written by a program, would now see the head and the look; a search of the tests' `-> html` routes found none.
+- The accessibility walk in a browser on a doctype-only page; the page's tags were compared as text, not as a browser builds them.
