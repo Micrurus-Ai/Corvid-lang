@@ -372,7 +372,9 @@ pub struct NativeRefusal {
     /// The agent whose body holds it, when the reason is in a body.
     pub agent: Option<String>,
     /// The type, tool or prompt declaration that holds it, when the
-    /// reason is in a declaration.
+    /// reason is in a declaration, or the path of the route that does. A
+    /// route is declared in the program's own file, as no module declares
+    /// one, and a path is never a declaration's name.
     pub declaration: Option<String>,
     /// The innermost expression the scan refused.
     pub span: Option<corvid_ast::Span>,
@@ -563,24 +565,31 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         return Err(NotNativeReason::PythonImport { module: module.clone() });
     }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
-    let declared = ir
+    // Each is placed where it is written: a type in its own file, a route
+    // or an action in the program's, since modules declare neither.
+    let in_type = ir
         .types
         .iter()
-        .find(|decl| {
-            decl.fields.iter().chain(decl.variants.iter().flat_map(|variant| variant.fields.iter())).any(|field| uncertain(&field.ty))
+        .find(|decl| decl.fields.iter().chain(decl.variants.iter().flat_map(|variant| variant.fields.iter())).any(|field| uncertain(&field.ty)))
+        .map(|decl| (format!("the type `{}`", decl.name), decl.span, None, Some(decl.name.clone())));
+    let in_route = || {
+        ir.servers
+            .iter()
+            .flat_map(|server| server.routes.iter())
+            .find(|route| uncertain(&route.response_ty) || route.body_ty.as_ref().is_some_and(&uncertain))
+            .map(|route| (format!("the route `{}`", route.path), route.span, None, Some(route.path.clone())))
+    };
+    let in_action = || {
+        ir.actions.iter().find_map(|action| {
+            let agent = ir.agents.iter().find(|agent| agent.id == action.agent && (uncertain(&agent.return_ty) || agent.params.iter().any(|param| uncertain(&param.ty))))?;
+            Some((format!("the action `{}`", action.name), agent.span, Some(agent.name.clone()), None))
         })
-        .map(|decl| format!("the type `{}`", decl.name))
-        .or_else(|| {
-            ir.servers.iter().flat_map(|server| server.routes.iter()).find(|route| uncertain(&route.response_ty) || route.body_ty.as_ref().is_some_and(&uncertain)).map(|route| format!("the route `{}`", route.path))
-        })
-        .or_else(|| {
-            ir.actions
-                .iter()
-                .find(|action| ir.agents.iter().any(|agent| agent.id == action.agent && (uncertain(&agent.return_ty) || agent.params.iter().any(|param| uncertain(&param.ty)))))
-                .map(|action| format!("the action `{}`", action.name))
-        });
-    if let Some(place) = declared {
-        return Err(NotNativeReason::UncertainInJson { place });
+    };
+    if let Some((words, span, agent, declaration)) = in_type.or_else(in_route).or_else(in_action) {
+        place.span.set(Some(span));
+        *place.agent.borrow_mut() = agent;
+        *place.declaration.borrow_mut() = declaration;
+        return Err(NotNativeReason::UncertainInJson { place: words });
     }
     // A grounded number is a heap value natively, and the code generator
     // lists the uses of one it compiles (grounded methods GM-4a). Its list
@@ -1468,6 +1477,12 @@ agent main() -> Float:
         let refusal = native_refusal(&ir, false).expect_err("mapping grounded numbers is not native yet");
         assert!(refusal.describe(&ir, &root, in_body).ends_with("(in `main`, line 9)"), "{}", refusal.describe(&ir, &root, in_body));
 
+        // An uncertain value in a module's type is placed there too.
+        std::fs::write(&module, "public agent seven() -> Int:\n    return 7\n\npublic type Guess:\n    value: Uncertain<String>\n").unwrap();
+        let ir = crate::compile_to_ir_with_config_at_path(source, &root, None).expect("a program of two files");
+        let refusal = native_refusal(&ir, false).expect_err("an uncertain value in JSON is not native yet");
+        assert!(refusal.describe(&ir, &root, source).ends_with("(lib/shapes.cor line 4)"), "{}", refusal.describe(&ir, &root, source));
+
         // The same type name in both files: which one is not known.
         std::fs::write(&module, "public agent seven() -> Int:\n    return 7\n\npublic type Basket:\n    totals: Map<String, Grounded<Int>>\n").unwrap();
         let both = "import \"./lib/shapes\" use seven\n\ntype Basket:\n    totals: Map<String, Grounded<Int>>\n\nagent main() -> Int:\n    return seven()\n";
@@ -1484,9 +1499,11 @@ agent main() -> Float:
         assert_eq!(method_name_of_kind(corvid_types::BuiltinMethodKind::Confidence), "confidence");
     }
 
-    /// A reason that is not in an agent's body has no place to name.
+    /// A reason in a declaration names where the declaration is written:
+    /// an action by its agent and line (market readiness, item 298). It
+    /// named no place.
     #[test]
-    fn a_refusal_outside_a_body_names_no_place() {
+    fn a_refusal_of_an_actions_json_names_its_line() {
         let source = "action guess(ticket: String) -> Uncertain<String> requires anyone:
     return ticket
 
@@ -1495,7 +1512,7 @@ agent main() -> Int:
 ";
         let ir = crate::compile_to_ir(source).expect("an action answering an uncertain value");
         let refusal = native_refusal(&ir, false).expect_err("not native yet");
-        assert_eq!(refusal.describe(&ir, std::path::Path::new("main.cor"), source), refusal.reason.to_string());
+        assert_eq!(refusal.describe(&ir, std::path::Path::new("main.cor"), source), format!("{} (in `guess`, line 1)", refusal.reason));
     }
 
     /// `unwrap_or` on a plain `Option` and a plain `Result` is native.
