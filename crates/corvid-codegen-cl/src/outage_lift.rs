@@ -498,10 +498,33 @@ pub(crate) fn is_lifted_arm(agent: &str) -> bool {
     agent.starts_with("__corvid_") && agent.rsplit_once("_arm_").is_some_and(|(_, id)| id.parse::<u32>().is_ok())
 }
 
+/// The agent an arm lifted by [`lifted_arm_name`] was taken from, so a
+/// message about the arm names the agent the author wrote. `None` for a
+/// name that is not a lifted arm's.
+pub fn lifted_arm_owner(agent: &str) -> Option<&str> {
+    let (owner, id) = agent.strip_prefix("__corvid_")?.rsplit_once("_arm_")?;
+    id.parse::<u32>().ok().map(|_| owner)
+}
+
 /// Whether `kind` is one of the methods native code writes out when given
 /// a function (`list_transform_loop`): the list methods as a loop, and
 /// `map_err` as a `match`.
 fn list_transform(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
     matches!(kind, ListMap | ListFilter | ListAny | ListAll | ListFold | ResultMapErr)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A lifted arm is traced back to the agent it was taken from, even
+    /// when that agent's name holds `_arm_` itself.
+    #[test]
+    fn a_lifted_arm_names_the_agent_it_was_taken_from() {
+        assert_eq!(lifted_arm_owner(&lifted_arm_name("main", 3)), Some("main"));
+        assert_eq!(lifted_arm_owner(&lifted_arm_name("sort_arm_items", 0)), Some("sort_arm_items"));
+        assert_eq!(lifted_arm_owner("main"), None);
+        assert_eq!(lifted_arm_owner("__corvid_ret_tmp"), None);
+    }
 }
