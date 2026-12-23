@@ -64,7 +64,7 @@ So the claim is: **one rename, caught in three languages, once the clients are g
 
 ## What the demo does not claim
 
-- **A native build.** `import python` runs on the interpreter only. A built program refuses it by name, so this app runs under `corvid serve`.
+- **A native build.** `import python` runs on the interpreter only. A built program refuses it by name, so this app runs under `corvid serve`. That is a step, not the design: a built program calling the same Python module is "Python interoperability on every target" (B02) in the [ordered tasks](../backend-ai-roadmap.md#ordered-tasks), done when one test runs the same program on both and compares them.
 - **Replay of a whole session.** Each action has its own recording. The claim is "every action the agent took replays".
 - **Why the agent acted.** The activity entry has no reason. It joins the demo only if it is built.
 
@@ -72,8 +72,8 @@ So the claim is: **one rename, caught in three languages, once the clients are g
 
 1. The generated Python client passes mypy, held by a test.
 2. The app, its page and its recorded data, running with no key and no network once installed.
-3. The rename test in CI: generate, rename, generate, and compare the lines each checker names.
-4. The replay test in CI: record with Python and the tool, replay with both removed, and check that a live run in the same place fails.
+3. The rename test in CI: generate, rename, generate, and compare the lines each checker names. It has a CI job of its own, and a missing checker fails it. This is most of item 57 on the [market-readiness list](../launch/market-readiness.md), "Rename safety across tiers".
+4. The replay test in CI: record with Python and the tool, replay with both removed, and check that a live run in the same place fails. The replay runs with no Python on its `PATH` and without the Python plugin, and the test first checks that no `python` can be found there. A CI machine comes with a Python of its own, so leaving out the setup step is not enough.
 5. The Python script and the TypeScript page against a running server, in CI.
 6. The tour, the guide page, the catalog entry, the proof row and the reference page.
 
