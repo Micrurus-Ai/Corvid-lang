@@ -33,11 +33,11 @@ fn a_refinement_on_an_aliased_field_is_accepted_and_held_at_compile_time() {
     let fine = compile_errors("agent main() -> Int:\n    return Price(50, 5, \"tea\").amount\n");
     assert!(fine.is_empty(), "{fine:#?}");
     let over = compile_errors("agent main() -> Int:\n    return Price(250, 5, \"tea\").amount\n");
-    assert!(over.iter().any(|m| m == "`Price.amount` must be between(0, 100), but this value is 250"), "{over:#?}");
+    assert!(over.iter().any(|m| m == "`Price.amount`: Write a number between 0 and 100 (this value is 250, which `between(0, 100)` refuses)"), "{over:#?}");
     let twice = compile_errors("agent main() -> Int:\n    return Price(50, 10, \"tea\").amount\n");
-    assert!(twice.iter().any(|m| m.contains("`Price.change` must be between(0, 9)")), "{twice:#?}");
+    assert!(twice.iter().any(|m| m.contains("`Price.change`: Write a number between 0 and 9 (this value is 10, which `between(0, 9)` refuses)")), "{twice:#?}");
     let empty = compile_errors("agent main() -> Int:\n    return Price(50, 5, \"\").amount\n");
-    assert!(empty.iter().any(|m| m.contains("`Price.label` must be len_between(1, 12)")), "{empty:#?}");
+    assert!(empty.iter().any(|m| m.contains("`Price.label`: Write text of 1 to 12 characters (this value is \"\", which `len_between(1, 12)` refuses)")), "{empty:#?}");
 }
 
 /// A computed value is held to it where the record is built.
@@ -49,7 +49,7 @@ async fn a_computed_value_is_held_to_the_refinement_of_an_aliased_field() {
     let run = |n: i64| run_ir_with_runtime(&ir, Some("main"), vec![Value::Int(n)], &runtime);
     assert!(matches!(run(100).await, Ok(Value::Int(100))));
     let stopped = run(101).await.map(|_| ()).map_err(|e| e.to_string()).unwrap_err();
-    assert!(stopped.contains("`Price.amount` must be between(0, 100), but this value is 101"), "{stopped}");
+    assert!(stopped.contains("`Price.amount`: Write a number between 0 and 100 (this value is 101, which `between(0, 100)` refuses)"), "{stopped}");
 }
 
 /// A parameter's refinement follows the same rule, and a refinement that

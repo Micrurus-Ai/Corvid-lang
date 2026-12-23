@@ -145,8 +145,8 @@ impl Why {
             Why::NotA(kind) => kind.message(),
             // The author's words, and nothing else, on any rule.
             Why::Rule { words: Some(words), .. } | Why::OwnRule { words: Some(words) } => words.clone(),
-            Why::Rule { allowed, measured: Measured::Number | Measured::Characters, words: None } => format!("Write {allowed}."),
-            Why::Rule { allowed, measured: Measured::Items, words: None } => format!("Send {allowed}."),
+            // The sentence a run and the compiler say too, from one copy.
+            Why::Rule { allowed, measured, words: None } => format!("{}.", corvid_ast::rule_sentence(allowed, *measured)),
             Why::OwnRule { words: None } | Why::NotAccepted => "This value is not accepted.".to_string(),
             Why::NotAField => "This is not a field of what is expected here.".to_string(),
             Why::GivenMoreThanOnce => "Give one value here.".to_string(),

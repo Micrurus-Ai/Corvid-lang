@@ -431,15 +431,45 @@ mod refinement_words_tests {
         assert_eq!(quantity.on_a_decimal().message(), Some("Order between 1 and 99"));
         assert!(quantity.admits_int(99) && !quantity.admits_int(100));
         assert_eq!(
-            rule_refusal("Order.quantity", "between(1, 99)", quantity.message()),
+            rule_refusal("Order.quantity", &quantity, Measured::Number),
             ("`Order.quantity`: Order between 1 and 99 (this value is ".to_string(), ", which `between(1, 99)` refuses)".to_string())
         );
-        assert_eq!(rule_refusal("Order.quantity", "between(1, 99)", None), ("`Order.quantity` must be between(1, 99), but this value is ".to_string(), String::new()));
+        let plain = Refinement::Between { min: 1, max: 99, message: None };
         assert_eq!(
-            argument_refusal("limit", "between(1, 50)", Some("Ask for 1 to 50"), "page"),
+            rule_refusal("Order.quantity", &plain, Measured::Number),
+            ("`Order.quantity`: Write a number between 1 and 99 (this value is ".to_string(), ", which `between(1, 99)` refuses)".to_string())
+        );
+        let limit = |message: Option<String>| Refinement::Between { min: 1, max: 50, message };
+        assert_eq!(
+            argument_refusal("limit", &limit(Some("Ask for 1 to 50".into())), Measured::Number, "page"),
             ("`limit`: Ask for 1 to 50 (this value is ".to_string(), ", which `between(1, 50)` refuses, in this call to `page`)".to_string())
         );
-        assert_eq!(argument_refusal("limit", "between(1, 50)", None, "page"), ("`limit` is ".to_string(), ", outside `between(1, 50)`, in this call to `page`".to_string()));
+        assert_eq!(
+            argument_refusal("limit", &limit(None), Measured::Number, "page"),
+            ("`limit`: Write a number between 1 and 50 (this value is ".to_string(), ", which `between(1, 50)` refuses, in this call to `page`)".to_string())
+        );
+    }
+
+    /// A rule without the author's words is told the plain sentence a
+    /// server says for it, and the rule's spelling follows the value; a
+    /// list is asked to be sent, not written. A rule that does not
+    /// measure the value, which the checker refuses, keeps its spelling.
+    #[test]
+    fn a_rule_without_words_is_told_in_plain_words() {
+        let name = Refinement::NotBlank { length: Some((1, 10)), message: None };
+        assert_eq!(name.told(Measured::Characters).as_deref(), Some("Write text of 1 to 10 characters that is not blank"));
+        let (before, after) = rule_refusal("Order.name", &name, Measured::Characters);
+        assert_eq!(
+            format!("{before}\"   \"{after}"),
+            "`Order.name`: Write text of 1 to 10 characters that is not blank (this value is \"   \", which `len_between(1, 10) and not_blank` refuses)"
+        );
+        let tags = Refinement::LenBetween { min: 1, max: 2, message: None };
+        assert_eq!(tags.told(Measured::Items).as_deref(), Some("Send a list of 1 to 2 items"));
+        let range = Refinement::Between { min: 1, max: 2, message: None };
+        assert_eq!(range.told(Measured::Characters), None);
+        assert_eq!(rule_refusal("Order.n", &range, Measured::Characters), ("`Order.n` must be between(1, 2), but this value is ".to_string(), String::new()));
+        let calc = Refinement::Calc(CalcRule { name: "valid".into(), span: Span::new(0, 0), message: None, def_id: None, refuses_empty_text: false });
+        assert_eq!(calc.told(Measured::Characters), None);
     }
 
     /// Whole bounds on a `Decimal` are the same range of decimals, and
@@ -803,19 +833,24 @@ pub fn calc_rule_not_compiled(slot: &str, rule: &str) -> String {
 }
 
 /// The sentence a run stops with when a value at `slot` (`Order.quantity`)
-/// breaks a built-in rule, `rule` as the source writes it, as the text
-/// before the value and the text after it. With the author's words, the
-/// shape a calc rule's refusal has:
-/// `` `Order.quantity`: Order between 1 and 99 (this value is 100, which `between(1, 99)` refuses) ``;
-/// without them,
-/// `` `Order.quantity` must be between(1, 99), but this value is 100 ``.
+/// breaks the built-in `rule`, which measures the value as `measured`, as
+/// the text before the value and the text after it. It is what a person is
+/// told about the rule ([`Refinement::told`]: the author's words, or else
+/// the plain sentence a server says), with the place, the value and the
+/// rule as the source spells it, the shape a calc rule's refusal has:
+/// `` `Order.quantity`: Order between 1 and 99 (this value is 100, which `between(1, 99)` refuses) ``,
+/// or without the author's words,
+/// `` `Order.quantity`: Write a number between 1 and 99 (this value is 100, which `between(1, 99)` refuses) ``.
 /// The one copy: the interpreter's stop, native code's stop and the
 /// checker's refusal of a constant (E0402) are all written from it, so a
 /// literal and a constant call the compiler runs (E0269) say one sentence.
-pub fn rule_refusal(slot: &str, rule: &str, message: Option<&str>) -> (String, String) {
-    match message {
-        Some(_) => calc_rule_refusal(slot, rule, message),
-        None => (format!("`{slot}` must be {rule}, but this value is "), String::new()),
+pub fn rule_refusal(slot: &str, rule: &Refinement, measured: Measured) -> (String, String) {
+    let spelled = rule.describe();
+    match rule.told(measured) {
+        Some(told) => calc_rule_refusal(slot, &spelled, Some(&told)),
+        // A rule that does not measure this kind of value, which the
+        // checker refuses, has no plain sentence.
+        None => (format!("`{slot}` must be {spelled}, but this value is "), String::new()),
     }
 }
 
@@ -823,13 +858,28 @@ pub fn rule_refusal(slot: &str, rule: &str, message: Option<&str>) -> (String, S
 /// the rule of its parameter `param`:
 /// `` `limit`: Ask for 1 to 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`) ``,
 /// or without the author's words,
-/// `` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``.
+/// `` `limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`) ``.
 /// The checker's refusal of a constant argument (E0406) is written from it
 /// too.
-pub fn argument_refusal(param: &str, rule: &str, message: Option<&str>, callable: &str) -> (String, String) {
-    match message {
-        Some(message) => (format!("`{param}`: {message} (this value is "), format!(", which `{rule}` refuses, in this call to `{callable}`)")),
-        None => (format!("`{param}` is "), format!(", outside `{rule}`, in this call to `{callable}`")),
+pub fn argument_refusal(param: &str, rule: &Refinement, measured: Measured, callable: &str) -> (String, String) {
+    let spelled = rule.describe();
+    match rule.told(measured) {
+        Some(told) => (format!("`{param}`: {told} (this value is "), format!(", which `{spelled}` refuses, in this call to `{callable}`)")),
+        None => (format!("`{param}` is "), format!(", outside `{spelled}`, in this call to `{callable}`")),
+    }
+}
+
+/// The plain sentence for a person, without its full stop, that asks for
+/// what a rule allows: `allowed` is [`Refinement::in_words`]' answer, and
+/// `measured` decides the verb, "Write text of 1 to 80 characters" or
+/// "Send a list of 1 to 2 items". The one copy: what a server says under
+/// a refused field (`corvid_public_json::Why::message`) and what a run, a
+/// built program and the compiler say ([`rule_refusal`]) are written from
+/// it.
+pub fn rule_sentence(allowed: &str, measured: Measured) -> String {
+    match measured {
+        Measured::Number | Measured::Characters => format!("Write {allowed}"),
+        Measured::Items => format!("Send {allowed}"),
     }
 }
 
@@ -929,6 +979,18 @@ impl Refinement {
             | (Self::LenBetween { .. }, Measured::Number)
             | (Self::NotBlank { .. }, _)
             | (Self::Calc(_), _) => None,
+        }
+    }
+
+    /// What a person is told about a value this rule refuses, measured as
+    /// `measured`: the author's own words when the rule has them, else the
+    /// plain sentence a server says ([`rule_sentence`]), without its full
+    /// stop. `None` for a calc rule with no words and for a rule that does
+    /// not measure that kind of value.
+    pub fn told(&self, measured: Measured) -> Option<String> {
+        match self.message() {
+            Some(words) => Some(words.to_string()),
+            None => self.in_words(measured).map(|allowed| rule_sentence(&allowed, measured)),
         }
     }
 

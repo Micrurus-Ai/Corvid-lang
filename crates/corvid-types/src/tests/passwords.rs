@@ -128,7 +128,7 @@ fn a_constant_token_size_or_cost_outside_stds_bounds_does_not_compile() {
     ));
     let messages: Vec<String> = checked.errors.iter().map(|e| e.kind.message()).collect();
     assert!(
-        messages.iter().any(|m| m == "`bytes` is 8, outside `between(16, 1024)`, in this call to `random_token`"),
+        messages.iter().any(|m| m == "`bytes`: Write a number between 16 and 1024 (this value is 8, which `between(16, 1024)` refuses, in this call to `random_token`)"),
         "{messages:?}"
     );
     assert!(messages.iter().any(|m| m.contains("`PasswordCost.memory_kib`") && m.contains("4096")), "{messages:?}");

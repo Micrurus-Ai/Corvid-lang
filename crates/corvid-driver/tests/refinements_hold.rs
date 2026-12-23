@@ -30,16 +30,16 @@ async fn run(body: &str, args: Vec<Value>) -> Result<Value, String> {
 fn a_constant_out_of_range_is_a_compile_error_wherever_it_is_given() {
     let constructor = compile_errors("agent main() -> Int:\n    search = Search(\"dune\", 500)\n    return search.limit\n");
     assert!(
-        constructor.iter().any(|m| m == "`Search.limit` must be between(1, 50), but this value is 500"),
+        constructor.iter().any(|m| m == "`Search.limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses)"),
         "{constructor:#?}"
     );
     let literal = compile_errors("agent main() -> Int:\n    search = Search { query: \"\", limit: 5 }\n    return search.limit\n");
     assert!(
-        literal.iter().any(|m| m == "`Search.query` must be len_between(1, 200), but this value is \"\""),
+        literal.iter().any(|m| m == "`Search.query`: Write text of 1 to 200 characters (this value is \"\", which `len_between(1, 200)` refuses)"),
         "{literal:#?}"
     );
     let negative = compile_errors("agent main() -> Int:\n    search = Search(\"dune\", -1)\n    return search.limit\n");
-    assert!(negative.iter().any(|m| m.contains("but this value is -1")), "{negative:#?}");
+    assert!(negative.iter().any(|m| m.contains("(this value is -1, which `between(1, 50)` refuses)")), "{negative:#?}");
     let fine = compile_errors("agent main() -> Int:\n    search = Search(\"dune\", 50)\n    return search.limit\n");
     assert!(fine.is_empty(), "{fine:#?}");
 }
@@ -49,7 +49,7 @@ async fn a_computed_value_out_of_range_stops_where_the_record_is_built() {
     let body = "agent main(n: Int) -> Int:\n    search = Search(\"dune\", n)\n    return search.limit\n";
     assert_eq!(run(body, vec![Value::Int(20)]).await, Ok(Value::Int(20)));
     let stopped = run(body, vec![Value::Int(500)]).await.unwrap_err();
-    assert!(stopped.contains("`Search.limit` must be between(1, 50), but this value is 500"), "{stopped}");
+    assert!(stopped.contains("`Search.limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses)"), "{stopped}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -57,14 +57,14 @@ async fn a_record_update_and_a_field_assignment_are_checked_too() {
     let update = "agent main(n: Int) -> Int:\n    base = Search(\"dune\", 10)\n    wider = Search { limit: n, ..base }\n    return wider.limit\n";
     assert_eq!(run(update, vec![Value::Int(40)]).await, Ok(Value::Int(40)));
     let stopped = run(update, vec![Value::Int(51)]).await.unwrap_err();
-    assert!(stopped.contains("`Search.limit` must be between(1, 50), but this value is 51"), "{stopped}");
+    assert!(stopped.contains("`Search.limit`: Write a number between 1 and 50 (this value is 51, which `between(1, 50)` refuses)"), "{stopped}");
 
     let assigned = "agent main(n: Int) -> Int:\n    search = Search(\"dune\", 10)\n    search.limit = n\n    return search.limit\n";
     let stopped = run(assigned, vec![Value::Int(0)]).await.unwrap_err();
-    assert!(stopped.contains("`Search.limit` must be between(1, 50), but this value is 0"), "{stopped}");
+    assert!(stopped.contains("`Search.limit`: Write a number between 1 and 50 (this value is 0, which `between(1, 50)` refuses)"), "{stopped}");
     let grown = "agent main(n: Int) -> Int:\n    search = Search(\"dune\", 45)\n    search.limit += n\n    return search.limit\n";
     let stopped = run(grown, vec![Value::Int(10)]).await.unwrap_err();
-    assert!(stopped.contains("but this value is 55"), "{stopped}");
+    assert!(stopped.contains("(this value is 55, which `between(1, 50)` refuses)"), "{stopped}");
 }
 
 /// A stored row that breaks its table's refinement was written outside

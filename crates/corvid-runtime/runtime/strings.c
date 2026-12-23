@@ -64,7 +64,7 @@ typedef struct {
 
 /* B09 Refine-2: a value built or assigned in native code broke its
  * field's refinement. `message` is the interpreter's message up to the
- * value (`` `Search.limit` must be between(1, 50), but this value is ``);
+ * value (`` `Search.limit`: Write a number between 1 and 50 (this value is ``);
  * the handler appends the value as the interpreter shows it, then
  * stops the program. */
 static void corvid_write_string(FILE* out, const corvid_string* s) {
@@ -72,9 +72,9 @@ static void corvid_write_string(FILE* out, const corvid_string* s) {
 }
 
 /* A value that breaks a refinement: `message`, the value, then `suffix`,
- * the interpreter's wording. A field's check passes an empty suffix
- * (`... but this value is 500`); a parameter's puts the value mid-line
- * (`` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``). */
+ * the interpreter's wording, which puts the value mid-line
+ * (`` ... (this value is 500, which `between(1, 50)` refuses) ``), a
+ * parameter's adding `, in this call to `page`` before the closing bracket. */
 void corvid_refinement_violated_int(void* message, long long value, void* suffix) {
     fputs("corvid: runtime error: ", stderr);
     corvid_write_string(stderr, (const corvid_string*)message);

@@ -2,8 +2,8 @@
 //! `between(min, max)` on an `Int` or a `Decimal`, `len_between(min, max)` on a `String`
 //! or a `List`, and `not_blank` on a `String`, checked where a record is
 //! built and where a field is assigned. A value that breaks one stops the program with the
-//! interpreter's message, `` `Search.limit` must be between(1, 50), but
-//! this value is 500 ``: the compiler embeds the text before and after
+//! interpreter's message, `` `Search.limit`: Write a number between 1 and 50
+//! (this value is 500, which `between(1, 50)` refuses) ``: the compiler embeds the text before and after
 //! the value, and a runtime handler writes the three and exits. A refined
 //! parameter is checked the same way when a call starts. In a library a
 //! record's check may hold its failure for the host instead (LF-3c).
@@ -48,16 +48,16 @@ pub(in crate::lowering) fn hold_refinement(
     if let Some(rule) = refinement.calc() {
         return emit_rule_check(builder, module, runtime, owner, field, rule, value, holds, span);
     }
-    // The interpreter's sentence, from its one copy, in the author's words
-    // when the rule has them.
-    let (prefix, suffix) = corvid_ast::rule_refusal(&format!("{owner}.{}", field.name), &refinement.describe(), refinement.message());
+    // The interpreter's sentence, from its one copy: the author's words
+    // when the rule has them, else the plain sentence a server says.
+    let (prefix, suffix) = corvid_ast::rule_refusal(&format!("{owner}.{}", field.name), refinement, field.ty.rule_measures());
     emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, &suffix, holds, span)
 }
 
 /// Check `value`, the argument for parameter `param` of `callable`,
 /// against the parameter's refinement when the call starts (parameter
 /// refinements PR-2), with the interpreter's message:
-/// `` `limit` is 500, outside `between(1, 50)`, in this call to `page` ``.
+/// `` `limit`: Write a number between 1 and 50 (this value is 500, which `between(1, 50)` refuses, in this call to `page`) ``.
 /// `holds` when the agent's body tests the slot first, in a library.
 pub(in crate::lowering) fn hold_parameter_refinement(
     builder: &mut FunctionBuilder,
@@ -70,7 +70,7 @@ pub(in crate::lowering) fn hold_parameter_refinement(
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &param.refinement else { return Ok(()) };
-    let (prefix, suffix) = corvid_ast::argument_refusal(&param.name, &refinement.describe(), refinement.message(), callable);
+    let (prefix, suffix) = corvid_ast::argument_refusal(&param.name, refinement, param.ty.rule_measures(), callable);
     emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, span)
 }
 

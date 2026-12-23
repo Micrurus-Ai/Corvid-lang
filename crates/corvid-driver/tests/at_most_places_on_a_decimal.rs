@@ -62,7 +62,7 @@ async fn places_are_counted_as_written() {
     }
     for outside in ["1.005", "1.500", "0.000", "-0.001"] {
         let stopped = both_engines(&program(two, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`Price.amount` must be at_most_places(2), but this value is {outside}"));
+        stopped_with(&stopped, &format!("`Price.amount`: Write an amount with at most 2 decimal places (this value is {outside}, which `at_most_places(2)` refuses)"));
     }
     let none = "agent main(text: String) -> String:\n    return Price(1, amount_of(text)).units.to_string()\n";
     for inside in ["0", "7", "-3", "100000"] {
@@ -70,7 +70,7 @@ async fn places_are_counted_as_written() {
     }
     for outside in ["7.0", "0.5", "-3.00"] {
         let stopped = both_engines(&program(none, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`Price.units` must be at_most_places(0), but this value is {outside}"));
+        stopped_with(&stopped, &format!("`Price.units`: Write an amount with no decimal places (this value is {outside}, which `at_most_places(0)` refuses)"));
     }
 }
 
@@ -90,13 +90,13 @@ async fn a_range_and_places_hold_together() {
     }
     for outside in ["1.005", "0.010", "100000.01", "0.00", "0.001", "100000.001"] {
         let stopped = both_engines(&program(amount, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`Invoice.amount` must be between(0.01, 100000) and at_most_places(2), but this value is {outside}"));
+        stopped_with(&stopped, &format!("`Invoice.amount`: Write a number between 0.01 and 100000 with at most 2 decimal places (this value is {outside}, which `between(0.01, 100000) and at_most_places(2)` refuses)"));
     }
     let fee = "agent main(text: String) -> String:\n    return Invoice(\"ana\", 1, amount_of(text)).fee.to_string()\n";
     assert_eq!(both_engines(&program(fee, "50.00")).await, Ok("50.00".into()));
     for outside in ["50.01", "1.005", "-0.001"] {
         let stopped = both_engines(&program(fee, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`Invoice.fee` must be between(0, 50) and at_most_places(2), but this value is {outside}"));
+        stopped_with(&stopped, &format!("`Invoice.fee`: Write a number between 0 and 50 with at most 2 decimal places (this value is {outside}, which `between(0, 50) and at_most_places(2)` refuses)"));
     }
 }
 
@@ -109,7 +109,7 @@ async fn a_range_and_places_hold_together_on_both_engines() {
 /// more places than it may have are refused as a new record is. A product
 /// has the places of both its numbers: `10.00 * 1.5` is `15.000`.
 async fn a_record_update_and_a_field_assignment_are_checked_too() {
-    let said = |value: &str| format!("`Invoice.amount` must be between(0.01, 100000) and at_most_places(2), but this value is {value}");
+    let said = |value: &str| format!("`Invoice.amount`: Write a number between 0.01 and 100000 with at most 2 decimal places (this value is {value}, which `between(0.01, 100000) and at_most_places(2)` refuses)");
     let update = "agent main(text: String) -> String:\n    base = Invoice(\"ana\", 10, 0)\n    changed = Invoice { amount: amount_of(text), ..base }\n    return changed.amount.to_string()\n";
     assert_eq!(both_engines(&program(update, "12.5")).await, Ok("12.5".into()));
     let stopped = both_engines(&program(update, "1.500")).await.unwrap_err();
@@ -141,12 +141,12 @@ async fn a_call_with_a_ruled_parameter_is_checked_when_it_starts() {
     assert_eq!(both_engines(&program(body, "12.5")).await, Ok("charged 12.5".into()));
     for outside in ["1.005", "1.500", "0.29", "999.991"] {
         let stopped = both_engines(&program(body, outside)).await.unwrap_err();
-        stopped_with(&stopped, &format!("`amount` is {outside}, outside `between(0.30, 999.99) and at_most_places(2)`, in this call to `charge`"));
+        stopped_with(&stopped, &format!("`amount`: Write a number between 0.30 and 999.99 with at most 2 decimal places (this value is {outside}, which `between(0.30, 999.99) and at_most_places(2)` refuses, in this call to `charge`)"));
     }
     let whole = body.replace("return charge(amount_of(text))", "return count(amount_of(text))");
     assert_eq!(both_engines(&program(&whole, "7")).await, Ok("counted 7".into()));
     let stopped = both_engines(&program(&whole, "7.0")).await.unwrap_err();
-    stopped_with(&stopped, "`units` is 7.0, outside `at_most_places(0)`, in this call to `count`");
+    stopped_with(&stopped, "`units`: Write an amount with no decimal places (this value is 7.0, which `at_most_places(0)` refuses, in this call to `count`)");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -196,10 +196,10 @@ fn ledger_steps() -> Vec<(String, Result<String, String>)> {
         ("paid(\"12.5\")".to_string(), Ok("payment 2 of 12.5".to_string())),
     ];
     for outside in ["1.005", "1.500", "100000.01"] {
-        steps.push((format!("paid(\"{outside}\")"), Err(format!("`Payment.amount` must be between(0.01, 100000) and at_most_places(2), but this value is {outside}"))));
+        steps.push((format!("paid(\"{outside}\")"), Err(format!("`Payment.amount`: Write a number between 0.01 and 100000 with at most 2 decimal places (this value is {outside}, which `between(0.01, 100000) and at_most_places(2)` refuses)"))));
     }
     for outside in ["1.005", "1.500"] {
-        steps.push((format!("kept(9, \"{outside}\")"), Err(format!("`Receipt.amount` must be at_most_places(2), but this value is {outside}"))));
+        steps.push((format!("kept(9, \"{outside}\")"), Err(format!("`Receipt.amount`: Write an amount with at most 2 decimal places (this value is {outside}, which `at_most_places(2)` refuses)"))));
     }
     steps.push(("kept(9, \"19.90\")".to_string(), Ok("kept 19.90".to_string())));
     // Only the rows the rule admits were stored.
