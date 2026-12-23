@@ -107,7 +107,7 @@ impl Runtime {
         match engine {
             TableEngine::Sqlite => {
                 // A connection of its own, opened before taking the turn.
-                let handle = self.db_registry().open(location)?;
+                let handle = self.open_sqlite_for_tables(location, |said| RuntimeError::Other(format!("the database {said}")))?;
                 let turn = handle.hold_writer_turn().await;
                 self.db_registry().execute(handle.handle_id, "BEGIN IMMEDIATE", &[])?;
                 Ok((TableConnection::Sqlite(handle), turn))
@@ -115,7 +115,7 @@ impl Runtime {
             TableEngine::Postgres { .. } => {
                 // A connection from the database's pool, held until the
                 // block ends; a block waits its turn when all are in use.
-                let TableConnection::Postgres(pool) = self.shared_connection(location, engine)? else {
+                let TableConnection::Postgres(pool) = self.shared_connection(location, engine, RuntimeError::Other)? else {
                     return Err(RuntimeError::Other("a Postgres database has no connection pool".into()));
                 };
                 let mut borrowed = pool.borrow().await?;

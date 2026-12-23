@@ -23,6 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod conflict;
+mod database_file;
+pub(crate) use database_file::DatabaseFile;
 mod declared;
 mod declared_query;
 mod declared_aggregate;
@@ -195,19 +197,44 @@ impl Runtime {
                 RuntimeError::Other("an `atomic:` block has no connection outside a replay".into())
             });
         }
-        self.shared_connection(&location, table.engine)
+        self.shared_connection(&location, table.engine, |said| RuntimeError::DatabaseFailed {
+            database: table.database.to_string(),
+            message: format!("table `{}` does not exist in its database yet; {CREATE_TABLES_HINT}; the database {said}", table.name),
+        })
+    }
+
+    /// The SQLite file of `table`'s database, when it names a plain file,
+    /// for a refusal to name; `None` on another engine.
+    pub(crate) fn sqlite_file_of(&self, table: &TableRef<'_>) -> Option<DatabaseFile> {
+        if table.engine != TableEngine::Sqlite {
+            return None;
+        }
+        DatabaseFile::of(&self.located(table.database, table.location, table.engine).ok()?)
+    }
+
+    /// Open the SQLite database at `location` for tables, only when its
+    /// file is there: a table never makes its database's file, which only
+    /// a migration makes usable. `absent` words the failure from what
+    /// [`DatabaseFile::said`] says of the missing file.
+    pub(crate) fn open_sqlite_for_tables(&self, location: &str, absent: impl FnOnce(String) -> RuntimeError) -> Result<Arc<DbHandleInner>, RuntimeError> {
+        match DatabaseFile::of(location) {
+            None => self.db_registry().open(location),
+            Some(file) if !file.exists() => Err(absent(file.said())),
+            Some(_) => self.db_registry().open_existing(location),
+        }
     }
 
     /// The connection every operation on a database shares: SQLite's
     /// handle, or Postgres's pool. `atomic:` blocks borrow from the same
-    /// pool, so the declared `connections:` bounds them too.
-    fn shared_connection(&self, location: &str, engine: TableEngine) -> Result<TableConnection, RuntimeError> {
+    /// pool, so the declared `connections:` bounds them too. `absent`
+    /// words the failure when a SQLite file is not there.
+    fn shared_connection(&self, location: &str, engine: TableEngine, absent: impl FnOnce(String) -> RuntimeError) -> Result<TableConnection, RuntimeError> {
         let id = format!("{}:{location}", engine.name());
         if let Some(connection) = self.table_databases.connections.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
             return Ok(connection.clone());
         }
         let connection = match engine {
-            TableEngine::Sqlite => TableConnection::Sqlite(self.db_registry().open(location)?),
+            TableEngine::Sqlite => TableConnection::Sqlite(self.open_sqlite_for_tables(location, absent)?),
             TableEngine::Postgres { tls, connections } => {
                 TableConnection::Postgres(Arc::new(pool::PostgresPool::new(location.to_string(), tls, connections)))
             }
