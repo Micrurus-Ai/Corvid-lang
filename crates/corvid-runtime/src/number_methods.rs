@@ -1,5 +1,5 @@
 //! The number methods whose answer is more than one machine instruction:
-//! what `min`, `max` and `pow` give on two `Float`s, and the three methods
+//! what `min`, `max`, `pow` and `%` give on two `Float`s, and the three methods
 //! that can stop the program, with the sentence each stops with. The
 //! interpreter and a built program both call these, so they agree on every
 //! value, a NaN included (`min` and `max` answer the other number when one
@@ -15,6 +15,14 @@ pub fn float_max(left: f64, right: f64) -> f64 {
 
 pub fn float_pow(base: f64, exponent: f64) -> f64 {
     base.powf(exponent)
+}
+
+/// `a % b` on two `Float`s: the exact remainder, with the sign of `a`
+/// (C's `fmod`). Cranelift has no remainder instruction, and computing it
+/// as `a - trunc(a / b) * b` rounds the quotient first, so a built program
+/// calls this, as the interpreter does.
+pub fn float_rem(dividend: f64, divisor: f64) -> f64 {
+    dividend % divisor
 }
 
 /// `n.abs()` on an `Int`: the smallest `Int` has no positive twin.

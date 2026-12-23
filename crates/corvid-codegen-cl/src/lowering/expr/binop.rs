@@ -83,12 +83,12 @@ pub fn lower_binop_strict(
         (BinaryOp::Mul, ArithDomain::Float) => Ok(builder.ins().fmul(l, r)),
         (BinaryOp::Div, ArithDomain::Float) => Ok(builder.ins().fdiv(l, r)),
         (BinaryOp::Mod, ArithDomain::Float) => {
-            // Cranelift has no `frem`. Compute `a - trunc(a / b) * b`,
-            // matching Rust's `f64::%` semantics.
-            let div = builder.ins().fdiv(l, r);
-            let trunc = builder.ins().trunc(div);
-            let mul = builder.ins().fmul(trunc, r);
-            Ok(builder.ins().fsub(l, mul))
+            // Cranelift has no `frem`, and `a - trunc(a / b) * b` rounds
+            // the quotient first (it gave `0.0` for `1e17 % 3.0`), so call
+            // the runtime's exact remainder, the one the interpreter uses.
+            let rem = module.declare_func_in_func(runtime.float_rem, builder.func);
+            let call = builder.ins().call(rem, &[l, r]);
+            Ok(builder.inst_results(call)[0])
         }
 
         // ---- Comparisons -----------------------------------------------

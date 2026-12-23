@@ -265,6 +265,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub float_min: FuncId,
     pub float_max: FuncId,
     pub float_pow: FuncId,
+    /// `corvid_float_rem`: `%` on two `Float`s, the exact remainder.
+    pub float_rem: FuncId,
     /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`: the number
     /// methods that can stop, each given the line it is on.
     pub int_abs: FuncId,
