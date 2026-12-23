@@ -1,6 +1,12 @@
 # An approval step runs once, and names who may approve it
 
-**Status:** Proposed 2026-12-23; waiting for the owner's written approval where it changes what a correct program does.
+**Status:** Proposed 2026-12-23. Approved in writing by the owner on 2026-12-23, to be built before the launch. The owner's answers:
+
+1. 247's change of meaning: approved, before the launch.
+2. The required `reviewers:` and the random-token rule: a warning first, an error later (two releases and six months); `corvid fmt` adds `reviewers: may_repeat`.
+3. The spellings `reviewers: different | may_repeat` and `approve X(...) by "role"`: yes, as written.
+4. Under `reviewers: different`, a reviewer who approved an earlier step may deny a later one, because a denial runs nothing.
+5. Durable jobs saving table writes, HTTP calls and clock reads: yes, in a separate proposal after slice 1.
 
 Market readiness items 247 and 248, both found 2026-12-21 while building [several approvals in one request](several-approvals-in-one-request.md) (item 71). That proposal filed both as its slices 2 and 3; this is their design.
 
@@ -262,6 +268,8 @@ Read against [what may change, and how you will be told](../stability.md).
 - A data directory shared between machines over a network file system, which [an approved request runs once](an-approved-request-runs-once.md) already leaves out.
 
 ## Questions for the owner
+
+Answered 2026-12-23; the answers are in the status line at the top.
 
 1. Do you approve 247's change of meaning (work before an `approve` happens once; a run whose work before an approved step would differ is refused)? Recommended: yes.
 2. Should the required `reviewers:` and the random-token rule be warnings for two releases and six months, or errors at once because several approvals has only been in a beta? Recommended: warnings first, as the stability page says.
