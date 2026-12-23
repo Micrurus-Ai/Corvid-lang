@@ -78,6 +78,7 @@ fn the_expense_tracker_numbers_its_rows_and_adds_money_exactly() {
     let second = post_form(port, "/expenses", "what=Train&amount=48.00&category=Travel");
     let not_a_number = post_form(port, "/expenses", "what=Paper&amount=abc&category=Office");
     let no_name = post_form(port, "/expenses", "what=&amount=3&category=Food");
+    let too_fine = post_form(port, "/expenses", "what=Tip&amount=1.005&category=Food");
     let page = get(port, "/");
     let _ = child.kill();
     let _ = child.wait();
@@ -91,6 +92,9 @@ fn the_expense_tracker_numbers_its_rows_and_adds_money_exactly() {
     assert!(not_a_number.0 == 400 && not_a_number.1.contains("amount"), "{not_a_number:?}");
     assert_eq!(no_name.0, 400, "{no_name:?}");
     assert!(no_name.1.contains("what") && no_name.1.contains("1 to 80 characters"), "{no_name:?}");
+    // An amount the page could not show in dollars is refused where it
+    // arrives, so the page that lists expenses stays up.
+    assert!(too_fine.0 == 400 && too_fine.1.contains("at most 2 decimal places"), "{too_fine:?}");
     // Cents stay exact, and each category has its own total.
     assert!(page.contains("Total: 60.50"), "{page}");
     assert!(page.contains("<td>Food</td><td>$12.50</td>") && page.contains("<td>Travel</td><td>$48.00</td>") && page.contains("<td>Office</td><td>$0.00</td>"), "{page}");
