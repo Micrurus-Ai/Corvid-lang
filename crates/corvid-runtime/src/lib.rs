@@ -78,6 +78,8 @@ pub mod kept_state_line;
 pub mod model_answers_line;
 pub mod approval_ui;
 pub mod approvals;
+pub mod assistant_answers;
+pub mod assistant_confirmations;
 pub mod approver_bridge;
 pub(crate) mod attestation_store;
 pub mod auth;
