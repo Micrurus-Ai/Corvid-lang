@@ -132,13 +132,20 @@ Without a `try`, an unrecorded question stops the run, and under `corvid serve` 
 
 ## A built program or server
 
-`corvid run`, `corvid serve` and `corvid test` read `[models] answers` in `corvid.toml` and `CORVID_ANSWERS`. A program or server built with `corvid build` reads neither. It answers from recorded answers only when whoever starts it names the directory:
+A program or server built with `corvid build` follows its project's `answers` line too. `corvid build` places the project's `corvid.toml` beside the binary, as it always has, and for a project that says `answers = "recorded"` it places the `answers/` folder there as well:
 
-```sh
-CORVID_RECORDED_ANSWERS_DIR=answers ./target/server/main_server
+```text
+target/bin/main
+target/bin/corvid.toml
+target/bin/answers/summarize.jsonl
 ```
 
-Each request is then answered from the recordings, as `corvid serve` answers it. Without the variable, a built program asks the model its own settings name (`CORVID_MODEL` and the provider's key). With neither, a prompt fails, and the message names both ways. The variable is never set for you: a shipped server answers from recordings only when its start says so.
+The built program reads the `corvid.toml` beside it and answers from the `answers/` beside that, wherever it is started. Ship the three together. Two variables choose differently, by name:
+
+- `CORVID_ANSWERS=live` asks the model its settings name (`CORVID_MODEL` and the provider's key), as `corvid run --live` does. `CORVID_ANSWERS=recorded` answers from the recordings.
+- `CORVID_RECORDED_ANSWERS_DIR=<folder>` answers from that folder instead of the one beside the binary.
+
+A built program whose recordings were left behind refuses each question, naming the file it looked in. It never asks a live model instead. `CORVID_CONFIG` names a different `corvid.toml`; the recordings are then the `answers/` beside that file.
 
 ## Changing answers while a server runs
 

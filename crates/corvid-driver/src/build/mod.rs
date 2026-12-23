@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 mod models_beside;
 pub(crate) use models_beside::place_models_beside;
+mod answers_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
@@ -260,6 +261,10 @@ fn build_native_entry(
             }
             .map_err(native_build_failure)?;
             carry_config_beside(source_path, &produced)?;
+            // And the recordings it answers from, when its project says so.
+            if let Some(placed) = answers_beside::place_answers_beside(source_path, &produced)? {
+                eprintln!("placed answers `{}` beside the binary", placed.display());
+            }
             // The models it imports travel beside it too (NL-2b).
             for placed in place_models_beside(source_path, &ir, &produced)? {
                 eprintln!("placed model `{}` beside the binary", placed.display());

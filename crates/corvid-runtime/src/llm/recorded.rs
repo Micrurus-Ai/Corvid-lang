@@ -74,6 +74,11 @@ impl RecordedAnswers {
         }
     }
 
+    /// The folder the answers are read from.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The model asked what nobody recorded, as the project names it.
     pub fn unrecorded_model(&self) -> Option<&str> {
         self.unrecorded.as_ref().map(|(model, _)| model.as_str())

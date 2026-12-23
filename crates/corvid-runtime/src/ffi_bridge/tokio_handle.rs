@@ -104,9 +104,10 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     // (its `handles` returns true unconditionally), avoiding real
     // API calls in CI even when keys leak into the env.
     // The models, through the one wiring the interpreter takes too: the
-    // test stand-in, the recorded answers `corvid run` hands over (first
-    // run offline F3b), `CORVID_MODEL`, then every provider.
-    b = crate::llm::providers::with_model_wiring(b, crate::llm::providers::recorded_answers_from_env());
+    // test stand-in, the recorded answers its project chose (or `corvid
+    // run` hands over), `CORVID_MODEL`, then every provider.
+    let recorded = crate::llm::answer_source::recorded_answers_for_built_program().map_err(|reason| format!("corvid: {reason}"))?;
+    b = crate::llm::providers::with_model_wiring(b, recorded);
 
     // Test-only mock-tool registration. Format:
     //   CORVID_TEST_MOCK_INT_TOOLS="name1:value1;name2:value2"

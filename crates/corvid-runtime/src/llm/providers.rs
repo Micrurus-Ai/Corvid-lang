@@ -126,9 +126,9 @@ pub fn with_model_wiring(
 }
 
 /// The variable `corvid run` hands a native binary the project's recorded
-/// answers in (first run offline F3b). A built program or server run on
-/// its own answers from them only when whoever starts it sets this too;
-/// nothing sets it by default. The no-model message names it
+/// answers in (first run offline F3b). Set, it names the folder a built
+/// program answers from; unset, a built program follows the `answers` line
+/// of the `corvid.toml` it carries ([`super::answer_source`]). The no-model message names it
 /// ([`crate::errors::RuntimeError::NoModelConfigured`]).
 pub const RECORDED_ANSWERS_DIR_ENV: &str = "CORVID_RECORDED_ANSWERS_DIR";
 
@@ -137,14 +137,6 @@ pub const RECORDED_ANSWERS_DIR_ENV: &str = "CORVID_RECORDED_ANSWERS_DIR";
 /// [`RECORDED_ANSWERS_DIR_ENV`]. `corvid run` has checked the line before
 /// it sets this, and only it sets it.
 pub const UNRECORDED_MODEL_ENV: &str = "CORVID_UNRECORDED_MODEL";
-
-/// The recorded answers `corvid run` handed this native binary, if any,
-/// with the local model it named for what nobody recorded.
-pub fn recorded_answers_from_env() -> Option<Arc<crate::llm::recorded::RecordedAnswers>> {
-    let dir = std::env::var_os(RECORDED_ANSWERS_DIR_ENV)?;
-    let unrecorded = std::env::var(UNRECORDED_MODEL_ENV).ok();
-    Some(Arc::new(crate::llm::recorded::RecordedAnswers::for_project(std::path::PathBuf::from(dir), unrecorded.as_deref())))
-}
 
 pub fn with_providers_from_env(mut builder: RuntimeBuilder) -> RuntimeBuilder {
     for provider in &PROVIDERS {
