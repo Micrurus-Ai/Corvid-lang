@@ -58,7 +58,6 @@ mod cost_frontier;
 mod deploy_cmd;
 mod ship_cmd;
 mod compiler_mcp;
-mod mcp_protocol;
 mod dev_cmd;
 mod dispatch;
 mod doctor_cmd;

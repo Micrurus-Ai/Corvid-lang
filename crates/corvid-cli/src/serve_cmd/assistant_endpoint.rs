@@ -27,79 +27,16 @@ use corvid_ast::HttpMethod;
 use corvid_driver::Value;
 use corvid_ir::{IrRoutePolicy, IrType};
 use corvid_resolve::DefId;
+use corvid_runtime::assistant_answers as answers;
+use corvid_runtime::assistant_confirmations::{self as confirmations, Asked, Decided};
+use corvid_runtime::delegation_grants::Done;
 use serde_json::{json, Value as Json_};
 
 use super::actions::{decode_json_input, execute, ActionEndpoint};
-use super::{auth_error, enforce_route_policy, epoch_ms, EnforcedRouteActor, ServeState};
+use super::{enforce_route_policy, epoch_ms, EnforcedRouteActor, ServeState};
 
 /// Where the assistant endpoint is served.
-pub(super) const MCP_PATH: &str = "/mcp";
-/// How long a pending confirmation waits for the person. Fixed: a short
-/// window only removes risk, and a longer one is a decision for
-/// on-behalf-of authority (B11).
-const CONFIRMATION_WINDOW_MS: u64 = 15 * 60 * 1000;
-
-
-/// A tool's input schema, from an action's.
-///
-/// The Model Context Protocol says a tool's input schema is an object
-/// schema at its top level, and a model's provider refuses a tool whose
-/// schema is only a reference (`input_schema.type: Field required`). An
-/// action that takes one record is described as a `$ref` to that record,
-/// so here the record's own schema takes the reference's place.
-///
-/// What the schema refers to further down (a record inside the record, a
-/// choice) is carried in `$defs`, where JSON Schema keeps definitions and
-/// where a model's provider looks for them. The application's contract
-/// keeps them under `components/schemas`, which is OpenAPI's place; a
-/// reference there is not followed by a provider, and a model left
-/// without a field's shape guesses it (the measure's pilot saw a choice
-/// sent as text holding JSON). Only the definitions the tool reaches are
-/// carried, so a tool's description does not grow with the application.
-fn tool_input_schema(mut schema: Json_, components: &Json_) -> Json_ {
-    const IN_THE_CONTRACT: &str = "#/components/schemas/";
-    let named = schema
-        .get("$ref")
-        .and_then(|reference| reference.as_str())
-        .and_then(|reference| reference.strip_prefix(IN_THE_CONTRACT))
-        .and_then(|name| components["schemas"].get(name));
-    if let Some(record) = named {
-        schema = record.clone();
-    }
-    // Point each reference at `$defs`, and note the name it reaches.
-    fn repoint(at: &mut Json_, reached: &mut Vec<String>) {
-        match at {
-            Json_::Object(fields) => {
-                if let Some(Json_::String(reference)) = fields.get_mut("$ref") {
-                    if let Some(name) = reference.strip_prefix(IN_THE_CONTRACT) {
-                        let name = name.to_string();
-                        *reference = format!("#/$defs/{name}");
-                        reached.push(name);
-                    }
-                }
-                fields.values_mut().for_each(|value| repoint(value, reached));
-            }
-            Json_::Array(items) => items.iter_mut().for_each(|item| repoint(item, reached)),
-            _ => {}
-        }
-    }
-    let mut waiting = Vec::new();
-    repoint(&mut schema, &mut waiting);
-    let mut carried = serde_json::Map::new();
-    while let Some(name) = waiting.pop() {
-        if carried.contains_key(&name) {
-            continue;
-        }
-        let Some(definition) = components["schemas"].get(&name) else { continue };
-        let mut definition = definition.clone();
-        repoint(&mut definition, &mut waiting);
-        carried.insert(name, definition);
-    }
-    if !carried.is_empty() {
-        schema["$defs"] = Json_::Object(carried);
-    }
-    schema
-}
+pub(super) const MCP_PATH: &str = answers::MCP_PATH;
 
 /// An action offered to assistants, with what `tools/list` shows for it.
 struct Offered {
@@ -114,20 +51,16 @@ pub(super) fn routes(
     catalog: &[Arc<ActionEndpoint>],
     contract: &ApplicationContract,
 ) -> Vec<(String, MethodRouter<Arc<ServeState>>)> {
-    let components = json!({ "schemas": corvid_abi::openapi::component_schemas(&contract.types) });
+    // What `tools/list` shows for each offered action is the shared
+    // listing's (`corvid_abi::assistant_tools`), which a built server lists
+    // from too.
+    let tools = corvid_abi::assistant_tools::offered(contract);
     let offered: Vec<Offered> = catalog
         .iter()
+        .filter(|endpoint| endpoint.assistants.is_some())
         .filter_map(|endpoint| {
-            let line = endpoint.assistants.as_ref()?;
-            let action = contract.actions.iter().find(|a| a.callable.name == endpoint.name)?;
-            let input_schema = tool_input_schema(corvid_abi::openapi::action_input_schema(action), &components);
-            // A retired action tells the assistant why and what to prefer
-            // (retired declarations RD-2).
-            let description = match &action.retired {
-                Some(reason) => format!("{} This action is retired: {reason}", line.description),
-                None => line.description.clone(),
-            };
-            Some(Offered { endpoint: endpoint.clone(), description, input_schema })
+            let tool = tools.iter().find(|tool| tool.name == endpoint.name)?;
+            Some(Offered { endpoint: endpoint.clone(), description: tool.description.clone(), input_schema: tool.input_schema.clone() })
         })
         .collect();
     if offered.is_empty() {
@@ -191,7 +124,7 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
         },
     };
     let Ok(request) = serde_json::from_slice::<Json_>(body) else {
-        return rpc_error(Json_::Null, -32700, "the request is not JSON");
+        return rpc_error(Json_::Null, answers::PARSE_ERROR, "the request is not JSON");
     };
     let id = request.get("id").cloned();
     let method = request["method"].as_str().unwrap_or_default();
@@ -207,7 +140,7 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
         .filter(|o| grant.as_ref().is_none_or(|g| g.mode_for(&o.endpoint.name).is_some()))
         .collect();
     match method {
-        "initialize" => rpc_result(id, crate::mcp_protocol::initialize_result(&request)),
+        "initialize" => rpc_result(id, answers::initialize_result(&request)),
         "ping" => rpc_result(id, json!({})),
         "tools/list" => rpc_result(
             id,
@@ -224,16 +157,13 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
             // An action not offered, or one this person may not call, is
             // unknown: the answer never confirms it exists.
             let Some(tool) = callable.iter().find(|o| o.endpoint.name == name) else {
-                return rpc_error(id, -32602, &format!("Unknown tool: {name}"));
+                return Json(answers::unknown_tool(id, name)).into_response();
             };
             let arguments = request["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
             let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
             let inputs = match decode_json_input(&tool.endpoint, &arguments, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
                 Ok(inputs) => inputs,
-                Err(refused) => {
-                    let detail = refused["detail"].as_str().unwrap_or("the input was refused").to_string();
-                    return rpc_result(id, json!({ "isError": true, "content": [{ "type": "text", "text": detail }], "structuredContent": refused }));
-                }
+                Err(refused) => return rpc_result(id, answers::refused_tool(&refused, "the input was refused")),
             };
             // `assistants: allow` (B11): inside the person's own session the
             // assistant runs the action without asking each time. The
@@ -269,34 +199,20 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
             let answer = execute(state, &tool.endpoint, Some(&enforced), inputs, surface).await;
             rpc_result(id, tool_result(&tool.endpoint.name, answer).await)
         }
-        _ => rpc_error(id, -32601, &format!("Method not found: {method}")),
+        _ => rpc_error(id, answers::METHOD_NOT_FOUND, &format!("Method not found: {method}")),
     }
 }
 
-/// An action's answer as an MCP tool result: its value on success, the
-/// approval it waits for when an `approve` inside it queued one, and a
-/// tool error naming the refusal otherwise.
+/// An action's answer as an MCP tool result, in the shared words
+/// ([`answers::tool_result`]).
 async fn tool_result(action: &str, answer: Response) -> Json_ {
-    let status = answer.status();
+    let status = answer.status().as_u16();
     let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap_or_default();
-    let value: Json_ = serde_json::from_slice(&body).unwrap_or(Json_::Null);
-    if status == StatusCode::ACCEPTED {
-        return json!({
-            "content": [{ "type": "text", "text": format!("`{action}` is waiting for an approval before it runs.") }],
-            "structuredContent": { "status": "approval_required", "approval": value },
-        });
-    }
-    if status.is_success() {
-        return json!({
-            "content": [{ "type": "text", "text": value.to_string() }],
-            "structuredContent": { "status": "done", "result": value },
-        });
-    }
-    let detail = value["detail"].as_str().or_else(|| value["error"].as_str()).unwrap_or("the action did not run").to_string();
-    json!({ "isError": true, "content": [{ "type": "text", "text": detail }], "structuredContent": value })
+    answers::tool_result(action, status, &body)
 }
 
-/// Record a pending confirmation for this person and say what happens next.
+/// Hold the call for this person, through the shared holding a built
+/// server uses too ([`confirmations::hold`]), and say what happens next.
 fn propose(
     state: &ServeState,
     tool: &Offered,
@@ -304,60 +220,22 @@ fn propose(
     inputs: Vec<Value>,
     grant: Option<&corvid_runtime::DelegationRecord>,
 ) -> Json_ {
-    let now = epoch_ms();
-    let id = crate::serve_auth::pkce::random_token();
-    // The request is the person's history from now: who asked, and that it
-    // waits for them.
-    let requested = corvid_runtime::activity::RequestedBy::Assistant {
-        delegation: grant.map(|grant| grant.id.clone()),
-        label: grant.map(|grant| grant.label.clone()),
+    let asked = Asked {
+        id: crate::serve_auth::pkce::random_token(),
+        action: &tool.endpoint.name,
+        tenant_id: &enforced.actor.tenant_id,
+        actor_id: &enforced.actor.id,
+        shown_inputs: super::activity_log::inputs_json(state, &tool.endpoint, &inputs),
+        // The request waits in the durable store, so a restart does not
+        // lose it; its inputs are kept as the action's own input decoder
+        // reads them back.
+        kept_inputs: stored_inputs(state, &tool.endpoint, &inputs),
+        grant: grant.map(|grant| (grant.id.as_str(), grant.label.as_str())),
+        now_ms: epoch_ms(),
     };
-    let activity = super::activity_log::begin(state, &tool.endpoint, enforced, &inputs, requested);
-    let expires_ms = now + CONFIRMATION_WINDOW_MS;
-    if let Some(entry) = &activity {
-        // The person's page decides it from their history, so the entry
-        // names the request while it waits.
-        let pending = corvid_runtime::activity::Confirmation {
-            status: "pending".into(),
-            by: None,
-            at_ms: None,
-            id: Some(id.clone()),
-            expires_ms: Some(expires_ms),
-        };
-        if let Err(error) = state.activity.set_confirmation(entry, &pending) {
-            eprintln!("corvid serve: the activity store failed: {error}");
-        }
-    }
-    // The request waits in the durable store (agent activity AA-1b), so a
-    // restart does not lose it; its inputs are kept as the action's own
-    // input decoder reads them back.
-    let waiting = corvid_runtime::activity::WaitingConfirmation {
-        id: id.clone(),
-        action: tool.endpoint.name.clone(),
-        tenant_id: enforced.actor.tenant_id.clone(),
-        actor_id: enforced.actor.id.clone(),
-        inputs: stored_inputs(state, &tool.endpoint, &inputs),
-        expires_ms,
-        activity,
-        delegation: grant.map(|grant| grant.id.clone()),
-    };
-    if let Err(error) = state.activity.hold_confirmation(&waiting) {
-        eprintln!("corvid serve: the activity store failed: {error}");
-        return json!({ "isError": true, "content": [{ "type": "text", "text": "the request could not be kept for confirmation" }] });
-    }
-    trace_confirmation(state, &id, &tool.endpoint.name, &enforced.actor.id, "proposed");
-    json!({
-        "content": [{ "type": "text", "text": format!(
-            "`{}` waits for the person you act for to confirm it in the page; it expires in 15 minutes.",
-            tool.endpoint.name
-        ) }],
-        "structuredContent": {
-            "status": "confirmation_required",
-            "confirmation_id": id,
-            "confirm": format!("/__confirmations/{id}/confirm"),
-            "decline": format!("/__confirmations/{id}/decline"),
-        },
-    })
+    let (answer, done) = confirmations::hold(&state.activity, asked);
+    report(state, done);
+    answer
 }
 
 /// The person confirms or declines their assistant's call. Only the same
@@ -375,58 +253,34 @@ async fn decide(
         Err(refused) => return refused,
     };
     let unknown = || (StatusCode::NOT_FOUND, Json(json!({ "error": "unknown_confirmation" }))).into_response();
-    let pending = match state.activity.waiting_confirmation(id) {
-        Ok(Some(waiting)) => waiting,
-        Ok(None) => return unknown(),
-        Err(error) => {
+    // Deciding needs the session store, which signing in above has.
+    let Some(ctx) = &state.auth_context else { return unknown() };
+    let (decided, done) = confirmations::decide(&state.activity, &ctx.auth, id, &enforced.actor.id, &enforced.actor.tenant_id, confirm, epoch_ms());
+    report(state, done);
+    let pending = match decided {
+        Decided::Answered(answer) => {
+            let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+            return match answer.body {
+                Some(body) => (status, Json(body)).into_response(),
+                None => status.into_response(),
+            };
+        }
+        Decided::Run(pending) => pending,
+    };
+    let did_not_run = |reason: &str| {
+        if let Some(error) = confirmations::did_not_run(&state.activity, pending.activity.as_deref(), reason, epoch_ms()) {
             eprintln!("corvid serve: the activity store failed: {error}");
-            return unknown();
         }
     };
-    if pending.actor_id != enforced.actor.id || pending.tenant_id != enforced.actor.tenant_id {
-        return auth_error(StatusCode::FORBIDDEN, "only the person the assistant acts for may decide");
-    }
-    // A decision ends the request once: of two at the same moment, one goes on.
-    if !matches!(state.activity.end_confirmation(id), Ok(true)) {
-        return unknown();
-    }
-    if pending.expires_ms <= epoch_ms() {
-        trace_confirmation(state, id, &pending.action, &pending.actor_id, "expired");
-        super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "expired");
-        return (StatusCode::GONE, Json(json!({ "error": "confirmation_expired" }))).into_response();
-    }
-    // B11-4: a request made under a grant that has since expired is not
-    // theirs to confirm any more. (Revoking a grant ends its requests at
-    // once, `corvid_runtime::delegation_grants::revoke`.)
-    if let Some(delegation) = &pending.delegation {
-        let live = state
-            .auth_context
-            .as_ref()
-            .and_then(|ctx| ctx.auth.get_delegation(delegation).ok().flatten())
-            .is_some_and(|grant| grant.is_live(epoch_ms()));
-        if !live {
-            trace_confirmation(state, id, &pending.action, &pending.actor_id, "revoked");
-            super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "revoked");
-            return (StatusCode::GONE, Json(json!({ "error": "grant_revoked" }))).into_response();
-        }
-    }
-    if !confirm {
-        trace_confirmation(state, id, &pending.action, &pending.actor_id, "declined");
-        super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "declined");
-        return Json(json!({ "status": "declined" })).into_response();
-    }
-    // The person decided, and the request is spent: whatever stops it below
-    // is the result, never a request still waiting for them.
-    super::activity_log::decided(state, pending.activity.as_deref(), &pending.actor_id, "confirmed");
     let Some(tool) = offered.iter().find(|o| o.endpoint.name == pending.action) else {
-        super::activity_log::refused(state, pending.activity.as_deref(), "the action is no longer offered to assistants");
+        did_not_run("the action is no longer offered to assistants");
         return unknown();
     };
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
     let inputs = match crate::action_calls::decode_json_input(&tool.endpoint, &pending.inputs, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
         Err(refused) => {
-            super::activity_log::refused(state, pending.activity.as_deref(), "its inputs no longer read as the action's");
+            did_not_run("its inputs no longer read as the action's");
             return (StatusCode::CONFLICT, Json(refused)).into_response();
         }
     };
@@ -435,14 +289,15 @@ async fn decide(
         match enforce_route_policy(state, &tool.endpoint.policy, HttpMethod::Post, &tool.endpoint.path, headers) {
             Ok(enforced) => enforced,
             Err(refused) => {
-                super::activity_log::refused(state, pending.activity.as_deref(), "the person may no longer call it");
+                did_not_run("the person may no longer call it");
                 return refused;
             }
         }
     } else {
         enforced
     };
-    trace_confirmation(state, id, &pending.action, &pending.actor_id, "confirmed");
+    let (event, trace) = confirmations::trace(id, &pending.action, &pending.actor_id, "confirmed");
+    state.runtime.emit_host_event(event, trace);
     let mut trace = json!({ "surface": "assistant", "confirmation": id });
     if let Some(entry) = &pending.activity {
         trace["activity"] = json!(entry);
@@ -464,17 +319,21 @@ fn stored_inputs(state: &ServeState, endpoint: &ActionEndpoint, inputs: &[Value]
     Json_::Object(fields)
 }
 
-fn trace_confirmation(state: &ServeState, id: &str, action: &str, actor: &str, status: &str) {
-    state.runtime.emit_host_event(
-        "assistant.confirmation",
-        json!({ "confirmation": id, "action": action, "actor": actor, "status": status }),
-    );
+/// Trace what the shared holding or deciding did, and report a record that
+/// could not be written.
+fn report(state: &ServeState, done: Done) {
+    for (event, trace) in done.traces {
+        state.runtime.emit_host_event(event, trace);
+    }
+    for failure in done.store_failures {
+        eprintln!("corvid serve: the activity store failed: {failure}");
+    }
 }
 
 fn rpc_result(id: Json_, result: Json_) -> Response {
-    Json(crate::mcp_protocol::result(id, result)).into_response()
+    Json(answers::result(id, result)).into_response()
 }
 
 fn rpc_error(id: Json_, code: i64, message: &str) -> Response {
-    Json(crate::mcp_protocol::error(id, code, message)).into_response()
+    Json(answers::error(id, code, message)).into_response()
 }
