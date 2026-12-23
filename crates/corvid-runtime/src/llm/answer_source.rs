@@ -6,7 +6,8 @@
 //! `CORVID_ANSWERS`. A built program reads the `corvid.toml` that `corvid
 //! build` placed beside it (or the file `CORVID_CONFIG` names), and its
 //! recordings from the `answers/` folder beside that file, so it answers as
-//! its project said wherever it is started
+//! its project said wherever it is started. A built library reads only the
+//! file `CORVID_CONFIG` names
 //! (docs/proposals/a-built-program-follows-its-answers-line.md).
 
 use std::path::{Path, PathBuf};
@@ -49,6 +50,20 @@ pub fn recorded_answers_for(declared: ModelsConfig, answers_dir: PathBuf) -> Res
 ///   `CORVID_CONFIG` names, or the `corvid.toml` beside the executable, with
 ///   the recordings in the `answers/` folder beside that file.
 pub fn recorded_answers_for_built_program() -> Result<Option<Arc<RecordedAnswers>>, String> {
+    recorded_answers_carried_in(carried_config())
+}
+
+/// The answers a built library uses. A library reads only the
+/// configuration its host names with `CORVID_CONFIG` (config location
+/// CL-1), so it follows that file's `answers` line, with the recordings in
+/// the `answers/` beside it. `CORVID_RECORDED_ANSWERS_DIR` and
+/// `CORVID_ANSWERS` choose by name, as for a built program.
+pub fn recorded_answers_for_library() -> Result<Option<Arc<RecordedAnswers>>, String> {
+    recorded_answers_carried_in(named_config())
+}
+
+/// The answers of a build whose configuration is `config`, if it has one.
+fn recorded_answers_carried_in(config: Option<PathBuf>) -> Result<Option<Arc<RecordedAnswers>>, String> {
     if let Some(dir) = std::env::var_os(super::providers::RECORDED_ANSWERS_DIR_ENV) {
         if std::env::var(ANSWERS_ENV).ok().as_deref() == Some("live") {
             return Ok(None);
@@ -56,7 +71,7 @@ pub fn recorded_answers_for_built_program() -> Result<Option<Arc<RecordedAnswers
         let unrecorded = std::env::var(super::providers::UNRECORDED_MODEL_ENV).ok();
         return Ok(Some(Arc::new(RecordedAnswers::for_project(PathBuf::from(dir), unrecorded.as_deref()))));
     }
-    let Some(config) = carried_config() else {
+    let Some(config) = config else {
         return recorded_answers_for(ModelsConfig::default(), PathBuf::from("answers"));
     };
     let declared = if config.is_file() {
@@ -74,11 +89,16 @@ pub fn recorded_answers_for_built_program() -> Result<Option<Arc<RecordedAnswers
 /// names, or the `corvid.toml` beside the executable, as the model catalog
 /// reads it (config location CL-1).
 fn carried_config() -> Option<PathBuf> {
-    if let Some(named) = std::env::var_os("CORVID_CONFIG").filter(|value| !value.is_empty()) {
-        return Some(PathBuf::from(named));
+    if let Some(named) = named_config() {
+        return Some(named);
     }
     let exe = std::env::current_exe().ok()?;
     Some(exe.parent()?.join("corvid.toml"))
+}
+
+/// The file `CORVID_CONFIG` names, if it names one.
+fn named_config() -> Option<PathBuf> {
+    std::env::var_os("CORVID_CONFIG").filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 /// The recordings that belong with a configuration file: the `answers/`

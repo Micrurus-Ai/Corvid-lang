@@ -14,6 +14,6 @@ $ CORVID_ANSWERS=live ./target/bin/main # asks the model CORVID_MODEL names
 - Ship `answers/` and `corvid.toml` with the binary. The binary reads the `corvid.toml` beside it, and the recordings beside that.
 - `CORVID_ANSWERS` chooses by name, as for `corvid run`. `CORVID_RECORDED_ANSWERS_DIR` names another folder.
 - Started without its recordings, a built program refuses each question and names the file it looked in. It does not ask a live model instead.
-- Libraries do not follow the line yet.
+- A built library follows the `corvid.toml` its host names with `CORVID_CONFIG`, and the `answers/` beside that file.
 
 Reference: [recorded answers](../docs/reference/recorded-answers.md), "A built program or server".

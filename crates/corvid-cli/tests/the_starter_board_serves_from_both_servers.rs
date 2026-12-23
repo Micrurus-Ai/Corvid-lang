@@ -93,9 +93,10 @@ fn start_built(project: &Path, data: &Path) -> (Guard, u16) {
     command.envs(SERVER_ENV)
         .env("CORVID_SERVE_DATA_DIR", data)
         // `corvid serve` answers from `answers/` as the project's
-        // `corvid.toml` says; a built program is told where they are, as
-        // `corvid build` says when it builds the board.
-        .env(corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, project.join("answers"))
+        // `corvid.toml` says, and so does the built server, from the copy
+        // `corvid build` placed beside it: nobody tells it where they are.
+        .env_remove(corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV)
+        .env_remove("CORVID_ANSWERS")
         .env("CORVID_PORT", "0")
         .current_dir(project)
         .stderr(Stdio::inherit());
