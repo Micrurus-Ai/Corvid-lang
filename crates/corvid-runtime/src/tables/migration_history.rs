@@ -138,7 +138,18 @@ impl SqliteHistory {
 /// without `NOT NULL` when a hand-written migration leaves that out. A key
 /// of several columns, or one declared `INT` or `BIGINT`, is not the rowid
 /// and can hold NULL, so it is left as stored.
-fn mark_sqlite_rowid_key_not_null(columns: &mut [StoredColumn]) {
+///
+/// Neither is a key SQLite gave an index of its own (`key_has_index`):
+/// `id INTEGER PRIMARY KEY DESC`, written on the column, is not the rowid,
+/// so SQLite indexes it, and it can hold NULL. `pragma_table_info` reports
+/// it exactly as it reports the rowid, so the index is what tells them
+/// apart. `PRIMARY KEY (id DESC)`, written on the table, is still the rowid
+/// and has no index. A `WITHOUT ROWID` table's key is indexed, and its
+/// catalog already says `NOT NULL`.
+fn mark_sqlite_rowid_key_not_null(columns: &mut [StoredColumn], key_has_index: bool) {
+    if key_has_index {
+        return;
+    }
     if let [key] = columns.iter_mut().filter(|column| column.primary_key).collect::<Vec<_>>().as_mut_slice() {
         if key.sql_type.eq_ignore_ascii_case("INTEGER") {
             key.not_null = true;
@@ -209,7 +220,9 @@ pub(crate) fn sqlite_stored_columns(connection: &Connection, table: &str) -> Res
         })
     })?;
     let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
-    mark_sqlite_rowid_key_not_null(&mut columns);
+    let key_has_index: i64 =
+        connection.query_row("SELECT count(*) FROM pragma_index_list(?1) WHERE origin = 'pk'", [table], |row| row.get(0))?;
+    mark_sqlite_rowid_key_not_null(&mut columns, key_has_index > 0);
     Ok(columns)
 }
 
@@ -592,6 +605,33 @@ mod tests {
         assert!(!names_a_collation("CREATE INDEX x ON t (owner, job)"));
         assert!(!names_a_collation("CREATE INDEX x ON t (collated_at)"), "a name that begins with the word");
         assert!(!names_a_collation(r#"CREATE INDEX "collate" ON t ("collate", [COLLATE], `collate`)"#), "quoted names");
+    }
+
+    /// Whether each form of a sole integer key is read as never empty, and
+    /// whether SQLite agrees by refusing an empty one.
+    #[test]
+    fn a_sole_integer_key_is_never_empty_only_where_sqlite_makes_it_the_rowid() {
+        let connection = Connection::open_in_memory().unwrap();
+        let forms = [
+            ("rowid", "CREATE TABLE rowid_key (id INTEGER PRIMARY KEY, note TEXT)", true),
+            ("ascending", "CREATE TABLE ascending_key (id INTEGER PRIMARY KEY ASC, note TEXT)", true),
+            ("descending on the table", "CREATE TABLE table_desc_key (id INTEGER, note TEXT, PRIMARY KEY (id DESC))", true),
+            ("descending on the column", "CREATE TABLE column_desc_key (id INTEGER PRIMARY KEY DESC, note TEXT)", false),
+            ("without rowid", "CREATE TABLE no_rowid_key (id INTEGER PRIMARY KEY, note TEXT) WITHOUT ROWID", true),
+            ("declared INT", "CREATE TABLE int_key (id INT PRIMARY KEY, note TEXT)", false),
+        ];
+        for (form, create, never_empty) in forms {
+            connection.execute_batch(create).unwrap();
+            let table = create.split_whitespace().nth(2).unwrap();
+            let read = sqlite_stored_columns(&connection, table).unwrap();
+            let key = read.iter().find(|column| column.name == "id").unwrap();
+            assert_eq!(key.not_null, never_empty, "{form}: read as never empty");
+            // SQLite itself: an empty key is refused, or given a row id,
+            // exactly where it can never be empty.
+            let _ = connection.execute(&format!("INSERT INTO {table} (id, note) VALUES (NULL, 'x')"), []);
+            let empty: i64 = connection.query_row(&format!("SELECT count(*) FROM {table} WHERE id IS NULL"), [], |row| row.get(0)).unwrap();
+            assert_eq!(empty == 0, never_empty, "{form}: SQLite holds an empty key");
+        }
     }
 
     #[test]
