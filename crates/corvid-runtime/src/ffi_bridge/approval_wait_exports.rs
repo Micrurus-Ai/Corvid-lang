@@ -20,6 +20,7 @@ use super::route_runner_exports::{request, stop};
 use crate::approval_queue::{approval_store_in, ApprovalQueueRuntime};
 use crate::approvals::{Approver, ProgrammaticApprover};
 use crate::held_requests::HeldRequestStore;
+use crate::kept_uploads::{Content, KeptUploads};
 use crate::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
 use crate::RuntimeError;
 
@@ -55,8 +56,16 @@ impl ApprovalEntry {
     }
 }
 
-/// The handler's arguments as public JSON, in order, as they will be held.
-static HELD_ARGUMENTS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
+/// One of the handler's arguments, as it will be held: its public JSON,
+/// and whether it is an upload, whose file is kept when the request is
+/// held (`crate::kept_uploads`).
+struct HeldArgument {
+    json: Value,
+    upload: bool,
+}
+
+/// The handler's arguments, in order, as they will be held.
+static HELD_ARGUMENTS: Mutex<Vec<HeldArgument>> = Mutex::new(Vec::new());
 
 /// Keep one of the handler's arguments, as the public JSON of its type,
 /// for the request to be held with if it reaches `approve`. Called once
@@ -68,8 +77,62 @@ static HELD_ARGUMENTS: Mutex<Vec<Value>> = Mutex::new(Vec::new());
 pub unsafe extern "C" fn corvid_route_hold_argument(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const std::ffi::c_void) -> i64 {
     let json = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("an argument of a request that can wait for approval has no public JSON form: {reason}")));
-    HELD_ARGUMENTS.lock().unwrap().push(json);
+    let upload = unsafe { super::typed_json::plan_reads_an_upload(plan, plan_len) };
+    HELD_ARGUMENTS.lock().unwrap().push(HeldArgument { json, upload });
     0
+}
+
+/// The environment variable that asks the runner whether it can keep an
+/// upload for approval.
+pub const KEPT_UPLOADS_CHECK_ENV: &str = "CORVID_KEPT_UPLOADS_CHECK";
+
+/// Whether the kept-uploads folder can be made private, for the server's
+/// check before it listens ([`KEPT_UPLOADS_CHECK_ENV`]), after removing
+/// the files a stopped server kept and never came to hold: ends the run.
+pub(super) fn check_kept_when_asked() {
+    if std::env::var(KEPT_UPLOADS_CHECK_ENV).ok().as_deref() != Some("1") {
+        return;
+    }
+    super::state::not_a_run();
+    let dir = data_dir();
+    KeptUploads::open(&dir).unwrap_or_else(|problem| stop(format!("this server keeps uploads for approval, but {problem}")));
+    HeldRequestStore::open(&dir).unwrap_or_else(|problem| stop(format!("the held requests did not open: {problem}"))).sweep_kept();
+    super::process_end::end_process(0)
+}
+
+/// The arguments as they are held: an upload's file kept beside the held
+/// store first, and the upload held by its checksum, never its bytes.
+/// When one cannot be kept, the files already kept are deleted.
+fn kept(dir: &std::path::Path, arguments: Vec<HeldArgument>) -> Result<Vec<Value>, String> {
+    if !arguments.iter().any(|argument| argument.upload) {
+        return Ok(arguments.into_iter().map(|argument| argument.json).collect());
+    }
+    let kept = KeptUploads::open(dir)?;
+    let mut held = Vec::new();
+    for argument in arguments {
+        let keeping = if argument.upload { keep(&kept, &argument.json) } else { Ok(argument.json) };
+        match keeping {
+            Ok(json) => held.push(json),
+            Err(error) => {
+                held.iter().filter_map(crate::kept_uploads::kept_name).for_each(|name| kept.delete(name));
+                return Err(error);
+            }
+        }
+    }
+    Ok(held)
+}
+
+/// Keep the upload whose record is `record`: the file this run holds on
+/// disk, moved in with the SHA-256 computed while it arrived, or the
+/// content the record holds.
+fn keep(kept: &KeptUploads, record: &Value) -> Result<Value, String> {
+    let [.., bytes] = corvid_types::UPLOAD_FIELDS;
+    let content = record.get(bytes).and_then(Value::as_str).unwrap_or_default();
+    if let (true, Some(file)) = (content.is_empty(), super::upload_route_exports::held()) {
+        return kept.keep(record, Content::File { path: file.path(), sha256: file.sha256_hex() });
+    }
+    let content = corvid_crypto::Bytes::from_base64_url(content).map_err(|error| format!("an upload's content does not read: {error}"))?;
+    kept.keep(record, Content::Bytes(content.as_slice()))
 }
 
 /// The data directory the queue and the held requests are kept in.
@@ -115,8 +178,18 @@ pub(super) fn answer(failure: RuntimeError) -> RuntimeError {
             let arguments = std::mem::take(&mut *HELD_ARGUMENTS.lock().unwrap());
             // An entry whose request could not be stored is refused at
             // build, so a failure here is the store itself. The approval
-            // then answers `409` when decided, and the log says why.
-            if let Err(error) = HeldRequestStore::open(&data_dir()).and_then(|store| store.hold(&approval_id, &handler, arguments)) {
+            // then answers `409` when decided, and the log says why. An
+            // upload's file is kept before the row naming it is written.
+            let dir = data_dir();
+            let holding = kept(&dir, arguments).and_then(|arguments| {
+                let names: Vec<String> = arguments.iter().filter_map(crate::kept_uploads::kept_name).map(str::to_string).collect();
+                HeldRequestStore::open(&dir).and_then(|store| store.hold(&approval_id, &handler, arguments)).inspect_err(|_| {
+                    if let Ok(kept) = KeptUploads::open(&dir) {
+                        names.iter().for_each(|name| kept.delete(name));
+                    }
+                })
+            });
+            if let Err(error) = holding {
                 eprintln!("corvid: could not hold the request for approval `{approval_id}`: {error}");
             }
             // An action's call is recorded for its person as waiting.

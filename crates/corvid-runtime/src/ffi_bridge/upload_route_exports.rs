@@ -45,7 +45,7 @@ extern "C" {
 /// Remove the held file and its directory when the run ends: statics are
 /// never dropped, and a run ends with `std::process::exit`.
 extern "C" fn remove_held_at_exit() {
-    if let Some(file) = HELD.get() {
+    if let Some(file) = HELD.get().filter(|file| file.owns_file()) {
         let _ = std::fs::remove_file(file.path());
     }
     if let Some(dir) = HELD_DIR.get() {
@@ -68,6 +68,16 @@ fn held_dir() -> &'static UploadDir {
     // SAFETY: registers a plain function with the C runtime.
     unsafe { atexit(remove_held_at_exit) };
     dir
+}
+
+/// Hold, for an approved run, the file its upload was kept in, checked:
+/// the upload's content stands for it as for a file held on arrival, and
+/// is read only when the program asks for it. The held store, not this
+/// run, deletes it.
+pub(super) fn hold_kept(file: crate::kept_uploads::KeptFile) {
+    if HELD.set(HeldUpload::kept(file)).is_err() {
+        super::route_runner_exports::stop("internal compiler error: an approved run holds two uploads".into());
+    }
 }
 
 /// Whether a directory for held uploads can be opened, for the server's

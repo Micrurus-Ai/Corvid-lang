@@ -12,6 +12,7 @@ pub use model::*;
 mod approvals;
 mod audit;
 mod checkpoints;
+mod dollar_amount;
 mod durable;
 mod enqueue;
 mod leases;
@@ -21,6 +22,7 @@ mod schedule;
 mod schedules;
 mod sqlite_init;
 use audit::insert_job_audit_event;
+pub use dollar_amount::checked_dollar_amount;
 use parsers::*;
 use schedule::*;
 
@@ -118,6 +120,7 @@ impl QueueRuntime {
                 "std.queue task name must not be empty".to_string(),
             ));
         }
+        let budget_usd = checked_dollar_amount("job budget_usd", budget_usd)?;
         let now = now_ms();
         let id = format!(
             "job_{}",
@@ -133,11 +136,7 @@ impl QueueRuntime {
             status: QueueJobStatus::Pending,
             attempts: 0,
             max_retries,
-            budget_usd: if budget_usd.is_finite() && budget_usd > 0.0 {
-                budget_usd
-            } else {
-                0.0
-            },
+            budget_usd,
             effect_summary,
             replay_key,
             idempotency_key: None,

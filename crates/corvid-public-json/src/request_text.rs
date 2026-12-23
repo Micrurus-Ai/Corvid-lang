@@ -105,9 +105,11 @@ mod tests {
     #[test]
     fn a_float_is_finite_and_a_bool_is_spelled_out() {
         assert_eq!(request_text_json("2.5", TextShape::Float), Ok(json!(2.5)));
-        for bad in ["NaN", "inf", "+2.5", "two"] {
+        for bad in ["NaN", "inf", "-Infinity", "+inf", "++2.5", "two"] {
             assert!(request_text_json(bad, TextShape::Float).is_err(), "`{bad}`");
         }
+        // A leading `+` is a number's sign, as in `parse_float`.
+        assert_eq!(request_text_json("+2.5", TextShape::Float), Ok(json!(2.5)));
         assert_eq!(request_text_json("true", TextShape::Bool), Ok(J::Bool(true)));
         assert!(request_text_json("1", TextShape::Bool).is_err());
     }
