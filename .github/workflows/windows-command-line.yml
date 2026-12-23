@@ -6,12 +6,16 @@ name: windows-command-line
 # (2026-12-22) found a built server's probes leaving their traces behind and
 # a test that read the book with Unix line endings.
 #
-# The whole suite takes two to three hours on a Windows runner, most of it
-# compiling (each test that compares the two servers builds its own), so it
-# runs nightly and on request, not on every push. The focused Windows checks
-# in ci.yml still run on every push to main. Its limit was 180 minutes until
-# a run on 2026-12-23 (51160289596) was cancelled still passing tests; making
-# the suite faster, not its limit longer, is readiness item 292.
+# The whole suite took two to three hours on one Windows runner, most of it
+# building (each test that compares the two servers builds its own), and a
+# run on 2026-12-23 (51160289596) was cancelled at its 180-minute limit
+# still passing tests. So it is split by test target across four runners
+# (`scripts/test_shard.py`, readiness item 292): the targets that build a
+# program are dealt out first, one to each shard, and every target is in
+# exactly one shard, read from `cargo metadata`, so a new test needs no
+# list. Each shard writes how long it took to the run's summary, so growth
+# is seen before it stops a run. It runs nightly and on request, not on
+# every push; the focused Windows checks in ci.yml run on every push to main.
 
 on:
   schedule:
@@ -27,19 +31,35 @@ permissions:
 
 jobs:
   command-line:
-    name: The command line's tests on Windows
+    name: The command line's tests on Windows (shard ${{ matrix.shard }} of 4)
     runs-on: windows-latest
-    timeout-minutes: 300
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Every test target is in exactly one shard
+        run: python scripts/test_shard.py corvid-cli --check 4
+
       # Built programs link the native runtime, and the Python tests load
       # the `corvid_python` plugin beside the test binary.
       - name: Build the native runtime and the Python plugin
         run: cargo build --locked -p corvid-native-runtime -p corvid-python
 
-      - name: cargo test -p corvid-cli
-        run: cargo test --locked -p corvid-cli --no-fail-fast
+      - name: cargo test -p corvid-cli, this shard's targets
+        run: |
+          started=$(date +%s)
+          status=0
+          cargo test --locked -p corvid-cli --no-fail-fast $(python scripts/test_shard.py corvid-cli ${{ matrix.shard }} 4) || status=$?
+          minutes=$(( ($(date +%s) - started) / 60 ))
+          echo "Shard ${{ matrix.shard }} of 4: the tests took ${minutes} minutes, building included." >> "$GITHUB_STEP_SUMMARY"
+          exit $status
