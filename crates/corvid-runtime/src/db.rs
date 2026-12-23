@@ -1,5 +1,5 @@
 use crate::errors::RuntimeError;
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::{params_from_iter, Connection, OpenFlags};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
@@ -210,12 +210,25 @@ impl DbHandleRegistry {
     /// in-memory database and skips path resolution at the
     /// dispatch layer.
     pub fn open(&self, path: &str) -> Result<std::sync::Arc<DbHandleInner>, RuntimeError> {
+        self.open_with(path, OpenFlags::default())
+    }
+
+    /// [`Self::open`] for a file that must already be there: a missing
+    /// file is a failure, and no empty file is made. Tables open their
+    /// databases this way, since only a migration makes one they can use.
+    pub fn open_existing(&self, path: &str) -> Result<std::sync::Arc<DbHandleInner>, RuntimeError> {
+        let mut flags = OpenFlags::default();
+        flags.remove(OpenFlags::SQLITE_OPEN_CREATE);
+        self.open_with(path, flags)
+    }
+
+    fn open_with(&self, path: &str, flags: OpenFlags) -> Result<std::sync::Arc<DbHandleInner>, RuntimeError> {
         let conn = if path == ":memory:" {
             Connection::open_in_memory().map_err(|err| {
                 RuntimeError::Other(format!("std.db sqlite open `:memory:` failed: {err}"))
             })?
         } else {
-            Connection::open(path).map_err(|err| {
+            Connection::open_with_flags(path, flags).map_err(|err| {
                 RuntimeError::Other(format!("std.db sqlite open `{path}` failed: {err}"))
             })?
         };

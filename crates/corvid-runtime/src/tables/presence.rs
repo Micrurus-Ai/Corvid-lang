@@ -26,6 +26,12 @@ pub struct TablePresence {
     /// Each `(database, reason)` that could not be asked. Nothing is known
     /// about the tables in it.
     pub unreachable: Vec<(String, String)>,
+    /// Each `(database, said)` for a SQLite database a missing table is
+    /// in: which file it is, or that it has none, as
+    /// [`super::DatabaseFile::said`] words it. A relative location is
+    /// read from the directory the server was started in, so the refusal
+    /// names the file it looked at.
+    pub files: Vec<(String, String)>,
 }
 
 impl TablePresence {
@@ -37,11 +43,30 @@ impl TablePresence {
         if self.unreachable.iter().any(|(unreachable, _)| unreachable == database) {
             return;
         }
+        // A SQLite file that is not there is never opened, which would
+        // make an empty one: each of its tables is missing.
+        let file = target.as_ref().ok().and_then(|target| runtime.sqlite_file_of(target));
+        if let Some(file) = file.as_ref().filter(|file| !file.exists()) {
+            self.missing.push((table.to_string(), database.to_string()));
+            self.name_file(database, file);
+            return;
+        }
         match standing(runtime, target).await {
-            Ok(Standing::Missing) => self.missing.push((table.to_string(), database.to_string())),
+            Ok(Standing::Missing) => {
+                self.missing.push((table.to_string(), database.to_string()));
+                if let Some(file) = &file {
+                    self.name_file(database, file);
+                }
+            }
             Ok(Standing::Lacks(column)) => self.behind.push((table.to_string(), database.to_string(), column)),
             Ok(Standing::AsDeclared) => {}
             Err(reason) => self.unreachable.push((database.to_string(), reason)),
+        }
+    }
+
+    fn name_file(&mut self, database: &str, file: &super::DatabaseFile) {
+        if !self.files.iter().any(|(named, _)| named == database) {
+            self.files.push((database.to_string(), file.said()));
         }
     }
 
@@ -72,7 +97,7 @@ impl TablePresence {
     /// every table asked for is there as declared. Missing tables are
     /// named before tables that are behind.
     pub fn refusal(&self, server: &str) -> Option<String> {
-        missing_refusal(server, &self.missing).or_else(|| behind_refusal(server, &self.behind))
+        missing_refusal(server, &self.missing, &self.files).or_else(|| behind_refusal(server, &self.behind))
     }
 }
 
@@ -95,8 +120,9 @@ async fn standing(runtime: &Runtime, target: Result<&TableRef<'_>, String>) -> R
 }
 
 /// The refusal for these missing `(table, database)` pairs, or `None`
-/// when there are none.
-fn missing_refusal(server: &str, missing: &[(String, String)]) -> Option<String> {
+/// when there are none, ending with a line for each SQLite database's
+/// file in `files`.
+fn missing_refusal(server: &str, missing: &[(String, String)], files: &[(String, String)]) -> Option<String> {
     let named = |(table, database): &(String, String)| format!("table `{table}` of database `{database}`");
     let what = match missing {
         [] => return None,
@@ -107,7 +133,8 @@ fn missing_refusal(server: &str, missing: &[(String, String)]) -> Option<String>
         }
     };
     let join = if missing.len() == 1 { "; " } else { "" };
-    Some(format!("`{server}` did not start: {what}{join}{CREATE_TABLES_HINT}"))
+    let files: String = files.iter().map(|(database, said)| format!("\ndatabase `{database}` {said}")).collect();
+    Some(format!("`{server}` did not start: {what}{join}{CREATE_TABLES_HINT}{files}"))
 }
 
 /// The refusal for these `(table, database, column)` triples, each a column
@@ -144,15 +171,25 @@ mod tests {
 
     #[test]
     fn the_refusal_names_each_table_its_database_and_the_commands() {
-        assert_eq!(missing_refusal("corvid serve", &[]), None);
+        assert_eq!(missing_refusal("corvid serve", &[], &[]), None);
         let pair = |table: &str, database: &str| (table.to_string(), database.to_string());
         assert_eq!(
-            missing_refusal("corvid serve", &[pair("Ticket", "desk")]).unwrap(),
+            missing_refusal("corvid serve", &[pair("Ticket", "desk")], &[]).unwrap(),
             "`corvid serve` did not start: table `Ticket` of database `desk` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
         );
         assert_eq!(
-            missing_refusal("corvid serve", &[pair("Ticket", "desk"), pair("Note", "archive")]).unwrap(),
+            missing_refusal("corvid serve", &[pair("Ticket", "desk"), pair("Note", "archive")], &[]).unwrap(),
             "`corvid serve` did not start: 2 tables do not exist in their databases yet:\n  table `Ticket` of database `desk`\n  table `Note` of database `archive`\nrun `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"
+        );
+    }
+
+    /// A SQLite database's file ends the refusal, one line for each.
+    #[test]
+    fn the_refusal_ends_with_the_file_each_database_is() {
+        let pair = |table: &str, database: &str| (table.to_string(), database.to_string());
+        assert_eq!(
+            missing_refusal("./desk-server", &[pair("Ticket", "desk")], &[pair("desk", "has no file at `/srv/desk.sqlite`")]).unwrap(),
+            "`./desk-server` did not start: table `Ticket` of database `desk` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`\ndatabase `desk` has no file at `/srv/desk.sqlite`"
         );
     }
 
@@ -164,6 +201,7 @@ mod tests {
             missing: vec![("Ticket".into(), "desk".into())],
             behind: vec![("Item".into(), "shelf".into(), "note".into())],
             unreachable: vec![("archive".into(), "no route".into())],
+            files: Vec::new(),
         };
         assert_eq!(
             found.refusal("./desk-server").unwrap(),

@@ -945,7 +945,16 @@ modules it imports, and refuses to start when one is missing:
 
 ```text
 error: `corvid serve` did not start: table `Ticket` of database `desk` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+database `desk` is the file `/home/ana/desk/desk.sqlite`: its location `desk.sqlite` is read from the directory the program was started in, `/home/ana/desk`
 ```
+
+A relative SQLite `location` is read from the directory the program is
+started in, so the refusal's last line names the file it opened. When
+there is no file there, it says so, with both ways out: start from the
+directory that holds the database, or make it from the project's directory
+with `corvid migrate up --database` and the path it names. A table never makes its database's file: only `corvid migrate
+up` does, so a server started in the wrong directory leaves nothing
+behind. A built server says the same, under its own name.
 
 A database that cannot be reached at that moment does not stop the
 start, because nothing is known about its tables: it is named in a
