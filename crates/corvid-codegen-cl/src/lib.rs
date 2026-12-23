@@ -35,6 +35,8 @@ pub mod decimal_methods;
 pub use decimal_methods::is_native_decimal_method;
 pub mod dup_drop;
 pub mod grounded_number;
+pub mod grounded_use;
+pub use grounded_use::{GroundedUse, WrittenIn};
 pub mod untrusted;
 pub use untrusted::untainted_operation;
 pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
@@ -184,7 +186,7 @@ fn compile_object(
     }
     // A grounded number is a heap value, and only the uses listed in
     // `grounded_number` are lowered as one (grounded methods GM-4a).
-    if let Some((found, span)) = unsupported_grounded_number_use(ir) {
+    if let Some(crate::GroundedUse { found, span, .. }) = unsupported_grounded_number_use(ir) {
         return Err(CodegenError::not_supported(
             format!("{found}: native code does not carry a grounded number's sources there yet"),
             span,
@@ -192,7 +194,7 @@ fn compile_object(
     }
     // A grounded `Option` is a heap value holding the option, and only
     // the uses listed in `grounded_option` are lowered as one (GO-1).
-    if let Some((found, span)) = unsupported_grounded_option_use(ir) {
+    if let Some(crate::GroundedUse { found, span, .. }) = unsupported_grounded_option_use(ir) {
         return Err(CodegenError::not_supported(
             format!("{found}: native code does not carry a grounded `Option`'s sources there yet"),
             span,

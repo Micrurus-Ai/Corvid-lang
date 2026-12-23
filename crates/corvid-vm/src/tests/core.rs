@@ -234,6 +234,7 @@ async fn if_non_bool_condition_is_defensive_runtime_error() {
     let ir = IrFile {
         root_dir: None,
         agent_sources: Default::default(),
+        declaration_sources: Default::default(),
             line_starts: Default::default(),
         import_fingerprint: None,
         imports: vec![],

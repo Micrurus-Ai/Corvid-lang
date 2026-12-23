@@ -116,6 +116,7 @@ pub fn analyze(ir: IrFile) -> (IrFile, HashMap<DefId, AgentSummary>) {
         // Carried through, so lowering can say where a run-time error
         // is: this pass once dropped the agents' files.
         agent_sources: ir.agent_sources,
+        declaration_sources: ir.declaration_sources,
         line_starts: ir.line_starts,
         import_fingerprint: ir.import_fingerprint,
         imports: ir.imports,

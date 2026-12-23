@@ -52,17 +52,17 @@ fn nests_grounded_option(ty: &Type) -> bool {
 /// The first use of a grounded `Option` in `ir` that native code does not
 /// compile yet, in words a build error can show; `None` when every use is
 /// one it handles.
-pub fn unsupported_grounded_option_use(ir: &IrFile) -> Option<(String, Span)> {
+pub fn unsupported_grounded_option_use(ir: &IrFile) -> Option<crate::grounded_use::GroundedUse> {
     let mentions = |ty: &Type| ty.mentions(&grounded_option);
     for declared in &ir.types {
         let fields = declared.fields.iter().chain(declared.variants.iter().flat_map(|variant| &variant.fields));
         if fields.into_iter().any(|field| mentions(&field.ty)) {
-            return Some((format!("a grounded `Option` in a field of `{}`", declared.name), declared.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded `Option` in a field of `{}`", declared.name), declared.span, &declared.name));
         }
     }
     for tool in &ir.tools {
         if tool.params.iter().any(|param| mentions(&param.ty)) || mentions(&tool.return_ty) {
-            return Some((format!("a grounded `Option` taken or returned by tool `{}`", tool.name), tool.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded `Option` taken or returned by tool `{}`", tool.name), tool.span, &tool.name));
         }
     }
     for prompt in &ir.prompts {
@@ -70,20 +70,20 @@ pub fn unsupported_grounded_option_use(ir: &IrFile) -> Option<(String, Span)> {
         // prompt as its source (GO-2). One shown to a prompt, or inside
         // what a prompt answers, is not built.
         if prompt.params.iter().any(|param| mentions(&param.ty)) {
-            return Some((format!("a grounded `Option` shown to prompt `{}`", prompt.name), prompt.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded `Option` shown to prompt `{}`", prompt.name), prompt.span, &prompt.name));
         }
         if nests_grounded_option(&prompt.return_ty) {
-            return Some((format!("a grounded `Option` inside the `{}` prompt `{}` answers", prompt.return_ty.display_name(), prompt.name), prompt.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded `Option` inside the `{}` prompt `{}` answers", prompt.return_ty.display_name(), prompt.name), prompt.span, &prompt.name));
         }
     }
     for agent in &ir.agents {
         if agent.params.iter().any(|param| nests_grounded_option(&param.ty)) || nests_grounded_option(&agent.return_ty) {
-            return Some((format!("a grounded `Option` inside another value in the signature of `{}`", agent.name), agent.span));
+            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded `Option` inside another value in the signature of `{}`", agent.name), agent.span, &agent.name));
         }
         if matches!(agent.extern_abi, Some(IrExternAbi::C))
             && (agent.params.iter().any(|param| mentions(&param.ty)) || mentions(&agent.return_ty))
         {
-            return Some((format!("a grounded `Option` taken or returned by exported agent `{}`", agent.name), agent.span));
+            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded `Option` taken or returned by exported agent `{}`", agent.name), agent.span, &agent.name));
         }
         let mut found = None;
         corvid_ir::for_each_agent_expr(agent, &mut |expr| {
@@ -91,8 +91,8 @@ pub fn unsupported_grounded_option_use(ir: &IrFile) -> Option<(String, Span)> {
                 found = unsupported_in_expr(expr).map(|why| (why, expr.span));
             }
         });
-        if let Some(found) = found.or_else(|| unsupported_in_block(&agent.body)) {
-            return Some(found);
+        if let Some((found, span)) = found.or_else(|| unsupported_in_block(&agent.body)) {
+            return Some(crate::grounded_use::GroundedUse::in_agent(found, span, &agent.name));
         }
     }
     None

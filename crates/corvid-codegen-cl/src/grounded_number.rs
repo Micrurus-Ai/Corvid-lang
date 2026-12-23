@@ -101,38 +101,38 @@ pub fn needs_bound_operands(expr: &IrExpr) -> bool {
 /// The first use of a grounded number in `ir` that native code does not
 /// compile yet, in words a build error can show; `None` when every use is
 /// one it handles.
-pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<(String, Span)> {
+pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<crate::grounded_use::GroundedUse> {
     for declared in &ir.types {
         let fields = declared.fields.iter().chain(declared.variants.iter().flat_map(|variant| &variant.fields));
         if fields.into_iter().any(|field| nests_grounded_number(&field.ty)) {
-            return Some((format!("a grounded number inside a map, a stream or a function in a field of `{}`", declared.name), declared.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside a map, a stream or a function in a field of `{}`", declared.name), declared.span, &declared.name));
         }
     }
     for tool in &ir.tools {
         // A tool is given a grounded value in its JSON form, sources
         // included, as on the interpreter (GM-4c-3).
         if tool.params.iter().any(|param| nests_grounded_number(&param.ty)) {
-            return Some((format!("a grounded number inside a map, a stream or a function as a parameter of tool `{}`", tool.name), tool.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside a map, a stream or a function as a parameter of tool `{}`", tool.name), tool.span, &tool.name));
         }
         if holds_grounded_number(&tool.return_ty) {
-            return Some((format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name), tool.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside the `{}` tool `{}` returns", tool.return_ty.display_name(), tool.name), tool.span, &tool.name));
         }
     }
     for prompt in &ir.prompts {
         if prompt.params.iter().any(|param| holds_grounded_number(&param.ty)) || holds_grounded_number(&prompt.return_ty) {
-            return Some((format!("a grounded number inside another value in prompt `{}`", prompt.name), prompt.span));
+            return Some(crate::grounded_use::GroundedUse::in_declaration(format!("a grounded number inside another value in prompt `{}`", prompt.name), prompt.span, &prompt.name));
         }
     }
     for agent in &ir.agents {
         if agent.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&agent.return_ty) {
-            return Some((format!("a grounded number inside another value in the signature of `{}`", agent.name), agent.span));
+            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside another value in the signature of `{}`", agent.name), agent.span, &agent.name));
         }
         if matches!(agent.extern_abi, Some(IrExternAbi::C)) {
             if agent.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
-                return Some((format!("a grounded number as a parameter of exported agent `{}`", agent.name), agent.span));
+                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number as a parameter of exported agent `{}`", agent.name), agent.span, &agent.name));
             }
             if holds_grounded_number(&agent.return_ty) {
-                return Some((format!("a grounded number inside the value exported agent `{}` returns", agent.name), agent.span));
+                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside the value exported agent `{}` returns", agent.name), agent.span, &agent.name));
             }
         }
         let mut found = None;
@@ -141,8 +141,8 @@ pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<(String, Span)> {
                 found = unsupported_in_expr(ir, expr).map(|why| (why, expr.span));
             }
         });
-        if let Some(found) = found.or_else(|| unsupported_in_block(&agent.body)) {
-            return Some(found);
+        if let Some((found, span)) = found.or_else(|| unsupported_in_block(&agent.body)) {
+            return Some(crate::grounded_use::GroundedUse::in_agent(found, span, &agent.name));
         }
     }
     None

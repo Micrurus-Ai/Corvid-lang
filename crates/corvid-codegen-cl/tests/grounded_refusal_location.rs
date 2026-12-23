@@ -32,7 +32,8 @@ agent main() -> Int:
 
 #[test]
 fn a_refused_grounded_number_points_at_the_use_inside_the_if() {
-    let (why, span) = unsupported_grounded_number_use(&ir_of(SRC)).expect("mapping the list is refused");
+    let corvid_codegen_cl::GroundedUse { found: why, span, written_in } = unsupported_grounded_number_use(&ir_of(SRC)).expect("mapping the list is refused");
+    assert_eq!(written_in, corvid_codegen_cl::WrittenIn::Agent("main".into()), "the refusal names the agent that holds it");
     assert!(why.contains("a list method other than"), "{why}");
     let at = SRC.find("items.map(n -> n)").expect("the statement is in the source");
     assert_eq!(span.start, at, "the refusal points at `{}`", &SRC[span.start..span.end]);
