@@ -397,6 +397,15 @@ pub(crate) unsafe fn plan_record_name(plan: *const u8, plan_len: i64) -> Option<
     plan.types.iter().find(|ty| ty.id == id).map(|ty| ty.name.clone())
 }
 
+/// Whether the plan reads an upload's record (`Upload<Format>`).
+///
+/// # Safety
+/// `plan` and `plan_len` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn plan_reads_an_upload(plan: *const u8, plan_len: i64) -> bool {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    matches!(plan.root, corvid_types::Type::Struct(id) if id == corvid_types::UPLOAD_TYPE_ID)
+}
+
 /// A model's reply to a native prompt, read as the plan's root type with
 /// the public mapping, as the interpreter's prompt reads it
 /// (`corvid_public_json::model_reply`, then the decoder ignoring

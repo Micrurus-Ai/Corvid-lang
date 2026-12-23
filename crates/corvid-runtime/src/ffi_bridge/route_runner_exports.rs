@@ -420,6 +420,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         check_tables(&table);
     }
     super::upload_route_exports::check_when_asked();
+    super::approval_wait_exports::check_kept_when_asked();
     super::webhook_delivery_exports::check_when_asked(table.routes.iter().map(|entry| (entry.route.as_str(), entry.verified.as_ref())));
     // The lines the server prints at start, in `corvid serve`'s order:
     // where model answers come from, then what it keeps.
