@@ -87,6 +87,7 @@ impl<'a> Checker<'a> {
                 if let Some(Binding::Local(local_id)) = self.bindings.get(&name.span) {
                     self.update_weak_local_on_assignment(*local_id, value, &local_ty);
                     self.track_browser_model(*local_id, value);
+                    self.note_amount_binding(*local_id, value, &local_ty);
                     self.local_types.insert(*local_id, local_ty);
                 }
             }
@@ -438,8 +439,9 @@ impl<'a> Checker<'a> {
             // additionally requires the path's ROOT to be a local
             // variable so IR lowering has a stable base slot.
             Stmt::Assign {
-                target, op, value, ..
+                target, op, value, span,
             } => {
+                self.note_amount_assignment(target, *op, value, *span);
                 if let Some(reason) = self.assign_target_root_problem(target) {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::InvalidAssignTarget { reason },

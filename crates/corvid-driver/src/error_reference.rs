@@ -81,6 +81,7 @@ const AREAS: &[(&str, &str)] = &[
     ("W01", "Warnings: effects and replay"),
     ("W02", "Warnings: types"),
     ("W03", "Warnings: names"),
+    ("W05", "Warnings: scalars"),
     ("W07", "Warnings: identity"),
     ("W09", "Warnings: streams and schedules"),
 ];

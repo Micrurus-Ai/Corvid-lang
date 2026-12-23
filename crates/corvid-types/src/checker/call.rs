@@ -1246,6 +1246,11 @@ impl<'a> Checker<'a> {
                 }
                 return sig.ret;
             }
+            // `amount.format_currency(currency, locale)` never rounds, so
+            // whether the amount fits is judged once the file is checked.
+            if sig.kind == crate::builtin_methods::BuiltinMethodKind::DecimalFormatCurrency {
+                self.note_amount_formatted(target, &args[0], target.span());
+            }
             // Cryptography (B04): an HMAC key is `Bytes` or a `Secret`,
             // which one table parameter cannot say.
             if sig.kind.is_hmac() {

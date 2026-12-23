@@ -63,6 +63,14 @@ pub enum TypeWarningKind {
     /// own leaves a screen reader to guess the voice. A warning, not an
     /// error, for the period `docs/stability.md` gives.
     PagesSayNoLanguage { server: String },
+    /// A `Decimal` reaches `format_currency` with nothing to say it has no
+    /// more digits after the point than the currency shows: no
+    /// `at_most_places` on the field or parameter it came from, and no
+    /// rounding on the way. Formatting never rounds, so such an amount
+    /// stops the program when it has too many. A warning, not an error,
+    /// because a program that stores only what it rounded is correct where
+    /// the compiler cannot see it.
+    AmountNotBoundedForCurrency { amount: Option<String>, currency: String, digits: Option<u8> },
 }
 
 impl TypeWarningKind {
@@ -84,6 +92,7 @@ impl TypeWarningKind {
             Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
+            Self::AmountNotBoundedForCurrency { .. } => "W0501",
         }
     }
 }
@@ -152,6 +161,16 @@ impl TypeWarningKind {
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
+            Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
+                let amount = amount.as_ref().map_or_else(|| "this amount".to_string(), |amount| format!("`{amount}`"));
+                let shows = match digits {
+                    Some(digits) => format!("{currency} shows ({})", crate::checker::digits_in_words(*digits)),
+                    None => format!("`{currency}` shows"),
+                };
+                format!(
+                    "nothing bounds how many digits after the point {amount} has, and `format_currency` stops the program when an amount has more than {shows}"
+                )
+            }
         }
     }
 
@@ -196,6 +215,17 @@ impl TypeWarningKind {
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),
+            Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
+                let amount = amount.clone().unwrap_or_else(|| "(...)".to_string());
+                Some(match digits {
+                    Some(digits) => format!(
+                        "round it where it is shown, such as `{amount}.round_half_even({digits})`, or put `at_most_places({digits})` on the field or parameter it comes from"
+                    ),
+                    None => format!(
+                        "round it to the currency's own places, such as `{amount}.round_half_even({currency}.minor_digits())`, or put `at_most_places(n)` on the field or parameter it comes from"
+                    ),
+                })
+            }
         }
     }
 }

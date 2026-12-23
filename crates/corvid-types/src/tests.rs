@@ -11,6 +11,7 @@ mod model_call_bounds;
 mod time;
 mod time_zones;
 mod currency;
+mod amount_places;
 mod json_forms;
 mod json_error_type;
 mod typed_path_parameters;
