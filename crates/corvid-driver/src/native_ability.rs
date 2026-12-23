@@ -375,24 +375,55 @@ pub struct NativeRefusal {
     pub span: Option<corvid_ast::Span>,
 }
 
+/// Where a refusal is written: the imported module's file when it is in
+/// one (`None` for the program's own file), that file's source, and the
+/// span in it.
+#[derive(Debug, Clone)]
+pub struct RefusalLocation {
+    pub module: Option<std::path::PathBuf>,
+    pub source: std::sync::Arc<String>,
+    pub span: corvid_ast::Span,
+}
+
 impl NativeRefusal {
-    /// The reason, followed by where it is. The line is given for a
-    /// program of one file, whose source is `source`: a program's IR does
-    /// not record which file an imported agent came from, so with imports
-    /// only the agent is named.
-    pub fn describe(&self, ir: &IrFile, source: &str) -> String {
-        let line = self
-            .place_in(ir, source)
-            .map(|span| source.as_bytes()[..span.start].iter().filter(|byte| **byte == b'\n').count() + 1);
-        // An agent the compiler made (a lifted `match` arm) is not one
-        // the author can look for.
-        let agent = self.agent.as_deref().filter(|name| !name.starts_with("__corvid_"));
-        match (agent, line) {
-            (Some(agent), Some(line)) => format!("{} (in `{agent}`, line {line})", self.reason),
+    /// The reason, followed by where it is: the agent and the line, and
+    /// the file when it is an imported module, so the author of a program
+    /// of several files is sent to the right one. `root` and `source` are
+    /// the program's own file.
+    pub fn describe(&self, ir: &IrFile, root: &std::path::Path, source: &str) -> String {
+        let place = self.location(ir, source).map(|located| {
+            let line = located.source.as_bytes()[..located.span.start].iter().filter(|byte| **byte == b'\n').count() + 1;
+            match &located.module {
+                Some(module) => {
+                    // A module's path is recorded canonical, so the
+                    // program's folder is too before one is made relative.
+                    // A bare file name's folder is the one it was named from.
+                    let dir = root.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
+                    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+                    let near = module.strip_prefix(&dir).unwrap_or(module);
+                    format!("{} line {line}", near.display())
+                }
+                None => format!("line {line}"),
+            }
+        });
+        match (self.written_agent(ir), place) {
+            (Some(agent), Some(place)) => format!("{} (in `{agent}`, {place})", self.reason),
             (Some(agent), None) => format!("{} (in `{agent}`)", self.reason),
-            (None, Some(line)) => format!("{} (line {line})", self.reason),
+            (None, Some(place)) => format!("{} ({place})", self.reason),
             (None, None) => self.reason.to_string(),
         }
+    }
+
+    /// The agent the author wrote that holds the refusal. An arm the
+    /// compiler lifted into an agent of its own is named by the agent it
+    /// was taken from; any other agent the compiler made is not one the
+    /// author can look for.
+    fn written_agent<'a>(&'a self, ir: &IrFile) -> Option<&'a str> {
+        let name = self.agent.as_deref()?;
+        if !name.starts_with("__corvid_") {
+            return Some(name);
+        }
+        corvid_codegen_cl::outage_lift::lifted_arm_owner(name).filter(|owner| ir.agents.iter().any(|agent| agent.name == *owner))
     }
 }
 
@@ -405,12 +436,23 @@ struct RefusalPlace {
 }
 
 impl NativeRefusal {
-    /// Where the refusal is in `source`, for a program of one file whose
-    /// source it is: a program's IR does not record which file an imported
-    /// agent came from.
-    pub fn place_in(&self, ir: &IrFile, source: &str) -> Option<corvid_ast::Span> {
-        let one_file = !ir.imports.iter().any(|import| !matches!(import.source, IrImportSource::Python));
-        self.span.filter(|span| one_file && span.start < span.end && span.end <= source.len())
+    /// Where the refusal is written, given `source`, the program's own
+    /// file. A span is an offset into the file of the agent that holds it:
+    /// an imported module's agent is in the module the IR records for it
+    /// (`IrFile::agent_sources`), any other agent in the program's file. A
+    /// refusal held by no agent is placed only in a program of one file,
+    /// since its span could belong to any of them.
+    pub fn location(&self, ir: &IrFile, source: &str) -> Option<RefusalLocation> {
+        let span = self.span.filter(|span| span.start < span.end)?;
+        let (module, source) = match self.written_agent(ir) {
+            Some(agent) => match ir.agent_sources.get(agent) {
+                Some(module) => (Some(module.clone()), std::fs::read_to_string(module).ok()?),
+                None => (None, source.to_string()),
+            },
+            None if ir.imports.iter().all(|import| matches!(import.source, IrImportSource::Python)) => (None, source.to_string()),
+            None => return None,
+        };
+        (span.end <= source.len()).then(|| RefusalLocation { module, source: std::sync::Arc::new(source), span })
     }
 }
 
@@ -531,9 +573,17 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // is asked, so the scan and the lowering cannot disagree.
     // Each answer says where the use is written, so the refusal names
     // the agent and the line.
+    // An answer gives a span and no file, and each module's spans count
+    // from its own start, so in a program of several files the agent whose
+    // span holds it may be in another file: none is named there, never a
+    // wrong one.
     let found_at = |span: corvid_ast::Span| {
         place.span.set(Some(span));
-        let holder = ir.agents.iter().find(|agent| agent.span.start <= span.start && span.end <= agent.span.end);
+        let holder = ir
+            .agents
+            .iter()
+            .filter(|_| ir.agent_sources.is_empty())
+            .find(|agent| agent.span.start <= span.start && span.end <= agent.span.end);
         *place.agent.borrow_mut() = holder.map(|agent| agent.name.clone());
     };
     if let Some((found, span)) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
@@ -1317,7 +1367,7 @@ action close_ticket(id: Int, by: Caller) -> Int requires permission(\"desk.use\"
         let ir = crate::compile_to_ir(&source).expect("a main that takes a caller");
         let refusal = native_refusal(&ir, false).expect_err("a command line cannot carry a caller");
         assert_eq!(refusal.reason, NotNativeReason::CallerNotNative { agent: "main".into() });
-        let described = refusal.describe(&ir, &source);
+        let described = refusal.describe(&ir, std::path::Path::new("main.cor"), &source);
         assert!(described.contains("a command line cannot carry one"), "{described}");
     }
 
@@ -1337,11 +1387,44 @@ agent main() -> Float:
         let ir = crate::compile_to_ir(source).expect("a program that reads a confidence");
         let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
         assert_eq!(refusal.agent.as_deref(), Some("main"));
-        let described = refusal.describe(&ir, source);
+        let described = refusal.describe(&ir, std::path::Path::new("main.cor"), source);
         assert!(described.contains("`confidence` on `"), "{described}");
         assert!(described.ends_with("(in `main`, line 6)"), "{described}");
         // The reason alone is unchanged for callers that match on it.
         assert_eq!(native_ability(&ir).expect_err("not native"), refusal.reason);
+    }
+
+    /// In a program of several files, a refusal in an imported module's
+    /// agent names that module and its line, and one in the program's own
+    /// file still gives its line (market readiness, item 12). With an
+    /// import, only the agent was named.
+    #[test]
+    fn a_refusal_in_a_program_of_several_files_names_the_file_and_the_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("main.cor");
+        let module = dir.path().join("lib").join("helpers.cor");
+        std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+        std::fs::write(
+            &module,
+            "prompt classify(ticket: String) -> String:\n    \"Classify {ticket}\"\n\npublic agent sure_of(ticket: String) -> Float:\n    return classify(ticket).confidence()\n",
+        )
+        .unwrap();
+        let in_module = "import \"./lib/helpers\" use sure_of\n\nagent main() -> Float:\n    return sure_of(\"x\")\n";
+        let ir = crate::compile_to_ir_with_config_at_path(in_module, &root, None).expect("a program of two files");
+        let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
+        let described = refusal.describe(&ir, &root, in_module);
+        assert!(described.ends_with("(in `sure_of`, lib/helpers.cor line 5)"), "{described}");
+        let located = refusal.location(&ir, in_module).expect("placed in the module");
+        assert_eq!(located.module, Some(std::fs::canonicalize(&module).unwrap()));
+        assert!(located.source[located.span.start..].starts_with("classify(ticket).confidence()"), "{}", &located.source[located.span.start..]);
+
+        std::fs::write(&module, "public agent seven() -> Int:\n    return 7\n").unwrap();
+        let in_root = "import \"./lib/helpers\" use seven\n\nprompt classify(ticket: String) -> String:\n    \"Classify {ticket}\"\n\nagent main() -> Float:\n    n = seven()\n    return classify(\"x\").confidence()\n";
+        let ir = crate::compile_to_ir_with_config_at_path(in_root, &root, None).expect("a program of two files");
+        let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
+        let described = refusal.describe(&ir, &root, in_root);
+        assert!(described.ends_with("(in `main`, line 8)"), "{described}");
+        assert!(refusal.location(&ir, in_root).is_some_and(|located| located.module.is_none()));
     }
 
     /// A method the table does not find by its receiver is named by its
@@ -1363,7 +1446,7 @@ agent main() -> Int:
 ";
         let ir = crate::compile_to_ir(source).expect("an action answering an uncertain value");
         let refusal = native_refusal(&ir, false).expect_err("not native yet");
-        assert_eq!(refusal.describe(&ir, source), refusal.reason.to_string());
+        assert_eq!(refusal.describe(&ir, std::path::Path::new("main.cor"), source), refusal.reason.to_string());
     }
 
     /// `unwrap_or` on a plain `Option` and a plain `Result` is native.
