@@ -103,10 +103,16 @@ agent main() -> String:
 #[test]
 fn formatting_never_rounds_and_traps_with_the_interpreter_message() {
     assert_parity_trap(
+        // The amount reaches `format_currency` through a parameter with no
+        // rule, so the compiler cannot know its places (W0501, a warning) and
+        // the run must still stop with the one sentence on both engines. A
+        // literal written in place is refused before either runs (E0519).
         r#"
-agent main() -> String:
-    total: Decimal = 1.005
+agent shown(total: Decimal) -> String:
     return total.format_currency("USD", "en-US")
+
+agent main() -> String:
+    return shown(1.005)
 "#,
         "1.005 has more digits after the point than USD shows (2); formatting never rounds, so round it first, such as with round_half_even(2)",
     );

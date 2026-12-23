@@ -29,9 +29,11 @@ agent main() -> String:
 #[tokio::test]
 async fn formatting_never_rounds() {
     let src = "\
-agent main() -> String:
-    price: Decimal = 1.005
+agent shown(price: Decimal) -> String:
     return price.format_currency(\"USD\", \"en-US\")
+
+agent main() -> String:
+    return shown(1.005)
 ";
     let error = run_main(src).await.expect_err("an amount past the minor unit must trap");
     assert!(error.to_string().contains("formatting never rounds"), "got {error}");
