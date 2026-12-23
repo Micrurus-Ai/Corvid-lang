@@ -505,13 +505,41 @@ server bibliotheque:
 - The text is a language tag: `"en"`, `"fr"`, `"pt-BR"`, `"sw"`. It is checked when the program is checked, as a `Locale` is, and a tag that is not a language is an error that names it (`E0743`).
 - Both `corvid serve` and a built server write `lang="fr"` on each page whose `<html>` says no language of its own, such as one from `ui.page`.
 - A page that already says its language keeps it: `ui.page_in_language("en", ...)` above is sent with `lang="en"`, and so is HTML you write with its own `<html lang="...">`.
-- A page with no `<html>` element, such as a route that returns only `"<h1>Bonjour</h1>"`, is sent as it is.
+- A route that returns only part of a page, such as `"<h1>Bonjour</h1>"`, is sent as a whole page that says the language too. See [A part of a page](#a-part-of-a-page).
 
 A server whose routes answer `html` and that says no language is warned about once, by `corvid check` (`W0702`):
 
 > the pages of server `library` do not say their language: add `page language: "en"` (or the language they are written in) to the server
 
 Add the line with the language your pages are written in. Corvid never guesses it: a guess of English would be wrong for a program written for Swahili speakers. The pages Corvid writes itself, such as the sign-in page, still say `lang="en"`, which is true of their words.
+
+### A part of a page
+
+A route can return only part of a page: a heading, a sentence, a form.
+
+```corvid interp
+traces: none
+
+server greetings:
+    page language: "fr"
+
+    route GET "/" -> html:
+        return "<h1>Bonjour</h1>"
+```
+
+Both `corvid serve` and a built server send it as a whole page, so a screen reader knows what to call it and which voice to read it in:
+
+```html
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Bonjour</title>…</head><body><main><h1>Bonjour</h1></main></body></html>
+```
+
+- The title is the text of the part's first heading. With no heading it is the part's own text, cut at a word to about 70 characters; with no text at all, the route's path. A part with a `<title>` of its own keeps it.
+- The part is put in a `main` element, unless it has one of its own, and gets Corvid's look as any page does.
+- The language is the server's `page language`. A server that declares none sends the page with no language, and `corvid check` says so (`W0702`).
+- A page refused with a status (`return status 422 "<h1>…</h1>"`) keeps its status.
+- A document that has an `<html>`, `<head>` or `<body>` tag, or begins with a doctype, is a whole page and is sent as you wrote it.
+
+A page script that fetches part of a page to put into the page it is on gets the part alone. A browser names what it is loading in the header `Sec-Fetch-Dest`, which a script cannot change: `empty` for every `fetch` and `XMLHttpRequest`, `document` for a page a person opens. Only a page a person reads (`document`, or `iframe`, `frame`, `embed`, `object`) is finished; htmx's `HX-Request: true` also gets the part alone. A request that says nothing, such as `curl`, gets the whole page. Each page a route sends says `Vary: Sec-Fetch-Dest, HX-Request`, so a cache never gives one the other's answer.
 
 ### A panel at the side
 
@@ -722,7 +750,7 @@ server tickets:
         return "<h1>Seats available</h1>"
 ```
 
-Four seats are answered `200` with the second page. Five are answered `422` with the first, so a browser shows the page and a program reading the status sees the refusal, on `corvid serve` and in a built server alike. The status is one from 400 to 499, the statuses that refuse a request; any other number is a compile error, and only a route that answers `html` can send one. The page is any page, one drawn with `ui.page` included, and it keeps Corvid's look. A refusal page stays where it is. `return status 409 ui.redirect_page("en", "Booked", "/book")` is a compile error (E0744): return the refusal without the move, or the move without a status. A page that moves on and reaches the status some other way, such as one kept in a name first, is not sent, and the server answers `500` saying why. `status` is read this way only straight after `return` and before a number, so a value named `status` keeps its meaning. Returning a page does not undo what the handler already wrote, so check the request before you change anything. A request that waited for an approval and was then refused says so to the reviewer and to the person who asked: the approval's answer carries `result_status`.
+Four seats are answered `200` with the second page. Five are answered `422` with the first, so a browser shows the page and a program reading the status sees the refusal, on `corvid serve` and in a built server alike. The status is one from 400 to 499, the statuses that refuse a request; any other number is a compile error, and only a route that answers `html` can send one. The page is any page, one drawn with `ui.page` included, and it keeps Corvid's look. A part of a page, like the two above, is sent as a whole page named by its heading (see [A part of a page](#a-part-of-a-page)). A refusal page stays where it is. `return status 409 ui.redirect_page("en", "Booked", "/book")` is a compile error (E0744): return the refusal without the move, or the move without a status. A page that moves on and reaches the status some other way, such as one kept in a name first, is not sent, and the server answers `500` saying why. `status` is read this way only straight after `return` and before a number, so a value named `status` keeps its meaning. Returning a page does not undo what the handler already wrote, so check the request before you change anything. A request that waited for an approval and was then refused says so to the reviewer and to the person who asked: the approval's answer carries `result_status`.
 
 A route that answers `json` refuses by returning `Err(...)` from a declared `Result<T, E>`: it is answered `422`, or `409` for a conflict, with the error as its body. See [A route or an action that returns an error](12-errors.md#a-route-or-an-action-that-returns-an-error).
 

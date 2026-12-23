@@ -6,7 +6,8 @@
 //! The same program runs under `corvid serve` and as a built server, and
 //! both send each page alike: a page that says no language is given the
 //! server's; a page that says its own (`ui.page_in_language`, or the
-//! program's own HTML) keeps it; a page with no `<html>` is left as it is;
+//! program's own HTML) keeps it; a part of a page is sent as a whole page
+//! that says it (`a_part_of_a_page_is_sent_as_a_page_on_both_servers`);
 //! and a server that declares no language sends its pages as before.
 
 mod serve_support;
@@ -88,8 +89,9 @@ fn both_servers_write_the_declared_language_on_a_page_that_says_none() {
         // A page that says its own keeps it.
         ("/english", Some("<html lang=\"en\">")),
         ("/eigene", Some("<html lang=\"de\">")),
-        // A page with no `<html>` is left as it is.
-        ("/fragment", None),
+        // A part of a page is sent as a whole page, which says the
+        // server's language (a-part-of-a-page-is-sent-as-a-page.md).
+        ("/fragment", Some("<html lang=\"fr\">")),
         // A server that declares no language sends its pages as before.
         ("/plain", Some("<html>")),
     ] {

@@ -161,7 +161,7 @@ fn a_live_page_and_a_posted_form_hold_an_optional_field_alike_on_both_servers() 
             ("name=Ada&note=x&age=0&shade=Light&pinned=true", "Ada note=x age=0 shade=Light pinned=true"),
         ] {
             let (status, _, page) = form(body);
-            assert_eq!((status, page.as_str()), (200, Some(answer)), "{server}, {body}: {page}");
+            assert_eq!((status, serve_support::the_part(&page).as_str()), (200, answer), "{server}, {body}: {page}");
         }
         let long = "x".repeat(81);
         for (field, body) in [

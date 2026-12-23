@@ -173,6 +173,11 @@ pub(super) fn render_axum_server_source(
     let holds_uploads = routes.iter().any(|route| matches!(&route.body, Some(corvid_codegen_cl::route_runner::RunnerBody::Upload(upload)) if upload.disk_over_bytes.is_some()));
     let held_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::HELD_UPLOADS_CHECK_ENV);
     let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
+    // What says a page script fetched a page, for the runner's one rule
+    // (`corvid_runtime::page_part`), and the `Vary` a page answers with.
+    let page_fetch_headers = format!("{:?}", corvid_runtime::page_part::FETCH_HEADERS);
+    let page_fetch_headers_env = format!("{:?}", corvid_runtime::page_part::FETCH_HEADERS_ENV);
+    let page_vary = format!("{:?}", corvid_runtime::page_part::VARY);
     let routes = routes
         .iter()
         .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
@@ -347,6 +352,9 @@ const WEBHOOKS_CHECK_ENV: &str = {webhooks_check_env};
 const HOLDS_UPLOADS: bool = {holds_uploads};
 const HELD_UPLOADS_CHECK_ENV: &str = {held_uploads_check_env};
 const ROUTE_HEADERS_ENV: &str = {route_headers_env};
+const PAGE_FETCH_HEADERS: [&str; 2] = {page_fetch_headers};
+const PAGE_FETCH_HEADERS_ENV: &str = {page_fetch_headers_env};
+const PAGE_VARY: &str = {page_vary};
 // The events a stream route answers with (`corvid_runtime::route_stream_events`).
 const STREAM_COMPLETED: &str = {stream_completed};
 const STREAM_FAILED: &str = {stream_failed};
@@ -1536,6 +1544,19 @@ async fn handle_app(
     // A `verified` route's delivery is read whole, declared body or not:
     // its signature covers the bytes that arrived.
     let webhook_headers: &[&str] = matched.as_ref().map_or(&[], |(index, _)| WEBHOOK_HEADERS[*index]);
+    // A page route's runner is told what says whether a page script
+    // fetched the page, and decides by the one rule `corvid serve` follows.
+    let page_fetch = if page {{
+        let mut given = serde_json::Map::new();
+        for name in PAGE_FETCH_HEADERS {{
+            if let Some(value) = request_headers.get(name).and_then(|value| value.to_str().ok()) {{
+                given.insert(name.to_string(), serde_json::Value::String(value.to_string()));
+            }}
+        }}
+        serde_json::Value::Object(given).to_string()
+    }} else {{
+        String::new()
+    }};
     let delivery_headers = if webhook_headers.is_empty() {{
         String::new()
     }} else {{
@@ -1611,11 +1632,11 @@ async fn handle_app(
     // A route that answers a stream passes the runner's events on as they
     // come.
     if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4) {{
-        return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body, delivery_headers)).await;
+        return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body, delivery_headers, page_fetch)).await;
     }}
     // The handler runs as its own process; waiting for it holds a thread
     // set aside for blocking work, never one of the server's own.
-    let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body, delivery_headers));
+    let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body, delivery_headers, page_fetch));
     let run = route.map(Run::Route).unwrap_or(Run::Entry);
     let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
         Ok(output) => output,
@@ -1637,7 +1658,13 @@ async fn handle_app(
             // An action or a `json` route that ran and returned an error is
             // answered with the status its declared error type gives, as
             // `corvid serve` answers it; the body is the value it returned.
-            complete(state, &method_text, &path, returned_error.unwrap_or(200), content_type, out.stdout, request_id, started)
+            let mut response = complete(state, &method_text, &path, returned_error.unwrap_or(200), content_type, out.stdout, request_id, started);
+            // The address answers a part to a script and a whole page to a
+            // person, so a cache keeps the two apart, as `corvid serve` says.
+            if page {{
+                response.headers_mut().append(axum::http::header::VARY, HeaderValue::from_static(PAGE_VARY));
+            }}
+            response
         }}
         Ok(out) if out.status_success => {{
             let body = out.stdout.trim().to_string();
@@ -1648,6 +1675,12 @@ async fn handle_app(
         // entry agent's exit codes are its own, and a failure.
         // A stop on a limit the program declared, answered with its code.
         Ok(out) if matched.is_some() && out.code == Some(ANSWER_EXIT) => match serde_json::from_str::<SignInEnvelope>(out.stdout.trim()) {{
+            // A page sent with a refusal or a move says the same `Vary`.
+            Ok(envelope) if page && matches!(envelope.body, SignInEnvelopeBody::Html(_)) => {{
+                let mut response = relay_answer(state, &method_text, &path, request_id, started, envelope);
+                response.headers_mut().append(axum::http::header::VARY, HeaderValue::from_static(PAGE_VARY));
+                response
+            }}
             Ok(envelope) => relay_answer(state, &method_text, &path, request_id, started, envelope),
             Err(reason) => {{
                 log_failure(&request_id, &method_text, &path, "handler_failed", &reason.to_string());
@@ -1724,10 +1757,13 @@ async fn handle_app(
 /// stops without ending its stream is ended with `failed`, as serve ends a
 /// stream whose failure has no more specific code.
 async fn stream_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, route: MatchedRequest) -> Response {{
-    let (index, segments, query, body, delivery_headers) = route;
+    let (index, segments, query, body, delivery_headers, page_fetch) = route;
     let mut command = Command::new(HANDLER);
     if !delivery_headers.is_empty() {{
         command.env(ROUTE_HEADERS_ENV, delivery_headers);
+    }}
+    if !page_fetch.is_empty() {{
+        command.env(PAGE_FETCH_HEADERS_ENV, page_fetch);
     }}
     command
         .stdout(Stdio::piped())
@@ -2554,9 +2590,11 @@ enum HandlerError {{
 
 /// The route a request runs: its position, its path segments as a JSON
 /// object, its raw query, and its body when the route declares one.
-// A matched route's position, path segments, query, body and, for a
-// `verified` route, the signature headers as a JSON object (else empty).
-type MatchedRequest = (usize, String, String, Option<Given>, String);
+// A matched route's position, path segments, query, body, for a
+// `verified` route the signature headers as a JSON object (else empty),
+// and for a page route the headers that say whether a script fetched it,
+// as a JSON object (else empty).
+type MatchedRequest = (usize, String, String, Option<Given>, String, String);
 
 /// What a runner is given on its standard input: the whole of it, or a
 /// beginning and then an upload's chunks as they arrive.
@@ -2711,9 +2749,12 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut body = None;
     match run {{
-        Run::Route((index, segments, query, given, delivery_headers)) => {{
+        Run::Route((index, segments, query, given, delivery_headers, page_fetch)) => {{
             if !delivery_headers.is_empty() {{
                 command.env(ROUTE_HEADERS_ENV, delivery_headers);
+            }}
+            if !page_fetch.is_empty() {{
+                command.env(PAGE_FETCH_HEADERS_ENV, page_fetch);
             }}
             command.env("CORVID_ROUTE", index.to_string()).env("CORVID_ROUTE_PATH", segments).env("CORVID_ROUTE_QUERY", query).env(FORMS_SCRIPT_TAG_ENV, FORMS_SCRIPT_TAG).env(EVENTS_SCRIPT_TAG_ENV, EVENTS_SCRIPT_TAG).env(QUANTITY_SCRIPT_TAG_ENV, QUANTITY_SCRIPT_TAG){live_report};
             command.stdin(if given.is_some() {{ Stdio::piped() }} else {{ Stdio::null() }});

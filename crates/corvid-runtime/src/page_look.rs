@@ -39,6 +39,10 @@ pub fn with_look(document: &mut String) {
 /// `ui.typeface` (docs/proposals/keep-the-look-change-a-colour.md). The
 /// values follow the stylesheet, so they are the ones it draws with.
 ///
+/// A part of a page (`"<h1>Bonjour</h1>"`) is first finished into a whole
+/// page (`crate::page_part`), unless a page script fetched it to put into
+/// the page it is on, as `request` says.
+///
 /// `page_language` is the server's `page language:`, when it declares one:
 /// a page whose `<html>` does not say its language is given that one
 /// (`crate::page_language`). Both servers finish a page here, so both
@@ -47,7 +51,8 @@ pub fn with_look(document: &mut String) {
 /// A value that cannot be used is an error naming it. The page is then not
 /// to be sent: a look is declared, and never quietly put back to the
 /// default.
-pub fn with_the_look_it_declares(document: &mut String, page_language: Option<&str>) -> Result<(), String> {
+pub fn with_the_look_it_declares(document: &mut String, page_language: Option<&str>, request: crate::page_part::PageRequest<'_>) -> Result<(), String> {
+    crate::page_part::as_a_whole_page(document, request);
     if let Some(language) = page_language {
         crate::page_language::with_language(document, language);
     }

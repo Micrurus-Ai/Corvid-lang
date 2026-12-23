@@ -8,7 +8,7 @@
  * The rule it is built on is restraint: the content is the page. Space
  * and type separate things before a line does, and a line before a box.
  * Controls are quiet until they are needed. There is one accent, used for
- * links. Focus is shown in ink and grey, and the button a form is for is ink.
+ * links, which are underlined. Focus is shown in ink and grey, and the button a form is for is ink.
  */
 :root {
   color-scheme: light dark;
@@ -82,8 +82,14 @@ p { margin: 0 0 .75rem; }
 h1 + p { color: var(--soft); font-size: 1.0625rem; margin-bottom: 2.5rem; }
 small { color: var(--faint); }
 strong { font-weight: 600; }
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+/* A link is underlined, so it is told from the words around it by more
+   than its colour (WCAG 1.4.1), with or without an accent. A link in a
+   page's navigation stands on its own, so it is underlined only under the
+   pointer. */
+a { color: var(--accent); text-decoration: underline; text-decoration-thickness: max(1px, .0625em); text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: max(2px, .125em); }
+nav a { text-decoration: none; }
+nav a:hover { text-decoration: underline; }
 code, pre, kbd, samp { font-family: var(--mono); font-size: .875em; letter-spacing: 0; }
 pre { background: var(--field); border-radius: var(--radius); overflow: auto; padding: 1rem 1.125rem; }
 hr { border: 0; border-top: 1px solid var(--hair); margin: 2rem 0; }

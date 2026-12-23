@@ -137,7 +137,7 @@ fn a_form_and_a_query_are_held_to_their_rules() {
         serve_support::request_as(app.port, "POST", "/order-form", "application/x-www-form-urlencoded", body, headers).expect("the server answers")
     };
     let (status, _, page) = form("sku=SKU-123456&pairs=2", &[]);
-    assert_eq!((status, page.as_str()), (200, Some("SKU-123456")), "{page}");
+    assert_eq!((status, serve_support::the_part(&page).as_str()), (200, "SKU-123456"), "{page}");
 
     let (status, _, refused) = form("sku=bad&pairs=2", &[]);
     assert_eq!((status, refused["error"].as_str(), refused["message"].as_str()), (400, Some("invalid_form"), Some("Use the format SKU-123456")), "{refused}");

@@ -147,7 +147,7 @@ fn a_form_reads_an_optional_field_left_empty_as_none_and_holds_a_value_to_its_ru
             ("name=Ada&note=call+back&age=0&tip=2.5", "Ada note=call back age=0 tip=2.5"),
         ] {
             let (status, _, page) = form(body, &[]);
-            assert_eq!((status, page.as_str()), (200, Some(answer)), "{server}, {body}: {page}");
+            assert_eq!((status, serve_support::the_part(&page).as_str()), (200, answer), "{server}, {body}: {page}");
         }
         let (status, _, refused) = form("name=Ada&note=eleven+char&age=&tip=", &[]);
         assert_eq!(status, 400, "{server}: {refused}");

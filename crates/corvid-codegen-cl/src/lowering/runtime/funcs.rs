@@ -410,6 +410,17 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// that took them (native agent nesting NN-1).
     pub agent_enter: FuncId,
     pub agent_leave: FuncId,
+    /// `corvid_declared_risk_enter(risk)` and `corvid_declared_risk_leave()`:
+    /// an action whose `@approval` declares a risk holds it for as long as
+    /// its agent runs, so an `approve` inside it shows that risk, as on the
+    /// interpreter.
+    pub declared_risk_enter: FuncId,
+    pub declared_risk_leave: FuncId,
+    /// Each action agent's declared `@approval` risk.
+    pub declared_risks: HashMap<DefId, String>,
+    /// Set while the body of an agent that holds a declared risk is
+    /// lowered, so its returns let the risk go.
+    pub holds_declared_risk: std::cell::Cell<bool>,
     /// Set while an agent's body is lowered, so its returns leave its frame;
     /// other functions lowered with the same helpers have none.
     pub in_agent_body: std::cell::Cell<bool>,

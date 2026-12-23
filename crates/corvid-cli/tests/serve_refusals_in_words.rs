@@ -63,7 +63,7 @@ fn a_refused_value_is_described_in_words() {
         serve_support::request_as(app.port, "POST", "/tickets", "application/x-www-form-urlencoded", body, headers).expect("the server answers")
     };
     let (status, _, page) = form("customer=Ada&priority=2", &[]);
-    assert_eq!((status, page.as_str()), (200, Some("Ada")), "{page}");
+    assert_eq!((status, serve_support::the_part(&page).as_str()), (200, "Ada"), "{page}");
 
     // The field a person left empty.
     let (status, _, refused) = form("customer=&priority=2", &[]);

@@ -427,10 +427,11 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         super::state::not_a_run();
         // Recorded answers and the default model, read as the runtime
         // that answers a prompt reads them (`with_model_wiring`).
-        let recorded = std::env::var_os(crate::llm::providers::RECORDED_ANSWERS_DIR_ENV).map(std::path::PathBuf::from);
+        let recorded = crate::llm::answer_source::recorded_answers_for_built_program().unwrap_or_else(|reason| stop(format!("corvid: {reason}")));
+        let recorded = recorded.as_ref().map(|answers| answers.dir());
         let default_model = std::env::var("CORVID_MODEL").unwrap_or_default();
         let asks_a_model = table.asks_a_model || recorded.is_some();
-        if let Some(line) = crate::model_answers_line::model_answers_line(asks_a_model, recorded.as_deref(), &default_model) {
+        if let Some(line) = crate::model_answers_line::model_answers_line(asks_a_model, recorded, &default_model) {
             println!("{line}");
         }
         // The kept-state line is said for a server that keeps its state
@@ -1236,13 +1237,18 @@ pub unsafe extern "C" fn corvid_route_answered(
             if let Ok(tag) = std::env::var(crate::page_forms::FORMS_SCRIPT_TAG_ENV) {
                 crate::page_forms::attach_forms_script(&mut document, &tag);
             }
-            // Corvid's look, for a page that brings none of its own, with
-            // the values the page declares, and the server's `page
-            // language:` on a page that says none. A value Corvid cannot
-            // use is not put back to the default: the page is not sent, as
-            // under `corvid serve`.
+            // A part of a page finished into a whole one, unless a script
+            // fetched it, as its server's headers say; then Corvid's look,
+            // for a page that brings none of its own, with the values the
+            // page declares, and the server's `page language:` on a page
+            // that says none. A value Corvid cannot use is not put back to
+            // the default: the page is not sent, as under `corvid serve`.
             let page_language = REQUEST.get().and_then(|request| request.table.routes[request.route].page_language.as_deref());
-            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language) {
+            let asked = crate::page_part::PageRequest {
+                route: REQUEST.get().map_or("", |request| request.label()),
+                fetched_by_a_script: std::env::var(crate::page_part::FETCH_HEADERS_ENV).is_ok_and(|given| crate::page_part::fetched_by_a_script_from_json(&given)),
+            };
+            if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language, asked) {
                 eprintln!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
