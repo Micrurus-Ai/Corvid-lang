@@ -1,6 +1,6 @@
 # A broken rule is told in plain words
 
-Readiness item 291 (#PR).
+Readiness item 291 (#1219).
 
 **What was wrong.** A value that breaks a built-in rule without `else` words was told the rule as code: "`Order.name` must be len_between(1, 10) and not_blank, but this value is \"   \"", where a run stops, where a built program stops, and in the compile errors E0402, E0406 and E0269. Both servers refuse the same text with "Write text of 1 to 10 characters that is not blank." So one rule was said two ways depending on where it was broken, and a first-time reader was told the rule's spelling, not what to write.
 
