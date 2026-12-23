@@ -1,6 +1,6 @@
 # The compiler says where an amount cannot be shown
 
-Slice 3 of [an amount the page cannot show](../docs/proposals/an-amount-the-page-cannot-show.md), readiness item 227: the last slice that item waited for.
+Slice 3 (#1227) of [an amount the page cannot show](../docs/proposals/an-amount-the-page-cannot-show.md), readiness item 227: the last slice that item waited for.
 
 **What.** For every `Decimal` that reaches `format_currency`, the checker works out the fewest and the most digits after the point the amount can have. With a currency written in the source: an amount that always has more than the currency shows is a compile error, `E0519` ("this amount always has at least 4 digits after the point and USD shows 2 digits, so `format_currency` would stop the program every time this runs: it never rounds"); one not known to fit is a warning, `W0501`, naming the amount and both fixes (round it where it is shown, or `at_most_places` on the field it comes from). With a currency chosen at run time, the amount fits when it was rounded to that same currency's `minor_digits()`, or has no places; otherwise the warning.
 
