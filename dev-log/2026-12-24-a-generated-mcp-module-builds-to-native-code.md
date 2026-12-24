@@ -32,9 +32,8 @@ The other fixes:
 - `a_generated_mcp_module_runs_alike_on_both_tiers` runs `corvid add mcp` against `corvid mcp serve`. It runs a program that calls the typed wrapper with `corvid run --target interpreter`, builds the program with `corvid build`, and compares the two answers. Without the generator change, `corvid build` failed.
 - `mcp_codegen`'s unit tests: the record and its call, `@json(key:)` for `per-page` and `Owner`, escaped names, distinct wrappers and records for alike names, and a generated module that typechecks.
 - Merged locally with #1286, these pass: `a_job_runs_with_its_projects_settings`, `a_served_action_reaches_its_mcp_servers` and `config_location`. Without #1286, the first two fail on `main`. With the builder gone, `corvid run` builds these programs natively, and on `main` the native tier does not read the project's `corvid.toml` yet. This change therefore lands after #1286.
-- `corvid-syntax` lib, `corvid-driver` lib, `stdlib_configuration`, `package_help`, `docs_drift_gate` and `book_snippets_compile` pass.
+- `corvid-syntax` lib, `corvid-driver` lib, `stdlib_configuration`, `package_help`, `market_watchlist`, `docs_drift_gate` and `book_snippets_compile` pass.
 
 ## Not tested
 
 - A server reached over HTTP (`--url`). The generated module is the same; the test uses stdio.
-- `market_watchlist::every_recording_replays_without_python_or_the_price_tool` fails on this machine on `main` without this change, with a 500 from the handler. It is not touched here.
