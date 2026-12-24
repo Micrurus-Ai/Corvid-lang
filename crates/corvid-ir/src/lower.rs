@@ -1768,11 +1768,12 @@ impl<'a> Lowerer<'a> {
                     span: *span,
                 }
             }
-            Stmt::Approve { action, span } => {
+            Stmt::Approve { action, by, span } => {
                 let (label, args) = self.extract_approve_action(action);
                 IrStmt::Approve {
                     label,
                     args,
+                    by: by.clone(),
                     span: *span,
                 }
             }

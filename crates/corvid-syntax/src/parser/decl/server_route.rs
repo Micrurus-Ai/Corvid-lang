@@ -630,6 +630,7 @@ impl<'a> Parser<'a> {
         let mut expires_ms = None;
         let mut max_cost_usd = None;
         let mut irreversible = None;
+        let mut reviewers = None;
         let mut seen = std::collections::HashSet::new();
         while !matches!(self.peek(), TokKind::RParen | TokKind::Eof) {
             let (key, key_span) = self.expect_ident()?;
@@ -672,11 +673,32 @@ impl<'a> Parser<'a> {
                         }
                     })
                 }
+                "reviewers" => {
+                    reviewers = Some(match self.peek().clone() {
+                        TokKind::Ident(word) if word == "different" => {
+                            self.bump();
+                            corvid_ast::ReviewerRule::Different
+                        }
+                        TokKind::Ident(word) if word == "may_repeat" => {
+                            self.bump();
+                            corvid_ast::ReviewerRule::MayRepeat
+                        }
+                        other => {
+                            return Err(ParseError {
+                                kind: ParseErrorKind::UnexpectedToken {
+                                    got: describe_token(&other),
+                                    expected: "`different` (each step by a different person) or `may_repeat` (one person may approve every step)".into(),
+                                },
+                                span: self.peek_span(),
+                            });
+                        }
+                    })
+                }
                 _ => {
                     return Err(ParseError {
                         kind: ParseErrorKind::UnexpectedToken {
                             got: format!("`@approval` key `{key}`"),
-                            expected: "`role`, `risk`, `data`, `expires_ms`, `max_cost_usd`, or `irreversible`".into(),
+                            expected: "`role`, `risk`, `data`, `expires_ms`, `max_cost_usd`, `irreversible`, or `reviewers`".into(),
                         },
                         span: key_span,
                     });
@@ -720,6 +742,7 @@ impl<'a> Parser<'a> {
             expires_ms: expires_ms.unwrap(),
             max_cost_usd: max_cost_usd.unwrap(),
             irreversible: irreversible.unwrap(),
+            reviewers,
             span: start.merge(self.prev_span()),
         })
     }

@@ -45,6 +45,20 @@ impl ApprovalQueueRuntime {
         label: &str,
         arguments: &[serde_json::Value],
     ) -> Result<ApprovalQueueRecord, RuntimeError> {
+        self.queue_next_step_as(record, id, label, arguments, None)
+    }
+
+    /// [`Self::queue_next_step`], for the reviewers of `role` when it is
+    /// given: the role the step's `approve` names with `by`, or its entry
+    /// point's. `None` keeps `record`'s role.
+    pub fn queue_next_step_as(
+        &self,
+        record: &ApprovalQueueRecord,
+        id: &str,
+        label: &str,
+        arguments: &[serde_json::Value],
+        role: Option<&str>,
+    ) -> Result<ApprovalQueueRecord, RuntimeError> {
         let waits_for = record.expires_ms.saturating_sub(record.created_ms);
         let input = ApprovalCreate {
             id: id.to_string(),
@@ -57,7 +71,7 @@ impl ApprovalQueueRuntime {
                 target_kind: record.target_kind.clone(),
                 target_id: record.target_id.clone(),
                 tenant_id: record.tenant_id.clone(),
-                required_role: record.required_role.clone(),
+                required_role: role.map(str::to_string).unwrap_or_else(|| record.required_role.clone()),
                 max_cost_usd: record.max_cost_usd,
                 data_class: record.data_class.clone(),
                 irreversible: record.irreversible,

@@ -26,7 +26,7 @@ use corvid_runtime::activity_feed::{self, FeedAnswer, ListQuery};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use corvid_driver::RunError;
-use corvid_runtime::activity::{ActivityRequest, Approval, Execution, RequestedBy};
+use corvid_runtime::activity::{ActivityRequest, Approval, Execution, RequestedBy, RunCost};
 use corvid_vm::Value;
 
 use super::actions::ActionEndpoint;
@@ -61,24 +61,37 @@ pub(super) fn inputs_json(state: &ServeState, endpoint: &ActionEndpoint, inputs:
 }
 
 /// Records a new call for `enforced`, with its execution pending, and answers
-/// its ID. A store failure is logged and leaves the call unrecorded, never
-/// refused: the history must not stop the work.
+/// its ID: who asked, from the surface `trace` names, and what an assistant
+/// said about it, in its own words. A store failure is logged and leaves the
+/// call unrecorded, never refused: the history must not stop the work.
 pub(super) fn begin(
     state: &ServeState,
     endpoint: &ActionEndpoint,
     enforced: &EnforcedRouteActor,
     inputs: &[Value],
-    requested: RequestedBy,
+    trace: &serde_json::Value,
 ) -> Option<String> {
     let request = ActivityRequest {
         tenant_id: enforced.actor.tenant_id.clone(),
         actor_id: enforced.actor.id.clone(),
         action: endpoint.name.clone(),
-        requested_by: requested,
+        requested_by: requested_by(trace),
         inputs: inputs_json(state, endpoint, inputs),
         requested_ms: super::epoch_ms(),
     };
-    logged(state.activity.record(&request))
+    let id = logged(state.activity.record(&request))?;
+    if let (RequestedBy::Assistant { .. }, Some(said)) = (&request.requested_by, trace["assistant_said"].as_str()) {
+        logged(state.activity.set_assistant_said(&id, said));
+    }
+    Some(id)
+}
+
+/// What one run of entry `id` spent on models, from the run's own usage
+/// ledger, added to the entry. Every run is charged, whatever it ended in:
+/// a failed run's model calls were paid for too.
+pub(super) fn charge(state: &ServeState, id: Option<&str>, spent: &corvid_runtime::LlmUsageLedger) {
+    let Some(id) = id else { return };
+    logged(state.activity.charge(id, &RunCost::of(&spent.totals())));
 }
 
 /// What the run of `agent` did, on the call's record: its result, its
@@ -109,11 +122,13 @@ pub(super) fn stopped_by_person(state: &ServeState, id: Option<&str>) {
 /// words a built server writes it in ([`Execution::streamed`]). A run's
 /// stream its person cancelled (`run`, asked to stop) that did not complete
 /// first is recorded `cancelled` with its count (cancel a run CR-1), never
-/// as the failure the stop surfaced as in the stream.
+/// as the failure the stop surfaced as in the stream. What the run spent is
+/// charged then too, since a stream's model calls are made as it is sent.
 pub(super) fn stream_ends(
     state: &Arc<ServeState>,
     id: Option<String>,
     run: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
+    spent: corvid_runtime::LlmUsageLedger,
 ) -> Option<super::route_stream::OnStreamEnd> {
     let id = id?;
     let state = Arc::clone(state);
@@ -122,6 +137,7 @@ pub(super) fn stream_ends(
         let stopped = super::action_runs::stream_stopped_by_person(run.as_deref(), &ended);
         let execution = if stopped { Execution::stream_stopped_by_person(items_sent, at_ms) } else { Execution::streamed(&ended, items_sent, at_ms) };
         logged(state.activity.set_execution(&id, &execution));
+        charge(&state, Some(&id), &spent);
     }))
 }
 
