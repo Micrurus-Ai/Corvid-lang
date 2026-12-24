@@ -14,7 +14,7 @@ The owner asked on 2026-12-24 (through Desktop) for `@corvid/client` to be publi
 
 ## Decisions
 
-- **No secret means a warning, not a failure.** The owner has not yet created the npm organisation or added the secret. A failed job would turn every release red until then, and a red release run hides real failures. The site-docs job fails without its token because that token already exists. This one will move to the same rule once the secret is added.
+- **No secret means a warning, not a failure.** The owner has not yet created the npm organisation or added the secret. A failed job would turn every release red until then, and a red release run hides real failures. The site-docs job fails without its token because that token already exists. This one moves to the same rule once the secret is added; that is filed as readiness 312, so the warning cannot become permanent.
 - **The version comes from the tag at publish time,** not from a committed `package.json` version. That keeps one source of the version: the tag. Otherwise the client and the release could drift.
 
 ## Tested
