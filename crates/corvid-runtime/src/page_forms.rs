@@ -66,12 +66,14 @@ pub fn needs_forms_script(document: &str) -> bool {
 
 /// Put the script's `tag` into a page that needs it: before `</body>`, or
 /// at the end of a page that is a fragment and has none, where a browser
-/// runs it the same. A page with no form is left as it is.
+/// runs it the same. A page with no form is left as it is. `</body>` is
+/// read as a browser reads the page's tags (`crate::page_tags`): in any
+/// case, and never in a script's text or a comment.
 pub fn attach_forms_script(document: &mut String, tag: &str) {
     if !needs_forms_script(document) {
         return;
     }
-    match document.rfind("</body>") {
+    match crate::page_tags::last_end_tag_start(document, "body") {
         Some(end) => document.insert_str(end, tag),
         None => document.push_str(tag),
     }
@@ -95,6 +97,11 @@ mod tests {
         let mut no_form = "<main>Hello</main>".to_string();
         attach_forms_script(&mut no_form, &tag);
         assert_eq!(no_form, "<main>Hello</main>");
+
+        // `</BODY>` is the body's end; one in a script's text is not.
+        let mut upper = r#"<HTML><BODY><form data-corvid-action="add"></form></BODY><script>"</body>"</script></HTML>"#.to_string();
+        attach_forms_script(&mut upper, &tag);
+        assert!(upper.ends_with(&format!("{tag}</BODY><script>\"</body>\"</script></HTML>")), "{upper}");
     }
 
     /// The `./name.js` modules a script imports statically. A browser fails
