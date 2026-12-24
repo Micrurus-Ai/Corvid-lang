@@ -16,4 +16,4 @@ server claims:
 - Approving runs the handler on the same bytes. A file that is missing or changed refuses the run with "the file this request was held with is gone or changed", and the approval stays pending.
 - The file is deleted once the approval is decided or denied.
 
-`corvid serve` still refuses this route with a data directory. Its half is being built.
+`corvid serve` holds this route the same way, through the same code.

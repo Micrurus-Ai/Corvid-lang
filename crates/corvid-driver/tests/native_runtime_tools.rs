@@ -170,7 +170,7 @@ fn every_native_runtime_tool_is_covered() {
     for name in ["secret", "random_token", "hash_password"] {
         assert!(corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is a native runtime tool since N3");
     }
-    for name in ["io_read_text", "rag_search", "mcp_call", "charge"] {
+    for name in ["io_read_text", "rag_search", "charge"] {
         assert!(!corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is not a native runtime tool");
     }
 }

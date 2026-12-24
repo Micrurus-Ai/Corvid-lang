@@ -44,12 +44,9 @@ pub unsafe extern "C" fn corvid_approve_sync(
     // approver, which says what it saw after each `approve`.
     let held = super::held_run_exports::granted();
     let serving = held.is_none() && super::route_runner_exports::serving_a_route();
-    let runtime = if let Some(granted) = held.clone() {
-        std::sync::Arc::new(runtime.with_approver(granted))
-    } else if serving {
-        std::sync::Arc::new(runtime.with_approver(super::approval_wait_exports::approver(super::route_runner_exports::request().label())))
-    } else {
-        runtime
+    let runtime = match chosen_for_this_run() {
+        Some(approver) => std::sync::Arc::new(runtime.with_approver(approver)),
+        None => runtime,
     };
     // The risk the running action's `@approval` declares is shown on the
     // card, through the same scope the interpreter puts it in.
@@ -87,5 +84,43 @@ pub unsafe extern "C" fn corvid_approve_sync(
             }
             false
         }
+    }
+}
+
+/// The approver this run decides every approval by, as `corvid serve`
+/// decides a request's: a held run's one-call approver once it is approved;
+/// for a route's request, the queue for a verified caller of an entry
+/// behind `@approval`, and refusal otherwise
+/// (`approval_wait_exports::approver`). `None` outside a served request,
+/// where the program's own approver decides (the terminal, or
+/// `CORVID_APPROVE_AUTO`). An `approve` statement and an approval the
+/// runtime asks for itself, such as an untrusted MCP server's call, both
+/// come here, so neither can reach the terminal from a served request,
+/// whose standard input is the request's body.
+pub(super) fn chosen_for_this_run() -> Option<std::sync::Arc<dyn crate::approvals::Approver>> {
+    if let Some(granted) = super::held_run_exports::granted() {
+        return Some(granted);
+    }
+    if super::route_runner_exports::serving_a_route() {
+        return Some(super::approval_wait_exports::approver(super::route_runner_exports::request().label()));
+    }
+    None
+}
+
+/// The runtime's approver in a built program: [`chosen_for_this_run`] when
+/// the run serves a request, else the program's own.
+pub(super) struct RunApprover(pub(super) std::sync::Arc<dyn crate::approvals::Approver>);
+
+impl crate::approvals::Approver for RunApprover {
+    fn approve<'a>(
+        &'a self,
+        req: &'a crate::ApprovalRequest,
+    ) -> futures::future::BoxFuture<'a, Result<crate::ApprovalDecision, crate::RuntimeError>> {
+        Box::pin(async move {
+            match chosen_for_this_run() {
+                Some(chosen) => chosen.approve(req).await,
+                None => self.0.approve(req).await,
+            }
+        })
     }
 }

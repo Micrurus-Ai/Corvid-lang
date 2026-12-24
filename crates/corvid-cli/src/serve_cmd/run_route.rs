@@ -320,9 +320,10 @@ pub(super) fn with_run_header(state: &ServeState, runtime: &Runtime, mut respons
 
 /// The request an approval holds, as one text
 /// (`corvid_runtime::queue_approver::request_identity`), each argument in
-/// its lossless encoding.
+/// its lossless encoding, an upload by its checksum
+/// (`held_requests::identity_input`).
 fn request_identity(label: &str, enforced: &EnforcedRouteActor, args: &[Value]) -> String {
-    let input: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
+    let input = super::held_requests::identity_input(args);
     corvid_runtime::queue_approver::request_identity(label, &enforced.actor.id, &input)
 }
 

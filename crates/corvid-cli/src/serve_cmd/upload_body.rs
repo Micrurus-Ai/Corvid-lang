@@ -35,21 +35,33 @@ pub(super) async fn parse_multipart_upload(
             let status = axum::http::StatusCode::from_u16(refusal.status).unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
             (status, axum::Json(refusal.body())).into_response()
         })?;
-    let [filename, content_type, size, bytes] = corvid_types::UPLOAD_FIELDS;
-    let content = match received.content {
+    Ok(upload_value(&received.filename, &received.content_type, received.size, received.content))
+}
+
+/// The `Upload` value a handler is given for a file named `filename` of
+/// `content_type` and `size` bytes: its content in memory (`bytes`), or a
+/// file held on disk (`file`), read only when the program asks for it.
+/// A request's upload and an approved run's kept file are both built here.
+pub(super) fn upload_value(filename: &str, content_type: &str, size: u64, content: UploadContent) -> Value {
+    let [filename_field, content_type_field, size_field, bytes] = corvid_types::UPLOAD_FIELDS;
+    let content = match content {
         // A held file stays on disk until the program asks for its content.
-        UploadContent::Held(file) => ("file".to_string(), Value::HeldUpload(Arc::new(file))),
+        UploadContent::Held(file) => (HELD_FILE_FIELD.to_string(), Value::HeldUpload(Arc::new(file))),
         UploadContent::Bytes(content) => (bytes.to_string(), Value::Bytes(content)),
     };
     let upload = corvid_driver::StructValue::new(
         DefId(0),
         "Upload",
         vec![
-            (filename.to_string(), Value::String(received.filename.into())),
-            (content_type.to_string(), Value::String(received.content_type.into())),
-            (size.to_string(), Value::Int(i64::try_from(received.size).unwrap_or(i64::MAX))),
+            (filename_field.to_string(), Value::String(filename.into())),
+            (content_type_field.to_string(), Value::String(content_type.into())),
+            (size_field.to_string(), Value::Int(i64::try_from(size).unwrap_or(i64::MAX))),
             content,
         ],
     );
-    Ok(Value::Struct(upload))
+    Value::Struct(upload)
 }
+
+/// The field of an `Upload` held on disk that carries its file, which
+/// `corvid_vm::upload` reads.
+pub(super) const HELD_FILE_FIELD: &str = "file";
