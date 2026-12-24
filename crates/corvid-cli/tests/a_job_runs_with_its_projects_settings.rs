@@ -113,44 +113,25 @@ fn a_jobs_mcp_calls_answer_as_a_run_does_and_an_untrusted_one_is_refused_by_name
     jobs_mcp_calls_answer_as_a_run_does(PROGRAM, "", &[]);
 }
 
-/// The same jobs, calling `mcp_call` itself, since a module `corvid add
-/// mcp` writes builds its arguments with the JSON builder, which native
-/// code does not run yet (readiness item 318). They run on the interpreter
-/// and then as the program's compiled job runner (`[jobs] run = "native"`),
-/// each with `CORVID_APPROVE_AUTO=1` in the worker's environment, and
-/// answer alike. The compiled runner inherits that environment, and before
+/// The same jobs, through the modules `corvid add mcp` writes, on the
+/// interpreter and then as the program's compiled job runner (`[jobs] run =
+/// "native"`); the modules build to native code since readiness item 318.
+/// Each runs with `CORVID_APPROVE_AUTO=1` in the worker's environment, and
+/// both answer alike. The compiled runner inherits that environment, and before
 /// it read the variable and approved the untrusted call with nobody
 /// deciding (readiness item 316). A job's approvals are refused on both
 /// tiers, whatever the environment says.
 #[test]
 fn a_jobs_mcp_calls_answer_alike_on_both_tiers_and_the_environment_approves_nothing() {
     let auto: &[(&str, &std::ffi::OsStr)] = &[("CORVID_APPROVE_AUTO", "1".as_ref())];
-    jobs_mcp_calls_answer_as_a_run_does(CALLS, "", auto);
+    jobs_mcp_calls_answer_as_a_run_does(PROGRAM, "", auto);
     let staticlib = corvid_test_paths::linked_test_tools_staticlib();
     jobs_mcp_calls_answer_as_a_run_does(
-        CALLS,
+        PROGRAM,
         "[jobs]\nrun = \"native\"\n",
         &[auto[0], ("CORVID_RUNTIME_STATICLIB_OVERRIDE", staticlib.as_os_str())],
     );
 }
-
-/// [`PROGRAM`]'s agents, calling the servers through `mcp_call`.
-const CALLS: &str = r#"import "std:mcp" use mcp_call
-
-agent told(answer: Result<String, String>) -> String:
-    return match answer:
-        Ok(text) -> text
-        Err(why) -> "refused: " + why
-
-agent main() -> String:
-    return told(mcp_call("explainer", "explain", "{\"code\": \"E0208\"}"))
-
-agent explain_trusted(code: String) -> String:
-    return told(mcp_call("explainer", "explain", "{\"code\": \"" + code + "\"}"))
-
-agent explain_untrusted(code: String) -> String:
-    return told(mcp_call("reviewed", "explain", "{\"code\": \"" + code + "\"}"))
-"#;
 
 /// A project running `program`, with a trusted and an untrusted MCP server,
 /// whose `corvid.toml` starts with `settings`: `corvid run` answers from the
