@@ -57,8 +57,7 @@ fn spent(running: &Running) -> ! {
     if let Some(answer) = WHEN_SPENT.with(Cell::get) {
         answer(&sentence);
     }
-    eprintln!("corvid: runtime error: {sentence}");
-    super::process_end::end_process(1)
+    super::outage::stop_program(&format!("corvid: runtime error: {sentence}"), None)
 }
 
 /// Run `check` with a rule that runs out answered by `answer`, which ends

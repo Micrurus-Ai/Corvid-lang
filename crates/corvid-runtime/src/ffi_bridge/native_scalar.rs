@@ -15,8 +15,7 @@ use std::fmt::Display;
 /// Stop the program with a runtime error carrying `message`, the native
 /// form of the interpreter's arithmetic trap.
 pub(super) fn runtime_trap(message: &dyn Display) -> ! {
-    eprintln!("corvid: runtime error: {message}");
-    super::process_end::end_process(1)
+    super::outage::stop_program(&format!("corvid: runtime error: {message}"), None)
 }
 
 /// The value a native slot of type `what` holds, read with the type's
