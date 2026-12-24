@@ -93,12 +93,33 @@ fn a_file_with_errors_is_reported_as_not_checked_never_passed_over() {
     assert!(said.contains("[unchecked]") && said.contains("this file has errors"), "{said}");
 }
 
+#[test]
+fn a_type_with_options_is_listed_and_rewritten_to_a_choice() {
+    let dir = project("type OrderId = String\n\ntype Order:\n    id: OrderId\n\ntype Status:\n    | Open\n    | Closed(reason: String)  # and why\n\nagent main() -> Status:\n    return Closed(\"sold\")\n");
+    let checked = corvid(dir.path(), &["upgrade", "check", "."]);
+    let said = text(&checked);
+    assert_eq!(checked.status.code(), Some(1), "{said}");
+    // The record and the alias above it are not listed.
+    assert!(said.contains("main.cor:6 [deprecation] W0216"), "{said}");
+    assert_eq!(said.matches("[deprecation]").count(), 1, "{said}");
+    assert_eq!(said.matches("replacement=corvid upgrade apply").count(), 1, "{said}");
+
+    let applied = corvid(dir.path(), &["upgrade", "apply", "."]);
+    assert!(applied.status.success(), "{}", text(&applied));
+    let now = std::fs::read_to_string(dir.path().join("main.cor")).unwrap();
+    assert!(now.contains("choice Status:\n    Open\n    Closed(reason: String)  # and why\n"), "{now}");
+    assert!(now.starts_with("type OrderId = String\n\ntype Order:\n    id: OrderId\n"), "{now}");
+
+    let checked = corvid(dir.path(), &["upgrade", "check", "."]);
+    assert_eq!(checked.status.code(), Some(0), "nothing left to change: {}", text(&checked));
+}
+
 /// The list is the compiler's: every warning marked as "will stop
-/// compiling" is one `upgrade check` reports, and the four this release
+/// compiling" is one `upgrade check` reports, and the five this release
 /// has are all marked.
 #[test]
 fn the_warnings_this_release_deprecates_are_the_ones_listed() {
-    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212", "W0102", "W0103"]);
+    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212", "W0102", "W0103", "W0216"]);
     assert!(corvid_types::TypeWarningKind::ReviewerRuleMissing { subject: "route `/pay`".into(), steps: vec![] }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::UntrustedMcpCallWithoutApproval {
         subject: "action `look_up`".into(),
@@ -109,5 +130,6 @@ fn the_warnings_this_release_deprecates_are_the_ones_listed() {
     .stops_compiling());
     assert!(corvid_types::TypeWarningKind::FnKeywordDeprecated { name: "f".into() }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::LambdaKeywordDeprecated.stops_compiling());
+    assert!(corvid_types::TypeWarningKind::TypeWithOptionsDeprecated { name: "T".into(), first_option: "A".into() }.stops_compiling());
     assert!(!corvid_types::TypeWarningKind::BuiltinTypeHidden { name: "T".into() }.stops_compiling());
 }

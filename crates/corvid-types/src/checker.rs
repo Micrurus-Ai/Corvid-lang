@@ -249,6 +249,18 @@ fn typecheck_knowing_quiet_agents(
                 ));
             }
         }
+        // `type` with `|` options is the spelling before `choice`.
+        if let Decl::Type(ty) = decl {
+            if let (Some(keyword), Some(first)) = (ty.deprecated_type, ty.variants.first()) {
+                early_warnings.push(crate::errors::TypeWarning::new(
+                    crate::errors::TypeWarningKind::TypeWithOptionsDeprecated {
+                        name: ty.name.name.clone(),
+                        first_option: first.name.name.clone(),
+                    },
+                    keyword,
+                ));
+            }
+        }
     }
 
     // Build the effect registry up front. Slice 2b of Provenance

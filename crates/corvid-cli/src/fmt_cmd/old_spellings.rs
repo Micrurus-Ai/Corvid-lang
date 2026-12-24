@@ -1,7 +1,8 @@
 //! `corvid fmt` rewrites the spellings a release deprecated: `fn name(`
 //! at a declaration becomes `calc name(`, and the lambda `fn (x) -> e`
 //! becomes `x -> e` (pure functions as a headline, Phase 1; proposal
-//! "`calc` in place of `fn`, and lambdas without a keyword").
+//! "`calc` in place of `fn`, and lambdas without a keyword"). A `type`
+//! with a `|` before each option becomes a `choice` without them.
 //!
 //! The rewrite is found from the tokens and then proved: the rewritten
 //! text must parse to the same program as the original, compared as
@@ -32,7 +33,7 @@ pub(super) fn rewrite(source: &str, tokens: &[Token]) -> Result<Option<String>, 
     };
     if !same_program {
         return Err(
-            "rewriting `fn` to its new spelling here would change the program, so the file was left as it is; change it by hand".into(),
+            "rewriting a deprecated spelling here would change the program, so the file was left as it is; change it by hand".into(),
         );
     }
     Ok(Some(rewritten))
@@ -54,6 +55,10 @@ fn edits(tokens: &[Token]) -> Vec<Edit> {
             TokKind::Indent => depth += 1,
             TokKind::Dedent => depth = depth.saturating_sub(1),
             TokKind::KwFn => {}
+            TokKind::KwType => {
+                options(tokens, at, &mut edits);
+                continue;
+            }
             _ => continue,
         }
         if !matches!(token.kind, TokKind::KwFn) {
@@ -127,6 +132,39 @@ fn reviewer_rules(tokens: &[Token]) -> Vec<Edit> {
     edits
 }
 
+/// The replacements for the `type` at token `at` when it lists options:
+/// the keyword becomes `choice`, and the `|` before each option goes. A
+/// record, an alias and any other use of the word are left alone.
+fn options(tokens: &[Token], at: usize, edits: &mut Vec<Edit>) {
+    let kind = |at: usize| tokens.get(at).map(|token| &token.kind);
+    if !matches!(kind(at + 1), Some(TokKind::Ident(_))) || !matches!(kind(at + 2), Some(TokKind::Colon)) {
+        return;
+    }
+    let mut next = at + 3;
+    while matches!(kind(next), Some(TokKind::Newline)) {
+        next += 1;
+    }
+    if !matches!(kind(next), Some(TokKind::Indent)) {
+        return;
+    }
+    let mut brackets = 0usize;
+    let mut bars = Vec::new();
+    for pair in tokens[next..].windows(2) {
+        match pair[0].kind {
+            TokKind::LParen | TokKind::LBracket | TokKind::LBrace => brackets += 1,
+            TokKind::RParen | TokKind::RBracket | TokKind::RBrace => brackets = brackets.saturating_sub(1),
+            TokKind::Pipe if brackets == 0 => bars.push(Edit { start: pair[0].span.start, end: pair[1].span.start, text: "" }),
+            TokKind::Dedent => break,
+            _ => {}
+        }
+    }
+    if bars.is_empty() {
+        return;
+    }
+    edits.push(Edit { start: tokens[at].span.start, end: tokens[at].span.end, text: "choice" });
+    edits.extend(bars);
+}
+
 /// The index of the bracket that closes the one at `open`.
 fn closing(tokens: &[Token], open: usize) -> Option<usize> {
     let mut depth = 0usize;
@@ -180,7 +218,7 @@ fn tree(source: &str) -> Option<serde_json::Value> {
 fn without_positions(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(fields) => {
-            fields.retain(|name, _| name != "span" && !name.ends_with("_span") && name != "deprecated_fn");
+            fields.retain(|name, _| name != "span" && !name.ends_with("_span") && name != "deprecated_fn" && name != "deprecated_type");
             // `reviewers: may_repeat` is what an `@approval` without the
             // rule does, so writing it in is the same program.
             if fields.get("reviewers").and_then(|rule| rule.as_str()) == Some("may_repeat") {
@@ -228,8 +266,22 @@ mod tests {
         let source = "type Level:\n    | Low\n    | High\n\ncalc step(level: Level, ready: Bool) -> (Int) -> Int:\n    return match level:\n        Low if ready -> fn (x) -> x + 1\n        Low -> fn (x) -> x\n        High -> fn (x, ) -> x * 10\n";
         assert_eq!(
             rewritten(source).as_deref(),
-            Some("type Level:\n    | Low\n    | High\n\ncalc step(level: Level, ready: Bool) -> (Int) -> Int:\n    return match level:\n        Low if ready -> (x -> x + 1)\n        Low -> (x -> x)\n        High -> ((x, ) -> x * 10)\n")
+            Some("choice Level:\n    Low\n    High\n\ncalc step(level: Level, ready: Bool) -> (Int) -> Int:\n    return match level:\n        Low if ready -> (x -> x + 1)\n        Low -> (x -> x)\n        High -> ((x, ) -> x * 10)\n")
         );
+    }
+
+    #[test]
+    fn a_type_with_options_is_a_choice_and_keeps_its_comments_and_attributes() {
+        let source = "# What went wrong.\npublic type Failure:\n    # Nothing has this id.\n    @status(404)\n    | Missing\n    @status(409) | Taken(holder: String, tags: List<String>)  # somebody has it\n\n    |Late\n\n@json(case: camel)\ntype Step:\n    | Low\n\nagent main() -> Int:\n    return 1\n";
+        assert_eq!(
+            rewritten(source).as_deref(),
+            Some("# What went wrong.\npublic choice Failure:\n    # Nothing has this id.\n    @status(404)\n    Missing\n    @status(409) Taken(holder: String, tags: List<String>)  # somebody has it\n\n    Late\n\n@json(case: camel)\nchoice Step:\n    Low\n\nagent main() -> Int:\n    return 1\n")
+        );
+    }
+
+    #[test]
+    fn a_record_an_alias_and_a_choice_are_left_alone() {
+        assert_eq!(rewritten("type Order:\n    id: String\n    total: Int\n\ntype CustomerId = String\n\nchoice Status:\n    Open\n    Done\n"), None);
     }
 
     /// A helper the parser names by its offset moves when `fn` becomes

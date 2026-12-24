@@ -15,7 +15,7 @@ Corvid is before 1.0. Things will change. This page says which things, how much 
 
 **Renames and removals.** Old syntax keeps compiling for at least two releases and at least six months, with a warning that names the new spelling and says to run `corvid fmt`. After that it is an error that still names the new spelling. This is the rule Python and Django follow (two releases of warning before a removal), with a floor in months because Corvid's releases are not yet on a fixed calendar. `corvid fmt` rewrites every such change, so moving a codebase is one command.
 
-This is how `fn` became `calc` and `fn (x) -> ...` became `x -> ...`: both compile with warnings `W0211` and `W0212`, and `corvid fmt` rewrites both.
+This is how `fn` became `calc` and `fn (x) -> ...` became `x -> ...`: both compile with warnings `W0211` and `W0212`, and `corvid fmt` rewrites both. A type with options is moving from `type` with `|` to `choice` the same way (`W0216`).
 
 **New refusals.** When the compiler starts refusing something that was a mistake all along (a value that could never satisfy its rule, an approval nobody could give), that is a fix, not a breaking change. It is listed in the release notes. A program that was correct is unaffected.
 

@@ -34,8 +34,9 @@ pub(crate) fn run(mut files: Vec<PathBuf>, check: bool) -> Result<u8> {
             return Err(diagnostics(&path, &source, errors));
         }
         // A deprecated spelling (`fn` at a declaration, `fn (x) ->` for
-        // a lambda) is rewritten first, to text proved to be the same
-        // program; spacing is then formatted as for any file.
+        // a lambda, `type` with `|` options) is rewritten first, to text
+        // proved to be the same program; spacing is then formatted as for
+        // any file.
         let respelled = old_spellings::rewrite(&source, &tokens).map_err(|reason| anyhow::anyhow!("{}: {reason}", path.display()))?;
         let (text, tokens) = match respelled {
             Some(text) => {

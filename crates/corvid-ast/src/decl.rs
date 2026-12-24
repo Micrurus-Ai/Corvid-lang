@@ -1629,6 +1629,11 @@ pub struct TypeDecl {
     /// from their names. `None` keeps each field's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub json_case: Option<crate::ty::JsonCase>,
+    /// Where the declaration says `type` with `|` options, the spelling
+    /// before `choice`: accepted with a warning for the period
+    /// `docs/stability.md` gives. `None` for a record, an alias and `choice`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deprecated_type: Option<Span>,
     /// Module-level visibility. Defaults to [`Visibility::Private`]
     /// (file-scoped). Marked `public` to be visible to importers
     /// once cross-file `.cor` imports land in `lang-cor-imports-basic`.
