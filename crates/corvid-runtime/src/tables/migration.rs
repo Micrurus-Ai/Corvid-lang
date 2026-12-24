@@ -25,6 +25,7 @@
 //! and rename the new one. `corvid migrate up` runs each migration in one transaction, so a
 //! failed copy changes nothing.
 
+use super::embedding_record::literal as sql_text;
 use super::{create_table_named, quote, ColumnKind, TableSchema};
 use crate::tables::TableColumn;
 use std::collections::BTreeSet;
@@ -37,6 +38,9 @@ pub struct StoredColumn {
     pub sql_type: String,
     pub not_null: bool,
     pub primary_key: bool,
+    /// The database gives this key column each new row's number: an
+    /// `AUTOINCREMENT` key on SQLite, an identity column on PostgreSQL.
+    pub numbered: bool,
 }
 
 /// Why the planner will not write a table's change: what differs between
@@ -183,6 +187,35 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                     )));
                     continue;
                 }
+                let declared_numbered = is_key && table.numbered;
+                if declared_numbered && !column.numbered {
+                    // The database cannot know which numbers rows deleted
+                    // before had, so numbering a stored table could give
+                    // one of them again.
+                    refusals.push(
+                        PlanRefusal::new(
+                            format!("table `{}`: key `{name}` is declared `numbered`, and the stored table does not number its rows", table.name),
+                            "making a stored table numbered is not planned, because the database could give a deleted row's number again, so create a new table whose key is `numbered`",
+                        )
+                        .stored_as(format!("table `{}`: key `{name}` is declared `numbered` but is not stored as a numbered key", table.name)),
+                    );
+                    continue;
+                }
+                // A key no longer `numbered`: PostgreSQL's identity column
+                // goes, so the program's own numbers are the only ones and a
+                // later `numbered` is refused above, never handed a sequence
+                // that is behind them. SQLite's `AUTOINCREMENT` stays: it
+                // stores a chosen number and counts on past it.
+                if column.numbered && !declared_numbered && table.engine.is_postgres() {
+                    altered.push(Alteration {
+                        name,
+                        label: format!("stop numbering `{name}`; each row keeps its number"),
+                        stored: format!("key `{name}` is stored as a numbered key; the program does not declare it `numbered`"),
+                        new_type: None,
+                        nullable: None,
+                        stops_numbering: true,
+                    });
+                }
                 let Some(stored_kind) = table.engine.kind_of(&column.sql_type) else {
                     refusals.push(PlanRefusal::new(
                         format!(
@@ -227,6 +260,7 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
                         stored: column_stored_label(name, stored_kind, column.not_null, kind, nullable),
                         new_type: kind_changes.then_some(kind),
                         nullable: null_changes.then_some(nullable),
+                        stops_numbering: false,
                     });
                 }
             }
@@ -273,6 +307,9 @@ pub fn plan_table_change(table: &TableSchema, stored: &[StoredColumn]) -> Result
         // column has its declared name.
         for alteration in &altered {
             let column = quote(alteration.name);
+            if alteration.stops_numbering {
+                statements.push(format!("ALTER TABLE {table_name} ALTER COLUMN {column} DROP IDENTITY;"));
+            }
             if let Some(kind) = alteration.new_type {
                 statements.push(format!("ALTER TABLE {table_name} ALTER COLUMN {column} TYPE {};", table.engine.column_type(kind)));
             }
@@ -299,6 +336,8 @@ struct Alteration<'a> {
     new_type: Option<ColumnKind>,
     /// Whether the column now admits no value, when that changes.
     nullable: Option<bool>,
+    /// A PostgreSQL key that stops being numbered.
+    stops_numbering: bool,
 }
 
 /// Create the declared table under a temporary name, copy every row
@@ -318,7 +357,7 @@ fn rebuild_statements(table: &TableSchema, columns: &[(&str, &TableColumn, Sourc
             quote(&column.name)
         });
     }
-    vec![
+    let mut statements = vec![
         create_table_named(table, &temporary).trim_end().to_string(),
         format!(
             "INSERT INTO {} ({}) SELECT {} FROM {};",
@@ -327,9 +366,22 @@ fn rebuild_statements(table: &TableSchema, columns: &[(&str, &TableColumn, Sourc
             values.join(", "),
             quote(&table.name)
         ),
-        format!("DROP TABLE {};", quote(&table.name)),
-        format!("ALTER TABLE {} RENAME TO {};", quote(&temporary), quote(&table.name)),
-    ]
+    ];
+    // A numbered table's last given number goes with it. Copying the rows
+    // counts only to the highest row still stored, so without this a
+    // deleted row's higher number would be given again. Planning refuses
+    // to number a stored table that was not, so the old table has a count.
+    if table.numbered {
+        statements.push(format!("DELETE FROM sqlite_sequence WHERE name = {};", sql_text(&temporary)));
+        statements.push(format!(
+            "INSERT INTO sqlite_sequence (name, seq) SELECT {}, seq FROM sqlite_sequence WHERE name = {};",
+            sql_text(&temporary),
+            sql_text(&table.name)
+        ));
+    }
+    statements.push(format!("DROP TABLE {};", quote(&table.name)));
+    statements.push(format!("ALTER TABLE {} RENAME TO {};", quote(&temporary), quote(&table.name)));
+    statements
 }
 
 fn kind_label(kind: ColumnKind) -> String {
@@ -370,7 +422,7 @@ mod tests {
     use corvid_types::Type;
 
     fn column(name: &str, sql_type: &str, not_null: bool, primary_key: bool) -> StoredColumn {
-        StoredColumn { name: name.into(), sql_type: sql_type.into(), not_null, primary_key }
+        StoredColumn { name: name.into(), sql_type: sql_type.into(), not_null, primary_key, numbered: false }
     }
 
     fn stored() -> Vec<StoredColumn> {
@@ -556,6 +608,62 @@ mod tests {
         let mut columns = stored();
         columns.retain(|c| c.name != "legacy");
         assert_eq!(plan_table_change(&same, &columns).unwrap(), None);
+    }
+
+    /// A numbered table rebuilt on SQLite carries its last given number:
+    /// the third card was deleted, so the next card is the fourth, never a
+    /// second third.
+    #[test]
+    fn a_rebuilt_numbered_table_never_gives_a_deleted_rows_number_again() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE \"Shelf\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \"count\" INTEGER NOT NULL, \"revision\" INTEGER NOT NULL);
+                 INSERT INTO \"Shelf\" (\"count\", \"revision\") VALUES (1, 1), (2, 1), (3, 1);
+                 DELETE FROM \"Shelf\" WHERE \"id\" = 3;",
+            )
+            .unwrap();
+        let stored = crate::tables::migration_history::sqlite_stored_columns(&connection, "Shelf").unwrap();
+        assert!(stored.iter().any(|column| column.name == "id" && column.numbered), "{stored:#?}");
+        let mut declared = table(vec![("id", Type::Int), ("count", Type::Float), ("revision", Type::Int)], &[], &[]);
+        declared.numbered = true;
+        let change = plan_table_change(&declared, &stored).unwrap().expect("a change");
+        connection.execute_batch(&change.statements.join("\n")).expect("the plan runs");
+        connection.execute("INSERT INTO \"Shelf\" (\"count\", \"revision\") VALUES (4, 1)", []).unwrap();
+        let ids: Vec<i64> = connection.prepare("SELECT \"id\" FROM \"Shelf\" ORDER BY \"id\"").unwrap().query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(ids, vec![1, 2, 4]);
+    }
+
+    /// Numbering a stored table is refused on both engines, because the
+    /// rows deleted before could have had any number.
+    #[test]
+    fn numbering_a_stored_table_is_refused() {
+        for engine in [crate::tables::TableEngine::Sqlite, crate::tables::TableEngine::Postgres { tls: false, connections: 1 }] {
+            let mut declared = table(vec![("id", Type::Int), ("count", Type::Int), ("revision", Type::Int)], &[], &[]);
+            declared.numbered = true;
+            declared.engine = engine;
+            let stored = vec![column("id", "bigint", true, true), column("count", "bigint", true, false), column("revision", "bigint", true, false)];
+            let refusals = plan_table_change(&declared, &stored).unwrap_err();
+            assert!(
+                refusals.iter().map(|r| r.to_string()).any(|r| r.contains("key `id` is declared `numbered`, and the stored table does not number its rows") && r.contains("create a new table whose key is `numbered`")),
+                "{refusals:#?}"
+            );
+        }
+    }
+
+    /// A key no longer numbered drops PostgreSQL's identity, so a chosen
+    /// number is stored; SQLite's `AUTOINCREMENT` already stores one.
+    #[test]
+    fn a_key_no_longer_numbered_stops_numbering_on_postgres() {
+        let mut stored = vec![column("id", "bigint", true, true), column("count", "bigint", true, false), column("revision", "bigint", true, false)];
+        stored[0].numbered = true;
+        let mut plain = table(vec![("id", Type::Int), ("count", Type::Int), ("revision", Type::Int)], &[], &[]);
+        plain.engine = crate::tables::TableEngine::Postgres { tls: false, connections: 1 };
+        let change = plan_table_change(&plain, &stored).unwrap().expect("a change");
+        assert_eq!(change.statements, vec!["ALTER TABLE \"Shelf\" ALTER COLUMN \"id\" DROP IDENTITY;".to_string()]);
+        assert_eq!(change.summary, vec!["stop numbering `id`; each row keeps its number".to_string()]);
+        plain.engine = crate::tables::TableEngine::Sqlite;
+        assert_eq!(plan_table_change(&plain, &stored).unwrap(), None);
     }
 
     #[test]

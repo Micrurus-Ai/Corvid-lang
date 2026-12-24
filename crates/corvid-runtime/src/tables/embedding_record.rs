@@ -96,7 +96,7 @@ pub fn plan_embedding_records(
 }
 
 /// `text` as an SQL string literal.
-fn literal(text: &str) -> String {
+pub(super) fn literal(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
