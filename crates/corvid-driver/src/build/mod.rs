@@ -127,7 +127,7 @@ fn build_native_entry(
                 // A request that waits for approval is held as its
                 // arguments, an upload by its checksum with its file kept;
                 // one that cannot be held is refused.
-                let unheld: Vec<String> = durable.into_iter().chain(corvid_runtime::held_requests::unholdable_by_a_server_that_keeps_uploads(&ir)).collect();
+                let unheld: Vec<String> = durable.into_iter().chain(corvid_runtime::held_requests::unholdable_entry_points(&ir)).collect();
                 let routes = match corvid_codegen_cl::route_runner::runner_routes(&ir) {
                     Ok(routes) if unheld.is_empty() => Ok(routes),
                     Ok(_) => Err(unheld),

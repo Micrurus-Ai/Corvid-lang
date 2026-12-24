@@ -118,6 +118,26 @@ pub trait DecisionServer {
     fn ran_after_approval(&self, id: &str, handler: &str, ran: &Ran);
     /// Log a failure whose cause stays out of the answer.
     fn log_internal(&self, route: &str, code: &str, cause: &str);
+    /// What the entry point `handler` declares for its steps, as the
+    /// program reads now. A server that cannot enforce `reviewers:
+    /// different` refuses to build or start such a program, so this
+    /// default, today's rule, is never a weaker one silently.
+    fn step_policy(&self, handler: &str) -> StepPolicy {
+        let _ = handler;
+        StepPolicy::default()
+    }
+}
+
+/// An entry point's declared rules for the steps of one request
+/// (`docs/proposals/an-approval-step-runs-once-and-names-who-may-approve.md`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StepPolicy {
+    /// The role a step takes when its `approve` names none with `by`: the
+    /// `@approval` role. `None` keeps the role of the step before it.
+    pub role: Option<String>,
+    /// `reviewers:`, when the entry point declares it. Not declared, or
+    /// `may_repeat`, lets one reviewer approve every step.
+    pub reviewers: Option<corvid_ast::ReviewerRule>,
 }
 
 /// The answer to a decided run: its `status` (`approved` or `not_needed`),
@@ -261,10 +281,42 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
         }
         Err(StepsBefore::Store(e)) => return store_failure(server, &route, "approval_steps_unreadable", &e, serde_json::json!({})),
     };
+    // `reviewers: different`: nobody approves two steps of one request.
+    // A denial is open to every reviewer; it runs nothing.
+    let policy = server.step_policy(&handler);
+    if policy.reviewers == Some(corvid_ast::ReviewerRule::Different) {
+        match approved_earlier_step(server, id, &reviewer.id) {
+            Ok(Some(action)) => {
+                return Answer::new(
+                    403,
+                    serde_json::json!({
+                        "error": "reviewer_decided_earlier_step",
+                        "id": id,
+                        "detail": format!("You approved an earlier step of this request ({action}). It needs a different person."),
+                    }),
+                );
+            }
+            Ok(None) => {}
+            Err(e) => return store_failure(server, &route, "approval_steps_unreadable", &e, serde_json::json!({})),
+        }
+    }
     let next_id = format!("{first_id}-step-{}", calls.len() + 2);
     calls.push((record.action.clone(), shown.clone()));
     let granted = Arc::new(GrantedApprover::steps(calls, next_id));
     let ran = server.run(held, granted.clone()).await;
+
+    // Before its last approved step the run reached a call the request's
+    // record does not hold (`crate::held_record`): what it did when it was
+    // asked would now be done differently, or again. The call was not
+    // made; the approval stays pending for a reviewer to deny.
+    if let Some(call) = granted.work_changed() {
+        let detail = format!(
+            "before `{}`, this request now calls {call} differently from when it was asked, so it would do it a second time. Nothing ran. Deny it, and ask again.",
+            record.action
+        );
+        server.held_failed(id, &detail);
+        return Answer::new(409, serde_json::json!({ "error": "work_before_approval_changed", "id": id, "detail": detail, "approval_status": "pending" }));
+    }
 
     // The request asked for something the reviewer was not shown, or did
     // not reach what they approved. It is not recorded as approved, and
@@ -278,7 +330,10 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
     // far, and stopped there. That step is queued for a reviewer and the
     // request held for it; then this step is recorded as approved.
     if let Some((label, arguments)) = granted.next_step() {
-        return approve_and_wait(server, &route, decision, reviewer, record, granted.next_id(), &label, &arguments, &shown);
+        // The next step is for the role its `approve` names with `by`, or
+        // else its entry point's.
+        let next_role = granted.next_step_role().or(policy.role.clone());
+        return approve_and_wait(server, &route, decision, reviewer, record, granted.next_id(), &label, &arguments, next_role.as_deref(), &shown);
     }
 
     match ran {
@@ -626,6 +681,17 @@ enum StepsBefore {
 /// The steps of `record`'s request before it, each as the queue recorded
 /// what was approved, first to last, and the id of the first step, which
 /// names the later ones. Every one must be approved.
+/// The action of an earlier step of `id`'s request that `reviewer`
+/// approved, if they approved one.
+fn approved_earlier_step(server: &impl DecisionServer, id: &str, reviewer: &str) -> Result<Option<String>, crate::RuntimeError> {
+    let steps = server.queue().steps_of(id)?;
+    Ok(steps
+        .iter()
+        .take_while(|step| step.id != id)
+        .find(|step| step.status == "approved" && step.approver_actor_id.as_deref() == Some(reviewer))
+        .map(|step| step.action.clone()))
+}
+
 fn steps_before(server: &impl DecisionServer, id: &str, record: &ApprovalQueueRecord) -> Result<(Vec<crate::granted_approval::Call>, String), StepsBefore> {
     let queue = server.queue();
     let steps = queue.steps_of(id).map_err(StepsBefore::Store)?;
@@ -654,6 +720,7 @@ fn approve_and_wait(
     next_id: &str,
     label: &str,
     arguments: &[serde_json::Value],
+    next_role: Option<&str>,
     shown: &[serde_json::Value],
 ) -> Answer {
     let id = record.id.as_str();
@@ -664,7 +731,7 @@ fn approve_and_wait(
     if let Err(e) = server.hold_for_next(id, next_id) {
         return store_failure(server, route, "held_request_not_carried", &e, serde_json::json!({ "approval_status": "pending" }));
     }
-    if let Err(e) = server.queue().queue_next_step(record, next_id, label, arguments) {
+    if let Err(e) = server.queue().queue_next_step_as(record, next_id, label, arguments, next_role) {
         server.drop_held(next_id);
         return store_failure(server, route, "approval_next_step_not_queued", &e, serde_json::json!({ "approval_status": "pending" }));
     }

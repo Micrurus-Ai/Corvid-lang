@@ -415,9 +415,44 @@ The person who asked keeps reading the address they were given. While a later st
 
 Every step follows the same rules as one approval. Each takes the route's or action's `@approval` policy and waits as long as it allows, counted from when that step was asked. The person who asked can never approve any step of their own. If the data changed and the request now reaches an earlier step with other values than were approved, it does not run, and the reviewer is told which step changed.
 
-Each approval runs the request again from its start, so what comes before an `approve` runs again each time. Do the reading and checking before your approvals and the changes after the last one, as `pay_out` does.
+### What comes before an approval is done once
+
+What a request does before an `approve` is done once, however many approvals it waits for. On `corvid serve`, every read and write of your tables, every tool call and every model call is recorded as it finishes, beside the held request. Each approval runs the request again from its start, and everything up to the step just approved is served from that record instead of being done again. A read of a table the request never writes still runs fresh: it is the request's check, so if the data changed since the reviewer looked, the reviewer is told, as above. So a row written before an `approve` is written once, a message is sent once, and a model is asked once and charged once. The answer a reviewer was shown is the one that is used. After the step just approved, the work runs, and it is recorded too: if it fails partway and the approval is approved again, only what did not finish runs again.
+
+The record is kept in the data directory with the held request, so it survives a restart. It is deleted when the last step is decided, or when the request is denied or expires. A request that joins one already waiting keeps no record of its own.
+
+If the program changed while a request waited, and the request would now do something different before a step that was approved, it is not run. The reviewer is answered `409 work_before_approval_changed`, naming the call: "before `CheckAccount`, this request now calls `Ledger.add` differently from when it was asked, so it would do it a second time. Nothing ran. Deny it, and ask again." The approval stays pending until someone denies it.
+
+Not yet: a server built with `corvid build --target=server` still runs what comes before each `approve` again on each approval. Do the reading and checking before your approvals and the changes after the last one, as `pay_out` does, until its half is built.
 
 A server built with `corvid build --target=server` answers every address here as `corvid serve` does, its pages and its JSON, steps and all.
+
+### Who may approve each step
+
+A payment over a limit can need a manager's sign-off and then finance's, by two different people. The program says both:
+
+```corvid-fragment
+agent pay_supplier(id: Int) -> String:
+    approve ManagerSignOff(id)
+    approve FinanceSignOff(id) by "finance"
+    return "paid"
+```
+
+with `reviewers: different` in the route's or action's policy:
+
+```text
+@approval(role: "manager", risk: "payment", data: "supplier", expires_ms: 86400000, max_cost_usd: $0.0, irreversible: true, reviewers: different)
+```
+
+- **`by "finance"`** sends that step to the reviewers of the role it names. A step with no `by` goes to the policy's `role:`. The role must be declared in the `identity` block and grant `approvals.decide`, as the policy's role must, or the program does not compile.
+- **`reviewers: different`**: nobody approves two steps of one request. A reviewer who approved `ManagerSignOff` and tries to approve `FinanceSignOff` (someone can hold both roles) is answered `403 reviewer_decided_earlier_step`: "You approved an earlier step of this request (ManagerSignOff). It needs a different person." They may still deny it: a denial runs nothing.
+- **`reviewers: may_repeat`**: one reviewer may approve every step. This is what a policy without `reviewers:` does today.
+
+Who may approve the steps is a decision about access, so the program makes it. A route or action that can reach more than one `approve` (two in a row, one in a loop, or one in an agent it calls) and does not say is warned, `W0102`, naming the steps. It still compiles for now, with `may_repeat`; it will stop compiling in a later release. `corvid fmt` writes `reviewers: may_repeat` in for you, and `corvid upgrade check` lists the warning. A step the runtime asks for itself, such as a call to an MCP server that is not trusted, follows the same rule when the request reaches it; the warning counts only the `approve` statements in the source.
+
+Two people for one step is the same `approve` written twice, with `reviewers: different`.
+
+Not yet: a server built with `corvid build --target=server` refuses a program that uses `by` or `reviewers: different`, by name, until its half is built. `corvid run` asks the one person at the terminal for each step, whatever role it names.
 
 Not yet: the approver is not told that something is waiting, and the list cannot be placed on a page of your own; they open `/__approvals` to see it. Both are planned.
 

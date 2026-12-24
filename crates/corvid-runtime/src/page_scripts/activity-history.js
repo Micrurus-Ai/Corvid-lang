@@ -110,6 +110,23 @@ function undoText(undo) {
     return null;
 }
 
+// What a call's runs spent on models: "$0.0042", "No cost" when nothing
+// was spent, and the calls whose cost nobody knows, never counted as $0.
+// An amount comes as a number, or as decimal text where a number would not
+// read back exactly. Nothing is shown before a run has ended.
+function costText(entry) {
+    const usd = entry.cost_usd;
+    if (typeof usd !== "number" && typeof usd !== "string") return null;
+    const unknown = Number(entry.unknown_cost_calls) || 0;
+    // Written out in full, never as "1e-7".
+    const amount = typeof usd === "number"
+        ? usd.toLocaleString("en-US", {useGrouping: false, maximumFractionDigits: 20}) : usd;
+    const known = Number(usd) === 0 ? null : "$" + amount;
+    const calls = unknown === 1 ? "1 model call of unknown cost" : unknown + " model calls of unknown cost";
+    if (!unknown) return known ?? "No cost";
+    return known ? known + ", and " + calls : calls;
+}
+
 function element(tag, text, attributes = {}) {
     const node = document.createElement(tag);
     if (text !== undefined) node.textContent = text;
@@ -137,9 +154,14 @@ function render(entries) {
         const parts = element("dl");
         const part = (term, detail) => parts.append(element("dt", term), element("dd", detail));
         part("Asked", time(entry.requested_ms));
+        // The assistant's own words, set as text and quoted, so they read
+        // as what it said, never as what the app found.
+        if (typeof entry.assistant_said === "string") part("The assistant said", "“" + entry.assistant_said + "”");
         if (entry.confirmation) part("Your decision", CONFIRMATION[entry.confirmation.status] ?? entry.confirmation.status);
         if (entry.approval) part("Review", APPROVAL[entry.approval.status] ?? entry.approval.status);
         part("Result", result(entry.execution));
+        const cost = costText(entry);
+        if (cost) part("Cost", cost);
         const undone = undoText(entry.undo);
         if (undone) part("Undo", undone);
         article.append(parts);

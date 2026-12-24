@@ -33,12 +33,23 @@ pub struct TableTransaction {
     _writer_turn: Option<tokio::sync::OwnedMutexGuard<()>>,
     /// The tables written inside the block, announced at commit (B14).
     pub(super) written: super::live::WrittenTables,
+    /// What the block's operations answered, for a held request's record
+    /// (`crate::held_record`): written to the record when the block
+    /// commits, and forgotten if it rolls back, so the record never says a
+    /// write happened that was undone.
+    held_records: std::sync::Mutex<Vec<(String, J)>>,
 }
 
 impl TableTransaction {
     /// The database the block writes to, as the source names it.
     pub fn database(&self) -> &str {
         &self.database
+    }
+
+    /// Keep an operation's answer for the held request's record until the
+    /// block commits.
+    pub(crate) fn hold_for_record(&self, label: String, outcome: J) {
+        self.held_records.lock().unwrap().push((label, outcome));
     }
 }
 
@@ -75,6 +86,7 @@ impl Runtime {
             connection,
             _writer_turn: writer_turn,
             written: Default::default(),
+            held_records: Default::default(),
         })
     }
 
@@ -83,6 +95,7 @@ impl Runtime {
         let database = transaction.database.clone();
         let told_by_the_database = transaction.engine.is_postgres();
         let written = transaction.written.take();
+        let held_records = std::mem::take(&mut *transaction.held_records.lock().unwrap());
         // Other processes on Postgres hear of the block through a
         // notification sent inside it, which Postgres delivers only if
         // the block commits (RT-6).
@@ -91,6 +104,12 @@ impl Runtime {
         self.end_transaction(transaction, "commit", "COMMIT", notify).await?;
         // Only now are the block's writes visible, so only now announced.
         self.announce_commit(&database, written, told_by_the_database);
+        // And only now did they happen, so only now recorded.
+        if let Some(record) = self.held_record() {
+            for (label, outcome) in held_records {
+                record.record(&label, &outcome)?;
+            }
+        }
         Ok(())
     }
 

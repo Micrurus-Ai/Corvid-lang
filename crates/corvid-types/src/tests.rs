@@ -34,6 +34,7 @@ mod test_callers;
 mod refusal_pages;
 mod page_language;
 mod exported_agent_names;
+mod approval_step_rules;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");

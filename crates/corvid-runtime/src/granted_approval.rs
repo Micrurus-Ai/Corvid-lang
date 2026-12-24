@@ -54,9 +54,21 @@ struct Grant {
     answered: usize,
     not_granted: Option<NotGranted>,
     next: Option<Call>,
+    /// A call made before the last granted step that the request's record
+    /// does not hold (`crate::held_record`): it was not made.
+    work_changed: Option<String>,
+    /// The role the next step's `approve` names with `by`, if any.
+    next_role: Option<String>,
 }
 
 impl GrantedApprover {
+    /// The role the next step's `approve` names with `by`: its reviewers
+    /// are that role's. `None` when it names none, and the step takes its
+    /// entry point's role.
+    pub fn next_step_role(&self) -> Option<String> {
+        self.lock().next_role.clone()
+    }
+
     /// Grant the one call `label(arguments)`, as the queue stored it.
     pub fn new(label: String, arguments: Vec<serde_json::Value>) -> Self {
         Self::steps(vec![(label, arguments)], String::new())
@@ -106,6 +118,28 @@ impl GrantedApprover {
         &self.next_id
     }
 
+    /// Whether the run is still before its last granted step: every call
+    /// it makes there was made when the request was asked, or on an
+    /// earlier step's run, and is served from the request's record.
+    pub fn before_last_step(&self) -> bool {
+        self.lock().answered < self.calls.len()
+    }
+
+    /// Note that the run reached `call` before its last granted step, and
+    /// the request's record does not hold it, so it was not made.
+    pub fn refuse_changed_work(&self, call: String) {
+        let mut state = self.lock();
+        if state.work_changed.is_none() {
+            state.work_changed = Some(call);
+        }
+    }
+
+    /// The call the run reached before its last granted step that its
+    /// record did not hold, if it reached one.
+    pub fn work_changed(&self) -> Option<String> {
+        self.lock().work_changed.clone()
+    }
+
     /// Take what another process's copy of this approver saw: a built
     /// server's runner runs the held request in a run of its own, which
     /// says what its approver saw when it ends.
@@ -123,16 +157,23 @@ impl GrantedApprover {
 
 impl Approver for GrantedApprover {
     fn approve<'a>(&'a self, req: &'a ApprovalRequest) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
+        self.approve_by(req, None)
+    }
+
+    /// As [`Self::approve`]; a next step keeps the role its `approve`
+    /// names, so it is queued for that role's reviewers.
+    fn approve_by<'a>(&'a self, req: &'a ApprovalRequest, role: Option<&'a str>) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
         async move {
             let mut state = self.lock();
             // The run was stopped already; nothing further is approved.
-            if state.not_granted.is_some() || state.next.is_some() {
+            if state.not_granted.is_some() || state.next.is_some() || state.work_changed.is_some() {
                 return Ok(ApprovalDecision::Deny);
             }
             let Some(expected) = self.calls.get(state.answered) else {
                 // Every granted step was answered: this `approve` is the
                 // next step. The run stops here, as at a first `approve`.
                 state.next = Some((req.label.clone(), req.args.clone()));
+                state.next_role = role.map(str::to_string);
                 return Err(RuntimeError::ApprovalQueued { approval_id: self.next_id.clone() });
             };
             if req.label == expected.0 && req.args == expected.1 {

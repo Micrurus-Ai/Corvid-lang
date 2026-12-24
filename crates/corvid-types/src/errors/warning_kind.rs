@@ -71,6 +71,12 @@ pub enum TypeWarningKind {
     /// because a program that stores only what it rounded is correct where
     /// the compiler cannot see it.
     AmountNotBoundedForCurrency { amount: Option<String>, currency: String, digits: Option<u8> },
+    /// An entry point behind `@approval` that can reach more than one
+    /// `approve` and does not say whether one person may approve every
+    /// step (`reviewers:`). A warning for the period `docs/stability.md`
+    /// gives, then an error: who may decide is an access decision, so it
+    /// is declared, never assumed.
+    ReviewerRuleMissing { subject: String, steps: Vec<String> },
 }
 
 impl TypeWarningKind {
@@ -93,16 +99,18 @@ impl TypeWarningKind {
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
+            Self::ReviewerRuleMissing { .. } => "W0102",
         }
     }
 }
 
 /// The codes of the warnings for something that will stop compiling in a
-/// later release: old syntax the language has replaced. `corvid upgrade
+/// later release: old syntax the language has replaced, or a decision the
+/// source must now declare (`reviewers:`). `corvid upgrade
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -158,6 +166,14 @@ impl TypeWarningKind {
             Self::FnKeywordDeprecated { name } => format!("`fn` is now `calc`: write `calc {name}`"),
             Self::UnusedParameter { function, parameter } => format!("`{function}` never uses its parameter `{parameter}`"),
             Self::LambdaKeywordDeprecated => "a lambda is written without `fn` now: `x -> ...` or `(a, b) -> ...`".to_string(),
+            Self::ReviewerRuleMissing { subject, steps } => {
+                let named = if steps.is_empty() {
+                    "more than one approval".to_string()
+                } else {
+                    format!("more than one approval ({})", steps.join(", "))
+                };
+                format!("{subject} can ask for {named}, and does not say whether one person may approve every step")
+            }
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
@@ -212,6 +228,9 @@ impl TypeWarningKind {
             Self::UnusedParameter { parameter, .. } => Some(format!(
                 "remove it, or name it `_{parameter}` to say it is unused on purpose"
             )),
+            Self::ReviewerRuleMissing { .. } => Some(
+                "add `reviewers: different` (each step by a different person) or `reviewers: may_repeat` (one person may approve them all) to its `@approval`. Without it the program still compiles for now, as `may_repeat`; it will stop compiling in a later release, and `corvid fmt` adds `reviewers: may_repeat`".into(),
+            ),
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),

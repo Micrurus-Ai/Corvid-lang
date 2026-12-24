@@ -60,6 +60,17 @@ failure); `url` makes one JSON-RPC POST per call.
   errors, tool-side `isError` results, and approval denial are all
   `Err` values.
 
+## Where it runs
+
+`mcp_call` runs on `corvid run`, `corvid serve`, `corvid test`, and in a
+program built with `corvid build`. A built program reads its servers from
+the configuration it carries: the file `CORVID_CONFIG` names, or else the
+`corvid.toml` that `corvid build` places beside the binary. You change a
+server's URL or command there without rebuilding. A built program makes the
+same call through the same approval gate, trace and replay as the
+interpreter. A configuration file that cannot be read stops the program at
+start.
+
 ## Decoding structured output
 
 MCP tools return text content; pair with `std/json`'s typed

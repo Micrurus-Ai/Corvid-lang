@@ -41,11 +41,12 @@ pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use image_generation::{ImageModel, OpenAiPainter, Painter};
 pub use job_journal::already_journaled;
+pub(crate) use job_journal::call_label;
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type, media_answer_mismatch, MEDIA_RESPONSE_FORMAT};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
 pub use tokenizer_calls::{TokenizerInput, TokenizerOutput};
-pub use llm_dispatch::{bounded_usage, estimate_tokens, reply_text_bytes, is_native_runtime_tool, is_stdlib_secret_value_tool, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
+pub use llm_dispatch::{bounded_usage, estimate_tokens, reply_text_bytes, is_mcp_call_tool, is_native_runtime_tool, is_stdlib_secret_value_tool, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
 
 mod builder;
 mod connector_dispatch;
@@ -143,6 +144,10 @@ pub struct Runtime {
     prompt_cache: PromptCache,
     stores: StoreManager,
     usage_ledger: LlmUsageLedger,
+    /// One run's own model calls, beside the server-wide `usage_ledger`,
+    /// so the person's record of that run says what it cost. The same
+    /// records, never a second costing.
+    run_usage: Option<LlmUsageLedger>,
     /// Provider tokens kept at sign-in (user credentials C2), in memory.
     pub(crate) caller_tokens: crate::caller_tokens::CallerTokens,
     /// Data keys read for encrypted databases (encryption at rest K3).
@@ -217,6 +222,10 @@ pub struct Runtime {
     /// is what makes "a protocol operation requires a durable job"
     /// enforceable rather than advisory.
     durable_job: Option<DurableJobContext>,
+    /// The record of the request held for approval this run is a run of,
+    /// when it is one (`crate::held_record`): what the request did is
+    /// served from it, so each approval's run does it once.
+    held_record: Option<std::sync::Arc<crate::held_record::HeldRecord>>,
     /// Every committed table write, announced for live subscriptions
     /// (B14). Clones of a `Runtime` share it, so a server's runs feed one
     /// stream.
@@ -292,6 +301,16 @@ impl Runtime {
         self.change_log.as_ref()
     }
 
+    /// A clone of this runtime whose model calls are also recorded into
+    /// `ledger`, the run's own, so what the run cost can be read once it
+    /// ends ([`LlmUsageLedger::totals`]). Every branch's runtime is a
+    /// clone, so a parallel group's calls count toward the same run.
+    pub fn with_run_usage(&self, ledger: LlmUsageLedger) -> Runtime {
+        let mut clone = self.clone();
+        clone.run_usage = Some(ledger);
+        clone
+    }
+
     pub fn builder() -> RuntimeBuilder {
         RuntimeBuilder::default()
     }
@@ -331,8 +350,16 @@ impl Runtime {
     /// header + initial seed-read, mirroring the construction path
     /// in `RuntimeBuilder::build`.
     pub fn with_tracer(&self, tracer: Tracer) -> Self {
-        let recorder =
-            Recorder::for_tracer(&tracer, corvid_trace_schema::WRITER_INTERPRETER).map(Arc::new);
+        self.with_tracer_naming_source(tracer, None)
+    }
+
+    /// [`Runtime::with_tracer`], with the new trace's header naming the
+    /// program it is a run of, so `corvid replay` finds it without being
+    /// told (see [`RuntimeBuilder::trace_source`]). `corvid serve` records
+    /// each request this way.
+    pub fn with_tracer_naming_source(&self, tracer: Tracer, source_path: Option<String>) -> Self {
+        let recorder = Recorder::for_tracer(&tracer, corvid_trace_schema::WRITER_INTERPRETER)
+            .map(|recorder| Arc::new(recorder.with_source_path(source_path)));
         if let Some(rec) = &recorder {
             rec.emit_schema_header();
             let seed = self
@@ -375,6 +402,20 @@ impl Runtime {
     /// The durable job this run executes under, if any (slice 52h-2).
     pub fn durable_job(&self) -> Option<&DurableJobContext> {
         self.durable_job.as_ref()
+    }
+
+    /// A clone of this runtime bound to the record of the request held
+    /// for approval it runs (`crate::held_record`): on the request's first
+    /// run, and on each approval's run.
+    pub fn with_held_record(&self, record: std::sync::Arc<crate::held_record::HeldRecord>) -> Self {
+        let mut clone = self.clone();
+        clone.held_record = Some(record);
+        clone
+    }
+
+    /// The held request's record this run is bound to, if any.
+    pub fn held_record(&self) -> Option<&crate::held_record::HeldRecord> {
+        self.held_record.as_deref()
     }
 
     /// The deployment-selected connector execution mode (slice 52g-3c),

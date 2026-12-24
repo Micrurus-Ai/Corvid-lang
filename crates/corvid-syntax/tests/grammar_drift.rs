@@ -561,7 +561,7 @@ server api:
     page language: "en"
     route GET "/health" -> json HealthStatus:
         return HealthStatus(true)
-    @approval(role: "reviewer", risk: "status_update", data: "internal", expires_ms: 600000, max_cost_usd: $0, irreversible: false)
+    @approval(role: "reviewer", risk: "status_update", data: "internal", expires_ms: 600000, max_cost_usd: $0, irreversible: false, reviewers: different)
     route POST "/review" body HealthStatus query HealthStatus -> json HealthStatus requires authenticated and role("reviewer") and permission("status.read"):
         return body
     route POST "/form" query HealthStatus form HealthStatus -> json HealthStatus:
@@ -800,6 +800,7 @@ agent flow(xs: List<Int>) -> Result<Int, String>:
             total = total + x
         continue
     approve Refund(50.0)
+    approve Refund(50.0) by "finance"
     refund(50.0)
     return Ok(total)
 

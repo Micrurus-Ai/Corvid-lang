@@ -35,6 +35,24 @@ pub struct McpServerConfig {
     pub trusted: bool,
 }
 
+/// The servers `[mcp.servers]` declares, as the runtime calls them: an
+/// entry is approval-gated unless it says `trust = "autonomous"`. The one
+/// reading of that table, for `corvid run` and a built program alike.
+pub fn servers_from_config(config: &corvid_types::config::McpConfig) -> HashMap<String, McpServerConfig> {
+    config
+        .servers
+        .iter()
+        .map(|(name, entry)| {
+            let server = McpServerConfig {
+                command: entry.command.clone(),
+                url: entry.url.clone(),
+                trusted: entry.trust.as_deref() == Some("autonomous"),
+            };
+            (name.clone(), server)
+        })
+        .collect()
+}
+
 /// A live stdio connection: the child process plus framed pipes.
 struct StdioConnection {
     child: std::process::Child,

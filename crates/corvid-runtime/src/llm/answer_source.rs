@@ -88,7 +88,7 @@ fn recorded_answers_carried_in(config: Option<PathBuf>) -> Result<Option<Arc<Rec
 /// The configuration a built program carries: the file `CORVID_CONFIG`
 /// names, or the `corvid.toml` beside the executable, as the model catalog
 /// reads it (config location CL-1).
-fn carried_config() -> Option<PathBuf> {
+pub(crate) fn carried_config() -> Option<PathBuf> {
     if let Some(named) = named_config() {
         return Some(named);
     }
