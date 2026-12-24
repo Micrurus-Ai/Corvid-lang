@@ -1202,6 +1202,51 @@ jobs:
           python -m pip install mypy==2.5.0 pyright==1.1.414
           cargo test -p corvid-abi --test generated_python_passes_type_checkers
 
+  market-watchlist:
+    # One app used from Python, TypeScript and an assistant: one renamed
+    # field is caught by mypy, pyright and tsc, and every recording
+    # replays with no Python. In a job of its own, so a problem with Node
+    # does not hide what python-features found.
+    name: market watchlist (Python and TypeScript)
+    runs-on: ubuntu-latest
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install pinned CPython
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-watchlist-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-watchlist-
+
+      - name: Install the checkers and NumPy
+        run: |
+          python -m pip install numpy==2.5.5 mypy==2.5.0 pyright==1.1.414
+          npm install --global typescript@7.1.2
+
+      # The app's Python runs through the plugin beside the test binary.
+      - name: Build the Python plugin
+        run: cargo build -p corvid-python
+
+      # Without this variable a missing tool skips the tests; with it, it fails them.
+      - name: The watchlist's rename and replay
+        env:
+          CORVID_REQUIRE_WATCHLIST_TOOLS: '1'
+        run: cargo test -p corvid-cli --test market_watchlist -- --nocapture
+
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static
     # type-level analysis over multi-hop AI workflows; the drift
