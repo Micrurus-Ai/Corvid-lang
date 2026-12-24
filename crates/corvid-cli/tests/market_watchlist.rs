@@ -140,7 +140,7 @@ fn every_recording_replays_without_python_or_the_price_tool() {
     for entry in fs::read_dir(root.join("runs")).unwrap() {
         let recording = entry.unwrap().path();
         if recording.extension().is_some_and(|extension| extension == "jsonl") {
-            let ran = corvid_without_python(alone.path(), root, &["replay", "--source", "src/main.cor", recording.to_str().unwrap()]).output().unwrap();
+            let ran = corvid_without_python(alone.path(), root, &["replay", recording.to_str().unwrap()]).output().unwrap();
             assert!(ran.status.success(), "{}: {}", recording.display(), said(&ran));
             replayed.push(said(&ran));
         }

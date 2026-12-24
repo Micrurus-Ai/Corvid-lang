@@ -56,7 +56,7 @@ The checkers see the new name only after the clients are written again, so put t
 Each action and page is recorded in `runs/`. A recording replays with the Python code and the price tool gone:
 
 ```sh
-corvid replay --source src/main.cor runs/<recording>.jsonl
+corvid replay runs/<recording>.jsonl
 ```
 
 ## What it does not do
