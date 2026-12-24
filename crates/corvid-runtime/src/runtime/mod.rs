@@ -144,6 +144,10 @@ pub struct Runtime {
     prompt_cache: PromptCache,
     stores: StoreManager,
     usage_ledger: LlmUsageLedger,
+    /// One run's own model calls, beside the server-wide `usage_ledger`,
+    /// so the person's record of that run says what it cost. The same
+    /// records, never a second costing.
+    run_usage: Option<LlmUsageLedger>,
     /// Provider tokens kept at sign-in (user credentials C2), in memory.
     pub(crate) caller_tokens: crate::caller_tokens::CallerTokens,
     /// Data keys read for encrypted databases (encryption at rest K3).
@@ -295,6 +299,16 @@ impl Runtime {
     /// The change log this runtime's table writes are recorded into, if any.
     pub fn change_log(&self) -> Option<&Arc<crate::change_log::ChangeLog>> {
         self.change_log.as_ref()
+    }
+
+    /// A clone of this runtime whose model calls are also recorded into
+    /// `ledger`, the run's own, so what the run cost can be read once it
+    /// ends ([`LlmUsageLedger::totals`]). Every branch's runtime is a
+    /// clone, so a parallel group's calls count toward the same run.
+    pub fn with_run_usage(&self, ledger: LlmUsageLedger) -> Runtime {
+        let mut clone = self.clone();
+        clone.run_usage = Some(ledger);
+        clone
     }
 
     pub fn builder() -> RuntimeBuilder {
