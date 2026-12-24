@@ -15,68 +15,16 @@ pub fn with_language(document: &mut String, language: &str) {
     if language.is_empty() || !language.chars().all(|letter| letter.is_ascii_alphanumeric() || letter == '-') {
         return;
     }
-    let Some(name_end) = html_name_end(document) else {
+    // The page's `<html>` as a browser reads its tags (`crate::page_tags`):
+    // one written inside a script's text or a comment is not it, and
+    // `<html-x>` is not it.
+    let Some(html) = crate::page_tags::tags(document).find(|tag| !tag.is_end && tag.name == "html") else {
         return;
     };
-    if says_its_language(&document[name_end..]) {
+    if html.attribute(document, "lang").is_some() {
         return;
     }
-    document.insert_str(name_end, &format!(" lang=\"{language}\""));
-}
-
-/// Whether an `<html>` start tag, read from just after its name, names a
-/// `lang`. It is read attribute by attribute as a browser reads it, up to
-/// the `>` that is not inside a quoted value, so a value that holds the
-/// word (`class="a lang b"`) is not one.
-fn says_its_language(after_name: &str) -> bool {
-    let ends_name = |c: char| c.is_ascii_whitespace() || c == '=' || c == '/' || c == '>';
-    let mut rest = after_name;
-    loop {
-        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
-        let Some(first) = rest.chars().next() else { return false };
-        if first == '>' {
-            return false;
-        }
-        let name_len = match rest.find(ends_name) {
-            Some(0) => first.len_utf8(),
-            Some(len) => len,
-            None => rest.len(),
-        };
-        if rest[..name_len].eq_ignore_ascii_case("lang") {
-            return true;
-        }
-        rest = rest[name_len..].trim_start_matches(|c: char| c.is_ascii_whitespace());
-        if let Some(value) = rest.strip_prefix('=') {
-            let value = value.trim_start_matches(|c: char| c.is_ascii_whitespace());
-            rest = match value.chars().next() {
-                Some(quote @ ('"' | '\'')) => value[1..].find(quote).map_or("", |end| &value[end + 2..]),
-                _ => value.find(|c: char| c.is_ascii_whitespace() || c == '>').map_or("", |end| &value[end..]),
-            };
-        }
-    }
-}
-
-/// Where the name of the page's `<html>` start tag ends, read in any
-/// case; `<html-x>` or `<htmlfoo>` is not it.
-fn html_name_end(document: &str) -> Option<usize> {
-    start_tag_name_end(document, "html")
-}
-
-/// Where the name of the first `<name>` start tag ends, read in any case;
-/// a longer name that begins with it (`<header>` for `head`) is not it.
-/// `name` is lower case.
-pub(crate) fn start_tag_name_end(document: &str, name: &str) -> Option<usize> {
-    let lower = document.to_ascii_lowercase();
-    let open = format!("<{name}");
-    let mut from = 0;
-    while let Some(found) = lower[from..].find(&open) {
-        let name_end = from + found + open.len();
-        match lower.as_bytes().get(name_end) {
-            Some(b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'/') => return Some(name_end),
-            _ => from = name_end,
-        }
-    }
-    None
+    document.insert_str(html.name_end, &format!(" lang=\"{language}\""));
 }
 
 #[cfg(test)]
