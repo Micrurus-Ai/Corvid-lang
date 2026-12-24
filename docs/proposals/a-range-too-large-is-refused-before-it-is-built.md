@@ -1,6 +1,6 @@
 # A range too large to hold is refused before it is built
 
-Status: slices 1 and 2 built 2026-12-24, on both engines; slice 3 open on the roadmap. Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
+Status: slices 1, 2 and 3 built 2026-12-24, on both engines. Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
 
 ## The problem
 
@@ -66,6 +66,7 @@ No program that ran before changes its answer. A program that aborted, or panick
 2. The interpreter reserves fallibly and says "out of memory building `range(...)`"; the native half follows the allocator item.
    *Built 2026-12-24 as: "there is not enough memory to build `range(start, end)`, a list of N numbers", from `list_size::range_out_of_memory`. The interpreter reserves with `Vec::try_reserve_exact`. A built program's `corvid_list_range` asks `corvid_try_alloc_typed`, which answers NULL instead of exiting, and on NULL stops through Rust (`corvid_range_out_of_memory`), so a built server ends the run's record. It did not need the allocator item: this path knows what it was building and asks fallibly, so memory is still there to write the sentence. What is covered: a size the system refuses when it is asked for, which a size past what the machine can address always is. What is not: on a system that promises memory it does not have (Linux's overcommit), a range that fits the address space but not the machine's memory may be given, and the operating system then ends the process while the list is filled, with no sentence. Slice 3 removes that for a `for` loop, which then holds no list.*
 3. `for n in range(a, b)` counts without a list, on both engines.
+   *Built 2026-12-24: one rule, `corvid_ir::counted_range`, says which loops count: a `for` whose iterable is the `range(start, end)` call itself, a plain `List<Int>`. Both engines ask it. The interpreter binds `Value::Int(n)` for each pass, and native code lowers the loop as a count (`lower_counted_for`). Neither makes a list, so a loop runs over any range an `Int` allows. `start` is evaluated before `end`, as the call evaluates them, and setting `n` in the body does not change the next pass. A range kept as a value, or a grounded or untrusted one, is still built as a list and refused as slices 1 and 2 say.*
 
 ## Who builds what
 

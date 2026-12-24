@@ -427,8 +427,21 @@ if [ "$installed" -eq 0 ]; then
         mkdir -p "$stage/bin" "$stage/lib"
         cargo build --locked --profile "$runtime_profile" --target "$target" --target-dir "$build_dir" -p corvid-native-runtime
         cp "$build_dir/$target/$runtime_profile/libcorvid_native_runtime.a" "$stage/lib/"
-        cargo build --locked --release --target "$target" --target-dir "$build_dir" -p corvid-cli -p corvid-lsp
+        # The plugin the runtime opens on a program's first Python call,
+        # beside the runtime archive as the release archive carries it
+        # (package_release.sh). A tag from before the plugin has none.
+        python_plugin=""
+        if [ -d crates/corvid-python ]; then
+            case "$target" in
+                *apple-darwin*) python_plugin=libcorvid_python.dylib ;;
+                *) python_plugin=libcorvid_python.so ;;
+            esac
+        fi
+        cargo build --locked --release --target "$target" --target-dir "$build_dir" -p corvid-cli -p corvid-lsp ${python_plugin:+-p corvid-python}
         cp "$artifacts/corvid" "$artifacts/corvid-lsp" "$stage/bin/"
+        if [ -n "$python_plugin" ]; then
+            cp "$artifacts/$python_plugin" "$stage/lib/"
+        fi
     )
     if [ -d "$src/runtime/python" ]; then
         cp -R "$src/runtime/python" "$stage/runtime-py"

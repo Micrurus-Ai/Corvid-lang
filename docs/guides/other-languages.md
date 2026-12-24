@@ -23,7 +23,7 @@ agent main() -> Int:
     return numbers.gcd(18, 12)
 ```
 
-Write a path, such as `"./python/crunch"`, for a Python file of your own. Corvid checks what Python returns against the type you declared. [Calling Python](ffi-python.md) has the rest.
+Write a path, such as `"./python/crunch"`, for a Python file of your own. Corvid checks what Python returns against the type you declared. Declare `Result<T, String>` for a function that can fail, and its exception is an `Err`. [Calling Python](ffi-python.md) has the rest.
 
 This runs under `corvid run` and `corvid serve`. A built program refuses it for now, and says so.
 
@@ -53,7 +53,12 @@ The script acts as a signed-in person, with their session and CSRF token. It can
 corvid contract ts-client --out clients/generated
 ```
 
-This writes `types.ts` and `api.ts`. They import `@corvid/client`, which is **not on npm yet**. Copy [`sdk/typescript/client`](../../sdk/typescript/client/) from the Corvid repository into your project, and point your TypeScript `paths` or your bundler at it.
+This writes `types.ts` and `api.ts`. They import `@corvid-lang/client`, which is **not on npm yet**. Build it in a copy of the Corvid repository, then install its folder in your project:
+
+```sh
+(cd /path/to/Corvid-lang/sdk/typescript/client && npm ci && npm run build)
+npm install --install-links /path/to/Corvid-lang/sdk/typescript/client
+```
 
 An action that answers `Err` reaches TypeScript as a thrown `CorvidError`, with the app's own message in its `body`.
 

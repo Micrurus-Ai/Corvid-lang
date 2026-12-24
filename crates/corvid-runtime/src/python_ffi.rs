@@ -27,13 +27,15 @@ impl PythonRuntime {
         args: &[Value],
         policy: &PythonSandboxProfile,
     ) -> Result<Value, RuntimeError> {
-        self.call(module, None, function, args, policy, false)
+        self.call(module, None, function, args, policy, false)?.map_err(|raised| raised.failure)
     }
 
     /// `typed` decodes the result through Python's `json.dumps`, so a value
     /// that is not JSON-shaped is refused by Python's own encoder. `file` is
     /// the project's own Python file, which is loaded by its path; without
-    /// one, `module` is an installed module.
+    /// one, `module` is an installed module. The inner error is an
+    /// exception the function raised, which a declared `Result` can hold;
+    /// every other failure is the outer one.
     pub(crate) fn call(
         &self,
         module: &str,
@@ -42,19 +44,31 @@ impl PythonRuntime {
         args: &[Value],
         policy: &PythonSandboxProfile,
         typed: bool,
-    ) -> Result<Value, RuntimeError> {
+    ) -> Result<Result<Value, PythonRaised>, RuntimeError> {
         // The policy knows Python's own modules by name. A project's file is
         // not one of them, whatever it is called.
         if file.is_none() {
             policy.check_call(module, function)?;
         }
         let request = json!({"op": "call", "module": module, "file": file.map(|file| file.to_string_lossy()), "function": function, "args": args, "typed": typed});
-        python_plugin::request(&request)?.map_err(|error| RuntimeError::PythonFailed {
-            module: error.module,
-            function: error.function,
-            traceback: error.traceback,
-        })
+        let error = match python_plugin::request(&request)? {
+            Ok(value) => return Ok(Ok(value)),
+            Err(error) => error,
+        };
+        let failure = RuntimeError::PythonFailed { module: error.module, function: error.function, traceback: error.traceback };
+        match error.raised {
+            Some(line) => Ok(Err(PythonRaised { line, failure })),
+            None => Err(failure),
+        }
     }
+}
+
+/// An exception a Python function raised.
+pub(crate) struct PythonRaised {
+    /// In one line, as Python prints it: `ValueError: the text`.
+    pub line: String,
+    /// The same as a failure of the run, with the traceback.
+    pub failure: RuntimeError,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

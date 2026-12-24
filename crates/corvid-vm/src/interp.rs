@@ -2171,7 +2171,6 @@ impl<'ir> Interpreter<'ir> {
         result_ty: &Type,
         span: Span,
     ) -> Result<ExprFlow, InterpError> {
-       
         // Evaluate args eagerly (left to right) before any external call.
         let mut arg_values = Vec::with_capacity(args.len());
         // In a test: the fallback's answer among a calc's arguments. One
@@ -2506,6 +2505,11 @@ impl<'ir> Interpreter<'ir> {
                             member: &python.member,
                             file: python.file.as_deref(),
                             effects: &tool.effect_names,
+                            returns: match result_decode_ty {
+                                Type::Result(_, error) if **error == Type::String => corvid_runtime::PythonReturns::ResultWithText,
+                                Type::Result(..) => corvid_runtime::PythonReturns::Result,
+                                _ => corvid_runtime::PythonReturns::Value,
+                            },
                         };
                         self.runtime
                             .call_imported_python(call, json_args, revealed)
@@ -2732,7 +2736,6 @@ impl<'ir> Interpreter<'ir> {
                 sub.bind_params(agent, arg_values)?;
                 // The call is a frame in the run's trace: it appears, with
                 // its steps nested under it, once it records a step.
-               
                 let tracer = self.runtime.tracer().clone();
                 let result = corvid_runtime::agent_frames::within_agent(&tracer, callee_name, sub.run_body(agent))
                     .await

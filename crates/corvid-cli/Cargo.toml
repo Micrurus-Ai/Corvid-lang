@@ -64,6 +64,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 corvid-test-paths = { workspace = true }
+# The tiny local models a test writes, so no provider is called.
+corvid-models = { workspace = true }
 cc = "1"
 tempfile = { workspace = true }
 target-lexicon = "0.13"

@@ -1,10 +1,11 @@
-use super::expr::require_bool;
+use super::expr::{require_bool, require_int};
 use super::{Flow, Interpreter};
 use crate::errors::{InterpError, InterpErrorKind};
 use super::expr::eval_binop;
 use crate::step::{StepAction, StepEvent, StmtKind};
 use crate::value::{StreamChunk, StreamValue, Value};
 use super::stack_room::WithStackRoom;
+use async_recursion::async_recursion;
 use corvid_ast::{BackpressurePolicy, Span};
 use corvid_ir::{IrAgent, IrBlock, IrExpr, IrExprKind, IrPathSeg, IrStmt};
 use corvid_types::Type;
@@ -12,7 +13,6 @@ use std::sync::Arc;
 
 impl<'ir> Interpreter<'ir> {
     pub(super) async fn run_body(&mut self, agent: &'ir IrAgent) -> Result<Value, InterpError> {
-       
         // Entering a body is a round of a calc rule's budget.
         self.spend_round(agent.span)?;
         let risk = self.ir.actions.iter()
@@ -26,7 +26,6 @@ impl<'ir> Interpreter<'ir> {
         if matches!(&agent.return_ty, Type::Stream(_)) {
             return self.spawn_stream_agent(agent).await;
         }
-       
         let saved_budget = self.cost_budget;
         let saved_used = self.cost_used;
         let saved_enclosing = self.enclosing_budgets.len();
@@ -331,7 +330,6 @@ impl<'ir> Interpreter<'ir> {
         block: &'ir IrBlock,
     ) -> WithStackRoom<'a, Result<Flow, InterpError>> {
         WithStackRoom(Box::pin(async move {
-           
             let depth = self.env.approval_depth();
             let mut flow = Ok(Flow::Normal);
             for stmt in &block.stmts {
@@ -345,8 +343,41 @@ impl<'ir> Interpreter<'ir> {
         }))
     }
 
-    fn eval_stmt<'a>(&'a mut self, stmt: &'ir IrStmt) -> futures::future::BoxFuture<'a, Result<Flow, InterpError>> {
+    /// `for n in range(start, end)`, counted with no list
+    /// (`corvid_ir::counted_range`). A method of its own, boxed, so its
+    /// state does not add to every statement's: a run that nests deeply
+    /// keeps the stack it had.
+    #[async_recursion]
+    async fn eval_counted_for(
+        &mut self,
+        var_local: corvid_resolve::LocalId,
+        start: &'ir IrExpr,
+        end: &'ir IrExpr,
+        body: &'ir IrBlock,
+        span: Span,
+    ) -> Result<Flow, InterpError> {
+        let start = match self.eval_expr(start).await?.into_value() {
+            Ok(v) => require_int(&v, start.span)?,
+            Err(v) => return Ok(Flow::Return(v)),
+        };
+        let end = match self.eval_expr(end).await?.into_value() {
+            Ok(v) => require_int(&v, end.span)?,
+            Err(v) => return Ok(Flow::Return(v)),
+        };
+        self.stream_locals.remove(&var_local);
+        for n in start..end {
+            self.spend_round(span)?;
+            self.env.bind(var_local, Value::Int(n));
+            match self.eval_block(body).await? {
+                Flow::Normal | Flow::Continue => continue,
+                Flow::Break => return Ok(Flow::Normal),
+                Flow::Return(v) => return Ok(Flow::Return(v)),
+            }
+        }
+        Ok(Flow::Normal)
+    }
 
+    fn eval_stmt<'a>(&'a mut self, stmt: &'ir IrStmt) -> futures::future::BoxFuture<'a, Result<Flow, InterpError>> {
         boxed_arms! { stmt =>
             IrStmt::Let {
                 local_id,
@@ -464,6 +495,11 @@ impl<'ir> Interpreter<'ir> {
                 span,
                 ..
             } => {
+                // `for n in range(start, end)` counts, holding no list, as a
+                // built program counts it (`corvid_ir::counted_range`).
+                if let Some((start, end)) = corvid_ir::counted_range(iter) {
+                    return self.eval_counted_for(*var_local, start, end, body, *span).await;
+                }
                 let iter_val = match self.eval_expr(iter).await?.into_value() {
                     Ok(v) => v,
                     Err(v) => return Ok(Flow::Return(v)),

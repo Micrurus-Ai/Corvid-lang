@@ -10,7 +10,11 @@
 //! ([`FETCH_HEADERS_ENV`]). Both call this from
 //! `crate::page_look::with_the_look_it_declares`.
 
-use crate::page_language::start_tag_name_end;
+//!
+//! Every tag here is read as a browser reads it (`crate::page_tags`): in
+//! any case, and never inside a script's or a style's text or a comment.
+
+use crate::page_tags::{end_tag_start, start_tag_name_end, tag_end};
 
 /// The request headers that say a script fetched the page, lower case: a
 /// browser's `Sec-Fetch-Dest`, and htmx's `HX-Request`.
@@ -167,22 +171,18 @@ fn head_length(rest: &str) -> usize {
         if !IN_A_HEAD.contains(&name.as_str()) {
             return at;
         }
-        let Some(end) = tag_end(after_open) else { return rest.len() };
-        at += 1 + end;
-        if WITH_CONTENTS.contains(&name.as_str()) {
-            let Some(close) = end_tag_start(&rest[at..], &name) else { return rest.len() };
-            at += close;
-            let Some(end) = tag_end(&rest[at + 1..]) else { return rest.len() };
+        if !WITH_CONTENTS.contains(&name.as_str()) {
+            let Some(end) = tag_end(after_open) else { return rest.len() };
             at += 1 + end;
+            continue;
         }
+        // Read from the element's own start tag, so a script's or a
+        // style's text, even one that reads like a tag, is its text.
+        let Some(close) = end_tag_start(past_space, &name) else { return rest.len() };
+        at += close;
+        let Some(end) = tag_end(&rest[at + 1..]) else { return rest.len() };
+        at += 1 + end;
     }
-}
-
-/// Where the first `</name>` end tag starts, read in any case; a longer
-/// name that begins with it (`</header>` for `head`) is not it. `name` is
-/// lower case.
-fn end_tag_start(document: &str, name: &str) -> Option<usize> {
-    start_tag_name_end(document, &format!("/{name}")).map(|name_end| name_end - name.len() - "</".len())
 }
 
 /// The document after its doctype and the white space and comments around
@@ -225,12 +225,11 @@ fn title_of(part: &str) -> Option<String> {
 
 /// The inside of the part's first `h1` to `h6` element.
 fn first_heading(part: &str) -> Option<&str> {
-    let lower = part.to_ascii_lowercase();
     let (level, name_end) = (1..=6)
         .filter_map(|level| start_tag_name_end(part, &format!("h{level}")).map(|end| (level, end)))
         .min_by_key(|(_, end)| *end)?;
     let inside = name_end + tag_end(&part[name_end..])?;
-    let close = lower[inside..].find(&format!("</h{level}")).map_or(part.len(), |at| inside + at);
+    let close = end_tag_start(&part[inside..], &format!("h{level}")).map_or(part.len(), |at| inside + at);
     Some(&part[inside..close])
 }
 
@@ -249,17 +248,16 @@ fn shown(html: &str) -> String {
             continue;
         }
         let name: String = from[1..].chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
-        let Some(end) = ["script", "style", "template"].contains(&name.as_str()).then(|| tag_end(&from[1..])).flatten() else {
+        if !["script", "style", "template"].contains(&name.as_str()) || tag_end(&from[1..]).is_none() {
             kept.push('<');
             rest = &from[1..];
             continue;
-        };
+        }
         // Past the element's end tag, or to the end when it has none, as a
-        // browser reads it.
-        let inside = &from[1 + end..];
-        let close = format!("</{name}");
-        rest = match inside.to_ascii_lowercase().find(&close) {
-            Some(at) => tag_end(&inside[at + 1..]).map_or("", |tag| &inside[at + 1 + tag..]),
+        // browser reads it: read from its own start tag, so its text is
+        // never taken for its end.
+        rest = match end_tag_start(from, &name) {
+            Some(at) => tag_end(&from[at + 1..]).map_or("", |tag| &from[at + 1 + tag..]),
             None => "",
         };
         kept.push(' ');
@@ -302,22 +300,6 @@ fn text_of(html: &str) -> String {
 const PHRASING: &[&str] = &[
     "a", "abbr", "b", "bdi", "bdo", "cite", "code", "data", "dfn", "em", "i", "kbd", "mark", "q", "s", "samp", "small", "span", "strong", "sub", "sup", "time", "u", "var",
 ];
-
-/// Where a tag ends, read from just after its `<`: past the `>` that is not
-/// inside a quoted value. `None` when it never ends.
-fn tag_end(after_open: &str) -> Option<usize> {
-    let mut quote = None;
-    for (at, c) in after_open.char_indices() {
-        match (quote, c) {
-            (Some(open), c) if c == open => quote = None,
-            (Some(_), _) => {}
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '>') => return Some(at + 1),
-            (None, _) => {}
-        }
-    }
-    None
-}
 
 /// Whether some text begins with a doctype, read in any case. It is read
 /// by letters, so text whose ninth byte falls inside a letter is never
