@@ -724,10 +724,7 @@ impl<'ir> Interpreter<'ir> {
                 let Type::Embedding(of) = ty else {
                     return Err(format!("an embedding where the column holds {}", self.ir.type_name(ty)));
                 };
-                let corvid_models::TensorData::Float32(values) = &tensor.data else {
-                    return Err(format!("a `{}` embedding holds numbers that are not 32-bit floats", of.model));
-                };
-                DbValue::Bytes(corvid_runtime::embedding_column::encode(&self.embedding_identity(&of.model)?, values)?)
+                corvid_runtime::embedding_column::column_value(&of.model, &self.embedding_identity(&of.model)?, &tensor)?
             }
             (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), self.ir.type_name(ty))),
         })
@@ -756,23 +753,20 @@ impl<'ir> Interpreter<'ir> {
             (ColumnKind::Boolean, DbValue::Integer(n)) => Value::Bool(n != 0),
             (kind, DbValue::Text(text)) if kind.is_exact_text() => exact_value(kind, &text)?,
             (ColumnKind::Bytes, DbValue::Bytes(bytes)) => Value::Bytes(corvid_crypto::Bytes::from(bytes)),
-            // On Postgres, pgvector's text form; the column's model was
-            // checked when the table was first used (embeddings E3b).
-            (ColumnKind::Embedding { dimension }, DbValue::Text(text)) => {
-                let Type::Embedding(of) = ty else {
+            // Corvid's stored form, or pgvector's text form on Postgres, whose
+            // column's model was checked when the table was first used
+            // (embeddings E3b). An optional column's value is its payload's.
+            (ColumnKind::Embedding { dimension }, column @ (DbValue::Text(_) | DbValue::Bytes(_))) => {
+                let held = match ty {
+                    Type::Option(inner) => untainted(inner),
+                    ty => ty,
+                };
+                let Type::Embedding(of) = held else {
                     return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
-                let values = corvid_runtime::embedding_column::parse_vector_text(&text, &of.model, dimension)?;
-                let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
-                Value::Tensor(Arc::new(tensor))
-            }
-            (ColumnKind::Embedding { dimension }, DbValue::Bytes(bytes)) => {
-                let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
-                };
-                let values = corvid_runtime::embedding_column::decode(&bytes, &of.model, &self.embedding_identity(&of.model)?, dimension)?;
-                let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
-                Value::Tensor(Arc::new(tensor))
+                let identity = self.embedding_identity(&of.model)?;
+                let vector = corvid_runtime::embedding_column::vector_from_column(&of.model, &identity, dimension, column)?;
+                Value::Tensor(Arc::new(vector))
             }
             (_, column) => {
                 return Err(format!("the database holds {column:?} where the declaration says {}", self.ir.type_name(ty)))
