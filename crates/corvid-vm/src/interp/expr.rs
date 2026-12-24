@@ -159,7 +159,8 @@ fn float_arith(op: BinaryOp, a: f64, b: f64, _span: Span) -> Result<f64, InterpE
         Sub => a - b,
         Mul => a * b,
         Div => a / b,
-        Mod => a % b,
+        // The exact remainder a built program computes too.
+        Mod => corvid_runtime::number_methods::float_rem(a, b),
         _ => unreachable!("non-arithmetic op routed here"),
     })
 }

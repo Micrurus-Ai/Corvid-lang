@@ -9,7 +9,7 @@ from typing import Iterator as _Iterator
 class CorvidHTTPError(Exception):
     """A refusal outside the operation's declared Result."""
 
-    def __init__(self, status: int, body: Any):
+    def __init__(self, status: int, body: Any) -> None:
         self.status = status
         self.body = body
         super().__init__(f"HTTP {status}")
@@ -21,13 +21,13 @@ class CorvidApprovalPending:
 
 
 class _NoRedirect(_http.HTTPRedirectHandler):
-    def redirect_request(self, *args):
+    def redirect_request(self, req: Any, fp: Any, code: Any, msg: Any, headers: Any, newurl: Any) -> None:
         return None
 
 
-def _text(value):
+def _text(value: Any) -> str:
     if isinstance(value, dict) and "variant" in value and not value.get("fields"):
-        return value["variant"]
+        return str(value["variant"])
     if isinstance(value, str):
         return value
     if isinstance(value, (bool, float, int)):
@@ -35,8 +35,8 @@ def _text(value):
     raise WireError("Expected a text field or a choice without fields")
 
 
-def _fields(record, name):
-    pairs = []
+def _fields(record: Any, name: str) -> str:
+    pairs: list[tuple[str, str]] = []
     for field, _, ty in _RECORDS[name][1]:
         value = _encode(ty, getattr(record, field))
         if value is not None:
@@ -45,17 +45,17 @@ def _fields(record, name):
     return _url.urlencode(pairs)
 
 
-def _segment(value):
+def _segment(value: Any) -> str:
     text = _text(value)
     if text in ("", ".", ".."):
         raise ValueError("A path value cannot be empty, . or ..")
     return _url.quote(text, safe="")
 
 
-def _chunks(response, item_type):
+def _chunks(response: Any, item_type: str) -> _Iterator[Any]:
     with response:
         event = ""
-        data = []
+        data: list[str] = []
         for raw in response:
             line = raw.decode("utf-8").rstrip("\r\n")
             if line.startswith("event:"):
@@ -78,7 +78,7 @@ class CorvidClient:
     """Call the routes and actions at one server using an existing session."""
 
     def __init__(self, base_url: str, *, session: Optional[str] = None,
-                 csrf: Optional[str] = None, timeout: Optional[float] = None):
+                 csrf: Optional[str] = None, timeout: Optional[float] = None) -> None:
         self._base = base_url.rstrip("/")
         self._timeout = timeout
         self._opener = _http.build_opener(_NoRedirect())
@@ -92,8 +92,8 @@ class CorvidClient:
                 self._headers["Cookie"] += "; corvid_csrf=" + csrf
                 self._headers["X-CSRF-Token"] = csrf
 
-    def _call(self, method, path, output, *, query=None, body=None,
-              media=None, reply=None):
+    def _call(self, method: str, path: str, output: str, *, query: Optional[str] = None,
+              body: Any = None, media: Optional[str] = None, reply: Optional[str] = None) -> Any:
         headers = self._headers.copy()
         if query:
             path += "?" + query

@@ -35,9 +35,26 @@ pub enum NumberText {
 /// The most digits a whole number an `Int` holds has.
 const MOST_INT_DIGITS: i128 = 19;
 
-/// What `text` is, read as `-digits[.digits][(e|E)[+|-]digits]`. Leading
-/// zeros are allowed, as a query's `007` is the number 7.
+/// `text` with its one leading `+` taken off, the sign a person writes
+/// before a number; `None` when a second sign follows it (`++7`, `+-7`),
+/// which is not a number. Text with no `+` is given back as it is. Every
+/// reading of a number's text, a whole number's and a `Float`'s, takes
+/// the sign through this one step
+/// (docs/proposals/text-never-reads-as-nan-or-infinity.md).
+pub fn without_a_leading_plus(text: &str) -> Option<&str> {
+    match text.strip_prefix('+') {
+        Some(unsigned) if unsigned.starts_with(['+', '-']) => None,
+        Some(unsigned) => Some(unsigned),
+        None => Some(text),
+    }
+}
+
+/// What `text` is, read as `[+|-]digits[.digits][(e|E)[+|-]digits]`.
+/// Leading zeros are allowed, as a query's `007` is the number 7.
 pub fn read(text: &str) -> NumberText {
+    let Some(text) = without_a_leading_plus(text) else {
+        return NumberText::NotANumber;
+    };
     let (negative, unsigned) = match text.strip_prefix('-') {
         Some(rest) => (true, rest),
         None => (false, text),
@@ -105,16 +122,23 @@ pub enum FloatText {
     /// A number that is not zero but is too near zero for a `Float`, which
     /// would read as zero: `1e-500`, `-2e-324`.
     TooNearZero,
-    /// Not the text of a number: `two`, `inf`, `nan`, `+5`.
+    /// Not the text of a number: `two`, `inf`, `nan`, `++5`.
     NotANumber,
 }
 
-/// What a `Float` reads `text` as. A leading `+`, and words such as `inf`
-/// or `nan`, are not a number. Whether a number that reads as zero was
-/// zero is decided from its digits, never from the float, which is the
-/// very thing that lost it (docs/proposals/a-float-too-small-to-hold-is-refused.md).
+/// What a `Float` reads `text` as: every reading of outside text into a
+/// `Float` (a query, a form, a path, a flag, `parse_float`, an answer to
+/// `ask`) calls this one. One leading `+` is a sign; a second sign, and
+/// words such as `inf` or `nan`, are not a number, so text never reads as
+/// NaN or an infinity (docs/proposals/text-never-reads-as-nan-or-infinity.md).
+/// Whether a number that reads as zero was zero is decided from its
+/// digits, never from the float, which is the very thing that lost it
+/// (docs/proposals/a-float-too-small-to-hold-is-refused.md).
 pub fn float(text: &str) -> FloatText {
-    if text.starts_with('+') || !text.bytes().any(|byte| byte.is_ascii_digit()) {
+    let Some(text) = without_a_leading_plus(text) else {
+        return FloatText::NotANumber;
+    };
+    if !text.bytes().any(|byte| byte.is_ascii_digit()) {
         return FloatText::NotANumber;
     }
     let Ok(value) = text.parse::<f64>() else {
@@ -213,14 +237,46 @@ mod tests {
         for large in ["1e400", "-1e400", "1.8e308"] {
             assert_eq!(float(large), FloatText::TooLarge, "`{large}`");
         }
-        for text in ["", "two", "inf", "-inf", "infinity", "nan", "NaN", "+5", "1e", "1.2.3"] {
+        for text in ["", "two", "inf", "-inf", "+inf", "infinity", "-Infinity", "INF", "nan", "NaN", "-nan", "+nan", "1e", "1.2.3", " 5"] {
+            assert_eq!(float(text), FloatText::NotANumber, "`{text}`");
+        }
+    }
+
+    /// One leading `+` is a number's sign, as a person writes it
+    /// (docs/proposals/text-never-reads-as-nan-or-infinity.md); a second
+    /// sign, or a `+` with nothing a number after it, is not a number.
+    #[test]
+    fn a_float_takes_one_leading_plus() {
+        assert_eq!(float("+5"), FloatText::Holds(5.0));
+        assert_eq!(float("+2.5"), FloatText::Holds(2.5));
+        assert_eq!(float("+.5"), FloatText::Holds(0.5));
+        assert_eq!(float("+0"), FloatText::Holds(0.0));
+        assert_eq!(float("+1e-320"), FloatText::Holds(1e-320));
+        assert_eq!(float("+1e400"), FloatText::TooLarge);
+        assert_eq!(float("+1e-500"), FloatText::TooNearZero);
+        for text in ["+", "++5", "+-5", "-+5", "+ 5", "+inf", "+nan"] {
             assert_eq!(float(text), FloatText::NotANumber, "`{text}`");
         }
     }
 
     #[test]
     fn text_that_is_not_a_number_is_said_to_be_none() {
-        for text in ["", "-", "two", "+5", "5.", ".5", "1e", "1e+", "1.2.3", " 5", "0x10", "1_000"] {
+        for text in ["", "-", "two", "5.", ".5", "1e", "1e+", "1.2.3", " 5", "0x10", "1_000"] {
+            assert_eq!(read(text), NumberText::NotANumber, "`{text}`");
+        }
+    }
+
+    /// A whole number takes one leading `+` as a `Float` does, through the
+    /// same step (docs/proposals/text-never-reads-as-nan-or-infinity.md);
+    /// a second sign, or a `+` alone, is not a number.
+    #[test]
+    fn a_whole_number_takes_one_leading_plus() {
+        assert_eq!(read("+7"), NumberText::Whole(7, Written::Plain));
+        assert_eq!(read("+7.0"), NumberText::Whole(7, Written::WithAPoint));
+        assert_eq!(read("+1e2"), NumberText::Whole(100, Written::WithAnExponent));
+        assert_eq!(read("+0"), NumberText::Whole(0, Written::Plain));
+        assert_eq!(read("+1.5"), NumberText::Fraction);
+        for text in ["+", "++7", "+-7", "-+7", "+ 7"] {
             assert_eq!(read(text), NumberText::NotANumber, "`{text}`");
         }
     }

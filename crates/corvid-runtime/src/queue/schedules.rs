@@ -16,17 +16,13 @@ impl DurableQueueRuntime {
                 "std.queue schedule task must not be empty".to_string(),
             ));
         }
+        let budget_usd = checked_dollar_amount("schedule budget_usd", manifest.budget_usd)?;
         let now = now_ms();
         let payload_json = serde_json::to_string(&manifest.payload).map_err(|err| {
             RuntimeError::Other(format!(
                 "failed to serialize durable schedule payload: {err}"
             ))
         })?;
-        let budget_usd = if manifest.budget_usd.is_finite() && manifest.budget_usd > 0.0 {
-            manifest.budget_usd
-        } else {
-            0.0
-        };
         let created_ms = if manifest.created_ms == 0 {
             now
         } else {

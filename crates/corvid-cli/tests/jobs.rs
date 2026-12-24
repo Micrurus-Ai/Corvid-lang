@@ -1390,3 +1390,53 @@ fn a_jobs_retries_come_from_the_flag_else_the_agents_retry_else_none() {
     assert_eq!(enqueue("nightly", &["--source", src, "--max-retries", "1"]), "max_retries: 1", "the flag wins");
     assert_eq!(enqueue("nightly", &[]), "max_retries: 0", "without the program, none");
 }
+
+/// A dollar amount given to `corvid jobs` that is negative, NaN or
+/// infinite used to be stored as zero, or for a loop's spend limit dropped
+/// so the loop ran with no limit. Each flag refuses it by name, exits with
+/// a failure, and stores nothing.
+#[test]
+fn jobs_refuse_a_dollar_amount_that_is_not_zero_or_more() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("jobs.sqlite");
+    let state_arg = state.to_str().unwrap();
+    let run = |args: &[&str]| Command::new(corvid_bin()).args(args).output().expect("run corvid jobs");
+
+    let refused = run(&["jobs", "enqueue", "--state", state_arg, "--task", "brief", "--budget-usd=NaN"]);
+    assert!(!refused.status.success(), "a NaN budget was accepted");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("std.queue job budget_usd must be a number of dollars, zero or more, such as 0.25; NaN is not"),
+        "{stderr}"
+    );
+
+    let refused = run(&[
+        "jobs", "schedule", "add", "--state", state_arg, "--id", "nightly", "--cron", "0 2 * * *", "--zone",
+        "UTC", "--task", "nightly", "--budget-usd=inf",
+    ]);
+    assert!(!refused.status.success(), "an infinite schedule budget was accepted");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("std.queue schedule budget_usd must be a number of dollars"), "{stderr}");
+
+    let enqueued = run(&["jobs", "enqueue", "--state", state_arg, "--task", "brief"]);
+    assert!(enqueued.status.success(), "{}", String::from_utf8_lossy(&enqueued.stderr));
+    let refused = run(&["jobs", "loop", "limits", "--state", state_arg, "--job", "job_1", "--max-spend-usd=-1"]);
+    assert!(!refused.status.success(), "a negative spend limit was accepted");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        stderr.contains("std.queue loop limit max_spend_usd must be a number of dollars, zero or more, such as 0.25; -1 is not"),
+        "{stderr}"
+    );
+    let refused = run(&[
+        "jobs", "loop", "record", "--state", state_arg, "--job", "job_1", "--spend-usd=NaN", "--actor", "worker-a",
+    ]);
+    assert!(!refused.status.success(), "a NaN step spend was accepted");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("std.queue loop usage spend_usd must be a number of dollars"), "{stderr}");
+
+    let conn = Connection::open(&state).expect("open jobs db");
+    let jobs: i64 = conn.query_row("select count(*) from queue_jobs", [], |row| row.get(0)).unwrap();
+    let schedules: i64 = conn.query_row("select count(*) from queue_schedules", [], |row| row.get(0)).unwrap();
+    let limits: i64 = conn.query_row("select count(*) from queue_job_loop_limits", [], |row| row.get(0)).unwrap();
+    assert_eq!((jobs, schedules, limits), (1, 0, 0));
+}

@@ -325,12 +325,23 @@ impl DecisionServer for Deciding<'_> {
     }
 
     async fn run(&self, held: Held, approver: Arc<GrantedApprover>) -> Ran {
+        // A held upload is read back from its kept file, checked against
+        // its SHA-256 first: the run never goes ahead on other bytes.
+        let read = match self.dir.as_deref() {
+            Some(dir) => crate::kept_uploads::read_back_all(dir, held.arguments),
+            None => Ok((held.arguments, Vec::new())),
+        };
+        let (arguments, kept) = match read {
+            Ok(read) => read,
+            Err(detail) => return Ran::Failed { detail },
+        };
         let run = HeldRun {
             handler: held.agent.clone(),
-            arguments: held.arguments,
+            arguments,
             granted: approver.calls().to_vec(),
             next_id: approver.next_id().to_string(),
             check: false,
+            kept,
         };
         let (status, stdout, grants) = match self.run_held(&run) {
             Ok(ran) => ran,
@@ -403,7 +414,8 @@ impl Deciding<'_> {
         if takes != held.arguments.len() {
             return Err(changed(format!("`{agent}` now takes {takes} arguments, not {}", held.arguments.len())));
         }
-        let run = HeldRun { handler: agent.clone(), arguments: held.arguments.clone(), granted: Vec::new(), next_id: String::new(), check: true };
+        let arguments = held.arguments.iter().map(crate::kept_uploads::as_run_argument).collect();
+        let run = HeldRun { handler: agent.clone(), arguments, granted: Vec::new(), next_id: String::new(), check: true, kept: Vec::new() };
         let (_, stdout, _) = self.run_held(&run).map_err(CannotRestore::Store)?;
         match stdout.lines().find_map(|line| serde_json::from_str::<HeldCheck>(line).ok()) {
             Some(HeldCheck { changed: None }) => Ok(()),

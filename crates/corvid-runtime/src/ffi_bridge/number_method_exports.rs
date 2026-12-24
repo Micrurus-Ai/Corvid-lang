@@ -16,6 +16,12 @@ pub extern "C" fn corvid_float_pow(base: f64, exponent: f64) -> f64 {
     crate::number_methods::float_pow(base, exponent)
 }
 
+/// `a % b` on two `Float`s, the exact remainder the interpreter computes.
+#[no_mangle]
+pub extern "C" fn corvid_float_rem(dividend: f64, divisor: f64) -> f64 {
+    crate::number_methods::float_rem(dividend, divisor)
+}
+
 /// What a number method that failed says in a built program: its sentence
 /// from [`crate::number_methods`], then the line, as an overflowing `+`
 /// says it. Held for the host inside a library call that tests next

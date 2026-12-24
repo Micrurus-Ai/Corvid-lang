@@ -300,9 +300,9 @@ identity users:
     roles:
         reviewer: "approvals.decide"
 
-agent keep(name: String) -> Int:
-    approve KeepUpload(name)
-    return 1
+agent ticks() -> Stream<Int>:
+    approve Follow(1)
+    yield 1
 
 traces: none
 
@@ -310,20 +310,19 @@ server hooks:
     route GET "/hooks" -> json String:
         return "ok"
 
-    @approval(role: "reviewer", risk: "upload", data: "internal", expires_ms: 900000, max_cost_usd: $0.0, irreversible: false)
-    @upload(max_mb: 8, mime: "text/plain")
-    route POST "/hooks" body Upload<Text> -> json Int requires authenticated:
-        return keep(body.filename())
+    @approval(role: "reviewer", risk: "follow", data: "internal", expires_ms: 900000, max_cost_usd: $0.0, irreversible: false)
+    route POST "/hooks" -> json Stream<Int> requires authenticated:
+        return ticks()
 "#,
     );
     let out = build_server(dir.path(), &source);
-    assert!(!out.status.success(), "the build should refuse an upload behind `@approval`");
+    assert!(!out.status.success(), "the build should refuse a stream behind `@approval`");
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let said = format!("{stdout}{stderr}");
     assert!(said.contains("cannot be built as a server yet"), "{said}");
     assert!(said.contains("route `POST /hooks`"), "{said}");
-    assert!(said.contains("an upload behind `@approval`"), "{said}");
+    assert!(said.contains("a route behind `@approval` that answers a stream"), "{said}");
     assert!(said.contains("corvid serve"), "{said}");
     assert!(!said.contains("route `GET /hooks`"), "only the refused route is named: {said}");
 }

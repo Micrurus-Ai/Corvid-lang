@@ -318,12 +318,12 @@ pub(super) fn with_run_header(state: &ServeState, runtime: &Runtime, mut respons
     response
 }
 
-/// The request an approval holds, as one text: the route or action, the
-/// person, and the input as sent, each argument in its lossless encoding.
-/// Two requests are the same request exactly when these texts are equal.
+/// The request an approval holds, as one text
+/// (`corvid_runtime::queue_approver::request_identity`), each argument in
+/// its lossless encoding.
 fn request_identity(label: &str, enforced: &EnforcedRouteActor, args: &[Value]) -> String {
     let input: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
-    serde_json::json!({ "call": label, "person": enforced.actor.id, "input": input }).to_string()
+    corvid_runtime::queue_approver::request_identity(label, &enforced.actor.id, &input)
 }
 
 fn approval_runtime(

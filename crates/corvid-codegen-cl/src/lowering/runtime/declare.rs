@@ -694,6 +694,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let float_min = float_pair("corvid_float_min")?;
     let float_max = float_pair("corvid_float_max")?;
     let float_pow = float_pair("corvid_float_pow")?;
+    let float_rem = float_pair("corvid_float_rem")?;
     // `sqrt`, which can stop: the number, then the line.
     let mut sqrt_sig = module.make_signature();
     sqrt_sig.params.push(AbiParam::new(F64));
@@ -1342,6 +1343,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         float_min,
         float_max,
         float_pow,
+        float_rem,
         int_abs,
         int_pow,
         float_sqrt,

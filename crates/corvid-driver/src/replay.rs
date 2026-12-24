@@ -42,7 +42,7 @@ use corvid_runtime::{
     ReplayMutationReport, Runtime, RuntimeBuilder, StdinApprover,
 };
 use corvid_trace_schema::{read_events_from_path, validate_supported_schema, TraceEvent};
-use corvid_vm::{json_to_value, Value};
+use corvid_vm::{json_to_argument, Value};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -299,11 +299,11 @@ fn convert_json_args(
         ir.types.iter().map(|t| (t.id, t)).collect();
     let mut out = Vec::with_capacity(json_args.len());
     for (json, param) in json_args.iter().zip(agent.params.iter()) {
-        let value = json_to_value(json.clone(), &param.ty, &types_by_id).map_err(|err| {
+        let value = json_to_argument(&param.name, json.clone(), &param.ty, &types_by_id).map_err(|err| {
             anyhow!(
-                "failed to convert recorded arg for `{}: {:?}`: {err}",
+                "the trace's argument `{}: {}` does not read as its type ({err}); the program may have changed since the run was recorded",
                 param.name,
-                param.ty
+                param.ty.display_name()
             )
         })?;
         out.push(value);
