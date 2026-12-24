@@ -22,25 +22,17 @@
 //! file turns the interpreter's values into what is stored, and back.
 
 use std::collections::HashMap;
-<<<<<<< HEAD
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-=======
-use std::path::Path;
 use std::sync::{Arc, Mutex};
->>>>>>> origin/main
 
 use corvid_ir::{IrAgent, IrType};
 use corvid_resolve::DefId;
 use corvid_runtime::held_record::{CallRecordStore, RecordsInMemory};
 use corvid_runtime::held_requests::{unstorable, HeldRequestStore};
-<<<<<<< HEAD
 use corvid_runtime::held_upload::HeldUpload;
 use corvid_runtime::kept_uploads::{self, Content, KeptUploads, GONE_OR_CHANGED};
 use corvid_runtime::upload_reading::UploadContent;
 use corvid_types::Type;
-=======
->>>>>>> origin/main
 use corvid_vm::Value;
 
 use super::upload_body::{upload_value, HELD_FILE_FIELD};
@@ -90,45 +82,29 @@ pub(super) use corvid_runtime::approval_decisions::CannotRestore;
 
 pub(super) struct HeldRequests {
     memory: Mutex<HashMap<String, HeldRequest>>,
-<<<<<<< HEAD
-    disk: Option<(HeldRequestStore, PathBuf)>,
-=======
     /// The records of requests held in memory.
     memory_records: Arc<RecordsInMemory>,
     disk: Option<Arc<HeldRequestStore>>,
->>>>>>> origin/main
+    /// The data directory the store is in, whose `kept_uploads/` holds
+    /// the files of held uploads.
+    dir: Option<PathBuf>,
 }
 
 impl HeldRequests {
     pub(super) fn in_memory() -> Self {
-        Self { memory: Mutex::default(), memory_records: Arc::default(), disk: None }
+        Self { memory: Mutex::default(), memory_records: Arc::default(), disk: None, dir: None }
     }
 
-<<<<<<< HEAD
-    /// The store in `dir`, beside the approval queue. A kept file that no
-    /// held request names, left by a server that stopped between keeping
-    /// it and holding its request, is removed once it is an hour old.
-    pub(super) fn open(dir: &Path) -> Result<Self, String> {
-        let store = HeldRequestStore::open(dir)?;
-        store.sweep_kept();
-        Ok(Self { memory: Mutex::default(), disk: Some((store, dir.to_path_buf())) })
-    }
-
-    /// Hold `args` for `agent` under `approval_id`. An upload's file is
-    /// kept before the row naming it is written, and deleted again if the
-    /// row cannot be.
-    pub(super) fn hold(&self, approval_id: &str, agent: &IrAgent, args: &[Value]) -> Result<(), CannotHold> {
-        let Some((disk, dir)) = &self.disk else {
-            self.memory.lock().unwrap().insert(
-                approval_id.to_string(),
-                HeldRequest { agent: agent.name.clone(), args: args.to_vec(), kept: Vec::new(), last_handler_error: None },
-=======
     /// The store in `dir`, beside the approval queue. Records a server
-    /// that stopped during a request's first run left behind are swept.
+    /// that stopped during a request's first run left behind are swept,
+    /// and so is a kept file no held request names, left by a server that
+    /// stopped between keeping it and holding its request, once it is an
+    /// hour old.
     pub(super) fn open(dir: &Path) -> Result<Self, String> {
         let disk = HeldRequestStore::open(dir)?;
         disk.sweep_records();
-        Ok(Self { memory: Mutex::default(), memory_records: Arc::default(), disk: Some(Arc::new(disk)) })
+        disk.sweep_kept();
+        Ok(Self { memory: Mutex::default(), memory_records: Arc::default(), disk: Some(Arc::new(disk)), dir: Some(dir.to_path_buf()) })
     }
 
     /// Where the records of what held requests did are kept: beside them.
@@ -157,13 +133,19 @@ impl HeldRequests {
     }
 
     /// Hold `args` for `agent` under `approval_id`, with the key its first
-    /// run recorded its calls under.
+    /// run recorded its calls under. An upload's file is kept before the
+    /// row naming it is written, and deleted again if the row cannot be.
     pub(super) fn hold(&self, approval_id: &str, agent: &IrAgent, args: &[Value], record_key: Option<&str>) -> Result<(), CannotHold> {
-        let Some(disk) = &self.disk else {
+        let (Some(disk), Some(dir)) = (&self.disk, &self.dir) else {
             self.memory.lock().unwrap().insert(
                 approval_id.to_string(),
-                HeldRequest { agent: agent.name.clone(), args: args.to_vec(), last_handler_error: None, record_key: record_key.map(str::to_string) },
->>>>>>> origin/main
+                HeldRequest {
+                    agent: agent.name.clone(),
+                    args: args.to_vec(),
+                    kept: Vec::new(),
+                    last_handler_error: None,
+                    record_key: record_key.map(str::to_string),
+                },
             );
             return Ok(());
         };
@@ -172,7 +154,6 @@ impl HeldRequests {
                 return Err(CannotHold::Parameter { name: param.name.clone(), reason });
             }
         }
-<<<<<<< HEAD
         let takes_an_upload = agent.params.iter().any(|param| matches!(param.ty, Type::Upload(_)));
         let kept = if takes_an_upload { Some(KeptUploads::open(dir).map_err(CannotHold::Store)?) } else { None };
         let mut encoded = Vec::with_capacity(args.len());
@@ -189,14 +170,10 @@ impl HeldRequests {
                 }
             }
         }
-        disk.hold(approval_id, &agent.name, encoded.clone()).map_err(|error| {
+        disk.hold_with_record(approval_id, &agent.name, encoded.clone(), record_key).map_err(|error| {
             delete_kept(kept.as_ref(), &encoded);
             CannotHold::Store(error)
         })
-=======
-        let encoded: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
-        disk.hold_with_record(approval_id, &agent.name, encoded, record_key).map_err(CannotHold::Store)
->>>>>>> origin/main
     }
 
     /// The request held under `approval_id`, its arguments read back
@@ -209,7 +186,7 @@ impl HeldRequests {
         agents: &[IrAgent],
         types: &[IrType],
     ) -> Option<Result<HeldRequest, CannotRestore>> {
-        let Some((disk, _)) = &self.disk else {
+        let Some(disk) = &self.disk else {
             return self.memory.lock().unwrap().get(approval_id).cloned().map(Ok);
         };
         let held = match disk.get(approval_id) {
@@ -235,7 +212,7 @@ impl HeldRequests {
         if kept.is_empty() {
             return Ok(args);
         }
-        let (_, dir) = self.disk.as_ref().ok_or_else(|| GONE_OR_CHANGED.to_string())?;
+        let dir = self.dir.as_ref().ok_or_else(|| GONE_OR_CHANGED.to_string())?;
         let (records, files) = kept_uploads::read_back_all(dir, kept.iter().map(|(_, held)| held.clone()).collect())?;
         for (((place, _), record), file) in kept.iter().zip(records).zip(files) {
             let (filename, content_type, size) = upload_fields(&record).ok_or_else(|| GONE_OR_CHANGED.to_string())?;
@@ -251,7 +228,7 @@ impl HeldRequests {
     pub(super) fn is_held(&self, approval_id: &str) -> bool {
         match &self.disk {
             None => self.memory.lock().unwrap().contains_key(approval_id),
-            Some((disk, _)) => matches!(disk.get(approval_id), Ok(Some(_))),
+            Some(disk) => matches!(disk.get(approval_id), Ok(Some(_))),
         }
     }
 
@@ -263,7 +240,7 @@ impl HeldRequests {
                     held.last_handler_error = Some(detail.to_string());
                 }
             }
-            Some((disk, _)) => disk.set_error(approval_id, detail),
+            Some(disk) => disk.set_error(approval_id, detail),
         }
     }
 
@@ -277,7 +254,7 @@ impl HeldRequests {
                 memory.insert(next_id.to_string(), HeldRequest { last_handler_error: None, ..held });
                 Ok(())
             }
-            Some((disk, _)) => disk.carry(approval_id, next_id),
+            Some(disk) => disk.carry(approval_id, next_id),
         }
     }
 
@@ -286,7 +263,7 @@ impl HeldRequests {
     pub(super) fn last_error(&self, approval_id: &str) -> Option<String> {
         match &self.disk {
             None => self.memory.lock().unwrap().get(approval_id).and_then(|held| held.last_handler_error.clone()),
-            Some((disk, _)) => disk.last_error(approval_id),
+            Some(disk) => disk.last_error(approval_id),
         }
     }
 
@@ -301,7 +278,7 @@ impl HeldRequests {
                     self.drop_record(&key);
                 }
             }
-            Some((disk, _)) => disk.remove(approval_id),
+            Some(disk) => disk.remove(approval_id),
         }
     }
 }
@@ -382,7 +359,6 @@ fn restore(agent_name: &str, stored: Vec<serde_json::Value>, agents: &[IrAgent],
         .params
         .iter()
         .zip(stored)
-<<<<<<< HEAD
         .enumerate()
         .map(|(place, (param, json))| {
             let no_longer_reads = |why: String| changed(format!("`{agent_name}`'s `{}` no longer reads the held value: {why}", param.name));
@@ -393,14 +369,9 @@ fn restore(agent_name: &str, stored: Vec<serde_json::Value>, agents: &[IrAgent],
                 kept.push((place, json));
                 return Ok(upload);
             }
-            decode(&param.name, &param.ty, json, &types_by_id).map_err(no_longer_reads)
-=======
-        .map(|(param, json)| {
             // A route's own records (`path`, the caller) are read by the
             // decoder replay reads a recorded argument with.
-            corvid_vm::json_to_argument(&param.name, json, &param.ty, &types_by_id)
-                .map_err(|why| changed(format!("`{agent_name}`'s `{}` no longer reads the held value: {why}", param.name)))
->>>>>>> origin/main
+            corvid_vm::json_to_argument(&param.name, json, &param.ty, &types_by_id).map_err(|why| no_longer_reads(why.to_string()))
         })
         .collect::<Result<_, _>>()?;
     Ok((args, kept))
