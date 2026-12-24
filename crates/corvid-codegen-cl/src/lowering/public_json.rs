@@ -166,7 +166,7 @@ pub(super) fn lower_json_decode(
     if !native_public_json_type(target, &types) {
         return Err(CodegenError::not_supported(
             format!(
-                "decoding JSON into `{}` - a type in it has no native form; use the interpreter tier (`corvid run --tier interp`)",
+                "decoding JSON into `{}` - a type in it has no native form; use the interpreter tier (`corvid run --target interpreter`)",
                 runtime.type_name(&target)
             ),
             expr.span,
@@ -248,7 +248,7 @@ pub(super) fn lower_json_encode(
     if !native_json_encodable_type(receiver_ty, &types) {
         return Err(CodegenError::not_supported(
             format!(
-                "encoding `{}` as JSON - a type in it has no native form; use the interpreter tier (`corvid run --tier interp`)",
+                "encoding `{}` as JSON - a type in it has no native form; use the interpreter tier (`corvid run --target interpreter`)",
                 runtime.type_name(&receiver_ty)
             ),
             span,

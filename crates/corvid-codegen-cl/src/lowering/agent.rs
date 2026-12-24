@@ -517,7 +517,7 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             span,
         )),
         Type::Result(_, _) => Err(CodegenError::not_supported(
-            "`Result<T, E>` — native tagged-union lowering is not implemented yet; use the interpreter tier (`corvid run --tier interp`) until then",
+            "`Result<T, E>` — native tagged-union lowering is not implemented yet; use the interpreter tier (`corvid run --target interpreter`) until then",
             span,
         )),
         Type::Option(_) => Err(CodegenError::not_supported(
@@ -529,19 +529,19 @@ pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             span,
         )),
         Type::TraceId => Err(CodegenError::not_supported(
-            "`TraceId` - `replay` expressions are not compiled to native code yet; use the interpreter (`corvid run --tier interp`)",
+            "`TraceId` - `replay` expressions are not compiled to native code yet; use the interpreter (`corvid run --target interpreter`)",
             span,
         )),
         Type::DbHandle => Err(CodegenError::not_supported(
-            "`DbHandle` - the executing SQLite surface (`db_open` / `db_query` / `db_execute` from std/db.cor) runs on the interpreter only: a database handle is not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
+            "`DbHandle` - the executing SQLite surface (`db_open` / `db_query` / `db_execute` from std/db.cor) runs on the interpreter only: a database handle is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
             span,
         )),
         Type::JsonValue => Err(CodegenError::not_supported(
-            "`JsonValue` - the executing JSON surface (`json_parse` / `json_get_*` from std/json.cor) runs on the interpreter only: a JSON value is not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
+            "`JsonValue` - the executing JSON surface (`json_parse` / `json_get_*` from std/json.cor) runs on the interpreter only: a JSON value is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
             span,
         )),
         Type::JsonBuilder => Err(CodegenError::not_supported(
-            "`JsonBuilder` - the JSON builder surface (`json_object_new` / `json_object_set_*` / `json_object_finish` from std/json.cor) runs on the interpreter only: a JSON builder is not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
+            "`JsonBuilder` - the JSON builder surface (`json_object_new` / `json_object_set_*` / `json_object_finish` from std/json.cor) runs on the interpreter only: a JSON builder is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
             span,
         )),
         Type::JsonError => Err(CodegenError::cranelift(
