@@ -34,6 +34,8 @@ mod int;
 mod bool;
 #[path = "parity/float.rs"]
 mod float;
+#[path = "parity/float_stops.rs"]
+mod float_stops;
 #[path = "parity/string.rs"]
 mod string;
 #[path = "parity/structs.rs"]

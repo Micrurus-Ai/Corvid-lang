@@ -147,22 +147,18 @@ fn int_arith(
     }
 }
 
-fn float_arith(op: BinaryOp, a: f64, b: f64, _span: Span) -> Result<f64, InterpError> {
-    // Float arithmetic follows IEEE 754: `1.0 / 0.0 = +Inf`, `0.0 / 0.0
-    // = NaN`, `Inf - Inf = NaN`. NaN propagation is the platform's
-    // safety story for floats — telling callers "something went wrong
-    // upstream" without aborting. Int arithmetic still traps on
-    // overflow / div-by-zero because integers have no defined `Inf`.
-    use BinaryOp::*;
-    Ok(match op {
-        Add => a + b,
-        Sub => a - b,
-        Mul => a * b,
-        Div => a / b,
-        // The exact remainder a built program computes too.
-        Mod => corvid_runtime::number_methods::float_rem(a, b),
-        _ => unreachable!("non-arithmetic op routed here"),
-    })
+fn float_arith(op: BinaryOp, a: f64, b: f64, span: Span) -> Result<f64, InterpError> {
+    // The IEEE answer when it is a finite number; otherwise the run stops
+    // naming the operation and its values, as `Int` overflow does. One
+    // function, which a built program's sentence and the checker's
+    // constant folding use too.
+    match corvid_ast::checked_float_arith(op, a, b) {
+        Some(Ok(answer)) => Ok(answer),
+        Some(Err(fault)) => {
+            Err(InterpError::new(InterpErrorKind::FloatArithmetic(fault.sentence(op, a, b)), span))
+        }
+        None => unreachable!("non-arithmetic op routed here"),
+    }
 }
 
 fn eval_ordering(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Value, InterpError> {
@@ -635,10 +631,9 @@ pub(super) fn eval_builtin_method(
             want_float(&recv, span)?,
             want_float(&args[0], span)?,
         ))),
-        FloatPow => Ok(Value::Float(corvid_runtime::number_methods::float_pow(
-            want_float(&recv, span)?,
-            want_float(&args[0], span)?,
-        ))),
+        FloatPow => corvid_runtime::number_methods::float_pow(want_float(&recv, span)?, want_float(&args[0], span)?)
+            .map(Value::Float)
+            .map_err(|sentence| InterpError::new(InterpErrorKind::FloatArithmetic(sentence), span)),
         FloatSqrt => corvid_runtime::number_methods::float_sqrt(want_float(&recv, span)?)
             .map(Value::Float)
             .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span)),
@@ -734,9 +729,15 @@ pub(super) fn eval_builtin_method(
             // A range more than a list can hold is refused before it is
             // built, by the rule and sentence a built program uses
             // (`list_size`).
-            corvid_runtime::list_size::range_length(start, end)
+            let count = corvid_runtime::list_size::range_length(start, end)
                 .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span))?;
-            let items: Vec<Value> = (start..end).map(Value::Int).collect();
+            // Memory the system refuses stops the run with the sentence a
+            // built program gives, never an abort.
+            let mut items: Vec<Value> = Vec::new();
+            items.try_reserve_exact(count as usize).map_err(|_| {
+                InterpError::new(InterpErrorKind::Other(corvid_runtime::list_size::range_out_of_memory(start, end)), span)
+            })?;
+            items.extend((start..end).map(Value::Int));
             Ok(Value::List(crate::value::ListValue::new(items)))
         }
 

@@ -415,7 +415,23 @@ static long long corvid_allocs_since_gc = 0;
 
 void corvid_gc(void);
 
+void* corvid_try_alloc_typed(long long payload_bytes, const corvid_typeinfo* typeinfo);
+
 void* corvid_alloc_typed(long long payload_bytes, const corvid_typeinfo* typeinfo) {
+    void* payload = corvid_try_alloc_typed(payload_bytes, typeinfo);
+    if (payload == NULL) {
+        fprintf(stderr, "corvid: out of memory (requested %lld bytes)\n",
+                payload_bytes);
+        exit(1);
+    }
+    return payload;
+}
+
+/* `corvid_alloc_typed`, except that memory the system will not give is
+ * answered with NULL, so a caller that knows what it was building can
+ * stop the program with a sentence that names it
+ * (`corvid_list_range`). */
+void* corvid_try_alloc_typed(long long payload_bytes, const corvid_typeinfo* typeinfo) {
     if (payload_bytes < 0) {
         fprintf(stderr,
                 "corvid: corvid_alloc_typed called with negative size %lld\n",
@@ -434,9 +450,7 @@ void* corvid_alloc_typed(long long payload_bytes, const corvid_typeinfo* typeinf
     if (raw == NULL) {
         raw = (char*)malloc(total);
         if (raw == NULL) {
-            fprintf(stderr, "corvid: out of memory (requested %lld bytes)\n",
-                    payload_bytes);
-            exit(1);
+            return NULL;
         }
         node = (corvid_tracking_node*)raw;
     }
