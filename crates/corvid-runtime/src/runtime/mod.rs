@@ -331,8 +331,16 @@ impl Runtime {
     /// header + initial seed-read, mirroring the construction path
     /// in `RuntimeBuilder::build`.
     pub fn with_tracer(&self, tracer: Tracer) -> Self {
-        let recorder =
-            Recorder::for_tracer(&tracer, corvid_trace_schema::WRITER_INTERPRETER).map(Arc::new);
+        self.with_tracer_naming_source(tracer, None)
+    }
+
+    /// [`Runtime::with_tracer`], with the new trace's header naming the
+    /// program it is a run of, so `corvid replay` finds it without being
+    /// told (see [`RuntimeBuilder::trace_source`]). `corvid serve` records
+    /// each request this way.
+    pub fn with_tracer_naming_source(&self, tracer: Tracer, source_path: Option<String>) -> Self {
+        let recorder = Recorder::for_tracer(&tracer, corvid_trace_schema::WRITER_INTERPRETER)
+            .map(|recorder| Arc::new(recorder.with_source_path(source_path)));
         if let Some(rec) = &recorder {
             rec.emit_schema_header();
             let seed = self

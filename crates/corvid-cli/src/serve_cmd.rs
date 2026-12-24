@@ -583,7 +583,7 @@ pub(crate) fn cmd_serve(
     };
     // Lineage L3b: a program that records its requests says where and
     // for how long; a location that cannot be made refuses to start.
-    let request_traces = match request_traces::RequestTraces::from_source(&source) {
+    let request_traces = match request_traces::RequestTraces::from_source(&source, file) {
         Ok(traces) => traces.map(Arc::new),
         Err(problem) => {
             eprintln!("error: {} records its requests (`traces:`), but {problem}", file.display());
