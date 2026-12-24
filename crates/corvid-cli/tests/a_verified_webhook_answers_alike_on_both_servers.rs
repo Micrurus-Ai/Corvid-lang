@@ -11,7 +11,8 @@
 //! (`docs/proposals/a-webhook-check-is-traced-alike.md`): a verified one
 //! as `webhook.verified` directly after its run's `route.request`, a
 //! refused one as a line in the day's record of refused deliveries, with
-//! no run of its own.
+//! no run of its own. A verified delivery whose body is then refused is a
+//! run: its request and its check, and no handler.
 
 mod serve_support;
 
@@ -42,6 +43,9 @@ server payments:
 
 /// The provider's payload carries fields the program does not declare.
 const EVENT: &str = r#"{"id":"evt_1QZ","object":"event","type":"payment_intent.succeeded","data":{"amount":2000}}"#;
+
+/// A payload the provider signs that does not decode as a `PaymentEvent`.
+const NOT_AN_EVENT: &str = r#"{"object":"event","type":"ping"}"#;
 
 struct Running {
     child: Child,
@@ -145,9 +149,12 @@ fn answers(port: u16) -> Vec<(&'static str, u16, String)> {
     let stale = stripe_signature(fresh - 600, EVENT);
     // Signed four minutes ago: inside the window.
     let recent = stripe_signature(fresh - 240, EVENT);
+    // Signed by the provider, but not a `PaymentEvent`: it has no `id`.
+    let signed_not_an_event = stripe_signature(fresh, NOT_AN_EVENT);
     let cases: Vec<(&'static str, Option<&str>, &str)> = vec![
         ("genuine", Some(&genuine), EVENT),
         ("recent", Some(&recent), EVENT),
+        ("signed, not an event", Some(&signed_not_an_event), NOT_AN_EVENT),
         ("changed body", Some(&genuine), &tampered),
         ("another key", Some(&other_key), EVENT),
         ("unsigned", None, EVENT),
@@ -180,32 +187,41 @@ fn all_text(dir: &Path) -> String {
     text
 }
 
-/// The host events of the trace at `path`, by name and payload.
-fn host_events(path: &Path) -> Vec<(String, serde_json::Value)> {
-    read_events_from_path(path)
-        .unwrap_or_else(|error| panic!("{} does not read as a trace: {error}", path.display()))
-        .into_iter()
+/// The trace at `path`, every event.
+fn trace_events(path: &Path) -> Vec<TraceEvent> {
+    read_events_from_path(path).unwrap_or_else(|error| panic!("{} does not read as a trace: {error}", path.display()))
+}
+
+/// The host events of `events`, by name and payload.
+fn host_events_of(events: &[TraceEvent]) -> Vec<(String, serde_json::Value)> {
+    events
+        .iter()
         .filter_map(|event| match event {
-            TraceEvent::HostEvent { name, payload, .. } => Some((name, payload)),
+            TraceEvent::HostEvent { name, payload, .. } => Some((name.clone(), payload.clone())),
             _ => None,
         })
         .collect()
 }
 
 /// What a server's traces directory records about the deliveries: each
-/// run's `webhook.verified` payload, sorted, and the day's record's
-/// `webhook.refused` payloads, in the order they came. Each run starts
-/// with its request and then the check.
-fn recorded_deliveries(server: &str, traces: &Path) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+/// run's `webhook.verified` payload, sorted, the day's record's
+/// `webhook.refused` payloads, in the order they came, and the host
+/// events of each run whose handler never started, sorted. Each run
+/// starts with its request and then the check.
+type Recorded = (Vec<serde_json::Value>, Vec<serde_json::Value>, Vec<Vec<(String, serde_json::Value)>>);
+
+fn recorded_deliveries(server: &str, traces: &Path) -> Recorded {
     let mut verified = Vec::new();
     let mut refused = Vec::new();
+    let mut not_handled = Vec::new();
     let mut records = 0;
     for entry in std::fs::read_dir(traces).unwrap().flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|ext| ext != "jsonl") {
             continue;
         }
-        let events = host_events(&path);
+        let all = trace_events(&path);
+        let events = host_events_of(&all);
         if path.file_name().unwrap().to_string_lossy().starts_with("refused-deliveries-") {
             records += 1;
             assert!(events.iter().all(|(name, _)| name == "webhook.refused"), "{server}: the day's record holds {events:?}");
@@ -216,10 +232,14 @@ fn recorded_deliveries(server: &str, traces: &Path) -> (Vec<serde_json::Value>, 
         assert_eq!(names, ["route.request", "webhook.verified"], "{server}: a run starts with its request, then the check: {events:?}");
         assert!(events.iter().all(|(name, _)| name != "webhook.refused"), "{server}: a refusal recorded in a run: {events:?}");
         verified.push(events[1].1.clone());
+        if !all.iter().any(|event| matches!(event, TraceEvent::RunStarted { .. })) {
+            not_handled.push(events);
+        }
     }
     assert_eq!(records, 1, "{server}: one day's record of refused deliveries");
     verified.sort_by_key(|payload| payload.to_string());
-    (verified, refused)
+    not_handled.sort_by_key(|events| format!("{events:?}"));
+    (verified, refused, not_handled)
 }
 
 #[test]
@@ -238,6 +258,7 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
     let expected: Vec<(&str, u16, &str)> = vec![
         ("genuine", 200, "received evt_1QZ"),
         ("recent", 200, "received evt_1QZ"),
+        ("signed, not an event", 400, "invalid_body"),
         ("changed body", 401, "webhook_signature_invalid"),
         ("another key", 401, "webhook_signature_invalid"),
         ("unsigned", 401, "webhook_signature_invalid"),
@@ -251,7 +272,7 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
     }
     assert_eq!(from_built, from_serve, "the built server answers every delivery as corvid serve does");
 
-    let (serve_verified, serve_refused) = recorded_deliveries("corvid serve", serve_traces.path());
+    let (serve_verified, serve_refused, serve_not_handled) = recorded_deliveries("corvid serve", serve_traces.path());
     let stripe = |error: &str| serde_json::json!({ "route": "/webhooks/stripe", "scheme": "stripe", "delivery_id": null, "error": error });
     let github = |error: &str| serde_json::json!({ "route": "/webhooks/github", "scheme": "github", "delivery_id": "gh-changed-2", "error": error });
     assert_eq!(
@@ -272,12 +293,23 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
             verified("/webhooks/github", "github", Some("gh-genuine-1")),
             verified("/webhooks/stripe", "stripe", None),
             verified("/webhooks/stripe", "stripe", None),
+            verified("/webhooks/stripe", "stripe", None),
         ],
-        "corvid serve records each verified check in the run that handles it"
+        "corvid serve records each verified check in the run that handles it, a body it then refuses included"
+    );
+    // The signed delivery whose body did not decode is a run of its own:
+    // its request and its check, and the handler never started.
+    assert_eq!(
+        serve_not_handled,
+        vec![vec![
+            ("route.request".to_string(), serde_json::json!({ "method": "POST", "route": "/webhooks/stripe" })),
+            ("webhook.verified".to_string(), verified("/webhooks/stripe", "stripe", None)),
+        ]],
+        "corvid serve records the signed delivery it refused for its body as a run"
     );
     assert_eq!(
         recorded_deliveries("the built server", built_traces.path()),
-        (serve_verified, serve_refused),
+        (serve_verified, serve_refused, serve_not_handled),
         "the built server records every delivery as corvid serve does"
     );
 
