@@ -113,7 +113,10 @@ pub enum Stmt {
     ///
     /// `approve Action(...)` must precede any `Irreversible` tool call
     /// in the same block whose signature matches `Action`.
-    Approve { action: Expr, span: Span },
+    ///
+    /// `approve Action(...) by "finance"` names the role that decides
+    /// this step, in place of its entry point's `@approval` role.
+    Approve { action: Expr, by: Option<String>, span: Span },
 
     /// An expression evaluated for its side effects: `issue_refund(...)`.
     Expr { expr: Expr, span: Span },

@@ -142,6 +142,7 @@ fn drop_does_not_move_across_approve() {
         IrStmt::Approve {
             label: "Refund".into(),
             args: vec![int_lit(1)],
+            by: None,
             span: span(),
         },
         IrStmt::Drop {
