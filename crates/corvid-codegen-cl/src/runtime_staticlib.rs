@@ -123,9 +123,12 @@ fn settled_copy(path: &Path) -> Result<PathBuf, CodegenError> {
         .tempfile_in(dir)
         .map_err(|err| CodegenError::link(format!("stage a copy of `{}`: {err}", path.display())))?;
     std::fs::copy(path, staging.path()).map_err(|err| CodegenError::link(format!("copy `{}`: {err}", path.display())))?;
-    staging
-        .persist(&settled)
-        .map_err(|err| CodegenError::link(format!("settle the copy of `{}`: {}", path.display(), err.error)))?;
+    let persisted = staging.persist(&settled).map(|_| ()).map_err(|err| err.error);
+    if settled_by_another(persisted, &settled, holds_this_runtime)
+        .map_err(|err| CodegenError::link(format!("settle the copy of `{}`: {err}", path.display())))?
+    {
+        return Ok(settled);
+    }
     forget_checked(&settled);
     // Copies for other runtimes are stale now. A link still reading one keeps
     // it open, so a removal that fails is left for the next build.
@@ -145,6 +148,27 @@ fn settled_copy(path: &Path) -> Result<PathBuf, CodegenError> {
         return Ok(path.to_path_buf());
     }
     Ok(settled)
+}
+
+/// Whether the copy at `settled` was settled by another build at the same
+/// moment, so it is used as it is: `Ok(false)` when this build's rename
+/// worked. Two builds of one runtime settle the same name, and Windows
+/// refuses a rename onto a file another process has open. When the rename
+/// fails and a whole copy that checks out is already there, it is the same
+/// archive, so the failure is no failure. Any other failure is returned.
+fn settled_by_another(
+    persisted: std::io::Result<()>,
+    settled: &Path,
+    holds: impl Fn(&Path) -> Result<bool, CodegenError>,
+) -> Result<bool, std::io::Error> {
+    let Err(error) = persisted else { return Ok(false) };
+    if settled.exists() {
+        forget_checked(settled);
+        if holds(settled).unwrap_or(false) {
+            return Ok(true);
+        }
+    }
+    Err(error)
 }
 
 /// Drop what is remembered about the archive at `path`, so the next check
@@ -219,7 +243,35 @@ pub(crate) fn archive_holds_symbol(path: &Path, symbol: &str) -> std::io::Result
 
 #[cfg(test)]
 mod tests {
-    use super::archive_holds_symbol;
+    use super::{archive_holds_symbol, settled_by_another};
+    use std::io::{Error, ErrorKind};
+
+    fn refused() -> std::io::Result<()> {
+        Err(Error::new(ErrorKind::PermissionDenied, "Access is denied. (os error 5)"))
+    }
+
+    /// Two builds settle the same copy at once; Windows refuses the second
+    /// rename. The copy the first one settled is used.
+    #[test]
+    fn a_copy_another_build_settled_first_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let settled = dir.path().join("corvid_native_runtime-stamp.lib");
+        std::fs::write(&settled, b"whole").unwrap();
+        assert!(settled_by_another(refused(), &settled, |_| Ok(true)).unwrap());
+        assert!(!settled_by_another(Ok(()), &settled, |_| Ok(true)).unwrap(), "a rename that worked is this build's own");
+    }
+
+    /// No copy there, or one that does not check out: the rename's failure
+    /// stands.
+    #[test]
+    fn a_failed_rename_with_no_good_copy_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let settled = dir.path().join("corvid_native_runtime-stamp.lib");
+        let missing = settled_by_another(refused(), &settled, |_| Ok(true)).unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::PermissionDenied);
+        std::fs::write(&settled, b"half").unwrap();
+        assert!(settled_by_another(refused(), &settled, |_| Ok(false)).is_err(), "a copy of another runtime is not used");
+    }
 
     fn archive(members: &[(&str, &[u8])]) -> Vec<u8> {
         let mut bytes = b"!<arch>\n".to_vec();
