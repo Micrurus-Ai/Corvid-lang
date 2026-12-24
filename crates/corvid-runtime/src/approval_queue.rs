@@ -11,6 +11,7 @@ use std::sync::Mutex;
 
 mod audit;
 mod decision_in_progress;
+mod joining;
 mod records;
 mod sqlite;
 mod steps;
@@ -100,30 +101,7 @@ impl ApprovalQueueRuntime {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(sqlite_error)?;
         if let Some(request) = request {
-            let waiting: Option<String> = tx
-                .query_row(
-                    "select q.id from approval_queue q join approval_requests r on r.approval_id = q.id
-                     where r.tenant_id = ?1 and r.request = ?2 and q.status = 'pending' and q.expires_ms > ?3
-                     order by q.created_ms limit 1",
-                    params![input.tenant_id, request, now as i64],
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(sqlite_error)?;
-            if let Some(id) = waiting {
-                // Each asking is its own audit event, and an event is known
-                // by its time: two askings in one millisecond are a
-                // millisecond apart.
-                let last: Option<i64> = tx
-                    .query_row("select last_asked_ms from approval_requests where approval_id = ?1", params![id], |row| row.get(0))
-                    .map_err(sqlite_error)?;
-                let at = last.map_or(now, |last| now.max(last.max(0) as u64 + 1));
-                tx.execute(
-                    "update approval_requests set asked_again = asked_again + 1, last_asked_ms = ?2 where approval_id = ?1",
-                    params![id, at as i64],
-                )
-                .map_err(sqlite_error)?;
-                insert_audit_tx(&tx, &id, &input.tenant_id, &input.requester_actor_id, "asked_again", "pending", "pending", Some("the same request was asked again while it waited"), &input.trace_id, at)?;
+            if let Some(id) = joining::join_tx(&tx, &input.tenant_id, &input.requester_actor_id, request, &input.trace_id, now)? {
                 tx.commit().map_err(sqlite_error)?;
                 drop(conn);
                 let record = self.get(&id)?.ok_or_else(|| RuntimeError::Other(format!("approval `{id}` not found")))?;

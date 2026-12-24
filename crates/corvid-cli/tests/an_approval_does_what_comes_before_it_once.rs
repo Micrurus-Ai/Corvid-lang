@@ -214,6 +214,42 @@ fn a_request_that_joins_a_waiting_approval_keeps_no_record_of_its_own() {
     }
 }
 
+/// Whether a built server knows the same request waits before it runs the
+/// handler, and joins it without running anything. Its half is a change
+/// of its own; it turns this on.
+const BUILT_SERVER_JOINS_BEFORE_IT_RUNS: bool = false;
+
+/// The servers a request asked again joins on before it runs.
+fn servers_joining_before_they_run() -> Vec<bool> {
+    servers().into_iter().filter(|built| !built || BUILT_SERVER_JOINS_BEFORE_IT_RUNS).collect()
+}
+
+/// The same request asked again while it waits does nothing before it joins
+/// the approval that waits: the row before the `approve` is written once,
+/// and approving both steps writes one row each. Before, the second asking
+/// ran the request from its start, wrote the row again, and only then found
+/// the approval waiting and joined it (readiness item 349).
+#[test]
+fn a_request_asked_again_while_it_waits_does_nothing_before_it_joins() {
+    for built in servers_joining_before_they_run() {
+        let desk = desk(built);
+        let first = desk.ask();
+        assert_eq!(desk.rows(), json!(1));
+        assert_eq!(desk.ask(), first, "the same request asked again joins the approval that waits");
+        assert_eq!(desk.rows(), json!(1), "asking again writes nothing before it joins");
+        assert_eq!(desk.records(), 1, "only the first request's record is kept");
+        let (status, approved) = desk.approve(&first);
+        assert_eq!(status, 202, "{approved}");
+        let second = approved["next_approval"]["id"].as_str().unwrap_or_else(|| panic!("a next step in {approved}")).to_string();
+        // Asked again while the second step waits, it joins that step.
+        assert_eq!(desk.ask(), second, "a request asked again joins the step that waits");
+        assert_eq!(desk.rows(), json!(2), "asking again between the steps writes nothing");
+        let (status, done) = desk.approve(&second);
+        assert_eq!((status, &done["result"]), (200, &json!("paid 1")), "{done}");
+        assert_eq!(desk.rows(), json!(3), "one run: each row is written once");
+    }
+}
+
 /// A program changed while a request waits, so that what the request does
 /// before its approved step would now be done differently, is refused:
 /// nothing runs, and the approval stays pending to be denied.

@@ -104,7 +104,7 @@ use reply::{
     approval_queued_id, capture_pending_invocation_if_queued, finish, reply_encoding, ReplyEncoding,
 };
 use route_table::{bind_path, corvid_route_to_axum_path, http_routes, method_filter, RouteMeta, RouteUploadPolicy};
-use run_route::{request_runtime, run_route, with_run_header};
+use run_route::{joined_before_it_runs, request_runtime, run_route, with_run_header};
 use serve_state::ServeState;
 use upload_body::RouteRequestBody;
 
