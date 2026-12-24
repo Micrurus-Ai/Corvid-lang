@@ -57,6 +57,7 @@ heading [at the end](#the-projects-own-records).
 - [Connectors](guides/connectors.md): Gmail, Slack, Microsoft 365 and others.
 - [Skills, MCP and connectors for an agent](guides/capabilities.md)
 - [The WASM target](guides/wasm.md): the browser and the edge.
+- [Python, TypeScript and AI assistants](guides/other-languages.md): call them from Corvid, and use your app from them.
 - [Calling Python](guides/ffi-python.md)
 - [Calling Corvid from C or Rust](guides/ffi-c-rust.md)
 - [Editors](guides/editor-and-lsp.md): VS Code, Neovim, JetBrains.

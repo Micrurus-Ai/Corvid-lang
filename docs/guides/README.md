@@ -16,6 +16,8 @@ Task-focused how-to material. Each page answers a specific
   redaction, runbooks.
 - [Connectors](connectors.md) — Gmail, MS365, Slack, Calendar, Tasks,
   Files. Mock + replay + real modes.
+- [Python, TypeScript and AI assistants](other-languages.md) — calling
+  other languages from Corvid, and using your app from them.
 
 ## Deploying
 

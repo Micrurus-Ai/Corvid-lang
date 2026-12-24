@@ -80,6 +80,7 @@ const GUARDED_CHAPTERS: &[&str] = &[
     "docs/guides/ffi-python.md",
     "docs/guides/jobs.md",
     "docs/guides/observability.md",
+    "docs/guides/other-languages.md",
     "docs/guides/persistence.md",
     "docs/migration/from-python.md",
     "docs/recipes/README.md",

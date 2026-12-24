@@ -75,7 +75,7 @@ So the claim is: **one rename, caught in three languages, once the clients are g
 3. Done: the rename test in CI: generate, rename, generate, and compare the lines each checker names. It has a CI job of its own, and a missing checker fails it. This is most of item 57 on the [market-readiness list](../launch/market-readiness.md), "Rename safety across tiers".
 4. Done: the replay test in CI: record with Python and the tool, replay with both removed, and check that a live run in the same place fails. The replay runs with no Python on its `PATH` and without the Python plugin, and the test first checks that no `python` can be found there. A CI machine comes with a Python of its own, so leaving out the setup step is not enough.
 5. Done: the Python script, the TypeScript program and the assistant against one running server, in CI.
-6. The tour, the guide page, the catalog entry, the proof row and the reference page.
+6. Done: the [guide](../guides/other-languages.md) and the rows in [what works today](../reference/what-works-today.md). The catalog entry, proof row and tour are those of "One Action for People and Assistants", which this app puts to use.
 
 The changes to `corvid serve` this depended on are done: loading the MCP servers named in `corvid.toml`, replaying an action with a `Caller` parameter, naming the program in a served trace, and the cost and reason on an activity entry.
 
