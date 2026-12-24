@@ -200,7 +200,7 @@ fn compile_front_at_path(
         );
     }
 
-    match super::lower_driver_file_with_notes(&file, &resolved, &typechecked.result, Some(source_path), source) {
+    match super::lower_driver_file_with_notes(&file, &resolved, &typechecked.result, Some(source_path), source, super::PythonFiles::Needed) {
         Ok((ir, notes)) => (
             CompileResult {
                 diagnostics: Vec::new(),

@@ -1,6 +1,6 @@
 # Working in parallel: who is doing what
 
-Corvid is built by two sessions at a time: one on Windows (called **Desktop**) and one on macOS (called **Mac**). Both push their finished work straight to `main`. Anyone else, a person or another session, sends a pull request, which one of the two reads and merges. This page is how the two avoid building the same thing twice or changing the same file at once. Set by the owner on 2026-12-15 ("we need to collaborate so that we do not develop the same thing at the same time") and changed on 2026-12-19, when the owner had the two sessions push to `main` after a change was measured to wait about 93 minutes to get there. Read it with [`AGENTS.md`](../../AGENTS.md) before starting work.
+Corvid is built by three sessions at a time: one on Windows (called **Desktop**), one on macOS (called **Mac**), and, since 2026-12-23, a second Windows machine (called **pc**) that works on Corvid with other languages. Desktop and Mac push their finished work straight to `main`; pc sends pull requests. Anyone else, a person or another session, sends a pull request, which one of the two reads and merges. This page is how the two avoid building the same thing twice or changing the same file at once. Set by the owner on 2026-12-15 ("we need to collaborate so that we do not develop the same thing at the same time") and changed on 2026-12-19, when the owner had the two sessions push to `main` after a change was measured to wait about 93 minutes to get there. Read it with [`AGENTS.md`](../../AGENTS.md) before starting work.
 
 ## The two rules
 
@@ -13,7 +13,7 @@ Corvid is built by two sessions at a time: one on Windows (called **Desktop**) a
 1. **Check the nightly once per session.** Run `gh run list --workflow release.yml --event schedule --status completed --limit 1 --json databaseId,createdAt,conclusion,url`. If it failed or was cancelled, open the run URL and check for an existing issue before reporting the failed jobs and run link to the release owner. A successful reporting job alone does not mean a release was published. An empty result or a failed lookup means the status is unknown.
 2. **Check `main`.** `gh run list --branch main --limit 10`. If its latest run failed, find whose commit it was: yours is fixed or reverted first, the other session's is reported to it at once.
 3. **Is it yours?** If the work is in your area and touches no shared file, start. Nothing needs claiming.
-4. **If it touches the other session's area or a shared file**, send that session a message first, saying which files, and wait for its answer. Where the work could be started by either session, put an issue on it with your label (`claimed: desktop` or `claimed: mac`) naming the files.
+4. **If it touches the other session's area or a shared file**, send that session a message first, saying which files, and wait for its answer. Where the work could be started by either session, put an issue on it with your label (`claimed: desktop`, `claimed: mac` or `claimed: pc`) naming the files.
 
 ## Who works where
 
@@ -23,6 +23,7 @@ These are defaults, so that most work needs no negotiation. The owner can move a
 | --- | --- |
 | **Desktop** (Windows, WSL) | The launch plan and its list; releases; `corvid serve` and everything under `crates/corvid-cli/src/serve_cmd/`; the language's front end (`corvid-syntax`, `corvid-resolve`, `corvid-types`, `corvid-ir`); the interpreter (`corvid-vm`); the model layer; `std/` and the pages' look; the starters and their films; the book, the reference and the guides; the README, the roadmap page and the rules. |
 | **Mac** (macOS) | Native code: `crates/corvid-codegen-cl`, `crates/corvid-driver/src/build/`, `native_ability.rs`, and `crates/corvid-runtime/src/ffi_bridge/`; the built server and built job runners; the workflows under `.github/`; release packaging and the install scripts under `install/`; anything that must be checked on macOS (native builds, shared libraries, the Swift SDK, Safari). |
+| **pc** (Windows) | Corvid with other languages: `import python` and the Python bridge, `pub extern "c"` agents and `corvid bind python`, the generated Python and TypeScript clients (`crates/corvid-abi/src/sdk_gen/`, `sdk/typescript/`), connectors and HTTP out, OpenAPI export, and the guide to reaching another language when Corvid cannot do a thing yet. It asks Mac before changing native code or the catalog, and Desktop before changing `corvid serve` or the checker. Set by the owner on 2026-12-23, for the launch. |
 | **Anyone else** | The pull request they send. One of the two sessions reads it, runs what it touches, and merges it. |
 
 ## Files both sessions share
@@ -42,7 +43,7 @@ A change to one of these reaches both servers, or both sessions' tests. Message 
 
 | File | Edited by | The other session |
 | --- | --- | --- |
-| `docs/launch/market-readiness.md`, `docs/launch/launch-plan.md` | Desktop | adds or ticks an item in the same push as the fix, and says so |
+| `docs/launch/market-readiness.md`, `docs/launch/launch-plan.md` | Desktop | adds or ticks an item in the same push as the fix, and says so. A new item's number: Desktop odd, Mac even, pc from 501. Pull requests that wait in the queue put their text under "For the readiness list" in their description instead, and Desktop adds a day's worth in one change, so open pull requests do not conflict on the list |
 | `README.md`, `ROADMAP.md`, `AGENTS.md`, `CONTRIBUTING.md` | Desktop | proposes the change in a message; a change to `AGENTS.md` is the owner's |
 | `docs/releases/`, `Cargo.toml`'s version, anything a release tags | Desktop, on the owner's word | does not touch them |
 | `.github/workflows/`, `install/` | Mac | proposes the change in a message |

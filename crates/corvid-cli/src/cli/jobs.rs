@@ -36,7 +36,8 @@ pub enum JobsCommand {
         /// chose to repeat.
         #[arg(long)]
         max_retries: Option<u64>,
-        /// Budget carried with the job metadata.
+        /// Budget carried with the job metadata, in dollars: zero or more,
+        /// such as 0.25. Zero, the default, carries no budget.
         #[arg(long, default_value = "0")]
         budget_usd: f64,
         /// Human-readable effect summary, for audit output.
@@ -359,7 +360,8 @@ pub enum JobsLoopCommand {
         /// Maximum cumulative wall time in milliseconds.
         #[arg(long)]
         max_wall_ms: Option<u64>,
-        /// Maximum cumulative spend in USD.
+        /// Maximum cumulative spend in dollars: zero or more, such as 0.75.
+        /// Zero lets the loop spend nothing.
         #[arg(long)]
         max_spend_usd: Option<f64>,
         /// Maximum cumulative tool calls.
@@ -380,7 +382,7 @@ pub enum JobsLoopCommand {
         /// Wall-time delta in milliseconds.
         #[arg(long, default_value = "0")]
         wall_ms: u64,
-        /// Spend delta in USD.
+        /// Spend delta in dollars: zero or more.
         #[arg(long, default_value = "0")]
         spend_usd: f64,
         /// Tool-call delta to add.
@@ -580,7 +582,8 @@ pub enum JobsScheduleCommand {
         /// Maximum retry count for jobs created by this schedule.
         #[arg(long, default_value = "3")]
         max_retries: u64,
-        /// Budget carried into jobs created by this schedule.
+        /// Budget carried into jobs created by this schedule, in dollars:
+        /// zero or more, such as 0.25. Zero, the default, carries no budget.
         #[arg(long, default_value = "0")]
         budget_usd: f64,
         /// Human-readable effect summary for audit and operations output.

@@ -468,6 +468,55 @@ pub fn json_to_value(
     }
 }
 
+/// An agent's argument named `name`, read back from the JSON a trace or a
+/// held request wrote for it. A held request writes [`value_to_json`]'s
+/// form; a trace writes the public form where the type has one (a choice
+/// as its name, an `Option` as its value or `null`) and [`value_to_json`]'s
+/// where it has none. Both are read here: [`json_to_value`] first, then the
+/// public mapping's decoder. A route's own records (`path`, the caller as
+/// `Caller`) have no public form and no entry in the type table; such a
+/// record is read field by field and named as the server named it: the
+/// caller as [`crate::caller_value`] builds it, any other after its
+/// parameter. Replay and a server reading a held request back both read
+/// here, so what one can read, the other can.
+pub fn json_to_argument(
+    name: &str,
+    json: serde_json::Value,
+    expected: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+) -> Result<Value, ConvError> {
+    match (expected, json) {
+        // A route that lets anyone in is given its caller as an `Option`.
+        (Type::Option(inner), json) if matches!(**inner, Type::RouteParams(_)) => {
+            let tag = json.get("tag").and_then(|tag| tag.as_str()).map(str::to_string);
+            match (json, tag.as_deref()) {
+                (serde_json::Value::Null, _) | (_, Some("none")) => Ok(Value::OptionNone),
+                (mut envelope, Some("some")) => {
+                    let value = envelope.get_mut("value").map(serde_json::Value::take).unwrap_or_default();
+                    Ok(Value::OptionSome(BoxedValue::new(json_to_argument(name, value, inner, types_by_id)?)))
+                }
+                (json, _) => Ok(Value::OptionSome(BoxedValue::new(json_to_argument(name, json, inner, types_by_id)?))),
+            }
+        }
+        (Type::RouteParams(fields), serde_json::Value::Object(mut object)) => {
+            let record = if *expected == Type::actor() { "actor" } else { name };
+            let mut values = Vec::with_capacity(fields.len());
+            for (field, field_ty) in fields {
+                let json = object.remove(field).ok_or_else(|| ConvError::MissingField {
+                    struct_name: name.to_string(),
+                    field: field.clone(),
+                })?;
+                values.push((field.clone(), json_to_argument(field, json, field_ty, types_by_id)?));
+            }
+            Ok(Value::Struct(StructValue::new(DefId(0), record, values)))
+        }
+        (expected, json) => json_to_value(json.clone(), expected, types_by_id).or_else(|error| {
+            crate::public_json::decode_public_json(&json, expected, types_by_id, crate::public_json::UnknownFields::Reject)
+                .map_err(|_| error)
+        }),
+    }
+}
+
 /// The result of a runtime tool that produces a `Secret`, by the tool's
 /// declared return type: `random_token(bytes) -> Secret` returns the
 /// text, and `secret(name) -> Result<Secret, String>` returns

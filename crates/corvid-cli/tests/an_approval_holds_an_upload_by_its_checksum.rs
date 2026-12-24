@@ -230,6 +230,25 @@ fn an_upload_behind_an_approval_is_held_by_its_checksum_and_run_on_the_same_byte
 }
 
 #[test]
+fn the_same_file_sent_again_joins_the_waiting_approval_and_is_kept_once() {
+    let desk = Desk::new();
+    let (_server, port) = desk.start();
+    let claim = b"claim 42: the parcel never came";
+    let (status, first) = post_file(port, "/claims", "claim.txt", claim, &desk.clerk);
+    assert_eq!(status, 202, "{first}");
+    let (status, again) = post_file(port, "/claims", "claim.txt", claim, &desk.clerk);
+    assert_eq!(status, 202, "{again}");
+    assert_eq!(approval_id(&again), approval_id(&first), "the same file sent again joins the request that waits");
+    assert_eq!(desk.kept().len(), 1, "the second copy is never kept: {:?}", desk.kept());
+
+    // Another file is a request of its own.
+    let (status, other) = post_file(port, "/claims", "claim.txt", b"claim 43: a different file", &desk.clerk);
+    assert_eq!(status, 202, "{other}");
+    assert_ne!(approval_id(&other), approval_id(&first));
+    assert_eq!(desk.kept().len(), 2);
+}
+
+#[test]
 fn a_kept_file_changed_while_held_refuses_the_run_and_a_denial_deletes_it() {
     let desk = Desk::new();
     let (_server, port) = desk.start();

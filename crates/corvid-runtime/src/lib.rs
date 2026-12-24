@@ -175,6 +175,8 @@ pub mod prompt_cache;
 pub mod provenance {
     pub use corvid_runtime_core::provenance::*;
 }
+mod imported_python;
+pub use imported_python::ImportedPython;
 #[cfg(feature = "python")]
 pub mod python_ffi;
 #[cfg(feature = "python")]

@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**227 of 261** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**228 of 262** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -168,6 +168,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0341` | `model declaration` | Two files of the program declare different models under one name; a model is known by its name across the program. | Yes |
 | `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one, and whoever is signed in, if anyone, inside a route that says `requires anyone`. A route with no `requires` line has no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. | No |
 | `E0343` | `ModuleLoadError::ImportNeedsAFile` | A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file. | Yes |
+| `E0344` | `ModuleLoadError::PythonFileOutsideProject` | `import python "../..."` names a file outside the project. The project is the nearest folder with a `corvid.toml`, or the program's own folder. | Yes |
 
 ## E04xx: JSON and records
 

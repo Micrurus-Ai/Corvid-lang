@@ -538,7 +538,12 @@ impl<'a> Lowerer<'a> {
                 tool.python_approval_required = corvid_types::effects::effect_row_trust_requires_approval(
                     &import.effect_row, &self.effect_registry,
                 ).is_some();
-                tool.python = Some((import.module.clone(), function.name.name.clone()));
+                tool.python = Some(crate::types::IrPythonCall {
+                    module: import.module.clone(),
+                    member: function.name.name.clone(),
+                    declared_in: self.current_module.map(|module| module.path.clone()),
+                    file: None,
+                });
                 self.python_members.insert((alias_id, function.name.name.clone()), (tool.id, name));
                 tools.push(tool);
             }

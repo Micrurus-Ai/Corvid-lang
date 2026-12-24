@@ -26,7 +26,19 @@ type Reading:
 action record(reading: Reading) -> Float requires anyone:
     return reading.level
 
+type Count:
+    n: Int
+
+action tally(count: Count) -> Int requires anyone:
+    return count.n
+
 server lab:
+    route GET "/count" query Count -> json Int:
+        return query.n
+
+    route GET "/counts/{n: Int}" -> json Int:
+        return path.n
+
     route POST "/level" body Reading -> json Float:
         return body.level
 
@@ -186,6 +198,30 @@ fn a_float_too_small_to_hold_is_refused_on_both_servers() {
             assert_eq!(answer.body, *held, "{method} {path} {body}");
         }
     }
+    // A leading `+` is a number's sign in request text, as `parse_float`
+    // reads it (docs/proposals/text-never-reads-as-nan-or-infinity.md). A
+    // form and a query write it `%2B`, since a bare `+` there is a space.
+    for (method, path, body) in [
+        ("POST", "/actions/record".to_string(), "level=%2B5".to_string()),
+        ("GET", "/level?level=%2B5".to_string(), String::new()),
+        ("GET", "/levels/+5".to_string(), String::new()),
+    ] {
+        let answer = ask_both(&served, &built, method, &path, "application/x-www-form-urlencoded", &body);
+        assert_eq!((answer.status, answer.body.as_str()), (200, "5.0"), "{method} {path} {body}: {answer:?}");
+    }
+    // A whole number takes one leading `+` the same way; a second sign is
+    // still not a number.
+    for (method, path, body) in [
+        ("POST", "/actions/tally".to_string(), "n=%2B7".to_string()),
+        ("GET", "/count?n=%2B7".to_string(), String::new()),
+        ("GET", "/counts/+7".to_string(), String::new()),
+    ] {
+        let answer = ask_both(&served, &built, method, &path, "application/x-www-form-urlencoded", &body);
+        assert_eq!((answer.status, answer.body.as_str()), (200, "7"), "{method} {path} {body}: {answer:?}");
+    }
+    let answer = ask_both(&served, &built, "GET", "/count?n=%2B%2B7", "application/x-www-form-urlencoded", "");
+    assert_eq!(answer.status, 400, "{answer:?}");
+    assert!(answer.body.contains("Write a whole number."), "{answer:?}");
     // Too large for a `Float`: told the range however it was sent, a JSON
     // body's number under its field as request text is.
     for (method, path, content_type, body) in requests("1e400") {
@@ -224,4 +260,10 @@ fn corvid_act_refuses_a_float_too_small_to_hold() {
     let (code, stdout, stderr) = act(&["record", "--level", "1e-320"]);
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(stdout.trim(), "1e-320", "{stderr}");
+    let (code, stdout, stderr) = act(&["record", "--level", "+5"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stdout.trim(), "5.0", "{stderr}");
+    let (code, stdout, stderr) = act(&["tally", "--n", "+7"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(stdout.trim(), "7", "{stderr}");
 }

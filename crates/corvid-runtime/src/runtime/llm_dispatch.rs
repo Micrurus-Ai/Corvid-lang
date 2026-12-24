@@ -64,21 +64,19 @@ impl Runtime {
     /// parameters hold a `Secret`, as for [`Self::call_tool_revealing_secrets`].
     pub async fn call_imported_python(
         &self,
-        module: &str,
-        member: &str,
-        effects: &[String],
+        call: crate::ImportedPython<'_>,
         args: Vec<serde_json::Value>,
         revealed: Option<crate::RevealedToolArguments>,
     ) -> Result<serde_json::Value, RuntimeError> {
-        let name = format!("python:{module}.{member}");
-        self.dispatch_tool(&name, args, Some((module, member, effects)), revealed).await
+        let name = format!("python:{}.{}", call.module, call.member);
+        self.dispatch_tool(&name, args, Some(call), revealed).await
     }
 
     async fn dispatch_tool(
         &self,
         name: &str,
         args: Vec<serde_json::Value>,
-        python: Option<(&str, &str, &[String])>,
+        python: Option<crate::ImportedPython<'_>>,
         revealed: Option<crate::RevealedToolArguments>,
     ) -> Result<serde_json::Value, RuntimeError> {
         // `args` is what every record of the call holds; the
@@ -130,20 +128,21 @@ impl Runtime {
             super::crypto_tools::random_token(implementation_args)
         } else if let Some(replay) = self.replay_source()? {
             replay.replay_tool_call(name, &args)
-        } else if let Some((module, member, effects)) = python {
+        } else if let Some(call) = python {
             #[cfg(feature = "python")]
             {
-                let policy = crate::PythonSandboxProfile::new(effects.iter().cloned());
-                let module = module.to_owned();
-                let member = member.to_owned();
+                let policy = crate::PythonSandboxProfile::new(call.effects.iter().cloned());
+                let module = call.module.to_owned();
+                let member = call.member.to_owned();
+                let file = call.file.map(std::path::Path::to_path_buf);
                 let args = implementation_args.to_vec();
                 tokio::task::spawn_blocking(move || {
-                    crate::PythonRuntime::new().call(&module, &member, &args, &policy, true)
+                    crate::PythonRuntime::new().call(&module, file.as_deref(), &member, &args, &policy, true)
                 }).await.map_err(|e| RuntimeError::ToolFailed { tool: name.into(), message: e.to_string() })?
             }
             #[cfg(not(feature = "python"))]
             {
-                let _ = (module, member, effects);
+                let _ = call;
                 Err(RuntimeError::ToolFailed { tool: name.into(), message: "this runtime was built without Python support".into() })
             }
         } else if is_stdlib_cache_tool(name) {
