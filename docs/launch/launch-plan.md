@@ -109,7 +109,7 @@ The launch post, the recording, the gallery, the comparison. Only after the prev
 
 ## Not in the launch
 
-Tables in compiled builds; generics and modules; full clients for Python, Swift and Kotlin; speed benchmarks; further approval features; PostgreSQL for the numbered key; the report of what a new model changed; the code-health items. Each stays on the list for after.
+Tables in compiled builds; generics and modules; full clients for Python, Swift and Kotlin; speed benchmarks; further approval features; the report of what a new model changed; the code-health items. Each stays on the list for after.
 
 ## What the owner decides
 
