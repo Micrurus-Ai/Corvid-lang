@@ -624,6 +624,34 @@ jobs:
             -f "client_payload[ref]=$RELEASE_TAG"
           echo "Asked corvid-lang.org to publish the docs of $RELEASE_TAG."
 
+  # @corvid/client, the TypeScript client a generated app's code imports,
+  # is published to npm at the release's version once a stable or beta
+  # release is published: never for a nightly, a branch or a pull request.
+  # A beta goes to npm's `beta` dist-tag, so `latest` stays the newest
+  # stable release. npm's provenance ties the package to this run, which
+  # is what `id-token: write` is for. Without the repository secret
+  # NPM_TOKEN the publish is skipped with a warning on the run's page;
+  # running the job again after adding it publishes, and a version already
+  # on npm is left alone. scripts/publish_npm_client.py does the work.
+  npm-client:
+    needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.prepare.outputs.channel != 'nightly' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Publish @corvid/client at the release's version
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: python3 scripts/publish_npm_client.py "$RELEASE_TAG"
+
   # A scheduled build that fails gates no pull request, so nothing shows it:
   # in December 2026 the nightly failed for six days before anyone looked.
   # This says so where the sessions read: one issue, opened by the first
