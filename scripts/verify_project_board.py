@@ -103,9 +103,11 @@ def trial(cli, browser, root, renamed):
         assert status == 409 and result["tag"] == "err" and "Deleted" in json.dumps(result), result
         assert request(url + path, editor, dict(missing, card=1, position=501))[0] == 400
 
-        def propose(revision, to="Done", position=4):
+        def propose(revision, to="Done", position=4, reason=None):
             args = {"card": 1, "to": {"variant": to, "fields": []}, "position": position, "revision": revision}
             call = {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": args}}
+            if reason is not None:
+                call["params"]["_meta"] = {"reason": reason}
             status, reply = request(url + "/mcp", editor, call)
             pending = reply["result"]["structuredContent"]
             assert status == 200 and pending["status"] == "confirmation_required", reply
@@ -215,10 +217,17 @@ def trial(cli, browser, root, renamed):
             expect(remote.get_by_role("region", name="Activity", exact=True).get_by_role("article")).to_have_count(0)
 
             # Declining runs nothing, and the request is spent.
-            declined = propose(row()[3], "Planned", 0)
+            declined = propose(row()[3], "Planned", 0, "<b>Not started</b> yet, so it goes back")
             expect(waiting).to_have_count(1)
             # An entry says what was asked with each name told from its value.
             expect(waiting).to_contain_text("Card: 1, position: 0, to: Planned")
+            # The assistant's reason is its own words, labelled, quoted and
+            # set as text: its markup is shown, never drawn.
+            expect(waiting.locator("dt", has_text="The assistant said")).to_have_count(1)
+            expect(waiting.locator("dd", has_text="“<b>Not started</b> yet, so it goes back”")).to_have_count(1)
+            expect(waiting.locator("b")).to_have_count(0)
+            # A call that ran says what it spent; the board calls no model.
+            expect(entries.filter(has_text="You confirmed it").first).to_contain_text("No cost")
             waiting.get_by_role("button", name="Decline").click()
             expect(said).to_have_text(label + " declined.")
             expect(entries.first).to_contain_text("You declined it")

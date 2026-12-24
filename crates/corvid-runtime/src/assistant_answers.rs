@@ -110,6 +110,40 @@ pub fn not_held() -> Value {
     json!({ "isError": true, "content": [{ "type": "text", "text": "the request could not be kept for confirmation" }] })
 }
 
+/// The most characters of an assistant's own words a call's record keeps
+/// ([`assistant_said`]). Long enough for a few sentences of why; short
+/// enough that the words cannot crowd out what was done on the person's
+/// page, or fill their history.
+pub const MOST_SAID: usize = 500;
+
+/// What an assistant said about its call, as the person's history keeps
+/// it. MCP's `tools/call` has no field for a reason, so it travels in the
+/// call's `params._meta.reason`, the protocol's own place for what is not
+/// the tool's input: never in `arguments`, where an action's own input
+/// named `reason` lives. At most [`MOST_SAID`] characters, ending in `…`
+/// when cut; every control or direction-changing character a space, so
+/// the words cannot reorder or hide what is shown around them; nothing
+/// when absent, blank or not text. These are the assistant's words, kept
+/// as data: nothing decides by them, and no server reports them as fact.
+pub fn assistant_said(params: &Value) -> Option<String> {
+    let said = params.get("_meta")?.get("reason")?.as_str()?;
+    let cleaned: String = said
+        .chars()
+        .map(|c| if c.is_control() || matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}') { ' ' } else { c })
+        .collect();
+    let cleaned = cleaned.trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    if cleaned.chars().count() <= MOST_SAID {
+        return Some(cleaned.to_string());
+    }
+    let mut cut: String = cleaned.chars().take(MOST_SAID - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    Some(cut)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +162,23 @@ mod tests {
         let held = held_for_confirmation("tag_card", "c1");
         assert_eq!(held["structuredContent"]["confirm"], "/__confirmations/c1/confirm");
         assert_eq!(held["content"][0]["text"], "`tag_card` waits for the person you act for to confirm it in the page; it expires in 15 minutes.");
+    }
+
+    /// An assistant's reason is kept as its words, cleaned and capped, and
+    /// is never read from the action's own inputs.
+    #[test]
+    fn an_assistants_reason_is_kept_as_its_own_words_and_capped() {
+        let said = |params: Value| assistant_said(&params);
+        assert_eq!(said(json!({ "_meta": { "reason": "  The card is finished.  " } })).as_deref(), Some("The card is finished."));
+        assert_eq!(said(json!({ "arguments": { "reason": "an input of the action" } })), None, "an input named reason is the action's");
+        assert_eq!(said(json!({ "_meta": { "reason": 7 } })), None);
+        assert_eq!(said(json!({ "_meta": { "reason": " \n " } })), None);
+        assert_eq!(said(json!({})), None);
+        assert_eq!(said(json!({ "_meta": { "reason": "line\none\u{202E}gnp.exe" } })).as_deref(), Some("line one gnp.exe"));
+        let long = said(json!({ "_meta": { "reason": "é".repeat(MOST_SAID + 40) } })).unwrap();
+        assert_eq!(long.chars().count(), MOST_SAID);
+        assert!(long.ends_with('…'), "a cut reason says it was cut");
+        let exact = "a".repeat(MOST_SAID);
+        assert_eq!(said(json!({ "_meta": { "reason": exact.clone() } })), Some(exact), "a reason at the cap is kept whole");
     }
 }
