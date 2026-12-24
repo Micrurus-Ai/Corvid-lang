@@ -50,6 +50,11 @@ impl ApprovalEntry {
         self.page
     }
 
+    /// The `@approval` policy its source wrote.
+    pub(super) fn policy(&self) -> &corvid_ast::ApprovalSpec {
+        &self.policy
+    }
+
     /// How many arguments the handler takes.
     pub(super) fn arguments(&self) -> usize {
         self.arguments

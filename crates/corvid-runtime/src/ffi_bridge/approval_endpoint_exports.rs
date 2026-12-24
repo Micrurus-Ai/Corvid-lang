@@ -309,6 +309,16 @@ impl DecisionServer for Deciding<'_> {
         self.held.as_ref()?.last_error(id)
     }
 
+    fn step_policy(&self, handler: &str) -> decisions::StepPolicy {
+        // The `@approval` the handler's entry declares, as the program was
+        // built: its role for a step whose `approve` names none, and its
+        // `reviewers:` rule, as `corvid serve` reads them.
+        match self.table.held_entry_of(handler).and_then(|entry| entry.approval()) {
+            Some(approval) => decisions::StepPolicy { role: Some(approval.policy().role.clone()), reviewers: approval.policy().reviewers },
+            None => decisions::StepPolicy::default(),
+        }
+    }
+
     fn may_still_ask(&self, handler: &str, record: &ApprovalQueueRecord) -> bool {
         // Their roles are read fresh and the decision audited, as `corvid
         // serve` checks them.

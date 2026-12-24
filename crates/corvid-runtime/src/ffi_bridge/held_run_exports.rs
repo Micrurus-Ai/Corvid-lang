@@ -91,18 +91,22 @@ pub struct GrantSeen {
     pub not_granted: Option<(Call, Call)>,
     /// The `approve` reached after every granted step: the next step.
     pub next: Option<Call>,
+    /// The role the next step's `approve` names with `by`, which decides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_role: Option<String>,
 }
 
 impl GrantSeen {
     fn of(granted: &GrantedApprover) -> Self {
         let not_granted = granted.not_granted().map(|NotGranted::Other { label, arguments, expected }| ((label, arguments), expected));
-        Self { answered: granted.answered(), not_granted, next: granted.next_step() }
+        Self { answered: granted.answered(), not_granted, next: granted.next_step(), next_role: granted.next_step_role() }
     }
 
     /// The same as the approver the run saw, for the decision.
     pub fn onto(&self, granted: &GrantedApprover) {
         let not_granted = self.not_granted.clone().map(|((label, arguments), expected)| NotGranted::Other { label, arguments, expected });
         granted.settle(self.answered, not_granted, self.next.clone());
+        granted.settle_next_role(self.next_role.clone());
     }
 }
 
