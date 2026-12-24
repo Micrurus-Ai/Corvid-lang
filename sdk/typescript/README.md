@@ -30,6 +30,17 @@ glue**.
   upgrades to streaming, approvals, grounding, or pagination happen in
   the one shipped package.
 
+## Installing the client
+
+`@corvid/client` is not on npm yet. Build it in a copy of this repository, then install the folder in your project:
+
+```bash
+(cd /path/to/Corvid-lang/sdk/typescript/client && npm ci && npm run build)
+npm install --install-links /path/to/Corvid-lang/sdk/typescript/client
+```
+
+`python scripts/verify_client_package.py --cli target/debug/corvid` packs it as npm would, and installs the packed file into a new project.
+
 ## Usage
 
 ```bash
