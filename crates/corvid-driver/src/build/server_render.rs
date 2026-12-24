@@ -841,6 +841,8 @@ struct LiveCall;
 struct AssistantCall {{
     hold: Option<String>,
     confirmed: Option<serde_json::Value>,
+    /// What the assistant said about its call, as the runner read it.
+    said: Option<String>,
 }}
 
 /// Marks an answer that refused the caller (no session, or too little
@@ -1628,6 +1630,7 @@ async fn handle_app(
                 "assistant": assistant_call.is_some(),
                 "hold": assistant_call.as_ref().and_then(|call| call.hold.clone()),
                 "confirmed": assistant_call.as_ref().and_then(|call| call.confirmed.clone()),
+                "said": assistant_call.as_ref().and_then(|call| call.said.clone()),
             }});
             let credentials = format!("{{credentials}}\n").into_bytes();
             Some(match body {{
@@ -2220,7 +2223,8 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
     call.headers_mut().insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     let hold = asked["hold"].as_str().map(str::to_string);
     let confirmed = Some(asked["confirmed"].clone()).filter(|confirmed| !confirmed.is_null());
-    call.extensions_mut().insert(AssistantCall {{ hold: hold.clone(), confirmed: confirmed.clone() }});
+    let said = asked["said"].as_str().map(str::to_string);
+    call.extensions_mut().insert(AssistantCall {{ hold: hold.clone(), confirmed: confirmed.clone(), said }});
     let response = handle_app(State(state.clone()), Method::POST, call).await;
     let caller_refused = response.extensions().get::<CallerRefused>().is_some();
     let status = response.status().as_u16();

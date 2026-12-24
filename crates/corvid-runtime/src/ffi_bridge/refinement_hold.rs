@@ -59,8 +59,7 @@ pub unsafe extern "C" fn corvid_refinement_hold_text(message: CorvidString, valu
 #[no_mangle]
 pub unsafe extern "C" fn corvid_refinement_violated_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString) {
     let (before, text, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
-    eprintln!("corvid: runtime error: {before}{text}{after}");
-    super::process_end::end_process(1);
+    super::outage::stop_program(&format!("corvid: runtime error: {before}{text}{after}"), None)
 }
 
 /// [`corvid_refinement_violated_decimal`], held for the host when the code

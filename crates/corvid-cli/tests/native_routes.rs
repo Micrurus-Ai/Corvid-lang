@@ -1155,10 +1155,6 @@ fn entry_without_times(entry: &serde_json::Value) -> serde_json::Value {
     let fields = entry.as_object_mut().expect("an entry is an object");
     fields.remove("id");
     fields.remove("requested_ms");
-    // What a run cost is recorded by `corvid serve` only so far; a built
-    // server's half is open (docs/proposals/an-assistants-reason-is-shown.md).
-    fields.remove("cost_usd");
-    fields.remove("unknown_cost_calls");
     if let Some(execution) = fields.get_mut("execution").and_then(serde_json::Value::as_object_mut) {
         execution.remove("at_ms");
     }
