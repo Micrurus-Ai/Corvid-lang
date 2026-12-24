@@ -340,8 +340,9 @@ fn is_short_task(word: &str) -> bool {
     }
     let tail = &word[1..];
     let suffix = tail.trim_start_matches(|c: char| c.is_ascii_digit());
-    // E followed by four digits identifies a diagnostic a reader can look up.
-    if *first == b'E' && tail.len() == 4 && suffix.is_empty() {
+    // E or W followed by four digits identifies an error or a warning a
+    // reader can look up (`corvid explain`, the error reference).
+    if matches!(*first, b'E' | b'W') && tail.len() == 4 && suffix.is_empty() {
         return false;
     }
     suffix.len() < tail.len() && (suffix.is_empty() || suffix.len() == 1 && suffix.as_bytes()[0].is_ascii_lowercase())
@@ -352,7 +353,7 @@ fn short_names_are_refused_in_prose_only() {
     for name in ["52i", "46g", "20h", "45m", "43Q", "B09", "B05", "G3a", "N4", "P7a"] {
         assert_eq!(short_task(&format!("see [{name}](guide.md)")), Some(name));
     }
-    assert_eq!(short_task("MP3 MD5 E0242 45 minutes `B09` ``a ` 52i`` [plan](50i-plan.md)"), None);
+    assert_eq!(short_task("MP3 MD5 E0242 W0103 45 minutes `B09` ``a ` 52i`` [plan](50i-plan.md)"), None);
     assert_eq!(short_task("`46b` and (51a)"), Some("51a"));
     assert_eq!(short_task("_20h_"), Some("20h"));
     let mut fences = reader_lines::Fences::default();
