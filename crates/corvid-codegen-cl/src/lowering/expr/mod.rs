@@ -599,6 +599,11 @@ pub(super) fn lower_expr(
                 .list_typeinfos
                 .get(&Type::Int)
                 .ok_or_else(|| CodegenError::cranelift("missing list typeinfo for `range`", expr.span))?;
+            // Refused before it is built when no list can hold it.
+            let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, expr.span.start) } else { 0 };
+            let line = builder.ins().iconst(I64, line as i64);
+            let length = module.declare_func_in_func(runtime.range_length, builder.func);
+            builder.ins().call(length, &[start, end, line]);
             let data = module.declare_data_in_func(*info, builder.func);
             let info = builder.ins().symbol_value(I64, data);
             let range = module.declare_func_in_func(runtime.list_range, builder.func);

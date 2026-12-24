@@ -1,6 +1,6 @@
 # A range too large to hold is refused before it is built
 
-Status: proposed 2026-12-24. Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
+Status: slice 1 built 2026-12-24, on both engines; slices 2 and 3 open on the roadmap. Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
 
 ## The problem
 
