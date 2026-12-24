@@ -46,6 +46,15 @@ pub struct LlmUsageTotals {
 }
 
 impl LlmUsageTotals {
+    /// One call added: its tokens, and its cost by [`Self::add_cost`].
+    fn add(&mut self, record: &LlmUsageRecord) {
+        self.calls += 1;
+        self.prompt_tokens += record.prompt_tokens;
+        self.completion_tokens += record.completion_tokens;
+        self.total_tokens += record.total_tokens;
+        self.add_cost(record);
+    }
+
     /// Adds a call's spend exactly. A call of unknown cost is counted
     /// apart; so is one whose cost would carry the total past an exact
     /// amount, so the total is never wrong, only incomplete, and says so.
@@ -92,12 +101,17 @@ impl LlmUsageLedger {
                 .provider
                 .clone()
                 .unwrap_or_else(|| "unknown".to_string());
-            let entry = totals.entry(key).or_insert_with(LlmUsageTotals::default);
-            entry.calls += 1;
-            entry.prompt_tokens += record.prompt_tokens;
-            entry.completion_tokens += record.completion_tokens;
-            entry.total_tokens += record.total_tokens;
-            entry.add_cost(record);
+            totals.entry(key).or_insert_with(LlmUsageTotals::default).add(record);
+        }
+        totals
+    }
+
+    /// Every call this ledger holds, added up: what one run spent, when the
+    /// ledger is that run's own (`Runtime::with_run_usage`).
+    pub fn totals(&self) -> LlmUsageTotals {
+        let mut totals = LlmUsageTotals::default();
+        for record in self.records.lock().unwrap().iter() {
+            totals.add(record);
         }
         totals
     }

@@ -46,6 +46,14 @@ pub struct Asked<'a> {
 /// history that could not be written is reported, never a reason to
 /// refuse; a call that could not be kept is.
 pub fn hold(activity: &ActivityStore, asked: Asked<'_>) -> (Value, Done) {
+    hold_saying(activity, asked, None)
+}
+
+/// [`hold`], with what the assistant said about its call
+/// (`assistant_answers::assistant_said`) kept on the person's entry and in
+/// the `proposed` trace, as the assistant's words: data, never a reason
+/// anything is decided by.
+pub fn hold_saying(activity: &ActivityStore, asked: Asked<'_>, said: Option<&str>) -> (Value, Done) {
     let mut done = Done::default();
     let requested_by = RequestedBy::Assistant {
         delegation: asked.grant.map(|(id, _)| id.to_string()),
@@ -73,6 +81,11 @@ pub fn hold(activity: &ActivityStore, asked: Asked<'_>) -> (Value, Done) {
         if let Err(error) = activity.set_confirmation(entry, &pending) {
             done.store_failures.push(error);
         }
+        if let Some(said) = said {
+            if let Err(error) = activity.set_assistant_said(entry, said) {
+                done.store_failures.push(error);
+            }
+        }
     }
     let waiting = WaitingConfirmation {
         id: asked.id.clone(),
@@ -88,7 +101,11 @@ pub fn hold(activity: &ActivityStore, asked: Asked<'_>) -> (Value, Done) {
         done.store_failures.push(error);
         return (assistant_answers::not_held(), done);
     }
-    done.traces.push(trace(&asked.id, asked.action, asked.actor_id, "proposed"));
+    let (event, mut proposed) = trace(&asked.id, asked.action, asked.actor_id, "proposed");
+    if let Some(said) = said {
+        proposed["assistant_said"] = json!(said);
+    }
+    done.traces.push((event, proposed));
     (assistant_answers::held_for_confirmation(asked.action, &asked.id), done)
 }
 

@@ -42,6 +42,19 @@ pub(super) fn build_tokio_runtime() -> tokio::runtime::Runtime {
         .expect("construct multi-thread tokio runtime")
 }
 
+/// The MCP servers the configuration a built program carries declares
+/// (`[mcp.servers]` in the file `CORVID_CONFIG` names, or the `corvid.toml`
+/// beside the executable), read as `corvid run` reads them. No file means
+/// no servers; one that cannot be read stops the program, by name.
+fn carried_mcp_servers() -> Result<std::collections::HashMap<String, crate::mcp::McpServerConfig>, String> {
+    let Some(config) = crate::llm::answer_source::carried_config().filter(|path| path.is_file()) else {
+        return Ok(Default::default());
+    };
+    let declared = corvid_types::CorvidConfig::load_from_path(&config)
+        .map_err(|error| format!("corvid: `{}` cannot be read: {error}", config.display()))?;
+    Ok(declared.map(|config| crate::mcp::servers_from_config(&config.mcp)).unwrap_or_default())
+}
+
 /// The runtime a native executable runs on, or the configuration it
 /// refuses, as the line the binary prints before it stops.
 pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
@@ -58,14 +71,18 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     if let Some(dir) = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)) {
         b = b.model_catalog_file(dir.join("corvid.toml"));
     }
+    b = b.mcp_servers(carried_mcp_servers()?);
 
     // Approver: interactive stdin by default; programmatic-yes if the
     // user has opted into auto-approve (useful for batch / CI runs).
-    if std::env::var("CORVID_APPROVE_AUTO").ok().as_deref() == Some("1") {
-        b = b.approver(Arc::new(ProgrammaticApprover::always_yes()));
+    // A served request decides by its route's approver instead, as
+    // `corvid serve` does (`approval_exports::RunApprover`).
+    let own: Arc<dyn crate::approvals::Approver> = if std::env::var("CORVID_APPROVE_AUTO").ok().as_deref() == Some("1") {
+        Arc::new(ProgrammaticApprover::always_yes())
     } else {
-        b = b.approver(Arc::new(StdinApprover::new()));
-    }
+        Arc::new(StdinApprover::new())
+    };
+    b = b.approver(Arc::new(super::approval_exports::RunApprover(own)));
 
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {

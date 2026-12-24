@@ -261,7 +261,7 @@ pub(super) fn start(
     // the job continues it.
     let activity = match trace["activity"].as_str() {
         Some(id) => Some(id.to_string()),
-        None => super::activity_log::begin(state, endpoint, enforced, &inputs, super::activity_log::requested_by(trace)),
+        None => super::activity_log::begin(state, endpoint, enforced, &inputs, trace),
     };
     // The agent's declared `@retry(max_attempts: N)`: N attempts, so N - 1
     // retries; none declared, none made.

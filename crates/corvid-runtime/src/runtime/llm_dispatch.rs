@@ -106,7 +106,7 @@ impl Runtime {
         // an earlier run made it. Looked up first, it was still before its
         // step and refused as changed work, so it could never run. A replay
         // serves the call from its trace and asks nothing.
-        let mcp_denied = if name == "mcp_call" && self.replay_source()?.is_none() {
+        let mcp_denied = if is_mcp_call_tool(name) && self.replay_source()?.is_none() {
             self.approve_mcp_call(&args).await?
         } else {
             None
@@ -176,7 +176,7 @@ impl Runtime {
             super::crypto_tools::hash_password(implementation_args).await
         } else if is_stdlib_rag_tool(name) {
             self.dispatch_stdlib_rag_tool(name, implementation_args).await
-        } else if name == "mcp_call" {
+        } else if is_mcp_call_tool(name) {
             self.dispatch_stdlib_mcp_tool(implementation_args).await
         } else if let Some(spec) = self.connector_calls.get(name) {
             // Slice 52g-3c-4: a connector operation in `real` mode. This
@@ -1216,6 +1216,9 @@ impl Runtime {
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
         if !journaled {
+            if let Some(run) = &self.run_usage {
+                run.record(usage_record.clone());
+            }
             self.usage_ledger.record(usage_record.clone());
         }
         self.emit_host_event(
@@ -2327,6 +2330,12 @@ fn dispatch_stdlib_random_tool(
     }
 }
 
+/// `std:mcp`'s `mcp_call`, which the runtime dispatches to a configured
+/// MCP server, for the interpreter and for native code alike.
+pub fn is_mcp_call_tool(name: &str) -> bool {
+    name == "mcp_call"
+}
+
 /// The tools the runtime implements that native code calls through
 /// `corvid_runtime_call` (native dispatch N2): the time tools, the
 /// random draws, the UUID tools and `secret_read`. Built from the gates
@@ -2340,8 +2349,11 @@ fn dispatch_stdlib_random_tool(
 /// `Secret`, which only the runtime call's decoder can build. So is
 /// `hash_password(secret, cost)`, whose secret argument the runtime call
 /// records as `<redacted>` and reveals only to the implementation.
+/// `mcp_call` is on the list: native code asks the same approval and
+/// reaches the same servers through this dispatch.
 pub fn is_native_runtime_tool(name: &str) -> bool {
     is_stdlib_time_tool(name)
+        || is_mcp_call_tool(name)
         || is_stdlib_random_tool(name)
         || super::uuid::is_uuid_tool(name)
         || name == "secret_read"
