@@ -98,12 +98,27 @@ impl Runtime {
         // instead of running the tool again (batch requests BR-1). Values
         // that are never recorded anywhere, a secret read or a random
         // token, are never journaled either.
-        let journaled = if is_stdlib_secret_tool(name) || super::crypto_tools::is_random_token_tool(name) {
+        //
+        // A call to an untrusted MCP server asks for its own approval, and
+        // asks before it is looked up. In a held request's run that answers
+        // the approval step this call is, so the run is past that step when
+        // the call is looked up, and it is made and recorded, or served if
+        // an earlier run made it. Looked up first, it was still before its
+        // step and refused as changed work, so it could never run. A replay
+        // serves the call from its trace and asks nothing.
+        let mcp_denied = if name == "mcp_call" && self.replay_source()?.is_none() {
+            self.approve_mcp_call(&args).await?
+        } else {
+            None
+        };
+        let journaled = if mcp_denied.is_some() || is_stdlib_secret_tool(name) || super::crypto_tools::is_random_token_tool(name) {
             super::job_journal::Journaled::Off
         } else {
             self.journal_lookup("tool", serde_json::json!({ "tool": name, "args": args }))?
         };
-        let dispatch_result: Result<serde_json::Value, RuntimeError> = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+        let dispatch_result: Result<serde_json::Value, RuntimeError> = if let Some(denied) = mcp_denied {
+            Ok(denied)
+        } else if let super::job_journal::Journaled::Served(recorded) = &journaled {
             Ok(recorded.clone())
         } else if is_stdlib_secret_tool(name)
         {
@@ -379,6 +394,35 @@ impl Runtime {
         }
     }
 
+    /// Ask for the approval a call to an untrusted MCP server needs, before
+    /// the call is looked up or made: `Some` with the call's answer when it
+    /// was denied, `None` when it may go ahead. A trusted server, an
+    /// unconfigured one and malformed arguments ask nothing; the dispatch
+    /// answers those.
+    async fn approve_mcp_call(&self, args: &[serde_json::Value]) -> Result<Option<serde_json::Value>, RuntimeError> {
+        let (Some(server), Some(tool), Some(args_json)) = (
+            args.first().and_then(|v| v.as_str()),
+            args.get(1).and_then(|v| v.as_str()),
+            args.get(2).and_then(|v| v.as_str()),
+        ) else {
+            return Ok(None);
+        };
+        if self.mcp.server(server).is_none_or(|config| config.trusted) {
+            return Ok(None);
+        }
+        let request = crate::ApprovalRequest {
+            label: format!("mcp:{server}:{tool}"),
+            args: vec![serde_json::json!(args_json)],
+        };
+        if self.approver.approve(&request).await? == crate::ApprovalDecision::Approve {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::json!({
+            "tag": "err",
+            "err": format!("approval denied for MCP call `{tool}` on untrusted server `{server}` (mark it trust = \"autonomous\" in corvid.toml to skip approval)"),
+        })))
+    }
+
     /// Slice 46f: the executing MCP surface — one governed tool.
     /// UNTRUSTED servers (the default) route every call through the
     /// runtime `Approver` before any transport I/O; `trust =
@@ -405,23 +449,13 @@ impl Runtime {
         let err = |message: String| {
             serde_json::json!({ "tag": "err", "err": message })
         };
-        let Some(config) = self.mcp.server(server) else {
+        if self.mcp.server(server).is_none() {
             return Ok(err(format!(
                 "MCP server `{server}` is not configured — add [mcp.servers.{server}] to corvid.toml"
             )));
-        };
-        if !config.trusted {
-            let request = crate::ApprovalRequest {
-                label: format!("mcp:{server}:{tool}"),
-                args: vec![serde_json::json!(args_json)],
-            };
-            let decision = self.approver.approve(&request).await?;
-            if decision != crate::ApprovalDecision::Approve {
-                return Ok(err(format!(
-                    "approval denied for MCP call `{tool}` on untrusted server `{server}` (mark it trust = \"autonomous\" in corvid.toml to skip approval)"
-                )));
-            }
         }
+        // An untrusted server's call was approved before it got here
+        // ([`Self::approve_mcp_call`], from `dispatch_tool`).
         let arguments: serde_json::Value = match serde_json::from_str(args_json) {
             Ok(v) => v,
             Err(e) => return Ok(err(format!("args_json is not valid JSON: {e}"))),
