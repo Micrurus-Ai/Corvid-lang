@@ -16,4 +16,4 @@ A route that takes a file and is behind `@approval` now builds with `corvid buil
 
 ## What did not change
 
-`corvid serve` still refuses to start with such a route and a data directory. Its half is being built. Every other route builds and runs exactly as before.
+`corvid serve` holds such a route the same way, through the same code (see "`corvid serve` holds an upload for approval"). Every other route builds and runs exactly as before.

@@ -133,7 +133,7 @@ impl KeptUploads {
     }
 
     /// Delete the kept file `name`.
-    pub(crate) fn delete(&self, name: &str) {
+    pub fn delete(&self, name: &str) {
         if is_kept_name(name) {
             let _ = std::fs::remove_file(self.dir.join(name));
         }
