@@ -41,6 +41,7 @@ pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use image_generation::{ImageModel, OpenAiPainter, Painter};
 pub use job_journal::already_journaled;
+pub(crate) use job_journal::call_label;
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type, media_answer_mismatch, MEDIA_RESPONSE_FORMAT};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};
@@ -217,6 +218,10 @@ pub struct Runtime {
     /// is what makes "a protocol operation requires a durable job"
     /// enforceable rather than advisory.
     durable_job: Option<DurableJobContext>,
+    /// The record of the request held for approval this run is a run of,
+    /// when it is one (`crate::held_record`): what the request did is
+    /// served from it, so each approval's run does it once.
+    held_record: Option<std::sync::Arc<crate::held_record::HeldRecord>>,
     /// Every committed table write, announced for live subscriptions
     /// (B14). Clones of a `Runtime` share it, so a server's runs feed one
     /// stream.
@@ -375,6 +380,20 @@ impl Runtime {
     /// The durable job this run executes under, if any (slice 52h-2).
     pub fn durable_job(&self) -> Option<&DurableJobContext> {
         self.durable_job.as_ref()
+    }
+
+    /// A clone of this runtime bound to the record of the request held
+    /// for approval it runs (`crate::held_record`): on the request's first
+    /// run, and on each approval's run.
+    pub fn with_held_record(&self, record: std::sync::Arc<crate::held_record::HeldRecord>) -> Self {
+        let mut clone = self.clone();
+        clone.held_record = Some(record);
+        clone
+    }
+
+    /// The held request's record this run is bound to, if any.
+    pub fn held_record(&self) -> Option<&crate::held_record::HeldRecord> {
+        self.held_record.as_deref()
     }
 
     /// The deployment-selected connector execution mode (slice 52g-3c),

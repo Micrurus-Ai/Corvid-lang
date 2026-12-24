@@ -51,7 +51,7 @@ impl Runtime {
     /// `Shelf.get(key)`.
     pub async fn table_get(&self, table: &TableRef<'_>, key: Vec<DbValue>) -> Result<Option<Row>, RuntimeError> {
         let outcome = self
-            .recorded_table_call(&call_name(table, "get"), key.iter().map(value_json).collect(), || async {
+            .recorded_table_op(&call_name(table, "get"), key.iter().map(value_json).collect(), table.transaction, || async {
                 Ok(match self.table_get_live(table, key).await? {
                     Some(row) => row_json(&row),
                     None => J::Null,
@@ -66,7 +66,7 @@ impl Runtime {
     pub async fn table_insert(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
         let args = vec![row_json(&row)];
         let outcome = self
-            .recorded_table_call(&call_name(table, "insert"), args, || async {
+            .recorded_table_op(&call_name(table, "insert"), args, table.transaction, || async {
                 let outcome = self.table_insert_live(table, row).await?;
                 if let Ok(row) = &outcome {
                     self.notify_other_processes(table, stored_revision(table, row)).await?;
@@ -89,7 +89,7 @@ impl Runtime {
     pub async fn table_add(&self, table: &TableRef<'_>, values: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
         let args = vec![row_json(&values)];
         let outcome = self
-            .recorded_table_call(&call_name(table, "add"), args, || async {
+            .recorded_table_op(&call_name(table, "add"), args, table.transaction, || async {
                 let outcome = self.table_add_live(table, values).await?;
                 if let Ok(row) = &outcome {
                     self.notify_other_processes(table, stored_revision(table, row)).await?;
@@ -116,7 +116,7 @@ impl Runtime {
     pub async fn table_save(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
         let args = vec![row_json(&row)];
         let outcome = self
-            .recorded_table_call(&call_name(table, "save"), args, || async {
+            .recorded_table_op(&call_name(table, "save"), args, table.transaction, || async {
                 let outcome = self.table_save_live(table, row).await?;
                 if let Ok(row) = &outcome {
                     self.notify_other_processes(table, stored_revision(table, row)).await?;
@@ -136,7 +136,7 @@ impl Runtime {
     pub async fn table_delete(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
         let args = vec![row_json(&row)];
         let outcome = self
-            .recorded_table_call(&call_name(table, "delete"), args, || async {
+            .recorded_table_op(&call_name(table, "delete"), args, table.transaction, || async {
                 let outcome = self.table_delete_live(table, row).await?;
                 if let Ok(row) = &outcome {
                     self.notify_other_processes(table, stored_revision(table, row) + 1).await?;

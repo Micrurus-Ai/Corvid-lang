@@ -67,6 +67,7 @@ pub mod judged_guard;
 pub mod approval_answers;
 pub mod approval_authorization;
 pub mod approval_reviewer;
+pub mod held_record;
 pub mod held_requests;
 pub mod queue_approver;
 pub mod approval_policy;
