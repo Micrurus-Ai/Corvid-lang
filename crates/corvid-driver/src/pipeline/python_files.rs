@@ -22,7 +22,10 @@ pub(crate) enum PythonFiles {
 
 /// Where an import's file is, and what is wrong with it.
 struct Found {
+    /// The file itself, where any links lead.
     path: PathBuf,
+    /// The path the import names, which may be a link to `path`.
+    named: PathBuf,
     problem: Option<ModuleLoadError>,
 }
 
@@ -73,8 +76,10 @@ fn problems(file: &File, importing_file: Option<&Path>, project: &Path, files: P
 }
 
 /// The Python files the Corvid files `sources` import by path, each written
-/// from `project`, so packaging a program carries them. A missing one is
-/// left out here: compiling the program names it.
+/// from `project`, so packaging a program carries them. A linked file is
+/// listed under the name the import uses and its own, since the package
+/// needs the first and a link kept as a link needs the second. A missing
+/// file is left out here: compiling the program names it.
 pub fn python_files_imported_by(project: &Path, sources: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
     let root = plain(project.canonicalize().unwrap_or_else(|_| project.to_path_buf()));
     let mut out = std::collections::BTreeSet::new();
@@ -86,8 +91,8 @@ pub fn python_files_imported_by(project: &Path, sources: impl IntoIterator<Item 
             if import.source != ImportSource::Python {
                 continue;
             }
-            if let Some(Found { path, problem: None }) = find(Some(&source), &import.module, &root) {
-                out.extend(path.strip_prefix(&root).map(Path::to_path_buf));
+            if let Some(Found { path, named, problem: None }) = find(Some(&source), &import.module, &root) {
+                out.extend([path, named].iter().filter_map(|file| file.strip_prefix(&root).ok()).map(Path::to_path_buf));
             }
         }
     }
@@ -101,19 +106,20 @@ fn find(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<F
     let importing_file = importing_file.unwrap_or(Path::new(""));
     let written = resolve_python_import_path(importing_file, module)?;
     if importing_file.as_os_str().is_empty() {
-        return Some(Found { path: written, problem: Some(ModuleLoadError::ImportNeedsAFile { requested }) });
+        return Some(Found { path: written.clone(), named: written, problem: Some(ModuleLoadError::ImportNeedsAFile { requested }) });
     }
     // A standard or remote module is known by a name such as `<remote:..>`
     // and is not in a folder of the project, so it brings no Python file.
     if importing_file.to_string_lossy().starts_with('<') {
         let problem = ModuleLoadError::PythonFileOutsideProject { requested, resolved: PathBuf::from(module), project: project.to_path_buf() };
-        return Some(Found { path: written, problem: Some(problem) });
+        return Some(Found { path: written.clone(), named: written, problem: Some(problem) });
     }
     // An existing file is compared where its links lead; a missing one, as
     // it is written.
+    let named = without_dots(&folder_of(importing_file).join(resolve_python_import_path(Path::new(""), module)?));
     let (path, exists) = match written.canonicalize() {
         Ok(path) if path.is_file() => (plain(path), true),
-        _ => (without_dots(&folder_of(importing_file).join(resolve_python_import_path(Path::new(""), module)?)), false),
+        _ => (named.clone(), false),
     };
     let problem = if !path.starts_with(project) {
         Some(ModuleLoadError::PythonFileOutsideProject { requested, resolved: path.clone(), project: project.to_path_buf() })
@@ -122,7 +128,7 @@ fn find(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<F
     } else {
         None
     };
-    Some(Found { path, problem })
+    Some(Found { path, named, problem })
 }
 
 /// The nearest folder with a `corvid.toml`, or the program's own folder.
@@ -159,4 +165,33 @@ fn without_dots(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as link_file;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as link_file;
+
+    #[test]
+    fn a_linked_file_is_packaged_under_the_name_the_import_uses_and_its_own() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("python")).unwrap();
+        std::fs::write(root.join("python/real.py"), "").unwrap();
+        let main = root.join("src/main.cor");
+        std::fs::write(&main, "import python \"../python/alias\" as crunch effects: pure:\n    fn f() -> Int\n").unwrap();
+        if let Err(error) = link_file("real.py", root.join("python/alias.py")) {
+            // Windows lets only some accounts make a link.
+            assert!(cfg!(windows), "{error}");
+            println!("skipped: this account may not make a link ({error})");
+            return;
+        }
+        let files = python_files_imported_by(root, [main]);
+        assert_eq!(files, [Path::new("python").join("alias.py"), Path::new("python").join("real.py")]);
+    }
 }
