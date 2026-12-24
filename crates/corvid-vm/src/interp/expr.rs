@@ -246,6 +246,15 @@ pub(super) fn eval_unop(
     }
 }
 
+/// An `Int` the checker typed as one, or the type mismatch that says it was
+/// not: a method's or a loop's whole-number operand.
+pub(super) fn require_int(v: &Value, span: Span) -> Result<i64, InterpError> {
+    match v {
+        Value::Int(i) => Ok(*i),
+        other => Err(InterpError::new(InterpErrorKind::TypeMismatch { expected: "Int".into(), got: other.type_name() }, span)),
+    }
+}
+
 pub(super) fn require_bool(v: &Value, span: Span, context: &str) -> Result<bool, InterpError> {
     // D2 Provenance Propagation: control-flow conditions and other
     // bool-consumption sites accept `Value::Grounded<Bool>` —
@@ -479,18 +488,7 @@ pub(super) fn eval_builtin_method(
             )),
         }
     }
-    fn want_int(v: &Value, span: Span) -> Result<i64, InterpError> {
-        match v {
-            Value::Int(i) => Ok(*i),
-            other => Err(InterpError::new(
-                InterpErrorKind::TypeMismatch {
-                    expected: "Int".into(),
-                    got: other.type_name(),
-                },
-                span,
-            )),
-        }
-    }
+    use super::expr::require_int as want_int;
 
     fn want_float(v: &Value, span: Span) -> Result<f64, InterpError> {
         match v {
@@ -947,18 +945,7 @@ fn eval_list_method(
 ) -> Result<Value, InterpError> {
     use corvid_types::BuiltinMethodKind::*;
 
-    fn want_int(v: &Value, span: Span) -> Result<i64, InterpError> {
-        match v {
-            Value::Int(i) => Ok(*i),
-            other => Err(InterpError::new(
-                InterpErrorKind::TypeMismatch {
-                    expected: "Int".into(),
-                    got: other.type_name(),
-                },
-                span,
-            )),
-        }
-    }
+    use super::expr::require_int as want_int;
 
     match kind {
         ListLength => Ok(Value::Int(lv.len() as i64)),
@@ -1071,18 +1058,7 @@ fn eval_string_method(
             )),
         }
     }
-    fn want_int(v: &Value, span: Span) -> Result<i64, InterpError> {
-        match v {
-            Value::Int(i) => Ok(*i),
-            other => Err(InterpError::new(
-                InterpErrorKind::TypeMismatch {
-                    expected: "Int".into(),
-                    got: other.type_name(),
-                },
-                span,
-            )),
-        }
-    }
+    use super::expr::require_int as want_int;
 
     match kind {
         StringLength => Ok(Value::Int(s.chars().count() as i64)),
