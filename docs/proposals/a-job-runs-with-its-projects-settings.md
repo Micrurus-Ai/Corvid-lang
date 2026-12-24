@@ -32,7 +32,7 @@ To let a job call the server, the project declares it: `trust = "autonomous"` un
 ### Where else jobs run
 
 - **`corvid serve`'s durable runs** (an action that can reach a `with batch` prompt, called with `Prefer: respond-async`) already run on serve's own runtime, built with `apply_project_config`, through the path every action call takes, as the person who started the run, with that request's approver. Nothing changes there.
-- **A built program's job runner** (`[jobs] run = "native"`, Mac's side) reads `corvid.toml` carried beside it: the model catalog and the MCP servers. Its approver is the terminal, and the worker starts it with standard input closed, so a job's untrusted MCP call is denied with the same sentence. Two differences remain, filed for the native side: the runner inherits `CORVID_APPROVE_AUTO=1` from the worker's environment, which approves everything, and it writes an approval card to its output before it reads the closed input. The runner should refuse as the interpreter does.
+- **A built program's job runner** (`[jobs] run = "native"`, Mac's side) reads `corvid.toml` carried beside it: the model catalog and the MCP servers. Its approver is the terminal, and the worker starts it with standard input closed, so a job's untrusted MCP call is denied with the same sentence. Two differences remained, filed for the native side as readiness item 316: the runner inherited `CORVID_APPROVE_AUTO=1` from the worker's environment, which approved everything, and it wrote an approval card to its output before it read the closed input. Since 2026-12-24 the runner refuses as the interpreter does: a run bound to a durable job decides every approval by `ProgrammaticApprover::always_no()`.
 
 ## Every runtime the CLI built by hand
 
