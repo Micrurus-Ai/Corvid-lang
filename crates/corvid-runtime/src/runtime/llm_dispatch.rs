@@ -2294,14 +2294,14 @@ fn dispatch_stdlib_random_tool(
 /// `hash_password(secret, cost)`, whose secret argument the runtime call
 /// records as `<redacted>` and reveals only to the implementation.
 /// `std:mcp`'s `mcp_call`, which the runtime dispatches to a configured
-/// MCP server. A native build refuses it by name until native code can
-/// call MCP servers.
+/// MCP server, for the interpreter and for native code alike.
 pub fn is_mcp_call_tool(name: &str) -> bool {
     name == "mcp_call"
 }
 
 pub fn is_native_runtime_tool(name: &str) -> bool {
     is_stdlib_time_tool(name)
+        || is_mcp_call_tool(name)
         || is_stdlib_random_tool(name)
         || super::uuid::is_uuid_tool(name)
         || name == "secret_read"

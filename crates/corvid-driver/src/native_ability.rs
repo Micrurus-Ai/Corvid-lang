@@ -68,9 +68,6 @@ pub enum NotNativeReason {
     ToolCall {
         name: String,
     },
-    /// `std:mcp`'s `mcp_call`: the runtime calls a configured MCP server,
-    /// and native code cannot yet. A tools library does not supply it.
-    McpCallNotNative,
     /// `--mode mock` on a program with connectors: a mock payload is a
     /// Corvid expression the interpreter evaluates.
     ConnectorMockMode,
@@ -195,10 +192,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::ToolCall { name } => write!(
                 f,
                 "program calls tool `{name}` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter"
-            ),
-            Self::McpCallNotNative => write!(
-                f,
-                "program calls an MCP server with `mcp_call`, and native code cannot call MCP servers yet: run the program with `corvid serve` or `corvid run --target interp`, which call them"
             ),
             Self::CallerNotNative { agent } => write!(
                 f,
@@ -1132,11 +1125,6 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     }
                     return Ok(());
                 }
-                // A tools library does not supply `mcp_call`, so it is
-                // refused whether or not one is passed.
-                IrCallKind::Tool { .. } if corvid_runtime::runtime::is_mcp_call_tool(callee_name) => {
-                    return Err(NotNativeReason::McpCallNotNative);
-                }
                 IrCallKind::Tool { .. } if !context.has_tools_lib => {
                     return Err(NotNativeReason::ToolCall {
                         name: callee_name.clone(),
@@ -1729,7 +1717,7 @@ agent kept() -> Float:
     }
 
     #[test]
-    fn an_mcp_call_is_refused_with_advice_that_names_serve_not_a_tools_library() {
+    fn an_mcp_call_is_native_with_or_without_a_tools_library() {
         let ir = crate::compile_to_ir(r#"
 tool mcp_call(server_name: String, tool_name: String, args_json: String) -> Result<String, String>
 agent main() -> String:
@@ -1737,11 +1725,7 @@ agent main() -> String:
     return "done"
 "#).expect("valid program calling an MCP server");
         for with_tools in [false, true] {
-            let refused = native_ability_with_tools(&ir, with_tools).expect_err("a native build cannot call an MCP server");
-            assert_eq!(refused, NotNativeReason::McpCallNotNative, "with a tools library: {with_tools}");
-            let said = refused.to_string();
-            assert!(said.contains("corvid serve") && said.contains("cannot call MCP servers yet"), "{said}");
-            assert!(!said.contains("--with-tools-lib") && !said.contains("fall back"), "{said}");
+            assert_eq!(native_ability_with_tools(&ir, with_tools), Ok(()), "with a tools library: {with_tools}");
         }
     }
 

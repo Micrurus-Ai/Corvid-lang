@@ -1038,21 +1038,7 @@ pub fn load_mcp_servers(
     let Some((_, config)) = load_corvid_config_with_path_for(source_path) else {
         return Default::default();
     };
-    config
-        .mcp
-        .servers
-        .into_iter()
-        .map(|(name, entry)| {
-            (
-                name,
-                corvid_runtime::mcp::McpServerConfig {
-                    command: entry.command,
-                    url: entry.url,
-                    trusted: entry.trust.as_deref() == Some("autonomous"),
-                },
-            )
-        })
-        .collect()
+    corvid_runtime::mcp::servers_from_config(&config.mcp)
 }
 
 pub fn load_io_tool_policy(source_path: &Path) -> IoToolPolicy {
