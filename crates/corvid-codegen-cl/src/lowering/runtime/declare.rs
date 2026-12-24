@@ -49,7 +49,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let list_snapshot = declare("corvid_list_snapshot", 2, true)?;
     let list_concat = declare("corvid_list_concat", 3, true)?;
     let list_slice = declare("corvid_list_slice", 4, true)?;
-    let list_range = declare("corvid_list_range", 3, true)?;
+    // start, end, typeinfo, line.
+    let list_range = declare("corvid_list_range", 4, true)?;
     // `range`'s count, checked before the list is built: start, end, line.
     let range_length = declare("corvid_range_length", 3, true)?;
     // `abs` and `pow` on an Int, which can stop: the operands, then the line.

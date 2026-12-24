@@ -1,6 +1,6 @@
 # A range too large to hold is refused before it is built
 
-Status: slice 1 built 2026-12-24, on both engines; slices 2 and 3 open on the roadmap. Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
+Status: slices 1 and 2 built 2026-12-24, on both engines; slice 3 open on the roadmap. Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
 
 ## The problem
 
@@ -64,6 +64,7 @@ No program that ran before changes its answer. A program that aborted, or panick
 
 1. `list_size::range_length` and its sentence, with the interpreter calling it (`corvid-vm/src/interp/expr.rs`, the `RangeIntList` arm, which is the interpreter session's file) and native code calling `corvid_range_length` before `corvid_list_range`. One driver test runs the same program on the interpreter and built and compares the sentence and the exit. A built-server test checks that the run's record is ended.
 2. The interpreter reserves fallibly and says "out of memory building `range(...)`"; the native half follows the allocator item.
+   *Built 2026-12-24 as: "there is not enough memory to build `range(start, end)`, a list of N numbers", from `list_size::range_out_of_memory`. The interpreter reserves with `Vec::try_reserve_exact`. A built program's `corvid_list_range` asks `corvid_try_alloc_typed`, which answers NULL instead of exiting, and on NULL stops through Rust (`corvid_range_out_of_memory`), so a built server ends the run's record. It did not need the allocator item: this path knows what it was building and asks fallibly, so memory is still there to write the sentence. What is covered: a size the system refuses when it is asked for, which a size past what the machine can address always is. What is not: on a system that promises memory it does not have (Linux's overcommit), a range that fits the address space but not the machine's memory may be given, and the operating system then ends the process while the list is filled, with no sentence. Slice 3 removes that for a `for` loop, which then holds no list.*
 3. `for n in range(a, b)` counts without a list, on both engines.
 
 ## Who builds what
