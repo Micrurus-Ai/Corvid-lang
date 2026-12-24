@@ -731,6 +731,11 @@ pub(super) fn eval_builtin_method(
         RangeIntList => {
             let start = want_int(&recv, span)?;
             let end = want_int(&args[0], span)?;
+            // A range more than a list can hold is refused before it is
+            // built, by the rule and sentence a built program uses
+            // (`list_size`).
+            corvid_runtime::list_size::range_length(start, end)
+                .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span))?;
             let items: Vec<Value> = (start..end).map(Value::Int).collect();
             Ok(Value::List(crate::value::ListValue::new(items)))
         }

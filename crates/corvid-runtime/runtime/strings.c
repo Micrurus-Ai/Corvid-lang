@@ -67,53 +67,9 @@ typedef struct {
  * value (`` `Search.limit`: Write a number between 1 and 50 (this value is ``);
  * the handler appends the value as the interpreter shows it, then
  * stops the program. */
-static void corvid_write_string(FILE* out, const corvid_string* s) {
-    fwrite(s->bytes_ptr, 1, (size_t)s->length, out);
-}
-
-/* A value that breaks a refinement: `message`, the value, then `suffix`,
- * the interpreter's wording, which puts the value mid-line
- * (`` ... (this value is 500, which `between(1, 50)` refuses) ``), a
- * parameter's adding `, in this call to `page`` before the closing bracket. */
-void corvid_refinement_violated_int(void* message, long long value, void* suffix) {
-    fputs("corvid: runtime error: ", stderr);
-    corvid_write_string(stderr, (const corvid_string*)message);
-    fprintf(stderr, "%lld", value);
-    corvid_write_string(stderr, (const corvid_string*)suffix);
-    fputc('\n', stderr);
-    exit(1);
-}
-
-/* The value as JSON text, the form the interpreter prints: quoted, with
- * `"`, `\` and control characters escaped as serde_json escapes them. */
-void corvid_refinement_violated_text(void* message, void* value, void* suffix) {
-    const corvid_string* text = (const corvid_string*)value;
-    fputs("corvid: runtime error: ", stderr);
-    corvid_write_string(stderr, (const corvid_string*)message);
-    fputc('"', stderr);
-    for (long long i = 0; i < text->length; i++) {
-        unsigned char c = (unsigned char)text->bytes_ptr[i];
-        switch (c) {
-            case '"': fputs("\\\"", stderr); break;
-            case '\\': fputs("\\\\", stderr); break;
-            case '\n': fputs("\\n", stderr); break;
-            case '\r': fputs("\\r", stderr); break;
-            case '\t': fputs("\\t", stderr); break;
-            case '\b': fputs("\\b", stderr); break;
-            case '\f': fputs("\\f", stderr); break;
-            default:
-                if (c < 0x20) {
-                    fprintf(stderr, "\\u%04x", c);
-                } else {
-                    fputc(c, stderr);
-                }
-        }
-    }
-    fputc('"', stderr);
-    corvid_write_string(stderr, (const corvid_string*)suffix);
-    fputc('\n', stderr);
-    exit(1);
-}
+/* A value that breaks a refinement stops the program in Rust
+ * (`ffi_bridge/refinement_hold.rs`), which ends a served run's record
+ * and charges it before the process ends, as every runtime error does. */
 
 /* Allocate a fresh String with `len` bytes, copying from `src`. The
  * descriptor and bytes share one allocation; bytes_ptr points at the

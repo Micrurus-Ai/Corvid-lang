@@ -57,6 +57,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_list_range(start, end, typeinfo)`: `range(start, end)`, a
     /// new `List<Int>` the caller owns.
     pub list_range: FuncId,
+    /// `corvid_range_length(start, end, line)`: stops the program when
+    /// `range(start, end)` asks for more than a list can hold.
+    pub range_length: FuncId,
     pub list_new: FuncId,
     pub list_bounds_error: FuncId,
     pub list_append: FuncId,

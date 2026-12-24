@@ -270,6 +270,13 @@ pub(super) fn stop_program(message: &str, typed: Option<crate::public_failure_te
     super::process_end::end_process(status);
 }
 
+/// A list read past its end. The interpreter's words (`corvid_vm::errors`),
+/// so a program stops with the same sentence on both engines.
+#[no_mangle]
+pub extern "C" fn corvid_list_bounds_error(index: i64, length: i64) {
+    stop_program(&format!("corvid: runtime error: index {index} out of bounds for list of length {length}"), None)
+}
+
 /// Integer arithmetic failed inside a library call (library failures LF-3):
 /// `kind` 1 is an overflow (the smallest Int divided by -1 included), 2 a
 /// division by zero, 3 a modulo by zero, 4 a Float that cannot become an
