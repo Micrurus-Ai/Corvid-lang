@@ -23,7 +23,7 @@ agent main() -> Int:
     return numbers.gcd(18, 12)
 ```
 
-Write a path, such as `"./python/crunch"`, for a Python file of your own. Corvid checks what Python returns against the type you declared. [Calling Python](ffi-python.md) has the rest.
+Write a path, such as `"./python/crunch"`, for a Python file of your own. Corvid checks what Python returns against the type you declared. Declare `Result<T, String>` for a function that can fail, and its exception is an `Err`. [Calling Python](ffi-python.md) has the rest.
 
 This runs under `corvid run` and `corvid serve`. A built program refuses it for now, and says so.
 

@@ -151,9 +151,21 @@ impl Runtime {
                 let member = call.member.to_owned();
                 let file = call.file.map(std::path::Path::to_path_buf);
                 let args = implementation_args.to_vec();
-                tokio::task::spawn_blocking(move || {
+                let called = tokio::task::spawn_blocking(move || {
                     crate::PythonRuntime::new().call(&module, file.as_deref(), &member, &args, &policy, true)
-                }).await.map_err(|e| RuntimeError::ToolFailed { tool: name.into(), message: e.to_string() })?
+                }).await.map_err(|e| RuntimeError::ToolFailed { tool: name.into(), message: e.to_string() })?;
+                match called {
+                    Ok(Ok(value)) => Ok(call.returns.answer(value)),
+                    // The program receives these words, so a secret the
+                    // function was given is taken out of them, as it is
+                    // from a failure.
+                    Ok(Err(raised)) if call.returns == crate::PythonReturns::ResultWithText => {
+                        let line = revealed.as_ref().map_or(raised.line.clone(), |revealed| revealed.scrub_text(&raised.line));
+                        Ok(serde_json::json!({ "tag": "err", "err": line }))
+                    }
+                    Ok(Err(raised)) => Err(raised.failure),
+                    Err(failure) => Err(failure),
+                }
             }
             #[cfg(not(feature = "python"))]
             {

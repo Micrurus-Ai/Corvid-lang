@@ -20,7 +20,7 @@ use serde_json::Value;
 use crate::errors::RuntimeError;
 
 /// The boundary version this runtime speaks (the plugin's `ABI_VERSION`).
-const ABI_VERSION: u32 = 2;
+const ABI_VERSION: u32 = 3;
 
 type RequestFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
@@ -237,6 +237,10 @@ pub(crate) struct PythonError {
     pub module: String,
     pub function: String,
     pub traceback: String,
+    /// The exception in one line, when the function itself raised it. A
+    /// module or function that is not there, and a value that cannot be
+    /// sent back, have none.
+    pub raised: Option<String>,
 }
 
 /// One request's text, and where its reply goes.
@@ -303,7 +307,7 @@ pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, Run
     }
     let error = reply.get("error").cloned().unwrap_or_default();
     let field = |key: &str| error.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-    Ok(Err(PythonError { module: field("module"), function: field("function"), traceback: field("traceback") }))
+    Ok(Err(PythonError { module: field("module"), function: field("function"), traceback: field("traceback"), raised: error.get("raised").and_then(Value::as_str).map(str::to_string) }))
 }
 
 /// Whether Python tools can load here, for `corvid doctor`: the same

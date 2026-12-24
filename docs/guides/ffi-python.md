@@ -43,6 +43,24 @@ A string that starts with `./` or `../` is a file, found from the folder of the 
 - `corvid build --target web` and the Dockerfile that `corvid deploy` writes include the file.
 - `corvid replay` works after the file is gone, because a replay runs no Python.
 
+## When Python raises an exception
+
+Declare the function to return `Result<T, String>`, and handle its exception like any other failure:
+
+```corvid interp
+import python "math" as numbers effects: pure:
+    fn sqrt(value: Float) -> Result<Float, String>
+
+agent main() -> String:
+    return match numbers.sqrt(-1.0):
+        Ok(root) -> root.to_string()
+        Err(problem) -> "no root: " + problem
+```
+
+The `Err` holds the exception's name and message, such as `ValueError: ...`. A value the function returns is the `Ok`. The Python needs no change.
+
+A missing module or function, a value of the wrong type, and `SystemExit` always stop the run, because they are faults and not answers.
+
 ## When to use it
 
 - A numpy / scipy / sklearn calculation Corvid doesn't ship as
@@ -87,9 +105,8 @@ The PyO3 bridge converts these types in both directions:
 | `type` (struct) | `dict` (or typed `dataclass` when the Python side declares one) |
 
 A value of the wrong type stops the run with an error that names the
-function. So does a Python exception, with Python's traceback. Declaring
-the function to return a `Result` does not catch the exception yet: catch
-it in Python, and return a value that says what happened.
+function. An exception stops it too, with Python's traceback, unless you
+declare that the function can fail (below).
 
 ## Effect rows + the typechecker
 
