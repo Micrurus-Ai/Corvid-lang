@@ -624,8 +624,9 @@ jobs:
             -f "client_payload[ref]=$RELEASE_TAG"
           echo "Asked corvid-lang.org to publish the docs of $RELEASE_TAG."
 
-  # @corvid/client, the TypeScript client a generated app's code imports,
-  # is published to npm at the release's version once a stable or beta
+  # The TypeScript client a generated app's code imports
+  # (sdk/typescript/client, under the name its package.json gives) is
+  # published to npm at the release's version once a stable or beta
   # release is published: never for a nightly, a branch or a pull request.
   # A beta goes to npm's `beta` dist-tag, so `latest` stays the newest
   # stable release. npm's provenance ties the package to this run, which
@@ -646,7 +647,7 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - name: Publish @corvid/client at the release's version
+      - name: Publish the TypeScript client at the release's version
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}

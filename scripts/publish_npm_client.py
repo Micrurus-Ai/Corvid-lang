@@ -1,10 +1,12 @@
-"""Publish @corvid/client to npm at a release's version.
+"""Publish Corvid's TypeScript client to npm at a release's version.
 
 The release workflow runs this once a stable or beta release is published,
-and never for a nightly, a branch or a pull request. The package's version
-is the release tag's, so `@corvid/client@0.2.7` is the client of Corvid
-0.2.7. A beta goes to npm's `beta` dist-tag, so `npm install @corvid/client`
-keeps getting the newest stable release.
+and never for a nightly, a branch or a pull request. The package's name is
+the one `sdk/typescript/client/package.json` gives, and nowhere else, so
+renaming it needs no change here. Its version is the release tag's, so the
+client published with Corvid 0.2.7 is version 0.2.7. A beta goes to npm's
+`beta` dist-tag, so a plain `npm install` keeps getting the newest stable
+release.
 
 Without the repository secret NPM_TOKEN the publish is skipped, and says
 so on the run's page and in its summary. A version already on npm is left
@@ -40,7 +42,7 @@ def version_and_dist_tag(release_tag):
         return release_tag[1:], "latest"
     if BETA.match(release_tag):
         return release_tag[1:], "beta"
-    raise Refused(f"`{release_tag}` is not a stable or beta release tag (v1.2.3 or v1.2.3-beta.4); only a release publishes @corvid/client.")
+    raise Refused(f"`{release_tag}` is not a stable or beta release tag (v1.2.3 or v1.2.3-beta.4); only a release publishes the TypeScript client.")
 
 
 def check_package(package):
@@ -49,8 +51,8 @@ def check_package(package):
     npm's provenance links the package to the commit that built it, and
     npm refuses it unless `repository` names this repository.
     """
-    if package.get("name") != "@corvid/client":
-        raise Refused(f"sdk/typescript/client/package.json names `{package.get('name')}`, not `@corvid/client`.")
+    if not package.get("name"):
+        raise Refused("sdk/typescript/client/package.json has no `name`, so npm has nothing to publish it as.")
     if package.get("private"):
         raise Refused("sdk/typescript/client/package.json is marked private, so npm will not publish it.")
     repository = package.get("repository")
@@ -65,11 +67,11 @@ def check_package(package):
 
 def say_skipped(message):
     """A skip shown on the run's page and in its summary, not only in the log."""
-    print(f"::warning title=@corvid/client was not published::{message}")
+    print(f"::warning title=The TypeScript client was not published::{message}")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
-            out.write(f"**@corvid/client was not published.** {message}\n")
+            out.write(f"**The TypeScript client was not published.** {message}\n")
 
 
 def run(*command):
@@ -77,10 +79,10 @@ def run(*command):
     subprocess.run(command, cwd=PACKAGE, check=True)
 
 
-def published(version):
-    """Whether npm already holds @corvid/client at `version`."""
+def published(name, version):
+    """Whether npm already holds `name` at `version`."""
     found = subprocess.run(
-        ["npm", "view", f"@corvid/client@{version}", "version"],
+        ["npm", "view", f"{name}@{version}", "version"],
         cwd=PACKAGE,
         capture_output=True,
         text=True,
@@ -102,12 +104,13 @@ def main(release_tag):
             also = f" Before then: {refused}"
         say_skipped(
             f"The repository secret NPM_TOKEN is not set, so {release_tag} was released without its TypeScript client. "
-            f"Add an npm automation token for the @corvid organisation as NPM_TOKEN, then run this job again.{also}"
+            f"Add an npm automation token that may publish the package's scope as NPM_TOKEN, then run this job again.{also}"
         )
         return
     check_package(package)
-    if published(version):
-        print(f"@corvid/client@{version} is already on npm; nothing to publish.")
+    name = package["name"]
+    if published(name, version):
+        print(f"{name}@{version} is already on npm; nothing to publish.")
         return
     package["version"] = version
     package_json.write_text(json.dumps(package, indent=2) + "\n", encoding="utf-8")
@@ -115,7 +118,7 @@ def main(release_tag):
         run("npm", "ci")
     run("npm", "run", "build", "--if-present")
     run("npm", "publish", "--provenance", "--access", "public", "--tag", dist_tag)
-    print(f"Published @corvid/client@{version} under `{dist_tag}`.")
+    print(f"Published {name}@{version} under `{dist_tag}`.")
 
 
 if __name__ == "__main__":
@@ -124,5 +127,5 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1])
     except Refused as refused:
-        print(f"::error title=@corvid/client cannot be published::{refused}")
+        print(f"::error title=The TypeScript client cannot be published::{refused}")
         sys.exit(1)

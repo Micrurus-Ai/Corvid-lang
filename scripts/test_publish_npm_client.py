@@ -1,4 +1,4 @@
-"""@corvid/client is published to npm by a release, and by nothing else.
+"""The TypeScript client is published to npm by a release, and by nothing else.
 
 These tests hold the version and dist-tag a release tag gives, the checks
 on package.json, the loud skip without NPM_TOKEN, and the shape of the
@@ -23,7 +23,7 @@ import publish_npm_client as publish  # noqa: E402
 
 RELEASE = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "release.yml"
 NAMED = {
-    "name": "@corvid/client",
+    "name": "@corvid-lang/client",
     "repository": {"type": "git", "url": "git+https://github.com/Micrurus-Ai/Corvid-lang.git", "directory": "sdk/typescript/client"},
 }
 
@@ -47,11 +47,11 @@ class ThePackageNamesItself(unittest.TestCase):
 
     def test_a_package_without_its_repository_is_told_the_line_to_add(self):
         with self.assertRaises(publish.Refused) as refused:
-            publish.check_package({"name": "@corvid/client"})
+            publish.check_package({"name": "@corvid-lang/client"})
         self.assertIn('"directory": "sdk/typescript/client"', str(refused.exception))
 
-    def test_another_name_or_a_private_package_is_refused(self):
-        for package in [dict(NAMED, name="corvid-client"), dict(NAMED, private=True)]:
+    def test_a_package_with_no_name_or_a_private_package_is_refused(self):
+        for package in [{k: v for k, v in NAMED.items() if k != "name"}, dict(NAMED, private=True)]:
             with self.subTest(package=package), self.assertRaises(publish.Refused):
                 publish.check_package(package)
 
@@ -71,14 +71,30 @@ class WithoutTheTokenNothingIsPublished(unittest.TestCase):
 
     def test_the_skip_is_a_warning_on_the_run_and_in_its_summary(self):
         printed, summary, package = self.run_without_token(NAMED)
-        self.assertIn("::warning title=@corvid/client was not published::", printed)
+        self.assertIn("::warning title=The TypeScript client was not published::", printed)
         self.assertIn("NPM_TOKEN is not set", summary)
         self.assertNotIn("version", package, "package.json is left as it is")
 
     def test_the_skip_also_names_what_would_stop_the_publish(self):
-        printed, _, _ = self.run_without_token({"name": "@corvid/client"})
+        printed, _, _ = self.run_without_token({"name": "@corvid-lang/client"})
         self.assertIn("Before then:", printed)
         self.assertIn('"repository"', printed)
+
+
+class TheNameIsThePackages(unittest.TestCase):
+    """The name is read from package.json, so a rename needs no change here."""
+
+    def test_the_script_writes_in_no_package_name(self):
+        self.assertNotIn("@corvid", Path(publish.__file__).read_text(encoding="utf-8"))
+
+    def test_the_published_check_asks_npm_for_the_packages_own_name(self):
+        seen = []
+        def run(command, **_):
+            seen.append(command)
+            return mock.Mock(returncode=0, stdout="0.2.7\n")
+        with mock.patch.object(publish.subprocess, "run", side_effect=run):
+            self.assertTrue(publish.published("@corvid-lang/client", "0.2.7"))
+        self.assertEqual(seen, [["npm", "view", "@corvid-lang/client@0.2.7", "version"]])
 
 
 class TheJobRunsOnlyForARelease(unittest.TestCase):
