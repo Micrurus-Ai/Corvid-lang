@@ -100,6 +100,21 @@ pub(crate) fn evaluate_constant_calls(ir: &IrFile, source: &str) -> ConstantFind
                 expr.span,
                 format!("`{shown}` was not evaluated while compiling: it needs more than {STEPS_PER_EVALUATION} steps, or nests calls too deep; it is evaluated when run"),
             )),
+            // A `Float` operation with no finite answer stops the run, new
+            // in 0.2.7: a warning for the period `docs/stability.md` gives,
+            // where an older fault is an error.
+            // The checker's warning for constant `Float` arithmetic, so one
+            // code and one wording say it.
+            InterpErrorKind::FloatArithmetic(fault) => {
+                let warning = corvid_types::TypeWarningKind::FloatArithmeticAlwaysStops { reason: format!("`{shown}` reaches {fault}") };
+                findings.notes.push(Diagnostic {
+                    origin: None,
+                    span: expr.span,
+                    message: warning.message(),
+                    hint: where_it_fails(source, expr.span, error.span),
+                    code: warning.code(),
+                });
+            }
             kind if fails_every_time(kind) => findings.errors.push(Diagnostic {
                 origin: None,
                 span: expr.span,

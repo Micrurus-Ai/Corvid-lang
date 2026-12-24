@@ -307,8 +307,10 @@ agent main() -> String:
     }
 }
 
+/// A NaN never reaches `to_int_truncated`: the division that would make it
+/// stops first (checked `Float` arithmetic), and it never becomes an `Int`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn to_int_truncated_traps_on_nan() {
+async fn to_int_truncated_never_sees_a_nan() {
     let source = "
 agent main() -> Int:
     zero = 0.0
@@ -317,17 +319,8 @@ agent main() -> Int:
 ";
     let ir = compile_to_ir(source).expect("source must compile");
     let runtime = Runtime::builder().build();
-    let result = run_ir_with_runtime(&ir, None, vec![], &runtime).await;
-    match result {
-        Err(err) => assert!(
-            format!("{err:?}").contains("to_int_truncated"),
-            "expected the truncation trap, got {err:?}"
-        ),
-        // If Float division 0.0/0.0 itself traps (checked-arithmetic
-        // rule), that is an acceptable earlier trap — but it must
-        // NOT produce an Int.
-        Ok(v) => panic!("NaN truncation must not succeed, got {v:?}"),
-    }
+    let error = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the division stops");
+    assert!(error.to_string().contains("arithmetic error: division by zero: `0.0 / 0.0`"), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

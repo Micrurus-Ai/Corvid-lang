@@ -2,7 +2,7 @@
 // the typed event log from `useCorvidStream`.
 
 import { type ReactNode } from "react";
-import { type AgentStream } from "@corvid/client";
+import { type AgentStream } from "@corvid-lang/client";
 import { useCorvidStream } from "../useCorvidAgent.js";
 
 export interface CorvidStreamProps<Args extends unknown[], T> {

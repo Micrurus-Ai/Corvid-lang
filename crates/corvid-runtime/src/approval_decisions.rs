@@ -120,13 +120,9 @@ pub trait DecisionServer {
     /// made spent on models, through
     /// `crate::approval_activity::charge_run`. Called once after every
     /// released run, however it ended: answered, failed, stopped at its
-    /// next step or refused as changed. `corvid serve` charges it; a
-    /// server that does not yet leaves the run's spend off the entry, and
-    /// the entry reads lower than what the request spent (readiness item
-    /// 363 holds a built server to it).
-    fn charge_run(&self, id: &str) {
-        let _ = id;
-    }
+    /// next step or refused as changed. Every server implements it, so
+    /// none can leave a run's spend off the entry.
+    fn charge_run(&self, id: &str);
     /// Log a failure whose cause stays out of the answer.
     fn log_internal(&self, route: &str, code: &str, cause: &str);
     /// What the entry point `handler` declares for its steps, as the

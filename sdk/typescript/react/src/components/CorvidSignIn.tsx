@@ -3,7 +3,7 @@
 // the provider names from the contract's identity block.
 
 import { type ReactNode } from "react";
-import { CorvidClient } from "@corvid/client";
+import { CorvidClient } from "@corvid-lang/client";
 
 export interface CorvidSignInProps {
   client: CorvidClient;

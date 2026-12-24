@@ -217,9 +217,21 @@ pub(crate) fn sqlite_stored_columns(connection: &Connection, table: &str) -> Res
             sql_type: row.get(1)?,
             not_null: row.get::<_, i64>(2)? != 0,
             primary_key: row.get::<_, i64>(3)? != 0,
+            numbered: false,
         })
     })?;
     let mut columns: Vec<StoredColumn> = columns.collect::<rusqlite::Result<_>>()?;
+    // Only a key of one column can be `AUTOINCREMENT`, so a table made
+    // with it numbers its rows through that key.
+    let created: Option<String> = connection
+        .query_row("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1", [table], |row| row.get(0))
+        .optional()?
+        .flatten();
+    if created.as_deref().is_some_and(super::schema::sqlite_creation_is_numbered) {
+        for column in columns.iter_mut().filter(|column| column.primary_key) {
+            column.numbered = true;
+        }
+    }
     let key_has_index: i64 =
         connection.query_row("SELECT count(*) FROM pragma_index_list(?1) WHERE origin = 'pk'", [table], |row| row.get(0))?;
     mark_sqlite_rowid_key_not_null(&mut columns, key_has_index > 0);

@@ -2,7 +2,7 @@
 // events from a stream's event log with approve/deny buttons.
 
 import { type ReactNode } from "react";
-import { CorvidClient, type AgentEvent } from "@corvid/client";
+import { CorvidClient, type AgentEvent } from "@corvid-lang/client";
 import { useCorvidApprovals } from "../useCorvidApprovals.js";
 
 export interface CorvidApprovalQueueProps {

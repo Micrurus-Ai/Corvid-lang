@@ -33,14 +33,15 @@ pub const STORED_COLUMNS_SQL: &str =
                   ON k.constraint_name = tc.constraint_name AND k.table_schema = tc.table_schema
                 WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = c.table_schema
                   AND tc.table_name = c.table_name AND k.column_name = c.column_name
-            )
+            ),
+            c.is_identity = 'YES'
      FROM information_schema.columns c
      WHERE c.table_schema = current_schema() AND c.table_name = $1
      ORDER BY c.ordinal_position";
 
 /// One row of [`STORED_COLUMNS_SQL`].
 pub fn stored_column(row: &Row) -> StoredColumn {
-    StoredColumn { name: row.get(0), sql_type: row.get(1), not_null: row.get(2), primary_key: row.get(3) }
+    StoredColumn { name: row.get(0), sql_type: row.get(1), not_null: row.get(2), primary_key: row.get(3), numbered: row.get(4) }
 }
 
 /// A table's indexes in the current schema, each with its key columns in

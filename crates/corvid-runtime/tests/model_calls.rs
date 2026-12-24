@@ -62,6 +62,21 @@ async fn a_changed_input_diverges_instead_of_being_served_the_old_answer() {
     assert!(matches!(error, RuntimeError::ReplayDivergence(_)), "{error:?}");
 }
 
+/// A local model that answers with a number that is not finite gives an
+/// unusable reply, an outage `try` can retry or catch, never a NaN or an
+/// infinity in a program's `Float`. `3e38 * 1 + 3e38 * 3` is past the
+/// largest `Float32`, so the linear model answers an infinity.
+#[tokio::test]
+async fn a_model_answer_that_is_not_finite_is_an_unusable_reply() {
+    let runtime = Runtime::builder().build();
+    let error = runtime.call_model("linear", model(), vec![input([3e38, 3e38])]).await.expect_err("unusable");
+    assert_eq!(error.outage_kind(), Some(corvid_trace_schema::FailureKind::Unusable), "{error:?}");
+    assert_eq!(
+        error.to_string(),
+        "model `linear`: its output 1 holds a number that is not finite at position 0, which no Float can hold"
+    );
+}
+
 #[tokio::test]
 async fn an_input_that_does_not_fit_is_refused_before_anything_runs() {
     let runtime = Runtime::builder().build();

@@ -463,16 +463,8 @@ impl Runtime {
                 stored.len()
             )));
         }
-        let handle = match self.table_connection(table).await.map_err(|e| named(table, e))? {
-            TableConnection::Sqlite(handle) => handle,
-            _ => {
-                return Err(RuntimeError::Other(format!(
-                    "table `{}`: a numbered key is not built for PostgreSQL yet; it works on SQLite",
-                    table.name
-                )))
-            }
-        };
-        self.check_numbered_storage(table, &handle).await?;
+        let connection = self.table_connection(table).await.map_err(|e| named(table, e))?;
+        self.check_numbered_storage(table, &connection).await?;
         let values = values
             .into_iter()
             .zip(&stored)
@@ -495,51 +487,94 @@ impl Runtime {
                 marks.join(", ")
             )
         };
-        let asked = Instant::now();
-        let (result, waited) = self.db_registry().execute_queued_timed(&handle, &sql, &values).await;
-        timing::record(waited, asked.elapsed().saturating_sub(waited));
-        let result = result.map_err(|e| named(table, e))?;
+        // The number the database gave, when it stored the row.
+        let given = match connection {
+            TableConnection::Sqlite(handle) => {
+                let asked = Instant::now();
+                let (result, waited) = self.db_registry().execute_queued_timed(&handle, &sql, &values).await;
+                timing::record(waited, asked.elapsed().saturating_sub(waited));
+                let result = result.map_err(|e| named(table, e))?;
+                (result.rows_affected == 1).then_some(result.last_insert_rowid)
+            }
+            // PostgreSQL answers the number in the same statement.
+            TableConnection::Postgres(_) | TableConnection::PostgresHeld(_) => {
+                let key = [table.columns[key_index].clone()];
+                let number = TableRef { columns: &key, kinds: &[ColumnKind::Integer], ..*table };
+                let stored = self.table_select(&number, &format!("{sql} RETURNING {}", quote(&key[0])), &values).await?;
+                match stored.first().and_then(|row| row.first()) {
+                    Some(DbValue::Integer(number)) => Some(*number),
+                    Some(other) => return Err(RuntimeError::Other(format!("table `{}`: the database numbered a new row with {other:?}, not a whole number", table.name))),
+                    None => None,
+                }
+            }
+        };
         // The whole row, in column order: the number where the key goes.
         let mut row = values;
-        row.insert(key_index, DbValue::Integer(result.last_insert_rowid));
-        if result.rows_affected == 1 {
+        if let Some(number) = given {
+            row.insert(key_index, DbValue::Integer(number));
             row.push(DbValue::Integer(1));
             return Ok(Ok(row));
         }
         // Nothing was stored, so no number was given: another row holds a
         // `unique` value. No row has the key `0`, so the holder is found
         // among all the others.
-        row[key_index] = DbValue::Integer(0);
+        row.insert(key_index, DbValue::Integer(0));
         match self.unique_holder(table, &row).await? {
             Some(holder) => Ok(Err(WriteConflict::Taken(holder))),
             None => Err(RuntimeError::Other(format!("table `{}`: a new row conflicted with a row that is gone", table.name))),
         }
     }
 
-    /// Once a run: a numbered table is stored with `AUTOINCREMENT`, which
-    /// is what keeps a deleted row's number from being given again. A
-    /// table created before its key was declared `numbered` is not, and
-    /// is refused by name here instead of quietly reusing numbers.
-    async fn check_numbered_storage(&self, table: &TableRef<'_>, handle: &crate::db::DbHandleInner) -> Result<(), RuntimeError> {
+    /// Once a run: a numbered table is stored with `AUTOINCREMENT` on
+    /// SQLite and an identity key on PostgreSQL, which is what keeps a
+    /// deleted row's number from being given again. A table created before
+    /// its key was declared `numbered` is not, and is refused by name here
+    /// instead of quietly reusing numbers.
+    async fn check_numbered_storage(&self, table: &TableRef<'_>, connection: &TableConnection) -> Result<(), RuntimeError> {
         let key = (table.database.to_string(), table.name.to_string());
         if self.checked_numbered_tables.lock().unwrap().contains(&key) {
             return Ok(());
         }
-        let stored = self
-            .db_registry()
-            .query_table_rows(handle.handle_id, "SELECT \"sql\" AS text FROM sqlite_master WHERE type = 'table' AND name = ?1", &[DbValue::Text(table.name.to_string())])
-            .map_err(|e| named(table, e))?;
+        // How the stored table was made: SQLite's `CREATE TABLE`, or
+        // whether PostgreSQL's key column is an identity column.
+        let stored: Vec<String> = match connection {
+            TableConnection::Sqlite(handle) => self
+                .db_registry()
+                .query_table_rows(handle.handle_id, "SELECT \"sql\" AS text FROM sqlite_master WHERE type = 'table' AND name = ?1", &[DbValue::Text(table.name.to_string())])
+                .map_err(|e| named(table, e))?
+                .rows
+                .iter()
+                .filter_map(|row| row.get("text"))
+                .map(|cell| format!("{cell:?}"))
+                .collect(),
+            TableConnection::Postgres(_) | TableConnection::PostgresHeld(_) => {
+                let columns = vec!["text".to_string()];
+                let text_of = TableRef { columns: &columns, kinds: &[ColumnKind::Text], ..*table };
+                let key_column = table.keys.first().cloned().unwrap_or_default();
+                self.table_select(
+                    &text_of,
+                    "SELECT c.is_identity::text AS text FROM information_schema.columns c WHERE c.table_schema = current_schema() AND c.table_name = $1 AND c.column_name = $2",
+                    &[DbValue::Text(table.name.to_string()), DbValue::Text(key_column)],
+                )
+                .await?
+                .into_iter()
+                .filter_map(|row| match row.into_iter().next() {
+                    Some(DbValue::Text(text)) => Some(text),
+                    _ => None,
+                })
+                .collect()
+            }
+        };
         // No table at all is not a table made before `numbered`: the write
         // that follows fails as every operation on a missing table does,
         // and the check runs again once the table is there.
-        if stored.rows.is_empty() {
+        if stored.is_empty() {
             return Ok(());
         }
-        let numbered = stored
-            .rows
-            .iter()
-            .filter_map(|row| row.get("text"))
-            .any(|cell| format!("{cell:?}").to_ascii_uppercase().contains("AUTOINCREMENT"));
+        let numbered = match connection {
+            TableConnection::Sqlite(_) => stored.iter().any(|created| schema::sqlite_creation_is_numbered(created)),
+            _ => stored.iter().any(|identity| identity == "YES"),
+        };
         if !numbered {
             return Err(RuntimeError::Other(format!(
                 "table `{}` was created before its key was declared `numbered`, so the database would give a deleted row's number again; making an existing table numbered is not built yet. Create the table with its key already `numbered`",

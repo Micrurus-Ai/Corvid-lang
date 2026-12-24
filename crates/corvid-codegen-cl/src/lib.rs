@@ -634,11 +634,12 @@ pub fn native_number_method(kind: corvid_types::BuiltinMethodKind) -> bool {
 }
 
 /// A number method that can stop the program: `abs` and `pow` on an `Int`
-/// overflowing or given a negative exponent, and `sqrt` of a negative
-/// number. The build plan tests after each in a library.
+/// overflowing or given a negative exponent, `sqrt` of a negative number,
+/// and `pow` on a `Float` with no finite answer. The build plan tests
+/// after each in a library.
 pub fn number_method_can_stop(kind: corvid_types::BuiltinMethodKind) -> bool {
     use corvid_types::BuiltinMethodKind::*;
-    matches!(kind, IntAbs | IntPow | FloatSqrt)
+    matches!(kind, IntAbs | IntPow | FloatSqrt | FloatPow)
 }
 
 pub fn native_numeric_conversion(kind: corvid_types::BuiltinMethodKind) -> bool {

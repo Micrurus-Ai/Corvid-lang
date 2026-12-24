@@ -3,7 +3,7 @@
   "compilerOptions": {
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "paths": { "@corvid/client": ["../src/index.ts"] },
+    "paths": { "@corvid-lang/client": ["../src/index.ts"] },
     "noEmit": true
   },
   "include": ["generated-live.ts"]

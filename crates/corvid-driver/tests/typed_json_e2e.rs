@@ -170,10 +170,10 @@ async fn a_non_finite_float_traps_when_encoded() {
     let result = run_ir_with_runtime(&ir, None, vec![], &Runtime::builder().build()).await;
     match result {
         Err(err) => {
-            let text = format!("{err:?}");
-            // Checked Float division may trap first; either way the
-            // program must not produce JSON text.
-            assert!(text.contains("to_json") || text.contains("NaN") || text.contains("division"), "{text}");
+            // `Float` arithmetic stops on NaN or an infinity, so the
+            // division stops before a NaN could reach `to_json`.
+            let text = err.to_string();
+            assert!(text.contains("division by zero: `0.0 / 0.0`"), "{text}");
         }
         Ok(value) => panic!("a NaN must not encode, got {value:?}"),
     }

@@ -74,7 +74,7 @@ pub enum ContractCommand {
     },
     /// Generate the TypeScript client (`types.ts` + `api.ts`) for a
     /// Corvid source file from its Application Contract. The generated
-    /// code is a thin, typed veneer over the shipped `@corvid/client`
+    /// code is a thin, typed veneer over the shipped `@corvid-lang/client`
     /// package — HTTP/SSE transport, session auth, typed errors, and
     /// pagination are reused, not regenerated. Writes into `--out`
     /// (default `sdk/generated`).
