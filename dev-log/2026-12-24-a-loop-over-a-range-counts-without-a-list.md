@@ -28,8 +28,10 @@ The slice 1 and slice 2 tests looped over `range(0, end)` directly. With this sl
   - a body that sets `n`.
   
   Each gives the same answer on both engines. With both engines' changes taken out, it failed: the first loop was refused as more than a list can hold.
+- `a_counted_loop_stops_at_its_budget` runs an agent with `@budget($0.50)` whose loop over `range(0, 10^18)` calls a priced mock model, with `corvid run --target interpreter` and `--target native`. Both stop at the second call with `budget exceeded: used $0.6000 over budget $0.5000`. A range that now runs, where it used to be refused, still stops where a budget says.
 - The rest of `native_run_time_errors` passes. The library tests of `corvid-vm` (340), `corvid-codegen-cl` (77) and `corvid-ir` (50) pass. The `corvid-codegen-cl` parity suite passes (448). `cargo check --workspace --all-targets` is clean.
 
 ## Not tested
 
+- `continue` inside a counted loop has no case of its own; the counted loop takes it on the same path as a normal pass.
 - A loop over a grounded or untrusted range is still built as a list. That is unchanged, and no new test covers it.
