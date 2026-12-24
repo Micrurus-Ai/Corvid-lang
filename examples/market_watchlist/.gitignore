@@ -1,0 +1,6 @@
+migrations/
+runs/
+state/
+watchlist.sqlite*
+clients/models.py
+clients/generated/

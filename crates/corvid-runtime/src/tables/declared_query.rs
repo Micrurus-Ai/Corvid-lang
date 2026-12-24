@@ -32,6 +32,11 @@ pub struct DeclaredQuery {
     /// answers that one value, and `order` and `take` do not apply.
     #[serde(default)]
     pub aggregate: Option<super::DeclaredAggregate>,
+    /// The embedding column a `nearest` stage ranks by, if any: its vector
+    /// comes after the condition's values and before `take`'s count, and
+    /// the query is answered by `Runtime::answer_nearest`.
+    #[serde(default)]
+    pub nearest: Option<String>,
 }
 
 /// A `where` condition whose compared values are holes, filled in order.
@@ -64,6 +69,12 @@ pub trait QueryOperands {
     fn list(&mut self, table: &DeclaredTable, column: &str) -> Result<Vec<DbValue>, String>;
     /// The next value, `take`'s count.
     fn count(&mut self) -> Result<i64, String>;
+    /// The next value, the vector a `nearest` stage ranks against. Only a
+    /// built program's operands carry one; the interpreter ranks with the
+    /// vector it holds.
+    fn vector(&mut self) -> Result<Vec<f32>, String> {
+        Err("this query has no vector to rank against".to_string())
+    }
 }
 
 /// A value compared with a column of `kind`. A `Float` compared with an
@@ -103,15 +114,22 @@ impl DeclaredQuery {
             descending,
             take,
             aggregate: aggregate.map(super::DeclaredAggregate::from_ir),
+            nearest: None,
         })
     }
 
     /// The query the database runs, its holes filled from `operands`, the
-    /// condition's values first and then `take`'s count.
+    /// condition's values first, then a `nearest` stage's vector, then
+    /// `take`'s count. A `nearest` stage's model identity is left for
+    /// `Runtime::answer_nearest` to fill from the column's model.
     pub fn query(&self, table: &DeclaredTable, operands: &mut dyn QueryOperands) -> Result<TableQuery, String> {
         let filter = self.filter.as_ref().map(|filter| filter.filter(table, operands)).transpose()?;
+        let nearest = match &self.nearest {
+            Some(column) => Some(super::NearestOrder { column: column.clone(), vector: operands.vector()?, identity: String::new() }),
+            None => None,
+        };
         let take = if self.take { Some(operands.count()?) } else { None };
-        Ok(TableQuery { filter, order: self.order.clone(), descending: self.descending, take, nearest: None })
+        Ok(TableQuery { filter, order: self.order.clone(), descending: self.descending, take, nearest })
     }
 }
 
@@ -211,6 +229,7 @@ mod tests {
             nullable: vec![false, false, false],
             unique: Vec::new(),
             grounded: false,
+            embedding_models: Vec::new(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: "sqlite".into(),
@@ -261,6 +280,7 @@ mod tests {
             descending: true,
             take: true,
             aggregate: None,
+            nearest: None,
         };
         let written = serde_json::to_string(&declared).unwrap();
         assert_eq!(serde_json::from_str::<DeclaredQuery>(&written).unwrap(), declared);

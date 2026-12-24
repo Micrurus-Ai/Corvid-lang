@@ -166,7 +166,7 @@ fn keep(kept: &KeptUploads, record: &Value) -> Result<Value, String> {
 }
 
 /// The data directory the queue and the held requests are kept in.
-fn data_dir() -> std::path::PathBuf {
+pub(super) fn data_dir() -> std::path::PathBuf {
     crate::data_dir::from_environment()
         .unwrap_or_else(|error| stop(error))
         .unwrap_or_else(|| stop("an approval is queued under CORVID_SERVE_DATA_DIR, which is not set".into()))
@@ -224,11 +224,17 @@ pub(super) fn answer(failure: RuntimeError) -> RuntimeError {
             } else {
                 kept(&dir, arguments).and_then(|arguments| {
                     let names: Vec<String> = arguments.iter().filter_map(crate::kept_uploads::kept_name).map(str::to_string).collect();
-                    HeldRequestStore::open(&dir).and_then(|store| store.hold(&approval_id, &handler, arguments)).inspect_err(|_| {
-                        if let Ok(kept) = KeptUploads::open(&dir) {
-                            names.iter().for_each(|name| kept.delete(name));
-                        }
-                    })
+                    // Named with what its first run did, so each approved
+                    // step's run does none of it again.
+                    let record = super::held_record_exports::first_run_key();
+                    HeldRequestStore::open(&dir)
+                        .and_then(|store| store.hold_with_record(&approval_id, &handler, arguments, record))
+                        .inspect(|()| super::held_record_exports::held())
+                        .inspect_err(|_| {
+                            if let Ok(kept) = KeptUploads::open(&dir) {
+                                names.iter().for_each(|name| kept.delete(name));
+                            }
+                        })
                 })
             };
             if let Err(error) = holding {

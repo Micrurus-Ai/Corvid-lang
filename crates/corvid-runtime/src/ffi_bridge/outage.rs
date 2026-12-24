@@ -261,7 +261,10 @@ pub(crate) fn fail_stop_typed(message: String, stop: LibraryStop, typed: Option<
 
 /// End the program on a failure nothing caught: a served stream answers it
 /// first, by its declared limit's code when it is one, and the message goes to standard error.
-fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
+/// Every runtime error that stops a program ends here, so a served
+/// action's call is ended on its person's record, and charged, by the run
+/// itself ([`super::route_runner_exports::answer_stop`]).
+pub(super) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     eprintln!("{message}");
     super::process_end::end_process(status);
@@ -298,8 +301,7 @@ fn arithmetic_failure(kind: i64) -> &'static str {
 /// every cause, with no line.
 #[no_mangle]
 pub extern "C" fn corvid_runtime_fail(kind: i64, line: i64) {
-    eprintln!("{}", arithmetic_failure_message(kind, line));
-    super::process_end::end_process(1);
+    stop_program(&arithmetic_failure_message(kind, line), None)
 }
 
 fn arithmetic_failure_message(kind: i64, line: i64) -> String {

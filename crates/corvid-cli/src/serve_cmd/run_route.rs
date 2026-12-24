@@ -48,13 +48,17 @@ pub(super) async fn run_route(
     // Verified webhooks (B16): a provider's signature is checked over the
     // exact bytes that arrived before anything else reads the request.
     // The checker refuses `requires` and uploads on a verified route, so
-    // the body is always buffered here.
+    // the body is always buffered here. A refusal is recorded in the day's
+    // record of refused deliveries, not as a run; a verified delivery's
+    // check is recorded in the run that handles it, below.
+    let mut verified_delivery = None;
     if let Some(webhook) = &meta.webhook {
         let RouteRequestBody::Buffered(bytes) = &body else {
             return internal_error("request_body_mode_mismatch", "a verified route reached the streaming upload path");
         };
-        if let Err(refused) = super::webhook::verify(webhook, &state.runtime, &meta.route_path, &headers, bytes, epoch_ms()) {
-            return refused;
+        match super::webhook::check(webhook, state.request_traces.as_deref(), &meta.route_path, &headers, bytes, epoch_ms()) {
+            Ok(verified) => verified_delivery = Some(verified),
+            Err(refused) => return refused,
         }
     }
 
@@ -237,26 +241,24 @@ pub(super) async fn run_route(
         }
     }
 
-    let request_runtime = request_runtime(
-        &state,
-        enforced_actor.as_ref(),
-        meta.approval_policy.as_ref(),
-        format!("{} {}", meta.method.as_str(), meta.route_path),
-        &args,
-    );
+    let label = format!("{} {}", meta.method.as_str(), meta.route_path);
+    let joined = joined_before_it_runs(&state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args);
+    let request_runtime = request_runtime(&state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);
+    // The check is the run's first event after its request, before
+    // anything the handler does, as on a built server.
+    if let Some(verified) = &verified_delivery {
+        verified.record(&request_runtime);
+    }
     // The page's refusal, when it was returned with one, comes back with
     // this request's own result, never through anything another request
-    // could see.
-    let (outcome, page_status) = match run_ir_answering_page(
-        &state.ir,
-        Some(&meta.handler_agent),
-        args.clone(),
-        &request_runtime,
-    )
-    .await
-    {
-        Ok((value, page_status)) => (Ok(value), page_status),
-        Err(error) => (Err(error), None),
+    // could see. The same request already waiting is joined, and nothing
+    // runs.
+    let (outcome, page_status) = match joined {
+        Some(stopped) => (Err(stopped), None),
+        None => match run_ir_answering_page(&state.ir, Some(&meta.handler_agent), args.clone(), &request_runtime).await {
+            Ok((value, page_status)) => (Ok(value), page_status),
+            Err(error) => (Err(error), None),
+        },
     };
     capture_pending_invocation_if_queued(&state, &request_runtime, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
@@ -327,6 +329,54 @@ fn request_identity(label: &str, enforced: &EnforcedRouteActor, args: &[Value]) 
     corvid_runtime::queue_approver::request_identity(label, &enforced.actor.id, &input)
 }
 
+/// The approver a signed-in request to an entry point behind `@approval`
+/// queues each `approve` by, for the request it holds; `None` for any
+/// other request.
+fn queue_approver(
+    state: &ServeState,
+    enforced: Option<&EnforcedRouteActor>,
+    policy: Option<&corvid_ast::ApprovalSpec>,
+    label: &str,
+    args: &[Value],
+) -> Option<QueueApprover> {
+    let (enforced, policy) = (enforced?, policy?);
+    Some(QueueApprover::new(
+        state.approval_queue.clone(),
+        ApprovalRequester {
+            actor_id: enforced.actor.id.clone(),
+            tenant_id: enforced.actor.tenant_id.clone(),
+        },
+        ApprovalQueuePolicy {
+            route: label.to_string(),
+            required_role: policy.role.clone(),
+            risk_level: policy.risk.clone(),
+            data_class: policy.data.clone(),
+            expires_in_ms: policy.expires_ms,
+            max_cost_usd: policy.max_cost_usd,
+            irreversible: policy.irreversible,
+        },
+    ).for_request(request_identity(label, enforced, args)))
+}
+
+/// Before the handler runs: when the same request already waits for
+/// approval, it is joined, and the outcome its run would have stopped with
+/// is returned, so nothing the handler does before its `approve` is done
+/// again (`QueueApprover::join_waiting`). `None` when the request is to be
+/// run. The request is named exactly as its `approve` would name it.
+pub(super) fn joined_before_it_runs(
+    state: &ServeState,
+    enforced: Option<&EnforcedRouteActor>,
+    policy: Option<&corvid_ast::ApprovalSpec>,
+    label: &str,
+    args: &[Value],
+) -> Option<corvid_driver::RunError> {
+    let stopped = queue_approver(state, enforced, policy, label, args)?.join_waiting()?;
+    Some(corvid_driver::RunError::Interp(corvid_vm::InterpError::new(
+        corvid_vm::InterpErrorKind::Runtime(stopped),
+        corvid_ast::Span::new(0, 0),
+    )))
+}
+
 fn approval_runtime(
     state: &ServeState,
     enforced: Option<&EnforcedRouteActor>,
@@ -334,30 +384,16 @@ fn approval_runtime(
     label: String,
     args: &[Value],
 ) -> Runtime {
-    match (enforced, policy) {
-        (Some(enforced), Some(policy)) => state.runtime.with_approver(Arc::new(QueueApprover::new(
-            state.approval_queue.clone(),
-            ApprovalRequester {
-                actor_id: enforced.actor.id.clone(),
-                tenant_id: enforced.actor.tenant_id.clone(),
-            },
-            ApprovalQueuePolicy {
-                route: label.clone(),
-                required_role: policy.role.clone(),
-                risk_level: policy.risk.clone(),
-                data_class: policy.data.clone(),
-                expires_in_ms: policy.expires_ms,
-                max_cost_usd: policy.max_cost_usd,
-                irreversible: policy.irreversible,
-            },
-        ).for_request(request_identity(&label, enforced, args))))
+    match queue_approver(state, enforced, policy, &label, args) {
         // What the request does before its first `approve` is recorded as
         // it goes, so each approval's run is served it and does none of it
         // again (`corvid_runtime::held_record`).
-        .with_held_record(Arc::new(corvid_runtime::held_record::HeldRecord::first_run(
-            state.held_requests.call_records(),
-            corvid_runtime::held_record::fresh_key(),
-        ))),
-        _ => state.runtime.clone(),
+        Some(approver) => state.runtime.with_approver(Arc::new(approver)).with_held_record(Arc::new(
+            corvid_runtime::held_record::HeldRecord::first_run(
+                state.held_requests.call_records(),
+                corvid_runtime::held_record::fresh_key(),
+            ),
+        )),
+        None => state.runtime.clone(),
     }
 }

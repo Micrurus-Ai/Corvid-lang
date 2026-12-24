@@ -19,13 +19,6 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// `nearest`, which needs an `Embedding` column native code does not
-    /// store yet.
-    TableAggregate {
-        table: String,
-        stage: String,
-        why: &'static str,
-    },
     /// A table's `get` that native code does not run yet, with the rule's
     /// own words (`corvid_ir::table_not_native`).
     TableNotNative {
@@ -208,10 +201,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::TaggedUnionRetryNotNative => write!(
                 f,
                 "program uses a tagged-union or retry shape outside the current native subset - native AOT supports nullable-pointer `Option<T>`, wide scalar `Option<Int|Bool|Float>`, compositional native `Result<T, E>`, postfix `?`, and `try ... retry` over native `Result<T, E>` and `Option<T>` bodies; wider shapes still run in the interpreter"
-            ),
-            Self::TableAggregate { table, stage, why } => write!(
-                f,
-                "program asks table `{table}` for `{stage}`, which runs on the interpreter for now (`corvid run --target interp`): {why}"
             ),
             Self::TableNotNative { why } => write!(
                 f,
@@ -909,14 +898,8 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             // A grouped stage answers a map in the database's order: its
             // entries cross as `[key, value]` pairs, read in order whatever
             // the key's type (`decode_query_answer`). A key native maps do
-            // not hold is refused by the map check below.
-            let refused = match nearest {
-                Some(_) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
-                None => None,
-            };
-            if let Some((stage, why)) = refused {
-                return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage, why });
-            }
+            // not hold is refused by the map check below. A `nearest` stage
+            // is ranked by the runtime (`Runtime::answer_nearest`).
             let mut tables = vec![table];
             if let Some(filter) = filter {
                 filter.for_each_subquery(&mut |inner| tables.push(&inner.table));

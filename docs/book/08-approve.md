@@ -423,7 +423,7 @@ The record is kept in the data directory with the held request, so it survives a
 
 If the program changed while a request waited, and the request would now do something different before a step that was approved, it is not run. The reviewer is answered `409 work_before_approval_changed`, naming the call: "before `CheckAccount`, this request now calls `Ledger.add` differently from when it was asked, so it would do it a second time. Nothing ran. Deny it, and ask again." The approval stays pending until someone denies it.
 
-Not yet: a server built with `corvid build --target=server` still runs what comes before each `approve` again on each approval. Do the reading and checking before your approvals and the changes after the last one, as `pay_out` does, until its half is built.
+A server built with `corvid build --target=server` does the same.
 
 A server built with `corvid build --target=server` answers every address here as `corvid serve` does, its pages and its JSON, steps and all.
 

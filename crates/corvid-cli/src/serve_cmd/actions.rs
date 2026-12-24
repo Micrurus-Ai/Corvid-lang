@@ -33,7 +33,7 @@ use crate::action_calls::{decode_text_input, TextInputRefusal};
 use crate::request_text::urlencoded_values;
 
 use super::{
-    bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish, request_runtime, with_run_header,
+    bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish, joined_before_it_runs, request_runtime, with_run_header,
     reply_encoding, EnforcedRouteActor, ServeState,
 };
 
@@ -410,6 +410,7 @@ async fn run_with(
     }
     state.runtime.emit_host_event("action", event);
     let route = format!("POST {}", endpoint.path);
+    let joined = joined_before_it_runs(state, enforced, endpoint.approval.as_ref(), &route, &args);
     let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
     let cancel_asked = progress.clone();
     // A run, one followed through `progress`, keeps a stream's items for
@@ -434,7 +435,12 @@ async fn run_with(
     // The run's own model calls, so its record says what it cost.
     let spent = corvid_runtime::LlmUsageLedger::new();
     let runtime = runtime.with_run_usage(spent.clone());
-    let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
+    // The same request already waiting for approval is joined, and nothing
+    // runs: the work before its `approve` is never done a second time.
+    let outcome = match joined {
+        Some(stopped) => Err(stopped),
+        None => run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await,
+    };
     // A stream's model calls are made as it is sent, so its run is charged
     // when the stream ends; every other run, now, however it ended.
     if !matches!(&outcome, Ok(Value::Stream(_))) {

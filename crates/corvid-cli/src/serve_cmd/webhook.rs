@@ -10,30 +10,41 @@
 //! decoded, any policy runs or the handler sees anything; a request that
 //! fails is answered 401 and never reaches the program.
 //!
-//! The trace records each delivery as `webhook.verified` or
-//! `webhook.refused`, with the route, the scheme and the provider's
-//! delivery id where its headers carry one. Neither the secret nor the
-//! signature is ever recorded.
+//! What is recorded is what a built server records
+//! (`docs/proposals/a-webhook-check-is-traced-alike.md`): a verified
+//! delivery's check as `webhook.verified` in the run that handles it,
+//! directly after its `route.request` (the caller records it there with
+//! `VerifiedDelivery::record`), and a refused delivery, which is not a
+//! run, as one line in the day's bounded record of refused deliveries in
+//! the traces directory (`corvid_runtime::refused_deliveries`). Neither
+//! the secret, the signature nor the payload is ever recorded.
 
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use corvid_runtime::Runtime;
 use std::collections::BTreeMap;
 
-pub(super) use corvid_runtime::webhook_route::RouteWebhook;
+use super::request_traces::RequestTraces;
+
+pub(super) use corvid_runtime::webhook_route::{RouteWebhook, VerifiedDelivery};
 
 /// Check one delivery, as `corvid_runtime::webhook_route` checks it for
-/// both servers; a refusal is serve's 401 with its error and sentence.
-pub(super) fn verify(
+/// both servers. A verified delivery comes back for the request's run to
+/// record. A refused one is recorded in the day's record under `traces`,
+/// when the program records its requests, and answered with serve's 401,
+/// its error and sentence.
+pub(super) fn check(
     webhook: &RouteWebhook,
-    runtime: &Runtime,
+    traces: Option<&RequestTraces>,
     route: &str,
     headers: &HeaderMap,
     body: &[u8],
     now_ms: u64,
-) -> Result<(), Response> {
-    webhook.verify(runtime, route, &header_map(headers), body, now_ms).map_err(|refused| {
+) -> Result<VerifiedDelivery, Response> {
+    webhook.check(route, &header_map(headers), body, now_ms).map_err(|refused| {
+        if let Some(traces) = traces {
+            traces.record_refused_delivery(&refused.recorded);
+        }
         (StatusCode::UNAUTHORIZED, Json(serde_json::json!({ "error": refused.error, "detail": refused.detail }))).into_response()
     })
 }
