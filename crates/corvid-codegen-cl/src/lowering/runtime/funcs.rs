@@ -1,5 +1,17 @@
 use super::*;
 
+/// A `Float` operation whose answer is tested later, with what its
+/// sentence names if the answer is not a finite number.
+pub(in crate::lowering) struct PendingFloat {
+    pub op: corvid_ast::BinaryOp,
+    pub left: cranelift_codegen::ir::Value,
+    pub right: cranelift_codegen::ir::Value,
+    pub answer: cranelift_codegen::ir::Value,
+    pub span: corvid_ast::Span,
+    /// The operation was hoisted in a library: its failure is held.
+    pub held: bool,
+}
+
 /// Bundle of imported runtime helper FuncIds, declared once per module
 /// in `lower_file` and threaded through every lowering function.
 /// Replaces the previous bare `overflow_func_id: FuncId` parameter so
@@ -383,6 +395,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// library build: its failure is held and unwinds instead of trapping
     /// (library failures LF-3). An operation not hoisted still traps.
     pub arith_held: std::cell::Cell<bool>,
+    /// The `Float` operations of the expression tree being lowered whose
+    /// answers are not tested yet, in the order they run: `Some` while a
+    /// tree of `Float` arithmetic is lowered, and tested together once at
+    /// the tree's root, or before anything in it that could see a value
+    /// (`expr::overflow::flush_float_checks`). `None` everywhere else, where
+    /// each operation is tested as it is made.
+    pub float_pending: std::cell::RefCell<Option<Vec<PendingFloat>>>,
     /// Where each line of the root file starts (`IrFile::line_starts`),
     /// to give the handler the line of a failing operation.
     pub line_starts: Vec<u32>,

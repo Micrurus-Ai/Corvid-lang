@@ -38,6 +38,28 @@ fn each_operation_is_checked_where_it_is_made() {
     assert_parity_stop("agent main() -> Bool:\n    zero = 0.0\n    return zero / zero > 1.0\n", "division by zero: `0.0 / 0.0`");
 }
 
+/// A built program tests a tree of `Float` operations once, at its root,
+/// and finds the failing operation only when that test fails. The sentence
+/// still names exactly the operation that failed, and the first one in the
+/// order they run when more than one would; and anything in the tree that
+/// could see a value (here a list read that would stop by itself) runs
+/// only after the operations before it were tested, as on the interpreter.
+#[test]
+fn the_failing_operation_is_named_when_several_share_a_tree() {
+    assert_parity_stop(
+        "agent main() -> Float:\n    a = 2.0\n    b = 3.0\n    c = 1.0\n    d = 0.0\n    return a * b + c / d\n",
+        "division by zero: `1.0 / 0.0`",
+    );
+    assert_parity_stop(
+        "agent main() -> Float:\n    big = 1e308\n    zero = 0.0\n    return big * 10.0 + 1.0 / zero\n",
+        &format!("Float overflow: `1e308 * 10.0` does not fit in a Float {LARGEST}"),
+    );
+    assert_parity_stop(
+        "agent main() -> Float:\n    zero = 0.0\n    xs = [1.0, 2.0]\n    return (1.0 / zero) + xs[5] * 2.0\n",
+        "division by zero: `1.0 / 0.0`",
+    );
+}
+
 /// Negative numbers, rounding toward zero and `-0.0` are ordinary answers.
 #[test]
 fn finite_answers_are_unchanged_negative_numbers_included() {

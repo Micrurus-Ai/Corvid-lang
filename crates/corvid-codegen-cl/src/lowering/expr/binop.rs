@@ -94,7 +94,7 @@ pub fn lower_binop_strict(
                     builder.inst_results(call)[0]
                 }
             };
-            check_float_answer(builder, op, l, r, answer, module, runtime, span);
+            record_float_answer(builder, op, l, r, answer, module, runtime, span);
             Ok(answer)
         }
 

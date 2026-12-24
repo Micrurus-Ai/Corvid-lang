@@ -31,7 +31,7 @@ pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
 };
-pub(super) use overflow::{check_float_answer, trap_if, trap_if_kind, with_overflow_trap};
+pub(super) use overflow::{flush_float_checks, record_float_answer, trap_if, trap_if_kind, with_overflow_trap};
 pub(super) use scalar_call::combine_text_scalar_values;
 pub(super) use refinement::{hold_parameter_refinement, hold_refinement};
 pub(super) use try_propagate::{lower_try_propagate_option, lower_try_propagate_result};
@@ -291,6 +291,45 @@ fn find_in_map(
     builder.switch_to_block(done);
     builder.seal_block(done);
     Ok(result)
+}
+
+/// Whether `expr` is `+`, `-`, `*`, `/` or `%` giving a plain `Float` from
+/// plain `Int` or `Float` operands: an operation whose answer can wait to
+/// be tested with the rest of its tree.
+fn float_tree_operation(expr: &IrExpr) -> bool {
+    let IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, left, right } = &expr.kind else {
+        return false;
+    };
+    expr.ty == Type::Float && [left, right].iter().all(|operand| matches!(operand.ty, Type::Int | Type::Float))
+}
+
+/// Lower an operand of a `Float` tree's operation. A literal, a local or
+/// another `Float` operation of the tree is lowered with the tree's tests
+/// still waiting: none of them runs anything that could see a value. Any
+/// other operand (a call, a method, a branch) could, so the tree's waiting
+/// answers are tested first, as each operation's test would have run
+/// before it, and the operand is lowered as a place of its own; the tree
+/// goes on with a fresh list after it.
+#[allow(clippy::too_many_arguments)]
+fn lower_float_tree_operand(
+    builder: &mut FunctionBuilder,
+    operand: &IrExpr,
+    float_tree: bool,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<ClValue, CodegenError> {
+    let waits = matches!(operand.kind, IrExprKind::Literal(_) | IrExprKind::Local { .. }) || float_tree_operation(operand);
+    if !float_tree || waits {
+        return lower_expr(builder, operand, current_return_ty, env, func_ids_by_def, module, runtime);
+    }
+    let pending = runtime.float_pending.borrow_mut().take().unwrap_or_default();
+    flush_float_checks(builder, pending, module, runtime);
+    let value = lower_expr(builder, operand, current_return_ty, env, func_ids_by_def, module, runtime);
+    *runtime.float_pending.borrow_mut() = Some(Vec::new());
+    value
 }
 
 pub(super) fn lower_expr(
@@ -1365,16 +1404,35 @@ pub(super) fn lower_expr(
                     }
                 }
             }
-            let l = lower_expr(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
-            let r = lower_expr(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
-            // An `Int` or `Float` operation the expansion hoisted in a
-            // library holds its failure instead of trapping (library
-            // failures LF-3).
-            if runtime.outage_plan.library && matches!(expr.ty, Type::Int | Type::Float) {
-                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            // A tree of `Float` arithmetic tests its answers once, at its
+            // root, not after each operation (float arithmetic stops on
+            // NaN or an infinity). The root opens the list the tree's
+            // operations wait in, and tests them when the tree is lowered.
+            let float_tree = float_tree_operation(expr);
+            let root = float_tree && runtime.float_pending.borrow().is_none();
+            if root {
+                *runtime.float_pending.borrow_mut() = Some(Vec::new());
             }
-            let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;
-            runtime.arith_held.set(false);
+            let lowered = (|| {
+                let l = lower_float_tree_operand(builder, left, float_tree, current_return_ty, env, func_ids_by_def, module, runtime)?;
+                let r = lower_float_tree_operand(builder, right, float_tree, current_return_ty, env, func_ids_by_def, module, runtime)?;
+                // An `Int` or `Float` operation the expansion hoisted in a
+                // library holds its failure instead of trapping (library
+                // failures LF-3).
+                if runtime.outage_plan.library && matches!(expr.ty, Type::Int | Type::Float) {
+                    runtime.arith_held.set(runtime.outage_checked.replace(false));
+                }
+                let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;
+                runtime.arith_held.set(false);
+                Ok::<_, CodegenError>((l, r, result))
+            })();
+            if root {
+                let pending = runtime.float_pending.borrow_mut().take().unwrap_or_default();
+                if lowered.is_ok() {
+                    flush_float_checks(builder, pending, module, runtime);
+                }
+            }
+            let (l, r, result) = lowered?;
             if is_refcounted_type(&left.ty) {
                 emit_release(builder, module, runtime, l);
             }

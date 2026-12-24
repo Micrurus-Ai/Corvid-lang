@@ -1418,6 +1418,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_checked: Default::default(),
         library_declare: None,
         arith_held: Default::default(),
+        float_pending: Default::default(),
         line_starts: Vec::new(),
         module_agents: Default::default(),
         action_policies: Default::default(),

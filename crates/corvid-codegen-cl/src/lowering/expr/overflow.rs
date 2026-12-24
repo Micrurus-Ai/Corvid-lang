@@ -92,14 +92,12 @@ where
     Ok(result)
 }
 
-/// After a `Float` operation: when `answer` is not a finite number, call
-/// `corvid_float_arith_failed(op, left, right, line, held)`, which says the
-/// interpreter's sentence and stops, or, for an operation the expansion
-/// hoisted in a library, holds it; the slot test after the statement
-/// unwinds before `answer` is read. One ordered compare: `|answer| < inf`
-/// is false for NaN and for both infinities.
+/// After a `Float` operation: its answer must be a finite number. Inside a
+/// tree of `Float` arithmetic the test waits, with the others of the tree,
+/// until the tree's root or until something in the tree could see a value
+/// (`flush_float_checks`); anywhere else it is made now.
 #[allow(clippy::too_many_arguments)]
-pub fn check_float_answer(
+pub fn record_float_answer(
     builder: &mut FunctionBuilder,
     op: BinaryOp,
     left: ClValue,
@@ -109,22 +107,70 @@ pub fn check_float_answer(
     runtime: &RuntimeFuncs,
     span: Span,
 ) {
-    let held = runtime.arith_held.replace(false);
-    let magnitude = builder.ins().fabs(answer);
-    let infinity = builder.ins().f64const(f64::INFINITY);
-    let finite = builder.ins().fcmp(FloatCC::LessThan, magnitude, infinity);
+    let pending = PendingFloat { op, left, right, answer, span, held: runtime.arith_held.replace(false) };
+    let waiting = {
+        let mut slot = runtime.float_pending.borrow_mut();
+        match slot.as_mut() {
+            Some(list) => {
+                list.push(pending);
+                None
+            }
+            None => Some(pending),
+        }
+    };
+    if let Some(pending) = waiting {
+        flush_float_checks(builder, vec![pending], module, runtime);
+    }
+}
+
+/// Test the answers of `pending`, in the order they ran, with one branch:
+/// `a - a` is `0.0` for a finite `a` and NaN for NaN or an infinity, so the
+/// sum of those differences is NaN exactly when one answer is not finite.
+/// Only then, on a cold path, find the first such operation and call
+/// `corvid_float_arith_failed(op, left, right, line, held)` for it, which
+/// says the interpreter's sentence and stops, or, for an operation the
+/// expansion hoisted in a library, holds it so the slot test after the
+/// statement unwinds before the answer is read. Everything the call needs
+/// is set up on the cold path.
+pub fn flush_float_checks(builder: &mut FunctionBuilder, pending: Vec<PendingFloat>, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    let mut sum: Option<ClValue> = None;
+    for item in &pending {
+        let difference = builder.ins().fsub(item.answer, item.answer);
+        sum = Some(match sum {
+            None => difference,
+            Some(total) => builder.ins().fadd(total, difference),
+        });
+    }
+    let Some(sum) = sum else { return };
+    let not_finite = builder.ins().fcmp(FloatCC::Unordered, sum, sum);
     let failure = builder.create_block();
     let success = builder.create_block();
-    builder.ins().brif(finite, success, &[], failure, &[]);
+    builder.ins().brif(not_finite, failure, &[], success, &[]);
     builder.set_cold_block(failure);
     builder.switch_to_block(failure);
     builder.seal_block(failure);
-    let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, span.start) } else { 0 };
     let failed = module.declare_func_in_func(runtime.float_arith_failed, builder.func);
-    let code = builder.ins().iconst(I64, corvid_ast::float_arith::op_code(op));
-    let line = builder.ins().iconst(I64, i64::from(line));
-    let held = builder.ins().iconst(I64, i64::from(held));
-    builder.ins().call(failed, &[code, left, right, line, held]);
+    for item in &pending {
+        let magnitude = builder.ins().fabs(item.answer);
+        let infinity = builder.ins().f64const(f64::INFINITY);
+        let finite = builder.ins().fcmp(FloatCC::LessThan, magnitude, infinity);
+        let report = builder.create_block();
+        let next = builder.create_block();
+        builder.set_cold_block(report);
+        builder.set_cold_block(next);
+        builder.ins().brif(finite, next, &[], report, &[]);
+        builder.switch_to_block(report);
+        builder.seal_block(report);
+        let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, item.span.start) } else { 0 };
+        let code = builder.ins().iconst(I64, corvid_ast::float_arith::op_code(item.op));
+        let line = builder.ins().iconst(I64, i64::from(line));
+        let held = builder.ins().iconst(I64, i64::from(item.held));
+        builder.ins().call(failed, &[code, item.left, item.right, line, held]);
+        builder.ins().jump(success, &[]);
+        builder.switch_to_block(next);
+        builder.seal_block(next);
+    }
+    // Not reached: the sum said one answer is not finite.
     builder.ins().jump(success, &[]);
     builder.switch_to_block(success);
     builder.seal_block(success);
