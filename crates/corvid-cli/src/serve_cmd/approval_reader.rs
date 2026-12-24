@@ -31,7 +31,7 @@ pub(super) fn approval_reader(state: &ServeState, id: &str, headers: &HeaderMap)
         return Err(answered(Answer { status: 401, body: corvid_runtime::route_policy::PolicyRefusal::UNAUTHENTICATED.public_json() }));
     };
     let trace = format!("approval-read-{}", crate::serve_auth::pkce::random_token());
-    match corvid_runtime::approval_decisions::read(&super::deciding_server::Serving(state), &ctx.auth, &caller.actor, &caller.permissions, id, &trace) {
+    match corvid_runtime::approval_decisions::read(&super::deciding_server::Serving::new(state), &ctx.auth, &caller.actor, &caller.permissions, id, &trace) {
         (Some(reader), answer) if answer.status == 200 => Ok((reader, answer.body)),
         (_, answer) => Err(answered(answer)),
     }

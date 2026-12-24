@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CorvidError, type RouteEvent, type RouteFailure, type RouteStream } from "@corvid/client";
+import { CorvidError, type RouteEvent, type RouteFailure, type RouteStream } from "@corvid-lang/client";
 
 type Status = "idle" | "streaming" | "completed" | "failed" | "interrupted" | "cancelled";
 

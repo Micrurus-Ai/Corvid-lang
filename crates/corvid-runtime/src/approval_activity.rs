@@ -5,9 +5,9 @@
 //! pending. The reviewer's decision sets the approval, and the run it
 //! releases sets the execution. `corvid serve` and a built server's runner
 //! write both here, so a person reads the same record whichever server
-//! decided it.
+//! decided it. Each run a decision releases is charged to the record too.
 
-use crate::activity::{ActivityStore, Approval, Execution};
+use crate::activity::{ActivityStore, Approval, Execution, RunCost};
 use crate::approval_decisions::Ran;
 use crate::RuntimeError;
 
@@ -31,6 +31,18 @@ pub fn reviewed(store: &ActivityStore, approval_id: &str, reviewer: &str, approv
 pub fn waits_for_next_step(store: &ActivityStore, approval_id: &str, next_id: &str) -> Result<(), RuntimeError> {
     let Some(id) = store.by_approval(approval_id)? else { return Ok(()) };
     store.set_approval(&id, &Approval { id: next_id.into(), status: "pending".into(), reviewer: None, at_ms: None })
+}
+
+/// Add what one run approval `approval_id` released spent on models to
+/// the entry of the call it held, so the entry's cost is what the request
+/// spent across all its runs: the run that stopped for the approval, and
+/// each run a reviewer's approval released, however it ended. A call that
+/// a run serves from the request's record (`crate::held_record`) was paid
+/// for by the run that made it and costs this run nothing. A call with no
+/// record is left alone.
+pub fn charge_run(store: &ActivityStore, approval_id: &str, cost: &RunCost) -> Result<(), RuntimeError> {
+    let Some(id) = store.by_approval(approval_id)? else { return Ok(()) };
+    store.charge(&id, cost)
 }
 
 /// Record the run approval `approval_id` released: its execution, apart

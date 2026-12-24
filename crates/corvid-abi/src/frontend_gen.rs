@@ -5,7 +5,7 @@
 //! TypeScript starter the developer OWNS and modifies: the generated
 //! typed client (`src/corvid/`, reusing slice 51l), a configured
 //! `CorvidClient`, and an `App.tsx` that wires a sign-in row plus a
-//! form per action using the `@corvid/react` components.
+//! form per action using the `@corvid-lang/react` components.
 //! Unlike the client/hooks/components (which are shipped and reused),
 //! these files are a STARTING POINT — regenerate a fresh project, then
 //! edit freely; nothing here is overwritten on a re-run you don't ask
@@ -66,7 +66,7 @@ fn app_tsx(contract: &ApplicationContract) -> String {
 
     format!(
         "// Starter page — you own this file; edit freely.\n\
-import {{ CorvidAgentForm, CorvidRouteStreamForm, CorvidSignIn }} from \"@corvid/react\";\n\
+import {{ CorvidAgentForm, CorvidRouteStreamForm, CorvidSignIn }} from \"@corvid-lang/react\";\n\
 import {{ client, api }} from \"./client\";\n\n\
 export default function App() {{\n  \
 return (\n    \
@@ -128,8 +128,8 @@ const PACKAGE_JSON: &str = r#"{
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@corvid/client": "0.1.0",
-    "@corvid/react": "0.1.0",
+    "@corvid-lang/client": "0.1.0",
+    "@corvid-lang/react": "0.1.0",
     "react": "18.3.0",
     "react-dom": "18.3.0"
   },
@@ -192,7 +192,7 @@ createRoot(document.getElementById("root")!).render(
 );
 "#;
 
-const CLIENT_TS: &str = r#"import { CorvidClient } from "@corvid/client";
+const CLIENT_TS: &str = r#"import { CorvidClient } from "@corvid-lang/client";
 import { Api } from "./corvid/api.js";
 
 // Point this at your running `corvid serve` (or set VITE_CORVID_BACKEND).
@@ -221,7 +221,7 @@ VITE_CORVID_BACKEND=http://localhost:8080 npm run dev   # point at `corvid serve
 - `src/client.ts` — the configured `CorvidClient` + `Api`.
 - `src/App.tsx` — a starter page with a form per action and a
   sign-in row. Replace it with your product UI; the hooks
-  (`@corvid/react`) are the real building blocks.
+  (`@corvid-lang/react`) are the real building blocks.
 "#;
 
 #[cfg(test)]
@@ -305,9 +305,9 @@ public agent helper(x: Int) -> Int:
             .find(|f| f.filename == "package.json")
             .unwrap()
             .contents;
-        assert!(package.contains("\"@corvid/client\": \"0.1.0\""));
+        assert!(package.contains("\"@corvid-lang/client\": \"0.1.0\""));
         assert!(README.contains("sdk/typescript/client && npm ci && npm run build"), "the client is installed built");
-        assert!(package.contains("\"@corvid/react\": \"0.1.0\""));
+        assert!(package.contains("\"@corvid-lang/react\": \"0.1.0\""));
         assert!(package.contains("\"typescript\": \"5.9.3\""));
         assert!(!package.contains("\": \"*\""));
         assert!(!package.contains("\": \"^"));

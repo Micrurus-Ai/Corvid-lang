@@ -1997,7 +1997,11 @@ unsafe extern "C" fn counting_number_echo(args_json: *const c_char, args_len: us
 
 /// A value with no JSON form (an infinite Float) written with `to_json` or
 /// passed to a tool, inside a library, returns a runtime error to the host,
-/// and the tool is never called (LF-2).
+/// and the tool is never called (LF-2). Since `Float` arithmetic stops on
+/// NaN or an infinity, the program can no longer make that value: the
+/// multiply that would have made it is what fails, held the same way. A
+/// host's JSON arguments cannot carry one either, so the encoders' own
+/// refusal is now reached by no library call; it stays as a guard.
 #[test]
 fn a_value_with_no_json_form_inside_a_library_returns_a_runtime_error() {
     let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
@@ -2053,13 +2057,14 @@ agent squared_echo(x: Float) -> Float:
             );
             (status, (!result.is_null()).then(|| load_string(result)))
         };
+        let overflow = "Float overflow: `1e200 * 1e200` does not fit in a Float";
         let (status, text) = call("squared_json", "[1e200]");
         assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
-        assert!(text.as_deref().unwrap_or("").contains("has no JSON form"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains(overflow), "{text:?}");
         assert_eq!(call("squared_json", "[3.0]"), (CorvidCallStatus::Ok, Some("\"9.0\"".to_string())), "the host is still running");
         let (status, text) = call("squared_echo", "[1e200]");
         assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
-        assert!(text.as_deref().unwrap_or("").contains("the Float inf has no JSON form"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains(overflow), "{text:?}");
         assert_eq!(NUMBERS_ECHOED.load(std::sync::atomic::Ordering::SeqCst), 0, "the tool never ran");
         assert_eq!(call("squared_echo", "[3.0]"), (CorvidCallStatus::Ok, Some("9.0".to_string())));
         assert_eq!(NUMBERS_ECHOED.load(std::sync::atomic::Ordering::SeqCst), 1);

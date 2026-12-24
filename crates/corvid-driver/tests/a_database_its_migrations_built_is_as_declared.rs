@@ -109,7 +109,7 @@ fn a_hand_written_migration_the_replay_accepts_builds_a_database_the_start_check
     location: "desk.sqlite"
 
 table Ticket:
-    key id: Int numbered
+    key id: Int
     subject: String
     note: Option<String>
     priority: Int
@@ -164,6 +164,29 @@ table Tag:
             }
         }
     }
+}
+
+/// A numbered key written by hand is held by whether it numbers its rows:
+/// `AUTOINCREMENT`, in any case, is as declared; a plain `INTEGER PRIMARY
+/// KEY` would give a deleted row's number again, so the replay and the
+/// live database both find it, as the first `add` would.
+#[test]
+fn a_hand_written_numbered_key_is_held_by_whether_it_numbers_its_rows() {
+    let program = "database desk:\n    engine: sqlite\n    location: \"desk.sqlite\"\n\ntable Ticket:\n    key id: Int numbered\n    subject: String\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, program).unwrap();
+    let schemas = corvid_driver::table_schemas(program, &path).expect("program compiles");
+    let numbered = "CREATE TABLE \"Ticket\" (\"id\" integer primary key autoincrement, \"subject\" text not null, \"revision\" integer not null);";
+    let plain = "CREATE TABLE \"Ticket\" (\"id\" INTEGER PRIMARY KEY NOT NULL, \"subject\" TEXT NOT NULL, \"revision\" INTEGER NOT NULL);";
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("001_hand_written.sql"), numbered).unwrap();
+    assert!(replay_holds(folder.path(), &schemas), "{numbered}");
+    assert_eq!(found_after_migrating(folder.path(), &schemas), Vec::<String>::new(), "{numbered}");
+    std::fs::write(folder.path().join("001_hand_written.sql"), plain).unwrap();
+    assert!(!replay_holds(folder.path(), &schemas), "{plain}");
+    let found = found_after_migrating(folder.path(), &schemas);
+    assert!(found.len() == 1 && found[0].contains("key `id` is declared `numbered`, and the stored table does not number its rows"), "{found:#?}");
 }
 
 /// An index dropped by hand from a database its migrations built is found,

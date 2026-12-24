@@ -194,6 +194,12 @@ pub(super) fn waits_for_next_step(state: &ServeState, approval_id: &str, next_id
     logged(corvid_runtime::approval_activity::waits_for_next_step(&state.activity, approval_id, next_id));
 }
 
+/// What the run an approval released spent on models, from that run's own
+/// ledger, added to its call's entry.
+pub(super) fn charge_after_approval(state: &ServeState, approval_id: &str, spent: &corvid_runtime::LlmUsageLedger) {
+    logged(corvid_runtime::approval_activity::charge_run(&state.activity, approval_id, &RunCost::of(&spent.totals())));
+}
+
 /// The run an approval released: its execution, apart from the approval.
 pub(super) fn ran_after_approval(state: &ServeState, approval_id: &str, ran: &corvid_runtime::approval_decisions::Ran) {
     logged(corvid_runtime::approval_activity::ran_after_approval(&state.activity, approval_id, ran, super::epoch_ms()));

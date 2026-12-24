@@ -1,7 +1,7 @@
-// `@corvid/react` — optional React hooks over a Corvid application
+// `@corvid-lang/react` — optional React hooks over a Corvid application
 // (slice 51n). Generic implementations specialized by the types
 // `corvid contract ts-client` generates. Build on the shipped
-// `@corvid/client` transport; nothing here is per-app.
+// `@corvid-lang/client` transport; nothing here is per-app.
 
 export {
   useCorvidAgent,

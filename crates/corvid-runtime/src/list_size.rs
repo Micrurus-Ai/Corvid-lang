@@ -29,9 +29,28 @@ pub fn range_length(start: i64, end: i64) -> Result<i64, String> {
     Ok(count as i64)
 }
 
+/// The sentence both engines stop with when `range(start, end)` is a count
+/// a list can hold but the memory for it cannot be had. The size is chosen
+/// before the list is built: a size past what the machine can address is
+/// refused there on every system. A size the machine can address but not
+/// back with memory may instead be given and then end the process when it
+/// is filled, as the operating system decides.
+pub fn range_out_of_memory(start: i64, end: i64) -> String {
+    let count = range_length(start, end).unwrap_or(0);
+    format!("there is not enough memory to build `range({start}, {end})`, a list of {count} numbers")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_range_memory_cannot_supply_names_the_range_and_its_count() {
+        assert_eq!(
+            range_out_of_memory(0, 1_000_000_000_000_000_000),
+            "there is not enough memory to build `range(0, 1000000000000000000)`, a list of 1000000000000000000 numbers"
+        );
+    }
 
     #[test]
     fn a_range_holds_the_numbers_between_and_none_when_empty() {

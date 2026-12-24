@@ -343,8 +343,7 @@ fn both_servers_refuse_a_database_changed_by_hand_in_the_same_words() {
     assert_eq!(send(&addr, "GET", "/tickets/1", ""), (200, serde_json::json!("no ticket 1")));
 }
 
-/// A desk on PostgreSQL. A numbered key is not built there yet, so it
-/// keeps notes by name.
+/// A desk on PostgreSQL, which keeps notes by name.
 const POSTGRES_DESK: &str = r#"database desk:
     engine: postgres
     location: env("CORVID_TEST_DESK_URL")

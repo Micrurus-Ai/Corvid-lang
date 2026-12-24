@@ -20,6 +20,7 @@ const APP: &str = r#"identity users:
         tenant: fixed("public")
     roles:
         editor: "board.edit"
+        reviewer: "approvals.decide"
 
 model priced:
     input_cost_per_million: $2
@@ -52,6 +53,17 @@ action ask_then_divide(zero: Int) -> Int requires authenticated:
 action ask(zero: Int) -> String requires authenticated:
     return summarize(zero)
 
+@approval(role: "reviewer", risk: "summary", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action ask_once_approved(card: Int) -> String requires authenticated:
+    approve Summarize(card)
+    return summarize(card)
+
+@approval(role: "reviewer", risk: "summary", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action ask_then_wait(card: Int) -> String requires authenticated:
+    said = summarize(card)
+    approve Send(card)
+    return said
+
 traces: none
 "#;
 
@@ -65,12 +77,21 @@ impl Drop for Served {
 }
 
 fn start(dir: &Path) -> (Served, u16) {
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    serve.arg("serve").arg(dir.join("main.cor")).arg("--listen").arg("127.0.0.1:0");
+    start_with(serve, dir)
+}
+
+/// The app in `dir` built with `corvid build --target=server`, started.
+fn start_built(dir: &Path) -> (Served, u16) {
+    start_with(serve_support::built_server(dir), dir)
+}
+
+/// Start `server` on the app in `dir`, with its data, sign-in and the
+/// priced stand-in model.
+fn start_with(mut server: Command, dir: &Path) -> (Served, u16) {
     let (child, port) = serve_support::serve_on_its_own_port(
-        Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
-            .arg(dir.join("main.cor"))
-            .arg("--listen")
-            .arg("127.0.0.1:0")
+        server
             .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
@@ -113,5 +134,64 @@ fn every_way_a_served_run_ends_charges_its_entry_once() {
         let entry: &Value = entries.iter().find(|entry| entry["action"] == action).unwrap_or_else(|| panic!("{action}: {feed}"));
         assert_eq!(entry["execution"]["status"], json!(ended), "{action}: {entry}");
         assert_eq!(entry["cost_usd"].as_f64(), Some(cost), "{action} is charged what it spent, once: {entry}");
+    }
+}
+
+/// A run a reviewer's approval releases is charged to the entry of the call
+/// it held, so the entry says what the request spent across its runs: a
+/// model call after the `approve` is charged when the approved run makes it;
+/// one before it is charged once, by the run that made it, since the
+/// approved run serves it from the request's record; a denied request is
+/// charged only what its first run spent. Before, an approved run was never
+/// charged, and an entry whose model call came after its `approve` read $0
+/// (readiness item 363). It holds on `corvid serve` and on a built server,
+/// whose approved run is a process of its own that says what it spent.
+#[test]
+fn a_run_an_approval_releases_is_charged_to_its_entry() {
+    for (server, start) in [("corvid serve", start as fn(&Path) -> (Served, u16)), ("a built server", start_built)] {
+        an_approved_run_is_charged_to_its_entry(server, start);
+    }
+}
+
+fn an_approved_run_is_charged_to_its_entry(server: &str, start: fn(&Path) -> (Served, u16)) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), APP).unwrap();
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let mo = serve_support::seed_actor(&data, "mo", "reviewer");
+    let (_served, port) = start(dir.path());
+    let ask = |action: &str, card: i64| {
+        let (status, _, asked) =
+            serve_support::request(port, "POST", &format!("/actions/{action}"), &json!({ "card": card }).to_string(), &ana).expect("the server answers");
+        assert_eq!(status, 202, "{action} waits for a reviewer: {asked}");
+        asked["approval_id"].as_str().unwrap_or_else(|| panic!("an approval id in {asked}")).to_string()
+    };
+    let decide = |id: &str, decision: &str| {
+        let (status, _, answer) = serve_support::request(port, "POST", &format!("/__approvals/{id}/{decision}"), "", &mo).expect("the server answers");
+        assert_eq!(status, 200, "{decision} {id}: {answer}");
+    };
+
+    let after = ask("ask_once_approved", 1);
+    decide(&after, "approve");
+    let before = ask("ask_then_wait", 2);
+    decide(&before, "approve");
+    let denied = ask("ask_then_wait", 3);
+    decide(&denied, "deny");
+
+    let (status, _, feed) = serve_support::request(port, "GET", "/__activity", "", &ana).expect("the server answers");
+    assert_eq!(status, 200, "{feed}");
+    let entries = feed["activity"].as_array().expect("a list");
+    let entry = |card: i64| -> &Value {
+        entries.iter().find(|entry| entry["inputs"]["card"] == json!(card)).unwrap_or_else(|| panic!("card {card}: {feed}"))
+    };
+    for (card, ended, cost, what) in [
+        (1, "succeeded", 0.0042, "the model call after the approval is charged when the approved run makes it"),
+        (2, "succeeded", 0.0042, "the model call before the approval is charged once, not again when the approved run reuses it"),
+        (3, "refused", 0.0042, "a denied request is charged only what its first run spent"),
+    ] {
+        let entry = entry(card);
+        assert_eq!(entry["execution"]["status"], json!(ended), "{server}, card {card}: {entry}");
+        assert_eq!(entry["cost_usd"].as_f64(), Some(cost), "{server}, card {card}: {what}: {entry}");
     }
 }

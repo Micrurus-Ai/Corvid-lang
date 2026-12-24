@@ -137,8 +137,12 @@ pub(crate) fn cmd_jobs_run_one(
 /// `corvid schedule run` alike: one function, so a scheduled job is the
 /// durable job an enqueued one is.
 ///
-/// - The runtime carries the project's `[io]` and `[http]` policies and
-///   its declared choice of answers, read as `corvid run` reads them.
+/// - The runtime carries what the project's `corvid.toml` declares (the
+///   model catalog, `[io]`, `[http]`, the embedder and the MCP servers)
+///   and its declared choice of answers, read as `corvid run` reads them.
+///   It once set only the file root and HTTP allowlist, so a job's MCP
+///   call was refused as "not configured".
+/// - Every approval a job reaches is refused, never asked on a terminal.
 /// - The executor holds the durable queue, so a job's model and tool
 ///   calls are journaled (a retry replays them instead of paying again),
 ///   a `with batch` prompt has a durable job to wait in, and a verified
@@ -160,12 +164,27 @@ pub(crate) async fn job_worker(
     // The program's host tools, as `corvid serve` loads them (worker tools
     // WT-1); a declared tool nothing implements fails by name when called.
     let tools = crate::host_tools::worker_tools(source_path, &ir, tools_cdylib, command)?;
+    // A job has no person waiting on it: no terminal, and no request whose
+    // caller could be asked. So every approval a job reaches is refused, and
+    // never waits on the worker's terminal: an untrusted MCP server's call
+    // answers the refusal that names the server and `trust = "autonomous"`,
+    // and an `approve` is denied. Work that needs a person's yes is an
+    // action behind `@approval`, called by that person.
     let builder = corvid_runtime::Runtime::builder()
-        .tool_registry(tools)
-        .io_policy(corvid_driver::load_io_tool_policy(source_path))
-        .http_policy(corvid_driver::load_http_egress_policy(source_path));
+        .approver(Arc::new(corvid_runtime::approvals::ProgrammaticApprover::always_no()))
+        .tool_registry(tools);
+    // What the project's `corvid.toml` says the program may reach (the model
+    // catalog, file root, HTTP allowlist, embedder and MCP servers), read by
+    // the one step `corvid run` and `corvid serve` read it with.
+    let builder = corvid_driver::apply_project_config(builder, source_path)?;
     let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
-    let runtime_handle = Arc::new(corvid_driver::apply_model_wiring(builder, answers).build());
+    let runtime = corvid_driver::apply_model_wiring(builder, answers).build();
+    // A `corvid.toml` whose model catalog cannot be read stops the worker,
+    // naming it, as it stops `corvid run`.
+    if let Some(error) = runtime.model_catalog_error() {
+        anyhow::bail!("{error}");
+    }
+    let runtime_handle = Arc::new(runtime);
     crate::missing_tables::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
     let ir = Arc::new(ir);
     // Where the project runs its jobs (native durable jobs ND-3): with

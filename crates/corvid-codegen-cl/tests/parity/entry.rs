@@ -108,28 +108,28 @@ fn float_param_doubled_returns_float() {
     assert_eq!(printed.to_bits(), 3.0f64.to_bits(), "got {printed}");
 }
 
+/// An entry agent never returns a NaN: `0.0 / 0.0` stops both tiers with
+/// the same sentence, where it was printed as `NaN`.
 #[test]
-fn float_return_nan_round_trips() {
-    let src = "agent n() -> Float:\n    return 0.0 / 0.0\n";
+fn float_entry_that_divides_zero_by_zero_stops() {
+    let src = "agent n() -> Float:\n    zero = 0.0\n    return zero / zero\n";
     let ir = ir_of(src);
     let runtime = Runtime::builder()
         .approver(Arc::new(ProgrammaticApprover::always_yes()))
         .build();
-    let got = tokio::runtime::Builder::new_current_thread()
+    let error = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap()
         .block_on(async { corvid_vm::run_agent(&ir, "n", vec![], &runtime).await })
-        .expect("interpreter run");
-    match got {
-        Value::Float(f) => assert!(f.is_nan(), "interpreter should return NaN, got {f}"),
-        other => panic!("expected Float, got {other:?}"),
-    }
-    let (out, _) = compile_and_run(src, &[]);
-    assert!(
-        out.to_ascii_lowercase().contains("nan"),
-        "expected printed NaN, got `{out}`"
-    );
+        .expect_err("the interpreter stops");
+    assert_eq!(error.kind.to_string(), "arithmetic error: division by zero: `0.0 / 0.0`");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let produced = build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+        .expect("compile + link");
+    let (_, stderr, status) = run_compiled_with_args(&produced, &[]);
+    assert!(!status.success(), "the built program stops");
+    assert!(stderr.contains("corvid: runtime error: division by zero: `0.0 / 0.0`"), "{stderr}");
 }
 
 /// A printed `Float` reads as one on both tiers: `2.0`, never `2`, the

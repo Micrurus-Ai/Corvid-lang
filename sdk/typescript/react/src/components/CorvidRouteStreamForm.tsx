@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { RouteStream } from "@corvid/client";
+import type { RouteStream } from "@corvid-lang/client";
 import { useCorvidRouteStream } from "../useCorvidRouteStream.js";
 import { CorvidAgentForm, type FieldSpec } from "./CorvidAgentForm.js";
 

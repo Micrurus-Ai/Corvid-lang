@@ -71,8 +71,13 @@ impl BridgeState {
     /// Clone of the `Arc<Runtime>` — tool/prompt bridges move this into
     /// an async block so the future doesn't borrow the bridge.
     pub(crate) fn corvid_runtime(&self) -> Arc<Runtime> {
+        // `try_with`: as the process ends, after the thread's own values
+        // are gone, a hook registered with `atexit` still reads the
+        // runtime (a held run saying what it spent), and no arm is running.
         ARM_RUNTIME
-            .with(|arm| arm.borrow().clone())
+            .try_with(|arm| arm.borrow().clone())
+            .ok()
+            .flatten()
             .unwrap_or_else(|| Arc::clone(self.bound.get().unwrap_or(&self.corvid)))
     }
 

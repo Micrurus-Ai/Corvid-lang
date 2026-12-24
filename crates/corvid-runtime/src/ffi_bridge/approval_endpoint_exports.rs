@@ -21,7 +21,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::held_run_exports::{GrantSeen, HeldCheck, HeldOutcome, HeldRun, GRANT_LINE, HELD_RUN_ENV};
+use super::held_run_exports::{GrantSeen, HeldCheck, HeldOutcome, HeldRun, GRANT_LINE, HELD_RUN_ENV, SPENT_LINE};
 use super::route_runner_exports::{
     answer_envelope, answer_policy_refusal, authorization_trace, authorize, now_ms, session_store, stop, Credentials, PolicyEntry, RouteTable, ANSWER_LINE,
     RUN_LINE,
@@ -155,6 +155,9 @@ struct Deciding<'a> {
     queue: Arc<ApprovalQueueRuntime>,
     results: ApprovedResults,
     held: Option<HeldRequestStore>,
+    /// What the run [`DecisionServer::run`] last made spent on models, as
+    /// it said, until [`DecisionServer::charge_run`] charges it.
+    spent: std::sync::Mutex<Option<crate::activity::RunCost>>,
 }
 
 impl<'a> Deciding<'a> {
@@ -170,12 +173,12 @@ impl<'a> Deciding<'a> {
                 stop("approvals are kept under CORVID_SERVE_DATA_DIR, which is not set".into());
             }
             let queue = ApprovalQueueRuntime::open_in_memory().unwrap_or_else(|error| stop(format!("the approval queue did not open: {error}")));
-            return Self { table, dir: None, queue: Arc::new(queue), results: ApprovedResults::in_memory(), held: None };
+            return Self { table, dir: None, queue: Arc::new(queue), results: ApprovedResults::in_memory(), held: None, spent: Default::default() };
         };
         let queue = ApprovalQueueRuntime::open(approval_store_in(&dir)).unwrap_or_else(|error| stop(format!("the approval queue did not open: {error}")));
         let results = ApprovedResults::open(&dir).unwrap_or_else(|error| stop(format!("the approved results did not open: {error}")));
         let held = HeldRequestStore::open(&dir).unwrap_or_else(|error| stop(format!("the held requests did not open: {error}")));
-        Self { table, dir: Some(dir), queue: Arc::new(queue), results, held: Some(held) }
+        Self { table, dir: Some(dir), queue: Arc::new(queue), results, held: Some(held), spent: Default::default() }
     }
 
     /// The verified reviewer of approval `id` and its pending record, or the
@@ -206,7 +209,9 @@ impl<'a> Deciding<'a> {
         reviewer_of(&self.queue, Some(sign_in), id, "POST", given, &trace, now_ms()).map_err(refused)
     }
 
-    /// Start this runner again for the held request, and read what it said.
+    /// Start this runner again for the held request, and read what it said:
+    /// its exit, its standard output and its grant lines. What it spent is
+    /// kept for [`DecisionServer::charge_run`].
     fn run_held(&self, run: &HeldRun) -> Result<(std::process::ExitStatus, String, Vec<String>), String> {
         use std::io::Write;
         use std::process::{Command, Stdio};
@@ -232,6 +237,11 @@ impl<'a> Deciding<'a> {
         for line in String::from_utf8_lossy(&output.stderr).lines() {
             if let Some(seen) = line.strip_prefix(GRANT_LINE) {
                 grants.push(seen.to_string());
+            } else if let Some(spent) = line.strip_prefix(SPENT_LINE) {
+                match serde_json::from_str(spent) {
+                    Ok(spent) => *self.spent.lock().unwrap() = Some(spent),
+                    Err(error) => eprintln!("corvid: what the approved run spent does not read ({error}): {spent}"),
+                }
             } else if ![RUN_LINE, ANSWER_LINE, RETURNED_ERROR_LINE, ACTIVITY_LINE].iter().any(|said| line.starts_with(said)) {
                 eprintln!("{line}");
             }
@@ -335,6 +345,10 @@ impl DecisionServer for Deciding<'_> {
     }
 
     async fn run(&self, held: Held, approver: Arc<GrantedApprover>) -> Ran {
+        // A run that does not start, or ends without saying, spent nothing
+        // this runner knows of; a cost an earlier run said is never charged
+        // again.
+        self.spent.lock().unwrap().take();
         // A held upload is read back from its kept file, checked against
         // its SHA-256 first: the run never goes ahead on other bytes.
         let read = match self.dir.as_deref() {
@@ -409,6 +423,15 @@ impl DecisionServer for Deciding<'_> {
     fn ran_after_approval(&self, id: &str, _handler: &str, ran: &Ran) {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::ran_after_approval(&store, id, ran, now_ms()).map_err(|error| error.to_string()))
+        {
+            eprintln!("corvid: the activity store failed: {error}");
+        }
+    }
+
+    fn charge_run(&self, id: &str) {
+        let Some(spent) = self.spent.lock().unwrap().take() else { return };
+        if let Err(error) = super::action_endpoint_exports::activity_store()
+            .and_then(|store| crate::approval_activity::charge_run(&store, id, &spent).map_err(|error| error.to_string()))
         {
             eprintln!("corvid: the activity store failed: {error}");
         }

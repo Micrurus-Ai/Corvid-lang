@@ -1405,7 +1405,7 @@ From the repository root, build the example with `python scripts/verify_file_pre
 The [orders server](../../examples/orders_api/src/main.cor) declares its request and receipt types in Corvid. Generate their TypeScript definitions with `corvid contract ts-client examples/orders_api/src/main.cor --out generated`. Start the example with `corvid serve examples/orders_api/src/main.cor --mode mock`. In a browser client using the same origin, pass the generated item type when reading a stream and the generated receipt type when sending a file.
 
 ```ts
-import { CorvidClient } from "@corvid/client";
+import { CorvidClient } from "@corvid-lang/client";
 import type { ImportReceipt, OrderEvent } from "./generated/types";
 
 const client = new CorvidClient({ baseUrl: location.origin });
