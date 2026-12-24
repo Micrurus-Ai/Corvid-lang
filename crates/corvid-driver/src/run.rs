@@ -806,27 +806,9 @@ pub fn build_or_get_cached_native(
     Ok(CachedNativeBinary { path: cached, from_cache })
 }
 
-/// Pick a trace directory next to the source file's project root.
-/// How a trace kept in `trace_dir` names the program it is a run of: the
-/// way from that directory to the file (`../../src/main.cor`), so the
-/// project can be moved or sent to someone and its traces still replay,
-/// and a trace holds no path of the machine it was made on. When there is
-/// no such way (another drive, a path that cannot be resolved) it is the
-/// file's full path. `corvid replay` reads either.
-pub fn source_for_trace(source_path: &Path, trace_dir: &Path) -> String {
-    let full = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let (source, dir) = (full(source_path), full(trace_dir));
-    let (source_parts, dir_parts): (Vec<_>, Vec<_>) = (source.components().collect(), dir.components().collect());
-    let shared = source_parts.iter().zip(&dir_parts).take_while(|(a, b)| a == b).count();
-    // Nothing shared (another drive): there is no way from one to the other.
-    if shared == 0 {
-        return source.to_string_lossy().into_owned();
-    }
-    let mut way: Vec<String> = dir_parts[shared..].iter().map(|_| "..".to_string()).collect();
-    way.extend(source_parts[shared..].iter().map(|part| part.as_os_str().to_string_lossy().into_owned()));
-    way.join("/")
-}
+pub use corvid_runtime::trace_directory::source_for_trace;
 
+/// Pick a trace directory next to the source file's project root.
 pub fn trace_dir_for(source_path: &Path) -> PathBuf {
     let mut ancestor: Option<&Path> = source_path.parent();
     while let Some(dir) = ancestor {

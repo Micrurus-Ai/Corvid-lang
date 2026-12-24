@@ -295,6 +295,7 @@ pub(crate) fn lower_driver_file_with_notes(
     ir.line_starts = corvid_ir::line_starts_of(source);
     // Native code keys a module's models by its path from here (NL-6).
     ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+    ir.source_path = source_path.map(|path| path.canonicalize().unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())));
     // Each model import carries the file the driver opened (B51), so the
     // run uses the same model or tokenizer the program was checked against.
     for import in &mut ir.imports {

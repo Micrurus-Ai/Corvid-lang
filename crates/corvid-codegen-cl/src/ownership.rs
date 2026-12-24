@@ -113,6 +113,7 @@ pub fn analyze(ir: IrFile) -> (IrFile, HashMap<DefId, AgentSummary>) {
 
     let out = IrFile {
         root_dir: ir.root_dir,
+        source_path: ir.source_path,
         // Carried through, so lowering can say where a run-time error
         // is: this pass once dropped the agents' files.
         agent_sources: ir.agent_sources,
