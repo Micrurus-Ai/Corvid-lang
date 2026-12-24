@@ -9,7 +9,7 @@
 5. Durable jobs saving table writes, HTTP calls and clock reads: yes, in a separate proposal after slice 1.
 6. (2026-12-24) The table-read refinement found while building 247: which reads are served and which run fresh (see "What is recorded"). "Yes, keep the refinement."
 
-Built so far: 247 on `corvid serve` and in the shared runtime (#1250, #1259); 248 on `corvid serve` (`reviewers:`, `by "role"`, warning W0102 and `corvid fmt`), with a built server refusing both rules by name until its half lands. The built server's halves of both are Mac's.
+Built so far: 247 on `corvid serve` and in the shared runtime (#1250, #1259); 248 on `corvid serve` (`reviewers:`, `by "role"`, warning W0102 and `corvid fmt`) (#1261), and on a built server (2026-12-24: the route table's `@approval` answers `step_policy`, `approve` passes its `by` role, and a held run's grant line carries the next step's role). The built server's half of 247 is Mac's (#1253).
 
 Market readiness items 247 and 248, both found 2026-12-21 while building [several approvals in one request](several-approvals-in-one-request.md) (item 71). That proposal filed both as its slices 2 and 3; this is their design.
 

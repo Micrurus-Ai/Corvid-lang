@@ -17,10 +17,21 @@ pub const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 /// (docs/proposals/a-part-of-a-page-is-sent-as-a-page.md), so that part;
 /// any other answer as it is, as text.
 pub fn the_part(answer: &Value) -> String {
-    let text = answer.as_str().map(str::to_string).unwrap_or_else(|| answer.to_string());
-    let finished = text.starts_with("<!doctype html><html") && text.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
-    match (finished, text.find("<body><main>"), text.rfind("</main></body></html>")) {
-        (true, Some(start), Some(end)) if start + "<body><main>".len() <= end => text[start + "<body><main>".len()..end].to_string(),
+    let text = answer
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| answer.to_string());
+    let finished = text.starts_with("<!doctype html><html")
+        && text
+            .contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    match (
+        finished,
+        text.find("<body><main>"),
+        text.rfind("</main></body></html>"),
+    ) {
+        (true, Some(start), Some(end)) if start + "<body><main>".len() <= end => {
+            text[start + "<body><main>".len()..end].to_string()
+        }
         _ => text,
     }
 }
@@ -38,13 +49,33 @@ pub fn seed_actor_with(data: &Path, actor: &str, role: Option<&str>) -> Vec<(Str
 
 /// Sign `actor` in, in `tenant`, with a session that expires at
 /// `expires_ms`; the headers a request from them carries.
-pub fn seed_session(data: &Path, actor: &str, tenant: &str, role: Option<&str>, expires_ms: u64) -> Vec<(String, String)> {
-    seed_session_checked_with(data, actor, tenant, role, expires_ms, CSRF_SECRET.as_bytes())
+pub fn seed_session(
+    data: &Path,
+    actor: &str,
+    tenant: &str,
+    role: Option<&str>,
+    expires_ms: u64,
+) -> Vec<(String, String)> {
+    seed_session_checked_with(
+        data,
+        actor,
+        tenant,
+        role,
+        expires_ms,
+        CSRF_SECRET.as_bytes(),
+    )
 }
 
 /// [`seed_session`], its CSRF token minted with `csrf_secret`: for a server
 /// whose secret is the one it keeps in its data directory.
-pub fn seed_session_checked_with(data: &Path, actor: &str, tenant: &str, role: Option<&str>, expires_ms: u64, csrf_secret: &[u8]) -> Vec<(String, String)> {
+pub fn seed_session_checked_with(
+    data: &Path,
+    actor: &str,
+    tenant: &str,
+    role: Option<&str>,
+    expires_ms: u64,
+    csrf_secret: &[u8],
+) -> Vec<(String, String)> {
     use corvid_runtime::{mint_csrf_token, AuthActor, SessionAuthRuntime, SessionCreate};
     let auth = SessionAuthRuntime::open(data.join("auth.sqlite")).unwrap();
     auth.upsert_actor(AuthActor {
@@ -77,7 +108,10 @@ pub fn seed_session_checked_with(data: &Path, actor: &str, tenant: &str, role: O
     .unwrap();
     let csrf = mint_csrf_token(&binding, csrf_secret).unwrap();
     vec![
-        ("Cookie".to_string(), format!("corvid_session={token}; corvid_csrf={csrf}")),
+        (
+            "Cookie".to_string(),
+            format!("corvid_session={token}; corvid_csrf={csrf}"),
+        ),
         ("X-CSRF-Token".to_string(), csrf),
     ]
 }
@@ -90,7 +124,13 @@ pub fn revoke_sessions(data: &Path, actor: &str) {
 
 /// One request; its status, its headers (lowercased names) and its body as
 /// JSON, or as a string when it is not JSON.
-pub fn request(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Option<(u16, Vec<(String, String)>, Value)> {
+pub fn request(
+    port: u16,
+    method: &str,
+    path: &str,
+    body: &str,
+    headers: &[(String, String)],
+) -> Option<(u16, Vec<(String, String)>, Value)> {
     request_as(port, method, path, "application/json", body, headers)
 }
 
@@ -104,7 +144,9 @@ pub fn request_as(
     headers: &[(String, String)],
 ) -> Option<(u16, Vec<(String, String)>, Value)> {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(20))).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .ok()?;
     let mut head = format!(
         "{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n",
         body.len()
@@ -118,8 +160,15 @@ pub fn request_as(
     let (top, rest) = raw.split_once("\r\n\r\n")?;
     let mut lines = top.lines();
     let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
-    let names = lines.filter_map(|line| line.split_once(':')).map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string())).collect();
-    Some((status, names, serde_json::from_str(rest).unwrap_or(Value::String(rest.to_string()))))
+    let names = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.trim().to_ascii_lowercase(), value.trim().to_string()))
+        .collect();
+    Some((
+        status,
+        names,
+        serde_json::from_str(rest).unwrap_or(Value::String(rest.to_string())),
+    ))
 }
 
 /// The same headers with one more.
@@ -138,8 +187,11 @@ impl Progress {
     pub fn open(port: u16, path: &str, headers: &[(String, String)]) -> (u16, Self) {
         use std::io::BufRead;
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
-        let mut head = format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut head =
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n");
         for (name, value) in headers {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
@@ -147,7 +199,12 @@ impl Progress {
         let mut lines = std::io::BufReader::new(stream);
         let mut status_line = String::new();
         lines.read_line(&mut status_line).unwrap();
-        let status = status_line.split_whitespace().nth(1).unwrap().parse().unwrap();
+        let status = status_line
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
         loop {
             let mut line = String::new();
             lines.read_line(&mut line).unwrap();
@@ -186,7 +243,9 @@ impl Progress {
     /// Events until one satisfies `until`, which is answered.
     pub fn until(&mut self, until: impl Fn(&Value) -> bool) -> Value {
         loop {
-            let (_, data) = self.next().expect("the stream reaches the expected snapshot");
+            let (_, data) = self
+                .next()
+                .expect("the stream reaches the expected snapshot");
             if until(&data) {
                 return data;
             }
@@ -202,14 +261,24 @@ impl Progress {
 /// server bound itself has no such gap.
 pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::process::Child, u16) {
     use std::io::BufRead;
-    let mut child = command.stdout(std::process::Stdio::piped()).spawn().expect("start corvid serve");
+    let mut child = command
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("start corvid serve");
     let stdout = child.stdout.take().expect("serve's output");
     let mut lines = std::io::BufReader::new(stdout).lines();
     let port = loop {
         match lines.next() {
             Some(Ok(line)) => {
-                if let Some(address) = line.strip_prefix("corvid serve: listening on http://").or_else(|| line.strip_prefix("listening: http://")) {
-                    break address.rsplit(':').next().and_then(|port| port.trim().parse().ok()).expect("a port in serve's address");
+                if let Some(address) = line
+                    .strip_prefix("corvid serve: listening on http://")
+                    .or_else(|| line.strip_prefix("listening: http://"))
+                {
+                    break address
+                        .rsplit(':')
+                        .next()
+                        .and_then(|port| port.trim().parse().ok())
+                        .expect("a port in serve's address");
                 }
             }
             _ => {
@@ -220,7 +289,10 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
                 if let Some(mut pipe) = child.stderr.take() {
                     let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
                 }
-                panic!("corvid serve stopped before it listened: {}", stderr.trim_end());
+                panic!(
+                    "corvid serve stopped before it listened: {}",
+                    stderr.trim_end()
+                );
             }
         }
     };
@@ -240,8 +312,18 @@ pub fn built_server(dir: &Path) -> std::process::Command {
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
         .output()
         .expect("run corvid build");
-    assert!(out.status.success(), "build: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let mut command = std::process::Command::new(dir.join("target").join("server").join(if cfg!(windows) { "main_server.exe" } else { "main_server" }));
+    assert!(
+        out.status.success(),
+        "build: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let mut command =
+        std::process::Command::new(dir.join("target").join("server").join(if cfg!(windows) {
+            "main_server.exe"
+        } else {
+            "main_server"
+        }));
     command.env("CORVID_PORT", "0").current_dir(dir);
     command
 }

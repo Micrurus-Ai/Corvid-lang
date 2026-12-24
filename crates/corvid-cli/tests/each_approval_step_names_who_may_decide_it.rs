@@ -4,9 +4,8 @@
 //! `reviewers: different` on `@approval`: nobody approves two steps of one
 //! request, though anyone who may decide can deny one. `approve X(...) by
 //! "finance"`: that step is for the reviewers of the role it names. Each
-//! test starts the real `corvid serve` over a real database. A built
-//! server refuses both rules by name until its half is built
-//! (`a_built_server_refuses_the_step_rules_by_name`).
+//! test runs the same program on the real `corvid serve` and on the built
+//! server, each over a real database, and holds both to the same answers.
 
 mod serve_support;
 
@@ -61,6 +60,15 @@ server books_api:
         return manager_then_finance(body.id)
 "#;
 
+/// Which server a test runs the program on.
+#[derive(Clone, Copy, Debug)]
+enum On {
+    Serve,
+    Built,
+}
+
+const BOTH: [On; 2] = [On::Serve, On::Built];
+
 struct Guard(Child);
 
 impl Drop for Guard {
@@ -84,7 +92,7 @@ fn corvid(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_corvid")).args(args).current_dir(dir).output().unwrap()
 }
 
-fn books() -> Books {
+fn books(on: On) -> Books {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), PAYMENTS).unwrap();
     for args in [&["migrate", "plan", "main.cor"][..], &["migrate", "up", "--database", "books.sqlite"]] {
@@ -97,10 +105,15 @@ fn books() -> Books {
     let mo = serve_support::seed_actor(&data, "mo", "manager");
     let ann = serve_support::seed_actor(&data, "ann", "manager");
     let fay = serve_support::seed_actor(&data, "fay", "finance");
-    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    let mut command = match on {
+        On::Serve => {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+            command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir.path());
+            command
+        }
+        On::Built => serve_support::built_server(dir.path()),
+    };
     command
-        .args(["serve", "main.cor", "--listen", "127.0.0.1:0"])
-        .current_dir(dir.path())
         .env("CORVID_SERVE_DATA_DIR", &data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
@@ -136,30 +149,34 @@ fn next_step(answer: &Value) -> String {
 /// runs on the refusal.
 #[test]
 fn under_reviewers_different_one_person_cannot_approve_two_steps() {
-    let books = books();
-    let first = books.ask("/two-signatures", 1);
-    let (status, waits) = books.decide(&first, "approve", &books.mo);
-    assert_eq!(status, 202, "{waits}");
-    let second = next_step(&waits);
+    for on in BOTH {
+        let books = books(on);
+        let first = books.ask("/two-signatures", 1);
+        let (status, waits) = books.decide(&first, "approve", &books.mo);
+        assert_eq!(status, 202, "{on:?}: {waits}");
+        let second = next_step(&waits);
 
-    let (status, refused) = books.decide(&second, "approve", &books.mo);
-    assert_eq!((status, &refused["error"]), (403, &json!("reviewer_decided_earlier_step")), "{refused}");
-    assert_eq!(refused["detail"], "You approved an earlier step of this request (SignOff). It needs a different person.", "{refused}");
+        let (status, refused) = books.decide(&second, "approve", &books.mo);
+        assert_eq!((status, &refused["error"]), (403, &json!("reviewer_decided_earlier_step")), "{on:?}: {refused}");
+        assert_eq!(refused["detail"], "You approved an earlier step of this request (SignOff). It needs a different person.", "{on:?}: {refused}");
 
-    let (status, done) = books.decide(&second, "approve", &books.ann);
-    assert_eq!((status, &done["result"]), (200, &json!("paid 1")), "{done}");
+        let (status, done) = books.decide(&second, "approve", &books.ann);
+        assert_eq!((status, &done["result"]), (200, &json!("paid 1")), "{on:?}: {done}");
+    }
 }
 
 /// A denial runs nothing, so under `reviewers: different` the reviewer of
 /// an earlier step may still deny a later one.
 #[test]
 fn the_reviewer_of_an_earlier_step_may_deny_a_later_one() {
-    let books = books();
-    let first = books.ask("/two-signatures", 2);
-    let (_, waits) = books.decide(&first, "approve", &books.mo);
-    let second = next_step(&waits);
-    let (status, denied) = books.decide(&second, "deny", &books.mo);
-    assert_eq!((status, &denied["status"]), (200, &json!("denied")), "{denied}");
+    for on in BOTH {
+        let books = books(on);
+        let first = books.ask("/two-signatures", 2);
+        let (_, waits) = books.decide(&first, "approve", &books.mo);
+        let second = next_step(&waits);
+        let (status, denied) = books.decide(&second, "deny", &books.mo);
+        assert_eq!((status, &denied["status"]), (200, &json!("denied")), "{on:?}: {denied}");
+    }
 }
 
 /// `approve FinanceSignOff(id) by "finance"`: that step waits for a
@@ -167,30 +184,18 @@ fn the_reviewer_of_an_earlier_step_may_deny_a_later_one() {
 /// approve it, because they do not hold the role; finance may.
 #[test]
 fn a_step_named_by_a_role_waits_for_that_roles_reviewers() {
-    let books = books();
-    let first = books.ask("/manager-then-finance", 3);
-    let (status, refused_first) = books.decide(&first, "approve", &books.fay);
-    assert_eq!(status, 403, "finance does not decide the manager's step: {refused_first}");
-    let (status, waits) = books.decide(&first, "approve", &books.mo);
-    assert_eq!(status, 202, "{waits}");
-    let second = next_step(&waits);
+    for on in BOTH {
+        let books = books(on);
+        let first = books.ask("/manager-then-finance", 3);
+        let (status, refused_first) = books.decide(&first, "approve", &books.fay);
+        assert_eq!(status, 403, "finance does not decide the manager's step: {refused_first} ({on:?})");
+        let (status, waits) = books.decide(&first, "approve", &books.mo);
+        assert_eq!(status, 202, "{on:?}: {waits}");
+        let second = next_step(&waits);
 
-    let (status, refused) = books.decide(&second, "approve", &books.ann);
-    assert_eq!(status, 403, "a manager does not decide the finance step: {refused}");
-    let (status, done) = books.decide(&second, "approve", &books.fay);
-    assert_eq!((status, &done["result"]), (200, &json!("paid 3")), "{done}");
-}
-
-/// A built server does not enforce either rule yet, so it refuses to
-/// build such a program by name, never letting one person approve every
-/// step or a step go to the wrong role.
-#[test]
-fn a_built_server_refuses_the_step_rules_by_name() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("main.cor"), PAYMENTS).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["build", "main.cor", "--target=server"]).current_dir(dir.path()).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE").output().unwrap();
-    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success(), "{said}");
-    assert!(said.contains("`reviewers: different`") || said.contains("names its role with `by`"), "{said}");
-    assert!(said.contains("built code does not carry yet"), "{said}");
+        let (status, refused) = books.decide(&second, "approve", &books.ann);
+        assert_eq!(status, 403, "a manager does not decide the finance step: {refused}");
+        let (status, done) = books.decide(&second, "approve", &books.fay);
+        assert_eq!((status, &done["result"]), (200, &json!("paid 3")), "{on:?}: {done}");
+    }
 }
