@@ -135,6 +135,9 @@ fn every_recording_replays_without_python_or_the_price_tool() {
     fs::write(alone.path().join("live.cor"), "import python \"math\" as m effects: pure:\n    fn gcd(a: Int, b: Int) -> Int\n\nagent main() -> Int:\n    return m.gcd(18, 12)\n").unwrap();
     let live = corvid_without_python(alone.path(), alone.path(), &["run", "live.cor"]).output().unwrap();
     assert!(!live.status.success(), "Python was found, so the replay below would prove nothing: {}", said(&live));
+    // It stopped because Python is absent, not for some other reason: a
+    // plugin that was found and would not load says something else.
+    assert!(said(&live).contains("this program calls Python, and"), "it did not stop for want of Python: {}", said(&live));
 
     let mut replayed = Vec::new();
     for entry in fs::read_dir(root.join("runs")).unwrap() {
