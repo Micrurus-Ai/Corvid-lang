@@ -121,16 +121,17 @@ On every run of a held request, each call is looked up by the journal's existing
 
 **Recorded and served:**
 
-- model calls (the answer and its token usage);
-- tool calls, including those that send mail or call out;
-- writes to the program's own tables (`insert`, `save`, `update`, `delete`), by the names they are already traced under, `table:<Table>.<op>`;
-- outgoing HTTP calls;
-- clock and random-number reads, so a value made before an `approve` is the same on every run.
+- model calls (the answer and its token usage), a function-calling prompt's turns and functions included;
+- tool calls. These include the standard library's tools: reading the clock, making a random value, `uuid`, reading and writing files, and HTTP through `std` tools. They also include connector operations, which `call_tool` dispatches after the journal lookup. All of them cross as tool calls on both engines, so they are covered with no code of their own. A built-in the interpreter alone runs has no native side, and so nothing to add there;
+- table writes (`insert`, `add`, `save`, `delete`), by the names they are already traced under, `table:<Table>.<op>`;
+- table reads (`get`, queries, aggregates) of a table the request writes. Run again, such a read would see the request's own earlier write: `count()` would read 1 where it read 0, and the request would take another path than the one the reviewer was shown.
 
 **Run again, live, on every run:**
 
-- reads of the program's own tables (`get`, `where`, aggregates). These are the request's checks. Reading them fresh is what lets a run notice that data changed since the reviewer looked, and it keeps a value used after the approval from being stale. If a fresh read makes the run reach an `approve` with other values, today's `409 approval_changed` still says so;
+- reads of a table the request never writes. These are the request's checks. Reading them fresh is what lets a run notice that data changed since the reviewer looked. If a fresh read makes the run reach an `approve` with other values, today's `409 approval_changed` still says so; if it no longer reaches it, the approval is closed as not needed, as today. "Writes" means the record holds a write to that table from an earlier run;
 - reading a secret. The journal never records a secret, as today.
+
+(Corrected 2026-12-23 while building slice 2. This section first said every table read runs live. A test showed that breaks a request that reads a table and then writes it before an `approve`. Serving every read instead broke the data-changed refusals above. The rule now follows which tables the request writes.)
 
 **Only successful results are recorded.** A call that failed is called again on the next run, as a durable job retries.
 
@@ -148,7 +149,7 @@ So, across all of a request's runs, each recorded call is made at most once, and
 
 - **Effects.** No effect row changes. The compiler's rule that a dangerous call comes after its `approve` is unchanged. What changes is that a write or a call before an `approve` is now safe to write: it happens once.
 - **Budgets and cost.** A served model call is not charged again: the journal already records it to the trace with `cost_usd: 0` and its original cost as `journal_cost_usd`, and leaves the usage ledger alone. For `@budget` and `max_cost_usd`, a served call counts at its recorded cost, as if it had just been made. So every run of the request sees the cost of the whole request, exactly as one uninterrupted run would, and the money is spent once. Slice 1 holds this with a test on both a held request and a durable job, so the two keep one rule.
-- **Traces.** Each run is a run of its own in the trace, as today. A served call appears with `journaled: true`, so a trace says which calls were made and which were served. The final run's trace has each step's decision, answered from the queue's record.
+- **Traces.** Each run is a run of its own in the trace, as today. A served model call's usage event has `journaled: true`. Every served call, of any kind, is followed by the host event `approval.served_from_record` naming it (`held_record::SERVED_EVENT`). So a trace says which calls were made and which were served. The final run's trace has each step's decision, answered from the queue's record.
 - **Replay.** `corvid replay` of any run serves calls from that run's trace, never from the journal; the journal is off while replaying, as it is for durable jobs today. A replay gives the same answer the run gave.
 - **A server restart.** The record is stored with the held request, in a new table beside `held_requests` in the data directory, written as each call finishes. A held request that survives a restart survives with its record. Without `CORVID_SERVE_DATA_DIR` both are in memory, as held requests are today. The record is deleted with the held request: on the last step's decision, a denial, or expiry (durable held requests HR-3), so it is kept no longer than the approval's declared `expires_ms`. A first run that stops before it is held (the machine loses power) leaves a record that no held request names; the server removes such records at start once they are an hour old, as a built server already sweeps kept uploads.
 - **A server that stops while deciding** still makes the approval read as interrupted, and approving it is still refused. The record does tell us which calls after the approval finished, but not whether one in flight reached the outside world, so a person still decides. Showing the reviewer the finished calls is filed, not built here.
@@ -160,9 +161,11 @@ A random token (a session token, a password-reset code) is never recorded anywhe
 
 ### What native code needs
 
-- **Nothing in compiled code.** Every recorded kind of call already crosses into `corvid-runtime` from native code: model and tool calls through the dispatch exports, table operations through `table_exports.rs` under the same `table:<Table>.<op>` names, HTTP and the clock through their exports. The journal lookup is added in those runtime functions, which the interpreter calls too.
-- **The runner's child is bound to the record.** `HeldRun`, the line the runner gives its child run, gains the held request's record key. The child opens the record in the data directory and serves or records through it, as a native durable job binds itself with `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`. The `GrantSeen` line back to the runner is unchanged.
-- **The first run records too.** A built server's handler process that reaches the first `approve` records into a fresh key, which is linked to the approval in the transaction that holds the request.
+- **Nothing in compiled code.** Every recorded kind of call already crosses into `corvid-runtime` from native code. Model and tool calls (the standard library's clock, random and HTTP tools among them) go through the dispatch exports. Table operations go through `table_exports.rs`, under the same `table:<Table>.<op>` names, into `Runtime::table_*`. The lookup lives in those runtime functions (`job_journal::journal_lookup`, `table_replay::recorded_table_op`), which the interpreter calls too. ffi_bridge has no exports of its own for the clock, randomness or HTTP; only instant arithmetic, which records nothing.
+- **The runner's child is bound to the record.** `HeldRun`, the line the runner gives its child run, gains the held request's record key. The child opens `HeldRequestStore` in the data directory and binds `HeldRecord::approved_run(store, key, granted)` with `Runtime::with_held_record`, as a native durable job binds itself with `CORVID_JOB_QUEUE` and `CORVID_JOB_ID`. A run started with `check: true` ends before the handler runs: it neither opens nor creates a record. The `GrantSeen` line back to the runner gains the call the record refused (`GrantedApprover::work_changed`), so the runner answers `409 work_before_approval_changed`, as `approval_decisions::approve` already does when it sees it.
+- **The first run records too.** A built server's handler process binds `HeldRecord::first_run` under `held_record::fresh_key()`. When it holds the request, it links the key (`HeldRequestStore::hold_with_record`). A request that does not wait for approval, or that joins an approval already waiting, drops its key (`HeldRequestStore::drop_record`), never links it. The server sweeps orphaned records at start (`sweep_records`).
+- **Each call is committed when it finishes**, in a write of its own (`CallRecordStore::record`). A child process killed mid-run leaves every call that finished, and the next approval repeats only the one that did not.
+- **An upload in a call's arguments** is fingerprinted by its recording form (name, media type, size, SHA-256), never its bytes (`held_record::fingerprint_form`). A built server's held run gets an upload whose content stands for the kept file. Its arguments already cross in recording form, the digest coming from the kept file (`typed_json.rs`). An upload that arrives with its content is put in the same form, so the first run and the approval's run fingerprint alike.
 - **The random-token refusal** is a checker rule, so both engines get it from one place.
 
 ## 248: the program says whether one person may approve every step
@@ -225,7 +228,8 @@ The role is checked as `role:` is today: declared in the program's `identity` bl
 
 ## Alternatives considered (beyond the three above)
 
-- **Snapshot everything before the approval, table reads included.** The run would be exactly what the reviewer saw. But a value read before the approval and used after it would be stale, and a write based on it would silently lose an update made in between. Reading the program's own tables fresh, and refusing when that changes what is approved or written, keeps both safety and freshness.
+- **Snapshot every read before the approval.** The run would be exactly what the reviewer saw. But a change since the reviewer looked would no longer be seen: `409 approval_changed` and "not needed" would be lost, and a write based on a stale read would be stopped only by `save`'s revision check, after the approval was spent. It is used only for tables the request itself writes, where a fresh read would be wrong.
+- **Read every table fresh.** A request that reads a table and then writes it before an `approve` would read its own write on the approval's run and take another path. Refused for that reason, as above.
 - **Make `reviewers: different` the default.** Safer, but a default for an access decision is what "No hidden defaults" forbids, and it would change what programs written for 0.2.7-beta.2 do.
 - **Enforce `reviewers:` only on the approvals page.** A second server, `corvid approvals approve` or an assistant would get past it. The queue is the one place every decision goes through.
 

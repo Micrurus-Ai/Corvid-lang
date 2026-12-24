@@ -51,7 +51,7 @@ pub(super) fn resolve_source_path(
     });
     let Some(recorded) = recorded else {
         anyhow::bail!(
-            "this trace does not name the program it is a run of, so say which: `corvid replay {} --source <FILE>`. A trace made by `corvid run` names it; this one was made another way or by an older Corvid.",
+            "this trace does not name the program it is a run of, so say which: `corvid replay {} --source <FILE>`. A trace made by `corvid run` or `corvid serve` names it; this one was made another way or by an older Corvid.",
             trace.display()
         );
     };

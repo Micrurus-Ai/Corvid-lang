@@ -1634,7 +1634,9 @@ impl Runtime {
         // streamed prompt is journaled by `call_llm_stream` when its stream
         // ends; a request with a tool turn belongs to a function-calling
         // prompt, which journals its own turns.
-        let journaled = if !streamed && req.tool_turn.is_none() {
+        // A held request's run has no such prompt journal, so there its
+        // turns are looked up here too.
+        let journaled = if !streamed && (req.tool_turn.is_none() || self.journals_prompt_turns()) {
             self.journal_lookup(
                 "model",
                 serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
