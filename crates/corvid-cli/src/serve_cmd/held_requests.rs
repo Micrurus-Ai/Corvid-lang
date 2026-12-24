@@ -16,10 +16,11 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use corvid_ir::{IrAgent, IrType};
 use corvid_resolve::DefId;
+use corvid_runtime::held_record::{CallRecordStore, RecordsInMemory};
 use corvid_runtime::held_requests::{unstorable, HeldRequestStore};
 use corvid_vm::Value;
 
@@ -33,6 +34,10 @@ pub(super) struct HeldRequest {
     /// The public sentence of the last failed approved run, for a reviewer
     /// reading why the approval is still pending.
     pub last_handler_error: Option<String>,
+    /// The key of what the request did, recorded call by call
+    /// (`corvid_runtime::held_record`); `None` when it was held by a
+    /// release that kept no record.
+    pub record_key: Option<String>,
 }
 
 /// Why a request could not be held.
@@ -59,25 +64,56 @@ pub(super) use corvid_runtime::approval_decisions::CannotRestore;
 
 pub(super) struct HeldRequests {
     memory: Mutex<HashMap<String, HeldRequest>>,
-    disk: Option<HeldRequestStore>,
+    /// The records of requests held in memory.
+    memory_records: Arc<RecordsInMemory>,
+    disk: Option<Arc<HeldRequestStore>>,
 }
 
 impl HeldRequests {
     pub(super) fn in_memory() -> Self {
-        Self { memory: Mutex::default(), disk: None }
+        Self { memory: Mutex::default(), memory_records: Arc::default(), disk: None }
     }
 
-    /// The store in `dir`, beside the approval queue.
+    /// The store in `dir`, beside the approval queue. Records a server
+    /// that stopped during a request's first run left behind are swept.
     pub(super) fn open(dir: &Path) -> Result<Self, String> {
-        Ok(Self { memory: Mutex::default(), disk: Some(HeldRequestStore::open(dir)?) })
+        let disk = HeldRequestStore::open(dir)?;
+        disk.sweep_records();
+        Ok(Self { memory: Mutex::default(), memory_records: Arc::default(), disk: Some(Arc::new(disk)) })
     }
 
-    /// Hold `args` for `agent` under `approval_id`.
-    pub(super) fn hold(&self, approval_id: &str, agent: &IrAgent, args: &[Value]) -> Result<(), CannotHold> {
+    /// Where the records of what held requests did are kept: beside them.
+    pub(super) fn call_records(&self) -> Arc<dyn CallRecordStore> {
+        match &self.disk {
+            Some(disk) => disk.clone() as Arc<dyn CallRecordStore>,
+            None => self.memory_records.clone(),
+        }
+    }
+
+    /// Forget the record under `key`, unless a held request names it.
+    pub(super) fn drop_record(&self, key: &str) {
+        match &self.disk {
+            Some(disk) => {
+                if let Err(error) = disk.drop_record(key) {
+                    eprintln!("corvid serve: could not drop a request's record: {error}");
+                }
+            }
+            None => {
+                let named = self.memory.lock().unwrap().values().any(|held| held.record_key.as_deref() == Some(key));
+                if !named {
+                    self.memory_records.drop_record(key);
+                }
+            }
+        }
+    }
+
+    /// Hold `args` for `agent` under `approval_id`, with the key its first
+    /// run recorded its calls under.
+    pub(super) fn hold(&self, approval_id: &str, agent: &IrAgent, args: &[Value], record_key: Option<&str>) -> Result<(), CannotHold> {
         let Some(disk) = &self.disk else {
             self.memory.lock().unwrap().insert(
                 approval_id.to_string(),
-                HeldRequest { agent: agent.name.clone(), args: args.to_vec(), last_handler_error: None },
+                HeldRequest { agent: agent.name.clone(), args: args.to_vec(), last_handler_error: None, record_key: record_key.map(str::to_string) },
             );
             return Ok(());
         };
@@ -87,7 +123,7 @@ impl HeldRequests {
             }
         }
         let encoded: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
-        disk.hold(approval_id, &agent.name, encoded).map_err(CannotHold::Store)
+        disk.hold_with_record(approval_id, &agent.name, encoded, record_key).map_err(CannotHold::Store)
     }
 
     /// The request held under `approval_id`, its arguments read back
@@ -109,6 +145,7 @@ impl HeldRequests {
             agent: held.agent,
             args,
             last_handler_error: held.last_handler_error,
+            record_key: held.record_key,
         }))
     }
 
@@ -161,7 +198,11 @@ impl HeldRequests {
     pub(super) fn remove(&self, approval_id: &str) {
         match &self.disk {
             None => {
-                self.memory.lock().unwrap().remove(approval_id);
+                let removed = self.memory.lock().unwrap().remove(approval_id);
+                // The record goes with the last step that names it.
+                if let Some(key) = removed.and_then(|held| held.record_key) {
+                    self.drop_record(&key);
+                }
             }
             Some(disk) => disk.remove(approval_id),
         }

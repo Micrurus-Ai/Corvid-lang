@@ -54,6 +54,9 @@ struct Grant {
     answered: usize,
     not_granted: Option<NotGranted>,
     next: Option<Call>,
+    /// A call made before the last granted step that the request's record
+    /// does not hold (`crate::held_record`): it was not made.
+    work_changed: Option<String>,
 }
 
 impl GrantedApprover {
@@ -106,6 +109,28 @@ impl GrantedApprover {
         &self.next_id
     }
 
+    /// Whether the run is still before its last granted step: every call
+    /// it makes there was made when the request was asked, or on an
+    /// earlier step's run, and is served from the request's record.
+    pub fn before_last_step(&self) -> bool {
+        self.lock().answered < self.calls.len()
+    }
+
+    /// Note that the run reached `call` before its last granted step, and
+    /// the request's record does not hold it, so it was not made.
+    pub fn refuse_changed_work(&self, call: String) {
+        let mut state = self.lock();
+        if state.work_changed.is_none() {
+            state.work_changed = Some(call);
+        }
+    }
+
+    /// The call the run reached before its last granted step that its
+    /// record did not hold, if it reached one.
+    pub fn work_changed(&self) -> Option<String> {
+        self.lock().work_changed.clone()
+    }
+
     /// Take what another process's copy of this approver saw: a built
     /// server's runner runs the held request in a run of its own, which
     /// says what its approver saw when it ends.
@@ -126,7 +151,7 @@ impl Approver for GrantedApprover {
         async move {
             let mut state = self.lock();
             // The run was stopped already; nothing further is approved.
-            if state.not_granted.is_some() || state.next.is_some() {
+            if state.not_granted.is_some() || state.next.is_some() || state.work_changed.is_some() {
                 return Ok(ApprovalDecision::Deny);
             }
             let Some(expected) = self.calls.get(state.answered) else {

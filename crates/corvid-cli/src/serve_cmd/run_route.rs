@@ -258,7 +258,7 @@ pub(super) async fn run_route(
         Ok((value, page_status)) => (Ok(value), page_status),
         Err(error) => (Err(error), None),
     };
-    capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
+    capture_pending_invocation_if_queued(&state, &request_runtime, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
     let mut response = finish(
         outcome,
@@ -349,7 +349,14 @@ fn approval_runtime(
                 max_cost_usd: policy.max_cost_usd,
                 irreversible: policy.irreversible,
             },
-        ).for_request(request_identity(&label, enforced, args)))),
+        ).for_request(request_identity(&label, enforced, args))))
+        // What the request does before its first `approve` is recorded as
+        // it goes, so each approval's run is served it and does none of it
+        // again (`corvid_runtime::held_record`).
+        .with_held_record(Arc::new(corvid_runtime::held_record::HeldRecord::first_run(
+            state.held_requests.call_records(),
+            corvid_runtime::held_record::fresh_key(),
+        ))),
         _ => state.runtime.clone(),
     }
 }

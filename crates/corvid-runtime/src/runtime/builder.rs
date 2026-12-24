@@ -546,6 +546,9 @@ impl RuntimeBuilder {
             // ordinary run has no durable job, which is exactly what
             // makes protocol execution refuse outside one.
             durable_job: None,
+            // Bound by a server for a request that can wait for approval
+            // (`Runtime::with_held_record`), never at build time.
+            held_record: None,
             // A slow subscriber that falls this far behind is told it
             // lagged and takes a fresh snapshot (B14).
             table_commits: tokio::sync::broadcast::channel(1024).0,
