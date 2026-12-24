@@ -295,7 +295,7 @@ pub(super) fn request_runtime(
 ) -> Runtime {
     let runtime = approval_runtime(state, enforced, policy, label.clone(), args);
     let Some(traces) = &state.request_traces else { return runtime };
-    let runtime = runtime.with_tracer(traces.open_run());
+    let runtime = traces.record_run(&runtime);
     let (method, route) = label.split_once(' ').unwrap_or(("", label.as_str()));
     runtime.emit_host_event(
         corvid_runtime::ROUTE_REQUEST_EVENT,
