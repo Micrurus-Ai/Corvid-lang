@@ -521,6 +521,7 @@ impl RuntimeBuilder {
             prompt_cache: PromptCache::default(),
             stores,
             usage_ledger: LlmUsageLedger::new(),
+            run_usage: None,
             caller_tokens: self.caller_tokens,
             data_keys: crate::data_keys::DataKeys::default(),
             http,

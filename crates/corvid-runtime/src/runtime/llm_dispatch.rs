@@ -1216,6 +1216,9 @@ impl Runtime {
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
         if !journaled {
+            if let Some(run) = &self.run_usage {
+                run.record(usage_record.clone());
+            }
             self.usage_ledger.record(usage_record.clone());
         }
         self.emit_host_event(
