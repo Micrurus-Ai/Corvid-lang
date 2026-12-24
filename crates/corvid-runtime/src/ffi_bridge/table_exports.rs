@@ -148,6 +148,15 @@ impl QueryOperands for JsonOperands {
         items.iter().map(|item| compared_column(table, column, item)).collect()
     }
 
+    /// A `nearest` stage's vector, in the native tensor's JSON form.
+    fn vector(&mut self) -> Result<Vec<f32>, String> {
+        let json = self.next()?;
+        match corvid_models::TensorValue::from_json(&json)?.data {
+            corvid_models::TensorData::Float32(values) => Ok(values),
+            _ => Err("`nearest` ranks against an embedding of 32-bit floats".to_string()),
+        }
+    }
+
     fn count(&mut self) -> Result<i64, String> {
         let value = self.next()?;
         value.as_i64().ok_or_else(|| format!("`take` needs an Int, got {value}"))
@@ -173,6 +182,17 @@ async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
     let target = table.target(transaction).map_err(other)?;
     let bridge = RowBridge::for_table(runtime, table).map_err(other)?;
     bridge.check_models(runtime, &target).await?;
+    // A `nearest` search, ranked by the runtime's one ranking, answers
+    // each row as a `Ranked` in its public form.
+    if query.nearest.is_some() {
+        let ranked = runtime.answer_nearest(table, &target, query).await?;
+        return ranked
+            .into_iter()
+            .map(|(row, score)| Ok(serde_json::json!({ "item": bridged_json_from_row(table, row, Some(&bridge))?, "score": score })))
+            .collect::<Result<Vec<_>, String>>()
+            .map(J::Array)
+            .map_err(other);
+    }
     let Some(aggregate) = &declared.aggregate else {
         let rows = runtime.table_query(&target, &query).await?;
         return rows.into_iter().map(|row| bridged_json_from_row(table, row, Some(&bridge))).collect::<Result<Vec<_>, _>>().map(J::Array).map_err(other);
@@ -752,6 +772,7 @@ mod tests {
             descending: true,
             take: true,
             aggregate: None,
+            nearest: None,
         };
         let rows = answer_query(&runtime, &table, None, &query, vec![serde_json::json!(3.5), serde_json::json!(5)]).await.unwrap();
         let titles: Vec<&str> = rows.as_array().unwrap().iter().map(|row| row["title"].as_str().unwrap()).collect();

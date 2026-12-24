@@ -28,6 +28,7 @@ fn program(settings: &str, main: &str) -> String {
          agent numbers(v: Embedding<minilm>) -> String:\n    return v.values().to_json()\n\n\
          agent shown(p: Passage) -> String:\n    summary = match p.summary:\n        Some(v) -> numbers(v)\n        None -> \"none\"\n    \
          return p.id + \" \" + p.meaning.values().to_json() + \" \" + summary + \" \" + (p.meaning == minilm.embed(p.text)).to_string()\n\n\
+         agent closest(question: String, topic: String) -> String:\n    out = \"\"\n    for r in Passage.where(fn (p) -> p.id != topic).nearest(fn (p) -> p.summary, minilm.embed(question)).take(2):\n        out = out + r.item.id + \" \" + r.score.to_string() + \" \"\n    out = out + \"/ \"\n    for r in Passage.nearest(fn (p) -> p.meaning, minilm.embed(question)).take(3):\n        out = out + r.item.id + \" \" + r.score.to_string() + \" \"\n    return out\n\n\
          agent read() -> String:\n    got = match Passage.get(\"river\"):\n        Some(p) -> shown(p)\n        None -> \"no river\"\n    out = got\n    \
          for p in Passage.where(fn (p) -> p.id != \"sea\"):\n        out = out + \" | \" + shown(p)\n    return out\n\n\
          {main}"
@@ -35,6 +36,8 @@ fn program(settings: &str, main: &str) -> String {
 }
 
 const WRITE_THEN_READ: &str = "agent main() -> String:\n    a = remember(\"river\", \"the river runs north\", true)\n    b = remember(\"sea\", \"the sea\", false)\n    c = remember(\"road\", \"the road climbs into the hills\", false)\n    again = remember(\"river\", \"another river\", false)\n    return a + \", \" + b + \", \" + c + \", \" + again + \" :: \" + read()\n";
+
+const SEARCH: &str = "agent main() -> String:\n    a = remember(\"river\", \"the river runs north\", true)\n    b = remember(\"sea\", \"the sea\", true)\n    c = remember(\"road\", \"the road climbs into the hills\", false)\n    return closest(\"river\", \"sea\") + \"| \" + closest(\"sea\", \"none\")\n";
 
 const WRITE: &str = "agent main() -> String:\n    a = remember(\"river\", \"the river runs north\", true)\n    c = remember(\"road\", \"the road climbs into the hills\", false)\n    return a + \", \" + c\n";
 
@@ -111,6 +114,33 @@ async fn an_embedding_column_is_stored_and_read_the_same_on_the_interpreter_and_
     assert!(on_interpreter.contains(" none true"), "{on_interpreter}");
     assert!(!on_interpreter.contains("| sea"), "the query's condition holds: {on_interpreter}");
     assert_eq!(count(&stderr, "ALLOCS"), count(&stderr, "RELEASES"), "every vector and row is freed: {stderr}");
+}
+
+/// `nearest` ranks alike on both engines, through the runtime's one
+/// ranking: the same rows in the same order with the same scores, with a
+/// condition and `take`, and a row whose optional vector is absent is not
+/// a candidate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_nearest_search_ranks_the_same_on_the_interpreter_and_built() {
+    let on_interpreter = {
+        let database = TestDatabase::sqlite();
+        migrate(&database, SEARCH).await;
+        let answer = interpreted(&database, SEARCH).await;
+        database.finish().await;
+        answer.expect("the interpreter runs it")
+    };
+    let database = TestDatabase::sqlite();
+    migrate(&database, SEARCH).await;
+    let (succeeded, printed, stderr) = built(&database, SEARCH);
+    database.finish().await;
+    assert!(succeeded, "stderr={stderr}");
+    assert_eq!(printed, on_interpreter.trim(), "the built binary's ranking");
+    // By summary, without the sea and the road (no summary): the river.
+    assert!(on_interpreter.starts_with("river "), "{on_interpreter}");
+    let by_summary = on_interpreter.split("/ ").next().unwrap();
+    assert_eq!(by_summary.split_whitespace().next(), Some("river"), "{on_interpreter}");
+    assert!(!by_summary.contains("road") && !by_summary.contains("sea"), "the condition holds, and a row with no vector is not a candidate: {on_interpreter}");
+    assert_eq!(count(&stderr, "ALLOCS"), count(&stderr, "RELEASES"), "every ranked row is freed: {stderr}");
 }
 
 /// One stored format: rows the interpreter wrote are read by the built

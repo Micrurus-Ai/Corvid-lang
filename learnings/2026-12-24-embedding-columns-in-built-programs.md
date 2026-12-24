@@ -1,4 +1,4 @@
-# A built program stores and reads embedding columns
+# A built program stores, reads and searches embedding columns
 
 `corvid build` now builds a program whose tables hold `Embedding<m>` or `Option<Embedding<m>>` columns. Before, it refused the program with "holds an `Embedding`, which native code does not store yet".
 
@@ -8,4 +8,6 @@ An optional vector that was set is now read back on the interpreter too. Before,
 
 A vector still never leaves the server: a route, an action, a tool and `to_json` have no form for one.
 
-Not yet in a built program: `nearest`, which is refused by name and runs with `corvid run` and `corvid serve`. It comes next. A reversible action that writes to a table with an embedding column cannot be undone yet, on either engine.
+A built program also runs `nearest`. Both engines rank through the same code, so a search gives the same rows, in the same order, with the same scores.
+
+Not yet: a reversible action that writes to a table with an embedding column cannot be undone, on either engine.

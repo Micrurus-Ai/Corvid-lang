@@ -410,15 +410,11 @@ pub(super) fn lower_expr(
         IrExprKind::TableOp { op, table, args } => super::table_call::lower_table_op(
             builder, *op, table, args, expr, current_return_ty, env, func_ids_by_def, module, runtime,
         ),
-        IrExprKind::TableQuery { table, filter, order, descending, take, aggregate, nearest: None } => {
+        IrExprKind::TableQuery { table, filter, order, descending, take, aggregate, nearest } => {
             super::table_call::lower_table_query(
-                builder, table, filter, order.as_deref(), *descending, take, aggregate.as_ref(), expr, current_return_ty, env, func_ids_by_def, module, runtime,
+                builder, table, filter, order.as_deref(), *descending, nearest, take, aggregate.as_ref(), expr, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
-        IrExprKind::TableQuery { table, .. } => Err(CodegenError::not_supported(
-            format!("`nearest` on table `{}` runs on the interpreter for now; native code does not rank a `nearest` search yet. Use `corvid run --target interp`", table.name),
-            expr.span,
-        )),
         IrExprKind::MapLiteral { keys, values } if crate::native_string_map(&expr.ty) => {
             let capacity = builder.ins().iconst(I64, keys.len() as i64);
             let new = module.declare_func_in_func(runtime.map_new, builder.func);

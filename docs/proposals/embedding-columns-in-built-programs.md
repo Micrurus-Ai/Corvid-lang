@@ -1,6 +1,6 @@
 # Embedding columns and `nearest` in a built program
 
-Status: proposed 2026-12-24. Backend and AI roadmap, "A query's grouped stages and `nearest` are refused in native code", the part still open: `nearest`.
+Status: slices 1 and 2 built 2026-12-24; slice 3 (PostgreSQL in CI) open. Backend and AI roadmap, "A query's grouped stages and `nearest` are refused in native code", the part still open: `nearest`.
 
 ## What a developer gets
 
@@ -54,7 +54,7 @@ The ranking core moves from `corvid-vm` into the runtime: `Runtime::answer_neare
 - skipping a row whose optional embedding is absent,
 - `rank_nearest`.
 
-The interpreter turns each `(Row, score)` into its `Ranked` value as it does now. The native bridge turns each into `{"item": <row JSON>, "score": n}`, the public form of `Ranked` that `corvid_public_json::ranked_decl` already defines, and the typed-JSON decoder builds the native record. So the two engines cannot rank differently: there is one ranking.
+The interpreter turns each `(Row, score)` into its `Ranked` value as it does now. The native bridge turns each into `{"item": <row JSON>, "score": n}`, the public form of `Ranked` that `corvid_public_json::ranked_decl` already defines, and the typed-JSON decoder builds the native record. Native code holds a `Ranked<Row>` as a record per row type (`ranked_record`, ids from `corvid_types::RANKED_RECORD_IDS`), as it holds a `Conflict<Row>`. So the two engines cannot rank differently: there is one ranking.
 
 `grounded` tables stay refused natively for now (`table_not_native` names them), so a grounded `nearest` is not part of this work.
 
