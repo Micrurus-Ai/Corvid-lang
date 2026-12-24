@@ -209,6 +209,9 @@ impl OutagePlan {
                 kind: IrCallKind::StructConstructor { def_id } | IrCallKind::EnumConstructor { def_id, .. },
                 ..
             } => self.refined_constructors.contains(def_id),
+            // Any agent call, which nests one deeper and fails past the
+            // limit both engines share (`ffi_bridge::call_depth`).
+            IrExprKind::Call { kind: IrCallKind::Agent { .. }, .. } => true,
             // A model, tokenizer, `embed`, `speak` or `draw` call, whose
             // runtime error is held in a library (native local models NL-5).
             IrExprKind::Call {
