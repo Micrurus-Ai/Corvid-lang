@@ -1,0 +1,6 @@
+name = "market_watchlist"
+version = "0.1.0"
+
+[mcp.servers.prices]
+command = ["python", "tools/price_server.py"]
+trust = "autonomous"
