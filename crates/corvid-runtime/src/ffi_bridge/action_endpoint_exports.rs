@@ -692,6 +692,17 @@ fn end_activity(execution: impl FnOnce() -> Execution) {
 /// events carry. Every run is charged, whatever it ended in: a failed
 /// run's model calls were paid for too.
 fn charge(store: &ActivityStore, id: &str) {
+    if let Err(error) = store.charge(id, &this_runs_cost()) {
+        eprintln!("corvid: the activity store failed: {error}");
+    }
+}
+
+/// What this process's run spent on models, by the rule `corvid serve`
+/// charges a run with ([`RunCost::of`] over the usage ledger's totals). A
+/// runner serves one run, so the ledger holds its calls and no other's. A
+/// call served from a held request's record was paid for by the run that
+/// made it and is not in the ledger.
+pub(super) fn this_runs_cost() -> crate::activity::RunCost {
     let spent = crate::usage::LlmUsageLedger::new();
     // A run that never started the runtime made no model call: it spent
     // exactly nothing, and is charged that.
@@ -700,9 +711,7 @@ fn charge(store: &ActivityStore, id: &str) {
             spent.record(record);
         }
     }
-    if let Err(error) = store.charge(id, &crate::activity::RunCost::of(&spent.totals())) {
-        eprintln!("corvid: the activity store failed: {error}");
-    }
+    crate::activity::RunCost::of(&spent.totals())
 }
 
 /// The call waits for a reviewer: its entry names the approval, pending,

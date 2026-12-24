@@ -37,6 +37,11 @@ pub const HELD_RUN_ENV: &str = "CORVID_HELD_RUN";
 /// The line on standard error that says what the one-call approver saw.
 pub const GRANT_LINE: &str = "corvid-grant: ";
 
+/// The line on standard error that says what a held request's run spent on
+/// models (`crate::activity::RunCost`), written as the process ends,
+/// however it ends, so the runner that started it can charge the request.
+pub const SPENT_LINE: &str = "corvid-spent: ";
+
 /// The held request a run is started with, on one line of standard input.
 #[derive(Serialize, Deserialize)]
 pub struct HeldRun {
@@ -184,6 +189,16 @@ pub(super) fn select(table: &RouteTable) -> Option<usize> {
         print_line(&HeldCheck { changed: None });
         super::process_end::end_process(0);
     }
+    if !check {
+        extern "C" {
+            /// The C library's hook for the end of a process, which every
+            /// end of a run reaches (`process_end::end_process`, and the
+            /// return from `main`).
+            fn atexit(callback: extern "C" fn()) -> i32;
+        }
+        // SAFETY: registers a plain function with the C library.
+        unsafe { atexit(say_spent) };
+    }
     let granted = (!held.granted.is_empty()).then(|| Arc::new(GrantedApprover::steps(held.granted, held.next_id)));
     let record_key = held.record_key;
     if RUNNING.set(Running { arguments: Mutex::new(held.arguments.into()), granted, check, record_key }).is_err() {
@@ -216,6 +231,14 @@ pub(super) unsafe fn next_argument(plan: *const u8, plan_len: i64, typeinfos: *c
         super::process_end::end_process(0);
     }
     Some(bits)
+}
+
+/// Say what this held run spent on models, as its process ends: answered,
+/// failed, stopped at its next step or refused as changed, each spent what
+/// its model calls cost.
+extern "C" fn say_spent() {
+    let spent = serde_json::to_string(&super::action_endpoint_exports::this_runs_cost()).unwrap_or_default();
+    eprintln!("{SPENT_LINE}{spent}");
 }
 
 /// The held arguments no longer read: said, and the run ends before the
