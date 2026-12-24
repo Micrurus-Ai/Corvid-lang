@@ -242,10 +242,10 @@ mod tests {
             Why::NotA(kind) => kind,
             other => panic!("{other:?}"),
         };
-        for plain in ["two", "", "-", "7.5", "1e3", "+7", " 7", "7.", ".0", "1.0.0"] {
+        for plain in ["two", "", "-", "7.5", "1e3", "++7", " 7", "7.", ".0", "1.0.0"] {
             assert_eq!(kind(plain), Kind::WholeNumber, "`{plain}`");
         }
-        for pointed in ["8.0", "-3.00", "0.0"] {
+        for pointed in ["8.0", "-3.00", "0.0", "+7.0"] {
             assert_eq!(kind(pointed), Kind::WholeNumberWithoutAPoint, "`{pointed}`");
         }
         for large in ["9223372036854775808", "-9223372036854775809"] {
