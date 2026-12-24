@@ -216,8 +216,10 @@ fn load() -> Result<Plugin, RuntimeError> {
         if version != ABI_VERSION {
             return Err(RuntimeError::PythonUnavailable {
                 reason: format!(
-                    "`{}` speaks plugin version {version}, and this `corvid` speaks {ABI_VERSION}; install them together",
-                    path.display()
+                    "the Python plugin `{}` is from another version of Corvid: it speaks plugin version {version}, and \
+                     this `corvid` needs version {ABI_VERSION}. {}",
+                    path.display(),
+                    how_to_match_the_plugin(&path)
                 ),
             });
         }
@@ -225,6 +227,25 @@ fn load() -> Result<Plugin, RuntimeError> {
         let free: FreeFn = *plugin.get::<FreeFn>(b"corvid_python_free\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
         Ok(Plugin { _python: python, _plugin: plugin, request, free })
     }
+}
+
+/// What to do about a plugin of another version, by where it came from.
+fn how_to_match_the_plugin(path: &std::path::Path) -> String {
+    if std::env::var_os("CORVID_PYTHON_PLUGIN").is_some_and(|set| path == std::path::Path::new(&set)) {
+        return "`CORVID_PYTHON_PLUGIN` names it: remove that setting to use the plugin installed with `corvid`, or set it \
+                to one of this version"
+            .into();
+    }
+    if let Some(profile) = cargo_profile_dir(path) {
+        let release = if profile.ends_with("release") { " --release" } else { "" };
+        return format!("Build it again: `cargo build{release} -p corvid-python`");
+    }
+    let install = if cfg!(windows) {
+        "irm https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.ps1 | iex"
+    } else {
+        "curl -fsSL https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.sh | sh"
+    };
+    format!("Install Corvid again, which brings both: `{install}`")
 }
 
 fn plugin() -> Result<&'static Plugin, RuntimeError> {

@@ -1,5 +1,7 @@
 # A Python exception is an `Err`
 
+Status: built 2026-12-24 on the interpreter; native code still refuses `import python`. Item 506. It changes what a correct program does, so under [What may change](../stability.md) it needs the owner's written approval: the owner approved it on 2026-12-24, to ship in 0.2.7, as the Desktop session passed on.
+
 `import python` calls a Python function as a typed Corvid function. An exception in it stopped the run, whatever the declaration said, so a program could not handle a failure that Python reports in the usual way. The Python guide promised that it could.
 
 ## In a program
@@ -36,7 +38,7 @@ def price(item):
 - **A secret stays a secret.** When the function was given a `Secret` and its exception repeats it, the text is taken out before the program or the recording gets it, as it is from a failure.
 - **Replay** gives the recorded answer. The conversion happens before the recording, so both hold the same `Result`.
 
-Under the [stability page](../stability.md), one kind of program changes: one that declared `Result<T, String>` and relied on an exception to stop it. The guide said it would get an `Err`, so this is a fix, named in the release notes.
+Under the [stability page](../stability.md), one kind of program changes: one that declared `Result<T, String>` and relied on an exception to stop it. The guide said it would get an `Err`, so this is a fix. It has [its own release note](../releases/next-a-python-exception-is-an-err.md). No example, recipe or reference application in this repository declared a `Result` on a Python import.
 
 ## Alternatives considered
 
