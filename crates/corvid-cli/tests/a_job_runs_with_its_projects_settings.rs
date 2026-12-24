@@ -110,19 +110,67 @@ fn work(project: &Path, envs: &[(&str, &std::ffi::OsStr)]) -> Output {
 
 #[test]
 fn a_jobs_mcp_calls_answer_as_a_run_does_and_an_untrusted_one_is_refused_by_name() {
+    jobs_mcp_calls_answer_as_a_run_does(PROGRAM, "", &[]);
+}
+
+/// The same jobs, calling `mcp_call` itself, since a module `corvid add
+/// mcp` writes builds its arguments with the JSON builder, which native
+/// code does not run yet (readiness item 318). They run on the interpreter
+/// and then as the program's compiled job runner (`[jobs] run = "native"`),
+/// each with `CORVID_APPROVE_AUTO=1` in the worker's environment, and
+/// answer alike. The compiled runner inherits that environment, and before
+/// it read the variable and approved the untrusted call with nobody
+/// deciding (readiness item 316). A job's approvals are refused on both
+/// tiers, whatever the environment says.
+#[test]
+fn a_jobs_mcp_calls_answer_alike_on_both_tiers_and_the_environment_approves_nothing() {
+    let auto: &[(&str, &std::ffi::OsStr)] = &[("CORVID_APPROVE_AUTO", "1".as_ref())];
+    jobs_mcp_calls_answer_as_a_run_does(CALLS, "", auto);
+    let staticlib = corvid_test_paths::linked_test_tools_staticlib();
+    jobs_mcp_calls_answer_as_a_run_does(
+        CALLS,
+        "[jobs]\nrun = \"native\"\n",
+        &[auto[0], ("CORVID_RUNTIME_STATICLIB_OVERRIDE", staticlib.as_os_str())],
+    );
+}
+
+/// [`PROGRAM`]'s agents, calling the servers through `mcp_call`.
+const CALLS: &str = r#"import "std:mcp" use mcp_call
+
+agent told(answer: Result<String, String>) -> String:
+    return match answer:
+        Ok(text) -> text
+        Err(why) -> "refused: " + why
+
+agent main() -> String:
+    return told(mcp_call("explainer", "explain", "{\"code\": \"E0208\"}"))
+
+agent explain_trusted(code: String) -> String:
+    return told(mcp_call("explainer", "explain", "{\"code\": \"" + code + "\"}"))
+
+agent explain_untrusted(code: String) -> String:
+    return told(mcp_call("reviewed", "explain", "{\"code\": \"" + code + "\"}"))
+"#;
+
+/// A project running `program`, with a trusted and an untrusted MCP server,
+/// whose `corvid.toml` starts with `settings`: `corvid run` answers from the
+/// trusted one, and a worker run with `envs` answers a job what the run
+/// answered and refuses the untrusted server's call by name.
+fn jobs_mcp_calls_answer_as_a_run_does(program: &str, settings: &str, envs: &[(&str, &std::ffi::OsStr)]) {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("app");
     std::fs::create_dir_all(project.join("src")).unwrap();
-    std::fs::write(project.join("corvid.toml"), "").unwrap();
+    std::fs::write(project.join("corvid.toml"), settings).unwrap();
     let answered = dir.path().join("answered.cor");
     std::fs::write(&answered, ANSWERED).unwrap();
     add_mcp(&project, "explainer", &answered, true);
     add_mcp(&project, "reviewed", &answered, false);
     let source = project.join("src").join("main.cor");
-    std::fs::write(&source, PROGRAM).unwrap();
+    std::fs::write(&source, program).unwrap();
 
     // `corvid run`: the trusted server answers.
-    let ran = corvid().arg("run").arg(&source).current_dir(&project).stdin(Stdio::null()).output().unwrap();
+    // The interpreter's answer is the one each tier's job must give.
+    let ran = corvid().args(["run", "--target", "interpreter"]).arg(&source).current_dir(&project).stdin(Stdio::null()).output().unwrap();
     assert!(ran.status.success(), "corvid run: {}", said(&ran));
     let ran_stdout = String::from_utf8_lossy(&ran.stdout).to_string();
     let answer = ran_stdout.strip_suffix('\n').unwrap_or(&ran_stdout).to_string();
@@ -130,7 +178,7 @@ fn a_jobs_mcp_calls_answer_as_a_run_does_and_an_untrusted_one_is_refused_by_name
 
     let trusted = queue(&project).enqueue("explain_trusted", json!(["E0208"]), 0, 0.0, None, None).unwrap();
     let untrusted = queue(&project).enqueue("explain_untrusted", json!(["E0208"]), 0, 0.0, None, None).unwrap();
-    let worked = work(&project, &[]);
+    let worked = work(&project, envs);
     assert!(worked.status.success(), "corvid jobs run: {}", said(&worked));
 
     // A trusted server's call answers the job what it answered the run.
