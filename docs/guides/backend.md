@@ -159,9 +159,8 @@ Notes on the shape:
   directory, with the route, scheme, delivery id and error, never the
   payload or the signature. A day's file records at most 1,000 refusals,
   then one line counts the rest, so forged requests cannot fill the disk.
-  `keep:` removes old days' files as it removes runs. **Narrowed for
-  now:** a built server records this way; `corvid serve` does not record
-  deliveries yet.
+  `keep:` removes old days' files as it removes runs. `corvid serve` and
+  a built server record every delivery the same way.
 - `@upload(max_mb: 500, mime: "video/mp4", disk_over_mb: 16)` holds a
   file larger than 16 MB in a private temporary file instead of memory,
   so many large uploads at once do not exhaust the server. The file is

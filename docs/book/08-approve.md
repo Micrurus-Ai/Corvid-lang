@@ -427,6 +427,33 @@ Not yet: a server built with `corvid build --target=server` still runs what come
 
 A server built with `corvid build --target=server` answers every address here as `corvid serve` does, its pages and its JSON, steps and all.
 
+### Who may approve each step
+
+A payment over a limit can need a manager's sign-off and then finance's, by two different people. The program says both:
+
+```corvid-fragment
+agent pay_supplier(id: Int) -> String:
+    approve ManagerSignOff(id)
+    approve FinanceSignOff(id) by "finance"
+    return "paid"
+```
+
+with `reviewers: different` in the route's or action's policy:
+
+```text
+@approval(role: "manager", risk: "payment", data: "supplier", expires_ms: 86400000, max_cost_usd: $0.0, irreversible: true, reviewers: different)
+```
+
+- **`by "finance"`** sends that step to the reviewers of the role it names. A step with no `by` goes to the policy's `role:`. The role must be declared in the `identity` block and grant `approvals.decide`, as the policy's role must, or the program does not compile.
+- **`reviewers: different`**: nobody approves two steps of one request. A reviewer who approved `ManagerSignOff` and tries to approve `FinanceSignOff` (someone can hold both roles) is answered `403 reviewer_decided_earlier_step`: "You approved an earlier step of this request (ManagerSignOff). It needs a different person." They may still deny it: a denial runs nothing.
+- **`reviewers: may_repeat`**: one reviewer may approve every step. This is what a policy without `reviewers:` does today.
+
+Who may approve the steps is a decision about access, so the program makes it. A route or action that can reach more than one `approve` (two in a row, one in a loop, or one in an agent it calls) and does not say is warned, `W0102`, naming the steps. It still compiles for now, with `may_repeat`; it will stop compiling in a later release. `corvid fmt` writes `reviewers: may_repeat` in for you, and `corvid upgrade check` lists the warning. A step the runtime asks for itself, such as a call to an MCP server that is not trusted, follows the same rule when the request reaches it; the warning counts only the `approve` statements in the source.
+
+Two people for one step is the same `approve` written twice, with `reviewers: different`.
+
+Not yet: a server built with `corvid build --target=server` refuses a program that uses `by` or `reviewers: different`, by name, until its half is built. `corvid run` asks the one person at the terminal for each step, whatever role it names.
+
 Not yet: the approver is not told that something is waiting, and the list cannot be placed on a page of your own; they open `/__approvals` to see it. Both are planned.
 
 ## Adversarial coverage

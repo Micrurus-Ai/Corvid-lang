@@ -642,7 +642,7 @@ impl<'ir> Interpreter<'ir> {
                 }
                 Ok(Flow::Normal)
             }
-            IrStmt::Approve { label, args, span } => {
+            IrStmt::Approve { label, args, by, span } => {
                 let mut json_args = Vec::with_capacity(args.len());
                 for a in args {
                     let v = match self.eval_expr(a).await?.into_value() {
@@ -701,7 +701,7 @@ impl<'ir> Interpreter<'ir> {
                 }
 
                 let reviewed = label.starts_with("python:").then(|| json_args.clone());
-                let result = self.runtime.approval_gate(label, json_args).await;
+                let result = self.runtime.approval_gate_by(label, json_args, by.as_deref()).await;
                 let approved = result.is_ok();
 
                 if self.should_yield_boundary() {

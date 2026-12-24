@@ -92,6 +92,38 @@ fn edits(tokens: &[Token]) -> Vec<Edit> {
             _ => {}
         }
     }
+    edits.extend(reviewer_rules(tokens));
+    edits
+}
+
+/// `reviewers: may_repeat`, today's rule, written into each `@approval`
+/// that says nothing about who may approve the steps of a request
+/// (warning W0102). Only in a file where an entry point can ask for more
+/// than one approval: one with two `approve` statements, or one in a loop.
+/// Elsewhere there is nothing to decide, so nothing is added.
+fn reviewer_rules(tokens: &[Token]) -> Vec<Edit> {
+    let approves = tokens.iter().filter(|token| matches!(token.kind, TokKind::KwApprove)).count();
+    let loops = tokens.iter().any(|token| matches!(token.kind, TokKind::KwFor | TokKind::KwWhile));
+    if approves == 0 || (approves == 1 && !loops) {
+        return Vec::new();
+    }
+    let mut edits = Vec::new();
+    for (at, token) in tokens.iter().enumerate() {
+        let is_policy = matches!(token.kind, TokKind::At)
+            && matches!(tokens.get(at + 1).map(|token| &token.kind), Some(TokKind::Ident(name)) if name == "approval")
+            && matches!(tokens.get(at + 2).map(|token| &token.kind), Some(TokKind::LParen));
+        if !is_policy {
+            continue;
+        }
+        let Some(close) = closing(tokens, at + 2) else { continue };
+        let inside = &tokens[at + 3..close];
+        if inside.iter().any(|token| matches!(&token.kind, TokKind::Ident(name) if name == "reviewers")) {
+            continue;
+        }
+        let after_comma = matches!(tokens.get(close - 1).map(|token| &token.kind), Some(TokKind::Comma));
+        let at_close = tokens[close].span.start;
+        edits.push(Edit { start: at_close, end: at_close, text: if after_comma { " reviewers: may_repeat" } else { ", reviewers: may_repeat" } });
+    }
     edits
 }
 
@@ -149,6 +181,11 @@ fn without_positions(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(fields) => {
             fields.retain(|name, _| name != "span" && !name.ends_with("_span") && name != "deprecated_fn");
+            // `reviewers: may_repeat` is what an `@approval` without the
+            // rule does, so writing it in is the same program.
+            if fields.get("reviewers").and_then(|rule| rule.as_str()) == Some("may_repeat") {
+                fields.remove("reviewers");
+            }
             fields.values_mut().for_each(without_positions);
         }
         serde_json::Value::Array(items) => items.iter_mut().for_each(without_positions),
@@ -225,6 +262,25 @@ mod tests {
                 assert_eq!(tree(source), tree(&text));
             }
         }
+    }
+
+    /// W0102: an entry point that can ask for more than one approval says
+    /// who may approve the steps. `corvid fmt` writes in today's rule,
+    /// which is what the program already does, and only where a file
+    /// can reach two steps.
+    #[test]
+    fn an_approval_policy_where_steps_can_repeat_is_given_todays_reviewer_rule() {
+        let policy = "    @approval(role: \"manager\", risk: \"payment\", data: \"supplier\", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)\n";
+        let two = format!("agent pay(id: Int) -> String:\n    approve First(id)\n    approve Second(id)\n    return \"paid\"\n\nserver books:\n{policy}    route POST \"/pay\" body Int -> json String requires authenticated:\n        return pay(body)\n");
+        let rewritten_two = rewritten(&two).expect("the rule is written in");
+        assert!(rewritten_two.contains("irreversible: true, reviewers: may_repeat)"), "{rewritten_two}");
+        assert_eq!(rewritten(&rewritten_two), None, "written once");
+        let trailing = two.replace("irreversible: true)", "irreversible: true,)");
+        assert!(rewritten(&trailing).expect("written in").contains("irreversible: true, reviewers: may_repeat)"));
+        let declared = two.replace("irreversible: true)", "irreversible: true, reviewers: different)");
+        assert_eq!(rewritten(&declared), None, "a declared rule is left alone");
+        let one = two.replace("    approve Second(id)\n", "");
+        assert_eq!(rewritten(&one), None, "one step has nothing to decide");
     }
 
     #[test]

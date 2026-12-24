@@ -48,13 +48,17 @@ pub(super) async fn run_route(
     // Verified webhooks (B16): a provider's signature is checked over the
     // exact bytes that arrived before anything else reads the request.
     // The checker refuses `requires` and uploads on a verified route, so
-    // the body is always buffered here.
+    // the body is always buffered here. A refusal is recorded in the day's
+    // record of refused deliveries, not as a run; a verified delivery's
+    // check is recorded in the run that handles it, below.
+    let mut verified_delivery = None;
     if let Some(webhook) = &meta.webhook {
         let RouteRequestBody::Buffered(bytes) = &body else {
             return internal_error("request_body_mode_mismatch", "a verified route reached the streaming upload path");
         };
-        if let Err(refused) = super::webhook::verify(webhook, &state.runtime, &meta.route_path, &headers, bytes, epoch_ms()) {
-            return refused;
+        match super::webhook::check(webhook, state.request_traces.as_deref(), &meta.route_path, &headers, bytes, epoch_ms()) {
+            Ok(verified) => verified_delivery = Some(verified),
+            Err(refused) => return refused,
         }
     }
 
@@ -240,6 +244,11 @@ pub(super) async fn run_route(
     let label = format!("{} {}", meta.method.as_str(), meta.route_path);
     let joined = joined_before_it_runs(&state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args);
     let request_runtime = request_runtime(&state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);
+    // The check is the run's first event after its request, before
+    // anything the handler does, as on a built server.
+    if let Some(verified) = &verified_delivery {
+        verified.record(&request_runtime);
+    }
     // The page's refusal, when it was returned with one, comes back with
     // this request's own result, never through anything another request
     // could see. The same request already waiting is joined, and nothing

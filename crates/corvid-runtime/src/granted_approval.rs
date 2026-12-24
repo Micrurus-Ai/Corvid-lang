@@ -57,9 +57,18 @@ struct Grant {
     /// A call made before the last granted step that the request's record
     /// does not hold (`crate::held_record`): it was not made.
     work_changed: Option<String>,
+    /// The role the next step's `approve` names with `by`, if any.
+    next_role: Option<String>,
 }
 
 impl GrantedApprover {
+    /// The role the next step's `approve` names with `by`: its reviewers
+    /// are that role's. `None` when it names none, and the step takes its
+    /// entry point's role.
+    pub fn next_step_role(&self) -> Option<String> {
+        self.lock().next_role.clone()
+    }
+
     /// Grant the one call `label(arguments)`, as the queue stored it.
     pub fn new(label: String, arguments: Vec<serde_json::Value>) -> Self {
         Self::steps(vec![(label, arguments)], String::new())
@@ -148,6 +157,12 @@ impl GrantedApprover {
 
 impl Approver for GrantedApprover {
     fn approve<'a>(&'a self, req: &'a ApprovalRequest) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
+        self.approve_by(req, None)
+    }
+
+    /// As [`Self::approve`]; a next step keeps the role its `approve`
+    /// names, so it is queued for that role's reviewers.
+    fn approve_by<'a>(&'a self, req: &'a ApprovalRequest, role: Option<&'a str>) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
         async move {
             let mut state = self.lock();
             // The run was stopped already; nothing further is approved.
@@ -158,6 +173,7 @@ impl Approver for GrantedApprover {
                 // Every granted step was answered: this `approve` is the
                 // next step. The run stops here, as at a first `approve`.
                 state.next = Some((req.label.clone(), req.args.clone()));
+                state.next_role = role.map(str::to_string);
                 return Err(RuntimeError::ApprovalQueued { approval_id: self.next_id.clone() });
             };
             if req.label == expected.0 && req.args == expected.1 {

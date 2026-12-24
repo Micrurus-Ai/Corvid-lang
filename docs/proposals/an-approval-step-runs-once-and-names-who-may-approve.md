@@ -7,6 +7,9 @@
 3. The spellings `reviewers: different | may_repeat` and `approve X(...) by "role"`: yes, as written.
 4. Under `reviewers: different`, a reviewer who approved an earlier step may deny a later one, because a denial runs nothing.
 5. Durable jobs saving table writes, HTTP calls and clock reads: yes, in a separate proposal after slice 1.
+6. (2026-12-24) The table-read refinement found while building 247: which reads are served and which run fresh (see "What is recorded"). "Yes, keep the refinement."
+
+Built so far: 247 on `corvid serve` and in the shared runtime (#1250, #1259); 248 on `corvid serve` (`reviewers:`, `by "role"`, warning W0102 and `corvid fmt`), with a built server refusing both rules by name until its half lands. The built server's halves of both are Mac's.
 
 Market readiness items 247 and 248, both found 2026-12-21 while building [several approvals in one request](several-approvals-in-one-request.md) (item 71). That proposal filed both as its slices 2 and 3; this is their design.
 
@@ -131,7 +134,7 @@ On every run of a held request, each call is looked up by the journal's existing
 - reads of a table the request never writes. These are the request's checks. Reading them fresh is what lets a run notice that data changed since the reviewer looked. If a fresh read makes the run reach an `approve` with other values, today's `409 approval_changed` still says so; if it no longer reaches it, the approval is closed as not needed, as today. "Writes" means the record holds a write to that table from an earlier run;
 - reading a secret. The journal never records a secret, as today.
 
-(Corrected 2026-12-23 while building slice 2. This section first said every table read runs live. A test showed that breaks a request that reads a table and then writes it before an `approve`. Serving every read instead broke the data-changed refusals above. The rule now follows which tables the request writes.)
+(Corrected 2026-12-23 while building slice 2. This section first said every table read runs live. A test showed that breaks a request that reads a table and then writes it before an `approve`. Serving every read instead broke the data-changed refusals above. The rule now follows which tables the request writes. The owner approved this refinement in writing on 2026-12-24: "Yes, keep the refinement".)
 
 **Only successful results are recorded.** A call that failed is called again on the next run, as a durable job retries.
 
@@ -204,7 +207,7 @@ error: reviewer rule required
 
 The compiler counts the `approve` statements an entry point can reach through calls, branches and loops. An `approve` in a loop, or one reachable through recursion, counts as more than one. An entry point that can reach at most one `approve` needs no `reviewers:`; written there, it is accepted and changes nothing.
 
-The rule is checked where the requester rule is checked today: in the approval queue in `corvid-runtime`, when a decision begins (`begun_decision`) and again when it is recorded, so both servers enforce one copy and a race between two servers cannot slip past it.
+The rule is checked in `corvid_runtime::approval_decisions::approve`, which both servers decide through, before the request runs: an earlier step of the same request whose recorded approver (`approver_actor_id`) is this reviewer refuses the approval. The rule is read from the program as it is now, through `DecisionServer::step_policy`, as `may_still_ask` reads the requester's rule; it is not stored with the approval. Steps of one request are decided one after another, so no second check at record time is needed: no earlier step can change while a later one is decided. (As built, 2026-12-24.)
 
 - A reviewer who approved an earlier step and tries to approve a later one is answered `403 reviewer_decided_earlier_step`: "You approved an earlier step of this request (ManagerSignOff). It needs a different person."
 - **Denying is open to any eligible reviewer**, including one who approved an earlier step. Denial ends the request and runs nothing, so it is the safe direction.

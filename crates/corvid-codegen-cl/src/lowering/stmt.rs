@@ -548,7 +548,7 @@ fn lower_stmt(
             module,
             runtime,
         ),
-        IrStmt::Approve { label, args, span } => {
+        IrStmt::Approve { label, args, span, .. } => {
             // Lower approve args once, keep their side effects, and
             // forward the typed values into the native runtime so the
             // trace matches interpreter ApprovalRequest args.
