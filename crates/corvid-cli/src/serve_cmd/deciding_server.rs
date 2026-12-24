@@ -14,8 +14,16 @@ use super::{activity_log, begun_decision, granted_approval, held_requests, Serve
 
 /// This server, as the runtime's decisions need it: the held request runs
 /// in the interpreter, under the served runtime with only its approver
-/// swapped.
-pub(super) struct Serving<'a>(pub(super) &'a ServeState);
+/// swapped. Each decision gets its own, whose ledger holds the model calls
+/// of the one run it releases, so that run is charged to its call
+/// ([`corvid_runtime::approval_decisions::DecisionServer::charge_run`]).
+pub(super) struct Serving<'a>(pub(super) &'a ServeState, corvid_runtime::LlmUsageLedger);
+
+impl<'a> Serving<'a> {
+    pub(super) fn new(state: &'a ServeState) -> Self {
+        Self(state, corvid_runtime::LlmUsageLedger::new())
+    }
+}
 
 impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
     type Held = held_requests::HeldRequest;
@@ -81,7 +89,10 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         // tokens, tools and policies are all the ones serve started with. A
         // fresh runtime here dropped the connector mode and the model wiring,
         // so an approved request that reached a connector or a model failed.
-        let bypass_runtime = self.0.runtime.with_approver(approver.clone());
+        // Its own model calls go to this decision's ledger too, so what
+        // the run spent is charged to its call; a call served from the
+        // request's record is not, since the run that made it paid.
+        let bypass_runtime = self.0.runtime.with_approver(approver.clone()).with_run_usage(self.1.clone());
         // Bound to what the request did, so nothing before its last
         // approved step is done again (`corvid_runtime::held_record`). A
         // request held by a release that kept no record runs from its
@@ -134,6 +145,10 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
     fn ran_after_approval(&self, id: &str, handler: &str, ran: &corvid_runtime::approval_decisions::Ran) {
         let _ = handler;
         activity_log::ran_after_approval(self.0, id, ran);
+    }
+
+    fn charge_run(&self, id: &str) {
+        activity_log::charge_after_approval(self.0, id, &self.1);
     }
 
     fn log_internal(&self, route: &str, code: &str, cause: &str) {
