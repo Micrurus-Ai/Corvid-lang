@@ -5,6 +5,8 @@
 //!
 //! See `ARCHITECTURE.md` §4.
 
+mod counted_range;
+pub use counted_range::counted_range;
 mod imports;
 mod live_query;
 pub use live_query::{live_query, read_tables, reads_actor, LiveQuery};

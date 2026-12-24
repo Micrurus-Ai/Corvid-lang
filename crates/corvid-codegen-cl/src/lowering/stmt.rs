@@ -734,6 +734,13 @@ fn lower_for(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
 ) -> Result<BlockOutcome, CodegenError> {
+    // `for n in range(start, end)` counts, holding no list, as the
+    // interpreter counts it (`corvid_ir::counted_range`).
+    if let Some((start, end)) = corvid_ir::counted_range(iter) {
+        return lower_counted_for(
+            builder, var_local, start, end, body, passes_are_rounds, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime,
+        );
+    }
     // An untrusted list is a list at run time: taint is a compile-time
     // mark, and the checker has given the loop variable its untrusted
     // type. The loop is lowered on the plain type.
@@ -984,6 +991,74 @@ fn lower_for(
     loop_stack.pop();
 
     emit_release(builder, module, runtime, iter_ptr);
+    Ok(BlockOutcome::Normal)
+}
+
+/// Lower `for n in range(start, end)` as a count: `n` takes each whole
+/// number from `start` up to, not including, `end`, with no list made, so
+/// the loop runs over any range an `Int` allows. `start` is evaluated
+/// before `end`, as the call evaluates them. `n` never passes `end`, so
+/// the step cannot overflow.
+#[allow(clippy::too_many_arguments)]
+fn lower_counted_for(
+    builder: &mut FunctionBuilder,
+    var_local: LocalId,
+    start: &IrExpr,
+    end: &IrExpr,
+    body: &IrBlock,
+    passes_are_rounds: bool,
+    current_return_ty: &Type,
+    env: &mut HashMap<LocalId, (Variable, clir::Type)>,
+    loop_stack: &mut Vec<LoopCtx>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<BlockOutcome, CodegenError> {
+    let start = lower_expr(builder, start, current_return_ty, env, func_ids_by_def, module, runtime)?;
+    let end = lower_expr(builder, end, current_return_ty, env, func_ids_by_def, module, runtime)?;
+    let loop_var = runtime.declare_variable(builder, I64);
+    builder.def_var(loop_var, start);
+    env.insert(var_local, (loop_var, I64));
+    // The count is its own variable: the body may assign to `n`, and the
+    // next pass still takes the next number.
+    let count = runtime.declare_variable(builder, I64);
+    builder.def_var(count, start);
+
+    let header_b = builder.create_block();
+    let body_b = builder.create_block();
+    let step_b = builder.create_block();
+    let exit_b = builder.create_block();
+    loop_stack.push(LoopCtx { step_block: step_b, exit_block: exit_b, loop_owned_local: None });
+    builder.ins().jump(header_b, &[]);
+
+    builder.switch_to_block(header_b);
+    let now = builder.use_var(count);
+    let keep_going = builder.ins().icmp(IntCC::SignedLessThan, now, end);
+    builder.ins().brif(keep_going, body_b, &[], exit_b, &[]);
+
+    builder.switch_to_block(body_b);
+    builder.seal_block(body_b);
+    if passes_are_rounds {
+        super::rule_rounds::emit_round(builder, module, runtime);
+    }
+    builder.def_var(loop_var, now);
+    match lower_block(builder, body, current_return_ty, env, loop_stack, func_ids_by_def, module, runtime)? {
+        BlockOutcome::Normal => {
+            builder.ins().jump(step_b, &[]);
+        }
+        BlockOutcome::Terminated => {}
+    }
+
+    builder.switch_to_block(step_b);
+    builder.seal_block(step_b);
+    let next = builder.ins().iadd_imm(now, 1);
+    builder.def_var(count, next);
+    builder.ins().jump(header_b, &[]);
+    builder.seal_block(header_b);
+
+    builder.switch_to_block(exit_b);
+    builder.seal_block(exit_b);
+    loop_stack.pop();
     Ok(BlockOutcome::Normal)
 }
 

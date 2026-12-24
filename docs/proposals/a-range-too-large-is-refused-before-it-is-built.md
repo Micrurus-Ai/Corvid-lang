@@ -1,6 +1,6 @@
 # A range too large to hold is refused before it is built
 
-Status: slice 1 built 2026-12-24, on both engines; slices 2 and 3 open on the roadmap. Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
+Status: slices 1 and 3 built 2026-12-24, on both engines; slice 2 in review (#1281). Backend and AI roadmap, "A range too large to hold stops a program with no sentence".
 
 ## The problem
 
@@ -65,6 +65,7 @@ No program that ran before changes its answer. A program that aborted, or panick
 1. `list_size::range_length` and its sentence, with the interpreter calling it (`corvid-vm/src/interp/expr.rs`, the `RangeIntList` arm, which is the interpreter session's file) and native code calling `corvid_range_length` before `corvid_list_range`. One driver test runs the same program on the interpreter and built and compares the sentence and the exit. A built-server test checks that the run's record is ended.
 2. The interpreter reserves fallibly and says "out of memory building `range(...)`"; the native half follows the allocator item.
 3. `for n in range(a, b)` counts without a list, on both engines.
+   *Built 2026-12-24: one rule, `corvid_ir::counted_range`, says which loops count: a `for` whose iterable is the `range(start, end)` call itself, a plain `List<Int>`. Both engines ask it. The interpreter binds `Value::Int(n)` for each pass, and native code lowers the loop as a count (`lower_counted_for`). Neither makes a list, so a loop runs over any range an `Int` allows. `start` is evaluated before `end`, as the call evaluates them, and setting `n` in the body does not change the next pass. A range kept as a value, or a grounded or untrusted one, is still built as a list and refused as slices 1 and 2 say.*
 
 ## Who builds what
 

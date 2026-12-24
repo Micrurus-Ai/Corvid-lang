@@ -45,10 +45,12 @@ async fn a_compiled_program_names_the_cause_and_the_line() {
     }
 }
 
-// `range` builds its list on line 3.
+// `range` builds its list on line 3: the range is kept as a value, so it
+// is built (a loop over the call itself counts without a list).
 const RANGE: &str = "agent main(end: Int) -> Int:
     total = 0
-    for n in range(0, end):
+    numbers = range(0, end)
+    for n in numbers:
         total = total + n
     return total
 ";
@@ -84,4 +86,48 @@ async fn a_range_too_large_to_hold_is_refused_alike_on_both_engines() {
     assert!(stderr.lines().any(|shown| shown == format!("corvid: runtime error: {sentence}, at line 3")), "{stderr}");
     let error = interpreted(end).await.expect_err("the interpreter stops too");
     assert!(error.to_string().contains(&sentence), "the interpreter said `{error}`");
+}
+
+// A loop over `range` itself, with a range no list holds, stopped after
+// three passes; a range that ends at the largest `Int`; and a body that
+// sets the loop's variable, which the next pass does not see.
+const COUNTED: &str = "agent main(which: Int) -> Int:
+    big = 9223372036854775807
+    passes = 0
+    if which == 1:
+        for n in range(0, big):
+            passes = passes + 1
+            if passes == 3:
+                break
+        return passes
+    last = 0
+    if which == 2:
+        for n in range(big - 2, big):
+            passes = passes + 1
+            last = n
+        return passes * 1000 + (big - last)
+    for n in range(0, 4):
+        n = 100
+        passes = passes + 1
+    return passes
+";
+
+/// `for n in range(a, b)` counts without building a list, on both engines,
+/// so a loop runs over any range an `Int` allows. Before, the loop built the
+/// whole list first, and a range no list holds was refused.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_loop_over_a_range_counts_without_a_list_on_both_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.cor");
+    std::fs::write(&source, COUNTED).unwrap();
+    let ir = compile_to_ir_with_config_at_path(COUNTED, &source, None).expect("the program compiles");
+    corvid_test_paths::linked_test_tools_staticlib();
+    let binary = build_or_get_cached_native(&source, COUNTED, &ir, None).expect("native build").path;
+    for (which, expected) in [(1, 3), (2, 2001), (3, 4)] {
+        let output = Command::new(&binary).arg(which.to_string()).output().unwrap();
+        assert!(output.status.success(), "case {which}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected.to_string(), "case {which}, built");
+        let interpreted = run_ir_with_runtime(&ir, None, vec![Value::Int(which)], &Runtime::builder().build()).await.expect("the interpreter runs it");
+        assert_eq!(interpreted, Value::Int(expected), "case {which}, interpreted");
+    }
 }
