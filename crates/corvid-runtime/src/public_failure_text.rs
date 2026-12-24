@@ -6,6 +6,14 @@
 /// A failure the mapping has no more specific code for.
 pub const HANDLER_FAILED: (&str, &str) = ("handler_failed", "the request handler failed; the server log has the details");
 
+/// A request that reached an `ask` or a `choose`: its caller is at a page or
+/// a client, not at the server, so nobody can answer it. The question's own
+/// text can hold data, so the server log carries it, not this answer.
+pub const NO_PERSON_TO_ASK: (&str, &str) = (
+    "no_person_to_ask",
+    "this request asked a person a question, and a served request has no one at the server to answer it; the action should take the answer as its input",
+);
+
 /// A stream item that did not encode as the route's declared item type.
 pub const UNENCODABLE_ITEM: (&str, &str) = ("unencodable_item", "a stream item did not match the route's declared item type");
 

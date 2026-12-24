@@ -2492,6 +2492,11 @@ impl<'ir> Interpreter<'ir> {
                             member: &python.member,
                             file: python.file.as_deref(),
                             effects: &tool.effect_names,
+                            returns: match result_decode_ty {
+                                Type::Result(_, error) if **error == Type::String => corvid_runtime::PythonReturns::ResultWithText,
+                                Type::Result(..) => corvid_runtime::PythonReturns::Result,
+                                _ => corvid_runtime::PythonReturns::Value,
+                            },
                         };
                         self.runtime
                             .call_imported_python(call, json_args, revealed)

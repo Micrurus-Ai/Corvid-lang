@@ -30,7 +30,7 @@ use serde_json::{json, Map, Number, Value};
 
 /// The boundary's version. The runtime refuses a plugin whose version it
 /// does not speak, by name, instead of misreading its replies.
-pub const ABI_VERSION: u32 = 2;
+pub const ABI_VERSION: u32 = 3;
 
 #[no_mangle]
 pub extern "C" fn corvid_python_abi() -> u32 {
@@ -86,6 +86,7 @@ fn error_reply(module: &str, function: &str, traceback: String, kind: &str) -> V
 
 fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], typed: bool) -> Value {
     Python::attach(|py| {
+        let mut raised = None;
         let result = (|| -> PyResult<Value> {
             let module_obj = match file {
                 Some(file) => project_file(py, file)?,
@@ -93,7 +94,7 @@ fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], typed:
             };
             let function_obj = module_obj.getattr(function)?;
             let py_args = args.iter().map(|arg| json_to_py(py, arg)).collect::<PyResult<Vec<_>>>()?;
-            let result = function_obj.call1(PyTuple::new(py, py_args)?)?;
+            let result = function_obj.call1(PyTuple::new(py, py_args)?).inspect_err(|err| raised = exception_line(py, err))?;
             if typed { typed_python_result(&result) } else { py_to_json(&result) }
         })();
         match result {
@@ -105,10 +106,26 @@ fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], typed:
                 } else {
                     format!("Traceback (most recent call last):\n{traceback}")
                 };
-                error_reply(module, function, traceback, "python_failed")
+                let mut reply = error_reply(module, function, traceback, "python_failed");
+                if let Some(line) = raised {
+                    reply["error"]["raised"] = json!(line);
+                }
+                reply
             }
         }
     })
+}
+
+/// What the function itself raised, in one line, as Python prints it:
+/// `ValueError: the text`. `None` for what is not an `Exception`, such as
+/// `SystemExit`: that asks the program to stop.
+fn exception_line(py: Python<'_>, err: &PyErr) -> Option<String> {
+    if !err.is_instance_of::<pyo3::exceptions::PyException>(py) {
+        return None;
+    }
+    let name = err.get_type(py).getattr("__name__").ok()?.extract::<String>().ok()?;
+    let text = err.value(py).str().ok().map(|text| text.to_string()).unwrap_or_default();
+    Some(if text.is_empty() { name } else { format!("{name}: {text}") })
 }
 
 /// The project's own Python file, loaded once and kept.

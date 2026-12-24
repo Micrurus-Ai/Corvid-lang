@@ -76,6 +76,13 @@ pub trait ValueBuilder {
     }
 }
 
+/// Whether `json` is a `Result` in its public form: an object with exactly
+/// one of `ok` and `err`. A caller that also takes a plain value asks this
+/// first, so what it leaves alone is what [`decode`] reads as a `Result`.
+pub fn is_result_form(json: &J) -> bool {
+    json.as_object().is_some_and(|fields| fields.contains_key("ok") != fields.contains_key("err"))
+}
+
 /// Decode `json` into a value of type `expected` using the public mapping.
 pub fn decode<B: ValueBuilder>(
     json: &J,
@@ -563,7 +570,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
         if let Some(tag) = object.get("tag") {
             let expected_tag = if has_ok && !has_err { "\"ok\"" } else { "\"err\"" };
             let agrees = (has_ok && !has_err && tag == "ok") || (has_err && !has_ok && tag == "err");
-            if !agrees && has_ok != has_err {
+            if !agrees && is_result_form(json) {
                 push_path_key(path, "tag");
                 let error = JsonDecodeError::new(path, expected_tag, tag.to_string());
                 path.truncate(mark);

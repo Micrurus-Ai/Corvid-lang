@@ -102,6 +102,14 @@ pub enum RuntimeError {
     /// can wait for it without holding a worker.
     BatchOutsideDurableJob { prompt: String },
 
+    /// An `ask` or a `choose` was reached where no person can answer it: a
+    /// durable job, which no one waits on, or a request `corvid serve`
+    /// answers, whose caller is not at the server's terminal. Refused, and
+    /// never read from a terminal nobody is at. `call` is the question as
+    /// the program asked it; `reason` says why no one can answer and what
+    /// to do instead. A decision, never an outage, so nothing retries it.
+    NoPersonToAsk { call: String, reason: String },
+
     /// A `with batch` prompt's model is served by a provider with no batch
     /// API. Refused, never sent as an ordinary call at the ordinary price.
     BatchUnsupported { prompt: String, model: String, provider: String },
@@ -301,6 +309,7 @@ impl RuntimeError {
             | Self::WorkBeforeApprovalChanged { .. }
             | Self::JobWaiting { .. }
             | Self::BatchOutsideDurableJob { .. }
+            | Self::NoPersonToAsk { .. }
             | Self::BatchUnsupported { .. }
             | Self::BatchFailed { .. }
             | Self::BatchNotSubmitted { .. }
@@ -392,6 +401,7 @@ impl fmt::Display for RuntimeError {
                 f,
                 "the prompt `{prompt}` is sent `with batch`, which answers within hours, so it runs only in a durable job: enqueue the agent with `corvid jobs enqueue`, or remove `with batch`"
             ),
+            Self::NoPersonToAsk { call, reason } => write!(f, "nobody can answer `{call}`: {reason}"),
             Self::BatchUnsupported { prompt, model, provider } => write!(
                 f,
                 "the prompt `{prompt}` is sent `with batch`, but `{model}` is served by `{provider}`, which has no batch API here: route it to a provider with one (OpenAI, Anthropic), or remove `with batch`"
