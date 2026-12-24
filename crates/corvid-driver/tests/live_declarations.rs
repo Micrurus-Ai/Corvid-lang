@@ -86,7 +86,7 @@ fn generated_live_client_uses_the_table_schema_and_typed_route() {
     assert_eq!(fields, [("board", "Int"), ("card", "Int"), ("title", "String"), ("revision", "Int")]);
     let files = corvid_abi::ts_client::emit_ts_client(&contract).expect("the contract can be written");
     let api = &files.iter().find(|file| file.filename == "api.ts").unwrap().contents;
-    assert!(api.contains("path_board: number, observer: import(\"@corvid/client\").LiveObserver<Card>"));
+    assert!(api.contains("path_board: number, observer: import(\"@corvid-lang/client\").LiveObserver<Card>"));
     assert!(api.contains("[\"board\",\"card\"]"));
 
     let invalid = source.replace("{board: Int}", "{board}");

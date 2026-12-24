@@ -7,7 +7,7 @@
 // endpoints via the shared client.
 
 import { useCallback, useEffect, useState } from "react";
-import { CorvidClient, type AgentEvent, type ApprovalRequest } from "@corvid/client";
+import { CorvidClient, type AgentEvent, type ApprovalRequest } from "@corvid-lang/client";
 import { type StreamState } from "./useCorvidAgent.js";
 
 export interface ApprovalsHandle {

@@ -21,7 +21,7 @@ ships it.
 | Type | Description | Literal |
 |---|---|---|
 | `Int` | signed 64-bit integer | `42`, `-1` |
-| `Float` | 64-bit IEEE-754 | `3.14`, `1000000.0` |
+| `Float` | 64-bit IEEE-754, always a finite number | `3.14`, `1000000.0` |
 | `Bool` | boolean | `true`, `false` |
 | `String` | UTF-8 string | `"hello"`, `"""multi-line"""` |
 | `Nothing` | the unit type | (returned implicitly when nothing is) |
@@ -112,9 +112,10 @@ feeds LLM prompts and JSON — stays visibly typed.
 
 The math methods live on the same table, under the same
 always-checked rule — `abs` on the minimum Int traps, `pow` traps
-on overflow or a negative exponent, `sqrt` of a negative traps
+on overflow or a negative exponent, `pow` on a `Float` traps when it
+has no finite answer, `sqrt` of a negative traps
 (a silent NaN would poison downstream arithmetic), and the
-`Float`→`Int` conversions trap on NaN. `round` is half **away from
+`Float`→`Int` conversions trap on a value past the `Int` range. `round` is half **away from
 zero** (`2.5` → `3`, `-2.5` → `-3`), deliberately not Python's
 half-to-even:
 
@@ -136,9 +137,28 @@ under replay, and rejected inside `@deterministic` agents. See the
 [`std.time`](../reference/stdlib/time.md) and
 [`std.random`](../reference/stdlib/random.md) references.
 
-Integer arithmetic is checked by default. Arithmetic written entirely as constants is worked out by the compiler, and one that can never succeed, such as `9223372036854775807 + 1` or `10 / 0`, is a compile error (`E0268`); anything that depends on a value known only when the program runs is checked then. The same holds through a `calc`: a call to one with constant arguments is run by the compiler, and one that can never succeed, such as `share(100, 0)` or a record that breaks its `where` refinement, is a compile error (`E0269`). The smallest `Int` divided by `-1` overflows. Its remainder modulo `-1` is zero. A zero divisor is an error for both operators. In an `@wrapping` agent, integer addition, subtraction, multiplication and negation wrap at 64 bits. The Python target follows these integer rules too. For example, `-7 / 3` returns the integer `-2` and `-7 % 3` returns `-1`. In generated Python, checked integer overflow raises `OverflowError` and a zero divisor raises `ZeroDivisionError`.
+Integer arithmetic is checked by default. Arithmetic written entirely as constants is worked out by the compiler, and one that can never succeed, such as `9223372036854775807 + 1` or `10 / 0`, is a compile error (`E0268`); anything that depends on a value known only when the program runs is checked then. The same holds through a `calc`: a call to one with constant arguments is run by the compiler, and one that can never succeed, such as `share(100, 0)` or a record that breaks its `where` refinement, is a compile error (`E0269`). The smallest `Int` divided by `-1` overflows. Its remainder modulo `-1` is zero. A zero divisor is an error for both operators. In an `@wrapping` agent, integer addition, subtraction, multiplication and negation wrap at 64 bits. For example, `-7 / 3` returns the integer `-2` and `-7 % 3` returns `-1`.
 
-For `Float`, division by zero gives a signed infinity when the numerator is positive or negative. Zero divided by zero gives NaN. The remainder has the sign of the dividend, so `-7.5 % 2.0` gives `-1.5`. A zero divisor or an infinite dividend gives NaN for remainder. These rules apply in the interpreter and generated Python.
+`Float` arithmetic is checked too: a `Float` is always a finite number, never NaN or an infinity. An operation gives the IEEE-754 answer when that answer is a finite number, and otherwise stops the run with a sentence naming the operation and its values, on `corvid run` and in a built program alike:
+
+| Operation | Stops when | The run stops with |
+| --- | --- | --- |
+| `+`, `-`, `*`, `/` | the answer is past the largest `Float` | ``Float overflow: `1e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)`` |
+| `/` | the divisor is zero, `0.0 / 0.0` included | ``division by zero: `1.0 / 0.0` `` |
+| `%` | the divisor is zero | ``modulo by zero: `5.5 % 0.0` `` |
+| `pow` | a negative base to a fractional power | ``pow() of a negative number to a fractional power has no real answer: `(-1.0).pow(0.5)` `` |
+| `pow` | zero to a negative power, or an answer past the largest `Float` | ``pow() of zero to a negative power is division by zero: `0.0.pow(-1.0)` `` or ``pow() overflows: `10.0.pow(400.0)` does not fit in a Float`` |
+
+Negative numbers are ordinary values: `-7.5 * 2.0` is `-15.0`, and the remainder has the sign of the dividend, so `-7.5 % 2.0` gives `-1.5`. A result too small to tell from zero rounds to `0.0`, as `0.1 + 0.2` rounds to `0.30000000000000004`. Arithmetic written entirely as constants that always stops, such as `1.0 / 0.0`, and a division by a written `0.0`, are a compile-time warning (`W0215`). Where a divisor can be zero, check it first and say what the answer is then:
+
+```corvid
+calc average(total: Float, count: Int) -> Option<Float>:
+    if count == 0:
+        return None
+    return Some(total / count.to_float())
+```
+
+`None` is what "no average yet" is: a page shows an empty cell, JSON writes `null`, and an assistant sees an absent value. Until 0.2.7, `1.0 / 0.0` was an infinity and `0.0 / 0.0` was NaN, a value that compared false with everything.
 
 `to_int_truncated()` rounds a float toward zero. `floor()` rounds down, `ceil()` rounds up, and `round()` rounds to the nearest integer with ties away from zero. For example, `(-2.5).round()` returns `-3`. Each conversion requires a finite result from -2^63 inclusive to 2^63 exclusive. `to_float()` converts an integer to a binary64 float, which can lose precision when the integer magnitude exceeds 2^53.
 

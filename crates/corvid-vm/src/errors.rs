@@ -84,6 +84,7 @@ impl InterpErrorKind {
             | Self::TypeMismatch { .. }
             | Self::UnknownField { .. }
             | Self::Arithmetic(_)
+            | Self::FloatArithmetic(_)
             | Self::IndexOutOfBounds { .. }
             | Self::MissingMapKey { .. }
             | Self::RefinementViolated { .. }
@@ -138,6 +139,13 @@ pub enum InterpErrorKind {
 
     /// Arithmetic failure (overflow, division by zero, etc.).
     Arithmetic(String),
+
+    /// A `Float` operation with no finite answer: division or modulo by
+    /// zero, an answer past the largest `Float`, or `pow` with no real or
+    /// finite answer. Told as `Arithmetic` is; kept apart because these
+    /// stops are new in 0.2.7, so the compiler warns of a constant one
+    /// (`W0215`) where an older arithmetic fault is an error (`E0269`).
+    FloatArithmetic(String),
 
     /// Indexing a list with an out-of-range index.
     IndexOutOfBounds { len: usize, index: i64 },
@@ -242,7 +250,7 @@ impl fmt::Display for InterpErrorKind {
             Self::UnknownField { struct_name, field } => {
                 write!(f, "no field `{field}` on type `{struct_name}`")
             }
-            Self::Arithmetic(msg) => write!(f, "arithmetic error: {msg}"),
+            Self::Arithmetic(msg) | Self::FloatArithmetic(msg) => write!(f, "arithmetic error: {msg}"),
             Self::MissingMapKey { key } => f.write_str(&corvid_runtime::missing_map_key::sentence(key)),
             Self::IndexOutOfBounds { len, index } => {
                 write!(f, "index {index} out of bounds for list of length {len}")

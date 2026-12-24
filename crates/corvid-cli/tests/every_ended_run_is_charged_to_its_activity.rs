@@ -77,12 +77,21 @@ impl Drop for Served {
 }
 
 fn start(dir: &Path) -> (Served, u16) {
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    serve.arg("serve").arg(dir.join("main.cor")).arg("--listen").arg("127.0.0.1:0");
+    start_with(serve, dir)
+}
+
+/// The app in `dir` built with `corvid build --target=server`, started.
+fn start_built(dir: &Path) -> (Served, u16) {
+    start_with(serve_support::built_server(dir), dir)
+}
+
+/// Start `server` on the app in `dir`, with its data, sign-in and the
+/// priced stand-in model.
+fn start_with(mut server: Command, dir: &Path) -> (Served, u16) {
     let (child, port) = serve_support::serve_on_its_own_port(
-        Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
-            .arg(dir.join("main.cor"))
-            .arg("--listen")
-            .arg("127.0.0.1:0")
+        server
             .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
@@ -135,9 +144,16 @@ fn every_way_a_served_run_ends_charges_its_entry_once() {
 /// approved run serves it from the request's record; a denied request is
 /// charged only what its first run spent. Before, an approved run was never
 /// charged, and an entry whose model call came after its `approve` read $0
-/// (readiness item 363).
+/// (readiness item 363). It holds on `corvid serve` and on a built server,
+/// whose approved run is a process of its own that says what it spent.
 #[test]
 fn a_run_an_approval_releases_is_charged_to_its_entry() {
+    for (server, start) in [("corvid serve", start as fn(&Path) -> (Served, u16)), ("a built server", start_built)] {
+        an_approved_run_is_charged_to_its_entry(server, start);
+    }
+}
+
+fn an_approved_run_is_charged_to_its_entry(server: &str, start: fn(&Path) -> (Served, u16)) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), APP).unwrap();
     let data = dir.path().join("state");
@@ -175,7 +191,7 @@ fn a_run_an_approval_releases_is_charged_to_its_entry() {
         (3, "refused", 0.0042, "a denied request is charged only what its first run spent"),
     ] {
         let entry = entry(card);
-        assert_eq!(entry["execution"]["status"], json!(ended), "card {card}: {entry}");
-        assert_eq!(entry["cost_usd"].as_f64(), Some(cost), "card {card}: {what}: {entry}");
+        assert_eq!(entry["execution"]["status"], json!(ended), "{server}, card {card}: {entry}");
+        assert_eq!(entry["cost_usd"].as_f64(), Some(cost), "{server}, card {card}: {what}: {entry}");
     }
 }

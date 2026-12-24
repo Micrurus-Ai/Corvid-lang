@@ -1,4 +1,4 @@
-// `@corvid/client` — the generic browser client for a Corvid
+// `@corvid-lang/client` — the generic browser client for a Corvid
 // application (slice 51l).
 //
 // This package is shipped once and reused across every Corvid app. The

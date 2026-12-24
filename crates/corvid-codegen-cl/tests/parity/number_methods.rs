@@ -14,12 +14,12 @@ fn whole_number_min_and_max() {
     );
 }
 
-/// Every answer written out: a root by `pow`, a large power, negatives,
-/// the two zeros and a power too large to hold.
+/// Every answer written out: a root by `pow`, negatives, a negative base
+/// to a whole power, the two zeros and a power so small it rounds to zero.
 #[test]
 fn decimal_abs_min_max_and_pow_write_the_same_digits() {
     assert_parity_bool(
-        "agent main() -> Bool:\n    x = -2.5\n    root = 2.0.pow(0.5)\n    big = 10.0.pow(400.0)\n    written = x.abs().to_string() + \" \" + x.min(1.25).to_string() + \" \" + x.max(1.25).to_string() + \" \" + root.to_string() + \" \" + 1.5.pow(3.0).to_string() + \" \" + (-0.0).abs().to_string() + \" \" + 0.0.min(-0.0).to_string() + \" \" + big.to_string()\n    return written == \"2.5 -2.5 1.25 1.4142135623730951 3.375 0.0 -0.0 inf\"\n",
+        "agent main() -> Bool:\n    x = -2.5\n    root = 2.0.pow(0.5)\n    tiny = 10.0.pow(-400.0)\n    written = x.abs().to_string() + \" \" + x.min(1.25).to_string() + \" \" + x.max(1.25).to_string() + \" \" + root.to_string() + \" \" + 1.5.pow(3.0).to_string() + \" \" + (-0.0).abs().to_string() + \" \" + 0.0.min(-0.0).to_string() + \" \" + tiny.to_string() + \" \" + x.pow(3.0).to_string()\n    return written == \"2.5 -2.5 1.25 1.4142135623730951 3.375 0.0 -0.0 0.0 -15.625\"\n",
         true,
     );
 }
@@ -45,5 +45,18 @@ fn each_method_that_can_stop_stops_both_engines_with_one_sentence() {
     assert_parity_stop(
         "agent main() -> Float:\n    x = 0.0 - 4.0\n    return x.sqrt()\n",
         "sqrt() of a negative number (-4) — a silent NaN would poison downstream arithmetic",
+    );
+    // `pow` on a `Float` with no finite answer: it was NaN or an infinity.
+    assert_parity_stop(
+        "agent main() -> Float:\n    x = 0.0 - 1.0\n    return x.pow(0.5)\n",
+        "pow() of a negative number to a fractional power has no real answer: `(-1.0).pow(0.5)`",
+    );
+    assert_parity_stop(
+        "agent main() -> Float:\n    zero = 0.0\n    return zero.pow(-1.0)\n",
+        "pow() of zero to a negative power is division by zero: `0.0.pow(-1.0)`",
+    );
+    assert_parity_stop(
+        "agent main() -> Float:\n    ten = 10.0\n    return ten.pow(400.0)\n",
+        "pow() overflows: `10.0.pow(400.0)` does not fit in a Float",
     );
 }

@@ -3,7 +3,7 @@
 // signature specializes it at the call site.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CorvidError, type Page } from "@corvid/client";
+import { CorvidError, type Page } from "@corvid-lang/client";
 
 export interface PaginatedHandle<Item> {
   /** All items loaded so far, across every page fetched. */

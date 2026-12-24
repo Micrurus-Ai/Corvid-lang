@@ -111,9 +111,6 @@ impl<'a> Checker<'a> {
                 // Narrowing: a `Secret` column is sealed to its row's key,
                 // which a numbered row does not have until it is stored.
                 "a table with `Secret` columns cannot number its rows yet"
-            } else if self.table_is_on_postgres(table) {
-                // Narrowing: built for SQLite first.
-                "a numbered key is not built for PostgreSQL yet; it works on SQLite"
             } else {
                 continue;
             };
@@ -129,15 +126,6 @@ impl<'a> Checker<'a> {
             .declared_fields()
             .iter()
             .any(|field| crate::table_columns::is_sealed_column(&self.type_ref_to_type(&field.ty)))
-    }
-
-    fn table_is_on_postgres(&self, table: &TableDecl) -> bool {
-        let modules = self.module_resolution;
-        let imported = |database: &str| modules.and_then(|m| crate::table_ops::imported_database(m, None, database));
-        match crate::table_ops::table_placement_with(self.file, &table.name().name, &imported) {
-            crate::table_ops::TablePlacement::In(database) => database.engine.as_ref().is_some_and(|engine| engine.name == "postgres"),
-            _ => false,
-        }
     }
 
     /// `renamed from` and `retired` name stored columns, so each stored

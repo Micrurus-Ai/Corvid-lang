@@ -17,7 +17,7 @@
 //!
 //! Execution targets a configurable backend base URL (default same
 //! origin), posting to `/actions/{name}` with the CSRF token as the
-//! shipped `@corvid/client` does — so a running `corvid serve` drives
+//! shipped `@corvid-lang/client` does — so a running `corvid serve` drives
 //! the console live.
 
 use crate::app_contract::ApplicationContract;
