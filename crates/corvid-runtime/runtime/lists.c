@@ -40,13 +40,9 @@ int64_t* corvid_list_slots(void* payload) {
     return (int64_t*)payload + 1;
 }
 
-void corvid_list_bounds_error(int64_t index, int64_t length) {
-    /* The interpreter's words (`corvid_vm::errors`), so a program stops
-       with the same sentence on both engines. */
-    fprintf(stderr, "corvid: runtime error: index %lld out of bounds for list of length %lld\n",
-            (long long)index, (long long)length);
-    exit(1);
-}
+/* A read past a list's end stops the program in Rust
+   (`corvid_list_bounds_error` in `ffi_bridge/outage.rs`), which ends a
+   served run's record and charges it before the process ends. */
 
 corvid_list* corvid_list_new(int64_t capacity, const struct corvid_typeinfo* info) {
     if (capacity < 0 || capacity > (INT64_MAX - (int64_t)sizeof(corvid_list)) / 8) abort();
