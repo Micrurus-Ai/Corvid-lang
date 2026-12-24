@@ -20,7 +20,7 @@ use serde_json::Value;
 use crate::errors::RuntimeError;
 
 /// The boundary version this runtime speaks (the plugin's `ABI_VERSION`).
-const ABI_VERSION: u32 = 2;
+const ABI_VERSION: u32 = 3;
 
 type RequestFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
@@ -216,8 +216,10 @@ fn load() -> Result<Plugin, RuntimeError> {
         if version != ABI_VERSION {
             return Err(RuntimeError::PythonUnavailable {
                 reason: format!(
-                    "`{}` speaks plugin version {version}, and this `corvid` speaks {ABI_VERSION}; install them together",
-                    path.display()
+                    "the Python plugin `{}` is from another version of Corvid: it speaks plugin version {version}, and \
+                     this `corvid` needs version {ABI_VERSION}. {}",
+                    path.display(),
+                    how_to_match_the_plugin(&path)
                 ),
             });
         }
@@ -225,6 +227,25 @@ fn load() -> Result<Plugin, RuntimeError> {
         let free: FreeFn = *plugin.get::<FreeFn>(b"corvid_python_free\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
         Ok(Plugin { _python: python, _plugin: plugin, request, free })
     }
+}
+
+/// What to do about a plugin of another version, by where it came from.
+fn how_to_match_the_plugin(path: &std::path::Path) -> String {
+    if std::env::var_os("CORVID_PYTHON_PLUGIN").is_some_and(|set| path == std::path::Path::new(&set)) {
+        return "`CORVID_PYTHON_PLUGIN` names it: remove that setting to use the plugin installed with `corvid`, or set it \
+                to one of this version"
+            .into();
+    }
+    if let Some(profile) = cargo_profile_dir(path) {
+        let release = if profile.ends_with("release") { " --release" } else { "" };
+        return format!("Build it again: `cargo build{release} -p corvid-python`");
+    }
+    let install = if cfg!(windows) {
+        "irm https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.ps1 | iex"
+    } else {
+        "curl -fsSL https://raw.githubusercontent.com/Micrurus-Ai/Corvid-lang/main/install/install.sh | sh"
+    };
+    format!("Install Corvid again, which brings both: `{install}`")
 }
 
 fn plugin() -> Result<&'static Plugin, RuntimeError> {
@@ -237,6 +258,10 @@ pub(crate) struct PythonError {
     pub module: String,
     pub function: String,
     pub traceback: String,
+    /// The exception in one line, when the function itself raised it. A
+    /// module or function that is not there, and a value that cannot be
+    /// sent back, have none.
+    pub raised: Option<String>,
 }
 
 /// One request's text, and where its reply goes.
@@ -303,7 +328,7 @@ pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, Run
     }
     let error = reply.get("error").cloned().unwrap_or_default();
     let field = |key: &str| error.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
-    Ok(Err(PythonError { module: field("module"), function: field("function"), traceback: field("traceback") }))
+    Ok(Err(PythonError { module: field("module"), function: field("function"), traceback: field("traceback"), raised: error.get("raised").and_then(Value::as_str).map(str::to_string) }))
 }
 
 /// Whether Python tools can load here, for `corvid doctor`: the same

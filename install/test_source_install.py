@@ -29,12 +29,17 @@ def verify(work, through):
     if profile == "native-runtime":
         workspace += '[profile.native-runtime]\ninherits = "release"\nlto = "off"\n'
     (repo / "Cargo.toml").write_text(workspace)
-    for package in ("corvid-cli", "corvid-lsp", "corvid-native-runtime"):
+    # A tag with the Python plugin's crate installs the plugin; a tag from
+    # before it installs without one.
+    plugin = through == "api"
+    packages = ["corvid-cli", "corvid-lsp", "corvid-native-runtime"] + (["corvid-python"] if plugin else [])
+    for package in packages:
         crate = repo / "crates" / package
         (crate / "src").mkdir(parents=True)
         manifest = f'[package]\nname="{package}"\nversion="1.0.0"\nedition="2021"\n'
-        if package == "corvid-native-runtime":
-            manifest += '[lib]\ncrate-type=["staticlib"]\n'
+        if package in ("corvid-native-runtime", "corvid-python"):
+            kind = "staticlib" if package == "corvid-native-runtime" else "cdylib"
+            manifest += f'[lib]\ncrate-type=["{kind}"]\n'
             (crate / "src/lib.rs").write_text("pub fn value() -> i32 { 1 }\n")
         else:
             if package == "corvid-cli":
@@ -88,6 +93,7 @@ function Invoke-RestMethod {
         command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", wrapper]
         suffix = ".exe"
         library = "corvid_native_runtime.lib"
+        python_plugin = "corvid_python.dll"
     else:
         mock = work / "mock"
         mock.mkdir()
@@ -111,6 +117,7 @@ case "$3" in */releases/latest) cp "$RELEASE_FIXTURE" "$2";; *) exit 1;; esac
         command = ["sh", scripts / "install.sh"]
         suffix = ""
         library = "libcorvid_native_runtime.a"
+        python_plugin = "libcorvid_python.dylib" if os.uname().sysname == "Darwin" else "libcorvid_python.so"
     subprocess.run(command, cwd=work, env=env, check=True)
     for tool in ("corvid", "corvid-lsp"):
         output = subprocess.check_output([root / "bin" / (tool + suffix)], text=True)
@@ -118,13 +125,17 @@ case "$3" in */releases/latest) cp "$RELEASE_FIXTURE" "$2";; *) exit 1;; esac
     assert (root / "lib" / library).stat().st_size > 0
     built = list((work / "build cache").glob(f"*/{profile}/{library}"))
     assert built, f"the runtime was not built with the {profile} profile"
+    if plugin:
+        assert (root / "lib" / python_plugin).stat().st_size > 0, "the Python plugin is installed beside the runtime"
+    else:
+        assert not (root / "lib" / python_plugin).exists(), "a tag without the plugin's crate installs none"
     assert (root / "runtime-py/version").read_text() == "release one"
     assert (root / "std/version").read_text() == "release one"
     assert (root / "LICENSE").read_text() == "fixture notice"
     tag = subprocess.check_output(["git", "describe", "--tags", "--exact-match"],
                                   cwd=root / "src", text=True).strip()
     assert tag == "v1.0.0", tag
-    print(f"Stable source fallback, resolved through the {through}, installed both tools and the runtime from the release tag.")
+    print(f"Stable source fallback, resolved through the {through}, installed both tools and the runtime{' and the Python plugin' if plugin else ''} from the release tag.")
 
 
 if __name__ == "__main__":

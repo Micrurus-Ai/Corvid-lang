@@ -46,6 +46,7 @@ pub mod page_look;
 pub mod page_language;
 pub mod page_part;
 pub mod page_scripts;
+pub(crate) mod page_tags;
 pub mod readable_label;
 pub mod refused_form;
 pub mod adversarial;
@@ -177,7 +178,7 @@ pub mod provenance {
     pub use corvid_runtime_core::provenance::*;
 }
 mod imported_python;
-pub use imported_python::ImportedPython;
+pub use imported_python::{ImportedPython, PythonReturns};
 #[cfg(feature = "python")]
 pub mod python_ffi;
 #[cfg(feature = "python")]

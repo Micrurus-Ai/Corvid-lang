@@ -1,4 +1,4 @@
-use super::expr::require_bool;
+use super::expr::{require_bool, require_int};
 use super::{Flow, Interpreter};
 use crate::errors::{InterpError, InterpErrorKind};
 use super::expr::eval_binop;
@@ -339,6 +339,40 @@ impl<'ir> Interpreter<'ir> {
         flow
     }
 
+    /// `for n in range(start, end)`, counted with no list
+    /// (`corvid_ir::counted_range`). A method of its own, boxed, so its
+    /// state does not add to every statement's: a run that nests deeply
+    /// keeps the stack it had.
+    #[async_recursion]
+    async fn eval_counted_for(
+        &mut self,
+        var_local: corvid_resolve::LocalId,
+        start: &'ir IrExpr,
+        end: &'ir IrExpr,
+        body: &'ir IrBlock,
+        span: Span,
+    ) -> Result<Flow, InterpError> {
+        let start = match self.eval_expr(start).await?.into_value() {
+            Ok(v) => require_int(&v, start.span)?,
+            Err(v) => return Ok(Flow::Return(v)),
+        };
+        let end = match self.eval_expr(end).await?.into_value() {
+            Ok(v) => require_int(&v, end.span)?,
+            Err(v) => return Ok(Flow::Return(v)),
+        };
+        self.stream_locals.remove(&var_local);
+        for n in start..end {
+            self.spend_round(span)?;
+            self.env.bind(var_local, Value::Int(n));
+            match self.eval_block(body).await? {
+                Flow::Normal | Flow::Continue => continue,
+                Flow::Break => return Ok(Flow::Normal),
+                Flow::Return(v) => return Ok(Flow::Return(v)),
+            }
+        }
+        Ok(Flow::Normal)
+    }
+
     #[async_recursion]
     async fn eval_stmt(&mut self, stmt: &'ir IrStmt) -> Result<Flow, InterpError> {
         match stmt {
@@ -458,6 +492,11 @@ impl<'ir> Interpreter<'ir> {
                 span,
                 ..
             } => {
+                // `for n in range(start, end)` counts, holding no list, as a
+                // built program counts it (`corvid_ir::counted_range`).
+                if let Some((start, end)) = corvid_ir::counted_range(iter) {
+                    return self.eval_counted_for(*var_local, start, end, body, *span).await;
+                }
                 let iter_val = match self.eval_expr(iter).await?.into_value() {
                     Ok(v) => v,
                     Err(v) => return Ok(Flow::Return(v)),

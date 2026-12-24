@@ -48,6 +48,12 @@ server paris:
     route GET "/no-head" -> html:
         return "<!doctype html><html><body><p>Ouvert</p></body></html>"
 
+    route GET "/script" -> html:
+        return "<!doctype html><script>let s = \"<html><style></head>\";</script><TITLE>Script</TITLE></HEAD><p>Ouvert</p>"
+
+    route GET "/upper-case" -> html:
+        return "<!doctype html><HTML><HEAD><STYLE>main</STYLE></HEAD><BODY><p>Ouvert</p></BODY></HTML>"
+
 server plain:
     route GET "/hello" -> html:
         return "<h1>Hello</h1>"
@@ -113,6 +119,13 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
     // browser reads there written, so it says the language and gets the look.
     let doctype = format!("<!DOCTYPE html><html lang=\"fr\"><head><title>Boutique</title>{ICON_LINK}{LOOK_LINK}</head><p>Ouvert</p>");
     let no_head = format!("<!doctype html><html lang=\"fr\"><head>{ICON_LINK}{LOOK_LINK}</head><body><p>Ouvert</p></body></html>");
+    // The tags inside a script's text are its text: the language goes on the
+    // `<html>` a browser reads, the look before the real `</HEAD>`, and the
+    // script is sent exactly as written. A page's own `<STYLE>` keeps
+    // Corvid's look off it, in any case.
+    let script_text = "<script>let s = \"<html><style></head>\";</script>";
+    let script = format!("<!doctype html><html lang=\"fr\">{script_text}<TITLE>Script</TITLE>{ICON_LINK}{LOOK_LINK}</HEAD><p>Ouvert</p>");
+    let upper_case = format!("<!doctype html><HTML lang=\"fr\"><HEAD><STYLE>main</STYLE>{ICON_LINK}</HEAD><BODY><p>Ouvert</p></BODY></HTML>");
     let cases: Vec<(&str, u16, String, &str)> = vec![
         // A heading: the declared language, the heading as the title.
         ("/bonjour", 200, finished(fr, "Bonjour", "<h1>Bonjour</h1>"), "<h1>Bonjour</h1>"),
@@ -132,6 +145,8 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
         // for.
         ("/doctype", 200, doctype.clone(), doctype.as_str()),
         ("/no-head", 200, no_head.clone(), no_head.as_str()),
+        ("/script", 200, script.clone(), script.as_str()),
+        ("/upper-case", 200, upper_case.clone(), upper_case.as_str()),
         // A server with no `page language` says none; it is not guessed.
         ("/hello", 200, finished("", "Hello", "<h1>Hello</h1>"), "<h1>Hello</h1>"),
     ];
@@ -141,6 +156,9 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
             assert_eq!((from_serve.status, &from_serve.body), (*status, page), "{path} asked with {asked:?}");
             assert!(from_serve.vary.as_deref().is_some_and(|vary| vary.contains("Sec-Fetch-Dest") && vary.contains("HX-Request")), "{path}: {from_serve:?}");
             assert_eq!(get(built.1, path, &asked), from_serve, "{path} asked with {asked:?}: the two servers send the same page");
+            if *path == "/script" {
+                assert_eq!(from_serve.body.matches(script_text).count(), 1, "the script is sent byte for byte: {}", from_serve.body);
+            }
         }
         // A part a script fetches is sent as it is, to swap into its page,
         // as is one a browser loads as something other than a page.
