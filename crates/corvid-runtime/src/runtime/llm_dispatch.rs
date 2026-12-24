@@ -162,7 +162,7 @@ impl Runtime {
             super::crypto_tools::hash_password(implementation_args).await
         } else if is_stdlib_rag_tool(name) {
             self.dispatch_stdlib_rag_tool(name, implementation_args).await
-        } else if name == "mcp_call" {
+        } else if is_mcp_call_tool(name) {
             self.dispatch_stdlib_mcp_tool(implementation_args).await
         } else if let Some(spec) = self.connector_calls.get(name) {
             // Slice 52g-3c-4: a connector operation in `real` mode. This
@@ -2293,6 +2293,13 @@ fn dispatch_stdlib_random_tool(
 /// `Secret`, which only the runtime call's decoder can build. So is
 /// `hash_password(secret, cost)`, whose secret argument the runtime call
 /// records as `<redacted>` and reveals only to the implementation.
+/// `std:mcp`'s `mcp_call`, which the runtime dispatches to a configured
+/// MCP server. A native build refuses it by name until native code can
+/// call MCP servers.
+pub fn is_mcp_call_tool(name: &str) -> bool {
+    name == "mcp_call"
+}
+
 pub fn is_native_runtime_tool(name: &str) -> bool {
     is_stdlib_time_tool(name)
         || is_stdlib_random_tool(name)
