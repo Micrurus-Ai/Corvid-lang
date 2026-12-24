@@ -27,12 +27,18 @@ The other fixes:
 - A second wrapper whose name is already taken gets `_2`, and its record gets a name of its own.
 - A sanitized name the lexer does not read as a plain name gets `_tool`, as listed keywords did. Names that compiled before keep their spelling.
 
+A module an earlier `corvid add mcp` wrote still runs on the interpreter. A native build of it used to stop with "program calls tool `json_object_new` - pass `--with-tools-lib <path>`", as if the builder were one of the program's own tools. The native check now knows `std:json`'s tools by the interpreter's own list, `corvid_vm::interp::is_stdlib_json_tool`. A builder call is refused with a sentence that says a record's `to_json()` builds natively and that `corvid mcp regen <server>` rewrites the module.
+
+While checking that sentence, sixteen native refusals turned out to tell the person to run `corvid run --tier interp`, a flag `corvid run` does not have. They now say `--target interpreter`, and `native_refusals_name_real_flags` runs every `corvid run` command the code generator suggests.
+
 ## Tested
 
 - `a_generated_mcp_module_runs_alike_on_both_tiers` runs `corvid add mcp` against `corvid mcp serve`. It runs a program that calls the typed wrapper with `corvid run --target interpreter`, builds the program with `corvid build`, and compares the two answers. Without the generator change, `corvid build` failed.
+- `a_module_an_earlier_corvid_add_mcp_wrote_runs_and_a_build_says_to_regenerate_it`: an old builder module answers on the interpreter, and `corvid build` refuses it naming `corvid mcp regen <server>`, not a tools library.
+- `native_refusals_name_real_flags` failed before the flag fix, naming `--tier interp`.
 - `mcp_codegen`'s unit tests: the record and its call, `@json(key:)` for `per-page` and `Owner`, escaped names, distinct wrappers and records for alike names, and a generated module that typechecks.
 - Merged locally with #1286, these pass: `a_job_runs_with_its_projects_settings`, `a_served_action_reaches_its_mcp_servers` and `config_location`. Without #1286, the first two fail on `main`. With the builder gone, `corvid run` builds these programs natively, and on `main` the native tier does not read the project's `corvid.toml` yet. This change therefore lands after #1286.
-- `corvid-syntax` lib, `corvid-driver` lib, `stdlib_configuration`, `package_help`, `market_watchlist`, `docs_drift_gate` and `book_snippets_compile` pass.
+- `corvid-syntax` lib, `corvid-driver` lib, `stdlib_configuration`, `package_help`, `market_watchlist`, `docs_drift_gate` and `book_snippets_compile` pass, and so do `executing_json_through_driver`, `native_secrets`, `demo_project_defaults` and `bundle_support`. `cargo check --workspace --all-targets` is clean.
 
 ## Not tested
 

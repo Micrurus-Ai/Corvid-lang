@@ -3159,7 +3159,7 @@ fn extract_db_params(
 // fall through to the normal JSON dispatch path.
 // ============================================================================
 
-fn is_stdlib_json_tool(name: &str) -> bool {
+pub fn is_stdlib_json_tool(name: &str) -> bool {
     matches!(
         name,
         "json_parse"
