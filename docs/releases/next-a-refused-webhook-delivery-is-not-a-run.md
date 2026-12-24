@@ -8,8 +8,10 @@ On a server built with `corvid build --target server`, a refused delivery to a `
 
 If a tool of yours looks for refused deliveries among the run traces, read the day's record instead.
 
+`corvid serve` now records deliveries too, the same way: a verified delivery's check as `webhook.verified` right after its run's `route.request`, and a refused one in the same day's record. Before, serve recorded no delivery at all.
+
 A verified delivery's run no longer records a `std.secrets.read` event for the route's signing secret. The secret is the server's configuration, which `corvid serve` reads once at startup, outside any run.
 
 ## What did not change
 
-Every answer is the same: a refused delivery is still 401 with the same body. `webhook.verified` keeps its name and fields, and comes right after the run's `route.request`. `corvid serve` is unchanged.
+Every answer is the same: a refused delivery is still 401 with the same body. `webhook.verified` keeps its name and fields, and comes right after the run's `route.request`. `corvid serve` answers every delivery as before.

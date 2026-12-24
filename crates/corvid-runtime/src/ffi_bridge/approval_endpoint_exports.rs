@@ -342,6 +342,7 @@ impl DecisionServer for Deciding<'_> {
             next_id: approver.next_id().to_string(),
             check: false,
             kept,
+            record_key: held.record_key.clone(),
         };
         let (status, stdout, grants) = match self.run_held(&run) {
             Ok(ran) => ran,
@@ -357,6 +358,12 @@ impl DecisionServer for Deciding<'_> {
             if let Some(outcome) = stdout.lines().find_map(|line| serde_json::from_str::<HeldOutcome>(line).ok()) {
                 return Ran::Answered { encoded: Ok(outcome.answered), returned_error: outcome.returned_error, page_status: outcome.page_status };
             }
+        }
+        // The run reached a call its record does not hold, before its last
+        // approved step, and was stopped there; the decision says so, as
+        // `corvid serve`'s does, and nothing is said as a failure.
+        if approver.work_changed().is_some() {
+            return Ran::Failed { detail: String::new() };
         }
         // A declared limit the run reached is answered with its own
         // sentence, as `corvid serve` answers it; any other failure with the
@@ -415,7 +422,7 @@ impl Deciding<'_> {
             return Err(changed(format!("`{agent}` now takes {takes} arguments, not {}", held.arguments.len())));
         }
         let arguments = held.arguments.iter().map(crate::kept_uploads::as_run_argument).collect();
-        let run = HeldRun { handler: agent.clone(), arguments, granted: Vec::new(), next_id: String::new(), check: true, kept: Vec::new() };
+        let run = HeldRun { handler: agent.clone(), arguments, granted: Vec::new(), next_id: String::new(), check: true, kept: Vec::new(), record_key: None };
         let (_, stdout, _) = self.run_held(&run).map_err(CannotRestore::Store)?;
         match stdout.lines().find_map(|line| serde_json::from_str::<HeldCheck>(line).ok()) {
             Some(HeldCheck { changed: None }) => Ok(()),

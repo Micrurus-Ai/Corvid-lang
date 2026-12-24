@@ -279,7 +279,7 @@ fn a_held_run_that_stops_at_the_next_step_says_only_that() {
     let held = corvid_runtime::held_requests::HeldRequestStore::open(&desk.data).unwrap().get(id).unwrap().expect("the request is held");
     // The handlers `corvid build` made, which the server starts.
     let runner = desk._dir.path().join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" });
-    let run = HeldRun {
+    let run = HeldRun { record_key: None,
         handler: held.agent,
         arguments: held.arguments,
         granted: vec![("CheckAccount".into(), vec![json!(7)])],

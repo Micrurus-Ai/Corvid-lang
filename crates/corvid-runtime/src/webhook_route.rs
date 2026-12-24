@@ -119,34 +119,6 @@ impl RouteWebhook {
             .unwrap_or_default()
     }
 
-    /// Check one delivery and record its outcome on `runtime`, as
-    /// `corvid serve` has until it records by [`Self::check`]: a refusal
-    /// as `webhook.refused` there too. Its server runtime's events reach
-    /// no trace file.
-    pub fn verify(
-        &self,
-        runtime: &Runtime,
-        route: &str,
-        headers: &BTreeMap<String, String>,
-        body: &[u8],
-        now_ms: u64,
-    ) -> Result<(), WebhookRefusal> {
-        match self.check(route, headers, body, now_ms) {
-            Ok(verified) => {
-                verified.record(runtime);
-                Ok(())
-            }
-            Err(refused) => {
-                let recorded = &refused.recorded;
-                runtime.emit_host_event(
-                    crate::refused_deliveries::REFUSED_EVENT,
-                    recorded.payload(),
-                );
-                Err(refused)
-            }
-        }
-    }
-
     /// Check one delivery against the bytes that arrived, with `headers`
     /// as the request carried them (a header sent more than once keeps its
     /// first value). On success the handler may run. Records nothing: the

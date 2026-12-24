@@ -171,6 +171,18 @@ A random token (a session token, a password-reset code) is never recorded anywhe
 - **An upload in a call's arguments** is fingerprinted by its recording form (name, media type, size, SHA-256), never its bytes (`held_record::fingerprint_form`). A built server's held run gets an upload whose content stands for the kept file. Its arguments already cross in recording form, the digest coming from the kept file (`typed_json.rs`). An upload that arrives with its content is put in the same form, so the first run and the approval's run fingerprint alike.
 - **The random-token refusal** is a checker rule, so both engines get it from one place.
 
+### A request asked again joins before it runs
+
+(Added 2026-12-24, readiness item 349, found with #1250.) The same request asked again while its approval waits joins that approval (readiness item 186). It used to find that out only at the `approve`: it ran its handler from the start, did the work before the `approve` (a write, a model call, a charge), and then joined, dropping its record. The record was dropped, but the work had already been done a second time.
+
+**Is the identity at the start the identity at the approval? Yes, exactly.** A request's identity is the route or action, the person and the input as sent (`corvid_runtime::queue_approver::request_identity`). It does not include the approval's label or the `approve` statement's arguments. The queue joins on that text and the tenant alone, and when one step is approved the text moves to the next step (`approval_queue/steps.rs`), so the identity names the request at any step. Every part of it is known before the handler runs: both servers already computed it before the run, to give the approver. So the server can ask the queue before running, with the same text, and no case needs a label it cannot know yet.
+
+**What the server does.** Before it runs the handler of an entry point behind `@approval`, for a signed-in caller, the server asks the queue whether the same request waits, in the caller's tenant and not expired (`ApprovalQueueRuntime::join_waiting`, through `QueueApprover::join_waiting`). If one does, it is marked asked again, exactly as a join at the `approve` marks it, and the request is answered `202` with that approval, as if its run had stopped there. The handler does not run: nothing is read, written, called or charged, and no record is made. If none waits, the request runs as before, and the join at the `approve` stays for the case below.
+
+**Why answering without running is safe.** Joining decides nothing: the waiting approval still runs from its own record when it is approved, with its fresh reads. The second request's answer is the one its run would have given had it reached the `approve`. A run that would no longer reach it (its own first write is already there, say) would have given a different answer; but that answer came from a second write the person never meant, which is the fault being fixed.
+
+**What remains.** Two of the same request sent at the same moment, before either is held, both pass the check, both run, and the second joins at the `approve` as before, so its work before the `approve` is done twice. Closing that needs the request to be reserved before it runs, not only when it is held; filed as its own item. A built server joins at the `approve` only until its half is built: its runner computes the same identity before the handler runs (`approval_wait_exports.rs`), so it calls the same `QueueApprover::join_waiting` there and answers `202` without starting the handler.
+
 ## 248: the program says whether one person may approve every step
 
 ### The policy
