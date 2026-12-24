@@ -47,4 +47,23 @@ only.
 
 ## Tested
 
-See the pull request: what ran, what was seen failing, and what did not run.
+Run in WSL on Linux, both servers (`corvid serve` and a built server) in each two-server test.
+
+- Seen failing on the old `run_route`, then passing:
+  - `a_refused_request_is_a_run_on_both_servers` (new): a refused body, a body that is not JSON,
+    a refused path and a refused query, and one request that runs. Before: serve's answer to a
+    refused body named no run. After: both servers answer alike, every answer names its run, and
+    both hold the same five runs, the four refused ones being `route.request` and no handler.
+  - `a_verified_webhook_answers_alike_on_both_servers`, with a new signed delivery whose body has
+    no `id`: both answer `400 invalid_body`. Before: serve recorded three verified checks and
+    the built server four. After: both record the refused one as a run holding `route.request`
+    then `webhook.verified`, and no handler.
+- Passing with the change: `a_refused_webhook_delivery_is_recorded_in_a_bounded_day_record`,
+  `serve_webhooks`, `serve_request_traces`, `serve_refusals_in_words`,
+  `a_refused_entry_names_its_field_alike_on_both_servers`,
+  `a_refused_form_keeps_its_button_on_both_servers`, `a_route_and_an_approval_refuse_alike`,
+  `serve_held_requests`, `serve_approval_arguments`, `two_servers_run_an_approved_request_once`,
+  and `cargo check --workspace`.
+- Not run: the rest of the `corvid-cli` suite (one accidental full run was spoiled by the disk
+  cleaner removing test binaries mid-run and by the worktree leaving out most of `examples/` for
+  lack of disk space; CI runs it), macOS and Windows, and the corpus gate.
