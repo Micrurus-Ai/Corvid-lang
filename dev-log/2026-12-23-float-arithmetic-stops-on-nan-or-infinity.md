@@ -14,10 +14,29 @@ Readiness item 317. [Proposal](../docs/proposals/float-arithmetic-stops-on-nan-o
 
 **Alternatives.** Keeping IEEE, an opt-out attribute, `Option<Float>` from every division, checking once per expression, and the processor's exception flags. Each is in the proposal with why it lost. Checking once per expression gives wrong answers: `1.0 / (1.0 / 0.0)` would come out as `0.0`, and `parity/float_stops.rs::each_operation_is_checked_where_it_is_made` holds that it stops.
 
-**Cost.** BENCHMARK
+**Cost, measured.** The check costs far more than a few percent in a tight loop. Two programs were built natively, once from the code before this change (main plus #1234) and once with it, and each was run 5 times, the two versions taking turns. The runs were on WSL on an Intel Xeon Silver 4208 at 2.1 GHz, on 2026-12-23, with other builds running on the machine at the same time, so the spread is wide.
+
+| Program (50 million iterations) | Before, median (range) | After, median (range) | Extra |
+| --- | --- | --- | --- |
+| `total = total * 0.5 + 1.25` (2 `Float` operations) | 0.39 s (0.37–0.45) | 0.54 s (0.51–0.65) | +38% |
+| `total = (total * 0.999 + x * 1.0001) / 1.0000001 - 0.5` (5 operations) | 0.96 s (0.90–1.07) | 1.37 s (1.33–1.57) | +43% |
+
+That is about 1.5 ns, or 3 cycles, per `Float` operation, not the near-zero the proposal estimated. The test itself is two instructions. The rest is probably the failing block's call, whose five arguments are set up beside a value Cranelift then has to keep alive across a branch in every iteration. Ways to make it cheaper without changing any answer, none of them built: keep a running "all finite" flag through a statement and branch once at its end, then recompute which operation failed on the cold path (the flag still catches an infinity that turns finite later, because it is set where the infinity is made); move the argument setup into the cold block; or skip the check where the compiler can prove an operation finite. Reported to the owner before merging.
 
 **Found while doing this.** In the PR body, under "For the readiness list".
 
-**Tested.** TESTED
+**Tested.** All runs were in WSL on 2026-12-23.
+- **Seen failing first.** With the source changes reverted and the new tests kept, these failed: five parity tests (the `float_stops` stops, `number_methods`' `pow` stops, and the entry `0.0 / 0.0` stop), three of the four tests in `corvid-driver/tests/float_arithmetic_always_stops.rs`, and `model_calls.rs::a_model_answer_that_is_not_finite_is_an_unusable_reply`. The tests for finite answers (negative numbers included) and for arithmetic that can succeed passed before and after, as they should.
+- **After the change.** These passed:
+  - unit tests of `corvid-ast`, `corvid-vm`, `corvid-types` and `corvid-codegen-cl` (`--lib`), `corvid-runtime`'s `number_methods`, and `corvid-driver`'s `error_reference` (which regenerated `errors.md`);
+  - 42 tests in `corvid-driver`: `float_arithmetic_always_stops`, `builtin_methods_e2e`, `constant_arithmetic`, `calcs_at_compile_time`, `native_run_time_errors` and `the_browser_checker_agrees`;
+  - 9 tests in `model_calls`;
+  - 56 parity tests (every `float*`, `number_methods::`, `entry::` and `decimal::` test), each on the interpreter and as a built binary;
+  - `cdylib_catalog::an_arithmetic_failure_inside_a_library_returns_a_runtime_error`, now with a `Float` division, a compound assignment and `pow` held in a library;
+  - `cargo check --workspace --tests`;
+  - `corvid verify --corpus tests/corpus`, which exits 1 only on the deliberate `should_fail/tier_disagree.cor`.
 
-**Not tested here.** NOTTESTED
+**Not tested here.**
+- The rest of the workspace's tests (the full `corvid-cli` suite, every parity test outside the four groups above, `corvid-driver --lib` in full) are left to CI under `full-ci`.
+- The browser build is not changed (readiness list).
+- A served route that stops on `Float` arithmetic is answered as one that stops on `Int` overflow; no new test holds that.
