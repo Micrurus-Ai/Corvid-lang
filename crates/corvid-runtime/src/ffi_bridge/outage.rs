@@ -286,7 +286,14 @@ pub extern "C" fn corvid_list_bounds_error(index: i64, length: i64) {
 /// program stops, as `corvid_runtime_overflow` stops it.
 #[no_mangle]
 pub extern "C" fn corvid_library_arithmetic_failed(kind: i64) {
-    fail_stop(format!("corvid: runtime error: {}", arithmetic_failure(kind)), LibraryStop::Error);
+    hold_arithmetic_failure(arithmetic_failure(kind));
+}
+
+/// Hold an arithmetic failure an operation hoisted in a library had, in
+/// `sentence`'s words, as [`corvid_library_arithmetic_failed`] holds one:
+/// inside a catalog call it is held, anywhere else the program stops.
+pub(crate) fn hold_arithmetic_failure(sentence: &str) {
+    fail_stop(format!("corvid: runtime error: {sentence}"), LibraryStop::Error);
 }
 
 /// What an arithmetic failure of `kind` is, in words. The one table for

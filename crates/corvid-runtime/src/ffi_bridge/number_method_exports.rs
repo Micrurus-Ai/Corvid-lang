@@ -11,15 +11,99 @@ pub extern "C" fn corvid_float_max(left: f64, right: f64) -> f64 {
     crate::number_methods::float_max(left, right)
 }
 
-#[no_mangle]
-pub extern "C" fn corvid_float_pow(base: f64, exponent: f64) -> f64 {
-    crate::number_methods::float_pow(base, exponent)
-}
-
 /// `a % b` on two `Float`s, the exact remainder the interpreter computes.
+/// The code after the call checks the answer as it checks every `Float`
+/// operation's.
 #[no_mangle]
 pub extern "C" fn corvid_float_rem(dividend: f64, divisor: f64) -> f64 {
     crate::number_methods::float_rem(dividend, divisor)
+}
+
+/// A `Float` operation in a built program whose answer was not a finite
+/// number: say the interpreter's sentence for it
+/// ([`corvid_ast::FloatArithFault::sentence`]) and the line, and stop. When
+/// `held` is 1 the operation was hoisted in a library and the code tests
+/// the slot next, so the failure is held for the host instead (library
+/// failures LF-3), as an overflowing `Int` operation's is.
+#[no_mangle]
+pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, line: i64, held: i64) {
+    let Some(op) = corvid_ast::float_arith::op_of_code(op) else {
+        failed(format!("Float arithmetic failed (operator {op})"), line)
+    };
+    let sentence = corvid_ast::FloatArithFault::of(op, left, right).sentence(op, left, right);
+    if held == 1 {
+        super::outage::hold_arithmetic_failure(&sentence);
+        return;
+    }
+    failed(sentence, line)
+}
+
+/// A tree of `Float` arithmetic in a built program, tested once at its
+/// root, had an answer that is not a finite number. `program` is the tree
+/// in the order it runs, written `l<n>` for its `n`th leaf (read from
+/// `leaves`) and `<operator>:<line>` for an operation; it is worked out
+/// again here with the interpreter's arithmetic, and the run stops with
+/// the sentence for the first operation that fails, as it would have had
+/// each been tested where it was made. The code generator writes the
+/// program and the leaves from the same tree.
+///
+/// # Safety
+/// `program` must be a live Corvid string, and `leaves` must point at
+/// `count` `f64`s.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_float_tree_failed(program: crate::abi::CorvidString, leaves: *const f64, count: i64) {
+    let program = unsafe { super::strings::read_corvid_string(program) };
+    let leaves = unsafe { std::slice::from_raw_parts(leaves, usize::try_from(count).unwrap_or(0)) };
+    if let Some((sentence, line)) = first_float_fault(&program, leaves) {
+        failed(sentence, line)
+    }
+}
+
+/// The sentence and line of the first operation of `program` (as
+/// [`corvid_float_tree_failed`] reads it) whose answer is not a finite
+/// number, or `None` when none fails.
+fn first_float_fault(program: &str, leaves: &[f64]) -> Option<(String, i64)> {
+    let mut stack: Vec<f64> = Vec::new();
+    for token in program.split_whitespace() {
+        if let Some(index) = token.strip_prefix('l') {
+            stack.push(leaves.get(index.parse::<usize>().ok()?).copied()?);
+            continue;
+        }
+        let (symbol, line) = token.split_once(':')?;
+        let op = [corvid_ast::BinaryOp::Add, corvid_ast::BinaryOp::Sub, corvid_ast::BinaryOp::Mul, corvid_ast::BinaryOp::Div, corvid_ast::BinaryOp::Mod]
+            .into_iter()
+            .find(|op| corvid_ast::float_arith::symbol(*op) == symbol)?;
+        let right = stack.pop()?;
+        let left = stack.pop()?;
+        match corvid_ast::checked_float_arith(op, left, right)? {
+            Ok(answer) => stack.push(answer),
+            Err(fault) => return Some((fault.sentence(op, left, right), line.parse().unwrap_or(0))),
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tree_tests {
+    use super::first_float_fault;
+
+    #[test]
+    fn the_first_operation_that_fails_is_named_in_the_order_the_tree_runs() {
+        // a * b + c / d with only the division failing.
+        assert_eq!(
+            first_float_fault("l0 l1 *:3 l2 l3 /:3 +:3", &[2.0, 3.0, 1.0, 0.0]),
+            Some(("division by zero: `1.0 / 0.0`".to_string(), 3))
+        );
+        // Both sides fail: the left one runs first.
+        let said = first_float_fault("l0 l1 *:4 l2 l3 /:4 +:4", &[1e308, 10.0, 1.0, 0.0]).unwrap();
+        assert!(said.0.starts_with("Float overflow: `1e308 * 10.0`"), "{said:?}");
+        // An infinity made and then divided away is still found.
+        assert_eq!(
+            first_float_fault("l0 l1 l2 /:2 /:2", &[1.0, 1.0, 0.0]),
+            Some(("division by zero: `1.0 / 0.0`".to_string(), 2))
+        );
+        assert_eq!(first_float_fault("l0 l1 +:1", &[1.0, 2.0]), None);
+    }
 }
 
 /// What a number method that failed says in a built program: its sentence
@@ -58,6 +142,15 @@ pub extern "C" fn corvid_int_pow(base: i64, exponent: i64, line: i64) -> i64 {
     match crate::number_methods::int_pow(base, exponent) {
         Ok(answer) => answer,
         Err(sentence) if held(&sentence, line) => 0,
+        Err(sentence) => failed(sentence, line),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn corvid_float_pow(base: f64, exponent: f64, line: i64) -> f64 {
+    match crate::number_methods::float_pow(base, exponent) {
+        Ok(answer) => answer,
+        Err(sentence) if held(&sentence, line) => 0.0,
         Err(sentence) => failed(sentence, line),
     }
 }

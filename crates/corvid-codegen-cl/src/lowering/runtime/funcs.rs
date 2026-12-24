@@ -1,5 +1,17 @@
 use super::*;
 
+/// A `Float` operation whose answer is tested later, with what its
+/// sentence names if the answer is not a finite number.
+pub(in crate::lowering) struct PendingFloat {
+    pub op: corvid_ast::BinaryOp,
+    pub left: cranelift_codegen::ir::Value,
+    pub right: cranelift_codegen::ir::Value,
+    pub answer: cranelift_codegen::ir::Value,
+    pub span: corvid_ast::Span,
+    /// The operation was hoisted in a library: its failure is held.
+    pub held: bool,
+}
+
 /// Bundle of imported runtime helper FuncIds, declared once per module
 /// in `lower_file` and threaded through every lowering function.
 /// Replaces the previous bare `overflow_func_id: FuncId` parameter so
@@ -265,18 +277,27 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
     pub float_to_string: FuncId,
-    /// `corvid_float_min`, `corvid_float_max`, `corvid_float_pow`: the
-    /// `Float` methods `corvid_runtime::number_methods` computes.
+    /// `corvid_float_min`, `corvid_float_max`: the `Float` methods
+    /// `corvid_runtime::number_methods` computes.
     pub float_min: FuncId,
     pub float_max: FuncId,
-    pub float_pow: FuncId,
     /// `corvid_float_rem`: `%` on two `Float`s, the exact remainder.
     pub float_rem: FuncId,
-    /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`: the number
-    /// methods that can stop, each given the line it is on.
+    /// `corvid_float_arith_failed(op, left, right, line, held)`: a `Float`
+    /// operation whose answer is not a finite number says why and stops,
+    /// or is held in a library.
+    pub float_arith_failed: FuncId,
+    /// `corvid_float_tree_failed(program, leaves, count)`: a tree of
+    /// `Float` arithmetic whose one test failed is worked out again by the
+    /// runtime, which names the first operation that failed and stops.
+    pub float_tree_failed: FuncId,
+    /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`,
+    /// `corvid_float_pow`: the number methods that can stop, each given
+    /// the line it is on.
     pub int_abs: FuncId,
     pub int_pow: FuncId,
     pub float_sqrt: FuncId,
+    pub float_pow: FuncId,
     pub bool_to_string: FuncId,
     /// `corvid_response_header(headers, name) -> Option<String>`:
     /// `response.header(name)` (native dispatch N4).
@@ -383,6 +404,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// library build: its failure is held and unwinds instead of trapping
     /// (library failures LF-3). An operation not hoisted still traps.
     pub arith_held: std::cell::Cell<bool>,
+    /// `Some` while a tree of `Float` arithmetic over literals and locals
+    /// is lowered: the sum of `a - a` over the answers made so far, which
+    /// is NaN exactly when one of them is not a finite number. The tree's
+    /// root tests it once (`expr::lower_float_tree_test`). `None`
+    /// everywhere else, where each operation is tested as it is made.
+    pub float_tree_sum: std::cell::RefCell<Option<Option<cranelift_codegen::ir::Value>>>,
     /// Where each line of the root file starts (`IrFile::line_starts`),
     /// to give the handler the line of a failing operation.
     pub line_starts: Vec<u32>,

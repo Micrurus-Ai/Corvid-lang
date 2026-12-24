@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**230 of 264** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**231 of 265** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -336,6 +336,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0212` | `TypeWarningKind::LambdaKeywordDeprecated` | A lambda written `fn (x) -> ...`, the spelling before `x -> ...`. It compiles for the same period. | Yes |
 | `W0213` | `constant evaluation` | A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run. | No |
 | `W0214` | `TypeWarningKind::UnusedParameter` | A parameter the function's body never reads. A name that starts with `_` says it is unused on purpose and is not warned about. | Yes |
+| `W0215` | `TypeWarningKind::FloatArithmeticAlwaysStops` | `Float` arithmetic that stops the run every time it is reached: written entirely as constants with no finite answer (`1.0 / 0.0`, `1e308 * 10.0`), or divided by a written zero. A warning, not an error, because these stops are new in 0.2.7 and a program that compiled keeps compiling for the period `docs/stability.md` gives. | Yes |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. | Yes |
 
 ## W03xx: Warnings: names
