@@ -168,6 +168,23 @@ impl RequestTraces {
         runtime.with_tracer_naming_source(self.directory.open_run(), Some(self.program.clone()))
     }
 
+    /// Record a refused webhook delivery, which is not a run, in the day's
+    /// bounded record under the location, by the writer a built server
+    /// records it with too (`corvid_runtime::refused_deliveries`). A
+    /// failure to write is said, and the delivery is still refused.
+    pub(super) fn record_refused_delivery(&self, refused: &corvid_runtime::refused_deliveries::RefusedDelivery) {
+        let dir = self.directory.dir();
+        let recorded = corvid_runtime::refused_deliveries::record(
+            dir,
+            refused,
+            corvid_trace_schema::WRITER_INTERPRETER,
+            std::time::SystemTime::now(),
+        );
+        if let Err(error) = recorded {
+            eprintln!("corvid serve: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
+        }
+    }
+
     /// Delete the trace files older than `keep:`. Returns how many went.
     pub(super) fn sweep(&self) -> usize {
         self.directory.sweep()

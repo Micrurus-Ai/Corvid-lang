@@ -41,6 +41,10 @@ pub enum NotNativeReason {
     },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
+    /// An approval step rule a built server does not enforce yet: an
+    /// `approve` that names its role with `by`, or `reviewers: different`
+    /// (`docs/proposals/an-approval-step-runs-once-and-names-who-may-approve.md`).
+    ApprovalStepRule { rule: &'static str },
     /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
     PageResponse,
     PythonImport {
@@ -217,6 +221,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::GroundedOption { found } => write!(
                 f,
                 "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter"
+            ),
+            Self::ApprovalStepRule { rule } => write!(
+                f,
+                "program uses {rule}, which built code does not carry yet; it runs on the interpreter (`corvid serve`, `corvid run`)"
             ),
             Self::Destructure => write!(
                 f,
@@ -553,6 +561,16 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     if let Some(python) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: python.module.clone() });
     }
+    // `reviewers: different` is enforced by the server that decides; a
+    // built server does not yet, so it refuses the program rather than
+    // let one person approve every step.
+    let different = |spec: &Option<corvid_ast::ApprovalSpec>| spec.as_ref().is_some_and(|spec| spec.reviewers == Some(corvid_ast::ReviewerRule::Different));
+    let route_different = ir.servers.iter().flat_map(|server| server.routes.iter()).find(|route| different(&route.approval_policy));
+    let action_different = ir.actions.iter().find(|action| different(&action.approval));
+    if let Some(span) = route_different.map(|route| route.span).or_else(|| action_different.and_then(|action| ir.agents.iter().find(|agent| agent.id == action.agent)).map(|agent| agent.span)) {
+        place.span.set(Some(span));
+        return Err(NotNativeReason::ApprovalStepRule { rule: "`reviewers: different`" });
+    }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route
     // or an action in the program's, since modules declare neither.
@@ -735,6 +753,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             scan_expr(cond, current_return_ty, context)?;
             scan_block(body, current_return_ty, context)
         }
+        IrStmt::Approve { by: Some(_), .. } => Err(NotNativeReason::ApprovalStepRule { rule: "an `approve` that names its role with `by`" }),
         IrStmt::Approve { args, .. } => {
             // Native `approve` calls the runtime's approval gate
             // (`corvid_approve_sync`), as the interpreter does. Walk the
@@ -1697,6 +1716,19 @@ agent kept() -> Float:
 "#).expect("a valid program");
         let refused = native_ability(&ir).expect_err("the confidence of a record").to_string();
         assert_eq!(refused, "program calls `confidence` on `Note`, which native code does not run yet");
+    }
+
+    #[test]
+    fn an_mcp_call_is_native_with_or_without_a_tools_library() {
+        let ir = crate::compile_to_ir(r#"
+tool mcp_call(server_name: String, tool_name: String, args_json: String) -> Result<String, String>
+agent main() -> String:
+    found = mcp_call("search", "lookup", "{}")
+    return "done"
+"#).expect("valid program calling an MCP server");
+        for with_tools in [false, true] {
+            assert_eq!(native_ability_with_tools(&ir, with_tools), Ok(()), "with a tools library: {with_tools}");
+        }
     }
 
     #[test]

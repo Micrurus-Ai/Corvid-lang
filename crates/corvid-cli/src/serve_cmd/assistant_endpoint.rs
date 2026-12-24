@@ -160,6 +160,10 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
                 return Json(answers::unknown_tool(id, name)).into_response();
             };
             let arguments = request["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
+            // What the assistant says about its call, from the call's
+            // `_meta`, never its arguments: kept on the person's record and
+            // in the trace as its words, and decided by nowhere.
+            let said = answers::assistant_said(&request["params"]);
             let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
             let inputs = match decode_json_input(&tool.endpoint, &arguments, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
                 Ok(inputs) => inputs,
@@ -176,7 +180,7 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
                 .as_ref()
                 .is_none_or(|g| g.mode_for(&tool.endpoint.name) == Some(corvid_runtime::DelegationMode::Allow));
             if !(source_allows && grant_allows) {
-                return rpc_result(id, propose(state, tool, &enforced, inputs, grant.as_ref()));
+                return rpc_result(id, propose(state, tool, &enforced, inputs, grant.as_ref(), said.as_deref()));
             }
             // The action's own `requires`, checked fresh as the call runs.
             let checked = match &grant {
@@ -192,10 +196,13 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
                 Ok(enforced) => enforced,
                 Err(refused) => return refused,
             };
-            let surface = match &grant {
+            let mut surface = match &grant {
                 Some(g) => json!({ "surface": "assistant", "mode": "allow", "delegation": g.id, "label": g.label }),
                 None => json!({ "surface": "assistant", "mode": "allow" }),
             };
+            if let Some(said) = &said {
+                surface["assistant_said"] = json!(said);
+            }
             let answer = execute(state, &tool.endpoint, Some(&enforced), inputs, surface).await;
             rpc_result(id, tool_result(&tool.endpoint.name, answer).await)
         }
@@ -219,6 +226,7 @@ fn propose(
     enforced: &EnforcedRouteActor,
     inputs: Vec<Value>,
     grant: Option<&corvid_runtime::DelegationRecord>,
+    said: Option<&str>,
 ) -> Json_ {
     let asked = Asked {
         id: crate::serve_auth::pkce::random_token(),
@@ -233,7 +241,7 @@ fn propose(
         grant: grant.map(|grant| (grant.id.as_str(), grant.label.as_str())),
         now_ms: epoch_ms(),
     };
-    let (answer, done) = confirmations::hold(&state.activity, asked);
+    let (answer, done) = confirmations::hold_saying(&state.activity, asked, said);
     report(state, done);
     answer
 }

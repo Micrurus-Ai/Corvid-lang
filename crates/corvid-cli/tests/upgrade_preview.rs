@@ -94,11 +94,12 @@ fn a_file_with_errors_is_reported_as_not_checked_never_passed_over() {
 }
 
 /// The list is the compiler's: every warning marked as "will stop
-/// compiling" is one `upgrade check` reports, and the two this release
-/// has are both marked.
+/// compiling" is one `upgrade check` reports, and the three this release
+/// has are all marked.
 #[test]
 fn the_warnings_this_release_deprecates_are_the_ones_listed() {
-    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212"]);
+    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212", "W0102"]);
+    assert!(corvid_types::TypeWarningKind::ReviewerRuleMissing { subject: "route `/pay`".into(), steps: vec![] }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::FnKeywordDeprecated { name: "f".into() }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::LambdaKeywordDeprecated.stops_compiling());
     assert!(!corvid_types::TypeWarningKind::BuiltinTypeHidden { name: "T".into() }.stops_compiling());
