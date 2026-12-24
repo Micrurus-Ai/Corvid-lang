@@ -121,16 +121,27 @@ impl DeclaredTable {
         before: Option<serde_json::Value>,
         stored: &serde_json::Value,
     ) -> Result<(), String> {
-        if self.kinds.iter().any(|kind| matches!(kind, ColumnKind::Sealed)) {
-            log.mark_unrestorable(format!("table `{}` has `Secret` columns, which undo cannot restore", self.name));
+        self.record_write_with(log, kind, || Ok((before, stored.clone())))
+    }
+
+    /// [`Self::record_write`], with the rows' public JSON made only when
+    /// the write is recorded: `rows` gives `(before, stored)`. A tier whose
+    /// rows cannot all be written as public JSON (the interpreter's
+    /// embeddings) asks for them only after the table is known to be one
+    /// undo can restore, so an unrestorable write marks the log on every
+    /// tier instead of failing on one.
+    pub fn record_write_with(
+        &self,
+        log: &crate::change_log::ChangeLog,
+        kind: crate::change_log::ChangeKind,
+        rows: impl FnOnce() -> Result<(Option<serde_json::Value>, serde_json::Value), String>,
+    ) -> Result<(), String> {
+        if let Some(reason) = self.why_undo_cannot_restore() {
+            log.mark_unrestorable(reason);
             return Ok(());
         }
-        // An embedding has no public JSON, so the row could not be written
-        // back from the log.
-        if self.kinds.iter().any(|kind| matches!(kind, ColumnKind::Embedding { .. })) {
-            log.mark_unrestorable(format!("table `{}` has `Embedding` columns, which undo cannot restore yet", self.name));
-            return Ok(());
-        }
+        let (before, stored) = rows()?;
+        let stored = &stored;
         let after = stored
             .get(corvid_ast::TableDecl::REVISION_FIELD)
             .and_then(serde_json::Value::as_i64)
@@ -145,6 +156,21 @@ impl DeclaredTable {
             after,
         });
         Ok(())
+    }
+
+    /// Why undo cannot put back a write to this table, in words the
+    /// person whose change it was reads on the activity entry; `None` when
+    /// it can. A `Secret` column's public form hides the secret, so a
+    /// restore would write the redaction over the real value. An embedding
+    /// has no form in the log yet, so its row could not be written back.
+    pub fn why_undo_cannot_restore(&self) -> Option<String> {
+        if self.kinds.iter().any(|kind| matches!(kind, ColumnKind::Sealed)) {
+            return Some(format!("Undo cannot put back a `{}` row, because it holds a secret.", self.name));
+        }
+        if self.kinds.iter().any(|kind| matches!(kind, ColumnKind::Embedding { .. })) {
+            return Some(format!("Undo cannot put back a `{}` row yet, because it holds an embedding.", self.name));
+        }
+        None
     }
 
     /// The key a live subscription, a commit and a change log name a row

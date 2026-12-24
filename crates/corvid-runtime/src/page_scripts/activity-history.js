@@ -107,6 +107,9 @@ function result(execution) {
 function undoText(undo) {
     if (undo?.status === "undone") return "Undone";
     if (undo?.status === "conflict") return "Undo refused: a newer edit was kept";
+    // A change undo cannot put back says why, so the person knows before
+    // looking for a button that is not there.
+    if (undo?.available === false && typeof undo.detail === "string") return undo.detail;
     return null;
 }
 

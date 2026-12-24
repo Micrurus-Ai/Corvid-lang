@@ -7,9 +7,10 @@
 //! the runtime's too (`corvid_runtime::tables::undo_changes`): the
 //! interpreter hands it the program's declared tables.
 //!
-//! A table with `Secret` columns is never recorded: its rows' public form
-//! hides the secret, so restoring from it would write the redaction over the
-//! real value. A change to one leaves the log unrestorable.
+//! A table with `Secret` or `Embedding` columns is never recorded: its rows'
+//! public form hides the secret, or has no form for the vector, so it could
+//! not be restored. A change to one leaves the log unrestorable, and the
+//! activity entry says why (`DeclaredTable::why_undo_cannot_restore`).
 
 use corvid_ir::{IrExprKind, IrFile, IrTable, IrType};
 use corvid_runtime::change_log::{ChangeKind, ChangeLog, RowChange};
@@ -69,12 +70,16 @@ impl<'ir> Interpreter<'ir> {
         stored: &Value,
     ) -> Result<(), String> {
         // Recorded by the runtime, as a built program's write is, from the
-        // rows' public JSON.
+        // rows' public JSON, made only once the runtime knows undo can
+        // restore the table: an embedding has no public JSON, and a write
+        // to its table marks the log unrestorable, as a built program's does.
         let ty = Type::Struct(record.id);
         let declared = corvid_runtime::tables::DeclaredTable::from_ir(table, record);
-        let before = before.map(|row| encode_public_json(row, &ty, &self.types_by_id)).transpose()?;
-        let stored = encode_public_json(stored, &ty, &self.types_by_id)?;
-        declared.record_write(log, kind, before, &stored)
+        declared.record_write_with(log, kind, || {
+            let before = before.map(|row| encode_public_json(row, &ty, &self.types_by_id)).transpose()?;
+            let stored = encode_public_json(stored, &ty, &self.types_by_id)?;
+            Ok((before, stored))
+        })
     }
 
     /// The stored row with this key, read through `target`.
