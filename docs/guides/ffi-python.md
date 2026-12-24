@@ -10,7 +10,7 @@ agent main() -> Int:
     return numbers.gcd(18, 12)
 ```
 
-Run `corvid run main.cor` with a Python-enabled CLI and a compatible Python installation. The example prints `6`. Direct imports currently run on the interpreter target. Native compilation, WebAssembly and Python source generation report this target limitation. Install third-party modules on the deployment machine in the embedded interpreter's import path. Direct imports use synchronous Python functions. Values cross the boundary by copying, and Corvid checks the returned data against the declared type. A Python exception includes the function name and traceback. The import effect list applies to each member. To deploy your own Python module, install it or include its directory on the embedded interpreter's `PYTHONPATH`. Replay can supply the recorded result even when the module is absent. For an operation whose declared trust level requires approval, use the imported function's qualified name.
+Run `corvid run main.cor` with a Python-enabled CLI and a compatible Python installation. The example prints `6`. Direct imports currently run on the interpreter target. Native compilation, WebAssembly and Python source generation report this target limitation. Install third-party modules on the deployment machine in the embedded interpreter's import path. Direct imports use synchronous Python functions. Values cross the boundary by copying, and Corvid checks the returned data against the declared type. A Python exception includes the function name and traceback. The import effect list applies to each member. Replay can supply the recorded result even when the module is absent. For an operation whose declared trust level requires approval, use the imported function's qualified name.
 
 ```corvid interp
 effect reviewed:
@@ -25,6 +25,23 @@ agent main() -> Int:
 ```
 
 The approval statement shows the module, function and argument values to the reviewer. The following call executes after acceptance. Each approval covers one invocation with those argument values in the enclosing block. Bind computed arguments to locals first when both statements should use the same result.
+
+## Your project's own Python file
+
+Write the path to import a Python file that belongs to your project:
+
+```corvid skip
+import python "./python/crunch" as crunch effects: pure:
+    fn total(values: List<Int>) -> Int
+```
+
+A string that starts with `./` or `../` is a file, found from the folder of the Corvid file that names it. You may leave out `.py`. Any other string is an installed module, such as `numpy`. You do not set `PYTHONPATH`.
+
+- `corvid check` refuses a file that is not there (`E0330`), and one outside the project (`E0344`). The project is the nearest folder with a `corvid.toml`, or the program's own folder when there is none.
+- The file can import installed modules. It cannot import another Python file beside it yet: put both in one file, or install them as a package.
+- Your file never replaces an installed module of the same name, and two files of one name in different folders stay apart.
+- `corvid build --target web` and the Dockerfile that `corvid deploy` writes include the file.
+- `corvid replay` works after the file is gone, because a replay runs no Python.
 
 ## When to use it
 

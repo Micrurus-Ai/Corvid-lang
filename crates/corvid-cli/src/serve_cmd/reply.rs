@@ -21,33 +21,52 @@ use super::{browser_asset, route_stream, ServeState};
 /// runtime, stash the agent name + args under that approval id so
 /// `/__approvals/:id/approve` can re-execute the original request.
 /// No-op for any other outcome (200 success, 403 deny, 500 error).
+///
+/// `runtime` is the one the request ran on. What it did before its
+/// `approve` was recorded under its record's key
+/// (`corvid_runtime::held_record`): the held request names that record, so
+/// each approval's run is served it. A request that did not wait for
+/// approval, or that joined the approval of the same request already
+/// waiting, never needs its record, and it is dropped, never linked.
 pub(super) fn capture_pending_invocation_if_queued(
     state: &Arc<ServeState>,
+    runtime: &corvid_runtime::Runtime,
     agent: &str,
     args: &[Value],
     outcome: &Result<Value, RunError>,
 ) {
+    let record_key = runtime.held_record().map(|record| record.key().to_string());
+    let drop_record = || {
+        if let Some(key) = &record_key {
+            state.held_requests.drop_record(key);
+        }
+    };
     let approval_id = match outcome {
         Err(RunError::Interp(e)) => match approval_queued_id(&e.kind) {
             Some(id) => id.to_string(),
-            None => return,
+            None => return drop_record(),
         },
-        _ => return,
+        // A stream may still be running, and recording; its record is left
+        // for the start-up sweep, which removes it once no request names it.
+        Ok(Value::Stream(_)) => return,
+        _ => return drop_record(),
     };
     let Some(agent) = state.ir.agents.iter().find(|candidate| candidate.name == agent) else {
         eprintln!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
-        return;
+        return drop_record();
     };
     // Startup refuses an entry point whose request could not be stored, so
     // a failure here is the store itself; the approval then answers 409
     // when decided, and the log says why.
     // A request asked again joined the approval of the one that waits;
-    // that request is held already, with its last failure if it had one.
+    // that request is held already, with its last failure if it had one,
+    // and its own record.
     if state.held_requests.is_held(&approval_id) {
-        return;
+        return drop_record();
     }
-    if let Err(error) = state.held_requests.hold(&approval_id, agent, args) {
+    if let Err(error) = state.held_requests.hold(&approval_id, agent, args, record_key.as_deref()) {
         eprintln!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
+        drop_record();
     }
 }
 

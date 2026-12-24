@@ -83,6 +83,14 @@ pub enum RuntimeError {
     /// approval queue store rather than in this RuntimeError.
     ApprovalQueued { approval_id: String },
 
+    /// An approved request, run again from its start, reached a call
+    /// before its last approved step that it did not make when it was
+    /// asked: the program, or what the call would be given, changed
+    /// (`docs/proposals/an-approval-step-runs-once-and-names-who-may-approve.md`).
+    /// The call is not made, so nothing done before the approval happens
+    /// twice. A decision, never an outage, so nothing retries past it.
+    WorkBeforeApprovalChanged { call: String },
+
     /// A durable job waits for something outside the program, such as a
     /// provider's batch (batch requests BR-2): not a failure, so the job
     /// is not retried as one. The worker releases it to run again at
@@ -283,6 +291,7 @@ impl RuntimeError {
             | Self::PythonPolicyDenied { .. }
             | Self::ApprovalDenied { .. }
             | Self::ApprovalQueued { .. }
+            | Self::WorkBeforeApprovalChanged { .. }
             | Self::JobWaiting { .. }
             | Self::BatchOutsideDurableJob { .. }
             | Self::BatchUnsupported { .. }
@@ -367,6 +376,10 @@ impl fmt::Display for RuntimeError {
             Self::ApprovalQueued { approval_id } => {
                 write!(f, "approval queued for review (id `{approval_id}`)")
             }
+            Self::WorkBeforeApprovalChanged { call } => write!(
+                f,
+                "before its last approved step, this request now calls {call} differently from when it was asked, so the call is not made a second time"
+            ),
             Self::JobWaiting { reason, .. } => write!(f, "the job is waiting: {reason}"),
             Self::BatchOutsideDurableJob { prompt } => write!(
                 f,

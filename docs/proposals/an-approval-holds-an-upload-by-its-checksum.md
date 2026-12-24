@@ -1,6 +1,6 @@
 # An approval holds an upload by its checksum
 
-**Status:** proposed 2026-12-23. One design for both servers: the built server's half is market-readiness item 282, `corvid serve`'s half is item 323.
+**Status:** built 2026-12-23, both halves. One design for both servers: the built server's half is market-readiness item 282, `corvid serve`'s half is item 323.
 
 ## The problem
 

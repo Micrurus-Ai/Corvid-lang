@@ -70,14 +70,32 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
 
     async fn run(&self, held: Self::Held, approver: Arc<granted_approval::GrantedApprover>) -> corvid_runtime::approval_decisions::Ran {
         use corvid_runtime::approval_decisions::Ran;
+        // A held upload is read back from its kept file, checked against its
+        // SHA-256 first: the run never goes ahead on other bytes.
+        let args = match self.0.held_requests.with_kept_files(held.args, &held.kept) {
+            Ok(args) => args,
+            Err(detail) => return Ran::Failed { detail },
+        };
         // The served runtime with only its approver swapped, as each request
         // gets one: the connector mode, connector calls, model wiring, caller
         // tokens, tools and policies are all the ones serve started with. A
         // fresh runtime here dropped the connector mode and the model wiring,
         // so an approved request that reached a connector or a model failed.
         let bypass_runtime = self.0.runtime.with_approver(approver.clone());
+        // Bound to what the request did, so nothing before its last
+        // approved step is done again (`corvid_runtime::held_record`). A
+        // request held by a release that kept no record runs from its
+        // start, as it did then.
+        let bypass_runtime = match &held.record_key {
+            Some(key) => bypass_runtime.with_held_record(Arc::new(corvid_runtime::held_record::HeldRecord::approved_run(
+                self.0.held_requests.call_records(),
+                key.clone(),
+                approver.clone(),
+            ))),
+            None => bypass_runtime,
+        };
         let reply = reply_encoding(self.0, &held.agent);
-        match run_ir_answering_page(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
+        match run_ir_answering_page(&self.0.ir, Some(&held.agent), args, &bypass_runtime).await {
             Ok((value, page_status)) => Ran::Answered {
                 returned_error: super::reply::returned_an_error(&value),
                 encoded: reply.encode(&value, &reply.ty),
@@ -86,6 +104,10 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
             // The run stopped at the request's next `approve`, which waits
             // for a reviewer: not a failure, and the decision says so.
             Err(_) if approver.next_step().is_some() => Ran::Failed { detail: String::new() },
+            // The run reached a call its record does not hold, before its
+            // last approved step, and was stopped there; the decision says
+            // so, and nothing is logged as a failure.
+            Err(_) if approver.work_changed().is_some() => Ran::Failed { detail: String::new() },
             // The answer and the `last_handler_error` a reviewer reads carry
             // the public sentence, never the error's own text, which may
             // hold a URL or a path; the log has it all.

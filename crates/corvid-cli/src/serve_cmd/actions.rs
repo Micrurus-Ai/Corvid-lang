@@ -463,7 +463,7 @@ async fn run_with(
     if let (Some(id), Some(log)) = (activity.as_deref(), &change_log) {
         super::activity_log::changed(state, id, &outcome, log);
     }
-    capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
+    capture_pending_invocation_if_queued(state, &runtime, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(value) if super::reply::returned_an_error(value));
     let reply = reply_encoding(state, &endpoint.agent);
     let (mut response, ended) = match outcome {

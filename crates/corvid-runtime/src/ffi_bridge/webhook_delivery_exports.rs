@@ -73,13 +73,44 @@ pub(super) fn verify_delivery(label: &str, entry: &VerifiedEntry) {
         Err(_) => BTreeMap::new(),
     };
     let route = label.split_once(' ').map_or(label, |(_, path)| path);
-    if let Err(refused) = webhook.verify(&runtime(), route, &headers, &body, super::route_runner_exports::now_ms()) {
-        println!("{}", serde_json::json!({ "error": refused.error, "detail": refused.detail }));
-        use std::io::Write;
-        let _ = std::io::stdout().flush();
-        super::process_end::end_process(super::UNAUTHENTICATED_EXIT)
+    let run = runtime();
+    match webhook.check(route, &headers, &body, super::route_runner_exports::now_ms()) {
+        Ok(verified) => verified.record(&run),
+        Err(refused) => {
+            record_refusal(&run, &refused.recorded);
+            println!("{}", serde_json::json!({ "error": refused.error, "detail": refused.detail }));
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            super::process_end::end_process(super::UNAUTHENTICATED_EXIT)
+        }
     }
     let _ = VERIFIED_BODY.set(body);
+}
+
+/// Record a refused delivery as `corvid serve` records one: not as a run,
+/// but as a line in the day's bounded record in the program's traces
+/// directory (`crate::refused_deliveries`), and this run's own trace is
+/// removed. When an operator named the one file to record this run in
+/// (`CORVID_TRACE_PATH`), there is no directory to keep a day's record
+/// in, so the refusal stays in that file. With no traces, nothing is
+/// recorded.
+fn record_refusal(run: &crate::Runtime, refused: &crate::refused_deliveries::RefusedDelivery) {
+    let tracer = run.tracer();
+    if !tracer.is_enabled() {
+        return;
+    }
+    if super::trace_path_from_env().is_some() {
+        run.emit_host_event(
+            crate::refused_deliveries::REFUSED_EVENT,
+            refused.payload(),
+        );
+        return;
+    }
+    let Some(dir) = tracer.path().parent() else { return };
+    if let Err(error) = crate::refused_deliveries::record(dir, refused, corvid_trace_schema::WRITER_NATIVE, std::time::SystemTime::now()) {
+        eprintln!("corvid: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
+    }
+    super::state::not_a_run();
 }
 
 /// The body a verified route's delivery carried, once checked.

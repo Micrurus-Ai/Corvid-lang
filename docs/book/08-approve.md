@@ -415,7 +415,15 @@ The person who asked keeps reading the address they were given. While a later st
 
 Every step follows the same rules as one approval. Each takes the route's or action's `@approval` policy and waits as long as it allows, counted from when that step was asked. The person who asked can never approve any step of their own. If the data changed and the request now reaches an earlier step with other values than were approved, it does not run, and the reviewer is told which step changed.
 
-Each approval runs the request again from its start, so what comes before an `approve` runs again each time. Do the reading and checking before your approvals and the changes after the last one, as `pay_out` does.
+### What comes before an approval is done once
+
+What a request does before an `approve` is done once, however many approvals it waits for. On `corvid serve`, every read and write of your tables, every tool call and every model call is recorded as it finishes, beside the held request. Each approval runs the request again from its start, and everything up to the step just approved is served from that record instead of being done again. A read of a table the request never writes still runs fresh: it is the request's check, so if the data changed since the reviewer looked, the reviewer is told, as above. So a row written before an `approve` is written once, a message is sent once, and a model is asked once and charged once. The answer a reviewer was shown is the one that is used. After the step just approved, the work runs, and it is recorded too: if it fails partway and the approval is approved again, only what did not finish runs again.
+
+The record is kept in the data directory with the held request, so it survives a restart. It is deleted when the last step is decided, or when the request is denied or expires. A request that joins one already waiting keeps no record of its own.
+
+If the program changed while a request waited, and the request would now do something different before a step that was approved, it is not run. The reviewer is answered `409 work_before_approval_changed`, naming the call: "before `CheckAccount`, this request now calls `Ledger.add` differently from when it was asked, so it would do it a second time. Nothing ran. Deny it, and ask again." The approval stays pending until someone denies it.
+
+Not yet: a server built with `corvid build --target=server` still runs what comes before each `approve` again on each approval. Do the reading and checking before your approvals and the changes after the last one, as `pay_out` does, until its half is built.
 
 A server built with `corvid build --target=server` answers every address here as `corvid serve` does, its pages and its JSON, steps and all.
 
