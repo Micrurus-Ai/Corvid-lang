@@ -527,6 +527,11 @@ jobs:
       - name: cargo test -p corvid-runtime --lib a_closed_trace
         run: cargo test -p corvid-runtime --lib a_closed_trace
 
+      # A native refusal names a module's file with `/` on every system;
+      # Windows writes `\` in a path, so only Windows shows a difference.
+      - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
+        run: cargo test -p corvid-driver --lib in_a_program_of_several_files
+
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine
       # library has no backend for it) once failed two nightlies before
