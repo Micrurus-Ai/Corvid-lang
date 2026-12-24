@@ -21,3 +21,7 @@
 
 - The launch checks on a pull request, and `book_snippets_compile`, which compiles the guide's example.
 - By hand: a Python exception, with and without a declared `Result`, and a wrong return type.
+
+## Not tested
+
+- The guide followed step by step by someone new to Corvid. The test compiles its Corvid example, and its shell commands were not run in order from the page.
