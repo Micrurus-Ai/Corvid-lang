@@ -88,6 +88,36 @@ async fn a_range_too_large_to_hold_is_refused_alike_on_both_engines() {
     assert!(error.to_string().contains(&sentence), "the interpreter said `{error}`");
 }
 
+/// A range a list can hold but memory cannot supply stops with the same
+/// sentence on both engines, naming the range, and a built program names
+/// the line. Before, the interpreter aborted with Rust's "memory allocation
+/// failed" and a built program exited with the C runtime's "out of memory"
+/// line, so a built server never ended the run's record. 10^18 numbers is
+/// 8 * 10^18 bytes natively and more in the interpreter: past what any
+/// machine can address, so the memory is refused when it is asked for on
+/// every system, never given and then taken away by the operating system.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_range_memory_cannot_supply_is_refused_alike_on_both_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.cor");
+    std::fs::write(&source, RANGE).unwrap();
+    let ir = compile_to_ir_with_config_at_path(RANGE, &source, None).expect("the program compiles");
+    corvid_test_paths::linked_test_tools_staticlib();
+    let binary = build_or_get_cached_native(&source, RANGE, &ir, None).expect("native build").path;
+
+    let end: i64 = 1_000_000_000_000_000_000;
+    corvid_runtime::list_size::range_length(0, end).expect("a list can hold the count");
+    let sentence = corvid_runtime::list_size::range_out_of_memory(0, end);
+    let output = Command::new(&binary).arg(end.to_string()).output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "the built program stops");
+    assert!(stderr.lines().any(|shown| shown == format!("corvid: runtime error: {sentence}, at line 3")), "{stderr}");
+    let error = run_ir_with_runtime(&ir, None, vec![Value::Int(end)], &Runtime::builder().build())
+        .await
+        .expect_err("the interpreter stops too");
+    assert!(error.to_string().contains(&sentence), "the interpreter said `{error}`");
+}
+
 // A loop over `range` itself, with a range no list holds, stopped after
 // three passes; a range that ends at the largest `Int`; and a body that
 // sets the loop's variable, which the next pass does not see.

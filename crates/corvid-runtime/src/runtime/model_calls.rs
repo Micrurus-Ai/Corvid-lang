@@ -44,6 +44,17 @@ impl Runtime {
                 .await
                 .map_err(|error| failed(format!("the model's run was interrupted: {error}")))?
                 .map_err(|error| failed(error.to_string()))?;
+            // A NaN or an infinity has no place in a program's `Float`: the
+            // reply is unusable, and `try` can ask again.
+            if let Some((output, position)) = first_number_not_finite(&produced) {
+                return Err(RuntimeError::LocalModelUnusable {
+                    model: model.to_string(),
+                    message: format!(
+                        "its output {} holds a number that is not finite at position {position}, which no Float can hold",
+                        output + 1
+                    ),
+                });
+            }
             Ok::<Vec<serde_json::Value>, RuntimeError>(produced.iter().map(TensorValue::to_json).collect())
         };
         let outputs: Vec<serde_json::Value> = match self.replay_source()? {
@@ -74,6 +85,19 @@ impl Runtime {
             .map(|output| TensorValue::from_json(output).map_err(|error| failed(format!("a recorded output is not a tensor: {error}"))))
             .collect()
     }
+}
+
+/// The first output, counted from 0, holding a `Float` element that is NaN
+/// or an infinity, and that element's position in it.
+fn first_number_not_finite(outputs: &[TensorValue]) -> Option<(usize, usize)> {
+    outputs.iter().enumerate().find_map(|(output, tensor)| {
+        let position = match &tensor.data {
+            corvid_models::TensorData::Float32(values) => values.iter().position(|x| !x.is_finite()),
+            corvid_models::TensorData::Float64(values) => values.iter().position(|x| !x.is_finite()),
+            _ => None,
+        };
+        position.map(|position| (output, position))
+    })
 }
 
 impl Runtime {

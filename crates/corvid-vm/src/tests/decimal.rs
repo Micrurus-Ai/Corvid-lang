@@ -162,13 +162,14 @@ agent main(divisor: Int) -> Decimal:
     assert!(error.to_string().contains("division by zero"), "got {error}");
 }
 
+/// The NaN `to_decimal` refuses cannot be made: the division stops first.
 #[tokio::test]
-async fn float_to_decimal_traps_on_nan() {
+async fn a_nan_for_to_decimal_cannot_be_made() {
     let src = "\
 agent main() -> Decimal:
     nan = 0.0 / 0.0
     return nan.to_decimal()
 ";
-    let error = run_main(src).await.expect_err("NaN has no Decimal value");
-    assert!(error.to_string().contains("NaN"), "got {error}");
+    let error = run_main(src).await.expect_err("the division stops");
+    assert_eq!(error.kind.to_string(), "arithmetic error: division by zero: `0.0 / 0.0`");
 }

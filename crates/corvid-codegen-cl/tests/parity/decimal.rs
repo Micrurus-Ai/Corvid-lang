@@ -275,13 +275,16 @@ agent main() -> Decimal:
 "#,
         "places must be between 0 and 28, got 29",
     );
-    assert_parity_trap(
+    // A program cannot make the NaN `to_decimal` refuses: the division
+    // that would have made it stops first.
+    assert_parity_stop(
         r#"
 agent main() -> Decimal:
-    nan = 0.0 / 0.0
+    zero = 0.0
+    nan = zero / zero
     return nan.to_decimal()
 "#,
-        "a Float that is NaN or infinite has no Decimal value",
+        "division by zero: `0.0 / 0.0`",
     );
 }
 

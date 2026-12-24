@@ -468,14 +468,34 @@ agent main() -> Bool:
         assert!(out.status.success(), "{target}: {}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "true");
     }
-    for expression in ["9223372036854775808.0.to_int_truncated()", "(-9223372036854777856.0).ceil()", "(huge - huge).round()", "huge.floor()"] {
-        let program = format!("agent main() -> Int:\n    huge = 9223372036854775808.0\n    for i in [1, 2, 3, 4, 5]:\n        huge = huge * huge\n    return {expression}\n");
+    // A finite `Float` past the `Int` range stops the conversion.
+    for expression in ["9223372036854775808.0.to_int_truncated()", "(-9223372036854777856.0).ceil()"] {
+        let program = format!("agent main() -> Int:\n    return {expression}\n");
         std::fs::write(&main, program).unwrap();
         for target in ["interp", "native"] {
             let out = Command::new(env!("CARGO_BIN_EXE_corvid"))
                 .args(["run", "--target", target]).arg(&main).output().unwrap();
             let message = String::from_utf8_lossy(&out.stderr);
             assert!(!out.status.success() && message.contains("within Int range"), "{target} {expression}: {message}");
+        }
+    }
+    // An infinity or a NaN no longer reaches a conversion: squaring past
+    // the largest `Float` stops at the multiply, on both engines, with one
+    // sentence (float arithmetic stops on NaN or an infinity). The
+    // conversions' own refusal of a value that is not finite stays, for a
+    // host that passes one to a built library.
+    for expression in ["(huge - huge).round()", "huge.floor()"] {
+        let program = format!("agent main() -> Int:\n    huge = 9223372036854775808.0\n    for i in [1, 2, 3, 4, 5]:\n        huge = huge * huge\n    return {expression}\n");
+        std::fs::write(&main, program).unwrap();
+        for target in ["interp", "native"] {
+            let out = Command::new(env!("CARGO_BIN_EXE_corvid"))
+                .args(["run", "--target", target]).arg(&main).output().unwrap();
+            let message = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                !out.status.success()
+                    && message.contains("Float overflow: `2.7430620343968443e303 * 2.7430620343968443e303` does not fit in a Float"),
+                "{target} {expression}: {message}"
+            );
         }
     }
 }

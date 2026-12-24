@@ -8,4 +8,4 @@
 
 A built program adds the line. Before, the interpreter crashed while allocating, and a built program aborted with no message.
 
-A range that a list could hold but the machine's memory cannot is not covered yet. Neither is a `for` loop over a range: it still builds the whole list before it starts.
+A range that a list could hold but no machine could supply memory for is covered too, since the same day: see [a range memory cannot supply](2026-12-24-a-range-memory-cannot-supply-is-refused-by-name.md). A `for` loop over a range still builds the whole list before it starts.

@@ -31,7 +31,7 @@ pub(super) use operand::{
     lower_container_maybe_borrowed, lower_string_binop_with_ownership,
     lower_string_operand_maybe_borrowed,
 };
-pub(super) use overflow::{trap_if, trap_if_kind, with_overflow_trap};
+pub(super) use overflow::{record_float_answer, trap_if, trap_if_kind, with_overflow_trap};
 pub(super) use scalar_call::combine_text_scalar_values;
 pub(super) use refinement::{hold_parameter_refinement, hold_refinement};
 pub(super) use try_propagate::{lower_try_propagate_option, lower_try_propagate_result};
@@ -293,6 +293,92 @@ fn find_in_map(
     Ok(result)
 }
 
+/// Whether `expr` is a tree of `+`, `-`, `*`, `/` and `%` giving plain
+/// `Float`s, whose leaves are only literals and locals of plain `Int` or
+/// `Float` type. Working such a tree out runs nothing a program can see
+/// and gives the same answers every time, so its answers can be tested
+/// once at its root and, only when that fails, worked out again with each
+/// operation tested.
+fn pure_float_tree(expr: &IrExpr) -> bool {
+    let IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, left, right } = &expr.kind else {
+        return false;
+    };
+    let leaf_or_tree = |operand: &IrExpr| match operand.kind {
+        IrExprKind::Literal(_) | IrExprKind::Local { .. } => matches!(operand.ty, Type::Int | Type::Float),
+        _ => pure_float_tree(operand),
+    };
+    expr.ty == Type::Float && leaf_or_tree(left) && leaf_or_tree(right)
+}
+
+/// At the root of a pure `Float` tree (`pure_float_tree`), after it is
+/// lowered: one test of the tree's running sum, which is NaN exactly when
+/// one of its answers is not a finite number. Only on that cold path does
+/// the runtime work the tree out again from its leaves
+/// (`corvid_float_tree_failed`), with the interpreter's arithmetic, and
+/// stop naming the first operation that failed and its values. The cold
+/// path reads only the leaves (locals and literals), so nothing the hot
+/// path computed is kept alive for it; working the tree out again in
+/// compiled code would let the optimizer reuse the hot answers instead.
+#[allow(clippy::too_many_arguments)]
+fn lower_float_tree_test(
+    builder: &mut FunctionBuilder,
+    tree: &IrExpr,
+    sum: ClValue,
+    current_return_ty: &Type,
+    env: &HashMap<LocalId, (Variable, clir::Type)>,
+    func_ids_by_def: &HashMap<DefId, FuncId>,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+) -> Result<(), CodegenError> {
+    let not_finite = builder.ins().fcmp(FloatCC::Unordered, sum, sum);
+    let failure = builder.create_block();
+    let success = builder.create_block();
+    builder.ins().brif(not_finite, failure, &[], success, &[]);
+    builder.set_cold_block(failure);
+    builder.switch_to_block(failure);
+    builder.seal_block(failure);
+    let mut leaves: Vec<&IrExpr> = Vec::new();
+    let mut program = String::new();
+    write_float_tree_program(tree, runtime, &mut leaves, &mut program);
+    let slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8 * leaves.len() as u32, 3));
+    for (index, leaf) in leaves.iter().enumerate() {
+        let mut value = lower_expr(builder, leaf, current_return_ty, env, func_ids_by_def, module, runtime)?;
+        if builder.func.dfg.value_type(value) != F64 {
+            value = builder.ins().fcvt_from_sint(F64, value);
+        }
+        builder.ins().stack_store(value, slot, (8 * index) as i32);
+    }
+    let program = super::prompt::emit_string_const(builder, module, runtime, &program, tree.span)?;
+    let leaves_at = builder.ins().stack_addr(I64, slot, 0);
+    let count = builder.ins().iconst(I64, leaves.len() as i64);
+    let failed = module.declare_func_in_func(runtime.float_tree_failed, builder.func);
+    builder.ins().call(failed, &[program, leaves_at, count]);
+    // The call stops the run: one of the tree's operations failed.
+    builder.ins().trap(clir::TrapCode::INTEGER_OVERFLOW);
+    builder.switch_to_block(success);
+    builder.seal_block(success);
+    Ok(())
+}
+
+/// `tree` as the program `corvid_float_tree_failed` reads, in the order it
+/// runs: `l<n>` for each leaf (collected into `leaves`) and
+/// `<operator>:<line>` for each operation.
+fn write_float_tree_program<'a>(tree: &'a IrExpr, runtime: &RuntimeFuncs, leaves: &mut Vec<&'a IrExpr>, program: &mut String) {
+    use std::fmt::Write;
+    match &tree.kind {
+        IrExprKind::BinOp { op, left, right } => {
+            write_float_tree_program(left, runtime, leaves, program);
+            write_float_tree_program(right, runtime, leaves, program);
+            let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, tree.span.start) } else { 0 };
+            let _ = write!(program, "{}:{line} ", corvid_ast::float_arith::symbol(*op));
+        }
+        _ => {
+            let _ = write!(program, "l{} ", leaves.len());
+            leaves.push(tree);
+        }
+    }
+}
+
 pub(super) fn lower_expr(
     builder: &mut FunctionBuilder,
     expr: &IrExpr,
@@ -505,7 +591,10 @@ pub(super) fn lower_expr(
                 FloatAbs => builder.ins().fabs(number),
                 FloatMin => float_call(builder, module, runtime.float_min, number, other()),
                 FloatMax => float_call(builder, module, runtime.float_max, number, other()),
-                FloatPow => float_call(builder, module, runtime.float_pow, number, other()),
+                FloatPow => {
+                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    call(builder, module, runtime.float_pow, &[number, other(), line])
+                }
                 _ => unreachable!("checked by native_number_method"),
             })
         }
@@ -607,7 +696,7 @@ pub(super) fn lower_expr(
             let data = module.declare_data_in_func(*info, builder.func);
             let info = builder.ins().symbol_value(I64, data);
             let range = module.declare_func_in_func(runtime.list_range, builder.func);
-            let call = builder.ins().call(range, &[start, end, info]);
+            let call = builder.ins().call(range, &[start, end, info, line]);
             Ok(builder.inst_results(call)[0])
         }
         // `list.reverse()`: the list's slots change places where it is.
@@ -1363,15 +1452,36 @@ pub(super) fn lower_expr(
                     }
                 }
             }
-            let l = lower_expr(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
-            let r = lower_expr(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
-            // An integer operation the expansion hoisted in a library holds
-            // its failure instead of trapping (library failures LF-3).
-            if runtime.outage_plan.library && expr.ty == Type::Int {
-                runtime.arith_held.set(runtime.outage_checked.replace(false));
+            // A pure tree of `Float` arithmetic tests its answers once, at
+            // its root, not after each operation (float arithmetic stops
+            // on NaN or an infinity). Not in a library, where each
+            // operation is hoisted and held on its own.
+            let root = !runtime.outage_plan.library
+                && runtime.float_tree_sum.borrow().is_none()
+                && pure_float_tree(expr);
+            if root {
+                *runtime.float_tree_sum.borrow_mut() = Some(None);
             }
-            let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;
-            runtime.arith_held.set(false);
+            let lowered = (|| {
+                let l = lower_expr(builder, left, current_return_ty, env, func_ids_by_def, module, runtime)?;
+                let r = lower_expr(builder, right, current_return_ty, env, func_ids_by_def, module, runtime)?;
+                // An `Int` or `Float` operation the expansion hoisted in a
+                // library holds its failure instead of trapping (library
+                // failures LF-3).
+                if runtime.outage_plan.library && matches!(expr.ty, Type::Int | Type::Float) {
+                    runtime.arith_held.set(runtime.outage_checked.replace(false));
+                }
+                let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;
+                runtime.arith_held.set(false);
+                Ok::<_, CodegenError>((l, r, result))
+            })();
+            if root {
+                let sum = runtime.float_tree_sum.borrow_mut().take().flatten();
+                if let (Ok(_), Some(sum)) = (&lowered, sum) {
+                    lower_float_tree_test(builder, expr, sum, current_return_ty, env, func_ids_by_def, module, runtime)?;
+                }
+            }
+            let (l, r, result) = lowered?;
             if is_refcounted_type(&left.ty) {
                 emit_release(builder, module, runtime, l);
             }
