@@ -56,7 +56,7 @@ def main() -> int:
         "compilerOptions": {
             "strict": True, "noEmit": True, "target": "es2022", "module": "esnext", "moduleResolution": "bundler",
             "allowImportingTsExtensions": True, "lib": ["es2023", "dom", "dom.iterable"], "types": [], "skipLibCheck": True,
-            "paths": {"@corvid/client": [CORVID_CLIENT.as_posix()]},
+            "paths": {"@corvid-lang/client": [CORVID_CLIENT.as_posix()]},
         },
         "files": ["../watch.ts"],
     }

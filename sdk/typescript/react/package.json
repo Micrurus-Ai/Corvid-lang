@@ -1,7 +1,7 @@
 {
-  "name": "@corvid/react",
+  "name": "@corvid-lang/react",
   "version": "0.1.0",
-  "description": "Optional React hooks over a Corvid application — useCorvidAgent, useCorvidRouteStream, useCorvidStream, useCorvidApprovals, useCorvidPaginated. Generic implementations specialized by the types `corvid contract ts-client` generates, built on @corvid/client.",
+  "description": "Optional React hooks over a Corvid application — useCorvidAgent, useCorvidRouteStream, useCorvidStream, useCorvidApprovals, useCorvidPaginated. Generic implementations specialized by the types `corvid contract ts-client` generates, built on @corvid-lang/client.",
   "type": "module",
   "main": "src/index.ts",
   "types": "src/index.ts",
@@ -18,7 +18,7 @@
     "src"
   ],
   "peerDependencies": {
-    "@corvid/client": "*",
+    "@corvid-lang/client": "*",
     "react": ">=18"
   },
   "devDependencies": {

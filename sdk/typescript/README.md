@@ -7,7 +7,7 @@ glue**.
 
 ## Two pieces
 
-- **`@corvid/client`** (`client/`) — the generic transport, shipped once
+- **`@corvid-lang/client`** (`client/`) — the generic transport, shipped once
   and reused by every app. It owns the cross-cutting behavior:
   - session-cookie auth (`credentials: "include"`), the
     `/auth/{provider}/login|logout|session` helpers, and the CSRF token
@@ -24,7 +24,7 @@ glue**.
   `corvid contract ts-client`. `types.ts` is one `interface` per record
   and a discriminated union per sum/error type (with a `…Meta` map for
   `@status`/`@ui`); `api.ts` is a thin, typed `Api` class with one method
-  per `action`, delegating to `@corvid/client`. A public agent gets no
+  per `action`, delegating to `@corvid-lang/client`. A public agent gets no
   method: a client reaches the backend only through what the source
   declares callable. Nothing cross-cutting is regenerated —
   upgrades to streaming, approvals, grounding, or pagination happen in
@@ -32,7 +32,7 @@ glue**.
 
 ## Installing the client
 
-`@corvid/client` is not on npm yet. Build it in a copy of this repository, then install the folder in your project:
+`@corvid-lang/client` is not on npm yet. Build it in a copy of this repository, then install the folder in your project:
 
 ```bash
 (cd /path/to/Corvid-lang/sdk/typescript/client && npm ci && npm run build)
@@ -48,7 +48,7 @@ corvid contract ts-client src/main.cor --out sdk/generated
 ```
 
 ```ts
-import { CorvidClient } from "@corvid/client";
+import { CorvidClient } from "@corvid-lang/client";
 import { Api } from "./sdk/generated/api";
 
 const api = new Api(new CorvidClient({ baseUrl: "https://api.example.com" }));
@@ -94,12 +94,12 @@ Verified webhook routes are callable by their provider and have no generated met
 
 ## React hooks (optional)
 
-`@corvid/react` (`react/`) layers idiomatic hooks over the same client
+`@corvid-lang/react` (`react/`) layers idiomatic hooks over the same client
 and the generated `Api`. The hooks are generic — the generated method
 signatures specialize them at the call site:
 
 ```tsx
-import { useCorvidAgent, useCorvidRouteStream, useCorvidPaginated } from "@corvid/react";
+import { useCorvidAgent, useCorvidRouteStream, useCorvidPaginated } from "@corvid-lang/react";
 import { Api } from "./sdk/generated/api";
 
 const api = new Api(client);
@@ -146,13 +146,13 @@ A replacement call and unmount both release the active request.
 
 ### Prototype components (optional)
 
-`@corvid/react` also ships headless-ish scaffolding components for
+`@corvid-lang/react` also ships headless-ish scaffolding components for
 standing up an admin panel or demo fast — **not** polished product UI.
 They accept `className` for restyling and specialize with the generated
 types:
 
 ```tsx
-import { CorvidAgentForm, CorvidSignIn, CorvidStream } from "@corvid/react";
+import { CorvidAgentForm, CorvidSignIn, CorvidStream } from "@corvid-lang/react";
 
 <CorvidSignIn client={client} providers={["google", "github"]} />
 <CorvidAgentForm

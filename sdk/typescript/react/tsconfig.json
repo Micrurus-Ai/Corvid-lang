@@ -11,7 +11,7 @@
     "declaration": true,
     "isolatedModules": true,
     "paths": {
-      "@corvid/client": ["../client/src/index.ts"]
+      "@corvid-lang/client": ["../client/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]

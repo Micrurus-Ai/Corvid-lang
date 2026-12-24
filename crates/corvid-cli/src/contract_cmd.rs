@@ -446,7 +446,7 @@ fn out_is_a_directory(out_dir: &Path, files: &str) -> bool {
 }
 
 /// Slice 51l — generate the TypeScript client (`types.ts` + `api.ts`)
-/// into `out_dir`. The generated code delegates to `@corvid/client`.
+/// into `out_dir`. The generated code delegates to `@corvid-lang/client`.
 pub fn run_ts_client(file: Option<&Path>, out_dir: &Path) -> Result<u8> {
     if !out_is_a_directory(out_dir, "`types.ts` and `api.ts`") {
         return Ok(1);
@@ -467,7 +467,7 @@ pub fn run_ts_client(file: Option<&Path>, out_dir: &Path) -> Result<u8> {
         println!("wrote {} ({} bytes)", path.display(), gf.contents.len());
     }
     println!(
-        "generated TypeScript client for {} agent(s), {} prompt(s), {} type(s) — import the shipped `@corvid/client` package for the transport",
+        "generated TypeScript client for {} agent(s), {} prompt(s), {} type(s) — import the shipped `@corvid-lang/client` package for the transport",
         contract.agents.len(),
         contract.prompts.len(),
         contract.types.len(),
@@ -521,7 +521,7 @@ pub fn run_generate_sdk(
         contract.agents.len(),
         match lang {
             SdkLanguage::TypeScript =>
-                "import `@corvid/client` (and `@corvid/react` for hooks) for the transport.",
+                "import `@corvid-lang/client` (and `@corvid-lang/react` for hooks) for the transport.",
             SdkLanguage::Python => "import CorvidClient and your models from models.py.",
             _ => "typed models track the contract; the transport is a scaffold to extend.",
         }
@@ -529,14 +529,14 @@ pub fn run_generate_sdk(
     Ok(0)
 }
 
-const REACT_HOOKS_EXAMPLE: &str = r#"// Example: driving the generated Api with @corvid/react hooks.
+const REACT_HOOKS_EXAMPLE: &str = r#"// Example: driving the generated Api with @corvid-lang/react hooks.
 //
 // The hooks are generic — the generated method signatures specialize
 // them, so `result.data` is the agent's exact return type with no
 // annotation. Replace `classify` / `chat` / `browse` with your app's
 // declared action names (see ./api.ts).
-import { CorvidClient } from "@corvid/client";
-import { useCorvidAgent, useCorvidRouteStream, useCorvidPaginated } from "@corvid/react";
+import { CorvidClient } from "@corvid-lang/client";
+import { useCorvidAgent, useCorvidRouteStream, useCorvidPaginated } from "@corvid-lang/react";
 import { Api } from "./api";
 
 export function useApp(client: CorvidClient) {

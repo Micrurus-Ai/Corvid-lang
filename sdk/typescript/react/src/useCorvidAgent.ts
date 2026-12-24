@@ -5,7 +5,7 @@
 // specialize the hook automatically. Nothing here is per-app.
 
 import { useCallback, useRef, useState } from "react";
-import { CorvidError, type AgentEvent, type AgentStream } from "@corvid/client";
+import { CorvidError, type AgentEvent, type AgentStream } from "@corvid-lang/client";
 
 export interface AgentState<T> {
   /** The most recent result, or null before the first success. */

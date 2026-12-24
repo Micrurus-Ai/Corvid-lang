@@ -1,5 +1,5 @@
 {
-  "name": "@corvid/client",
+  "name": "@corvid-lang/client",
   "version": "0.1.0",
   "description": "The TypeScript client for Corvid apps: typed calls to an app's actions and routes, streams, sign-in, typed errors and pages of results. `corvid contract ts-client` writes the part that is specific to your app.",
   "keywords": ["corvid", "client", "typescript", "sse", "typed-api"],
