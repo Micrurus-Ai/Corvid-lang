@@ -1247,6 +1247,11 @@ jobs:
           CORVID_REQUIRE_WATCHLIST_TOOLS: '1'
         run: cargo test -p corvid-cli --test market_watchlist -- --nocapture
 
+      # Packs `sdk/typescript/client` as npm would publish it, and installs
+      # the packed file into a new project. It publishes nothing.
+      - name: The TypeScript client installs from its package
+        run: python scripts/verify_client_package.py --cli target/debug/corvid
+
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static
     # type-level analysis over multi-hop AI workflows; the drift
