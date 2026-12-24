@@ -1,4 +1,4 @@
-//! What a built server's traces record about a `verified` route's
+//! What each server's traces record about a `verified` route's
 //! deliveries (`docs/proposals/a-webhook-check-is-traced-alike.md`).
 //!
 //! A verified delivery's check is recorded in the run that handles it,
@@ -9,10 +9,8 @@
 //! record is bounded: past its daily cap the file stops growing and one
 //! line counts the rest.
 //!
-//! This runs on the built server. `corvid serve` records the same way once
-//! its half is built; until then its server runtime records no delivery,
-//! and `a_verified_webhook_answers_alike_on_both_servers` compares the
-//! answers only (market-readiness item 280).
+//! The same program runs on `corvid serve` and on the built server, and
+//! each is held to the same record.
 
 mod serve_support;
 
@@ -72,8 +70,23 @@ fn host_events(path: &Path) -> Vec<(String, serde_json::Value)> {
 fn a_built_server_records_a_verified_check_in_its_run_and_refusals_in_one_bounded_file() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    records_a_verified_check_in_its_run_and_refusals_in_one_bounded_file(serve_support::built_server(dir.path()));
+}
+
+#[test]
+fn corvid_serve_records_a_verified_check_in_its_run_and_refusals_in_one_bounded_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command
+        .args(["serve", "main.cor", "--listen", "127.0.0.1:0"])
+        .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
+        .current_dir(dir.path());
+    records_a_verified_check_in_its_run_and_refusals_in_one_bounded_file(command);
+}
+
+fn records_a_verified_check_in_its_run_and_refusals_in_one_bounded_file(mut command: std::process::Command) {
     let traces = tempfile::tempdir().unwrap();
-    let mut command = serve_support::built_server(dir.path());
     command.env("GITHUB_WEBHOOK_SECRET", KEY).env("CORVID_TEST_TRACE_DIR", traces.path()).stderr(Stdio::null());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 

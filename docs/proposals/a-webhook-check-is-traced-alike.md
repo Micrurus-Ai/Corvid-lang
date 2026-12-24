@@ -96,14 +96,15 @@ recorded in a day's bounded record, not as a run."
 
 ## Slices
 
-- [ ] Shared part and the built server's half (this change): the record,
+- [x] Shared part and the built server's half: the record,
   the check returning what to record, the built server recording both,
   a test that sends many bad deliveries and checks the directory stays
   bounded and never holds the payload or the signature.
-- [ ] Serve's half (the serve side): record the verified event in the
-  request's run and the refusal through the same function, and extend
+- [x] Serve's half: record the verified event in the request's run and
+  the refusal through the same function, and extend
   `a_verified_webhook_answers_alike_on_both_servers` to compare the two
-  servers' records.
+  servers' records. Built 2026-12-24; serve's old `verify`, which
+  recorded on a runtime whose events reached no trace, is removed.
 
 Out of scope: a refusal on a route that is not `verified` (a failed
 sign-in, a bad body) is unchanged.
