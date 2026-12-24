@@ -734,9 +734,15 @@ pub(super) fn eval_builtin_method(
             // A range more than a list can hold is refused before it is
             // built, by the rule and sentence a built program uses
             // (`list_size`).
-            corvid_runtime::list_size::range_length(start, end)
+            let count = corvid_runtime::list_size::range_length(start, end)
                 .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span))?;
-            let items: Vec<Value> = (start..end).map(Value::Int).collect();
+            // Memory the system refuses stops the run with the sentence a
+            // built program gives, never an abort.
+            let mut items: Vec<Value> = Vec::new();
+            items.try_reserve_exact(count as usize).map_err(|_| {
+                InterpError::new(InterpErrorKind::Other(corvid_runtime::list_size::range_out_of_memory(start, end)), span)
+            })?;
+            items.extend((start..end).map(Value::Int));
             Ok(Value::List(crate::value::ListValue::new(items)))
         }
 

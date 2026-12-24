@@ -607,7 +607,7 @@ pub(super) fn lower_expr(
             let data = module.declare_data_in_func(*info, builder.func);
             let info = builder.ins().symbol_value(I64, data);
             let range = module.declare_func_in_func(runtime.list_range, builder.func);
-            let call = builder.ins().call(range, &[start, end, info]);
+            let call = builder.ins().call(range, &[start, end, info, line]);
             Ok(builder.inst_results(call)[0])
         }
         // `list.reverse()`: the list's slots change places where it is.

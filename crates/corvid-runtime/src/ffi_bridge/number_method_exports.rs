@@ -44,6 +44,15 @@ pub extern "C" fn corvid_range_length(start: i64, end: i64, line: i64) -> i64 {
     crate::list_size::range_length(start, end).unwrap_or_else(|sentence| failed(sentence, line))
 }
 
+/// `range(start, end)` a list could hold but memory could not supply:
+/// called by `corvid_list_range` in the C runtime when the system refuses
+/// the list's memory, it stops the program with the interpreter's sentence
+/// (`crate::list_size::range_out_of_memory`), then the line.
+#[no_mangle]
+pub extern "C" fn corvid_range_out_of_memory(start: i64, end: i64, line: i64) {
+    failed(crate::list_size::range_out_of_memory(start, end), line)
+}
+
 #[no_mangle]
 pub extern "C" fn corvid_int_abs(n: i64, line: i64) -> i64 {
     match crate::number_methods::int_abs(n) {
