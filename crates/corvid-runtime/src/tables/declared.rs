@@ -34,6 +34,11 @@ pub struct DeclaredTable {
     pub unique: Vec<Vec<String>>,
     /// `table Chunk grounded:`: a row read from it is grounded by itself.
     pub grounded: bool,
+    /// The declared model of each embedding column, in [`Self::columns`]
+    /// order, `None` for every other column: a built program's vector is
+    /// stored with that model's identity and read back only for it.
+    #[serde(default)]
+    pub embedding_models: Vec<Option<String>>,
     pub database: DeclaredDatabase,
 }
 
@@ -65,6 +70,7 @@ impl DeclaredTable {
             nullable: record.fields.iter().map(|field| column_kind(&field.ty).1).collect(),
             unique: table.unique.clone(),
             grounded: table.grounded,
+            embedding_models: record.fields.iter().map(|field| embedding_model(&field.ty)).collect(),
             database: DeclaredDatabase {
                 name: table.database.name.clone(),
                 engine: table.database.engine.clone(),
@@ -119,6 +125,12 @@ impl DeclaredTable {
             log.mark_unrestorable(format!("table `{}` has `Secret` columns, which undo cannot restore", self.name));
             return Ok(());
         }
+        // An embedding has no public JSON, so the row could not be written
+        // back from the log.
+        if self.kinds.iter().any(|kind| matches!(kind, ColumnKind::Embedding { .. })) {
+            log.mark_unrestorable(format!("table `{}` has `Embedding` columns, which undo cannot restore yet", self.name));
+            return Ok(());
+        }
         let after = stored
             .get(corvid_ast::TableDecl::REVISION_FIELD)
             .and_then(serde_json::Value::as_i64)
@@ -149,6 +161,20 @@ pub fn column_kinds(record: &IrType) -> Vec<ColumnKind> {
     record.fields.iter().map(|field| column_kind(&field.ty).0).collect()
 }
 
+/// The declared model of a field stored as an embedding column: an
+/// `Embedding<m>` or an `Option<Embedding<m>>`, as [`column_kind`] decides.
+pub fn embedding_model(ty: &corvid_types::Type) -> Option<String> {
+    use corvid_types::Type;
+    match ty {
+        Type::Tainted(inner) | Type::Uncertain(inner) | Type::Option(inner) => match column_kind(ty).0 {
+            ColumnKind::Embedding { .. } => embedding_model(inner),
+            _ => None,
+        },
+        Type::Embedding(of) => Some(of.model.clone()),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DeclaredDatabase, DeclaredTable};
@@ -164,6 +190,7 @@ mod tests {
             nullable: vec![false, false, true, false],
             unique: vec![vec!["copies".into()]],
             grounded: true,
+            embedding_models: Vec::new(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: engine.into(),

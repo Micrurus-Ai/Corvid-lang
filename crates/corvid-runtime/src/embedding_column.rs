@@ -150,6 +150,29 @@ fn identity_prefix(identity: &str) -> Result<[u8; IDENTITY_BYTES], String> {
     Ok(prefix)
 }
 
+/// The column value a vector of the model `model` (identity `identity`)
+/// is stored as: its numbers with that identity. The one way a vector is
+/// written to a column, whichever engine holds it.
+pub fn column_value(model: &str, identity: &str, vector: &corvid_models::TensorValue) -> Result<crate::db::DbValue, String> {
+    let corvid_models::TensorData::Float32(values) = &vector.data else {
+        return Err(format!("a `{model}` embedding holds numbers that are not 32-bit floats"));
+    };
+    Ok(crate::db::DbValue::Bytes(encode(identity, values)?))
+}
+
+/// The vector a column of the model `model` (identity `identity`,
+/// `embeds: dimension`) stored: Corvid's stored form on SQLite, checked
+/// against the model, or pgvector's text form on PostgreSQL, whose model
+/// was checked on the column. The one way a vector is read back.
+pub fn vector_from_column(model: &str, identity: &str, dimension: u32, column: crate::db::DbValue) -> Result<corvid_models::TensorValue, String> {
+    let values = match column {
+        crate::db::DbValue::Text(text) => parse_vector_text(&text, model, dimension)?,
+        crate::db::DbValue::Bytes(bytes) => decode(&bytes, model, identity, dimension)?,
+        other => return Err(format!("the database holds {other:?} where a `{model}` embedding belongs")),
+    };
+    corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
