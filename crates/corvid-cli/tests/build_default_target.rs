@@ -22,8 +22,8 @@ fn the_python_target_is_retired_with_its_reason() {
     assert!(!dir.path().join("target").join("py").exists(), "nothing is written");
 }
 
-/// A query native code cannot run yet (`nearest`, which needs a stored
-/// `Embedding`) is refused by the default build, which names the reason,
+/// A query native code cannot run yet (`nearest`, whose ranking native
+/// code does not run yet) is refused by the default build, which names the reason,
 /// where the Python default used to write a partial translation.
 #[test]
 fn the_default_build_is_native_and_refuses_what_native_cannot_compile() {
@@ -38,7 +38,7 @@ fn the_default_build_is_native_and_refuses_what_native_cannot_compile() {
     assert!(!dir.path().join("target").join("py").exists(), "no Python is written: {text}");
     assert!(!text.contains("built:"), "{text}");
     assert!(
-        text.contains("program asks table `Passage` for `nearest`, which runs on the interpreter for now (`corvid run --target interp`): native code does not store an `Embedding` yet (in `closest`, line 19)"),
+        text.contains("program asks table `Passage` for `nearest`, which runs on the interpreter for now (`corvid run --target interp`): native code does not rank a `nearest` search yet (in `closest`, line 19)"),
         "the refusal names the query, the part not held, what runs it, and where: {text}"
     );
     assert!(text.contains("main.cor:19:12"), "the diagnostic points at the query: {text}");

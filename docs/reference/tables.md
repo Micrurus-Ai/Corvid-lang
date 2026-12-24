@@ -1072,9 +1072,11 @@ database's folder.
 MySQL is not built yet, nor all of the native target. A built program
 reads and writes a table's rows (`get`, `insert`, `add`, `save`, `delete`),
 runs its queries and their totals, `atomic:` blocks and a `try` around a
-table operation, and seals and opens its `Secret` columns as `corvid run`
-does. Three things are refused by name and run on the interpreter: a
-`grounded` table, a column holding an `Embedding` or a `Grounded` value,
-and `nearest`.
+table operation, seals and opens its `Secret` columns, and stores and reads
+its `Embedding` columns, as `corvid run` does. A row either engine wrote is
+read by the other. Three things are refused by name and run on the
+interpreter: a `grounded` table, a column holding a `Grounded` value, and
+`nearest`. `nearest` comes next, through the same ranking the interpreter
+uses ([embedding columns in a built program](../proposals/embedding-columns-in-built-programs.md)).
 The work is on the [backend and AI roadmap](../backend-ai-roadmap.md), and
 the design is in [typed persistence](../proposals/typed-persistence.md).

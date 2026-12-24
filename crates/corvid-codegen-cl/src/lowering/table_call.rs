@@ -165,10 +165,11 @@ fn call_table(
         if let Some(field) = added_fields.get(index) {
             super::expr::hold_refinement(builder, module, runtime, &table.name, field, value, false, arg.span)?;
         }
-        // A value holding a `Secret` is a row with a sealed column, written
-        // with each secret's text for the runtime to seal.
+        // A value holding a `Secret` or an `Embedding` is a row with a
+        // sealed or an embedding column, written with each secret's text
+        // and each vector, for the runtime to store.
         let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
-        let encoded_value = if !super::public_json::native_json_encodable_type(&arg.ty, &types) && super::public_json::native_form_with_secrets(&arg.ty, &types) {
+        let encoded_value = if !super::public_json::native_json_encodable_type(&arg.ty, &types) && super::public_json::native_table_row_form(&arg.ty, &types) {
             lower_stored_encode(builder, module, runtime, &arg.ty, value, arg.span)?
         } else {
             lower_json_encode(builder, module, runtime, &arg.ty, value, arg.span)?

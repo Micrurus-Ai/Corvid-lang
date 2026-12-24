@@ -200,3 +200,13 @@ fn a_calc_rule_is_carried_by_name_and_still_refused_when_decoded() {
     let refused = crate::refinement_violation("$.sku", field, &json!("SKU-123456")).expect("a decoder cannot run the rule");
     assert!(refused.to_string().contains("valid_sku"), "{refused}");
 }
+
+/// A built program's table row may hold an embedding, so its plan names
+/// the model, its length and its identity, and reads them back.
+#[test]
+fn an_embedding_reads_back_with_its_model() {
+    let embedding = Type::Option(Box::new(Type::Embedding(corvid_types::EmbeddingOf { model: "minilm".into(), dimension: 2, identity: "abc".into() })));
+    let plan = DecodePlan { root: embedding.clone(), types: vec![], shapes: BTreeMap::new(), owning_maps: vec![] };
+    let read = DecodePlan::from_text(&plan.to_text().expect("writes")).expect("reads");
+    assert_eq!(read.root, embedding);
+}

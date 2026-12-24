@@ -416,7 +416,7 @@ pub(super) fn lower_expr(
             )
         }
         IrExprKind::TableQuery { table, .. } => Err(CodegenError::not_supported(
-            format!("`nearest` on table `{}` runs on the interpreter for now; native code does not store an `Embedding` yet. Use `corvid run --target interp`", table.name),
+            format!("`nearest` on table `{}` runs on the interpreter for now; native code does not rank a `nearest` search yet. Use `corvid run --target interp`", table.name),
             expr.span,
         )),
         IrExprKind::MapLiteral { keys, values } if crate::native_string_map(&expr.ty) => {

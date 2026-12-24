@@ -42,7 +42,7 @@ use crate::db::DbValue;
 use crate::errors::RuntimeError;
 use crate::change_log::ChangeKind;
 use crate::tables::{
-    column_from_json, compared_value, key_columns, refuse_too_many_values, sealed_json_from_row, sealed_row_from_json, AggregateAnswer, Sealing, AggregateFailure, ColumnKind,
+    column_from_json, compared_value, key_columns, refuse_too_many_values, bridged_json_from_row, bridged_row_from_json, AggregateAnswer, RowBridge, AggregateFailure, ColumnKind,
     DeclaredDatabase, DeclaredQuery, DeclaredTable, QueryOperands, TableTransaction, WriteConflict,
 };
 use crate::Runtime;
@@ -56,20 +56,10 @@ static TABLES: RwLock<Option<Arc<Vec<Arc<DeclaredTable>>>>> = RwLock::new(None);
 /// The rule is `corvid_ir::table_not_native`, which the compiler asks
 /// before it builds, reading the record's types. A built program carries
 /// no types, so this second line sees only what a [`DeclaredTable`] shows:
-/// a grounded table and an embedding. A
-/// `Grounded` value inside a column is stored as JSON and is the
-/// compiler's alone to see.
+/// a grounded table. A `Grounded` value inside a column is stored as JSON
+/// and is the compiler's alone to see.
 fn not_native(table: &DeclaredTable) -> Option<String> {
-    if table.grounded {
-        return Some("it is a grounded table".to_string());
-    }
-    for (column, kind) in table.columns.iter().zip(&table.kinds) {
-        match kind {
-            ColumnKind::Embedding { .. } => return Some(format!("column `{}` holds an `Embedding`", column)),
-            _ => {}
-        }
-    }
-    None
+    table.grounded.then(|| "it is a grounded table".to_string())
 }
 
 /// The declared tables, read from the JSON the compiler wrote, refusing a
@@ -114,10 +104,11 @@ pub(super) fn database_named(name: &str) -> Option<DeclaredDatabase> {
 /// recorded and replayed as the interpreter's is.
 async fn answer_get(runtime: &Runtime, table: &DeclaredTable, transaction: Option<&TableTransaction>, key: &[J]) -> Result<J, RuntimeError> {
     let target = table.target(transaction).map_err(RuntimeError::Other)?;
-    let sealing = Sealing::for_table(runtime, table).map_err(RuntimeError::Other)?;
+    let bridge = RowBridge::for_table(runtime, table).map_err(RuntimeError::Other)?;
+    bridge.check_models(runtime, &target).await?;
     let key = key_columns(table, key).map_err(RuntimeError::Other)?;
     match runtime.table_get(&target, key).await? {
-        Some(row) => sealed_json_from_row(table, row, sealing.as_ref()).map_err(RuntimeError::Other),
+        Some(row) => bridged_json_from_row(table, row, Some(&bridge)).map_err(RuntimeError::Other),
         None => Ok(J::Null),
     }
 }
@@ -180,10 +171,11 @@ async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
         });
     }
     let target = table.target(transaction).map_err(other)?;
-    let sealing = Sealing::for_table(runtime, table).map_err(other)?;
+    let bridge = RowBridge::for_table(runtime, table).map_err(other)?;
+    bridge.check_models(runtime, &target).await?;
     let Some(aggregate) = &declared.aggregate else {
         let rows = runtime.table_query(&target, &query).await?;
-        return rows.into_iter().map(|row| sealed_json_from_row(table, row, sealing.as_ref())).collect::<Result<Vec<_>, _>>().map(J::Array).map_err(other);
+        return rows.into_iter().map(|row| bridged_json_from_row(table, row, Some(&bridge))).collect::<Result<Vec<_>, _>>().map(J::Array).map_err(other);
     };
     // An aggregate reads the rows the condition keeps, as on the
     // interpreter; the answer is the stage's type in its public form.
@@ -194,7 +186,7 @@ async fn answer_query(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
             let key = aggregate.column.as_deref().ok_or_else(|| other(format!("`{}` names no column", aggregate.op.name())))?;
             let mut entries = Vec::with_capacity(rows.len());
             for row in rows {
-                let row = sealed_json_from_row(table, row, sealing.as_ref()).map_err(other)?;
+                let row = bridged_json_from_row(table, row, Some(&bridge)).map_err(other)?;
                 let held = row.get(key).cloned().ok_or_else(|| other(format!("a `{}` row has no `{key}`", table.name)))?;
                 entries.push(J::Array(vec![held, row]));
             }
@@ -225,10 +217,10 @@ impl Write {
 
 /// A `Conflict<Row>` as public JSON: the case, and the row it carries if
 /// any (`corvid_public_json::conflict_decl`).
-fn conflict_json(table: &DeclaredTable, conflict: WriteConflict, sealing: Option<&Sealing>) -> Result<J, String> {
+fn conflict_json(table: &DeclaredTable, conflict: WriteConflict, bridge: Option<&RowBridge>) -> Result<J, String> {
     let case = conflict.case().name();
     let fields = match conflict.into_row() {
-        Some(row) => vec![sealed_json_from_row(table, row, sealing)?],
+        Some(row) => vec![bridged_json_from_row(table, row, bridge)?],
         None => Vec::new(),
     };
     Ok(serde_json::json!({ "tag": "variant", "type": "Conflict", "variant": case, "fields": fields }))
@@ -237,19 +229,19 @@ fn conflict_json(table: &DeclaredTable, conflict: WriteConflict, sealing: Option
 /// A write's answer as public JSON, of the type the checker gives it:
 /// `Result<Row, Conflict<Row>>`, except `add` on a table that declares no
 /// `unique` rule, which nothing can refuse, and answers the row.
-fn write_answer(table: &DeclaredTable, write: Write, outcome: Result<J, WriteConflict>, sealing: Option<&Sealing>) -> Result<J, String> {
+fn write_answer(table: &DeclaredTable, write: Write, outcome: Result<J, WriteConflict>, bridge: Option<&RowBridge>) -> Result<J, String> {
     let refusable = write != Write::Add || !table.unique.is_empty();
     match outcome {
         Ok(row) if !refusable => Ok(row),
         Ok(row) => Ok(serde_json::json!({ "tag": "ok", "ok": row })),
-        Err(conflict) if refusable => Ok(serde_json::json!({ "tag": "err", "err": conflict_json(table, conflict, sealing)? })),
+        Err(conflict) if refusable => Ok(serde_json::json!({ "tag": "err", "err": conflict_json(table, conflict, bridge)? })),
         Err(_) => Err(format!("`{}.add` was refused, and the table declares nothing that could refuse it", table.name)),
     }
 }
 
 /// The values `add` stores: one public-JSON value per field of the row
 /// without its numbered key and without `revision`, in declaration order.
-fn added_values(table: &DeclaredTable, values: &[J]) -> Result<Vec<DbValue>, String> {
+fn added_values(table: &DeclaredTable, values: &[J], bridge: &RowBridge) -> Result<Vec<DbValue>, String> {
     let numbered = table.keys.first().ok_or_else(|| format!("table `{}` has no key", table.name))?;
     let given: Vec<usize> = (0..table.columns.len())
         .filter(|&at| table.columns[at] != *numbered && table.columns[at] != corvid_ast::TableDecl::REVISION_FIELD)
@@ -261,7 +253,10 @@ fn added_values(table: &DeclaredTable, values: &[J]) -> Result<Vec<DbValue>, Str
         .iter()
         .zip(values)
         .map(|(&at, value)| {
-            column_from_json(table.kinds[at], table.nullable[at], value)
+            match (table.kinds[at], &bridge.embeddings) {
+                (ColumnKind::Embedding { .. }, Some(embeddings)) => embeddings.store(at, table.kinds[at], table.nullable[at], value),
+                (kind, _) => column_from_json(kind, table.nullable[at], value),
+            }
                 .map_err(|problem| format!("column `{}` of table `{}`: {problem}", table.columns[at], table.name))
         })
         .collect()
@@ -273,14 +268,15 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
     let fail = RuntimeError::Other;
     // A built server's reversible action records into its run's log.
     let log = runtime.change_log().cloned().or_else(super::action_endpoint_exports::change_log);
-    let sealing = Sealing::for_table(runtime, table).map_err(fail)?;
-    let sealing = sealing.as_ref();
+    let bridge = RowBridge::for_table(runtime, table).map_err(fail)?;
+    bridge.check_models(runtime, &table.target(transaction).map_err(fail)?).await?;
+    let bridged = Some(&bridge);
     if write == Write::Add {
-        let values = added_values(table, args).map_err(fail)?;
+        let values = added_values(table, args, &bridge).map_err(fail)?;
         let target = table.target(transaction).map_err(fail)?;
         let outcome = match runtime.table_add(&target, values).await? {
             Ok(stored) => {
-                let stored = sealed_json_from_row(table, stored, sealing).map_err(fail)?;
+                let stored = bridged_json_from_row(table, stored, bridged).map_err(fail)?;
                 if let Some(log) = &log {
                     table.record_write(log, ChangeKind::Inserted, None, &stored).map_err(fail)?;
                 }
@@ -288,12 +284,12 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
             }
             Err(conflict) => Err(conflict),
         };
-        return write_answer(table, write, outcome, sealing).map_err(fail);
+        return write_answer(table, write, outcome, bridged).map_err(fail);
     }
     let [given] = args else {
         return Err(fail(format!("`{}.{}` takes one row, and was given {}", table.name, write.name(), args.len())));
     };
-    let row = sealed_row_from_json(table, given, sealing).map_err(fail)?;
+    let row = bridged_row_from_json(table, given, bridged).map_err(fail)?;
     // How a live subscription names the row, so the commit names it.
     let key = table.live_key(given).map_err(fail)?;
     let target = table.target(transaction).map_err(fail)?;
@@ -303,7 +299,7 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
         (Some(_), Write::Save) => {
             let key_values: Vec<J> = table.keys.iter().map(|name| given.get(name).cloned().unwrap_or(J::Null)).collect();
             let columns = key_columns(table, &key_values).map_err(fail)?;
-            runtime.table_get(&target, columns).await?.map(|row| sealed_json_from_row(table, row, sealing)).transpose().map_err(fail)?
+            runtime.table_get(&target, columns).await?.map(|row| bridged_json_from_row(table, row, bridged)).transpose().map_err(fail)?
         }
         _ => None,
     };
@@ -314,7 +310,7 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
     };
     let outcome = match outcome {
         Ok(stored) => {
-            let stored = sealed_json_from_row(table, stored, sealing).map_err(fail)?;
+            let stored = bridged_json_from_row(table, stored, bridged).map_err(fail)?;
             if let Some(log) = &log {
                 let (kind, before) = match write {
                     Write::Insert => (ChangeKind::Inserted, None),
@@ -327,7 +323,7 @@ async fn answer_write(runtime: &Runtime, table: &DeclaredTable, transaction: Opt
         }
         Err(conflict) => Err(conflict),
     };
-    write_answer(table, write, outcome, sealing).map_err(fail)
+    write_answer(table, write, outcome, bridged).map_err(fail)
 }
 
 /// A write called from native code: the arguments' texts, the runtime's
@@ -643,6 +639,7 @@ mod tests {
             nullable: vec![false, false, false, true, false],
             unique: Vec::new(),
             grounded: false,
+            embedding_models: Vec::new(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: "sqlite".into(),
@@ -728,12 +725,12 @@ mod tests {
         assert_eq!(not_native(&sealed), None, "a sealed column is sealed and opened natively");
         let mut embedded = first;
         embedded.kinds[3] = ColumnKind::Embedding { dimension: 3 };
-        assert!(not_native(&embedded).is_some_and(|why| why.contains("`note` holds an `Embedding`")));
+        assert_eq!(not_native(&embedded), None, "an embedding column is stored and read natively");
         let mut grounded = shelf().1;
         grounded.grounded = true;
         assert!(not_native(&grounded).is_some_and(|why| why.contains("grounded table")));
-        let refused = std::panic::catch_unwind(|| read_tables(&serde_json::to_string(&vec![embedded.clone()]).unwrap()));
-        assert!(refused.is_err(), "a table with an embedding is never registered");
+        let refused = std::panic::catch_unwind(|| read_tables(&serde_json::to_string(&vec![grounded.clone()]).unwrap()));
+        assert!(refused.is_err(), "a grounded table is never registered");
     }
 
     /// A query's rows are the interpreter's: the condition filled from the

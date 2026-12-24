@@ -69,6 +69,21 @@ pub trait ValueReader {
         let _ = value;
         Err("a `Tensor` is held only by the interpreter".to_string())
     }
+    /// An `Embedding<m>`'s vector, for a reader that writes a built
+    /// program's table row, which the runtime stores with the column's
+    /// model. An embedding has no public JSON, so every other reader
+    /// refuses.
+    fn embedding(&mut self, ty: &Type, value: &Self::Value) -> Result<corvid_models::TensorValue, String> {
+        let _ = value;
+        Err(no_json_form(ty))
+    }
+    /// Whether a record's embedding fields are written, through
+    /// [`Self::embedding`]: only for a built program's table row. Every
+    /// other reader leaves them out, as the application contract
+    /// describes the record.
+    fn writes_embeddings(&self) -> bool {
+        false
+    }
 }
 
 /// Encode `value`, of type `ty`, as public JSON.
@@ -221,6 +236,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             }
             Type::JsonValue => self.reader.json(value)?,
             Type::Secret => self.reader.secret(value)?,
+            Type::Embedding(_) => self.reader.embedding(ty, value)?.to_json(),
             // B06 — exact text, printed by the type's own crate.
             ty if crate::text_scalar::name(ty).is_some() => J::String(self.reader.text_scalar(ty, value)?.to_text()),
             other => return Err(no_json_form(other)),
@@ -263,7 +279,7 @@ impl<R: ValueReader> Encoder<'_, R> {
         for (field, field_value) in decl.fields.iter().zip(&fields) {
             // An embedding never leaves the server, so its field is not
             // sent, as the application contract describes the record.
-            if field.ty.mentions_embedding() {
+            if field.ty.mentions_embedding() && !self.reader.writes_embeddings() {
                 continue;
             }
             object.insert(field.key().to_string(), self.encode(field_value, &field.ty)?);

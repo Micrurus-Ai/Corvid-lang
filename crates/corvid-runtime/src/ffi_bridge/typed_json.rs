@@ -53,7 +53,7 @@ pub unsafe extern "C" fn corvid_json_decode_typed(
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let unknown_fields = if strict != 0 { UnknownFields::Reject } else { UnknownFields::Ignore };
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     let text = unsafe { text.as_str() };
     match corvid_public_json::decode_text(text, &plan.root, &types_by_id, unknown_fields, &mut builder) {
         Ok(value) => {
@@ -78,7 +78,7 @@ pub unsafe extern "C" fn corvid_json_decode_typed(
 pub(crate) unsafe fn native_value_from_json(json: &J, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     match corvid_public_json::decode(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder) {
         Ok(value) => value.bits,
         Err(error) => panic!("internal compiler error: the runtime's own value does not decode as its declared type {}", error.message()),
@@ -99,7 +99,7 @@ pub(crate) unsafe fn native_string_map_in_order(entries: &[(String, J)], plan: *
     let Type::Map(_, item) = &plan.root else {
         panic!("internal compiler error: an ordered map's plan is not a map")
     };
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     let mut built = Vec::with_capacity(entries.len());
     for (key, json) in entries {
         let value = corvid_public_json::decode(json, item, &types_by_id, UnknownFields::Reject, &mut builder)
@@ -123,7 +123,7 @@ pub(crate) unsafe fn native_value_from_json_checked(
 ) -> Result<i64, String> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::decode(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder)
         .map(|value| value.bits)
         .map_err(|error| error.message().to_string())
@@ -139,7 +139,7 @@ pub(crate) unsafe fn native_value_from_json_checked(
 pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<J, String> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
@@ -152,7 +152,7 @@ pub(crate) unsafe fn native_value_to_json(value: i64, plan: *const u8, plan_len:
 pub(crate) unsafe fn native_value_to_shown_json(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<J, String> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+    let mut reader = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false });
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
@@ -186,10 +186,10 @@ pub(crate) unsafe fn each_calc_field(
 ) -> Result<(), String> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::for_each_calc_field(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader, root, &mut |found| {
         let shown = || {
-            let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+            let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false });
             corvid_public_json::encode(found.value, &found.field.ty, &types_by_id, &mut shown)
                 .map(|json| json.to_string())
                 .unwrap_or_else(|reason| format!("<a value that cannot be shown: {reason}>"))
@@ -210,10 +210,10 @@ pub(crate) unsafe fn each_calc_field(
 pub(crate) unsafe fn passed_over_value(json: &J, ty: &Type, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> Result<(i64, String), String> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     let value = corvid_public_json::leaving_calc_rules_to_the_caller(|| corvid_public_json::decode(json, ty, &types_by_id, UnknownFields::Ignore, &mut builder))
         .map_err(|error| error.message().to_string())?;
-    let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None });
+    let mut shown = Shown(NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false });
     let found = corvid_public_json::encode(&value, ty, &types_by_id, &mut shown)
         .map(|json| json.to_string())
         .unwrap_or_else(|reason| format!("<a value that cannot be shown: {reason}>"));
@@ -293,7 +293,7 @@ pub(crate) unsafe fn native_value_from_json_located(
 ) -> Result<i64, JsonDecodeError> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::decode(json, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
@@ -328,7 +328,7 @@ pub(crate) unsafe fn native_value_from_json_every_refusal_reading(
 ) -> Result<i64, JsonDecodeError> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::decode_every_refusal(json, &plan.root, &types_by_id, unknown, &mut builder).map(|value| value.bits)
 }
 
@@ -349,7 +349,7 @@ pub(crate) unsafe fn native_parameter_from_json_every_refusal(
 ) -> Result<i64, JsonDecodeError> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::decode_parameter_every_refusal(given, &plan.root, rule, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
@@ -424,7 +424,7 @@ pub(crate) unsafe fn native_answer_from_model_reply(
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let json = corvid_public_json::model_reply(reply, &plan.root);
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::decode(&json, &plan.root, &types_by_id, UnknownFields::Ignore, &mut builder)
         .map(|value| NativeAnswer { bits: value.bits, owned: value.owned })
         .map_err(|error| error.message())
@@ -477,7 +477,7 @@ pub(crate) unsafe fn answer_json(
 ) -> Result<J, String> {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     corvid_public_json::encode(&Slot::scalar(answer.bits), &plan.root, &types_by_id, &mut reader)
 }
 
@@ -572,7 +572,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let accepts_secrets = crate::runtime::is_stdlib_secret_value_tool(&name);
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets, secret_form: None, table_row: false };
     let decoded = match corvid_public_json::decode(&answer, &plan.root, &types_by_id, UnknownFields::Ignore, &mut builder) {
         Ok(value) => value,
         Err(error) => match runtime.connector_failure_variant(&name) {
@@ -639,8 +639,9 @@ pub(super) unsafe fn decode_answer(answer: &J, plan: *const u8, plan_len: i64, t
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     // A `Secret` in a table's answer is a sealed column the runtime has
-    // just opened for its row, so it is built as a `Secret`.
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: true, secret_form: None };
+    // just opened for its row, so it is built as a `Secret`; an embedding
+    // is a column the runtime has read back for its model.
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: true, secret_form: None, table_row: true };
     corvid_public_json::decode(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
@@ -654,7 +655,7 @@ pub(super) unsafe fn decode_query_answer(answer: &J, plan: *const u8, plan_len: 
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     // As in [`decode_answer`]: a `Secret` is a sealed column just opened.
-    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: true, secret_form: None };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: true, secret_form: None, table_row: true };
     corvid_public_json::decode_entries_in_order(answer, &plan.root, &types_by_id, UnknownFields::Reject, &mut builder).map(|value| value.bits)
 }
 
@@ -702,6 +703,10 @@ struct NativeValues<'a> {
     /// How a `Secret` position is written, when this reads a tool
     /// argument (N3c); `None` refuses it, as `to_json` must.
     secret_form: Option<SecretForm>,
+    /// Whether this writes or reads a table row the runtime stores or
+    /// has read: only then does an `Embedding` cross, as its vector, which
+    /// the runtime holds to the column's model (`tables::row_bridge`).
+    table_row: bool,
 }
 
 /// The forms of a value that holds a secret: what every record of a tool
@@ -789,6 +794,10 @@ impl ValueBuilder for NativeValues<'_> {
     /// A native tensor object holding the decoded tensor (NL-1).
     fn tensor(&mut self, tensor: corvid_models::TensorValue) -> Option<Slot> {
         Some(Slot::reference(super::tensor_object::new_tensor_object(std::sync::Arc::new(tensor))))
+    }
+    /// An embedding is held as a tensor object, built only for a table row.
+    fn embedding(&mut self, vector: corvid_models::TensorValue) -> Option<Slot> {
+        self.table_row.then(|| Slot::reference(super::tensor_object::new_tensor_object(std::sync::Arc::new(vector))))
     }
     fn nothing(&mut self) -> Slot {
         Slot::scalar(0)
@@ -887,7 +896,7 @@ pub unsafe extern "C" fn corvid_json_encode_typed(
 ) -> CorvidString {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     match corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
         Ok(text) => crate::ffi_bridge::string_from_rust(text),
         // Inside a library a hoisted encoding's failure returns to the
@@ -919,7 +928,7 @@ pub unsafe extern "C" fn corvid_json_encode_shown_to_a_model(
 ) -> CorvidString {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
     match corvid_public_json::encode_shown_to_a_model(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
         Ok(json) => crate::ffi_bridge::string_from_rust(json.to_string()),
         Err(reason) if super::outage::hold_runtime_error(&format_args!("to_json: {reason}")) => {
@@ -949,7 +958,7 @@ pub unsafe extern "C" fn corvid_json_encode_recorded(
 ) -> CorvidString {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Recorded) };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Recorded), table_row: false };
     let text = corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
         .unwrap_or_else(|_| "null".to_string());
     crate::ffi_bridge::string_from_rust(text)
@@ -970,7 +979,7 @@ pub unsafe extern "C" fn corvid_json_encode_stored(
 ) -> CorvidString {
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Stored) };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: Some(SecretForm::Stored), table_row: true };
     match corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
         Ok(text) => crate::ffi_bridge::string_from_rust(text),
         Err(reason) => panic!("internal compiler error: a stored row has no JSON form: {reason}"),
@@ -999,7 +1008,7 @@ pub unsafe extern "C" fn corvid_json_encode_tool_argument(
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let secret_form = Some(if revealed != 0 { SecretForm::Revealed } else { SecretForm::Recorded });
-    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form };
+    let mut reader = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form, table_row: false };
     match corvid_public_json::encode_text(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader) {
         Ok(text) => crate::ffi_bridge::string_from_rust(text),
         Err(reason) => {
@@ -1076,6 +1085,17 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
         // SAFETY: a native Tensor slot holds a live tensor object.
         Ok(unsafe { super::tensor_object::tensor_of(value.bits as *const c_void) }.as_ref().clone())
+    }
+    /// An embedding's vector, written only for a table row the runtime
+    /// stores with the column's model.
+    fn embedding(&mut self, ty: &Type, value: &Slot) -> Result<corvid_models::TensorValue, String> {
+        if !self.table_row {
+            return Err(format!("`{}` has no JSON form", ty.display_name()));
+        }
+        corvid_public_json::ValueReader::tensor(self, value)
+    }
+    fn writes_embeddings(&self) -> bool {
+        self.table_row
     }
     fn string(&mut self, value: &Slot) -> Result<String, String> {
         // SAFETY: a native String slot holds a live descriptor pointer;

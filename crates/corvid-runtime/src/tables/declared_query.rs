@@ -211,6 +211,7 @@ mod tests {
             nullable: vec![false, false, false],
             unique: Vec::new(),
             grounded: false,
+            embedding_models: Vec::new(),
             database: DeclaredDatabase {
                 name: "shelf".into(),
                 engine: "sqlite".into(),

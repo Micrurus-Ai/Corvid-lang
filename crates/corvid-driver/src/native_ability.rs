@@ -19,8 +19,7 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// `nearest`, which needs an `Embedding` column native code does not
-    /// store yet.
+    /// `nearest`, whose ranking native code does not run yet.
     TableAggregate {
         table: String,
         stage: String,
@@ -911,7 +910,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             // the key's type (`decode_query_answer`). A key native maps do
             // not hold is refused by the map check below.
             let refused = match nearest {
-                Some(_) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
+                Some(_) => Some(("nearest".to_string(), "native code does not rank a `nearest` search yet")),
                 None => None,
             };
             if let Some((stage, why)) = refused {
