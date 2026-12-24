@@ -1,0 +1,73 @@
+# Use Corvid with Python, TypeScript and AI assistants
+
+A Corvid app can call code and tools written in other languages, and programs in other languages can use the app. This page shows each way, and where to read more. The [market watchlist](../../examples/market_watchlist/README.md) example does all of it in one small app.
+
+| You want to | Use |
+| --- | --- |
+| Call Python from Corvid | [`import python`](#call-python) |
+| Call a tool that speaks MCP, the Model Context Protocol | [`corvid add mcp`](#call-an-outside-tool) |
+| Use your app from a Python script | [a generated Python client](#use-your-app-from-python) |
+| Use your app from TypeScript | [a generated TypeScript client](#use-your-app-from-typescript) |
+| Let an AI assistant use your app | [`assistants:` on an action](#let-an-assistant-use-your-app) |
+| Call Corvid from C or Rust | [Calling Corvid from C or Rust](ffi-c-rust.md) |
+
+## Call Python
+
+Name the function and its types, and call it like any other:
+
+```corvid interp
+import python "math" as numbers effects: pure:
+    fn gcd(left: Int, right: Int) -> Int
+
+agent main() -> Int:
+    return numbers.gcd(18, 12)
+```
+
+Write a path, such as `"./python/crunch"`, for a Python file of your own. Corvid checks what Python returns against the type you declared. [Calling Python](ffi-python.md) has the rest.
+
+This runs under `corvid run` and `corvid serve`. A built program refuses it for now, and says so.
+
+## Call an outside tool
+
+```sh
+corvid add mcp prices --cmd python --cmd tools/price_server.py
+```
+
+This asks the tool what it can do, and writes a typed function for each thing in `src/mcp/prices.cor`. Import that file and call them.
+
+Corvid does not trust an outside tool until you say so: a person must approve each call, and `corvid serve` refuses the call in an action that has no `@approval`. Add `--trusted` for a tool you do trust. [Skills, MCP and connectors](capabilities.md) has the rest.
+
+## Use your app from Python
+
+```sh
+corvid generate sdk --language python --out clients
+```
+
+This writes `clients/models.py`, with a class for each type and a method for each action. It needs nothing but Python. mypy and pyright can check the code that uses it.
+
+The script acts as a signed-in person, with their session and CSRF token. It cannot use a grant yet, so it can do everything that person can.
+
+## Use your app from TypeScript
+
+```sh
+corvid contract ts-client --out clients/generated
+```
+
+This writes `types.ts` and `api.ts`. They import `@corvid/client`, which is **not on npm yet**. Copy [`sdk/typescript/client`](../../sdk/typescript/client/) from the Corvid repository into your project, and point your TypeScript `paths` or your bundler at it.
+
+An action that answers `Err` reaches TypeScript as a thrown `CorvidError`, with the app's own message in its `body`.
+
+## Let an assistant use your app
+
+One line on an action offers it to assistants:
+
+- `assistants: allow "Summarize a company's prices."` lets it run at once.
+- `assistants: confirm "Start watching a company."` makes it wait until the person says yes.
+
+An action without the line is never shown to an assistant. The app then answers MCP at `/mcp`, and a person gives an assistant a grant that names what it may do and for how long. [Sign-in and approvals](auth.md#an-assistant-acting-for-a-person) shows how.
+
+Put `ui.activity_history("What was done")` on a page, and people see what each assistant did for them, what it cost and the reason it gave.
+
+## Keep every language in step
+
+A generated client is a copy of your app's types, so write it again whenever they change. Then each language's checker names the lines that no longer fit. The example's [`check_clients.py`](../../examples/market_watchlist/check_clients.py) does this in one command, which you can put in your build.

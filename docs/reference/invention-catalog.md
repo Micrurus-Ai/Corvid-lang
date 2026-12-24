@@ -1563,6 +1563,7 @@ definition, so there is no separate agent API:
   gives a person, a Python script, a TypeScript program and an assistant
   the same two actions. Its test renames one field: once the clients are
   written again, mypy, pyright and `tsc` name each line that used it.
+  The [guide](../guides/other-languages.md) shows each way.
 
 <!-- corvid-context board
 type MoveCard:

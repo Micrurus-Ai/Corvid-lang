@@ -86,9 +86,10 @@ The PyO3 bridge converts these types in both directions:
 | `Option<T>` | `Optional[T]` (None ↔ None) |
 | `type` (struct) | `dict` (or typed `dataclass` when the Python side declares one) |
 
-Type mismatches at the bridge surface as typed runtime errors,
-not panics. Python exceptions become `Result::Err` at the Corvid
-layer.
+A value of the wrong type stops the run with an error that names the
+function. So does a Python exception, with Python's traceback. Declaring
+the function to return a `Result` does not catch the exception yet: catch
+it in Python, and return a value that says what happened.
 
 ## Effect rows + the typechecker
 
@@ -137,4 +138,3 @@ Python tool calls the same way it applies to LLM calls.
 | Lexical-scope approve enforcement | `approval.token_lexical_only` | Static | `crates/corvid-types/src/checker/` |
 | Effect rows propagate through call graph | `effect_row.body_completeness` | Static | `crates/corvid-types/src/effects.rs` |
 | Replay quarantine for tool calls | `jobs.replayable_side_effects` | RuntimeChecked | shipped; cross-surface corpus at `crates/corvid-runtime/tests/replay_quarantine_corpus.rs` |
-| Source-level `py.import(...)` / `module.call(...)` ergonomic surface | n/a | post-v1.0 | filed as ergonomic improvement; today Python interop enters via tool declarations |
