@@ -57,7 +57,7 @@ agent main() -> String:
         Err(problem) -> "no root: " + problem
 ```
 
-The `Err` holds the exception's name and message, such as `ValueError: ...`. A value the function returns is the `Ok`. The Python needs no change.
+The `Err` holds the exception's name and message, such as `ValueError: ...`. A value the function returns is the `Ok`. The Python needs no change, with one exception: a dictionary with exactly one of the keys `ok` and `err` is read as the `Result` itself. If your own value has such a key, return it as `{"ok": value}`.
 
 A missing module or function, a value of the wrong type, and `SystemExit` always stop the run, because they are faults and not answers.
 

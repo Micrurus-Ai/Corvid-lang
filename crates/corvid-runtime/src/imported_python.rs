@@ -30,10 +30,9 @@ pub enum PythonReturns {
 
 impl PythonReturns {
     /// The `Result` a returned value stands for. A function may also answer
-    /// in the tagged form itself, `{"tag": "err", "err": ...}`.
+    /// as a `Result` itself, `{"err": ...}`, which is left as it is.
     pub fn answer(self, value: Value) -> Value {
-        let tagged = |tag: &str| value.as_object().is_some_and(|fields| fields.len() == 2 && fields.contains_key(tag) && fields.get("tag") == Some(&json!(tag)));
-        if self == Self::Value || tagged("ok") || tagged("err") {
+        if self == Self::Value || corvid_public_json::is_result_form(&value) {
             return value;
         }
         json!({ "tag": "ok", "ok": value })

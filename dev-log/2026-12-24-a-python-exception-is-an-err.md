@@ -10,7 +10,7 @@ An `import python` function declared to return `Result<T, String>` gives its val
 
 - **The plugin says whether the function itself raised**, so a missing module is never taken for an answer. The boundary between `corvid` and its Python plugin is version 3; an older plugin is refused by name.
 - **The runtime makes the `Result`**, before the call is recorded. Replay, a held request's record and a circuit breaker then see an ordinary `Result`.
-- **A plain value becomes `Ok`.** An ordinary Python function did not fit a declared `Result` before: it had to answer in the tagged form.
+- **A plain value becomes `Ok`.** An ordinary Python function did not fit a declared `Result` before: it had to answer as `{"ok": ...}` itself. That form still works: the runtime asks the public JSON decoder what a `Result` looks like. The first version of this change knew only the exact form with a `tag`, and broke the others; the review of its pull request found it.
 
 ## Tested
 

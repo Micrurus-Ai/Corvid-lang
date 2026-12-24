@@ -40,7 +40,8 @@ server shop_server:
         return described(body.item)
 "#;
 
-/// `stock` answers in the tagged form a function could already use.
+/// `stock` answers as a `Result` itself, in the forms a function could
+/// already use: with no tag, and with a field of its own beside the tag.
 const SHOP: &str = r#"class OutOfRange(Exception):
     pass
 
@@ -51,8 +52,8 @@ def price(item):
 
 def stock(item):
     if item == "tea":
-        return {"tag": "ok", "ok": 7}
-    return {"tag": "err", "err": "never sold"}
+        return {"ok": 7}
+    return {"tag": "err", "err": "never sold", "asked": item}
 
 def note(item):
     if item != "tea":

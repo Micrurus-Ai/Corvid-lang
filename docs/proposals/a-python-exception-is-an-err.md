@@ -32,7 +32,7 @@ def price(item):
 - **The declaration decides.** A function declared to return `T` says it does not fail, so an exception is a fault and stops the run, with the traceback. No program changes until its author writes `Result`.
 - **The text is Python's last line**, the exception's name and message. The traceback holds paths of the machine, and the text may be shown to a user.
 - **Only what the function raised.** These still stop the run: a module or function that is not there, a value that is not the declared type or cannot be sent back, and an exception that asks the program to end, such as `SystemExit`. They are faults in the program or the machine. Answering them as `Err` would hide them.
-- **The tagged form still works.** A function that already answers `{"tag": "ok", "ok": ...}` or `{"tag": "err", "err": ...}` means that `Result`, as before.
+- **A function may still answer as a `Result` itself.** An object with exactly one of the keys `ok` and `err` is that `Result`, with or without `"tag"`, as before. So a function whose own value is a record with a field named `ok` answers `{"ok": {"ok": ...}}`.
 - **A secret stays a secret.** When the function was given a `Secret` and its exception repeats it, the text is taken out before the program or the recording gets it, as it is from a failure.
 - **Replay** gives the recorded answer. The conversion happens before the recording, so both hold the same `Result`.
 
