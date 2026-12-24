@@ -83,6 +83,9 @@ pub struct DefaultJobRuntimeExecutor {
     /// restart. `None` keeps the pre-52h behaviour (protocol operations
     /// then refuse at their call site, which is the honest failure).
     queue: Option<Arc<corvid_runtime::DurableQueueRuntime>>,
+    /// How each per-job trace names the program it is a run of, so
+    /// `corvid replay <trace>` finds the program without being told.
+    trace_source: Option<String>,
 }
 
 impl DefaultJobRuntimeExecutor {
@@ -91,6 +94,7 @@ impl DefaultJobRuntimeExecutor {
             ir,
             trace_dir: PathBuf::from("target/trace/jobs"),
             queue: None,
+            trace_source: None,
         }
     }
 
@@ -110,6 +114,14 @@ impl DefaultJobRuntimeExecutor {
     /// `tempfile::tempdir()` to avoid polluting `target/`.
     pub fn with_trace_dir(mut self, dir: PathBuf) -> Self {
         self.trace_dir = dir;
+        self
+    }
+
+    /// Name the program in each per-job trace's header: the way from the
+    /// trace directory to the source, as `corvid_driver::source_for_trace`
+    /// writes it, which a compiled job runner's trace names alike.
+    pub fn with_trace_source(mut self, source: Option<String>) -> Self {
+        self.trace_source = source;
         self
     }
 
@@ -184,7 +196,7 @@ impl DefaultJobRuntimeExecutor {
             // it just doesn't get a trace file.
             let _ = std::fs::create_dir_all(&self.trace_dir);
             let tracer = Tracer::open(&self.trace_dir, &job.id);
-            runtime.with_tracer(tracer)
+            runtime.with_tracer_naming_source(tracer, self.trace_source.clone())
         } else {
             runtime.clone()
         };
