@@ -161,6 +161,10 @@ struct CallHead {
     /// the history entry the call continues.
     #[serde(default)]
     confirmed: Option<ConfirmedCall>,
+    /// What the assistant said about its call, as its `/mcp` request was
+    /// read: set by the server alone, from its runner's word.
+    #[serde(default)]
+    said: Option<String>,
     /// Whether the call asks for a run receipt (`Prefer: respond-async`).
     #[serde(default)]
     respond_async: bool,
@@ -550,20 +554,30 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             if let Some(id) = continued {
                 return Ok((store, id));
             }
+            let requested_by = match &call.grant {
+                Some((id, label)) => RequestedBy::Assistant { delegation: Some(id.clone()), label: Some(label.clone()) },
+                None if call.head.assistant => RequestedBy::Assistant { delegation: None, label: None },
+                None => RequestedBy::Person,
+            };
+            let assistant_asked = matches!(requested_by, RequestedBy::Assistant { .. });
             let id = store
                 .record(&ActivityRequest {
                     tenant_id: caller.actor.tenant_id.clone(),
                     actor_id: caller.actor.id.clone(),
                     action: entry.name.clone(),
-                    requested_by: match &call.grant {
-                        Some((id, label)) => RequestedBy::Assistant { delegation: Some(id.clone()), label: Some(label.clone()) },
-                        None if call.head.assistant => RequestedBy::Assistant { delegation: None, label: None },
-                        None => RequestedBy::Person,
-                    },
+                    requested_by,
                     inputs: Value::Object(inputs),
                     requested_ms: now_ms(),
                 })
                 .map_err(|error| error.to_string())?;
+            // What an assistant said about its call, in its own words, as
+            // `corvid serve` keeps it. A store failure here is logged and
+            // never stops the work.
+            if let (true, Some(said)) = (assistant_asked, call.head.said.as_deref()) {
+                if let Err(error) = store.set_assistant_said(&id, said) {
+                    eprintln!("corvid: the activity store failed: {error}");
+                }
+            }
             Ok((store, id))
         });
         match recorded {
@@ -600,6 +614,9 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         } else if call.grant.is_some() || call.head.assistant {
             event["surface"] = json!("assistant");
             event["mode"] = json!("allow");
+            if let Some(said) = &call.head.said {
+                event["assistant_said"] = json!(said);
+            }
         }
         if let Some((id, label)) = &call.grant {
             event["delegation"] = json!(id);
@@ -634,7 +651,7 @@ fn hold_for_the_person(entry: &ActionEntry, caller: Option<&crate::route_policy:
         grant: call.grant.as_ref().map(|(id, label)| (id.as_str(), label.as_str())),
         now_ms: now_ms(),
     };
-    let (answer, done) = crate::assistant_confirmations::hold(&store, asked);
+    let (answer, done) = crate::assistant_confirmations::hold_saying(&store, asked, call.head.said.as_deref());
     if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
         for (event, trace) in done.traces {
             runtime.emit_host_event(event, trace);
@@ -657,12 +674,34 @@ fn offer_undo() {
     }
 }
 
-/// End the call's entry with `execution`, once.
+/// End the call's entry with `execution`, once, and charge it what the run
+/// spent on models.
 fn end_activity(execution: impl FnOnce() -> Execution) {
     if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
         if let Err(error) = store.set_execution(&id, &execution()) {
             eprintln!("corvid: the activity store failed: {error}");
         }
+        charge(&store, &id);
+    }
+}
+
+/// Charge entry `id` what this run spent on models, by the rule `corvid
+/// serve` charges a run with ([`RunCost::of`] over the ledger's totals).
+/// A runner serves one call, so the process's usage ledger holds this
+/// run's calls and no other's: the same records the trace's `llm.usage`
+/// events carry. Every run is charged, whatever it ended in: a failed
+/// run's model calls were paid for too.
+fn charge(store: &ActivityStore, id: &str) {
+    let spent = crate::usage::LlmUsageLedger::new();
+    // A run that never started the runtime made no model call: it spent
+    // exactly nothing, and is charged that.
+    if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
+        for record in runtime.llm_usage_records() {
+            spent.record(record);
+        }
+    }
+    if let Err(error) = store.charge(id, &crate::activity::RunCost::of(&spent.totals())) {
+        eprintln!("corvid: the activity store failed: {error}");
     }
 }
 
@@ -675,6 +714,9 @@ pub(super) fn waits_for_approval(approval_id: &str) {
         if let Err(error) = store.set_approval(&id, &approval) {
             eprintln!("corvid: the activity store failed: {error}");
         }
+        // The run up to its approval is charged now, as `corvid serve`
+        // charges every run when it ends.
+        charge(&store, &id);
     }
 }
 

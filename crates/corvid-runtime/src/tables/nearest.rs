@@ -69,6 +69,56 @@ pub fn register_sqlite_cosine(connection: &rusqlite::Connection) -> rusqlite::Re
     })
 }
 
+/// A `nearest` search's rows, best first, each with its score: what both
+/// engines answer `Table.nearest(...)` with (embeddings E2c). The database
+/// ranks and takes on both engines, so only the best rows are read; each
+/// stored vector is then read back for the column's model and scored by
+/// the one formula, [`rank_nearest`]. A row whose optional vector is not
+/// made yet is not a candidate. The query's identity is the column's
+/// declared model's, filled in here, so SQLite refuses a stored vector of
+/// another model even in a row it does not return.
+impl crate::Runtime {
+    pub async fn answer_nearest(
+        &self,
+        table: &super::DeclaredTable,
+        target: &super::TableRef<'_>,
+        mut query: super::TableQuery,
+    ) -> Result<Vec<(super::Row, f64)>, crate::RuntimeError> {
+        let other = crate::RuntimeError::Other;
+        if let Some(count) = query.take {
+            super::refuse_negative_take(&table.name, count)?;
+        }
+        let Some(nearest) = query.nearest.as_mut() else {
+            return Err(other(format!("a `{}` query ranks by no column; internal compiler error", table.name)));
+        };
+        let column = nearest.column.clone();
+        let holds_none = || other(format!("column `{column}` of table `{}` holds no embedding", table.name));
+        let at = table.columns.iter().position(|name| *name == column).ok_or_else(holds_none)?;
+        let (super::ColumnKind::Embedding { dimension }, Some(model)) = (table.kinds[at], table.embedding_models.get(at).cloned().flatten()) else {
+            return Err(holds_none());
+        };
+        let identity = self
+            .embedding_identity(&model)
+            .ok_or_else(|| other(format!("the model `{model}` was not registered as an embedding model")))?;
+        nearest.identity = identity.clone();
+        let against = nearest.vector.clone();
+        let rows = self.table_query(target, &query).await?;
+        let mut candidates = Vec::with_capacity(rows.len());
+        for row in rows {
+            let stored = row.get(at).cloned().ok_or_else(holds_none)?;
+            if table.nullable[at] && stored == crate::db::DbValue::Null {
+                continue;
+            }
+            let vector = crate::embedding_column::vector_from_column(&model, &identity, dimension, stored)
+                .map_err(|reason| other(format!("column `{column}` of table `{}`: {reason}", table.name)))?;
+            let corvid_models::TensorData::Float32(values) = vector.data else { return Err(holds_none()) };
+            candidates.push((row, values));
+        }
+        let take = query.take.map(|count| usize::try_from(count).unwrap_or(usize::MAX));
+        rank_nearest(&against, candidates, take).map_err(|reason| other(format!("`{}.nearest` by `{column}`: {reason}", table.name)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

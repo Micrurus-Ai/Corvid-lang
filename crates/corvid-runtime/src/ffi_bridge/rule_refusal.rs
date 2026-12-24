@@ -36,7 +36,6 @@ pub unsafe extern "C" fn corvid_rule_refused(
         .to_string();
     let sentence = unsafe { format!("{}{shown}{}", borrow_corvid_string(&before), borrow_corvid_string(&after)) };
     if !super::outage::hold_runtime_error(&sentence) {
-        eprintln!("corvid: runtime error: {sentence}");
-        super::process_end::end_process(1);
+        super::outage::stop_program(&format!("corvid: runtime error: {sentence}"), None);
     }
 }

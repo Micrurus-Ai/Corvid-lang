@@ -25,9 +25,7 @@ pub fn table_not_native(table: &IrTable, types: &[IrType]) -> Option<String> {
     let types_by_id: HashMap<_, _> = types.iter().map(|ty| (ty.id, ty)).collect();
     let record = types_by_id.get(&table.def_id)?;
     record.fields.iter().find_map(|field| {
-        let why = if crate::holds(&field.ty, &types_by_id, &|ty| matches!(ty, Type::Embedding(_))) {
-            "holds an `Embedding`, which native code does not store yet"
-        } else if crate::holds(&field.ty, &types_by_id, &|ty| matches!(ty, Type::Grounded(_))) {
+        let why = if crate::holds(&field.ty, &types_by_id, &|ty| matches!(ty, Type::Grounded(_))) {
             "holds a `Grounded` value, whose sources native code does not store yet"
         } else {
             return None;

@@ -150,6 +150,13 @@ impl GrantedApprover {
         state.next = next;
     }
 
+    /// The role the next step's `approve` named, as a run in another
+    /// process saw it (a built server's held run), so the decision queues
+    /// the next step for that role's reviewers.
+    pub fn settle_next_role(&self, role: Option<String>) {
+        self.lock().next_role = role;
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, Grant> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }

@@ -452,7 +452,7 @@ Who may approve the steps is a decision about access, so the program makes it. A
 
 Two people for one step is the same `approve` written twice, with `reviewers: different`.
 
-Not yet: a server built with `corvid build --target=server` refuses a program that uses `by` or `reviewers: different`, by name, until its half is built. `corvid run` asks the one person at the terminal for each step, whatever role it names.
+A server built with `corvid build --target=server` holds both rules as `corvid serve` does. `corvid run` asks the one person at the terminal for each step, whatever role it names.
 
 Not yet: the approver is not told that something is waiting, and the list cannot be placed on a page of your own; they open `/__approvals` to see it. Both are planned.
 

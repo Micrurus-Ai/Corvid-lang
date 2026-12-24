@@ -214,6 +214,10 @@ fn write_type(ty: &Type) -> Result<J, String> {
                 corvid_models::Dim::Named(name) => json!(name),
             }).collect::<Vec<_>>(),
         } }),
+        // Only a built program's table row carries one, its model named so
+        // the decoder holds the vector to the model's length; see
+        // `ValueBuilder::embedding`.
+        Type::Embedding(of) => json!({ "Embedding": { "model": of.model, "dimension": of.dimension, "identity": of.identity } }),
         Type::Option(inner) => json!({ "Option": write_type(inner)? }),
         Type::List(inner) => json!({ "List": write_type(inner)? }),
         Type::Tainted(inner) => json!({ "Tainted": write_type(inner)? }),
@@ -283,6 +287,11 @@ fn read_type(json: &J) -> Result<Type, String> {
                 })
                 .collect::<Result<_, _>>()?,
         },
+        "Embedding" => Type::Embedding(corvid_types::EmbeddingOf {
+            model: text(body, "model")?.to_string(),
+            dimension: body.get("dimension").and_then(J::as_u64).and_then(|n| u32::try_from(n).ok()).ok_or("decode plan embedding has no dimension")?,
+            identity: text(body, "identity")?.to_string(),
+        }),
         "Struct" => Type::Struct(DefId(body.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or("bad struct id")?)),
         "Imported" => Type::ImportedStruct(ImportedStructType {
             module_path: text(body, "module")?.to_string(),
