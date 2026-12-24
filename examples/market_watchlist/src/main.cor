@@ -2,7 +2,7 @@ import "./mcp/prices" as prices
 import "std:ui" as ui
 import "std:ui" use View
 
-import python "crunch" as crunch effects: pure:
+import python "../python/crunch" as crunch effects: pure:
     fn summarize(prices: List<Float>) -> Summary
 
 type Summary:
@@ -66,5 +66,5 @@ traces:
 server watchlist:
     page language: "en"
 
-    route GET "/" -> html:
+    route GET "/" -> html requires authenticated:
         return page()
