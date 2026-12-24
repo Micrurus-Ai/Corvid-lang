@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement, StrictMode } from "react";
 import { act, create } from "react-test-renderer";
-import { CorvidClient } from "@corvid/client";
+import { CorvidClient } from "@corvid-lang/client";
 import { useCorvidRouteStream, type RouteStreamHandle } from "../src/useCorvidRouteStream.js";
 
 type Item = { tag: "ok"; ok: string } | { tag: "err"; err: string };

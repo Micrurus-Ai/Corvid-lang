@@ -7,7 +7,7 @@
 // these to stand something up fast.
 
 import { useState, type ReactNode } from "react";
-import { CorvidError } from "@corvid/client";
+import { CorvidError } from "@corvid-lang/client";
 import { useCorvidAgent } from "../useCorvidAgent.js";
 
 export interface FieldSpec {

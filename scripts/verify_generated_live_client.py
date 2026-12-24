@@ -29,10 +29,10 @@ def build(cli, root, tsc):
         subprocess.run([cli, *args], cwd=root, check=True)
     # Resolve the package to its local browser modules for this unbundled test.
     api = modules / "api.ts"
-    api.write_text(api.read_text(encoding="utf-8").replace('"@corvid/client"', '"./index.js"'), encoding="utf-8")
+    api.write_text(api.read_text(encoding="utf-8").replace('"@corvid-lang/client"', '"./index.js"'), encoding="utf-8")
     (modules / "tsconfig.json").write_text(json.dumps({"compilerOptions": {
         "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler",
-        "strict": True, "paths": {"@corvid/client": ["./index.ts"]}, "outDir": "../js",
+        "strict": True, "paths": {"@corvid-lang/client": ["./index.ts"]}, "outDir": "../js",
     }}))
     if tsc:
         compiler = ["node", tsc]

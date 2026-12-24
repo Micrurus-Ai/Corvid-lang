@@ -785,7 +785,7 @@ jobs:
       # corvid-lang.org's docs are built from a release tag, never from main.
       - name: The site's docs follow releases
         run: python3 scripts/test_release_site_docs.py
-      # @corvid/client goes to npm with a release, and only then.
+      # @corvid-lang/client goes to npm with a release, and only then.
       - name: The TypeScript client is published with a release
         run: python3 scripts/test_publish_npm_client.py
       # A scheduled release build that fails, or publishes nothing on a

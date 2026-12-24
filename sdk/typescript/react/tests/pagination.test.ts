@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { act, create } from "react-test-renderer";
-import type { Page } from "@corvid/client";
+import type { Page } from "@corvid-lang/client";
 import { useCorvidPaginated, type PaginatedHandle } from "../src/useCorvidPaginated.js";
 
 test("reset supersedes a pending page and failures preserve the retry cursor", async () => {

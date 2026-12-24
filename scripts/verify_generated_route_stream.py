@@ -40,7 +40,7 @@ def build(cli, root, tsc):
     # name the generated types module the way Node's ESM loader needs.
     api = modules / "api.ts"
     api.write_text(api.read_text(encoding="utf-8")
-                   .replace('"@corvid/client"', '"./index.js"')
+                   .replace('"@corvid-lang/client"', '"./index.js"')
                    .replace('from "./types"', 'from "./types.js"'), encoding="utf-8")
     (root / "package.json").write_text(json.dumps({"type": "module"}))
     (modules / "tsconfig.json").write_text(json.dumps({"compilerOptions": {

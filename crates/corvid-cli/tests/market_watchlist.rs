@@ -172,7 +172,7 @@ fn ran(command: &mut Command) -> String {
 
 /// Runs `clients/watch.ts` as a page's script would, in Node, which keeps no
 /// cookies of its own.
-const RUN_WATCH: &str = r#"import { CorvidClient } from "@corvid/client";
+const RUN_WATCH: &str = r#"import { CorvidClient } from "@corvid-lang/client";
 import { watch } from "../watch";
 declare const process: { env: Record<string, string>; argv: string[] };
 const client = new CorvidClient({
@@ -202,7 +202,7 @@ fn a_script_a_typescript_program_and_an_assistant_share_one_running_app() {
     // The TypeScript program and the client it imports, as JavaScript.
     let generated = root.join("clients/generated");
     fs::write(generated.join("run.ts"), RUN_WATCH).unwrap();
-    let package = root.join("node_modules/@corvid/client");
+    let package = root.join("node_modules/@corvid-lang/client");
     let library = serde_json::json!({
         "strict": true, "target": "es2022", "module": "commonjs", "moduleResolution": "bundler",
         "lib": ["es2023", "dom", "dom.iterable"], "types": [], "skipLibCheck": true,
@@ -213,7 +213,7 @@ fn a_script_a_typescript_program_and_an_assistant_share_one_running_app() {
         options["rootDir"] = serde_json::json!(from);
         options["outDir"] = serde_json::json!(out);
         if name == "app" {
-            options["paths"] = serde_json::json!({"@corvid/client": [package.join("index.d.ts")]});
+            options["paths"] = serde_json::json!({"@corvid-lang/client": [package.join("index.d.ts")]});
         } else {
             options["declaration"] = serde_json::json!(true);
         }

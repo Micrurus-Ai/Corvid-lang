@@ -5,7 +5,7 @@
 //! EVENT PROTOCOL each public agent emits, whether an invocation can
 //! raise an approval mid-flight, the grounding/source shape of the
 //! output, the confidence floor and where a below-floor result
-//! routes, and the cost/latency envelope. A `@corvid/client` (51l)
+//! routes, and the cost/latency envelope. A `@corvid-lang/client` (51l)
 //! turns this into `for await (const event of agent.stream(...))`
 //! with a fully-typed event union instead of hand-parsed SSE.
 //!

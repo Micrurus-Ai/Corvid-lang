@@ -15,7 +15,7 @@ It has no dependencies, and runs in a browser or in Node 18 or newer.
 2. Use it:
 
    ```ts
-   import { CorvidClient, CorvidError } from "@corvid/client";
+   import { CorvidClient, CorvidError } from "@corvid-lang/client";
    import { Api } from "./client/api";
 
    const api = new Api(new CorvidClient({ baseUrl: "http://127.0.0.1:8080" }));
