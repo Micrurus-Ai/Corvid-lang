@@ -698,6 +698,16 @@ fn run_via_native_tier(
             connector_env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
         }
     }
+    // The project's `corvid.toml`, the one the interpreter reads for this
+    // source: a built binary otherwise reads the file beside itself, and
+    // this one sits in the build cache, so it would run without the
+    // project's MCP servers, model catalog and the rest. A file the person
+    // named with `CORVID_CONFIG` is theirs and is passed on as it is.
+    if std::env::var_os("CORVID_CONFIG").is_none_or(|named| named.is_empty()) {
+        if let Some((config, _)) = crate::config_loader::load_corvid_config_with_path_for(path) {
+            connector_env.push(("CORVID_CONFIG", config.display().to_string()));
+        }
+    }
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
     // compiled binary run on its own follows the program's `traces:`
