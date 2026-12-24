@@ -19,6 +19,11 @@ pub struct IrFile {
     /// code finds a model an imported module declares by the module's path
     /// relative to it ([`crate::module_key`], native local models NL-6).
     pub root_dir: Option<std::path::PathBuf>,
+    /// The program's root file, as a full path, set with [`Self::root_dir`].
+    /// A compiled program whose `traces:` block records names it in each
+    /// trace, by its way from the trace directory, so `corvid replay` needs
+    /// no `--source`.
+    pub source_path: Option<std::path::PathBuf>,
     pub imports: Vec<IrImport>,
     pub types: Vec<IrType>,
     pub tools: Vec<IrTool>,

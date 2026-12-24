@@ -63,7 +63,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     super::model_exports::open_registered_models();
     let mut b: RuntimeBuilder = Runtime::builder()
         .tracer(build_tracer_from_env_or_default()?)
-        .trace_source(std::env::var(crate::TRACE_SOURCE_ENV).ok().filter(|source| !source.is_empty()))
+        .trace_source(trace_source())
         .trace_schema_writer(WRITER_NATIVE);
     // A native executable's configuration is the `corvid.toml` beside it
     // (or the file `CORVID_CONFIG` names), never one near the directory it
@@ -380,6 +380,21 @@ pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
     crate::trace_directory::declared_tracer(declared.as_ref())
         .map(|tracer| tracer.with_redaction(RedactionSet::from_env()))
         .map_err(|reason| format!("corvid: {reason}"))
+}
+
+/// How this run's trace names its program: as the command that started it
+/// says (`corvid run` names it), else, for a run recorded where its
+/// `traces:` block says, by the way from that directory to the program's
+/// root file, as `corvid serve` names it.
+fn trace_source() -> Option<String> {
+    if let Some(named) = std::env::var(crate::TRACE_SOURCE_ENV).ok().filter(|source| !source.is_empty()) {
+        return Some(named);
+    }
+    if trace_path_from_env().is_some() {
+        return None;
+    }
+    let declared = REGISTERED_TRACES.get().and_then(|text| serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text).ok());
+    crate::trace_directory::declared_trace_source(declared.as_ref())
 }
 
 /// The collector a compiled run is sent to when it ends, when its program's

@@ -221,6 +221,47 @@ mod tests {
     }
 }
 
+/// How a trace kept in `trace_dir` names the program it is a run of: the
+/// way from that directory to the file (`../../src/main.cor`), so the
+/// project can be moved or sent to someone and its traces still replay,
+/// and a trace holds no path of the machine it was made on. When there is
+/// no such way (another drive, a path that cannot be resolved) it is the
+/// file's full path. `corvid replay` reads either.
+pub fn source_for_trace(source_path: &Path, trace_dir: &Path) -> String {
+    // Each side as the file system finds it, links followed, since a reader
+    // follows `..` through the real directory: on macOS `/var` is a link to
+    // `/private/var`, and a way between a linked and a real path leads
+    // nowhere. A directory not made yet is its nearest existing parent's
+    // real path with the rest added.
+    let full = |path: &Path| {
+        let absolute = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let mut existing = absolute.as_path();
+        let mut rest = Vec::new();
+        loop {
+            if let Ok(real) = std::fs::canonicalize(existing) {
+                return rest.iter().rev().fold(real, |path: PathBuf, part| path.join(part));
+            }
+            match (existing.parent(), existing.file_name()) {
+                (Some(parent), Some(name)) => {
+                    rest.push(name.to_os_string());
+                    existing = parent;
+                }
+                _ => return absolute,
+            }
+        }
+    };
+    let (source, dir) = (full(source_path), full(trace_dir));
+    let (source_parts, dir_parts): (Vec<_>, Vec<_>) = (source.components().collect(), dir.components().collect());
+    let shared = source_parts.iter().zip(&dir_parts).take_while(|(a, b)| a == b).count();
+    // Nothing shared (another drive): there is no way from one to the other.
+    if shared == 0 {
+        return source.to_string_lossy().into_owned();
+    }
+    let mut way: Vec<String> = dir_parts[shared..].iter().map(|_| "..".to_string()).collect();
+    way.extend(source_parts[shared..].iter().map(|part| part.as_os_str().to_string_lossy().into_owned()));
+    way.join("/")
+}
+
 /// A program's `traces:` declaration as a compiled program embeds it
 /// (lineage L5): the compiler writes it with [`traces_declaration_json`],
 /// and the runtime reads it back to decide where a run is recorded.
@@ -240,6 +281,11 @@ pub enum TracesDeclaration {
         /// credentials CC-1); `None` sends none.
         #[serde(default)]
         export_auth: Option<crate::connectors::ConnectorAuthSpec>,
+        /// The program's root file, as a full path on the machine that
+        /// built it: each run names it by its way from the trace directory,
+        /// [`declared_trace_source`]. `None` for a program with no file.
+        #[serde(default)]
+        source: Option<String>,
     },
 }
 
@@ -253,6 +299,7 @@ pub fn traces_declaration_json(ir: &corvid_ir::IrFile) -> Option<String> {
             keep_seconds: *keep_seconds,
             export: export.clone(),
             export_auth: export_auth.as_ref().map(crate::connectors::auth_from_ir),
+            source: ir.source_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
         },
     };
     Some(serde_json::to_string(&declared).expect("a traces declaration serializes"))
@@ -272,9 +319,44 @@ pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, S
     }
 }
 
+/// How each run a compiled program records under its declared directory
+/// names the program: the way from that directory to its root file, as
+/// `corvid serve` and `corvid run` name it ([`source_for_trace`]). `None`
+/// when nothing is recorded or the program had no file.
+pub fn declared_trace_source(declared: Option<&TracesDeclaration>) -> Option<String> {
+    let Some(TracesDeclaration::Record { location, keep_seconds, source: Some(source), .. }) = declared else { return None };
+    let directory = TraceDirectory::open(location, Duration::from_secs(*keep_seconds)).ok()?;
+    Some(source_for_trace(Path::new(source), directory.dir()))
+}
+
 #[cfg(test)]
 mod declaration_tests {
     use super::*;
+
+    /// A way between a path through a link and the real path it leads to
+    /// still reaches the file, as macOS's `/var` and `/private/var` do, and
+    /// so does a way into a directory not made yet.
+    #[cfg(unix)]
+    #[test]
+    fn a_way_through_a_linked_directory_reaches_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        // The real directory sits deeper than the link, as `/private/var`
+        // sits deeper than `/var`.
+        let real = dir.path().join("deeper/still/real");
+        std::fs::create_dir_all(real.join("src")).unwrap();
+        std::fs::write(real.join("src/main.cor"), "").unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        for (source, traces) in [
+            (real.join("src/main.cor"), link.join("traces")),
+            (link.join("src/main.cor"), real.join("traces")),
+            (real.join("src/main.cor"), link.join("target/trace/not-yet")),
+        ] {
+            let way = source_for_trace(&source, &traces);
+            std::fs::create_dir_all(&traces).unwrap();
+            assert!(traces.join(&way).is_file(), "`{way}` from {} reaches {}", traces.display(), source.display());
+        }
+    }
 
     #[test]
     fn a_compiled_run_sweeps_at_most_once_an_hour() {
@@ -305,6 +387,7 @@ mod declaration_tests {
             keep_seconds: 3600,
             export: None,
             export_auth: None,
+            source: None,
         };
         let text = serde_json::to_string(&declared).unwrap();
         let read: TracesDeclaration = serde_json::from_str(&text).unwrap();
@@ -320,6 +403,7 @@ mod declaration_tests {
             keep_seconds: 3600,
             export: None,
             export_auth: None,
+            source: None,
         };
         let Err(error) = declared_tracer(Some(&declared)) else { panic!("an unset location must be refused") };
         assert!(error.contains("CORVID_TEST_UNSET_TRACE_DIR_L5"), "{error}");
