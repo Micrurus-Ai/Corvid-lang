@@ -36,6 +36,14 @@ fn held(sentence: &str, line: i64) -> bool {
     super::outage::hold_runtime_error(&message)
 }
 
+/// `range(start, end)`'s count, before the list is built: a range more
+/// than a list can hold stops the program with the sentence the
+/// interpreter gives (`crate::list_size`), then the line.
+#[no_mangle]
+pub extern "C" fn corvid_range_length(start: i64, end: i64, line: i64) -> i64 {
+    crate::list_size::range_length(start, end).unwrap_or_else(|sentence| failed(sentence, line))
+}
+
 #[no_mangle]
 pub extern "C" fn corvid_int_abs(n: i64, line: i64) -> i64 {
     match crate::number_methods::int_abs(n) {
