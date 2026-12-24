@@ -6,7 +6,9 @@
 //! when its caller leaves. The server `corvid build --target server` makes
 //! does the same, from the same program: the events, a stream that fails,
 //! a refused input, an input sent as a type the action does not read, a
-//! call with no one signed in, a caller who leaves, and the records.
+//! call with no one signed in, a caller who leaves, and the records. A
+//! runtime error found in the C runtime (a list read past its end, a text
+//! breaking its rule) fails the stream as one found in Rust does.
 
 mod serve_support;
 
@@ -36,6 +38,18 @@ action fail_after_two(zero: Int) -> Stream<Int> requires authenticated:
     yield 1
     yield 2
     yield 10 / zero
+
+action past_the_end(at: Int) -> Stream<Int> requires authenticated:
+    yield 1
+    yield [1, 2][at]
+
+type Tag:
+    name: String where len_between(1, 3)
+
+action tagged(name: String) -> Stream<String> requires authenticated:
+    yield "ok"
+    t = Tag(name)
+    yield t.name
 
 action keep_counting(from: Int) -> Stream<Int> requires authenticated:
     n = from
@@ -162,6 +176,8 @@ fn the_calls(port: u16, ana: &[(String, String)]) -> (Vec<Answered>, Value, (Val
         call(port, "text/plain", "ten", ana),
         call(port, "application/json", r#"{"from": 10}"#, &[]),
         call_action(port, "fail_after_two", "application/json", r#"{"zero": 0}"#, ana),
+        call_action(port, "past_the_end", "application/json", r#"{"at": 5}"#, ana),
+        call_action(port, "tagged", "application/json", r#"{"name": "a \"long\" name"}"#, ana),
     ];
     let records = record(port, ana);
     let left = leave_a_stream(port, ana);
@@ -205,9 +221,17 @@ fn both_servers_stream_an_actions_answer_and_record_it_alike() {
     assert!(failing.starts_with("event: chunk\ndata: 1\nevent: chunk\ndata: 2\nevent: failed"), "{failing}");
     let detail: Value = serde_json::from_str(failing.lines().last().unwrap().trim_start_matches("data: ")).unwrap();
     let calls = feed["activity"].as_array().unwrap_or_else(|| panic!("{feed}"));
-    assert_eq!(calls.len(), 3, "{feed}");
+    assert_eq!(calls.len(), 5, "{feed}");
     let execution = |action: &str| calls.iter().find(|call| call["action"] == action).map(|call| call["execution"].clone());
     assert_eq!(execution("fail_after_two"), Some(json!({"status": "failed", "error": {"public": detail["detail"]}, "items_sent": 2})), "{feed}");
+    // A runtime error the C runtime finds (a list read past its end, a
+    // text breaking its rule) ends the stream and its record the same way.
+    for (at, action, items) in [(6, "past_the_end", 1), (7, "tagged", 1)] {
+        let failing = answers[at].body.as_str().unwrap_or_else(|| panic!("a stream of events: {answers:#?}"));
+        assert!(failing.contains("event: failed"), "{action}: {failing}");
+        let detail: Value = serde_json::from_str(failing.lines().last().unwrap().trim_start_matches("data: ")).unwrap();
+        assert_eq!(execution(action), Some(json!({"status": "failed", "error": {"public": detail["detail"]}, "items_sent": items})), "{action}: {feed}");
+    }
     assert!(calls.iter().filter(|call| call["action"] == "watch").all(|call| call["execution"] == json!({"status": "succeeded", "result": null, "items_sent": 3})), "{feed}");
     assert_eq!(left.0, json!({"status": "pending"}), "not ended while the stream is still being sent");
     assert_eq!(left.1, json!({"status": "cancelled", "reason": "the caller left before the stream ended"}));
