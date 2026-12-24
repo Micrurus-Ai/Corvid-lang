@@ -70,6 +70,12 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
 
     async fn run(&self, held: Self::Held, approver: Arc<granted_approval::GrantedApprover>) -> corvid_runtime::approval_decisions::Ran {
         use corvid_runtime::approval_decisions::Ran;
+        // A held upload is read back from its kept file, checked against its
+        // SHA-256 first: the run never goes ahead on other bytes.
+        let args = match self.0.held_requests.with_kept_files(held.args, &held.kept) {
+            Ok(args) => args,
+            Err(detail) => return Ran::Failed { detail },
+        };
         // The served runtime with only its approver swapped, as each request
         // gets one: the connector mode, connector calls, model wiring, caller
         // tokens, tools and policies are all the ones serve started with. A
@@ -89,7 +95,7 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
             None => bypass_runtime,
         };
         let reply = reply_encoding(self.0, &held.agent);
-        match run_ir_answering_page(&self.0.ir, Some(&held.agent), held.args, &bypass_runtime).await {
+        match run_ir_answering_page(&self.0.ir, Some(&held.agent), args, &bypass_runtime).await {
             Ok((value, page_status)) => Ran::Answered {
                 returned_error: super::reply::returned_an_error(&value),
                 encoded: reply.encode(&value, &reply.ty),

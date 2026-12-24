@@ -20,11 +20,8 @@
 //! `kept_uploads/` beside the store (`crate::kept_uploads`) and the held
 //! argument names it. The store owns those files: a kept file is deleted
 //! once no held request names it, and [`HeldRequestStore::sweep_kept`]
-//! removes, at start, one that no request ever came to name.
-//! `corvid serve` still refuses such a route with a data directory until
-//! its held arguments are written through the same code
-//! ([`unholdable_entry_points`]); a built server holds it
-//! ([`unholdable_by_a_server_that_keeps_uploads`]).
+//! removes, at start, one that no request ever came to name. Both servers
+//! keep and read back uploads through that code.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -395,30 +392,17 @@ pub fn forget(approvals_store: &Path, approval_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Why a value of `ty` cannot be written to the store by a server that
-/// does not keep uploads yet, if it cannot.
+/// Why a value of `ty` cannot be written to the store, if it cannot. A
+/// parameter that is an upload is held by its checksum
+/// (`crate::kept_uploads`); an upload inside another value is refused by
+/// name until a program needs it.
 pub fn unstorable(ty: &Type) -> Option<&'static str> {
-    unstorable_by(ty, Uploads::NotKept)
-}
-
-/// Whether a server keeps a held upload's file (`crate::kept_uploads`).
-#[derive(Clone, Copy, PartialEq)]
-enum Uploads {
-    /// A parameter that is an upload is held by its checksum; an upload
-    /// inside another value is still refused.
-    Kept,
-    NotKept,
-}
-
-fn unstorable_by(ty: &Type, uploads: Uploads) -> Option<&'static str> {
     if ty.mentions(&|ty| matches!(ty, Type::Secret)) {
         Some("a `Secret` is never written to the approval store")
-    } else if uploads == Uploads::Kept && matches!(ty, Type::Upload(_)) {
+    } else if matches!(ty, Type::Upload(_)) {
         None
-    } else if uploads == Uploads::Kept && ty.mentions(&|ty| matches!(ty, Type::Upload(_))) {
-        Some("an upload inside another value is not kept beside the approval store yet; take the upload as a parameter of its own")
     } else if ty.mentions(&|ty| matches!(ty, Type::Upload(_))) {
-        Some("an upload is not kept beside the approval store")
+        Some("an upload inside another value is not kept beside the approval store yet; take the upload as a parameter of its own")
     } else {
         None
     }
@@ -426,28 +410,15 @@ fn unstorable_by(ty: &Type, uploads: Uploads) -> Option<&'static str> {
 
 /// Every approval-gated entry point whose request could not be held on
 /// disk, as a sentence naming it and the parameter. A server refuses to
-/// start with a data directory while any is left, so a request is never
-/// queued for an approval it could not survive a restart with.
-///
-/// This is the check of a server that does not keep uploads yet
-/// (`corvid serve`, until its held arguments go through
-/// `crate::kept_uploads`): an upload anywhere is refused.
+/// start with a data directory (and `corvid build` refuses the program)
+/// while any is left, so a request is never queued for an approval it
+/// could not survive a restart with. Both servers check with this one.
 pub fn unholdable_entry_points(ir: &corvid_ir::IrFile) -> Vec<String> {
-    unholdable_by(ir, Uploads::NotKept)
-}
-
-/// [`unholdable_entry_points`] for a server that keeps a held upload's
-/// file: an upload parameter is held by its checksum.
-pub fn unholdable_by_a_server_that_keeps_uploads(ir: &corvid_ir::IrFile) -> Vec<String> {
-    unholdable_by(ir, Uploads::Kept)
-}
-
-fn unholdable_by(ir: &corvid_ir::IrFile, uploads: Uploads) -> Vec<String> {
     let mut refusals = Vec::new();
     let mut check = |entry: String, agent: Option<&IrAgent>| {
         let Some(agent) = agent else { return };
         for param in &agent.params {
-            if let Some(reason) = unstorable_by(&param.ty, uploads) {
+            if let Some(reason) = unstorable(&param.ty) {
                 refusals.push(format!(
                     "{entry} can wait for approval, but its `{}` cannot be held across a restart: {reason}",
                     param.name
@@ -474,16 +445,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_secret_or_an_upload_anywhere_in_a_parameter_cannot_be_held() {
+    fn a_secret_anywhere_or_an_upload_inside_another_value_cannot_be_held() {
         assert!(unstorable(&Type::Secret).is_some());
         assert!(unstorable(&Type::Option(Box::new(Type::Secret))).is_some());
-        assert!(unstorable(&Type::Upload(Box::new(Type::Bytes))).is_some());
         assert!(unstorable(&Type::List(Box::new(Type::Int))).is_none());
         assert!(unstorable(&Type::actor()).is_none(), "the caller is held and re-read");
         let upload = Type::Upload(Box::new(Type::Bytes));
-        assert_eq!(unstorable_by(&upload, Uploads::Kept), None, "a server that keeps uploads holds one by its checksum");
-        assert!(unstorable_by(&Type::Option(Box::new(upload)), Uploads::Kept).is_some(), "an upload inside another value is refused by name");
-        assert!(unstorable_by(&Type::Secret, Uploads::Kept).is_some());
+        assert_eq!(unstorable(&upload), None, "an upload parameter is held by its checksum");
+        assert!(unstorable(&Type::Option(Box::new(upload))).is_some(), "an upload inside another value is refused by name");
     }
 
     fn kept_upload(dir: &Path, content: &[u8]) -> serde_json::Value {
