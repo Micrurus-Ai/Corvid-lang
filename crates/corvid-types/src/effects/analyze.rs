@@ -93,13 +93,7 @@ pub fn analyze_effects_with_imports(
         // Compose the dimensional profile.
         let refs: Vec<&str> = effect_names.iter().map(|s| s.as_str()).collect();
         let mut composed = registry.compose(&refs);
-        let gated = |registry: &EffectRegistry, names: &[String]| {
-            names.iter().find(|name| {
-                registry.get(name.as_str()).is_some_and(|profile| {
-                    matches!(profile.dimensions.get("trust"), Some(DimensionValue::ConfidenceGated { .. }))
-                })
-            }).cloned()
-        };
+        let gated = confidence_gated_effect;
         let mut confidence_gate = gated(registry, &effect_names);
         // Each imported callee's effects, read in its own module.
         if let Some(imports) = imports {
@@ -188,7 +182,18 @@ fn imported_effects(
     imports: &super::cost::CostImports<'_>,
     visited: &mut HashSet<(std::path::PathBuf, String)>,
 ) -> Vec<(EffectRegistry, Vec<String>)> {
-    let target = match call {
+    let Some((module, name, kind)) = imported_target(call, imports) else { return Vec::new() };
+    module_callee_effects(module, name, kind, imports, visited)
+}
+
+/// The declaration an imported call reaches: the module that declares it,
+/// its name there and its kind. `None` when the module did not load or
+/// does not export the name.
+fn imported_target<'m>(
+    call: &ImportedCall,
+    imports: &super::cost::CostImports<'m>,
+) -> Option<(&'m corvid_resolve::ResolvedModule, String, corvid_resolve::DeclKind)> {
+    match call {
         ImportedCall::Use(name) => imports
             .here
             .uses
@@ -199,9 +204,33 @@ fn imported_effects(
             let export = module.exports.get(name)?;
             Some((module, export.name.clone(), export.kind))
         }),
-    };
-    let Some((module, name, kind)) = target else { return Vec::new() };
-    module_callee_effects(module, name, kind, imports, visited)
+    }
+}
+
+/// The declaration a call's `callee`, written in `file`, reaches in
+/// another `.cor` module: the module, the name there and its kind. `None`
+/// for a call that is not into a module, or into one that did not load.
+pub(crate) fn imported_callee<'m>(
+    callee: &corvid_ast::Expr,
+    file: &corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+    imports: &super::cost::CostImports<'m>,
+) -> Option<(&'m corvid_resolve::ResolvedModule, String, corvid_resolve::DeclKind)> {
+    imported_target(&imported_call(callee, file, resolved)?, imports)
+}
+
+/// The first of `names` whose trust, in `registry`, is
+/// `autonomous_if_confident(...)`: a call gated on how sure a model was of
+/// its arguments, which asks a person when it was not sure enough.
+pub(crate) fn confidence_gated_effect(registry: &EffectRegistry, names: &[String]) -> Option<String> {
+    names
+        .iter()
+        .find(|name| {
+            registry.get(name.as_str()).is_some_and(|profile| {
+                matches!(profile.dimensions.get("trust"), Some(DimensionValue::ConfidenceGated { .. }))
+            })
+        })
+        .cloned()
 }
 
 /// [`imported_effects`] for a callee already resolved to the `module` that
@@ -711,7 +740,7 @@ pub(crate) fn python_call_target<'a>(
     })
 }
 
-pub(super) fn find_tool<'a>(
+pub(crate) fn find_tool<'a>(
     file: &'a corvid_ast::File,
     name: &str,
 ) -> Option<&'a corvid_ast::ToolDecl> {
@@ -764,7 +793,7 @@ pub(super) fn find_prompt<'a>(
     })
 }
 
-pub(super) fn find_agent<'a>(
+pub(crate) fn find_agent<'a>(
     file: &'a corvid_ast::File,
     name: &str,
 ) -> Option<&'a corvid_ast::AgentDecl> {

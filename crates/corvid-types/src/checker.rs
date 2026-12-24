@@ -252,6 +252,7 @@ fn typecheck_with_everything(
     let mut c = Checker::new(file, resolved, modules, &registry);
     c.module_registries = Some(&module_registries);
     c.root_imports = root_imports.as_ref();
+    c.mcp = config.map(|config| &config.mcp);
     c.models = models;
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
@@ -633,6 +634,10 @@ struct Checker<'a> {
     /// This file's imports, for following a call into a module: what a
     /// branch chosen by untrusted data reaches through one.
     root_imports: Option<&'a crate::effects::CostImports<'a>>,
+    /// The MCP servers `corvid.toml` declares, when there is one: which of
+    /// them ask a person to approve each call, so such a call counts as an
+    /// approval step of the entry point that reaches it.
+    mcp: Option<&'a crate::config::McpConfig>,
 
     /// The model files the program imports, opened (B51).
     models: Option<&'a crate::model_table::ModelTable>,
@@ -1201,6 +1206,7 @@ impl<'a> Checker<'a> {
             module_registries: None,
             grounded_imported_calls: HashSet::new(),
             root_imports: None,
+            mcp: None,
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
@@ -1641,6 +1647,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod approval_steps;
+mod runtime_approvals;
 mod call;
 mod test_caller;
 mod media_routes;

@@ -1096,12 +1096,16 @@ impl<'a> Checker<'a> {
     /// The approval rule routes and actions share: one that can reach an
     /// `approve` requires a signed-in caller and declares a complete
     /// `@approval(...)` whose reviewer role exists and can decide; one
-    /// that cannot reach an `approve` declares none. `subject` names the
-    /// declaration in errors, as "route `/x`" or "action `x`".
+    /// that cannot reach an approval step declares none. A step the
+    /// runtime asks for itself (an untrusted MCP call, a confidence-gated
+    /// tool) lets the declaration carry `@approval(...)`, and one without
+    /// it that can reach an untrusted MCP call is warned (W0103), since
+    /// such a program compiled before. `subject` names the declaration in
+    /// errors, as "route `/x`" or "action `x`".
     pub(super) fn check_approval_clause(
         &mut self,
         subject: &str,
-        reaches_approval: bool,
+        reaches_approve: bool,
         steps: &super::approval_steps::ApprovalSteps,
         signed_in: bool,
         approval: Option<&corvid_ast::ApprovalSpec>,
@@ -1112,11 +1116,29 @@ impl<'a> Checker<'a> {
         // line of the report; the help is the fix for that reason.
         let invalid = |message: String, help: String| TypeErrorKind::ApprovalPolicyInvalid { subject: subject.to_string(), message, help };
         let complete_policy = "add a complete `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before the declaration; the role must be declared and able to decide approvals";
+        let asked_by_runtime = !steps.asked_by_runtime.is_empty();
+        // A step the runtime asks for makes a declared `@approval` valid,
+        // and makes it ask for a signed-in caller as an `approve` does.
+        let reaches_approval = reaches_approve || (asked_by_runtime && approval.is_some());
         if reaches_approval && !signed_in {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ApprovalRequiresAuthentication { subject: subject.to_string() },
                 span,
             ));
+        }
+        if approval.is_none() && !reaches_approve {
+            for asked in &steps.asked_by_runtime {
+                if let super::runtime_approvals::AskedByRuntime::UntrustedMcp { server, tool } = asked {
+                    self.warnings.push(TypeWarning::new(
+                        TypeWarningKind::UntrustedMcpCallWithoutApproval {
+                            subject: subject.to_string(),
+                            server: server.clone(),
+                            tool: tool.clone(),
+                        },
+                        span,
+                    ));
+                }
+            }
         }
         match (reaches_approval, approval) {
             (true, None) => self.errors.push(TypeError::with_guarantee(
