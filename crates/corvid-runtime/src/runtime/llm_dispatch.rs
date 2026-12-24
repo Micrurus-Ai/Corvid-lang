@@ -1841,6 +1841,18 @@ impl Runtime {
         label: &str,
         args: Vec<serde_json::Value>,
     ) -> Result<(), RuntimeError> {
+        self.approval_gate_by(label, args, None).await
+    }
+
+    /// [`Self::approval_gate`] for a step whose source names the role that
+    /// decides it (`approve Action(...) by "finance"`): a server's queue
+    /// sends it to that role's reviewers ([`Approver::approve_by`]).
+    pub async fn approval_gate_by(
+        &self,
+        label: &str,
+        args: Vec<serde_json::Value>,
+        role: Option<&str>,
+    ) -> Result<(), RuntimeError> {
         let trace_enabled = self.tracer.is_enabled();
         let label_owned = label.to_string();
         if trace_enabled {
@@ -1867,7 +1879,7 @@ impl Runtime {
                     });
             (outcome.approved, detail)
         } else {
-            let approved = self.approver.approve(&req).await? == ApprovalDecision::Approve;
+            let approved = self.approver.approve_by(&req, role).await? == ApprovalDecision::Approve;
             let detail = Some(crate::catalog_c_api::take_last_approval_detail().unwrap_or(
                 crate::approver_bridge::ApprovalDecisionInfo {
                     accepted: approved,

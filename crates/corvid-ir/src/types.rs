@@ -1125,6 +1125,9 @@ pub enum IrStmt {
     Approve {
         label: String,
         args: Vec<IrExpr>,
+        /// `by "finance"`: the role that decides this step on a server,
+        /// in place of the entry point's `@approval` role.
+        by: Option<String>,
         span: Span,
     },
 

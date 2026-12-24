@@ -90,7 +90,7 @@ impl<'a> Checker<'a> {
                 self.walk_deterministic_expr(agent, target);
                 self.walk_deterministic_expr(agent, value);
             }
-            Stmt::Approve { action, span } => {
+            Stmt::Approve { action, span, .. } => {
                 // Approve is an LLM-layer concern; a pure function
                 // cannot gate on user approval.
                 self.errors.push(TypeError::with_guarantee(

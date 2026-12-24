@@ -139,4 +139,11 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
     fn log_internal(&self, route: &str, code: &str, cause: &str) {
         super::public_failure::log_internal_failure(route, code, cause);
     }
+
+    fn step_policy(&self, handler: &str) -> corvid_runtime::approval_decisions::StepPolicy {
+        match super::approval_endpoints::held_approval_policy(self.0, handler) {
+            Some(policy) => corvid_runtime::approval_decisions::StepPolicy { role: Some(policy.role), reviewers: policy.reviewers },
+            None => corvid_runtime::approval_decisions::StepPolicy::default(),
+        }
+    }
 }

@@ -42,6 +42,7 @@ impl<'a> Checker<'a> {
             self.check_approval_clause(
                 &format!("action `{}`", a.name.name),
                 reaches_approval,
+                &self.approval_steps(&a.body),
                 spec.policy.requires_auth(),
                 spec.approval.as_ref(),
                 spec.span,
@@ -1083,6 +1084,7 @@ impl<'a> Checker<'a> {
         self.check_approval_clause(
             &format!("route `{}`", route.path),
             reaches_approval,
+            &self.approval_steps(&route.body),
             route.policy.as_ref().is_some_and(corvid_ast::RoutePolicy::requires_auth),
             route.approval.as_ref(),
             route.span,
@@ -1100,6 +1102,7 @@ impl<'a> Checker<'a> {
         &mut self,
         subject: &str,
         reaches_approval: bool,
+        steps: &super::approval_steps::ApprovalSteps,
         signed_in: bool,
         approval: Option<&corvid_ast::ApprovalSpec>,
         span: Span,
@@ -1133,32 +1136,49 @@ impl<'a> Checker<'a> {
                 "approval.policy_clause_static_check",
             )),
             (true, Some(spec)) => {
-                let role = &spec.role;
-                let roles_line = format!("under `roles:` in the identity block, write `{role}: \"approvals.decide\"`");
-                // One cause, one error: a role that is not declared is the
-                // error, and whether any role may decide is asked only
-                // once the named one exists.
-                if !self.identity_roles.contains(role) {
-                    self.errors.push(TypeError::with_guarantee(
-                        invalid(
-                            format!("the approval policy on {subject} names the reviewer role `{role}`, and role `{role}` is not declared in the identity block"),
-                            format!("declare the role and let it decide approvals; {roles_line}"),
-                        ),
+                // The policy's role, then each role an `approve` it can
+                // reach names with `by`: every one decides a step, so
+                // every one must be declared and able to decide.
+                let mut deciders = vec![(spec.role.clone(), spec.span, format!("the approval policy on {subject}"))];
+                for (role, span) in &steps.by {
+                    deciders.push((role.clone(), *span, format!("an `approve` that {subject} can reach")));
+                }
+                for (role, span, named_by) in deciders {
+                    let roles_line = format!("under `roles:` in the identity block, write `{role}: \"approvals.decide\"`");
+                    // One cause, one error: a role that is not declared is
+                    // the error, and whether it may decide is asked only
+                    // once the named one exists.
+                    if !self.identity_roles.contains(&role) {
+                        self.errors.push(TypeError::with_guarantee(
+                            invalid(
+                                format!("{named_by} names the reviewer role `{role}`, and role `{role}` is not declared in the identity block"),
+                                format!("declare the role and let it decide approvals; {roles_line}"),
+                            ),
+                            span,
+                            "approval.policy_clause_static_check",
+                        ));
+                    } else if !self.roles_that_decide_approvals.contains(&role) {
+                        // The named role itself must grant the permission.
+                        // It used to be enough that some role did, so a
+                        // policy naming a role that cannot decide compiled,
+                        // queued requests, and refused everyone who tried
+                        // to approve.
+                        self.errors.push(TypeError::with_guarantee(
+                            invalid(
+                                format!("{named_by} names the reviewer role `{role}`, and role `{role}` does not grant `approvals.decide`, so the approval could never be decided"),
+                                format!("add `approvals.decide` to the permissions of role `{role}` under `roles:` in the identity block, or name a role that has it"),
+                            ),
+                            span,
+                            "approval.policy_clause_static_check",
+                        ));
+                    }
+                }
+                // More than one step and no word on who may approve them:
+                // a warning for now, an error after the stability period.
+                if steps.count > 1 && spec.reviewers.is_none() {
+                    self.warnings.push(TypeWarning::new(
+                        TypeWarningKind::ReviewerRuleMissing { subject: subject.to_string(), steps: steps.labels.clone() },
                         spec.span,
-                        "approval.policy_clause_static_check",
-                    ));
-                } else if !self.roles_that_decide_approvals.contains(role) {
-                    // The named role itself must grant the permission. It
-                    // used to be enough that some role did, so a policy
-                    // naming a role that cannot decide compiled, queued
-                    // requests, and refused everyone who tried to approve.
-                    self.errors.push(TypeError::with_guarantee(
-                        invalid(
-                            format!("the approval policy on {subject} names the reviewer role `{role}`, and role `{role}` does not grant `approvals.decide`, so the approval could never be decided"),
-                            format!("add `approvals.decide` to the permissions of role `{role}` under `roles:` in the identity block, or name a role that has it"),
-                        ),
-                        spec.span,
-                        "approval.policy_clause_static_check",
                     ));
                 }
             }
