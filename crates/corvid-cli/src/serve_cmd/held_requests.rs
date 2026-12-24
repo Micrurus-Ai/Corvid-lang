@@ -21,7 +21,6 @@ use std::sync::Mutex;
 use corvid_ir::{IrAgent, IrType};
 use corvid_resolve::DefId;
 use corvid_runtime::held_requests::{unstorable, HeldRequestStore};
-use corvid_types::Type;
 use corvid_vm::Value;
 
 pub(crate) use corvid_runtime::held_requests::{forget, unholdable_entry_points};
@@ -184,25 +183,10 @@ fn restore(agent_name: &str, stored: Vec<serde_json::Value>, agents: &[IrAgent],
         .iter()
         .zip(stored)
         .map(|(param, json)| {
-            decode(&param.name, &param.ty, json, &types_by_id)
+            // A route's own records (`path`, the caller) are read by the
+            // decoder replay reads a recorded argument with.
+            corvid_vm::json_to_argument(&param.name, json, &param.ty, &types_by_id)
                 .map_err(|why| changed(format!("`{agent_name}`'s `{}` no longer reads the held value: {why}", param.name)))
         })
         .collect()
-}
-
-/// Read one held argument back. A route's own records (`path`, `query`,
-/// the caller) are structs named after their parameter, which the general
-/// decoder does not build, so they are read field by field here.
-fn decode(name: &str, ty: &Type, json: serde_json::Value, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, String> {
-    match (ty, json) {
-        (Type::RouteParams(fields), serde_json::Value::Object(mut object)) => {
-            let mut values = Vec::with_capacity(fields.len());
-            for (field, field_ty) in fields {
-                let json = object.remove(field).ok_or_else(|| format!("field `{field}` is missing"))?;
-                values.push((field.clone(), decode(field, field_ty, json, types_by_id)?));
-            }
-            Ok(Value::Struct(corvid_vm::StructValue::new(DefId(0), name, values)))
-        }
-        (ty, json) => corvid_vm::json_to_value(json, ty, types_by_id).map_err(|error| error.to_string()),
-    }
 }
