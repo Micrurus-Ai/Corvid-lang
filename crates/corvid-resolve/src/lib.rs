@@ -17,7 +17,7 @@ pub mod scope;
 pub use depgraph::{build_dep_graph, decl_name, mock_replaces, DepGraph, MockEdge};
 pub use errors::{ResolveError, ResolveErrorKind};
 pub use modules::{
-    collect_public_exports, remote_import_path, resolve_import_path, AgentSemanticSummary, DeclExport,
+    collect_public_exports, remote_import_path, resolve_import_path, resolve_python_import_path, AgentSemanticSummary, DeclExport,
     ExportSemanticSummary, ImportedUseTarget, ModuleImports, ModuleLookup, ModuleResolution,
     ModuleSemanticSummary, ResolvedModule,
 };

@@ -15,6 +15,8 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
     let stage = tempfile::tempdir()?;
     let mut files = Vec::new();
     collect(root, Path::new("src"), &["cor", "py"], &mut files)?;
+    let sources = files.iter().filter(|file| file.extension().is_some_and(|e| e == "cor")).map(|file| root.join(file)).collect::<Vec<_>>();
+    files.extend(corvid_driver::python_files_imported_by(root, sources));
     for (name, _) in crate::web_assets::list(root)? {
         files.push(Path::new("assets").join(name));
     }
@@ -196,7 +198,7 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
     Ok(0)
 }
 
-fn collect(root: &Path, dir: &Path, extensions: &[&str], files: &mut Vec<PathBuf>) -> Result<()> {
+pub(crate) fn collect(root: &Path, dir: &Path, extensions: &[&str], files: &mut Vec<PathBuf>) -> Result<()> {
     let path = root.join(dir);
     if path.symlink_metadata()?.file_type().is_symlink() {
         bail!("cannot package linked directory {}", dir.display());

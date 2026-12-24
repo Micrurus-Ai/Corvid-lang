@@ -23,6 +23,8 @@ use corvid_ir::{lower, lower_with_modules, IrFile};
 
 use crate::diagnostic::Diagnostic;
 use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
+pub(crate) use python_files::PythonFiles;
+pub use python_files::python_files_imported_by;
 
 mod abi;
 mod contract_types;
@@ -32,6 +34,7 @@ mod ir;
 mod local_prompts;
 mod priced_budgets;
 mod model_imports;
+mod python_files;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config};
 pub(crate) use abi::compile_to_application_contract_with_sources;
@@ -40,7 +43,7 @@ pub use compile::{
     CompileResult,
 };
 pub use ir::{
-    compile_program_at_path, compile_to_ir, compile_to_ir_with_config,
+    compile_program_at_path, compile_to_ir, compile_to_ir_for_replay_at_path, compile_to_ir_with_config,
     compile_to_ir_with_config_at_path, CompiledProgram,
 };
 
@@ -263,7 +266,7 @@ pub(crate) fn lower_driver_file(
     source_path: Option<&std::path::Path>,
     source: &str,
 ) -> Result<IrFile, Vec<Diagnostic>> {
-    lower_driver_file_with_notes(file, resolved, typechecked, source_path, source).map(|(ir, _notes)| ir)
+    lower_driver_file_with_notes(file, resolved, typechecked, source_path, source, PythonFiles::Needed).map(|(ir, _notes)| ir)
 }
 
 /// [`lower_driver_file`], with what the compiler has to say that is not an
@@ -275,6 +278,7 @@ pub(crate) fn lower_driver_file_with_notes(
     typechecked: &DriverTypecheck,
     source_path: Option<&std::path::Path>,
     source: &str,
+    python_files: PythonFiles,
 ) -> Result<(IrFile, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut ir = match &typechecked.modules {
         Some(modules) => lower_with_modules(
@@ -302,7 +306,9 @@ pub(crate) fn lower_driver_file_with_notes(
             import.model = models.and_then(|models| models.get(alias)).cloned();
         }
     }
-    let mut diagnostics = local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models, None);
+    python_files::attach(&mut ir, source_path);
+    let mut diagnostics = python_files::diagnostics(file, source_path, typechecked.modules.as_ref(), python_files);
+    diagnostics.extend(local_prompts::local_prompt_diagnostics(&ir, &typechecked.checked.local_prompts, &typechecked.models, None));
     // A module's prompts are checked against the module's own models, and
     // their errors shown in the module's file.
     if let Some(modules) = &typechecked.modules {
@@ -665,6 +671,17 @@ fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
                 "compile the program from its file, as `corvid check app.cor` does, so `{requested}` is read from beside it; a `std:` import needs no file"
             )),
             code: "E0343",
+        }],
+        ModuleLoadError::PythonFileOutsideProject { requested, resolved, project } => vec![Diagnostic {
+            origin: None,
+            span: top,
+            message: format!(
+                "`import python \"{requested}\"` names `{}`, which is outside the project at `{}`",
+                resolved.display(),
+                project.display()
+            ),
+            hint: Some("move the Python file into the project, or install it as a package and import it by name".into()),
+            code: "E0344",
         }],
     }
 }

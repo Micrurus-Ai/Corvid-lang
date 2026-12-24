@@ -316,16 +316,31 @@ pub fn resolve_import_path(importing_file: &Path, module: &str) -> PathBuf {
     if matches!(module, "std:ui" | "std:ui.cor") {
         return Path::new("<corvid:std>").join("ui.cor");
     }
-    let base = importing_file
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_default();
-    let rel = Path::new(module);
-    let mut candidate = base.join(rel);
+    let mut candidate = beside(importing_file, module);
     if candidate.extension().is_none() {
         candidate.set_extension("cor");
     }
     candidate
+}
+
+/// The file an `import python "./..."` names: found from the folder of the
+/// importing file, as [`resolve_import_path`] finds a Corvid one. `.py` may
+/// be left out. `None` for an installed module, which has no path.
+pub fn resolve_python_import_path(importing_file: &Path, module: &str) -> Option<PathBuf> {
+    if !(module.starts_with("./") || module.starts_with("../")) {
+        return None;
+    }
+    let candidate = beside(importing_file, module);
+    if candidate.extension().is_some_and(|extension| extension == "py") {
+        return Some(candidate);
+    }
+    let mut name = candidate.into_os_string();
+    name.push(".py");
+    Some(PathBuf::from(name))
+}
+
+fn beside(importing_file: &Path, module: &str) -> PathBuf {
+    importing_file.parent().unwrap_or(Path::new("")).join(module)
 }
 
 /// Stable synthetic key for remote Corvid modules. Remote modules do not
@@ -362,6 +377,18 @@ mod tests {
             resolved,
             PathBuf::from("/proj/src/policies/../shared/types.cor")
         );
+    }
+
+    #[test]
+    fn a_python_import_is_a_file_only_when_it_is_written_as_a_path() {
+        let base = Path::new("/proj/src/main.cor");
+        let file = |module| resolve_python_import_path(base, module);
+        assert_eq!(file("numpy"), None);
+        assert_eq!(file("sklearn.metrics"), None);
+        assert_eq!(file("./crunch"), Some(PathBuf::from("/proj/src/./crunch.py")));
+        assert_eq!(file("./crunch.py"), Some(PathBuf::from("/proj/src/./crunch.py")));
+        assert_eq!(file("./crunch.v2"), Some(PathBuf::from("/proj/src/./crunch.v2.py")));
+        assert_eq!(file("../python/crunch"), Some(PathBuf::from("/proj/src/../python/crunch.py")));
     }
 
     #[test]

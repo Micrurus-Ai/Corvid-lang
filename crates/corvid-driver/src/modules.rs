@@ -135,6 +135,9 @@ pub enum ModuleLoadError {
     /// (a package's through the `Corvid.lock` there), so with no file
     /// there is nowhere to look. A `std:` import needs no file.
     ImportNeedsAFile { requested: String },
+    /// `import python "../..."` names a file outside the project, or one a
+    /// module that is not part of the project asks for.
+    PythonFileOutsideProject { requested: String, resolved: PathBuf, project: PathBuf },
 }
 
 /// The path a source compiled with no file is checked at. It is empty,
