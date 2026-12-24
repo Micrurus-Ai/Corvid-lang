@@ -305,6 +305,19 @@ pub(super) fn render_dockerfile_with_plan(plan: DeploymentPlan<'_>, app_root: &P
     if app_root.join("tools.py").is_file() {
         copy_lines.push_str("COPY tools.py ./tools.py\n");
     }
+    // A Python file the program imports by path. One under `src` is copied
+    // with it.
+    let mut sources = Vec::new();
+    if app_root.join("src").is_dir() && crate::build_cmd::web::collect(app_root, Path::new("src"), &["cor"], &mut sources).is_ok() {
+        let sources = sources.into_iter().map(|file| app_root.join(file));
+        for file in corvid_driver::python_files_imported_by(app_root, sources) {
+            if !file.starts_with("src") {
+                let file = file.to_string_lossy().replace('\\', "/");
+                // The JSON form takes a name with a space in it.
+                copy_lines.push_str(&format!("COPY {}\n", serde_json::json!([file, format!("./{file}")])));
+            }
+        }
+    }
     for optional_dir in &["migrations", "evals", "traces"] {
         if app_root.join(optional_dir).is_dir() {
             copy_lines.push_str(&format!("COPY {optional_dir} ./{optional_dir}\n"));
