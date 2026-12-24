@@ -108,12 +108,15 @@ pub(super) fn answered_in_a_request(failure: crate::RuntimeError) -> crate::Runt
 /// decides a request's: a held run's one-call approver once it is approved;
 /// for a route's request, the queue for a verified caller of an entry
 /// behind `@approval`, and refusal otherwise
-/// (`approval_wait_exports::approver`). `None` outside a served request,
-/// where the program's own approver decides (the terminal, or
+/// (`approval_wait_exports::approver`). A durable job's run refuses every
+/// approval, as the interpreter's worker does: a job has no person waiting
+/// on it, and the environment the worker passes on cannot say yes for one
+/// (`CORVID_APPROVE_AUTO` is not read). `None` for any other run, where the
+/// program's own approver decides (the terminal, or
 /// `CORVID_APPROVE_AUTO`). An `approve` statement and an approval the
 /// runtime asks for itself, such as an untrusted MCP server's call, both
 /// come here, so neither can reach the terminal from a served request,
-/// whose standard input is the request's body.
+/// whose standard input is the request's body, or from a job.
 pub(super) fn chosen_for_this_run() -> Option<std::sync::Arc<dyn crate::approvals::Approver>> {
     if let Some(granted) = super::held_run_exports::granted() {
         return Some(granted);
@@ -121,7 +124,16 @@ pub(super) fn chosen_for_this_run() -> Option<std::sync::Arc<dyn crate::approval
     if super::route_runner_exports::serving_a_route() {
         return Some(super::approval_wait_exports::approver(super::route_runner_exports::request().label()));
     }
+    if running_a_durable_job() {
+        return Some(std::sync::Arc::new(crate::approvals::ProgrammaticApprover::always_no()));
+    }
     None
+}
+
+/// Whether this run is a durable job a worker started (`CORVID_JOB_QUEUE`
+/// and `CORVID_JOB_ID`), read from the runtime that run is bound to.
+fn running_a_durable_job() -> bool {
+    super::state::bridge_if_initialized().is_some_and(|state| state.corvid_runtime().durable_job().is_some())
 }
 
 /// The runtime's approver in a built program: [`chosen_for_this_run`] when
