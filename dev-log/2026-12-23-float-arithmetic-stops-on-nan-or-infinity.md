@@ -14,14 +14,31 @@ Readiness item 317. [Proposal](../docs/proposals/float-arithmetic-stops-on-nan-o
 
 **Alternatives.** Keeping IEEE, an opt-out attribute, `Option<Float>` from every division, checking once per expression, and the processor's exception flags. Each is in the proposal with why it lost. Checking once per expression gives wrong answers: `1.0 / (1.0 / 0.0)` would come out as `0.0`, and `parity/float_stops.rs::each_operation_is_checked_where_it_is_made` holds that it stops.
 
-**Cost, measured.** The check costs far more than a few percent in a tight loop. Two programs were built natively, once from the code before this change (main plus #1234) and once with it, and each was run 5 times, the two versions taking turns. The runs were on WSL on an Intel Xeon Silver 4208 at 2.1 GHz, on 2026-12-23, with other builds running on the machine at the same time, so the spread is wide.
+**Cost, measured.** Two programs were built natively: once from main (#1234 included) without the check, and once with it. Each was run 5 times, the two versions taking turns, and wall time was taken. The machine was WSL on an Intel Xeon Silver 4208 at 2.1 GHz, with other builds running on it at the same time (load average about 5 on 4 cores), so single runs vary by up to a third.
+
+*First version, one test after each operation (2026-12-23).*
 
 | Program (50 million iterations) | Before, median (range) | After, median (range) | Extra |
 | --- | --- | --- | --- |
 | `total = total * 0.5 + 1.25` (2 `Float` operations) | 0.39 s (0.37–0.45) | 0.54 s (0.51–0.65) | +38% |
 | `total = (total * 0.999 + x * 1.0001) / 1.0000001 - 0.5` (5 operations) | 0.96 s (0.90–1.07) | 1.37 s (1.33–1.57) | +43% |
 
-That is about 1.5 ns, or 3 cycles, per `Float` operation, not the near-zero the proposal estimated. The test itself is two instructions. The rest is probably the failing block's call, whose five arguments are set up beside a value Cranelift then has to keep alive across a branch in every iteration. Ways to make it cheaper without changing any answer, none of them built: keep a running "all finite" flag through a statement and branch once at its end, then recompute which operation failed on the cold path (the flag still catches an infinity that turns finite later, because it is set where the infinity is made); move the argument setup into the cold block; or skip the check where the compiler can prove an operation finite. Reported to the owner before merging.
+The owner asked on 2026-12-24 for it to be made cheaper before merging. The machine code showed the cause. The test is two instructions, but its failing path called the runtime with the two operands, and that call could return. So Cranelift kept every value used after the test alive across a call and copied the `Float`s between registers, putting up to 8 extra register moves a loop iteration on the chain each iteration waits for. A first try, a running "all finite" value with one branch per expression and a cold path that rebuilds the operations in compiled code, measured no better (+44% and +41%): the optimizer merged the cold path's operations with the hot ones, so the hot answers stayed alive for it.
+
+*What was built, the version this pull request merges (2026-12-24).*
+- **One test per tree.** A tree of `Float` arithmetic whose leaves are only literals and locals adds `a - a` for each answer to a running value. That value is NaN exactly when one answer is not finite, so one compare and one branch at the tree's root test the whole tree.
+- **The failing operation is found on the cold path.** Only when the test fails does the cold path pass the tree's leaves to the runtime, with the tree written as a short program (`corvid_float_tree_failed`). The runtime works the tree out again with the interpreter's arithmetic and stops naming the first operation that failed, in the order they ran, and its values. So nothing the hot path computed is kept for the cold path.
+- **Every failing call is set up only on the cold path and ends the run.** The arguments are set up there, and the call is followed by a trap, so no value is live across it. A `Float` operation outside such a tree (one with a call or a list read among its operands) is still tested where it is made, and its failing call now ends the same way. In a library each operation is still tested and held on its own.
+- **Skipping the test where an operation is provably finite** was not built. After the two changes above, the remaining cost is a move, a subtract and an add per operation, none of them on the chain each iteration waits for.
+
+| Program | Before, median (range) | After, median (range) | Extra |
+| --- | --- | --- | --- |
+| 2 operations, wall time, 5 runs | 0.35 s (0.33–0.39) | 0.31 s (0.29–0.42) | −11% (noise) |
+| 5 operations, wall time, 5 runs | 0.73 s (0.69–1.10) | 0.76 s (0.71–1.05) | +4% |
+| 2 operations, CPU time, 11 runs | 0.28 s (0.27–0.34) | 0.29 s (0.28–0.31) | +4% |
+| 5 operations, CPU time, 11 runs | 0.68 s (0.65–0.81) | 0.74 s (0.68–0.83) | +9% |
+
+CPU time (`%U`) was taken because the machine was busy, and it varies less than wall time. On it, the 5-operation loop costs about 9%. That loop does nothing but `Float` arithmetic, so 9% is the most this costs. The disassembly of that loop shows the multiply, add, divide and subtract chain with no extra moves on it.
 
 **Found while doing this.** In the PR body, under "For the readiness list".
 
@@ -35,6 +52,13 @@ That is about 1.5 ns, or 3 cycles, per `Float` operation, not the near-zero the 
   - `cdylib_catalog::an_arithmetic_failure_inside_a_library_returns_a_runtime_error`, now with a `Float` division, a compound assignment and `pow` held in a library;
   - `cargo check --workspace --tests`;
   - `corvid verify --corpus tests/corpus`, which exits 1 only on the deliberate `should_fail/tier_disagree.cor`.
+- **After making it cheaper (2026-12-24).** These passed:
+  - the 57 parity tests of the `float*`, `number_methods::`, `entry::` and `decimal::` groups, including the new `float_stops::the_failing_operation_is_named_when_several_share_a_tree` (`a * b + c / d` where only the division fails; two failing operations, where the first to run is named; and a tree with a list read in it, which must stop at the division before the read);
+  - `float_arithmetic_always_stops` and `native_run_time_errors` (5 tests);
+  - the library test with its `Float` cases;
+  - the runtime's `tree_tests`, `cargo check --workspace --tests`, and the corpus check (results in the PR).
+
+  The new parity test is not a fix, so it was not seen failing first: it holds that the cheaper form still names exactly the operation the per-operation form named.
 
 **Not tested here.**
 - The rest of the workspace's tests (the full `corvid-cli` suite, every parity test outside the four groups above, `corvid-driver --lib` in full) are left to CI under `full-ci`.

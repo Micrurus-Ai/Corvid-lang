@@ -93,9 +93,11 @@ where
 }
 
 /// After a `Float` operation: its answer must be a finite number. Inside a
-/// tree of `Float` arithmetic the test waits, with the others of the tree,
-/// until the tree's root or until something in the tree could see a value
-/// (`flush_float_checks`); anywhere else it is made now.
+/// tree of `Float` arithmetic over literals and locals, `a - a` is added
+/// to the tree's running sum and nothing else is kept: the root tests the
+/// sum once, and only if it fails works the tree out again, testing each
+/// operation (`lower_float_tree_test`). Anywhere else the answer is tested
+/// now.
 #[allow(clippy::too_many_arguments)]
 pub fn record_float_answer(
     builder: &mut FunctionBuilder,
@@ -107,20 +109,19 @@ pub fn record_float_answer(
     runtime: &RuntimeFuncs,
     span: Span,
 ) {
-    let pending = PendingFloat { op, left, right, answer, span, held: runtime.arith_held.replace(false) };
-    let waiting = {
-        let mut slot = runtime.float_pending.borrow_mut();
-        match slot.as_mut() {
-            Some(list) => {
-                list.push(pending);
-                None
-            }
-            None => Some(pending),
-        }
-    };
-    if let Some(pending) = waiting {
-        flush_float_checks(builder, vec![pending], module, runtime);
+    let in_tree = runtime.float_tree_sum.borrow().is_some();
+    if in_tree {
+        let difference = builder.ins().fsub(answer, answer);
+        let mut slot = runtime.float_tree_sum.borrow_mut();
+        let sum = match slot.take().flatten() {
+            None => difference,
+            Some(total) => builder.ins().fadd(total, difference),
+        };
+        *slot = Some(Some(sum));
+        return;
     }
+    let pending = PendingFloat { op, left, right, answer, span, held: runtime.arith_held.replace(false) };
+    flush_float_checks(builder, vec![pending], module, runtime);
 }
 
 /// Test the answers of `pending`, in the order they ran, with one branch:
@@ -166,7 +167,17 @@ pub fn flush_float_checks(builder: &mut FunctionBuilder, pending: Vec<PendingFlo
         let line = builder.ins().iconst(I64, i64::from(line));
         let held = builder.ins().iconst(I64, i64::from(item.held));
         builder.ins().call(failed, &[code, item.left, item.right, line, held]);
-        builder.ins().jump(success, &[]);
+        if item.held {
+            // A held failure returns, and the slot test after the
+            // statement unwinds before the answer is read.
+            builder.ins().jump(success, &[]);
+        } else {
+            // The call stops the program and never returns. Saying so
+            // keeps every value the code after the test uses from being
+            // live across the call, which would push it out of registers
+            // on the hot path too.
+            builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
+        }
         builder.switch_to_block(next);
         builder.seal_block(next);
     }

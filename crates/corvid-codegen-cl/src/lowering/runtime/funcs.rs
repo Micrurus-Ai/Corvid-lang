@@ -282,6 +282,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// operation whose answer is not a finite number says why and stops,
     /// or is held in a library.
     pub float_arith_failed: FuncId,
+    /// `corvid_float_tree_failed(program, leaves, count)`: a tree of
+    /// `Float` arithmetic whose one test failed is worked out again by the
+    /// runtime, which names the first operation that failed and stops.
+    pub float_tree_failed: FuncId,
     /// `corvid_int_abs`, `corvid_int_pow`, `corvid_float_sqrt`,
     /// `corvid_float_pow`: the number methods that can stop, each given
     /// the line it is on.
@@ -395,13 +399,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// library build: its failure is held and unwinds instead of trapping
     /// (library failures LF-3). An operation not hoisted still traps.
     pub arith_held: std::cell::Cell<bool>,
-    /// The `Float` operations of the expression tree being lowered whose
-    /// answers are not tested yet, in the order they run: `Some` while a
-    /// tree of `Float` arithmetic is lowered, and tested together once at
-    /// the tree's root, or before anything in it that could see a value
-    /// (`expr::overflow::flush_float_checks`). `None` everywhere else, where
-    /// each operation is tested as it is made.
-    pub float_pending: std::cell::RefCell<Option<Vec<PendingFloat>>>,
+    /// `Some` while a tree of `Float` arithmetic over literals and locals
+    /// is lowered: the sum of `a - a` over the answers made so far, which
+    /// is NaN exactly when one of them is not a finite number. The tree's
+    /// root tests it once (`expr::lower_float_tree_test`). `None`
+    /// everywhere else, where each operation is tested as it is made.
+    pub float_tree_sum: std::cell::RefCell<Option<Option<cranelift_codegen::ir::Value>>>,
     /// Where each line of the root file starts (`IrFile::line_starts`),
     /// to give the handler the line of a failing operation.
     pub line_starts: Vec<u32>,

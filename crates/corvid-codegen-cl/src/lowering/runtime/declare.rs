@@ -723,6 +723,15 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let float_arith_failed = module
         .declare_function("corvid_float_arith_failed", Linkage::Import, &float_failed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_arith_failed: {e}"), Span::new(0, 0)))?;
+    // A tree of `Float` arithmetic whose one test failed: the tree as a
+    // program, its leaves, and how many there are.
+    let mut float_tree_sig = module.make_signature();
+    float_tree_sig.params.push(AbiParam::new(I64));
+    float_tree_sig.params.push(AbiParam::new(I64));
+    float_tree_sig.params.push(AbiParam::new(I64));
+    let float_tree_failed = module
+        .declare_function("corvid_float_tree_failed", Linkage::Import, &float_tree_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_tree_failed: {e}"), Span::new(0, 0)))?;
 
     // Native dispatch N4 — `response.header(name)` as an Option<String>.
     let mut upload_text_sig = module.make_signature();
@@ -1365,6 +1374,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         float_pow,
         float_rem,
         float_arith_failed,
+        float_tree_failed,
         int_abs,
         int_pow,
         float_sqrt,
@@ -1418,7 +1428,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_checked: Default::default(),
         library_declare: None,
         arith_held: Default::default(),
-        float_pending: Default::default(),
+        float_tree_sum: Default::default(),
         line_starts: Vec::new(),
         module_agents: Default::default(),
         action_policies: Default::default(),
