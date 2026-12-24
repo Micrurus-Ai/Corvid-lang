@@ -62,6 +62,10 @@ fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
         InterpErrorKind::ApprovalDenied(_) | InterpErrorKind::Runtime(RuntimeError::ApprovalDenied { .. }) => {
             PublicFailure::new(403, "approval_denied", "an approval this request needed was denied")
         }
+        InterpErrorKind::Runtime(RuntimeError::NoPersonToAsk { .. }) => {
+            let (error, detail) = corvid_runtime::public_failure_text::NO_PERSON_TO_ASK;
+            PublicFailure::new(500, error, detail)
+        }
         InterpErrorKind::CallerLacksAuthority { .. } => typed(TypedStop::InsufficientAuthority),
         InterpErrorKind::Runtime(RuntimeError::ReplayDivergence(_)) => PublicFailure::new(
             500,
