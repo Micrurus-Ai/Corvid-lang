@@ -358,7 +358,7 @@ impl Runtime {
         let (sql, params) = query_sql(table, query)?;
         let args = vec![J::String(sql.clone()), J::Array(params.iter().map(value_json).collect())];
         let outcome = self
-            .recorded_table_call(&call_name(table, "query"), args, || async {
+            .recorded_table_op(&call_name(table, "query"), args, table.transaction, || async {
                 let rows = self.table_select(table, &sql, &params).await?;
                 Ok(J::Array(rows.iter().map(row_json).collect()))
             })
@@ -388,7 +388,7 @@ impl Runtime {
         let selected = TableRef { columns: &columns, kinds: &kinds, ..*table };
         let args = vec![J::String(sql.clone()), J::Array(params.iter().map(value_json).collect())];
         let outcome = self
-            .recorded_table_call(&call_name(table, "aggregate"), args, || async {
+            .recorded_table_op(&call_name(table, "aggregate"), args, table.transaction, || async {
                 let rows = self.table_select(&selected, &sql, &params).await?;
                 Ok(J::Array(rows.iter().map(row_json).collect()))
             })

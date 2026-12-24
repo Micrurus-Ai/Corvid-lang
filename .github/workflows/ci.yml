@@ -1194,6 +1194,14 @@ jobs:
       - name: cargo test -p corvid-runtime --features python
         run: cargo test -p corvid-runtime --features python --tests -- --nocapture
 
+      # Without this variable a missing checker skips the tests; with it, it fails them.
+      - name: The generated Python client passes mypy and pyright
+        env:
+          CORVID_REQUIRE_PYTHON_TYPE_CHECKERS: '1'
+        run: |
+          python -m pip install mypy==2.5.0 pyright==1.1.414
+          cargo test -p corvid-abi --test generated_python_passes_type_checkers
+
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static
     # type-level analysis over multi-hop AI workflows; the drift

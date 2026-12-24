@@ -415,7 +415,23 @@ fn run_via_interpreter_tier(
 /// so `corvid test` and `corvid eval` reach what `corvid run` reaches.
 /// They once built a runtime without them, and every file read or write
 /// in a test was refused as if no file root were configured.
-pub fn apply_project_policies(mut builder: corvid_runtime::RuntimeBuilder, path: &Path) -> Result<corvid_runtime::RuntimeBuilder, anyhow::Error> {
+pub fn apply_project_policies(builder: corvid_runtime::RuntimeBuilder, path: &Path) -> Result<corvid_runtime::RuntimeBuilder, anyhow::Error> {
+    let builder = apply_project_config(builder, path)?;
+    Ok(corvid_runtime::browser::with_browser_tools(builder))
+}
+
+/// What a project's `corvid.toml` and environment say a program at
+/// `path` may reach, installed on a runtime: the model catalog, the file
+/// root, the HTTP allowlist, the embedder and the MCP servers. Every
+/// runtime that runs a program's code reads its project's settings here:
+/// [`apply_project_policies`] for the command-line runners, and
+/// `corvid serve` directly. Serve once read each setting by hand and
+/// left the MCP servers out, so every MCP call a served action made was
+/// refused as "not configured" with the entry in `corvid.toml`.
+///
+/// Browser tools are not part of it: they drive one browser per runtime,
+/// which a server's concurrent requests would share.
+pub fn apply_project_config(mut builder: corvid_runtime::RuntimeBuilder, path: &Path) -> Result<corvid_runtime::RuntimeBuilder, anyhow::Error> {
     // The model catalog (`[llm.models.*]`, which overrides declared prices)
     // is the program's project's, wherever the command is started from.
     if let Some(dir) = std::fs::canonicalize(path).ok().and_then(|source| source.parent().map(Path::to_path_buf)) {
@@ -429,7 +445,6 @@ pub fn apply_project_policies(mut builder: corvid_runtime::RuntimeBuilder, path:
     // env override takes precedence over the corvid.toml value —
     // matches the existing env-override pattern for CORVID_MODEL.
     builder = builder.io_policy(load_io_tool_policy(path));
-    builder = corvid_runtime::browser::with_browser_tools(builder);
 
     // Slice 33S2b: install the [http] allow policy parsed from
     // corvid.toml (33S0) onto the runtime so every connector

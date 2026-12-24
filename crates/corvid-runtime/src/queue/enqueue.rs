@@ -118,6 +118,7 @@ impl DurableQueueRuntime {
                 "std.queue task name must not be empty".to_string(),
             ));
         }
+        let budget_usd = checked_dollar_amount("job budget_usd", budget_usd)?;
         let now = now_ms();
         let id = format!(
             "job_{}",
@@ -125,11 +126,6 @@ impl DurableQueueRuntime {
                 .fetch_add(1, Ordering::Relaxed)
                 .saturating_add(1)
         );
-        let budget_usd = if budget_usd.is_finite() && budget_usd > 0.0 {
-            budget_usd
-        } else {
-            0.0
-        };
         let job = QueueJob {
             id: id.clone(),
             task,
@@ -207,6 +203,9 @@ impl DurableQueueRuntime {
         idempotency_key: Option<String>,
         next_run_ms: Option<u64>,
     ) -> Result<QueueJob, RuntimeError> {
+        // Refused before the key is looked up, so a bad budget is refused
+        // the same whether or not a job with this key already exists.
+        let budget_usd = checked_dollar_amount("job budget_usd", budget_usd)?;
         let Some(idempotency_key) = idempotency_key.filter(|key| !key.trim().is_empty()) else {
             return self.enqueue_typed_at(
                 task,
@@ -235,11 +234,6 @@ impl DurableQueueRuntime {
                 .fetch_add(1, Ordering::Relaxed)
                 .saturating_add(1)
         );
-        let budget_usd = if budget_usd.is_finite() && budget_usd > 0.0 {
-            budget_usd
-        } else {
-            0.0
-        };
         let job = QueueJob {
             id: id.clone(),
             task,

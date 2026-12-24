@@ -22,16 +22,25 @@
 //! file turns the interpreter's values into what is stored, and back.
 
 use std::collections::HashMap;
+<<<<<<< HEAD
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+=======
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+>>>>>>> origin/main
 
 use corvid_ir::{IrAgent, IrType};
 use corvid_resolve::DefId;
+use corvid_runtime::held_record::{CallRecordStore, RecordsInMemory};
 use corvid_runtime::held_requests::{unstorable, HeldRequestStore};
+<<<<<<< HEAD
 use corvid_runtime::held_upload::HeldUpload;
 use corvid_runtime::kept_uploads::{self, Content, KeptUploads, GONE_OR_CHANGED};
 use corvid_runtime::upload_reading::UploadContent;
 use corvid_types::Type;
+=======
+>>>>>>> origin/main
 use corvid_vm::Value;
 
 use super::upload_body::{upload_value, HELD_FILE_FIELD};
@@ -51,6 +60,10 @@ pub(super) struct HeldRequest {
     /// The public sentence of the last failed approved run, for a reviewer
     /// reading why the approval is still pending.
     pub last_handler_error: Option<String>,
+    /// The key of what the request did, recorded call by call
+    /// (`corvid_runtime::held_record`); `None` when it was held by a
+    /// release that kept no record.
+    pub record_key: Option<String>,
 }
 
 /// Why a request could not be held.
@@ -77,14 +90,21 @@ pub(super) use corvid_runtime::approval_decisions::CannotRestore;
 
 pub(super) struct HeldRequests {
     memory: Mutex<HashMap<String, HeldRequest>>,
+<<<<<<< HEAD
     disk: Option<(HeldRequestStore, PathBuf)>,
+=======
+    /// The records of requests held in memory.
+    memory_records: Arc<RecordsInMemory>,
+    disk: Option<Arc<HeldRequestStore>>,
+>>>>>>> origin/main
 }
 
 impl HeldRequests {
     pub(super) fn in_memory() -> Self {
-        Self { memory: Mutex::default(), disk: None }
+        Self { memory: Mutex::default(), memory_records: Arc::default(), disk: None }
     }
 
+<<<<<<< HEAD
     /// The store in `dir`, beside the approval queue. A kept file that no
     /// held request names, left by a server that stopped between keeping
     /// it and holding its request, is removed once it is an hour old.
@@ -102,6 +122,48 @@ impl HeldRequests {
             self.memory.lock().unwrap().insert(
                 approval_id.to_string(),
                 HeldRequest { agent: agent.name.clone(), args: args.to_vec(), kept: Vec::new(), last_handler_error: None },
+=======
+    /// The store in `dir`, beside the approval queue. Records a server
+    /// that stopped during a request's first run left behind are swept.
+    pub(super) fn open(dir: &Path) -> Result<Self, String> {
+        let disk = HeldRequestStore::open(dir)?;
+        disk.sweep_records();
+        Ok(Self { memory: Mutex::default(), memory_records: Arc::default(), disk: Some(Arc::new(disk)) })
+    }
+
+    /// Where the records of what held requests did are kept: beside them.
+    pub(super) fn call_records(&self) -> Arc<dyn CallRecordStore> {
+        match &self.disk {
+            Some(disk) => disk.clone() as Arc<dyn CallRecordStore>,
+            None => self.memory_records.clone(),
+        }
+    }
+
+    /// Forget the record under `key`, unless a held request names it.
+    pub(super) fn drop_record(&self, key: &str) {
+        match &self.disk {
+            Some(disk) => {
+                if let Err(error) = disk.drop_record(key) {
+                    eprintln!("corvid serve: could not drop a request's record: {error}");
+                }
+            }
+            None => {
+                let named = self.memory.lock().unwrap().values().any(|held| held.record_key.as_deref() == Some(key));
+                if !named {
+                    self.memory_records.drop_record(key);
+                }
+            }
+        }
+    }
+
+    /// Hold `args` for `agent` under `approval_id`, with the key its first
+    /// run recorded its calls under.
+    pub(super) fn hold(&self, approval_id: &str, agent: &IrAgent, args: &[Value], record_key: Option<&str>) -> Result<(), CannotHold> {
+        let Some(disk) = &self.disk else {
+            self.memory.lock().unwrap().insert(
+                approval_id.to_string(),
+                HeldRequest { agent: agent.name.clone(), args: args.to_vec(), last_handler_error: None, record_key: record_key.map(str::to_string) },
+>>>>>>> origin/main
             );
             return Ok(());
         };
@@ -110,6 +172,7 @@ impl HeldRequests {
                 return Err(CannotHold::Parameter { name: param.name.clone(), reason });
             }
         }
+<<<<<<< HEAD
         let takes_an_upload = agent.params.iter().any(|param| matches!(param.ty, Type::Upload(_)));
         let kept = if takes_an_upload { Some(KeptUploads::open(dir).map_err(CannotHold::Store)?) } else { None };
         let mut encoded = Vec::with_capacity(args.len());
@@ -130,6 +193,10 @@ impl HeldRequests {
             delete_kept(kept.as_ref(), &encoded);
             CannotHold::Store(error)
         })
+=======
+        let encoded: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
+        disk.hold_with_record(approval_id, &agent.name, encoded, record_key).map_err(CannotHold::Store)
+>>>>>>> origin/main
     }
 
     /// The request held under `approval_id`, its arguments read back
@@ -154,6 +221,7 @@ impl HeldRequests {
             args,
             kept,
             last_handler_error: held.last_handler_error,
+            record_key: held.record_key,
         }))
     }
 
@@ -227,7 +295,11 @@ impl HeldRequests {
     pub(super) fn remove(&self, approval_id: &str) {
         match &self.disk {
             None => {
-                self.memory.lock().unwrap().remove(approval_id);
+                let removed = self.memory.lock().unwrap().remove(approval_id);
+                // The record goes with the last step that names it.
+                if let Some(key) = removed.and_then(|held| held.record_key) {
+                    self.drop_record(&key);
+                }
             }
             Some((disk, _)) => disk.remove(approval_id),
         }
@@ -240,17 +312,41 @@ impl HeldRequests {
 /// the SHA-256 computed while it arrived.
 fn keep_upload(folder: &KeptUploads, upload: &Value) -> Result<serde_json::Value, String> {
     let Value::Struct(record) = upload else { return Err("an upload argument is not an upload".to_string()) };
-    let [filename, content_type, size, bytes] = corvid_types::UPLOAD_FIELDS;
-    let mut fields = serde_json::Map::new();
-    for field in [filename, content_type, size] {
-        fields.insert(field.to_string(), record.get_field(field).map(|value| corvid_vm::value_to_json(&value)).unwrap_or_default());
-    }
-    let described = serde_json::Value::Object(fields);
+    let [_, _, _, bytes] = corvid_types::UPLOAD_FIELDS;
+    let described = described(record);
     match (record.get_field(bytes), record.get_field(HELD_FILE_FIELD)) {
         (Some(Value::Bytes(content)), _) => folder.keep(&described, Content::Bytes(content.as_slice())),
         (_, Some(Value::HeldUpload(file))) => folder.keep(&described, Content::File { path: file.path(), sha256: file.sha256_hex() }),
         _ => Err("an upload argument has no content".to_string()),
     }
+}
+
+/// The name, media type and size of the upload `record`, as its public
+/// JSON writes them, without its content.
+fn described(record: &corvid_vm::StructValue) -> serde_json::Value {
+    let [filename, content_type, size, _] = corvid_types::UPLOAD_FIELDS;
+    let mut fields = serde_json::Map::new();
+    for field in [filename, content_type, size] {
+        fields.insert(field.to_string(), record.get_field(field).map(|value| corvid_vm::value_to_json(&value)).unwrap_or_default());
+    }
+    serde_json::Value::Object(fields)
+}
+
+/// A request's arguments as its identity names them
+/// (`corvid_runtime::queue_approver::request_identity`): each in its
+/// lossless encoding, an upload as its recording form
+/// (`corvid_runtime::kept_uploads::recording_form`), the form a built
+/// server names one by, so a file's bytes never reach the approval store.
+pub(super) fn identity_input(args: &[Value]) -> Vec<serde_json::Value> {
+    args.iter()
+        .map(|arg| match arg {
+            Value::Struct(record) if record.type_name() == "Upload" => {
+                let described = described(record);
+                kept_uploads::recording_form(&described, &corvid_vm::upload::upload_sha256_hex(record)).unwrap_or(described)
+            }
+            other => corvid_vm::value_to_json(other),
+        })
+        .collect()
 }
 
 /// Delete the files kept for the held arguments `encoded`, when the
@@ -286,6 +382,7 @@ fn restore(agent_name: &str, stored: Vec<serde_json::Value>, agents: &[IrAgent],
         .params
         .iter()
         .zip(stored)
+<<<<<<< HEAD
         .enumerate()
         .map(|(place, (param, json))| {
             let no_longer_reads = |why: String| changed(format!("`{agent_name}`'s `{}` no longer reads the held value: {why}", param.name));
@@ -297,24 +394,14 @@ fn restore(agent_name: &str, stored: Vec<serde_json::Value>, agents: &[IrAgent],
                 return Ok(upload);
             }
             decode(&param.name, &param.ty, json, &types_by_id).map_err(no_longer_reads)
+=======
+        .map(|(param, json)| {
+            // A route's own records (`path`, the caller) are read by the
+            // decoder replay reads a recorded argument with.
+            corvid_vm::json_to_argument(&param.name, json, &param.ty, &types_by_id)
+                .map_err(|why| changed(format!("`{agent_name}`'s `{}` no longer reads the held value: {why}", param.name)))
+>>>>>>> origin/main
         })
         .collect::<Result<_, _>>()?;
     Ok((args, kept))
-}
-
-/// Read one held argument back. A route's own records (`path`, `query`,
-/// the caller) are structs named after their parameter, which the general
-/// decoder does not build, so they are read field by field here.
-fn decode(name: &str, ty: &Type, json: serde_json::Value, types_by_id: &HashMap<DefId, &IrType>) -> Result<Value, String> {
-    match (ty, json) {
-        (Type::RouteParams(fields), serde_json::Value::Object(mut object)) => {
-            let mut values = Vec::with_capacity(fields.len());
-            for (field, field_ty) in fields {
-                let json = object.remove(field).ok_or_else(|| format!("field `{field}` is missing"))?;
-                values.push((field.clone(), decode(field, field_ty, json, types_by_id)?));
-            }
-            Ok(Value::Struct(corvid_vm::StructValue::new(DefId(0), name, values)))
-        }
-        (ty, json) => corvid_vm::json_to_value(json, ty, types_by_id).map_err(|error| error.to_string()),
-    }
 }

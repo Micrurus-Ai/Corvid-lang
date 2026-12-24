@@ -24,7 +24,7 @@ fn fields_of(fields: &[ContractField]) -> Vec<Field> {
 pub(super) fn emit_python(contract: &ApplicationContract) -> String {
     let mut out = String::from("\"\"\"");
     out.push_str("Typed models and client generated from the Corvid application contract.");
-    out.push_str("\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport re\nfrom dataclasses import dataclass\nfrom typing import Any, Generic, Optional, TypeVar, Union\n\nT = TypeVar(\"T\")\nE = TypeVar(\"E\")\n\n");
+    out.push_str("\"\"\"\nfrom __future__ import annotations\n\nimport math\nimport re\nfrom dataclasses import dataclass\nfrom typing import Any, ClassVar, Generic, Optional, TypeVar, Union\n\nT = TypeVar(\"T\")\nE = TypeVar(\"E\")\n\n");
     out.push_str(BUILTIN_MODELS);
     if super::mentions_tensor(contract) {
         out.push_str(TENSOR_MODEL);
@@ -59,9 +59,11 @@ pub(super) fn emit_python(contract: &ApplicationContract) -> String {
             records.push(record_entry(&ty.name, &fields_of(&ty.fields)));
         } else {
             out.push_str(&format!(
-                "class {name}:\n    \"\"\"One of: {variants}.\"\"\"\n{methods}",
+                "class {name}:\n    \"\"\"One of: {variants}.\"\"\"\n{declared}{methods}",
                 name = ty.name,
                 variants = ty.variants.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", "),
+                // Declared so a type checker knows `RefundError.ApprovalDenied`.
+                declared = ty.variants.iter().map(|v| format!("    {0}: ClassVar[type[{1}{0}]]\n", v.name, ty.name)).collect::<String>(),
                 methods = model_methods(&ty.name),
             ));
             // Variant classes carry the sum's name so two sum types may
@@ -81,11 +83,11 @@ pub(super) fn emit_python(contract: &ApplicationContract) -> String {
             sums.push(sum_entry(&ty.name, &ty.variants));
         }
     }
-    out.push_str("_RECORDS: dict[str, tuple[type, list[tuple[str, str, Any]]]] = {\n");
+    out.push_str("_RECORDS: dict[str, tuple[type[Any], list[tuple[str, str, Any]]]] = {\n");
     for entry in &records {
         out.push_str(entry);
     }
-    out.push_str("}\n\n_SUMS: dict[str, dict[str, tuple[type, list[Any]]]] = {\n");
+    out.push_str("}\n\n_SUMS: dict[str, dict[str, tuple[type[Any], list[Any]]]] = {\n");
     for entry in &sums {
         out.push_str(entry);
     }
@@ -96,7 +98,9 @@ pub(super) fn emit_python(contract: &ApplicationContract) -> String {
         "_TEXT_SCALARS = ({})\n\n",
         corvid_public_json::text_scalar::NAMES.iter().map(|name| format!("{name:?}, ")).collect::<String>()
     ));
-    out.push_str(CODEC);
+    // The codec names the tensor functions only when they are written.
+    let (decode, encode) = if super::mentions_tensor(contract) { (TENSOR_DECODE, TENSOR_ENCODE) } else { ("", "") };
+    out.push_str(&CODEC.replace("#tensor-decode\n", decode).replace("#tensor-encode\n", encode));
     out
 }
 
@@ -177,6 +181,7 @@ def _decode_tensor(element: str, shape_text: str, data: Any, path: str) -> Tenso
 def _encode_tensor(element: str, value: Tensor) -> Any:
     if value.element != element:
         raise WireError(f"a `{value.element}` tensor is not a `{element}` one")
+    data: list[Any]
     if element == "Int64":
         data = [str(item) for item in value.data]
     elif element in ("Float32", "Float64"):
@@ -193,7 +198,7 @@ def _encode_tensor(element: str, value: Tensor) -> Any:
 /// The model methods every record and sum type gets.
 fn model_methods(name: &str) -> String {
     format!(
-        "\n    @classmethod\n    def from_json(cls, data: Any) -> \"{name}\":\n        return from_json(data, \"{name}\")\n\n    def to_json(self) -> Any:\n        return to_json(self, \"{name}\")\n\n\n"
+        "\n    @classmethod\n    def from_json(cls, data: Any) -> \"{name}\":\n        model: \"{name}\" = from_json(data, \"{name}\")\n        return model\n\n    def to_json(self) -> Any:\n        return to_json(self, \"{name}\")\n\n\n"
     )
 }
 
@@ -237,7 +242,7 @@ fn envelope_models() -> String {
         out.push_str("\n\n");
         table.push(format!("{class:?}: ({class}, [{}], {what:?})", descriptors.join(", ")));
     }
-    out.push_str(&format!("_ENVELOPES = {{{}}}\n\n\n", table.join(", ")));
+    out.push_str(&format!("_ENVELOPES: dict[str, tuple[type[Any], list[tuple[str, Any]], str]] = {{{}}}\n\n\n", table.join(", ")));
     out
 }
 
@@ -247,7 +252,10 @@ fn envelope_models() -> String {
 fn conflict_model() -> String {
     let cases = corvid_types::ConflictCase::ALL;
     let names = cases.iter().map(|case| case.name()).collect::<Vec<_>>().join(", ");
-    let mut out = format!("class Conflict(Generic[T]):\n    \"\"\"Why a table write did not happen: one of {names}.\"\"\"\n\n\n");
+    let mut out = format!(
+        "class Conflict(Generic[T]):\n    \"\"\"Why a table write did not happen: one of {names}.\"\"\"\n{}\n\n",
+        cases.iter().map(|case| format!("    {0}: ClassVar[type[Conflict{0}[Any]]]\n", case.name())).collect::<String>()
+    );
     let mut table = Vec::new();
     for case in cases {
         let class = format!("Conflict{}", case.name());
@@ -259,7 +267,7 @@ fn conflict_model() -> String {
         out.push_str(&format!("\n\nConflict.{} = {class}\n\n\n", case.name()));
         table.push(format!("{:?}: ({class}, {})", case.name(), usize::from(case.field().is_some())));
     }
-    out.push_str(&format!("_CONFLICT_CASES = {{{}}}\n\n\n", table.join(", ")));
+    out.push_str(&format!("_CONFLICT_CASES: dict[str, tuple[type[Any], int]] = {{{}}}\n\n\n", table.join(", ")));
     out
 }
 
@@ -333,6 +341,10 @@ pub(super) fn annotation(ty: &TypeName) -> String {
     }
 }
 
+/// The codec's tensor cases, in place of its two `#tensor-` lines.
+const TENSOR_DECODE: &str = "        if head == \"Tensor\":\n            return _decode_tensor(args[0], args[1], data, path)\n";
+const TENSOR_ENCODE: &str = "        if head == \"Tensor\":\n            return _encode_tensor(args[0], value)\n";
+
 /// The generic codec over `_RECORDS` and `_SUMS`.
 const CODEC: &str = r#"def _parse_type(text: str) -> Any:
     """Parse a contract type name such as `List<Line>` into a descriptor."""
@@ -401,8 +413,7 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
             return _decode(args[0], data["value"], _key(path, "value"))
         if head == "Option":
             return None if data is None else _decode(args[0], data, path)
-        if head == "Tensor":
-            return _decode_tensor(args[0], args[1], data, path)
+#tensor-decode
         if head == "List":
             if not isinstance(data, list):
                 raise _fail(path, "an array", data)
@@ -427,11 +438,11 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
                 return Ok(_decode(args[0], data["ok"], _key(path, "ok")))
             return Err(_decode(args[1], data["err"], _key(path, "err")))
         if head in _ENVELOPES:
-            cls, fields, what = _ENVELOPES[head]
+            cls, item_fields, what = _ENVELOPES[head]
             if not isinstance(data, dict):
                 raise _fail(path, what, data)
             values = {}
-            for name, field_ty in fields:
+            for name, field_ty in item_fields:
                 field_ty = _fill_item(field_ty, args[0])
                 if name in data:
                     values[name] = _decode(field_ty, data[name], _key(path, name))
@@ -443,13 +454,13 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
         if head == "Conflict":
             if not isinstance(data, dict):
                 raise _fail(path, "a conflict", data)
-            name = data.get("variant")
-            if name not in _CONFLICT_CASES:
-                raise WireError(f"at `{_key(path, 'variant')}`: expected one of {', '.join(_CONFLICT_CASES)}, found {name!r}")
-            cls, count = _CONFLICT_CASES[name]
+            case = data.get("variant")
+            if case not in _CONFLICT_CASES:
+                raise WireError(f"at `{_key(path, 'variant')}`: expected one of {', '.join(_CONFLICT_CASES)}, found {case!r}")
+            cls, count = _CONFLICT_CASES[case]
             payload = data.get("fields", [])
             if not isinstance(payload, list) or len(payload) != count:
-                raise WireError(f"at `{_key(path, 'fields')}`: expected {count} fields for `{name}`")
+                raise WireError(f"at `{_key(path, 'fields')}`: expected {count} fields for `{case}`")
             return cls(*[_decode(args[0], v, f"{_key(path, 'fields')}[{i}]") for i, v in enumerate(payload)])
         raise WireError(f"`{head}` has no JSON form")
     if ty == "Int":
@@ -495,13 +506,13 @@ def _decode(ty: Any, data: Any, path: str) -> Any:
         variants = _SUMS[ty]
         if not isinstance(data, dict):
             raise _fail(path, ty, data)
-        name = data.get("variant")
-        if name not in variants:
-            raise WireError(f"at `{_key(path, 'variant')}`: expected one of {', '.join(variants)}, found {name!r}")
-        cls, field_types = variants[name]
+        case = data.get("variant")
+        if case not in variants:
+            raise WireError(f"at `{_key(path, 'variant')}`: expected one of {', '.join(variants)}, found {case!r}")
+        cls, field_types = variants[case]
         payload = data.get("fields", [])
         if not isinstance(payload, list) or len(payload) != len(field_types):
-            raise WireError(f"at `{_key(path, 'fields')}`: expected {len(field_types)} fields for `{name}`")
+            raise WireError(f"at `{_key(path, 'fields')}`: expected {len(field_types)} fields for `{case}`")
         return cls(*[_decode(t, v, f"{_key(path, 'fields')}[{i}]") for i, (t, v) in enumerate(zip(field_types, payload))])
     raise WireError(f"unknown type `{ty}`")
 
@@ -521,8 +532,7 @@ def _encode(ty: Any, value: Any) -> Any:
             return _encode(args[0], value)
         if head == "Option":
             return None if value is None else _encode(args[0], value)
-        if head == "Tensor":
-            return _encode_tensor(args[0], value)
+#tensor-encode
         if head == "List":
             return [_encode(args[0], item) for item in value]
         if head == "Map":
@@ -534,8 +544,8 @@ def _encode(ty: Any, value: Any) -> Any:
                 return {"tag": "ok", "ok": _encode(args[0], value.value)}
             return {"tag": "err", "err": _encode(args[1], value.error)}
         if head in _ENVELOPES:
-            _, fields, _ = _ENVELOPES[head]
-            return {name: _encode(_fill_item(field_ty, args[0]), getattr(value, name)) for name, field_ty in fields}
+            _, item_fields, _ = _ENVELOPES[head]
+            return {name: _encode(_fill_item(field_ty, args[0]), getattr(value, name)) for name, field_ty in item_fields}
         if head == "Conflict":
             for name, (cls, _) in _CONFLICT_CASES.items():
                 if isinstance(value, cls):

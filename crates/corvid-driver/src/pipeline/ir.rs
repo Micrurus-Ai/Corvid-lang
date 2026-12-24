@@ -36,6 +36,17 @@ pub fn compile_to_ir_with_config_at_path(
     compile_program_at_path(source, source_path, config).map(|program| program.ir)
 }
 
+/// [`compile_to_ir_with_config_at_path`] for a run whose Python calls are
+/// all answered from a recording: a Python file the program imports by path
+/// may be gone.
+pub fn compile_to_ir_for_replay_at_path(
+    source: &str,
+    source_path: &Path,
+    config: Option<&CorvidConfig>,
+) -> Result<IrFile, Vec<Diagnostic>> {
+    compile_program(source, source_path, config, super::PythonFiles::MayBeMissing).map(|program| program.ir)
+}
+
 /// A file compiled through the module-aware pipeline, with what the
 /// compiler knew about it on the way to IR. The REPL reads the checked
 /// types of its turn's locals and the module graph its imports built.
@@ -53,6 +64,15 @@ pub fn compile_program_at_path(
     source: &str,
     source_path: &Path,
     config: Option<&CorvidConfig>,
+) -> Result<CompiledProgram, Vec<Diagnostic>> {
+    compile_program(source, source_path, config, super::PythonFiles::Needed)
+}
+
+fn compile_program(
+    source: &str,
+    source_path: &Path,
+    config: Option<&CorvidConfig>,
+    python_files: super::PythonFiles,
 ) -> Result<CompiledProgram, Vec<Diagnostic>> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let tokens = match lex(source) {
@@ -82,7 +102,7 @@ pub fn compile_program_at_path(
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
-    let ir = lower_driver_file(&file, &resolved, &typechecked.result, Some(source_path), source)?;
+    let (ir, _notes) = super::lower_driver_file_with_notes(&file, &resolved, &typechecked.result, Some(source_path), source, python_files)?;
     let typechecked = typechecked.result;
     Ok(CompiledProgram {
         file,

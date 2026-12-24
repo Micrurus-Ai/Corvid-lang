@@ -19,7 +19,7 @@ use corvid_driver::{
 };
 use std::path::Path;
 
-mod web;
+pub(crate) mod web;
 
 pub(crate) fn cmd_build(
     file: &Path,

@@ -19,12 +19,14 @@ impl DurableQueueRuntime {
         max_spend_usd: Option<f64>,
         max_tool_calls: Option<u64>,
     ) -> Result<JobLoopLimits, RuntimeError> {
+        let max_spend_usd = max_spend_usd
+            .map(|value| checked_dollar_amount("loop limit max_spend_usd", value))
+            .transpose()?;
         if self.get(job_id)?.is_none() {
             return Err(RuntimeError::Other(format!(
                 "std.queue job `{job_id}` not found"
             )));
         }
-        let max_spend_usd = max_spend_usd.filter(|value| value.is_finite() && *value >= 0.0);
         let now = now_ms();
         self.conn
             .lock()
@@ -152,11 +154,7 @@ impl DurableQueueRuntime {
                 "std.queue loop usage actor must not be empty".to_string(),
             ));
         }
-        let spend_usd_delta = if spend_usd_delta.is_finite() && spend_usd_delta > 0.0 {
-            spend_usd_delta
-        } else {
-            0.0
-        };
+        let spend_usd_delta = checked_dollar_amount("loop usage spend_usd", spend_usd_delta)?;
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(|err| {
             RuntimeError::Other(format!("failed to start loop usage transaction: {err}"))

@@ -211,19 +211,31 @@ pub fn run_record(held: &Value) -> Value {
     Value::Object(record)
 }
 
-/// The held form of the upload `record` with `sha256`, kept as `name`:
-/// the first three fields of the record, as the recording form writes
-/// them, then the digest and the name.
-fn held_form(record: &Value, sha256: &str, name: &str) -> Result<Value, String> {
+/// The recording form of the upload `record` with `sha256`: the first
+/// three fields of the record, then the digest, as
+/// `corvid_public_json::encode` writes an upload a trace records. A held
+/// upload is this with its kept name, and a held request's identity names
+/// an upload by this (`crate::queue_approver::request_identity`), so the
+/// two never disagree.
+pub fn recording_form(record: &Value, sha256: &str) -> Result<Value, String> {
     let [filename, content_type, size, _] = corvid_types::UPLOAD_FIELDS;
-    let mut held = Map::new();
+    let mut form = Map::new();
     for field in [filename, content_type, size] {
         let value = record.get(field).ok_or_else(|| format!("an upload's record has no `{field}`"))?;
-        held.insert(field.to_string(), value.clone());
+        form.insert(field.to_string(), value.clone());
     }
-    held.insert(SHA256_KEY.to_string(), Value::String(sha256.to_string()));
-    held.insert(KEPT_KEY.to_string(), Value::String(name.to_string()));
-    Ok(Value::Object(held))
+    form.insert(SHA256_KEY.to_string(), Value::String(sha256.to_string()));
+    Ok(Value::Object(form))
+}
+
+/// The held form of the upload `record` with `sha256`, kept as `name`:
+/// its recording form and the name.
+fn held_form(record: &Value, sha256: &str, name: &str) -> Result<Value, String> {
+    let mut held = recording_form(record, sha256)?;
+    if let Value::Object(fields) = &mut held {
+        fields.insert(KEPT_KEY.to_string(), Value::String(name.to_string()));
+    }
+    Ok(held)
 }
 
 fn kept_of(held: &Value) -> Option<(&str, &str)> {

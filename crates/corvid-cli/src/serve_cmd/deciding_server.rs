@@ -82,6 +82,18 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         // fresh runtime here dropped the connector mode and the model wiring,
         // so an approved request that reached a connector or a model failed.
         let bypass_runtime = self.0.runtime.with_approver(approver.clone());
+        // Bound to what the request did, so nothing before its last
+        // approved step is done again (`corvid_runtime::held_record`). A
+        // request held by a release that kept no record runs from its
+        // start, as it did then.
+        let bypass_runtime = match &held.record_key {
+            Some(key) => bypass_runtime.with_held_record(Arc::new(corvid_runtime::held_record::HeldRecord::approved_run(
+                self.0.held_requests.call_records(),
+                key.clone(),
+                approver.clone(),
+            ))),
+            None => bypass_runtime,
+        };
         let reply = reply_encoding(self.0, &held.agent);
         match run_ir_answering_page(&self.0.ir, Some(&held.agent), args, &bypass_runtime).await {
             Ok((value, page_status)) => Ran::Answered {
@@ -92,6 +104,10 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
             // The run stopped at the request's next `approve`, which waits
             // for a reviewer: not a failure, and the decision says so.
             Err(_) if approver.next_step().is_some() => Ran::Failed { detail: String::new() },
+            // The run reached a call its record does not hold, before its
+            // last approved step, and was stopped there; the decision says
+            // so, and nothing is logged as a failure.
+            Err(_) if approver.work_changed().is_some() => Ran::Failed { detail: String::new() },
             // The answer and the `last_handler_error` a reviewer reads carry
             // the public sentence, never the error's own text, which may
             // hold a URL or a path; the log has it all.

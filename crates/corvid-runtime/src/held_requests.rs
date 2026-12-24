@@ -43,6 +43,11 @@ pub struct Held {
     /// The public sentence of the last failed approved run, for a reviewer
     /// reading why the approval is still pending.
     pub last_handler_error: Option<String>,
+    /// The key of what the request did, recorded call by call
+    /// (`crate::held_record`), so an approval's run does none of it again.
+    /// `None` for a request held by a release that kept no record: it runs
+    /// from its start as it did then.
+    pub record_key: Option<String>,
 }
 
 /// The held-request store in a server's data directory.
@@ -67,16 +72,27 @@ impl HeldRequestStore {
     /// the file is kept before this row is written
     /// (`crate::kept_uploads`).
     pub fn hold(&self, approval_id: &str, agent: &str, arguments: Vec<serde_json::Value>) -> Result<(), String> {
+        self.hold_with_record(approval_id, agent, arguments, None)
+    }
+
+    /// Hold the request as [`Self::hold`] does, with the key its first run
+    /// recorded its calls under (`crate::held_record`), so each approval's
+    /// run is served them.
+    pub fn hold_with_record(&self, approval_id: &str, agent: &str, arguments: Vec<serde_json::Value>, record_key: Option<&str>) -> Result<(), String> {
         let kept: Vec<String> = arguments.iter().filter_map(kept_name).map(str::to_string).collect();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction().map_err(|error| error.to_string())?;
         let replaced = names_of(&tx, approval_id)?;
+        let replaced_record = record_key_of(&tx, approval_id)?;
         tx.execute(
-            "insert or replace into held_requests (approval_id, agent, args_json, last_handler_error, created_ms)
-             values (?1, ?2, ?3, null, ?4)",
-            params![approval_id, agent, serde_json::Value::Array(arguments).to_string(), crate::tracing::now_ms() as i64],
+            "insert or replace into held_requests (approval_id, agent, args_json, last_handler_error, created_ms, record_key)
+             values (?1, ?2, ?3, null, ?4, ?5)",
+            params![approval_id, agent, serde_json::Value::Array(arguments).to_string(), crate::tracing::now_ms() as i64, record_key],
         )
         .map_err(|error| error.to_string())?;
+        if let Some(replaced) = replaced_record.filter(|replaced| Some(replaced.as_str()) != record_key) {
+            drop_unnamed_record(&tx, &replaced)?;
+        }
         tx.execute("delete from kept_uploads where approval_id = ?1", params![approval_id]).map_err(|error| error.to_string())?;
         for name in &kept {
             tx.execute("insert into kept_uploads (approval_id, name) values (?1, ?2)", params![approval_id, name])
@@ -90,20 +106,20 @@ impl HeldRequestStore {
 
     /// The request held under `approval_id`; `Ok(None)` when none is.
     pub fn get(&self, approval_id: &str) -> Result<Option<Held>, String> {
-        let row: Option<(String, String, Option<String>)> = self
+        let row: Option<(String, String, Option<String>, Option<String>)> = self
             .conn
             .lock()
             .unwrap()
             .query_row(
-                "select agent, args_json, last_handler_error from held_requests where approval_id = ?1",
+                "select agent, args_json, last_handler_error, record_key from held_requests where approval_id = ?1",
                 params![approval_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(|error| error.to_string())?;
-        let Some((agent, args_json, last_handler_error)) = row else { return Ok(None) };
+        let Some((agent, args_json, last_handler_error, record_key)) = row else { return Ok(None) };
         let arguments = serde_json::from_str(&args_json).map_err(|error| format!("the held arguments are unreadable: {error}"))?;
-        Ok(Some(Held { agent, arguments, last_handler_error }))
+        Ok(Some(Held { agent, arguments, last_handler_error, record_key }))
     }
 
     /// Record why the last approved run of `approval_id` failed.
@@ -139,8 +155,8 @@ impl HeldRequestStore {
         let tx = conn.transaction().map_err(|error| error.to_string())?;
         let copied = tx
             .execute(
-                "insert or replace into held_requests (approval_id, agent, args_json, last_handler_error, created_ms)
-                 select ?2, agent, args_json, null, created_ms from held_requests where approval_id = ?1",
+                "insert or replace into held_requests (approval_id, agent, args_json, last_handler_error, created_ms, record_key)
+                 select ?2, agent, args_json, null, created_ms, record_key from held_requests where approval_id = ?1",
                 params![approval_id, next_id],
             )
             .map_err(|error| error.to_string())?;
@@ -185,6 +201,85 @@ impl HeldRequestStore {
             }
         }
     }
+
+    /// Forget the record under `key`, unless a held request names it: a
+    /// request that ended without waiting for approval, or that joined the
+    /// approval of the same request already waiting, never needs its own.
+    pub fn drop_record(&self, key: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn.transaction().map_err(|error| error.to_string())?;
+        drop_unnamed_record(&tx, key)?;
+        tx.commit().map_err(|error| error.to_string())
+    }
+
+    /// Remove the records no held request names whose last call was
+    /// written more than an hour ago: left by a server that stopped during
+    /// a request's first run, before it was held. A server calls it at
+    /// start. The hour spares a record another server sharing the
+    /// directory is still writing.
+    pub fn sweep_records(&self) {
+        self.sweep_records_older_than(SWEEP_GRACE);
+    }
+
+    fn sweep_records_older_than(&self, grace: Duration) {
+        let before = (crate::tracing::now_ms() as i64).saturating_sub(grace.as_millis() as i64);
+        let _ = self.conn.lock().unwrap().execute(
+            "delete from held_calls where record_key in (
+                 select record_key from held_calls group by record_key having max(recorded_ms) < ?1
+             ) and record_key not in (select record_key from held_requests where record_key is not null)",
+            params![before],
+        );
+    }
+}
+
+/// A held request's record, on disk beside it: each call written as it
+/// finishes, in a transaction of its own, so a run that stops partway
+/// keeps every call that finished.
+impl crate::held_record::CallRecordStore for HeldRequestStore {
+    fn recorded(&self, key: &str) -> Result<std::collections::HashMap<String, serde_json::Value>, String> {
+        let conn = self.conn.lock().unwrap();
+        let mut query = conn.prepare("select label, result_json from held_calls where record_key = ?1").map_err(|error| error.to_string())?;
+        let rows = query
+            .query_map(params![key], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|error| error.to_string())?;
+        let mut recorded = std::collections::HashMap::new();
+        for row in rows {
+            let (label, json) = row.map_err(|error| error.to_string())?;
+            let result = serde_json::from_str(&json).map_err(|error| format!("a recorded call is unreadable: {error}"))?;
+            recorded.insert(label, result);
+        }
+        Ok(recorded)
+    }
+
+    fn record(&self, key: &str, label: &str, result: &serde_json::Value) -> Result<(), String> {
+        self.conn
+            .lock()
+            .unwrap()
+            .execute(
+                "insert or replace into held_calls (record_key, label, result_json, recorded_ms) values (?1, ?2, ?3, ?4)",
+                params![key, label, result.to_string(), crate::tracing::now_ms() as i64],
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The record key `approval_id`'s held request names.
+fn record_key_of(tx: &Transaction<'_>, approval_id: &str) -> Result<Option<String>, String> {
+    tx.query_row("select record_key from held_requests where approval_id = ?1", params![approval_id], |row| row.get::<_, Option<String>>(0))
+        .optional()
+        .map(Option::flatten)
+        .map_err(|error| error.to_string())
+}
+
+/// Delete the record under `key` when no held request names it any more.
+fn drop_unnamed_record(tx: &Transaction<'_>, key: &str) -> Result<(), String> {
+    tx.execute(
+        "delete from held_calls where record_key = ?1 and not exists (select 1 from held_requests where record_key = ?1)",
+        params![key],
+    )
+    .map(|_| ())
+    .map_err(|error| error.to_string())
 }
 
 /// The kept files `approval_id`'s request names.
@@ -218,8 +313,13 @@ fn no_longer_named(tx: &Transaction<'_>, names: Vec<String>) -> Result<Vec<Strin
 fn drop_request(conn: &mut Connection, approval_id: &str) -> Result<Vec<String>, String> {
     let tx = conn.transaction().map_err(|error| error.to_string())?;
     let names = names_of(&tx, approval_id)?;
+    let record = record_key_of(&tx, approval_id)?;
     tx.execute("delete from held_requests where approval_id = ?1", params![approval_id]).map_err(|error| error.to_string())?;
     tx.execute("delete from kept_uploads where approval_id = ?1", params![approval_id]).map_err(|error| error.to_string())?;
+    // The record goes with the last step that names it.
+    if let Some(record) = record {
+        drop_unnamed_record(&tx, &record)?;
+    }
     let unnamed = no_longer_named(&tx, names)?;
     tx.commit().map_err(|error| error.to_string())?;
     Ok(unnamed)
@@ -254,9 +354,26 @@ fn open_store(path: &Path) -> Result<Connection, String> {
                  name text not null
              );
              create index if not exists kept_uploads_by_request on kept_uploads (approval_id);
-             create index if not exists kept_uploads_by_name on kept_uploads (name);",
+             create index if not exists kept_uploads_by_name on kept_uploads (name);
+             create table if not exists held_calls (
+                 record_key text not null,
+                 label text not null,
+                 result_json text not null,
+                 recorded_ms integer not null,
+                 primary key (record_key, label)
+             );",
     )
     .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
+    // A store written by a release that kept no record: its held requests
+    // read with none, and run from their start as they did then.
+    let has_record_key = conn
+        .prepare("select 1 from pragma_table_info('held_requests') where name = 'record_key'")
+        .and_then(|mut query| query.exists([]))
+        .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
+    if !has_record_key {
+        conn.execute_batch("alter table held_requests add column record_key text")
+            .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
+    }
     Ok(conn)
 }
 
@@ -404,11 +521,65 @@ mod tests {
         let arguments = vec![serde_json::json!(7), serde_json::json!({ "reason": "charged twice" })];
         store.hold("a", "close_as_refunded", arguments.clone()).unwrap();
         store.set_error("a", "the helpdesk did not answer");
-        let held = Held { agent: "close_as_refunded".into(), arguments, last_handler_error: Some("the helpdesk did not answer".into()) };
+        let held = Held { agent: "close_as_refunded".into(), arguments, last_handler_error: Some("the helpdesk did not answer".into()), record_key: None };
         // Another server opening the same directory reads the same request.
         assert_eq!(HeldRequestStore::open(dir.path()).unwrap().get("a").unwrap(), Some(held));
         assert_eq!(store.last_error("a").as_deref(), Some("the helpdesk did not answer"));
         forget(&dir.path().join("approvals.sqlite"), "a").unwrap();
         assert_eq!(store.get("a").unwrap(), None);
+    }
+
+    #[test]
+    fn a_request_s_record_is_kept_on_disk_carried_to_its_next_step_and_dropped_with_its_last() {
+        use crate::held_record::CallRecordStore;
+        let dir = tempfile::tempdir().unwrap();
+        let store = HeldRequestStore::open(dir.path()).unwrap();
+        store.record("k", "call/tool/x/1", &serde_json::json!("charged")).unwrap();
+        store.hold_with_record("a", "pay_out", vec![serde_json::json!(4)], Some("k")).unwrap();
+        // Another process reads the same record.
+        let reopened = HeldRequestStore::open(dir.path()).unwrap();
+        assert_eq!(reopened.get("a").unwrap().unwrap().record_key.as_deref(), Some("k"));
+        assert_eq!(reopened.recorded("k").unwrap().get("call/tool/x/1"), Some(&serde_json::json!("charged")));
+        store.carry("a", "a-step-2").unwrap();
+        assert_eq!(store.get("a-step-2").unwrap().unwrap().record_key.as_deref(), Some("k"), "the next step reads the same record");
+        store.remove("a");
+        assert_eq!(store.recorded("k").unwrap().len(), 1, "kept while a step names it");
+        store.drop_record("k").unwrap();
+        assert_eq!(store.recorded("k").unwrap().len(), 1, "a record a held request names is never dropped");
+        store.remove("a-step-2");
+        assert!(store.recorded("k").unwrap().is_empty(), "gone with the last step that names it");
+    }
+
+    #[test]
+    fn a_record_no_request_names_is_dropped_or_swept() {
+        use crate::held_record::CallRecordStore;
+        let dir = tempfile::tempdir().unwrap();
+        let store = HeldRequestStore::open(dir.path()).unwrap();
+        store.record("joined", "call/tool/x/1", &serde_json::json!(1)).unwrap();
+        store.drop_record("joined").unwrap();
+        assert!(store.recorded("joined").unwrap().is_empty(), "a request that joined another's approval keeps no record");
+        store.record("left", "call/tool/x/1", &serde_json::json!(1)).unwrap();
+        store.record("named", "call/tool/x/1", &serde_json::json!(1)).unwrap();
+        store.hold_with_record("a", "pay_out", vec![], Some("named")).unwrap();
+        store.sweep_records();
+        assert_eq!(store.recorded("left").unwrap().len(), 1, "a record younger than an hour is spared");
+        store.sweep_records_older_than(Duration::ZERO);
+        assert!(store.recorded("left").unwrap().is_empty(), "an old record no request names is swept");
+        assert_eq!(store.recorded("named").unwrap().len(), 1, "a record a request names is never swept");
+    }
+
+    #[test]
+    fn a_store_written_before_records_reads_its_requests_with_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = Connection::open(held_store_in(dir.path())).unwrap();
+        old.execute_batch(
+            "create table held_requests (approval_id text primary key, agent text not null, args_json text not null, last_handler_error text, created_ms integer not null);
+             insert into held_requests values ('a', 'pay_out', '[4]', null, 1);",
+        )
+        .unwrap();
+        drop(old);
+        let held = HeldRequestStore::open(dir.path()).unwrap().get("a").unwrap().unwrap();
+        assert_eq!(held.record_key, None, "it runs from its start, as it did when it was held");
+        assert_eq!(held.arguments, vec![serde_json::json!(4)]);
     }
 }

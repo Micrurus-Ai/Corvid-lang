@@ -266,6 +266,19 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
     let granted = Arc::new(GrantedApprover::steps(calls, next_id));
     let ran = server.run(held, granted.clone()).await;
 
+    // Before its last approved step the run reached a call the request's
+    // record does not hold (`crate::held_record`): what it did when it was
+    // asked would now be done differently, or again. The call was not
+    // made; the approval stays pending for a reviewer to deny.
+    if let Some(call) = granted.work_changed() {
+        let detail = format!(
+            "before `{}`, this request now calls {call} differently from when it was asked, so it would do it a second time. Nothing ran. Deny it, and ask again.",
+            record.action
+        );
+        server.held_failed(id, &detail);
+        return Answer::new(409, serde_json::json!({ "error": "work_before_approval_changed", "id": id, "detail": detail, "approval_status": "pending" }));
+    }
+
     // The request asked for something the reviewer was not shown, or did
     // not reach what they approved. It is not recorded as approved, and
     // stays pending for a reviewer to deny; the person sends it again.

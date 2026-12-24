@@ -5,8 +5,9 @@
 //! JSON reply, so the runtime links no Python and nothing above this
 //! boundary changes:
 //!
-//! - `{"op":"call","module","function","args","typed"}` calls
-//!   `module.function(*args)`; `typed` decodes through `json.dumps`, so a
+//! - `{"op":"call","module","file","function","args","typed"}` calls
+//!   `module.function(*args)`; a `file` is loaded by its path and `module`
+//!   only names it in errors; `typed` decodes through `json.dumps`, so a
 //!   value that is not JSON-shaped is refused by Python's own encoder.
 //! - `{"op":"load_tools","project_root","runtime_py"}` imports the
 //!   project's `tools.py` and replies with the names its `@tool`
@@ -29,7 +30,7 @@ use serde_json::{json, Map, Number, Value};
 
 /// The boundary's version. The runtime refuses a plugin whose version it
 /// does not speak, by name, instead of misreading its replies.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 #[no_mangle]
 pub extern "C" fn corvid_python_abi() -> u32 {
@@ -71,7 +72,7 @@ fn handle(request: &Value) -> Value {
     match request.get("op").and_then(Value::as_str) {
         Some("call") => {
             let typed = request.get("typed").and_then(Value::as_bool).unwrap_or(false);
-            call(&text("module"), &text("function"), &args, typed)
+            call(&text("module"), request.get("file").and_then(Value::as_str), &text("function"), &args, typed)
         }
         Some("load_tools") => load_tools(&text("project_root"), request.get("runtime_py").and_then(Value::as_str)),
         Some("invoke_tool") => invoke_tool(&text("name"), &args),
@@ -83,10 +84,14 @@ fn error_reply(module: &str, function: &str, traceback: String, kind: &str) -> V
     json!({"error": {"kind": kind, "module": module, "function": function, "traceback": traceback}})
 }
 
-fn call(module: &str, function: &str, args: &[Value], typed: bool) -> Value {
+fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], typed: bool) -> Value {
     Python::attach(|py| {
         let result = (|| -> PyResult<Value> {
-            let function_obj = py.import(module)?.getattr(function)?;
+            let module_obj = match file {
+                Some(file) => project_file(py, file)?,
+                None => py.import(module)?.into_any(),
+            };
+            let function_obj = module_obj.getattr(function)?;
             let py_args = args.iter().map(|arg| json_to_py(py, arg)).collect::<PyResult<Vec<_>>>()?;
             let result = function_obj.call1(PyTuple::new(py, py_args)?)?;
             if typed { typed_python_result(&result) } else { py_to_json(&result) }
@@ -105,6 +110,47 @@ fn call(module: &str, function: &str, args: &[Value], typed: bool) -> Value {
         }
     })
 }
+
+/// The project's own Python file, loaded once and kept.
+fn project_file<'py>(py: Python<'py>, file: &str) -> PyResult<Bound<'py, PyAny>> {
+    static LOADER: OnceLock<Py<PyModule>> = OnceLock::new();
+    if LOADER.get().is_none() {
+        let loader = PyModule::from_code(py, PROJECT_FILE_LOADER, c"<corvid>", c"corvid_project_files")?;
+        let _ = LOADER.set(loader.unbind());
+    }
+    LOADER.get().expect("set above").bind(py).getattr("load")?.call1((file,))
+}
+
+/// Loads a file by its path. Nothing joins `sys.path`, so a project's file
+/// never stands in for an installed module, and the module is known by its
+/// whole path, so two files of one name are two modules.
+const PROJECT_FILE_LOADER: &CStr = cr#"
+import importlib.util, os, sys, threading
+
+lock = threading.RLock()
+
+def load(path):
+    name = "corvid project file " + path
+    with lock:
+        if name in sys.modules:
+            return sys.modules[name]
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException as error:
+            del sys.modules[name]
+            missing = error.name if isinstance(error, ModuleNotFoundError) else None
+            if missing and os.path.exists(os.path.join(os.path.dirname(path), missing + ".py")):
+                raise ImportError(
+                    f"{os.path.basename(path)} imports `{missing}`, a file beside it. A Python file that Corvid "
+                    f"imports by path can use installed modules, not the files beside it, for now. Put both in one "
+                    f"file, or install them as a package."
+                ) from error
+            raise
+        return module
+"#;
 
 /// The tool callables `tools.py` registered, by name.
 fn tools() -> &'static Mutex<HashMap<String, Py<PyAny>>> {

@@ -85,7 +85,7 @@ visibility        ::= 'public' ('(' 'package' ')')?
 
 Local modules, package URIs (`corvid://name@version`), remote URLs
 (hash-pinned), and external-ecosystem imports all use string targets;
-the `use` list is braceless with optional per-item aliases. A Python import can end with an indented signature block: declare each Python function once, with its parameters and return type. A model import can end with an indented block of `output "<name in the file>" as <name>` lines, which name the model's outputs whose file names are not Corvid names, such as `onnx::Gemm_12`. A remote URL requires a SHA-256 pin with exactly 64 hexadecimal digits. Quote a digest that starts with a digit. Package imports use the digest in `Corvid.lock`.
+the `use` list is braceless with optional per-item aliases. A Python import whose string starts with `./` or `../` names a file of the project, found from the folder of the importing file; any other string is an installed module. A Python import can end with an indented signature block: declare each Python function once, with its parameters and return type. A model import can end with an indented block of `output "<name in the file>" as <name>` lines, which name the model's outputs whose file names are not Corvid names, such as `onnx::Gemm_12`. A remote URL requires a SHA-256 pin with exactly 64 hexadecimal digits. Quote a digest that starts with a digit. Package imports use the digest in `Corvid.lock`.
 
 ```ebnf
 import_decl       ::= 'import' import_target import_constraint* ('as' IDENT)? ('effects' ':' IDENT (',' IDENT)*)? ('use' import_list)? (':' NEWLINE INDENT (python_signature+ | model_output+) DEDENT | NEWLINE)

@@ -93,6 +93,21 @@ pub struct QueueApprover {
     request: Option<String>,
 }
 
+/// The request an approval holds, as one text: the route or action
+/// `label`, the `person` who sent it, and its `input`, each argument as
+/// the server writes it, an upload as its recording form
+/// (`crate::kept_uploads::recording_form`), never its bytes. Two requests
+/// are the same request exactly when these texts are equal, so the same
+/// request asked again while its approval waits joins that approval
+/// ([`QueueApprover::for_request`]).
+///
+/// The text is stored with each approval and compared with what later
+/// requests make, so it never changes: a request sent after an upgrade
+/// still joins one that an earlier release queued.
+pub fn request_identity(label: &str, person: &str, input: &[serde_json::Value]) -> String {
+    serde_json::json!({ "call": label, "person": person, "input": input }).to_string()
+}
+
 impl QueueApprover {
     pub fn new(
         queue: Arc<ApprovalQueueRuntime>,
@@ -173,6 +188,17 @@ impl Approver for QueueApprover {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text approvals already stored were written with: a request sent
+    /// after an upgrade must still join one an earlier release queued.
+    #[test]
+    fn a_requests_identity_is_the_text_earlier_releases_stored() {
+        let input = [serde_json::json!({ "id": 7, "note": "charged twice" }), serde_json::json!("hana")];
+        assert_eq!(
+            request_identity("POST /payouts", "hana", &input),
+            r#"{"call":"POST /payouts","input":[{"id":7,"note":"charged twice"},"hana"],"person":"hana"}"#
+        );
+    }
 
     fn fresh_queue() -> Arc<ApprovalQueueRuntime> {
         Arc::new(

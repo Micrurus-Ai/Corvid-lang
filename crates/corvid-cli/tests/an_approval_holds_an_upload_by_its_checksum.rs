@@ -308,6 +308,39 @@ fn held_by_its_checksum_and_run_on_the_same_bytes(server: Server) -> Seen {
 }
 
 #[test]
+fn the_same_file_sent_again_joins_the_waiting_approval_and_is_kept_once_on_both_servers() {
+    for server in BOTH {
+        let desk = Desk::new(server);
+        let (_server, port) = desk.start();
+        let claim = b"claim 42: the parcel never came";
+        let (status, first) = post_file(port, "/claims", "claim.txt", claim, &desk.clerk);
+        assert_eq!(status, 202, "{server:?}: {first}");
+        let (status, again) = post_file(port, "/claims", "claim.txt", claim, &desk.clerk);
+        assert_eq!(status, 202, "{server:?}: {again}");
+        assert_eq!(approval_id(&again), approval_id(&first), "{server:?}: the same file sent again joins the request that waits");
+        assert_eq!(desk.kept().len(), 1, "{server:?}: the second copy is never kept: {:?}", desk.kept());
+
+        // The approval names the request by the file's checksum, never its
+        // bytes.
+        let approvals: String = ["approvals.sqlite", "approvals.sqlite-wal"]
+            .iter()
+            .map(|file| String::from_utf8_lossy(&std::fs::read(desk.data.join(file)).unwrap_or_default()).into_owned())
+            .collect();
+        assert!(approvals.contains(&sha256_hex(claim)), "{server:?}: the approval names the file by its checksum");
+        let content = corvid_crypto::Bytes::new(claim);
+        for written in [String::from_utf8_lossy(claim).into_owned(), content.to_base64(), content.to_base64_url()] {
+            assert!(!approvals.contains(&written), "{server:?}: the approval store holds the file's bytes ({written})");
+        }
+
+        // Another file is a request of its own.
+        let (status, other) = post_file(port, "/claims", "claim.txt", b"claim 43: a different file", &desk.clerk);
+        assert_eq!(status, 202, "{server:?}: {other}");
+        assert_ne!(approval_id(&other), approval_id(&first));
+        assert_eq!(desk.kept().len(), 2, "{server:?}");
+    }
+}
+
+#[test]
 fn a_kept_file_changed_while_held_refuses_the_run_and_a_denial_deletes_it_on_both_servers() {
     let refused: Vec<(u16, Value, Value)> = BOTH.into_iter().map(changed_while_held_refuses_the_run).collect();
     assert_eq!(refused[0], refused[1], "both servers refuse a changed file alike");
