@@ -46,7 +46,6 @@ pub unsafe extern "C" fn corvid_approve_sync(
     // A held request run again once approved is decided by the one-call
     // approver, which says what it saw after each `approve`.
     let held = super::held_run_exports::granted();
-    let serving = held.is_none() && super::route_runner_exports::serving_a_route();
     let runtime = match chosen_for_this_run() {
         Some(approver) => std::sync::Arc::new(runtime.with_approver(approver)),
         None => runtime,
@@ -64,7 +63,7 @@ pub unsafe extern "C" fn corvid_approve_sync(
     if held.is_some() {
         super::held_run_exports::tell_grant();
     }
-    let result = if serving { result.map_err(super::approval_wait_exports::answer) } else { result };
+    let result = result.map_err(answered_in_a_request);
     match result {
         Ok(()) => true,
         // Inside a call a library's host made, the refusal is held and the
@@ -87,6 +86,21 @@ pub unsafe extern "C" fn corvid_approve_sync(
             }
             false
         }
+    }
+}
+
+/// An approval that did not pass in a served request's first run, answered
+/// to its caller there: `202` with the request held when it was queued,
+/// `403` when refused, and the run ends
+/// (`approval_wait_exports::answer`). An `approve` statement and a call
+/// that asks for its own approval, such as an untrusted MCP server's, both
+/// come here, so the request is answered the same way for either. In a
+/// held request's run, or outside a request, `failure` is handed back.
+pub(super) fn answered_in_a_request(failure: crate::RuntimeError) -> crate::RuntimeError {
+    if super::held_run_exports::granted().is_none() && super::route_runner_exports::serving_a_route() {
+        super::approval_wait_exports::answer(failure)
+    } else {
+        failure
     }
 }
 
