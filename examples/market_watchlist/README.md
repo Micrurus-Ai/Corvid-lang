@@ -28,13 +28,17 @@ Development sign-in is for your own computer only. If your system has `python3` 
 | [python/crunch.py](python/crunch.py) | The sums, in NumPy. `import python "../python/crunch"` calls it as a typed function |
 | [tools/price_server.py](tools/price_server.py) | The price tool, which stands in for one that someone else runs. It speaks the Model Context Protocol (MCP) |
 | [src/mcp/prices.cor](src/mcp/prices.cor) | Typed functions for that tool, written by `corvid add mcp` |
-| [clients/](clients/) | A Python script and a TypeScript program that use the app |
+| [clients/](clients/) | A Python script, a TypeScript program and a stand-in for an AI assistant, which use the app |
 
 `corvid.toml` marks the price tool as trusted (`trust = "autonomous"`), so its calls run without asking. Take that line out, and `corvid serve` refuses the call and says why.
 
 ## Let an assistant use it
 
 An assistant finds the two actions at `/mcp` and acts for the person who gave it a grant. `review_company` says `assistants: allow`, so it runs at once. `watch_company` says `assistants: confirm`, so the company joins the list only when the person confirms.
+
+[clients/assistant.py](clients/assistant.py) does what an assistant would do, with no model behind it. It needs the official MCP client (`python -m pip install mcp`) and a grant, which a signed-in person makes with [`POST /__delegations`](../../docs/guides/auth.md). It reads its token from `WATCHLIST_GRANT`.
+
+The person sees each call on the page, under **What was done**: who asked, with which inputs, what it cost, and, when the assistant gave one, its reason in its own words. They confirm or decline a waiting one there. This app calls no model, so its cost reads "No cost".
 
 ## Rename a field
 
@@ -64,4 +68,4 @@ corvid replay runs/<recording>.jsonl
 - It runs under `corvid serve`. A built program refuses `import python` for now.
 - Each recording holds one action or one page, not a whole session.
 
-The [tests](../../crates/corvid-cli/tests/market_watchlist.rs) use the app over HTTP, replay every recording on a `corvid` that has no Python, and rename the field.
+The [tests](../../crates/corvid-cli/tests/market_watchlist.rs) use the app over HTTP, replay every recording on a `corvid` that has no Python, run the script, the TypeScript program and the assistant against one server, and rename the field.

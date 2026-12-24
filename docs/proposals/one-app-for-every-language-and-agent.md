@@ -41,11 +41,11 @@ The finished app also has a table for the list, a budget, a page, an `identity` 
 | Step | Today | Still needed |
 | --- | --- | --- |
 | Calls a Python library | Ran: numpy, under `corvid run` and from an action under `corvid serve` | The declared budget |
-| Uses an outside MCP tool as a typed function | Ran: `corvid add mcp` against a local server, then a call under `corvid run` and, since #1244, under `corvid serve`, with the server marked trusted. An untrusted server's call is refused there without `@approval` | A test |
-| Offers its actions to an AI agent | Ran: the official MCP Python client listed the actions, ran an `allow` one, and had a `confirm` one held until the person confirmed it | A desktop AI app; the cost on the activity entry |
-| Is called from Python and TypeScript | The generated clients type-check against calling code | Calls against a running server |
-| Catches a rename everywhere | Ran: see below | A CI test |
-| Replays without Python or the tool | Ran: a `corvid run` that called both, and every recording of the served app, with Python and the tool removed. An action with a `Caller` parameter replays since #1247, not tried in this app | Finding the program of a served recording without `--source` |
+| Uses an outside MCP tool as a typed function | Ran: `corvid add mcp` against a local server, then a call under `corvid run` and, since #1244, under `corvid serve`, with the server marked trusted. An untrusted server's call is refused there without `@approval`. A test holds the trusted one | |
+| Offers its actions to an AI agent | Ran: the official MCP Python client listed the actions, ran an `allow` one, and had a `confirm` one held until the person confirmed it. The person's record shows the cost and the assistant's reason (#1260). A test holds all of it | A desktop AI app |
+| Is called from Python and TypeScript | The generated clients type-check against calling code, and a test runs both programs against one server | |
+| Catches a rename everywhere | Ran: see below. A test holds it | |
+| Replays without Python or the tool | Ran: a `corvid run` that called both, and every recording of the served app, with Python and the tool removed. An action with a `Caller` parameter replays since #1247, not tried in this app. A served recording names its program, so no `--source` is needed (#1251). A test holds it | |
 
 ## The rename, as it ran
 
@@ -66,23 +66,21 @@ So the claim is: **one rename, caught in three languages, once the clients are g
 
 - **A native build.** `import python` runs on the interpreter only. A built program refuses it by name, so this app runs under `corvid serve`. That is a step, not the design: a built program calling the same Python module is "Python interoperability on every target" (B02) in the [ordered tasks](../backend-ai-roadmap.md#ordered-tasks), done when one test runs the same program on both and compares them.
 - **Replay of a whole session.** Each action has its own recording. The claim is "every action the agent took replays".
-- **Why the agent acted.** The activity entry has no reason. It joins the demo only if it is built.
+- **Why the agent acted.** The person's record shows the reason the assistant gave, as its own words. Nothing checks that it is true, and nothing is decided by it.
 
 ## Slices
 
 1. Done: the generated Python client passes mypy, held by a test.
-2. The app, its page and its recorded data, running with no key and no network once installed.
-3. The rename test in CI: generate, rename, generate, and compare the lines each checker names. It has a CI job of its own, and a missing checker fails it. This is most of item 57 on the [market-readiness list](../launch/market-readiness.md), "Rename safety across tiers".
-4. The replay test in CI: record with Python and the tool, replay with both removed, and check that a live run in the same place fails. The replay runs with no Python on its `PATH` and without the Python plugin, and the test first checks that no `python` can be found there. A CI machine comes with a Python of its own, so leaving out the setup step is not enough.
-5. The Python script and the TypeScript page against a running server, in CI.
+2. Done: the app, its page and its recorded data, running with no key and no network once installed.
+3. Done: the rename test in CI: generate, rename, generate, and compare the lines each checker names. It has a CI job of its own, and a missing checker fails it. This is most of item 57 on the [market-readiness list](../launch/market-readiness.md), "Rename safety across tiers".
+4. Done: the replay test in CI: record with Python and the tool, replay with both removed, and check that a live run in the same place fails. The replay runs with no Python on its `PATH` and without the Python plugin, and the test first checks that no `python` can be found there. A CI machine comes with a Python of its own, so leaving out the setup step is not enough.
+5. Done: the Python script, the TypeScript program and the assistant against one running server, in CI.
 6. The tour, the guide page, the catalog entry, the proof row and the reference page.
 
-Server changes this depends on belong to the session that owns `corvid serve`: naming the program in a served trace, and the cost on an activity entry. Loading the MCP servers named in `corvid.toml` and replaying an action with a `Caller` parameter are done.
+The changes to `corvid serve` this depended on are done: loading the MCP servers named in `corvid.toml`, replaying an action with a `Caller` parameter, naming the program in a served trace, and the cost and reason on an activity entry.
 
 ## Cut if not ready
 
-- The cost and the reason on the activity entry: the step shows who asked, the inputs, the confirmation and the result, which are there today.
-- The program's name in a served trace: the replay step passes `--source`.
 - A desktop AI app: the demo shows the official MCP client.
 
 ## Alternatives considered
