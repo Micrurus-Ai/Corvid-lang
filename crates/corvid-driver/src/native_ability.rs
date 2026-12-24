@@ -1717,6 +1717,19 @@ agent kept() -> Float:
     }
 
     #[test]
+    fn an_mcp_call_is_native_with_or_without_a_tools_library() {
+        let ir = crate::compile_to_ir(r#"
+tool mcp_call(server_name: String, tool_name: String, args_json: String) -> Result<String, String>
+agent main() -> String:
+    found = mcp_call("search", "lookup", "{}")
+    return "done"
+"#).expect("valid program calling an MCP server");
+        for with_tools in [false, true] {
+            assert_eq!(native_ability_with_tools(&ir, with_tools), Ok(()), "with a tools library: {with_tools}");
+        }
+    }
+
+    #[test]
     fn tool_library_does_not_hide_later_interpreter_requirements() {
         let ir = crate::compile_to_ir(r#"
 tool fetch() -> String
