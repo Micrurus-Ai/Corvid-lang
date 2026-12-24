@@ -206,16 +206,6 @@ fn a_request_that_joins_a_waiting_approval_keeps_no_record_of_its_own() {
     }
 }
 
-/// Whether a built server knows the same request waits before it runs the
-/// handler, and joins it without running anything. Its half is a change
-/// of its own; it turns this on.
-const BUILT_SERVER_JOINS_BEFORE_IT_RUNS: bool = false;
-
-/// The servers a request asked again joins on before it runs.
-fn servers_joining_before_they_run() -> Vec<bool> {
-    servers().into_iter().filter(|built| !built || BUILT_SERVER_JOINS_BEFORE_IT_RUNS).collect()
-}
-
 /// The same request asked again while it waits does nothing before it joins
 /// the approval that waits: the row before the `approve` is written once,
 /// and approving both steps writes one row each. Before, the second asking
@@ -223,7 +213,7 @@ fn servers_joining_before_they_run() -> Vec<bool> {
 /// the approval waiting and joined it (readiness item 349).
 #[test]
 fn a_request_asked_again_while_it_waits_does_nothing_before_it_joins() {
-    for built in servers_joining_before_they_run() {
+    for built in servers() {
         let desk = desk(built);
         let first = desk.ask();
         assert_eq!(desk.rows(), json!(1));

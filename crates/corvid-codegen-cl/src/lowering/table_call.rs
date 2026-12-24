@@ -78,9 +78,10 @@ pub(super) fn lower_table_op(
 }
 
 /// `Book.where(...).order_by(...).take(n)`: the query's rows, or its
-/// aggregate stage's value, through `corvid_table_query`. `nearest` is
-/// refused before lowering, by name (`native_ability.rs`); a grouped
-/// stage's map is read in the database's order.
+/// aggregate stage's value, through `corvid_table_query`. A `nearest`
+/// stage's vector goes after the condition's values, and the runtime ranks
+/// the rows (`Runtime::answer_nearest`); a grouped stage's map is read in
+/// the database's order.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_table_query(
     builder: &mut FunctionBuilder,
@@ -88,6 +89,7 @@ pub(super) fn lower_table_query(
     filter: &Option<corvid_ir::IrTableFilter>,
     order: Option<&str>,
     descending: bool,
+    nearest: &Option<corvid_ir::IrNearest>,
     take: &Option<Box<IrExpr>>,
     aggregate: Option<&corvid_ir::IrQueryAggregate>,
     expr: &IrExpr,
@@ -100,11 +102,12 @@ pub(super) fn lower_table_query(
     let checked = runtime.outage_checked.replace(false);
     let number = table_number(runtime, table, &format!("a query of `{}` reads a table", table.name), expr.span)?;
     let records = |table: &corvid_ir::IrTable| runtime.ir_types.get(&table.def_id);
-    let declared = corvid_runtime::tables::DeclaredQuery::from_ir(filter.as_ref(), order, descending, take.is_some(), aggregate, &records)
+    let mut declared = corvid_runtime::tables::DeclaredQuery::from_ir(filter.as_ref(), order, descending, take.is_some(), aggregate, &records)
         .map_err(|why| CodegenError::cranelift(format!("{why}; internal compiler error"), expr.span))?;
+    declared.nearest = nearest.as_ref().map(|nearest| nearest.column.clone());
     let declared = serde_json::to_string(&declared).expect("a declared query is written as JSON");
     let query = super::expr::lower_string_literal(builder, module, runtime, &declared, expr.span)?;
-    let operands = corvid_ir::table_query_operands(filter, &None, take);
+    let operands = corvid_ir::table_query_operands(filter, nearest, take);
     call_table(builder, runtime.table_query, number, Some(query), &operands, table, &[], expr, checked, current_return_ty, env, func_ids_by_def, module, runtime)
 }
 
@@ -165,10 +168,11 @@ fn call_table(
         if let Some(field) = added_fields.get(index) {
             super::expr::hold_refinement(builder, module, runtime, &table.name, field, value, false, arg.span)?;
         }
-        // A value holding a `Secret` is a row with a sealed column, written
-        // with each secret's text for the runtime to seal.
+        // A value holding a `Secret` or an `Embedding` is a row with a
+        // sealed or an embedding column, written with each secret's text
+        // and each vector, for the runtime to store.
         let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
-        let encoded_value = if !super::public_json::native_json_encodable_type(&arg.ty, &types) && super::public_json::native_form_with_secrets(&arg.ty, &types) {
+        let encoded_value = if !super::public_json::native_json_encodable_type(&arg.ty, &types) && super::public_json::native_table_row_form(&arg.ty, &types) {
             lower_stored_encode(builder, module, runtime, &arg.ty, value, arg.span)?
         } else {
             lower_json_encode(builder, module, runtime, &arg.ty, value, arg.span)?

@@ -62,6 +62,14 @@ pub trait ValueBuilder {
         let _ = tensor;
         None
     }
+    /// An `Embedding<m>`'s vector, already checked to hold `embeds: N`
+    /// 32-bit floats, or `None` to refuse it. An embedding has no public
+    /// JSON: only a built program's table rows carry one, inside the
+    /// process, with the column's model (`tables::row_bridge`).
+    fn embedding(&mut self, vector: corvid_models::TensorValue) -> Option<Self::Value> {
+        let _ = vector;
+        None
+    }
     /// Release a value built for a decode that then failed.
     fn discard(&mut self, value: Self::Value) {
         drop(value);
@@ -409,6 +417,21 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             .ok_or_else(|| {
                 JsonDecodeError::new(path, "a type with a JSON form (`Secret` has none)", json_kind(json))
             }),
+            // Only a builder of a built program's table row accepts one;
+            // every other decode is refused as before.
+            Type::Embedding(of) => {
+                let wanted = || format!("an embedding of {} numbers", of.dimension);
+                let vector = corvid_models::TensorValue::from_json(json)
+                    .ok()
+                    .filter(|vector| vector.shape == [u64::from(of.dimension)] && vector.element() == corvid_models::ElementType::Float32);
+                match vector {
+                    Some(vector) => self
+                        .builder
+                        .embedding(vector)
+                        .ok_or_else(|| no_json_form(path, &self.type_name(&Type::Embedding(of.clone())), json)),
+                    None => Err(JsonDecodeError::new(path, wanted(), json_kind(json))),
+                }
+            }
             Type::Grounded(_) => Err(JsonDecodeError::new(
                 path,
                 "a grounded value produced by a retrieval",

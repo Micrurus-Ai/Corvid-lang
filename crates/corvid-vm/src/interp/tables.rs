@@ -257,10 +257,9 @@ impl<'ir> Interpreter<'ir> {
         Ok(Value::Grounded(crate::value::GroundedValue::new(row, crate::ProvenanceChain::with_retrieval(&source, read_at))))
     }
 
-    /// `nearest` (embeddings E2c): every row the `where` keeps, read in key
-    /// order (each stored vector checked against its model as it is read),
-    /// ranked by cosine similarity to `against`, best first, then `take`n.
-    /// Exact: the whole candidate set is scored.
+    /// `nearest` (embeddings E2c): the rows the `where` keeps, ranked by
+    /// the runtime's one ranking (`Runtime::answer_nearest`), which a built
+    /// program uses too, then each read as its row and given its score.
     #[allow(clippy::too_many_arguments)]
     async fn eval_nearest(
         &mut self,
@@ -273,71 +272,29 @@ impl<'ir> Interpreter<'ir> {
         span: Span,
     ) -> Result<Value, InterpError> {
         let fail = |message: String| InterpError::new(InterpErrorKind::Other(message), span);
-        if let Some(count) = take {
-            corvid_runtime::tables::refuse_negative_take(&table.name, count).map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-        }
         let corvid_models::TensorData::Float32(query) = &against.data else {
             return Err(fail("`nearest` ranks against an embedding of 32-bit floats".to_string()));
         };
         let declared = DeclaredTable::from_ir(table, record);
         let target = declared.target(self.table_transaction.as_deref()).map_err(fail)?;
         self.check_embedding_models(record, &target).await.map_err(fail)?;
-        // The database ranks and takes on both engines, so only the best
-        // rows are read; each score is then computed below, by the one
-        // formula. The query's model identity lets SQLite refuse a stored
-        // vector of another model even in a row it does not return.
-        let model = record
-            .fields
-            .iter()
-            .find(|field| field.name == column)
-            .and_then(|field| match untainted(&field.ty) {
-                Type::Embedding(of) => Some(of.model.clone()),
-                Type::Option(inner) => match untainted(inner) {
-                    Type::Embedding(of) => Some(of.model.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .ok_or_else(|| fail(format!("column `{column}` of table `{}` holds no embedding", record.name)))?;
-        let identity = self.embedding_identity(&model).map_err(fail)?;
         let table_query = TableQuery {
             filter,
             order: None,
             descending: false,
             take,
-            nearest: Some(corvid_runtime::tables::NearestOrder { column: column.to_string(), vector: query.clone(), identity }),
+            nearest: Some(corvid_runtime::tables::NearestOrder { column: column.to_string(), vector: query.clone(), identity: String::new() }),
         };
-        let rows = self
+        let ranked = self
             .runtime
-            .table_query(&target, &table_query)
+            .answer_nearest(&declared, &target, table_query)
             .await
             .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-        let mut candidates = Vec::with_capacity(rows.len());
-        for row in rows {
-            let item = self.row_value(record, table, row).map_err(fail)?;
-            let Value::Struct(fields) = &item else { return Err(fail(format!("a `{}` row is not a record", record.name))) };
-            let vector = match fields.get_field(column) {
-                Some(Value::Tensor(tensor)) => match &tensor.data {
-                    corvid_models::TensorData::Float32(values) => values.clone(),
-                    _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
-                },
-                // A row whose optional embedding is not made yet is not a
-                // candidate: it has no position to be near.
-                Some(Value::OptionNone) => continue,
-                Some(Value::OptionSome(payload)) => match payload.get() {
-                    Value::Tensor(tensor) => match &tensor.data {
-                        corvid_models::TensorData::Float32(values) => values.clone(),
-                        _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
-                    },
-                    _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
-                },
-                _ => return Err(fail(format!("column `{column}` of table `{}` holds no embedding", record.name))),
-            };
-            candidates.push((item, vector));
-        }
-        let take = take.map(|count| usize::try_from(count).unwrap_or(usize::MAX));
-        let ranked = corvid_runtime::tables::rank_nearest(query, candidates, take)
-            .map_err(|reason| fail(format!("`{}.nearest` by `{column}`: {reason}", record.name)))?;
+        let ranked = ranked
+            .into_iter()
+            .map(|(row, score)| self.row_value(record, table, row).map(|item| (item, score)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(fail)?;
         let fields: Vec<String> = corvid_types::Type::ranked_fields(&Type::Unknown).iter().map(|(name, _)| name.to_string()).collect();
         let retrieved_at = corvid_runtime::now_ms();
         let items = ranked
@@ -724,10 +681,7 @@ impl<'ir> Interpreter<'ir> {
                 let Type::Embedding(of) = ty else {
                     return Err(format!("an embedding where the column holds {}", self.ir.type_name(ty)));
                 };
-                let corvid_models::TensorData::Float32(values) = &tensor.data else {
-                    return Err(format!("a `{}` embedding holds numbers that are not 32-bit floats", of.model));
-                };
-                DbValue::Bytes(corvid_runtime::embedding_column::encode(&self.embedding_identity(&of.model)?, values)?)
+                corvid_runtime::embedding_column::column_value(&of.model, &self.embedding_identity(&of.model)?, &tensor)?
             }
             (_, other) => return Err(format!("{} where the column holds {}", other.type_name(), self.ir.type_name(ty))),
         })
@@ -756,23 +710,20 @@ impl<'ir> Interpreter<'ir> {
             (ColumnKind::Boolean, DbValue::Integer(n)) => Value::Bool(n != 0),
             (kind, DbValue::Text(text)) if kind.is_exact_text() => exact_value(kind, &text)?,
             (ColumnKind::Bytes, DbValue::Bytes(bytes)) => Value::Bytes(corvid_crypto::Bytes::from(bytes)),
-            // On Postgres, pgvector's text form; the column's model was
-            // checked when the table was first used (embeddings E3b).
-            (ColumnKind::Embedding { dimension }, DbValue::Text(text)) => {
-                let Type::Embedding(of) = ty else {
+            // Corvid's stored form, or pgvector's text form on Postgres, whose
+            // column's model was checked when the table was first used
+            // (embeddings E3b). An optional column's value is its payload's.
+            (ColumnKind::Embedding { dimension }, column @ (DbValue::Text(_) | DbValue::Bytes(_))) => {
+                let held = match ty {
+                    Type::Option(inner) => untainted(inner),
+                    ty => ty,
+                };
+                let Type::Embedding(of) = held else {
                     return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
                 };
-                let values = corvid_runtime::embedding_column::parse_vector_text(&text, &of.model, dimension)?;
-                let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
-                Value::Tensor(Arc::new(tensor))
-            }
-            (ColumnKind::Embedding { dimension }, DbValue::Bytes(bytes)) => {
-                let Type::Embedding(of) = ty else {
-                    return Err(format!("an embedding where the declaration says {}", self.ir.type_name(ty)));
-                };
-                let values = corvid_runtime::embedding_column::decode(&bytes, &of.model, &self.embedding_identity(&of.model)?, dimension)?;
-                let tensor = corvid_models::TensorValue::new(vec![u64::from(dimension)], corvid_models::TensorData::Float32(values))?;
-                Value::Tensor(Arc::new(tensor))
+                let identity = self.embedding_identity(&of.model)?;
+                let vector = corvid_runtime::embedding_column::vector_from_column(&of.model, &identity, dimension, column)?;
+                Value::Tensor(Arc::new(vector))
             }
             (_, column) => {
                 return Err(format!("the database holds {column:?} where the declaration says {}", self.ir.type_name(ty)))

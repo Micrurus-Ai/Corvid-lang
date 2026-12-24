@@ -158,6 +158,13 @@ fn emit_route_run(
         let begin = module.declare_func_in_func(runtime.action_begin, builder.func);
         builder.ins().call(begin, &[]);
     }
+    // The same request already waiting for approval joins it and is
+    // answered, and the handler never runs: what it does before its
+    // `approve` is not done a second time.
+    if holds {
+        let join = module.declare_func_in_func(runtime.route_join_waiting, builder.func);
+        builder.ins().call(join, &[]);
+    }
     let results = super::entry::emit_traced_agent_call_results(builder, module, runtime, agent, func_id, &args, true)?;
     let result = *results
         .first()

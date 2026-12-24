@@ -50,6 +50,7 @@ pub mod postgres_catalog;
 mod nearest;
 mod query;
 mod recorded;
+mod row_bridge;
 mod row_json;
 mod schema;
 mod sealed;
@@ -70,8 +71,9 @@ pub use live::{apply_live_changes, live_changes, live_key_of, live_key_text, rep
 pub use live_order::{merge_rechecked, OrderColumn, RowOrder, MOST_ROWS_RECHECKED};
 pub use dialect::TableEngine;
 pub use sealed::{open_sealed, seal_secret, sealed_context};
-pub(crate) use sealed::{Sealing, DECODED_KEY_MARKER};
-pub(crate) use row_json::{sealed_json_from_row, sealed_row_from_json};
+pub(crate) use sealed::DECODED_KEY_MARKER;
+pub(crate) use row_json::{bridged_json_from_row, bridged_row_from_json};
+pub(crate) use row_bridge::RowBridge;
 pub use indexes::{
     approximate_index, approximate_prefix, derive_indexes, managed_prefix, plan_index_changes, unique_prefix, IndexChange, QueryShape, StoredIndex, TableIndex,
     APPROXIMATE_METHOD, APPROXIMATE_OPERATOR_CLASS, ORDERED_METHOD,

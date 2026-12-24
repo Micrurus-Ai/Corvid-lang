@@ -191,3 +191,29 @@ fn a_web_bundle_carries_the_files() {
     let live = ran(elsewhere.path(), &["run", "src/main.cor"]);
     assert_eq!(String::from_utf8_lossy(&live.stdout).trim(), "106", "{}", said(&live));
 }
+
+/// A link and the file it leads to are both packaged, so the name the
+/// program imports is there.
+#[test]
+fn a_web_bundle_carries_a_file_that_is_a_link() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink as link_file;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_file as link_file;
+
+    let dir = project();
+    let root = dir.path();
+    fs::rename(root.join("python/crunch.py"), root.join("python/real.py")).unwrap();
+    if let Err(error) = link_file("real.py", root.join("python/crunch.py")) {
+        // Windows lets only some accounts make a link.
+        assert!(cfg!(windows), "{error}");
+        println!("skipped: this account may not make a link ({error})");
+        return;
+    }
+    let built = ran(root, &["build", "src/main.cor", "--target", "web"]);
+    assert!(built.status.success(), "{}", said(&built));
+    let elsewhere = tempfile::tempdir().unwrap();
+    tar::Archive::new(fs::File::open(root.join("target/web.tar")).unwrap()).unpack(elsewhere.path()).unwrap();
+    let live = ran(elsewhere.path(), &["run", "src/main.cor"]);
+    assert_eq!(String::from_utf8_lossy(&live.stdout).trim(), "106", "{}", said(&live));
+}

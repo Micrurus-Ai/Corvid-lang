@@ -548,7 +548,7 @@ fn lower_stmt(
             module,
             runtime,
         ),
-        IrStmt::Approve { label, args, span, .. } => {
+        IrStmt::Approve { label, args, by, span } => {
             // Lower approve args once, keep their side effects, and
             // forward the typed values into the native runtime so the
             // trace matches interpreter ApprovalRequest args.
@@ -593,6 +593,9 @@ fn lower_stmt(
                 &approve_arg_tys,
                 *span,
             )?;
+            // The role that decides the step (`approve X(...) by "role"`),
+            // or the empty string, which names none.
+            let by_val = emit_string_const(builder, module, runtime, by.as_deref().unwrap_or(""), *span)?;
             let approve_fref = module.declare_func_in_func(runtime.approve_sync, builder.func);
             let call = builder.ins().call(
                 approve_fref,
@@ -601,10 +604,12 @@ fn lower_stmt(
                     trace_payload.type_tags,
                     trace_payload.count,
                     trace_payload.values_ptr,
+                    by_val,
                 ],
             );
             let results: Vec<ClValue> = builder.inst_results(call).iter().copied().collect();
             emit_release(builder, module, runtime, label_val);
+            emit_release(builder, module, runtime, by_val);
             emit_release(builder, module, runtime, trace_payload.type_tags);
             for owned in trace_payload.owned_values {
                 emit_release(builder, module, runtime, owned);
