@@ -561,8 +561,8 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts, place };
-    if let Some((module, _)) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
-        return Err(NotNativeReason::PythonImport { module: module.clone() });
+    if let Some(python) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
+        return Err(NotNativeReason::PythonImport { module: python.module.clone() });
     }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route

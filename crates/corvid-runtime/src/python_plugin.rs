@@ -20,7 +20,7 @@ use serde_json::Value;
 use crate::errors::RuntimeError;
 
 /// The boundary version this runtime speaks (the plugin's `ABI_VERSION`).
-const ABI_VERSION: u32 = 1;
+const ABI_VERSION: u32 = 2;
 
 type RequestFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);

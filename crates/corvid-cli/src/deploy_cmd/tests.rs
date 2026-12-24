@@ -904,6 +904,26 @@ fn deploy_sbom_names_the_release_the_image_runs_and_where_its_rust_crates_are() 
     assert!(dockerfile.contains(&format!("COPY --from=python-runtime /licenses/ {image_dir}")), "{dockerfile}");
 }
 
+/// A Python file the program imports by path is in the image: one under
+/// `src` with the rest of it, one elsewhere by a line of its own.
+#[test]
+fn the_image_carries_the_python_files_the_program_imports() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(app.path().join("src")).unwrap();
+    std::fs::create_dir_all(app.path().join("python")).unwrap();
+    std::fs::write(app.path().join("corvid.toml"), "").unwrap();
+    std::fs::write(app.path().join("python/crunch.py"), "").unwrap();
+    std::fs::write(app.path().join("src/beside.py"), "").unwrap();
+    std::fs::write(
+        app.path().join("src/main.cor"),
+        "import python \"../python/crunch\" as crunch effects: pure:\n    fn f() -> Int\n\nimport python \"./beside\" as beside effects: pure:\n    fn g() -> Int\n",
+    )
+    .unwrap();
+    let dockerfile = render_dockerfile_with_plan(DeploymentPlan::new("pea", &DeployNeeds::default()), app.path());
+    assert!(dockerfile.contains("COPY [\"python/crunch.py\",\"./python/crunch.py\"]"), "{dockerfile}");
+    assert!(!dockerfile.contains("beside.py"), "{dockerfile}");
+}
+
 /// The image's first stage runs the release it downloaded only when the
 /// archive matches the SHA-256 its release publishes. This runs that
 /// stage's own script, with a stand-in `curl` serving a release from a
