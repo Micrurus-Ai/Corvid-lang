@@ -1,6 +1,6 @@
 # Embedding columns and `nearest` in a built program
 
-Status: slices 1 and 2 built 2026-12-24; slice 3 (PostgreSQL in CI) open. Backend and AI roadmap, "A query's grouped stages and `nearest` are refused in native code", the part still open: `nearest`.
+Status: built 2026-12-24, all three slices. Slice 3: the tests run on PostgreSQL with pgvector in CI, and give the same answers there as on SQLite. Backend and AI roadmap, "A query's grouped stages and `nearest` are refused in native code", the part still open: `nearest`.
 
 ## What a developer gets
 

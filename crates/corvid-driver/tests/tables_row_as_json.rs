@@ -121,15 +121,21 @@ async fn the_json_path_stores_and_reads_what_the_interpreter_does() {
 
 /// A row read from the database, with each value as a write gives it. An
 /// engine may give a `Bool` back as an integer, and a whole `Float` as an
-/// integer; a write of the same row gives the declared kind.
+/// integer; a write of the same row gives the declared kind. PostgreSQL
+/// keeps a list or record column as `jsonb`, which gives its text back
+/// with a space after each `,` and `:`; a write gives it without them.
 fn as_stored_from_json(stored: &[DbValue]) -> Vec<DbValue> {
-    // Columns: number, customer, paid, weight, ...
+    // Columns: number, customer, paid, weight, priority, tags, address, ...
     stored
         .iter()
         .enumerate()
         .map(|(at, value)| match (at, value) {
             (2, DbValue::Integer(n)) => DbValue::Bool(*n != 0),
             (3, DbValue::Integer(n)) => DbValue::Float(*n as f64),
+            (5 | 6, DbValue::Text(json)) => {
+                let parsed: serde_json::Value = serde_json::from_str(json).expect("a list or record column holds JSON");
+                DbValue::Text(parsed.to_string())
+            }
             (_, value) => value.clone(),
         })
         .collect()

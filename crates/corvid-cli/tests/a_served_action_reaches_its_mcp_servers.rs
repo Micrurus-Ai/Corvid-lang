@@ -11,11 +11,11 @@
 //!   `corvid serve`.
 //! - An untrusted server's call is never made without a person's yes. In an
 //!   action declared with `@approval`, a signed-in caller's call waits in
-//!   the approval queue, and runs once a reviewer approves it. (The action
-//!   also needs an `approve` of its own today, as the checker does not yet
-//!   count the outside call as one: readiness item 337.) In an action
-//!   with no `@approval`, nobody can say yes, so the call is refused, with
-//!   the sentence that says how to loosen it.
+//!   the approval queue, and runs once a reviewer approves it. The outside
+//!   call is the action's one approval step: it needs no `approve` of its
+//!   own, and the reviewer decides once. In an action with no `@approval`,
+//!   nobody can say yes, so `corvid check` warns of it (W0103), and the
+//!   call is refused, with the sentence that says how to loosen it.
 
 mod serve_support;
 
@@ -49,7 +49,6 @@ action explain_trusted(code: String) -> String requires permission("board.edit")
 
 @approval(role: "reviewer", risk: "outside_tool", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
 action explain_reviewed(code: String) -> String requires permission("board.edit"):
-    approve ExplainCode(code)
     return told(reviewed.explain(code))
 
 action explain_unreviewed(code: String) -> String requires permission("board.edit"):
@@ -101,6 +100,19 @@ fn a_trusted_mcp_tool_answers_alike_on_run_and_serve_and_an_untrusted_one_asks_a
     let source = project.join("src").join("main.cor");
     std::fs::write(&source, PROGRAM).unwrap();
 
+    // `corvid check` reads which servers corvid.toml trusts: the reviewed
+    // action's outside call is its approval step, and the action with no
+    // `@approval` is warned that nobody can approve its call.
+    let checked = corvid().arg("check").arg(&source).current_dir(&project).output().unwrap();
+    let check_said = format!("{}{}", String::from_utf8_lossy(&checked.stdout), String::from_utf8_lossy(&checked.stderr));
+    assert!(checked.status.success(), "corvid check: {check_said}");
+    assert!(!check_said.contains("E0108"), "{check_said}");
+    assert_eq!(check_said.matches("W0103").count(), 1, "{check_said}");
+    assert!(
+        check_said.contains("action `explain_unreviewed` calls the tool `explain` on MCP server `reviewed`, which corvid.toml does not trust"),
+        "{check_said}"
+    );
+
     // `corvid run`: the trusted server answers.
     let ran = corvid().arg("run").arg(&source).current_dir(&project).output().unwrap();
     let ran_stdout = String::from_utf8_lossy(&ran.stdout).to_string();
@@ -136,24 +148,21 @@ fn a_trusted_mcp_tool_answers_alike_on_run_and_serve_and_an_untrusted_one_asks_a
 
     // An untrusted server's call, in an action declared with `@approval`,
     // waits for a reviewer: nothing is called before a person says yes.
-    // The action's own `approve` is the first step; the outside call is
-    // the next, shown to the reviewer as `mcp:<server>:<tool>`.
+    // The outside call is the action's one step, shown to the reviewer as
+    // `mcp:<server>:<tool>` with the arguments it would send.
     let (status, _, held) = request(port, "POST", "/actions/explain_reviewed", &body, &editor).unwrap();
     assert_eq!(status, 202, "{held}");
-    let first = held["approval_id"].as_str().expect("an approval id").to_string();
-    let (status, _, stepped) = request(port, "POST", &format!("/__approvals/{first}/approve"), "", &reviewer).unwrap();
-    assert_eq!(status, 202, "{stepped}");
-    assert_eq!(stepped["next_approval"]["action"], "mcp:reviewed:explain", "the reviewer sees which outside tool is asked: {stepped}");
-    assert_eq!(stepped["next_approval"]["arguments"], json!([r#"{"code":"E0208"}"#]), "{stepped}");
-    let second = stepped["next_approval"]["id"].as_str().expect("the next step's id").to_string();
+    let only = held["approval_id"].as_str().expect("an approval id").to_string();
     let (status, _, listed) = request(port, "GET", "/__approvals", "", &reviewer).unwrap();
     assert_eq!(status, 200, "{listed}");
     let waiting = listed["approvals"].as_array().cloned().unwrap_or_default();
     assert_eq!(waiting.len(), 1, "{listed}");
-    assert_eq!(waiting[0]["action"], "mcp:reviewed:explain", "{listed}");
+    assert_eq!(waiting[0]["action"], "mcp:reviewed:explain", "the reviewer sees which outside tool is asked: {listed}");
+    assert_eq!(waiting[0]["arguments"], json!([r#"{"code":"E0208"}"#]), "{listed}");
 
-    // Approved, the call runs, and answers what the trusted server answered.
-    let (status, _, decided) = request(port, "POST", &format!("/__approvals/{second}/approve"), "", &reviewer).unwrap();
+    // Approved once, the call runs, and answers what the trusted server
+    // answered: one decision, no second step.
+    let (status, _, decided) = request(port, "POST", &format!("/__approvals/{only}/approve"), "", &reviewer).unwrap();
     assert_eq!(status, 200, "{decided}");
     assert_eq!(decided["result"].as_str().map(str::trim), Some(answer.trim()), "{decided}");
 
