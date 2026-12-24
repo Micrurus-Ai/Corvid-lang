@@ -646,7 +646,34 @@ pub struct ApprovalSpec {
     #[serde(with = "corvid_decimal::json_number")]
     pub max_cost_usd: corvid_decimal::Decimal,
     pub irreversible: bool,
+    /// `reviewers: different | may_repeat`: whether one person may approve
+    /// every step of a request that reaches more than one `approve`
+    /// (`docs/proposals/an-approval-step-runs-once-and-names-who-may-approve.md`).
+    /// `None` when it is not written, which the checker warns about where
+    /// an entry point can reach more than one `approve`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewers: Option<ReviewerRule>,
     pub span: Span,
+}
+
+/// Who may approve the steps of one request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewerRule {
+    /// No person approves two steps of one request.
+    Different,
+    /// One reviewer may approve every step.
+    MayRepeat,
+}
+
+impl ReviewerRule {
+    /// The word the source writes for it.
+    pub fn word(self) -> &'static str {
+        match self {
+            ReviewerRule::Different => "different",
+            ReviewerRule::MayRepeat => "may_repeat",
+        }
+    }
 }
 
 /// A field value refinement (slice 50j). Deliberately small in v1:

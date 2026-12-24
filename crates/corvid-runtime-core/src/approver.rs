@@ -31,4 +31,18 @@ pub trait Approver: Send + Sync {
         &'a self,
         req: &'a ApprovalRequest,
     ) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>>;
+
+    /// Decide `req`, a step whose source names the role that decides it
+    /// (`approve Action(...) by "finance"`). An approver that sends a
+    /// step to reviewers (a server's queue) sends it to that role's; one
+    /// that asks the person in front of it, such as the terminal, has
+    /// nobody else to ask, and decides as [`Self::approve`].
+    fn approve_by<'a>(
+        &'a self,
+        req: &'a ApprovalRequest,
+        role: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
+        let _ = role;
+        self.approve(req)
+    }
 }

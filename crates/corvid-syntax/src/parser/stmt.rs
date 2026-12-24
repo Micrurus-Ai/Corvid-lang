@@ -332,10 +332,34 @@ impl<'a> Parser<'a> {
         let start = self.peek_span();
         self.bump(); // approve
         let action = self.parse_expr()?;
-        let end = action.span();
+        let mut end = action.span();
+        // `approve Action(...) by "finance"`: the role that decides this
+        // step. `by` is an ordinary name everywhere else.
+        let by = if matches!(self.peek(), TokKind::Ident(word) if word == "by") {
+            self.bump();
+            match self.peek().clone() {
+                TokKind::StringLit(role) if !role.trim().is_empty() => {
+                    end = self.peek_span();
+                    self.bump();
+                    Some(role)
+                }
+                other => {
+                    return Err(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: super::describe_token(&other),
+                            expected: "the role that decides this step, in quotes, after `by`: `by \"finance\"`".into(),
+                        },
+                        span: self.peek_span(),
+                    });
+                }
+            }
+        } else {
+            None
+        };
         self.expect_newline()?;
         Ok(Stmt::Approve {
             action,
+            by,
             span: start.merge(end),
         })
     }
