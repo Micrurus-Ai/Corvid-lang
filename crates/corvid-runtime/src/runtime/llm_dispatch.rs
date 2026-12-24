@@ -423,7 +423,7 @@ impl Runtime {
             return Ok(None);
         }
         let request = crate::ApprovalRequest {
-            label: format!("mcp:{server}:{tool}"),
+            label: corvid_types::config::mcp_approval_label(server, tool),
             args: vec![serde_json::json!(args_json)],
         };
         if self.approver.approve(&request).await? == crate::ApprovalDecision::Approve {
@@ -2345,7 +2345,7 @@ fn dispatch_stdlib_random_tool(
 /// `std:mcp`'s `mcp_call`, which the runtime dispatches to a configured
 /// MCP server, for the interpreter and for native code alike.
 pub fn is_mcp_call_tool(name: &str) -> bool {
-    name == "mcp_call"
+    name == corvid_types::config::MCP_CALL_TOOL
 }
 
 /// The tools the runtime implements that native code calls through

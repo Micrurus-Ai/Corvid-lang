@@ -211,6 +211,43 @@ pub struct McpServerEntry {
     pub trust: Option<String>,
 }
 
+/// The name of the one tool that calls an MCP server, `std:mcp`'s
+/// `mcp_call`: the runtime dispatches a tool by this name to a configured
+/// server, and the checker counts a call to it as an approval step when
+/// the server is untrusted.
+pub const MCP_CALL_TOOL: &str = "mcp_call";
+
+impl McpServerEntry {
+    /// Whether calls to this server go ahead without a person's approval:
+    /// `trust = "autonomous"`. Anything else, or nothing, keeps every call
+    /// approval-gated. The one reading of `trust`, for the runtime that
+    /// asks and the checker that counts the asking.
+    pub fn is_autonomous(&self) -> bool {
+        self.trust.as_deref() == Some("autonomous")
+    }
+}
+
+impl McpConfig {
+    /// Whether a call to `server` asks a person to approve it: the server is
+    /// declared and not `trust = "autonomous"`. A server that is not
+    /// declared asks nothing; the call answers that it is not configured.
+    pub fn asks_approval(&self, server: &str) -> bool {
+        self.servers.get(server).is_some_and(|entry| !entry.is_autonomous())
+    }
+}
+
+/// What a reviewer is asked to approve for a call to an untrusted MCP
+/// server: `mcp:<server>:<tool>`.
+pub fn mcp_approval_label(server: &str, tool: &str) -> String {
+    format!("mcp:{server}:{tool}")
+}
+
+/// What a reviewer is asked to approve when a confidence-gated tool is
+/// called with less confidence than its gate: `ConfidenceGate:<tool>`.
+pub fn confidence_gate_approval_label(tool: &str) -> String {
+    format!("ConfidenceGate:{tool}")
+}
+
 /// Slice 46g: parsed `[rag]` table from `corvid.toml`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, rename_all = "kebab-case")]
