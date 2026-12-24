@@ -116,6 +116,17 @@ pub trait DecisionServer {
     fn waits_for_next_step(&self, id: &str, next_id: &str);
     /// Record the run an approval released.
     fn ran_after_approval(&self, id: &str, handler: &str, ran: &Ran);
+    /// Charge the call approval `id` held what the run [`Self::run`] just
+    /// made spent on models, through
+    /// `crate::approval_activity::charge_run`. Called once after every
+    /// released run, however it ended: answered, failed, stopped at its
+    /// next step or refused as changed. `corvid serve` charges it; a
+    /// server that does not yet leaves the run's spend off the entry, and
+    /// the entry reads lower than what the request spent (readiness item
+    /// 363 holds a built server to it).
+    fn charge_run(&self, id: &str) {
+        let _ = id;
+    }
     /// Log a failure whose cause stays out of the answer.
     fn log_internal(&self, route: &str, code: &str, cause: &str);
     /// What the entry point `handler` declares for its steps, as the
@@ -304,6 +315,10 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
     calls.push((record.action.clone(), shown.clone()));
     let granted = Arc::new(GrantedApprover::steps(calls, next_id));
     let ran = server.run(held, granted.clone()).await;
+    // What the run spent is charged to the call's entry now, once, before
+    // anything below moves the entry to a next step: every way the run
+    // ended paid for the model calls it made.
+    server.charge_run(id);
 
     // Before its last approved step the run reached a call the request's
     // record does not hold (`crate::held_record`): what it did when it was

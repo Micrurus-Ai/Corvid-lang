@@ -91,7 +91,7 @@ pub(super) async fn list_approvals(
     // A person's browser gets the page; a program gets the JSON, which is
     // the runtime's.
     if !browser_form::accepts_page(&headers) {
-        return answered(corvid_runtime::approval_decisions::list(&Serving(&state), &actor.tenant_id));
+        return answered(corvid_runtime::approval_decisions::list(&Serving::new(&state), &actor.tenant_id));
     }
     let auth = state.auth_context.as_ref().map(|ctx| &*ctx.auth);
     match corvid_runtime::approval_pages::waiting_rows(&state.approval_queue, auth, &actor.id, &actor.tenant_id) {
@@ -140,7 +140,7 @@ async fn approve_decision(state: Arc<ServeState>, id: String, headers: axum::htt
             Ok(pair) => pair,
             Err(resp) => return resp,
         };
-    answered(corvid_runtime::approval_decisions::approve(&Serving(&state), &id, &reviewer, &record).await)
+    answered(corvid_runtime::approval_decisions::approve(&Serving::new(&state), &id, &reviewer, &record).await)
 }
 
 /// An answer the runtime decided, as this server sends it.
@@ -174,7 +174,7 @@ async fn deny_decision(state: Arc<ServeState>, id: String, headers: axum::http::
             Ok(pair) => pair,
             Err(resp) => return resp,
         };
-    answered(corvid_runtime::approval_decisions::deny(&Serving(&state), &id, &reviewer, &record))
+    answered(corvid_runtime::approval_decisions::deny(&Serving::new(&state), &id, &reviewer, &record))
 }
 
 /// `GET /__approvals/<id>` — fetch one queued approval.
