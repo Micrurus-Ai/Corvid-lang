@@ -595,6 +595,28 @@ impl<'a> Lexer<'a> {
 /// read as `value.name` must be. Names that come from outside the source,
 /// such as a model file's output names, are held to this before they
 /// become fields.
+/// `text` written as a Corvid string literal, quotes included: the
+/// inverse of the escapes `consume_escape` reads, so lexing the result
+/// gives back `text`. For source that Corvid writes, such as the module
+/// `corvid add mcp` generates from a server's names.
+pub fn string_literal(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\0' => out.push_str("\\0"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
 pub fn is_plain_name(text: &str) -> bool {
     let bytes = text.as_bytes();
     matches!(bytes.first(), Some(c) if is_ident_start(*c))
