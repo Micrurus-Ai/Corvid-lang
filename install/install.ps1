@@ -407,10 +407,19 @@ try {
             cargo build --locked --profile $runtimeProfile --target $target --target-dir $buildDir -p corvid-native-runtime
             if ($LASTEXITCODE -ne 0) { throw "Corvid runtime build failed" }
             Copy-Item -LiteralPath (Join-Path $buildDir "$target/$runtimeProfile/corvid_native_runtime.lib") -Destination $libDir.FullName
-            cargo build --locked --release --target $target --target-dir $buildDir -p corvid-cli -p corvid-lsp
+            # The plugin the runtime opens on a program's first Python call,
+            # beside the runtime library as the release archive carries it
+            # (package_release.sh). A tag from before the plugin has none.
+            $packages = @('-p', 'corvid-cli', '-p', 'corvid-lsp')
+            $pythonPlugin = Test-Path -LiteralPath 'crates/corvid-python'
+            if ($pythonPlugin) { $packages += @('-p', 'corvid-python') }
+            cargo build --locked --release --target $target --target-dir $buildDir @packages
             if ($LASTEXITCODE -ne 0) { throw "Corvid source build failed" }
             foreach ($exe in 'corvid.exe', 'corvid-lsp.exe') {
                 Copy-Item -LiteralPath (Join-Path $artifacts $exe) -Destination $toolsDir.FullName
+            }
+            if ($pythonPlugin) {
+                Copy-Item -LiteralPath (Join-Path $artifacts 'corvid_python.dll') -Destination $libDir.FullName
             }
         } finally {
             Pop-Location
