@@ -79,6 +79,11 @@ pub struct RunAction {
     /// The person's confirmation the call runs under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<ConfirmedCall>,
+    /// What the assistant said about its call
+    /// ([`crate::assistant_answers::assistant_said`]), already cut to its
+    /// limit and cleaned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 /// The answer of the action the server ran, handed back to the runner.
@@ -168,7 +173,12 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
             let grant_allows = grant.as_ref().is_none_or(|grant| grant.mode_for(&tool.name) == Some(crate::DelegationMode::Allow));
             let arguments = asked["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
             let hold = (!(tool.allows && grant_allows)).then(crate::sign_in::pkce::random_token);
-            run_action(&RunAction { action: tool.name.clone(), arguments, rpc_id: id, hold, confirmed: None })
+            // What the assistant says about its call, from the call's
+            // `_meta`, never its arguments, by the rule `corvid serve`
+            // reads it with: kept on the person's record and in the trace
+            // as its words, and decided by nowhere.
+            let said = answers::assistant_said(&asked["params"]);
+            run_action(&RunAction { action: tool.name.clone(), arguments, rpc_id: id, hold, confirmed: None, said })
         }
         _ => answers::error(id, answers::METHOD_NOT_FOUND, &format!("Method not found: {method}")),
     };
@@ -216,7 +226,8 @@ fn decide(table: &RouteTable, decision: &Decide, credentials: Credentials) -> ! 
         did_not_run(&confirmed, "the action is no longer offered to assistants");
         answer_envelope(404, json!({ "error": "unknown_confirmation" }));
     }
-    run_action(&RunAction { action: pending.action, arguments: pending.inputs, rpc_id: Value::Null, hold: None, confirmed: Some(confirmed) })
+    // What the assistant said was kept on the entry when the call was held.
+    run_action(&RunAction { action: pending.action, arguments: pending.inputs, rpc_id: Value::Null, hold: None, confirmed: Some(confirmed), said: None })
 }
 
 /// Record that a confirmed call did not run, and why.

@@ -193,7 +193,7 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     call("no such grant", &rpc("tools/list", json!({})), &unknown);
 
     // Run at once where the source and any grant allow it.
-    call("ana's assistant pins", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 7 } })), &ana);
+    call("ana's assistant pins", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 7 }, "_meta": { "reason": "Card 7 is due today." } })), &ana);
     call("ana's assistant counts", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": "todo" } })), &ana);
     call("a refused input", &rpc("tools/call", json!({ "name": "count_cards", "arguments": { "column": 5 } })), &ana);
     call("no arguments", &rpc("tools/call", json!({ "name": "count_cards" })), &ana);
@@ -202,7 +202,7 @@ fn the_calls(port: u16, data: &Path) -> Seen {
     call("a call without CSRF", &rpc("tools/call", json!({ "name": "pin_card", "arguments": { "card": 7 } })), &without_csrf(&ana));
 
     // Held for the person where either says `confirm`.
-    let tag = |card: Value| rpc("tools/call", json!({ "name": "tag_card", "arguments": { "card": card, "tag": "urgent" } }));
+    let tag = |card: Value| rpc("tools/call", json!({ "name": "tag_card", "arguments": { "card": card, "tag": "urgent" }, "_meta": { "reason": "It blocks the release." } }));
     let first = held(&call("ana's assistant asks", &tag(json!(7)), &ana));
     let second = held(&call("ana's assistant asks again", &tag(json!(8)), &ana));
     let granted = held(&call("the grant's assistant asks", &tag(json!(9)), &assistant));
@@ -248,6 +248,9 @@ fn what_was_recorded(history: &Value) -> Vec<Value> {
                 "confirmation": entry["confirmation"]["status"],
                 "execution": entry["execution"],
                 "approval": entry["approval"]["status"],
+                "cost_usd": entry["cost_usd"],
+                "unknown_cost_calls": entry["unknown_cost_calls"],
+                "assistant_said": entry["assistant_said"],
             })
         })
         .collect()
@@ -324,5 +327,7 @@ fn both_servers_answer_an_assistant_alike() {
     assert!(recorded.iter().any(|entry| entry["requested_by"]["kind"] == "assistant" && entry["action"] == "pin_card"), "{recorded:#?}");
     assert!(recorded.iter().any(|entry| entry["confirmation"] == "confirmed" && entry["execution"]["status"] == "succeeded"), "{recorded:#?}");
     assert!(recorded.iter().any(|entry| entry["confirmation"] == "declined"), "{recorded:#?}");
+    assert!(recorded.iter().any(|entry| entry["action"] == "pin_card" && entry["assistant_said"] == "Card 7 is due today."), "{recorded:#?}");
+    assert!(recorded.iter().any(|entry| entry["confirmation"] == "confirmed" && entry["assistant_said"] == "It blocks the release." && entry["cost_usd"].as_f64() == Some(0.0)), "{recorded:#?}");
     assert_eq!(recorded, what_was_recorded(&built_seen.history));
 }

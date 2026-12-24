@@ -100,12 +100,16 @@ fn record(port: u16, person: &[(String, String)]) -> Value {
         let entry = entry.as_object_mut().unwrap();
         entry.remove("id");
         entry.remove("requested_ms");
-        // What a run cost is recorded by `corvid serve` only so far; a built
-        // server's half is open (docs/proposals/an-assistants-reason-is-shown.md).
-        entry.remove("cost_usd");
-        entry.remove("unknown_cost_calls");
         if let Some(execution) = entry.get_mut("execution").and_then(Value::as_object_mut) {
             execution.remove("at_ms");
+        }
+        // `corvid serve` does not yet charge a stream that fails, which a
+        // built server charges as its stream ends. Left out for that one
+        // entry until serve charges every way a run ends, once; every other
+        // entry's cost is compared.
+        if entry.get("action").and_then(Value::as_str) == Some("fail_after_two") {
+            entry.remove("cost_usd");
+            entry.remove("unknown_cost_calls");
         }
     }
     feed
