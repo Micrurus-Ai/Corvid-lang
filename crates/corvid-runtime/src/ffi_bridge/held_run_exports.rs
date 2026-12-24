@@ -60,6 +60,11 @@ pub struct HeldRun {
     /// (`crate::kept_uploads`). The argument's content stands for it.
     #[serde(default)]
     pub kept: Vec<crate::kept_uploads::KeptFile>,
+    /// The key of what the request did (`crate::held_record`), so the run
+    /// is served it and does nothing before its last approved step again.
+    /// `None` for a request held by a release that kept no record.
+    #[serde(default)]
+    pub record_key: Option<String>,
 }
 
 /// What a held run printed when it answered.
@@ -91,18 +96,29 @@ pub struct GrantSeen {
     pub not_granted: Option<(Call, Call)>,
     /// The `approve` reached after every granted step: the next step.
     pub next: Option<Call>,
+    /// The role the next step's `approve` names with `by`, which decides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_role: Option<String>,
+    /// A call reached before the last granted step that the request's
+    /// record does not hold, so it was not made.
+    #[serde(default)]
+    pub work_changed: Option<String>,
 }
 
 impl GrantSeen {
     fn of(granted: &GrantedApprover) -> Self {
         let not_granted = granted.not_granted().map(|NotGranted::Other { label, arguments, expected }| ((label, arguments), expected));
-        Self { answered: granted.answered(), not_granted, next: granted.next_step() }
+        Self { answered: granted.answered(), not_granted, next: granted.next_step(), next_role: granted.next_step_role(), work_changed: granted.work_changed() }
     }
 
     /// The same as the approver the run saw, for the decision.
     pub fn onto(&self, granted: &GrantedApprover) {
         let not_granted = self.not_granted.clone().map(|((label, arguments), expected)| NotGranted::Other { label, arguments, expected });
         granted.settle(self.answered, not_granted, self.next.clone());
+        granted.settle_next_role(self.next_role.clone());
+        if let Some(call) = &self.work_changed {
+            granted.refuse_changed_work(call.clone());
+        }
     }
 }
 
@@ -110,6 +126,7 @@ struct Running {
     arguments: Mutex<VecDeque<Value>>,
     granted: Option<Arc<GrantedApprover>>,
     check: bool,
+    record_key: Option<String>,
 }
 
 static RUNNING: OnceLock<Running> = OnceLock::new();
@@ -122,6 +139,14 @@ pub(super) fn running() -> bool {
 /// The approver a held run's `approve` statements are decided by.
 pub(super) fn granted() -> Option<Arc<GrantedApprover>> {
     RUNNING.get().and_then(|running| running.granted.clone())
+}
+
+/// The record an approved step's run is bound to, with the approver of its
+/// granted steps: none for a run that only checks the held arguments, or
+/// for a request held by a release that kept no record.
+pub(super) fn approved_record() -> Option<(String, Arc<GrantedApprover>)> {
+    let running = RUNNING.get().filter(|running| !running.check)?;
+    Some((running.record_key.clone()?, running.granted.clone()?))
 }
 
 /// Say what the one-call approver has seen so far.
@@ -160,7 +185,8 @@ pub(super) fn select(table: &RouteTable) -> Option<usize> {
         super::process_end::end_process(0);
     }
     let granted = (!held.granted.is_empty()).then(|| Arc::new(GrantedApprover::steps(held.granted, held.next_id)));
-    if RUNNING.set(Running { arguments: Mutex::new(held.arguments.into()), granted, check }).is_err() {
+    let record_key = held.record_key;
+    if RUNNING.set(Running { arguments: Mutex::new(held.arguments.into()), granted, check, record_key }).is_err() {
         stop("internal compiler error: a held request was read twice".into());
     }
     Some(route)

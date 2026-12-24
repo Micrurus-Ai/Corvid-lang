@@ -54,6 +54,10 @@ pub struct BridgeState {
     /// tracer. Shared behind `Arc` for downstream futures to clone
     /// freely without contending on the bridge pointer.
     corvid: Arc<Runtime>,
+    /// The runtime once a served request's held record is bound to it
+    /// (`super::held_record_exports`), set once, after the route is
+    /// chosen and before the handler runs.
+    bound: std::sync::OnceLock<Arc<Runtime>>,
 }
 
 impl BridgeState {
@@ -69,7 +73,13 @@ impl BridgeState {
     pub(crate) fn corvid_runtime(&self) -> Arc<Runtime> {
         ARM_RUNTIME
             .with(|arm| arm.borrow().clone())
-            .unwrap_or_else(|| Arc::clone(&self.corvid))
+            .unwrap_or_else(|| Arc::clone(self.bound.get().unwrap_or(&self.corvid)))
+    }
+
+    /// Run every later call of this process bound to `record`, what the
+    /// request did (`crate::held_record`). Set once.
+    pub(crate) fn bind_held_record(&self, record: Arc<crate::held_record::HeldRecord>) {
+        let _ = self.bound.set(Arc::new(self.corvid.with_held_record(record)));
     }
 }
 
@@ -176,6 +186,7 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
         corvid: Arc::new(corvid),
+        bound: std::sync::OnceLock::new(),
     }));
 
     BRIDGE.store(ptr, Ordering::Release);
@@ -241,6 +252,7 @@ pub(crate) fn embedded_start() -> Result<(), String> {
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
         corvid: Arc::new(corvid),
+        bound: std::sync::OnceLock::new(),
     }));
     match BRIDGE.compare_exchange(
         std::ptr::null_mut(),
@@ -339,6 +351,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
     }
     // Closed before it is removed: other handles to the runtime may outlive
     // the bridge, and Windows will not delete a file one still holds open.
+    super::held_record_exports::at_end();
     if trace_to_remove.is_some() {
         bridge.corvid.tracer().close();
     }

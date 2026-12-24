@@ -737,9 +737,9 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // `compile_to_object` rewrites a conflict as a sum type over its
         // row (see `conflict_record`).
         Type::Conflict(row, _) => question == NativeTypeQuestion::Program && is_native_value_type_for(row, question),
-        // A search result comes from a table search, on the interpreter
-        // too.
-        Type::Ranked(_) => false,
+        // `compile_to_object` rewrites a search result as a record over its
+        // row (see `ranked_record`).
+        Type::Ranked(row) => question == NativeTypeQuestion::Program && is_native_value_type_for(row, question),
         Type::Function { .. } => crate::native_function_type(ty, question),
         Type::Nothing
         | Type::RouteParams(_)

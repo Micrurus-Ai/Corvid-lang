@@ -242,6 +242,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let action_begin = declare_word_import("corvid_action_begin", 0)?;
     // corvid_route_hold_argument(value, plan, len, typeinfos) -> 0.
     let route_hold_argument = declare_word_import("corvid_route_hold_argument", 4)?;
+    // corvid_route_join_waiting() -> 0, or answers and ends the run.
+    let route_join_waiting = declare_word_import("corvid_route_join_waiting", 0)?;
     let action_answered = declare_word_import("corvid_action_answered", 5)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
@@ -1009,6 +1011,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     approve_sig.params.push(AbiParam::new(I64));
     approve_sig.params.push(AbiParam::new(I64));
     approve_sig.params.push(AbiParam::new(I64));
+    // The role its `approve` names with `by`, or the empty string.
+    approve_sig.params.push(AbiParam::new(I64));
     approve_sig.returns.push(AbiParam::new(I8));
     let approve_sync_id = module
         .declare_function(APPROVE_SYNC_SYMBOL, Linkage::Import, &approve_sig)
@@ -1294,6 +1298,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         action_input,
         action_begin,
         route_hold_argument,
+        route_join_waiting,
         action_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,

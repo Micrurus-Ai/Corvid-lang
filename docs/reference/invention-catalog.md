@@ -1559,6 +1559,10 @@ definition, so there is no separate agent API:
   that moment, so it never exceeds their authority, and revoking it
   stops it at once, ending any request it made that still waits for the
   person.
+- **Other languages too.** The [market watchlist](../../examples/market_watchlist/README.md)
+  gives a person, a Python script, a TypeScript program and an assistant
+  the same two actions. Its test renames one field: once the clients are
+  written again, mypy, pyright and `tsc` name each line that used it.
 
 <!-- corvid-context board
 type MoveCard:

@@ -50,6 +50,11 @@ impl ApprovalEntry {
         self.page
     }
 
+    /// The `@approval` policy its source wrote.
+    pub(super) fn policy(&self) -> &corvid_ast::ApprovalSpec {
+        &self.policy
+    }
+
     /// How many arguments the handler takes.
     pub(super) fn arguments(&self) -> usize {
         self.arguments
@@ -161,7 +166,7 @@ fn keep(kept: &KeptUploads, record: &Value) -> Result<Value, String> {
 }
 
 /// The data directory the queue and the held requests are kept in.
-fn data_dir() -> std::path::PathBuf {
+pub(super) fn data_dir() -> std::path::PathBuf {
     crate::data_dir::from_environment()
         .unwrap_or_else(|error| stop(error))
         .unwrap_or_else(|| stop("an approval is queued under CORVID_SERVE_DATA_DIR, which is not set".into()))
@@ -171,28 +176,58 @@ fn data_dir() -> std::path::PathBuf {
 /// for a verified caller of an entry behind `@approval`; otherwise one
 /// that refuses, as `corvid serve`'s does.
 pub(super) fn approver(label: &str) -> Arc<dyn Approver> {
+    match queue_approver(label) {
+        Some(queued) => Arc::new(queued),
+        None => Arc::new(ProgrammaticApprover::always_no()),
+    }
+}
+
+/// The queue's approver for this request, named as `corvid serve` names
+/// it, for a verified caller of an entry behind `@approval`; `None` for
+/// any other request. The one builder [`approver`] and
+/// [`corvid_route_join_waiting`] both use.
+fn queue_approver(label: &str) -> Option<QueueApprover> {
     let request = request();
-    match (&request.caller, request.approval_entry()) {
-        (Some(caller), Some(entry)) => {
-            let queue = ApprovalQueueRuntime::open(approval_store_in(&data_dir()))
-                .unwrap_or_else(|error| stop(format!("the approval queue did not open: {error}")));
-            let requester = ApprovalRequester { actor_id: caller.actor.id.clone(), tenant_id: caller.actor.tenant_id.clone() };
-            let policy = ApprovalQueuePolicy {
-                route: label.to_string(),
-                required_role: entry.policy.role.clone(),
-                risk_level: entry.policy.risk.clone(),
-                data_class: entry.policy.data.clone(),
-                expires_in_ms: entry.policy.expires_ms,
-                max_cost_usd: entry.policy.max_cost_usd,
-                irreversible: entry.policy.irreversible,
-            };
-            // The same request asked again while its approval waits joins
-            // it, named as `corvid serve` names it.
-            let input = identity_input().unwrap_or_else(|reason| stop(format!("the request could not be named for its approval: {reason}")));
-            let request = crate::queue_approver::request_identity(label, &caller.actor.id, &input);
-            Arc::new(QueueApprover::new(Arc::new(queue), requester, policy).for_request(request))
+    let (Some(caller), Some(entry)) = (&request.caller, request.approval_entry()) else { return None };
+    let queue = ApprovalQueueRuntime::open(approval_store_in(&data_dir())).unwrap_or_else(|error| stop(format!("the approval queue did not open: {error}")));
+    let requester = ApprovalRequester { actor_id: caller.actor.id.clone(), tenant_id: caller.actor.tenant_id.clone() };
+    let policy = ApprovalQueuePolicy {
+        route: label.to_string(),
+        required_role: entry.policy.role.clone(),
+        risk_level: entry.policy.risk.clone(),
+        data_class: entry.policy.data.clone(),
+        expires_in_ms: entry.policy.expires_ms,
+        max_cost_usd: entry.policy.max_cost_usd,
+        irreversible: entry.policy.irreversible,
+    };
+    // The same request asked again while its approval waits joins it,
+    // named as `corvid serve` names it.
+    let input = identity_input().unwrap_or_else(|reason| stop(format!("the request could not be named for its approval: {reason}")));
+    let identity = crate::queue_approver::request_identity(label, &caller.actor.id, &input);
+    Some(QueueApprover::new(Arc::new(queue), requester, policy).for_request(identity))
+}
+
+/// Before the handler of a request that can wait for approval runs, once
+/// its arguments are held: when the same request already waits, it joins
+/// that approval and is answered `202` as its run would have been, and
+/// nothing runs, so nothing the handler does before its `approve` is done
+/// a second time (`QueueApprover::join_waiting`, as `corvid serve` joins
+/// it). Nothing is held and no upload is kept for the joined request.
+/// Returns 0 when the request does not wait, and the handler runs.
+#[no_mangle]
+pub extern "C" fn corvid_route_join_waiting() -> i64 {
+    // A held request's own run is the approval's, never a new request.
+    if super::held_run_exports::running() {
+        return 0;
+    }
+    let Some(queued) = queue_approver(request().label()) else { return 0 };
+    match queued.join_waiting() {
+        None => 0,
+        Some(joined @ RuntimeError::ApprovalQueued { .. }) => {
+            let failure = answer(joined);
+            stop(format!("the request could not join its waiting approval: {failure}"))
         }
-        _ => Arc::new(ProgrammaticApprover::always_no()),
+        Some(failure) => stop(format!("the request could not join its waiting approval: {failure}")),
     }
 }
 
@@ -219,11 +254,17 @@ pub(super) fn answer(failure: RuntimeError) -> RuntimeError {
             } else {
                 kept(&dir, arguments).and_then(|arguments| {
                     let names: Vec<String> = arguments.iter().filter_map(crate::kept_uploads::kept_name).map(str::to_string).collect();
-                    HeldRequestStore::open(&dir).and_then(|store| store.hold(&approval_id, &handler, arguments)).inspect_err(|_| {
-                        if let Ok(kept) = KeptUploads::open(&dir) {
-                            names.iter().for_each(|name| kept.delete(name));
-                        }
-                    })
+                    // Named with what its first run did, so each approved
+                    // step's run does none of it again.
+                    let record = super::held_record_exports::first_run_key();
+                    HeldRequestStore::open(&dir)
+                        .and_then(|store| store.hold_with_record(&approval_id, &handler, arguments, record))
+                        .inspect(|()| super::held_record_exports::held())
+                        .inspect_err(|_| {
+                            if let Ok(kept) = KeptUploads::open(&dir) {
+                                names.iter().for_each(|name| kept.delete(name));
+                            }
+                        })
                 })
             };
             if let Err(error) = holding {

@@ -137,6 +137,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub action_begin: FuncId,
     /// Keeps one argument of a request that can wait for approval.
     pub route_hold_argument: FuncId,
+    /// Join the same request's waiting approval before the handler runs.
+    pub route_join_waiting: FuncId,
     pub action_answered: FuncId,
     /// Each streaming agent's entry, which its stream runs: takes the call's
     /// arguments from a buffer and runs the body.

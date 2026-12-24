@@ -1,0 +1,71 @@
+import "./mcp/prices" as prices
+import "std:ui" as ui
+import "std:ui" use View
+
+import python "../python/crunch" as crunch effects: pure:
+    fn summarize(prices: List<Float>) -> Summary
+
+type Summary:
+    average: Float
+    swing: Float
+
+type Closes:
+    prices: List<Float>
+
+type WatchRequest:
+    company: String where len_between(1, 80)
+    alert_above: Float
+
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "list.edit"
+    delegation: up_to 8 hours
+
+database lists:
+    engine: sqlite
+    location: "watchlist.sqlite"
+
+table Watched in lists:
+    key id: Int numbered
+    company: String where len_between(1, 80)
+    alert_above: Float
+    unique company
+
+action review_company(company: String) -> Result<Summary, String> requires authenticated:
+    assistants: allow "Summarize a company's recent closing prices."
+    answer = prices.closing_prices(company, 30)?
+    return match Closes.from_json(answer):
+        Ok(closes) -> Ok(crunch.summarize(closes.prices))
+        Err(_) -> Err("The price tool's answer could not be read.")
+
+action watch_company(request: WatchRequest) -> Result<Watched, String> requires permission("list.edit"):
+    assistants: confirm "Start watching a company."
+    return match Watched.add(request.company, request.alert_above):
+        Ok(saved) -> Ok(saved)
+        Err(Taken(_)) -> Err(request.company + " is already on the list.")
+        Err(_) -> Err("The list could not be saved.")
+
+agent page() -> String:
+    rows: List<List<View>> = []
+    for watched in Watched.all().order_by(w -> w.company).take(100):
+        rows = rows + [[ui.inline_text(watched.company), ui.inline_text(watched.alert_above.to_string())]]
+    return ui.page("Market watchlist", [
+        ui.h1("Market watchlist"),
+        ui.table("Companies we watch", ["Company", "Alert above"], rows),
+        View(form_for(watch_company, "Watch")),
+        ui.activity_history("What was done"),
+    ])
+
+traces:
+    location: "runs"
+    keep: 24 hours
+
+server watchlist:
+    page language: "en"
+
+    route GET "/" -> html requires authenticated:
+        return page()

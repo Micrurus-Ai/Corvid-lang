@@ -11,21 +11,14 @@
 //! and nothing runs.
 //!
 //! Each test starts the real `corvid` and the server it builds, over a
-//! real database. `corvid serve` runs the request in the interpreter. A
-//! built server's half follows, in its own change: until it lands
-//! [`BUILT_SERVER_HALF`] is false, and the same steps run on `corvid serve`
-//! only.
+//! real database. `corvid serve` runs the request in the interpreter, and
+//! the built server in native code; each test runs the same steps on both.
 
 mod serve_support;
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-
-/// Whether a built server records a held request's calls, and so runs in
-/// these tests beside `corvid serve`. Its half is a change of its own; it
-/// turns this on.
-const BUILT_SERVER_HALF: bool = false;
 
 const LEDGER: &str = r#"database desk:
     engine: sqlite
@@ -108,10 +101,9 @@ fn desk(built: bool) -> Desk {
     desk
 }
 
-/// The servers the tests run on: `corvid serve`, and a built server once
-/// its half is built.
+/// The servers the tests run on: `corvid serve`, then a built server.
 fn servers() -> Vec<bool> {
-    if BUILT_SERVER_HALF { vec![false, true] } else { vec![false] }
+    vec![false, true]
 }
 
 impl Desk {
@@ -211,6 +203,32 @@ fn a_request_that_joins_a_waiting_approval_keeps_no_record_of_its_own() {
         let first = desk.ask();
         assert_eq!(desk.ask(), first, "the same request asked again joins the approval that waits");
         assert_eq!(desk.records(), 1, "the record of the request that joined is dropped");
+    }
+}
+
+/// The same request asked again while it waits does nothing before it joins
+/// the approval that waits: the row before the `approve` is written once,
+/// and approving both steps writes one row each. Before, the second asking
+/// ran the request from its start, wrote the row again, and only then found
+/// the approval waiting and joined it (readiness item 349).
+#[test]
+fn a_request_asked_again_while_it_waits_does_nothing_before_it_joins() {
+    for built in servers() {
+        let desk = desk(built);
+        let first = desk.ask();
+        assert_eq!(desk.rows(), json!(1));
+        assert_eq!(desk.ask(), first, "the same request asked again joins the approval that waits");
+        assert_eq!(desk.rows(), json!(1), "asking again writes nothing before it joins");
+        assert_eq!(desk.records(), 1, "only the first request's record is kept");
+        let (status, approved) = desk.approve(&first);
+        assert_eq!(status, 202, "{approved}");
+        let second = approved["next_approval"]["id"].as_str().unwrap_or_else(|| panic!("a next step in {approved}")).to_string();
+        // Asked again while the second step waits, it joins that step.
+        assert_eq!(desk.ask(), second, "a request asked again joins the step that waits");
+        assert_eq!(desk.rows(), json!(2), "asking again between the steps writes nothing");
+        let (status, done) = desk.approve(&second);
+        assert_eq!((status, &done["result"]), (200, &json!("paid 1")), "{done}");
+        assert_eq!(desk.rows(), json!(3), "one run: each row is written once");
     }
 }
 

@@ -67,6 +67,7 @@ pub use assignment::{native_indexed_assignment, native_list_append, native_list_
 pub use lowering::{native_form_call, native_json_encodable_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod conflict_record;
+mod ranked_record;
 mod failure_record;
 mod imported_record;
 mod json_error_record;
@@ -249,6 +250,8 @@ fn compile_object(
     failure_record::represent_failure_as_record(&mut ir);
     // A `Conflict<Row>` becomes a sum type per row type.
     conflict_record::represent_conflicts_as_sum_types(&mut ir);
+    // A search result `Ranked<Row>` becomes a record per row type.
+    ranked_record::represent_ranked_as_records(&mut ir);
     route_parameter_record::represent_route_parameters_as_records(&mut ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
     // `total = total + price`, and `bill.amount += price` on such a field

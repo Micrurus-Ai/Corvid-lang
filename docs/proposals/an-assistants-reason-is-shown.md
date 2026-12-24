@@ -81,12 +81,12 @@ A built server serves `/mcp` and the activity list, so the feature has a native 
 - `Runtime::with_run_usage` and `LlmUsageLedger::totals`,
 - the activity panel's text.
 
-A built server reads the same store, so it shows whatever is recorded. It does not record either yet: its runner must give each action run its own usage ledger and charge it, and its `/mcp` must read the reason and call `hold_saying`. Until then a built server's entries carry no `cost_usd` and no `assistant_said`, and the panel shows neither. The tests that compare the two servers' entries leave `cost_usd` and `unknown_cost_calls` out of what they compare, with a note naming this open half; the native half removes that and compares them.
+A built server reads the same store, so it shows whatever is recorded. Since 2026-12-24 it records both too. A built server runs each call in a runner process of its own, so that process's usage ledger holds that run's model calls and no other's. The runner charges the entry from those records by the same rule (`RunCost::of` over `LlmUsageLedger::totals`) when the run ends: when it answers, fails, waits for an approval or its stream ends. Its `/mcp` reads the reason with `assistant_said` and hands it to the action's runner through the server, which keeps it on an allowed call's entry and holds a confirm call through `hold_saying`. The tests that compare the two servers' entries now compare `cost_usd` and `unknown_cost_calls`. Not yet: a run the server stops from outside (past its time, or a stream whose caller left) is ended by a second process, which made none of the run's model calls, so its entry shows no cost. That is filed on the backend and AI roadmap.
 
 ## Slices
 
 - [x] `corvid serve`: cost on every ended run's entry, reason on an assistant's entry, both in the panel and the trace.
-- [ ] A built server records the same (its runner and `/mcp`), with one test that runs both servers.
+- [x] A built server records the same (its runner and `/mcp`), with one test that runs both servers. Built 2026-12-24.
 - [ ] A run a reviewer's approval releases is charged to its entry.
 
 ## Out of scope

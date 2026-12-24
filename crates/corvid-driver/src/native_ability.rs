@@ -19,13 +19,6 @@ use corvid_types::Type;
 /// Why a program can't run via the native tier.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotNativeReason {
-    /// `nearest`, which needs an `Embedding` column native code does not
-    /// store yet.
-    TableAggregate {
-        table: String,
-        stage: String,
-        why: &'static str,
-    },
     /// A table's `get` that native code does not run yet, with the rule's
     /// own words (`corvid_ir::table_not_native`).
     TableNotNative {
@@ -48,10 +41,6 @@ pub enum NotNativeReason {
     },
     /// A destructuring statement (`Decision { refund, amount } = d`).
     Destructure,
-    /// An approval step rule a built server does not enforce yet: an
-    /// `approve` that names its role with `by`, or `reviewers: different`
-    /// (`docs/proposals/an-approval-step-runs-once-and-names-who-may-approve.md`).
-    ApprovalStepRule { rule: &'static str },
     /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
     PageResponse,
     PythonImport {
@@ -213,10 +202,6 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses a tagged-union or retry shape outside the current native subset - native AOT supports nullable-pointer `Option<T>`, wide scalar `Option<Int|Bool|Float>`, compositional native `Result<T, E>`, postfix `?`, and `try ... retry` over native `Result<T, E>` and `Option<T>` bodies; wider shapes still run in the interpreter"
             ),
-            Self::TableAggregate { table, stage, why } => write!(
-                f,
-                "program asks table `{table}` for `{stage}`, which runs on the interpreter for now (`corvid run --target interp`): {why}"
-            ),
             Self::TableNotNative { why } => write!(
                 f,
                 "{why}; using it runs on the interpreter (`corvid run --target interp`)"
@@ -232,10 +217,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::GroundedOption { found } => write!(
                 f,
                 "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter"
-            ),
-            Self::ApprovalStepRule { rule } => write!(
-                f,
-                "program uses {rule}, which built code does not carry yet; it runs on the interpreter (`corvid serve`, `corvid run`)"
             ),
             Self::Destructure => write!(
                 f,
@@ -572,16 +553,6 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     if let Some(python) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: python.module.clone() });
     }
-    // `reviewers: different` is enforced by the server that decides; a
-    // built server does not yet, so it refuses the program rather than
-    // let one person approve every step.
-    let different = |spec: &Option<corvid_ast::ApprovalSpec>| spec.as_ref().is_some_and(|spec| spec.reviewers == Some(corvid_ast::ReviewerRule::Different));
-    let route_different = ir.servers.iter().flat_map(|server| server.routes.iter()).find(|route| different(&route.approval_policy));
-    let action_different = ir.actions.iter().find(|action| different(&action.approval));
-    if let Some(span) = route_different.map(|route| route.span).or_else(|| action_different.and_then(|action| ir.agents.iter().find(|agent| agent.id == action.agent)).map(|agent| agent.span)) {
-        place.span.set(Some(span));
-        return Err(NotNativeReason::ApprovalStepRule { rule: "`reviewers: different`" });
-    }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route
     // or an action in the program's, since modules declare neither.
@@ -764,7 +735,6 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             scan_expr(cond, current_return_ty, context)?;
             scan_block(body, current_return_ty, context)
         }
-        IrStmt::Approve { by: Some(_), .. } => Err(NotNativeReason::ApprovalStepRule { rule: "an `approve` that names its role with `by`" }),
         IrStmt::Approve { args, .. } => {
             // Native `approve` calls the runtime's approval gate
             // (`corvid_approve_sync`), as the interpreter does. Walk the
@@ -928,14 +898,8 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             // A grouped stage answers a map in the database's order: its
             // entries cross as `[key, value]` pairs, read in order whatever
             // the key's type (`decode_query_answer`). A key native maps do
-            // not hold is refused by the map check below.
-            let refused = match nearest {
-                Some(_) => Some(("nearest".to_string(), "native code does not store an `Embedding` yet")),
-                None => None,
-            };
-            if let Some((stage, why)) = refused {
-                return Err(NotNativeReason::TableAggregate { table: table.name.clone(), stage, why });
-            }
+            // not hold is refused by the map check below. A `nearest` stage
+            // is ranked by the runtime (`Runtime::answer_nearest`).
             let mut tables = vec![table];
             if let Some(filter) = filter {
                 filter.for_each_subquery(&mut |inner| tables.push(&inner.table));
