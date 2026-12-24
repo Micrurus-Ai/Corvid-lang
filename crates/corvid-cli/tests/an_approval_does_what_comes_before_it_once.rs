@@ -11,21 +11,14 @@
 //! and nothing runs.
 //!
 //! Each test starts the real `corvid` and the server it builds, over a
-//! real database. `corvid serve` runs the request in the interpreter. A
-//! built server's half follows, in its own change: until it lands
-//! [`BUILT_SERVER_HALF`] is false, and the same steps run on `corvid serve`
-//! only.
+//! real database. `corvid serve` runs the request in the interpreter, and
+//! the built server in native code; each test runs the same steps on both.
 
 mod serve_support;
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-
-/// Whether a built server records a held request's calls, and so runs in
-/// these tests beside `corvid serve`. Its half is a change of its own; it
-/// turns this on.
-const BUILT_SERVER_HALF: bool = false;
 
 const LEDGER: &str = r#"database desk:
     engine: sqlite
@@ -108,10 +101,9 @@ fn desk(built: bool) -> Desk {
     desk
 }
 
-/// The servers the tests run on: `corvid serve`, and a built server once
-/// its half is built.
+/// The servers the tests run on: `corvid serve`, then a built server.
 fn servers() -> Vec<bool> {
-    if BUILT_SERVER_HALF { vec![false, true] } else { vec![false] }
+    vec![false, true]
 }
 
 impl Desk {

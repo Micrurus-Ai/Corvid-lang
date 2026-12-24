@@ -472,6 +472,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         if REQUEST.set(Request { route, path: HashMap::new(), query: HashMap::new(), table, caller: None, action: None }).is_err() {
             stop("internal compiler error: a route runner selected its route twice".into());
         }
+        // An approved step's run is served what the request did before.
+        super::held_record_exports::bind_for_request();
         return route as i64;
     }
     let var = |name: &str| std::env::var(name).ok();
@@ -525,6 +527,10 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
     announce_run(&label);
+    // What a request that may wait for approval does is recorded as it
+    // goes, and an approved step's run is served it, as `corvid serve`
+    // binds it.
+    super::held_record_exports::bind_for_request();
     // A provider's signed call is checked over the bytes that arrived
     // before anything reads them, as `corvid serve` checks it.
     if let Some(verified) = request().table.routes[route].verified.as_ref() {
