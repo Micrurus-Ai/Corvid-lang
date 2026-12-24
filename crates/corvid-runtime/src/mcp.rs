@@ -46,7 +46,7 @@ pub fn servers_from_config(config: &corvid_types::config::McpConfig) -> HashMap<
             let server = McpServerConfig {
                 command: entry.command.clone(),
                 url: entry.url.clone(),
-                trusted: entry.trust.as_deref() == Some("autonomous"),
+                trusted: entry.is_autonomous(),
             };
             (name.clone(), server)
         })

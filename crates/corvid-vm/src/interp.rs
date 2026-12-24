@@ -2292,7 +2292,7 @@ impl<'ir> Interpreter<'ir> {
                 });
                 if let Some(gate) = confidence_gate {
                     if gate.triggered {
-                        let label = format!("ConfidenceGate:{callee_name}");
+                        let label = corvid_types::config::confidence_gate_approval_label(callee_name);
                         if self.should_yield_boundary() {
                             let action = self
                                 .maybe_yield(StepEvent::BeforeApproval {
