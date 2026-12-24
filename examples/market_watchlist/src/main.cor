@@ -57,6 +57,7 @@ agent page() -> String:
         ui.h1("Market watchlist"),
         ui.table("Companies we watch", ["Company", "Alert above"], rows),
         View(form_for(watch_company, "Watch")),
+        ui.activity_history("What was done"),
     ])
 
 traces:

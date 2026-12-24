@@ -102,7 +102,7 @@ mod assistant_endpoint_exports;
 pub use assistant_endpoint_exports::ASSISTANT_ENV;
 pub mod held_run_exports;
 mod held_record_exports;
-pub use approval_wait_exports::corvid_route_hold_argument;
+pub use approval_wait_exports::{corvid_route_hold_argument, corvid_route_join_waiting};
 mod browser_answer_exports;
 mod form_exports;
 pub use action_endpoint_exports::{ACTIVITY_END_CALLER_LEFT_ENV, ACTIVITY_END_ITEMS_ENV, ACTIVITY_LINE, RETURNED_ERROR_LINE};

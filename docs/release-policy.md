@@ -53,6 +53,7 @@ When reviewing GitHub dependency alerts for a candidate, compare the advisory ra
 - Required artifacts: signed binaries, checksums, SBOM, release manifest, changelog, reproducible-build notes, migration guide, advisory contact, and final claim audit.
 - Promotion rule: the stable tag is blocked if any launch claim lacks a runnable command, test, or explicit non-scope reason.
 - Documentation: once a stable release is published, `release.yml`'s `site-docs` job asks corvid-lang.org to rebuild its docs from that tag (a `corvid-lang-docs-changed` repository dispatch naming the tag). The site's docs are never built from `main`, and a nightly or beta does not change them. The job fails loudly if the `CORVID_WEBSITE_DISPATCH_TOKEN` secret is missing, and prints the command to send the dispatch by hand.
+- The TypeScript client: once a stable or beta release is published, `release.yml`'s `npm-client` job publishes the TypeScript client (`sdk/typescript/client`, under the name its `package.json` gives) to npm at the release's version, with npm's provenance. A beta goes to the `beta` dist-tag, so `latest` stays the newest stable release. Nothing else publishes it: not a nightly, a branch or a pull request. Until the repository secret `NPM_TOKEN` (an npm automation token that may publish that package's scope) is added, the job publishes nothing and says so as a warning on the run's page; running the job again after adding it publishes that release's client. A version already on npm is left as it is.
 
 ## SemVer Scope
 

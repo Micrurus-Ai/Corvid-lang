@@ -28,8 +28,11 @@ pub unsafe extern "C" fn corvid_approve_sync(
     arg_types: CorvidString,
     argc: i64,
     args_ptr: i64,
+    by: CorvidString,
 ) -> bool {
     let label = unsafe { read_corvid_string(label) };
+    // The role its `approve` names with `by`; the empty string names none.
+    let by = Some(unsafe { read_corvid_string(by) }).filter(|role| !role.is_empty());
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };
     let args = unsafe { crate::native_trace::decode_trace_values(arg_tags, argc, args_ptr) };
     let state = bridge();
@@ -52,7 +55,7 @@ pub unsafe extern "C" fn corvid_approve_sync(
     // card, through the same scope the interpreter puts it in.
     let risk = super::declared_risk::current();
     let result = super::wait(&state.tokio_handle(), async move {
-        crate::approvals::with_declared_risk(risk, runtime.approval_gate(&label_for_call, args)).await
+        crate::approvals::with_declared_risk(risk, runtime.approval_gate_by(&label_for_call, args, by.as_deref())).await
     });
     // A held run that stops at the request's next step, or at a step no
     // reviewer granted, has said so on its grant line, which the runner

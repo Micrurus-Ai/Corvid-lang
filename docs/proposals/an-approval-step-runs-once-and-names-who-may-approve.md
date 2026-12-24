@@ -9,7 +9,7 @@
 5. Durable jobs saving table writes, HTTP calls and clock reads: yes, in a separate proposal after slice 1.
 6. (2026-12-24) The table-read refinement found while building 247: which reads are served and which run fresh (see "What is recorded"). "Yes, keep the refinement."
 
-Built so far: 247 on `corvid serve` and in the shared runtime (#1250, #1259); 248 on `corvid serve` (`reviewers:`, `by "role"`, warning W0102 and `corvid fmt`), with a built server refusing both rules by name until its half lands. The built server's halves of both are Mac's.
+Built so far: 247 on `corvid serve` and in the shared runtime (#1250, #1259); 248 on `corvid serve` (`reviewers:`, `by "role"`, warning W0102 and `corvid fmt`) (#1261), and on a built server (2026-12-24: the route table's `@approval` answers `step_policy`, `approve` passes its `by` role, and a held run's grant line carries the next step's role). The built server's half of 247 is Mac's (#1253).
 
 Market readiness items 247 and 248, both found 2026-12-21 while building [several approvals in one request](several-approvals-in-one-request.md) (item 71). That proposal filed both as its slices 2 and 3; this is their design.
 
@@ -181,7 +181,7 @@ A random token (a session token, a password-reset code) is never recorded anywhe
 
 **Why answering without running is safe.** Joining decides nothing: the waiting approval still runs from its own record when it is approved, with its fresh reads. The second request's answer is the one its run would have given had it reached the `approve`. A run that would no longer reach it (its own first write is already there, say) would have given a different answer; but that answer came from a second write the person never meant, which is the fault being fixed.
 
-**What remains.** Two of the same request sent at the same moment, before either is held, both pass the check, both run, and the second joins at the `approve` as before, so its work before the `approve` is done twice. Closing that needs the request to be reserved before it runs, not only when it is held; filed as its own item. A built server joins at the `approve` only until its half is built: its runner computes the same identity before the handler runs (`approval_wait_exports.rs`), so it calls the same `QueueApprover::join_waiting` there and answers `202` without starting the handler.
+**What remains.** Two of the same request sent at the same moment, before either is held, both pass the check, both run, and the second joins at the `approve` as before, so its work before the `approve` is done twice. Closing that needs the request to be reserved before it runs, not only when it is held; filed as its own item. A built server does the same since 2026-12-24. Once its handler's arguments are held, and before the handler runs, compiled code calls `corvid_route_join_waiting`. That export builds the same `QueueApprover` the `approve` uses (`approval_wait_exports::queue_approver`), with the same identity, and calls `join_waiting`. A joined request is answered `202` with the waiting approval, and nothing runs, is held or is kept.
 
 ## 248: the program says whether one person may approve every step
 
