@@ -389,7 +389,7 @@ async fn run_with(
     // signed-in person starts one now.
     let activity = enforced.and_then(|enforced| match trace["activity"].as_str() {
         Some(id) => Some(id.to_string()),
-        None => super::activity_log::begin(state, endpoint, enforced, &inputs, super::activity_log::requested_by(&trace)),
+        None => super::activity_log::begin(state, endpoint, enforced, &inputs, &trace),
     });
     let mut inputs = inputs.into_iter();
     let args: Vec<Value> = endpoint
@@ -431,7 +431,15 @@ async fn run_with(
         Some(log) => runtime.with_change_log(log.clone()),
         None => runtime,
     };
+    // The run's own model calls, so its record says what it cost.
+    let spent = corvid_runtime::LlmUsageLedger::new();
+    let runtime = runtime.with_run_usage(spent.clone());
     let outcome = run_ir_with_runtime(&state.ir, Some(&endpoint.agent), args.clone(), &runtime).await;
+    // A stream's model calls are made as it is sent, so its run is charged
+    // when the stream ends; every other run, now, however it ended.
+    if !matches!(&outcome, Ok(Value::Stream(_))) {
+        super::activity_log::charge(state, activity.as_deref(), &spent);
+    }
     // A run its person asked to stop that did not finish first ends
     // cancelled (cancel a run CR-1), here, for every kind of run: its
     // answer, its record and the server's log all say so, never `failed`.
@@ -463,7 +471,7 @@ async fn run_with(
     if let (Some(id), Some(log)) = (activity.as_deref(), &change_log) {
         super::activity_log::changed(state, id, &outcome, log);
     }
-    capture_pending_invocation_if_queued(state, &endpoint.agent, &args, &outcome);
+    capture_pending_invocation_if_queued(state, &runtime, &endpoint.agent, &args, &outcome);
     let returned_error = matches!(&outcome, Ok(value) if super::reply::returned_an_error(value));
     let reply = reply_encoding(state, &endpoint.agent);
     let (mut response, ended) = match outcome {
@@ -472,7 +480,7 @@ async fn run_with(
             // One end of the stream ends both the call's record and its run.
             let heard = Arc::new(std::sync::Mutex::new(StreamHeard { kept: StreamedResult::new(), ended: None }));
             let hears = heard.clone();
-            let record = super::activity_log::stream_ends(state, activity, cancel_asked.clone());
+            let record = super::activity_log::stream_ends(state, activity, cancel_asked.clone(), spent);
             let on_end: super::route_stream::OnStreamEnd = Box::new(move |end: StreamEnded, items_sent| {
                 hears.lock().unwrap().ended = Some((end.clone(), items_sent));
                 if let Some(record) = record {

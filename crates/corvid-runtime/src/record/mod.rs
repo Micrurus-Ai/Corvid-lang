@@ -1,4 +1,4 @@
-mod interception;
+pub(crate) mod interception;
 pub(crate) mod writer;
 
 use std::path::Path;

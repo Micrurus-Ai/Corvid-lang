@@ -14,13 +14,15 @@ use crate::refusal_words::{Kind, Why};
 /// in the one sentence a JSON body's value of that type is told.
 pub fn request_text_json(raw: &str, shape: TextShape) -> Result<J, Why> {
     Ok(match shape {
-        // Digits with an optional minus: no `+`, spaces, point or exponent.
+        // Digits with one optional sign, the `+` taken as a `Float`'s is:
+        // no spaces, point or exponent.
         TextShape::Int => {
-            let digits = raw.strip_prefix('-').unwrap_or(raw);
+            let signed = crate::number_text::without_a_leading_plus(raw).ok_or_else(|| Why::not_a_whole_number(raw))?;
+            let digits = signed.strip_prefix('-').unwrap_or(signed);
             if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
                 return Err(Why::not_a_whole_number(raw));
             }
-            J::from(raw.parse::<i64>().map_err(|_| Why::not_a_whole_number(raw))?)
+            J::from(signed.parse::<i64>().map_err(|_| Why::not_a_whole_number(raw))?)
         }
         TextShape::Float => match crate::number_text::float(raw) {
             crate::number_text::FloatText::Holds(value) => J::from(value),
@@ -80,10 +82,14 @@ mod tests {
     }
 
     #[test]
-    fn an_int_is_digits_with_an_optional_minus() {
+    fn an_int_is_digits_with_an_optional_sign() {
         assert_eq!(request_text_json("42", TextShape::Int), Ok(json!(42)));
         assert_eq!(request_text_json("-7", TextShape::Int), Ok(json!(-7)));
-        for bad in ["+7", " 7", "7.0", "1e3", "", "-", "seven"] {
+        // One leading `+` is a sign, as for a `Float`.
+        assert_eq!(request_text_json("+7", TextShape::Int), Ok(json!(7)));
+        assert_eq!(request_text_json("+9223372036854775807", TextShape::Int), Ok(json!(i64::MAX)));
+        assert_eq!(request_text_json("+7.0", TextShape::Int), Err(Why::NotA(Kind::WholeNumberWithoutAPoint)));
+        for bad in ["++7", "+-7", "-+7", "+", " 7", "7.0", "1e3", "", "-", "seven"] {
             assert!(request_text_json(bad, TextShape::Int).is_err(), "`{bad}`");
         }
         let overflow = request_text_json("9223372036854775808", TextShape::Int).unwrap_err();

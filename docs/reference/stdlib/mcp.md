@@ -37,6 +37,19 @@ failure); `url` makes one JSON-RPC POST per call.
   stdin in `corvid run`) BEFORE any transport I/O. Denial is an
   `Err` value naming the loosening path — a recoverable outcome,
   not a crash.
+- **Under `corvid serve`, a person says yes.** Nobody is at the
+  server's terminal, so an untrusted server's call asks the
+  request's approval. In an action or route declared with
+  `@approval(...)`, a signed-in caller's call waits in the approval
+  queue as `mcp:<server>:<tool>`, and runs once a reviewer approves
+  it on the approvals page. Today the compiler does not count the
+  call as an `approve`, so such an action also needs an `approve`
+  statement of its own, which the reviewer approves first; counting
+  the call itself is planned. Anywhere else nobody can say yes, and the
+  call is refused with the sentence above. A trusted server's call
+  runs, as under `corvid run`. `corvid run`, `corvid test` and
+  `corvid serve` read `[mcp.servers.*]` through one step, so a server
+  one of them reaches, all of them reach.
 - **Traced + replay-quarantined.** `mcp_call` is a standard tool
   dispatch: `tool_call`/`tool_result` events record every call,
   and a replayed run substitutes the recorded result — it never
@@ -46,6 +59,17 @@ failure); `url` makes one JSON-RPC POST per call.
 - **Honest failures.** Unknown server, transport errors, JSON-RPC
   errors, tool-side `isError` results, and approval denial are all
   `Err` values.
+
+## Where it runs
+
+`mcp_call` runs on `corvid run`, `corvid serve`, `corvid test`, and in a
+program built with `corvid build`. A built program reads its servers from
+the configuration it carries: the file `CORVID_CONFIG` names, or else the
+`corvid.toml` that `corvid build` places beside the binary. You change a
+server's URL or command there without rebuilding. A built program makes the
+same call through the same approval gate, trace and replay as the
+interpreter. A configuration file that cannot be read stops the program at
+start.
 
 ## Decoding structured output
 

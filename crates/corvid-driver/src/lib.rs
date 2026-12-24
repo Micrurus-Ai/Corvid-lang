@@ -144,7 +144,7 @@ pub use pipeline::{
     compile, compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config,
     compile_to_ir, compile_to_ir_with_config,
     analyze_with_config_at_path, analyze_with_open_sources, compile_to_ir_with_config_at_path, compile_with_config,
-    compile_program_at_path, CompileResult, CompiledProgram,
+    compile_program_at_path, compile_to_ir_for_replay_at_path, python_files_imported_by, CompileResult, CompiledProgram,
 };
 pub(crate) use pipeline::{lower_driver_file, typecheck_driver_file};
 pub use replay::{
@@ -166,7 +166,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, run_native, run_with_target, trace_dir_for,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, run_native, run_with_target, source_for_trace, trace_dir_for,
     CachedNativeBinary, RunError, RunTarget,
 };
 pub use scaffold::{

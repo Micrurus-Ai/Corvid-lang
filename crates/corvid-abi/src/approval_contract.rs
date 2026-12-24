@@ -198,7 +198,7 @@ fn collect_sites_from_block(
 ) {
     for stmt in &block.stmts {
         match stmt {
-            Stmt::Approve { action, span } => {
+            Stmt::Approve { action, span, .. } => {
                 if let Some((label, _)) = parse_approval_action(action) {
                     let tool_name = label_to_tool_name(&label);
                     let maybe_tool = tools.get(&tool_name);

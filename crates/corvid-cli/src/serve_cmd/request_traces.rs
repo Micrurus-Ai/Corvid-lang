@@ -22,7 +22,7 @@
 //! `traces: none` records nothing, and this module is never built.
 
 use corvid_runtime::trace_directory::TraceDirectory;
-use corvid_runtime::tracing::Tracer;
+use corvid_runtime::Runtime;
 use std::time::Duration;
 
 /// The response header carrying the request's run id.
@@ -32,6 +32,9 @@ pub(super) const RUN_HEADER: &str = "corvid-run";
 #[derive(Debug)]
 pub(super) struct RequestTraces {
     directory: TraceDirectory,
+    /// The program each trace's header names: the way from the traces
+    /// directory to the source, as `corvid run` writes it.
+    program: String,
     /// The queue each finished request's run is sent to its collector
     /// through, when the block declares `export:` (lineage L4).
     exports: Option<ExportQueue>,
@@ -113,8 +116,9 @@ impl ExportQueue {
 impl RequestTraces {
     /// The source's `traces:` block as the server records it, or `None`
     /// for `traces: none` (the checker requires a `traces:` with any
-    /// `server`). Fails when the location cannot be read or made.
-    pub(super) fn from_source(source: &str) -> Result<Option<Self>, String> {
+    /// `server`), for the program at `program`. Fails when the location
+    /// cannot be read or made.
+    pub(super) fn from_source(source: &str, program: &std::path::Path) -> Result<Option<Self>, String> {
         let Ok(tokens) = corvid_syntax::lex(source) else { return Ok(None) };
         let (file, _errors) = corvid_syntax::parse_file(&tokens);
         let recording = file.decls.iter().find_map(|decl| match decl {
@@ -135,7 +139,11 @@ impl RequestTraces {
             }
             None => None,
         };
-        Ok(Some(RequestTraces { directory: TraceDirectory::open(location, keep)?, exports }))
+        let directory = TraceDirectory::open(location, keep)?;
+        // Each trace names the program it is a run of the way `corvid run`
+        // names it, so `corvid replay <trace>` needs no `--source`.
+        let program = corvid_driver::source_for_trace(program, directory.dir());
+        Ok(Some(RequestTraces { directory, program, exports }))
     }
 
     /// Queue the finished run recorded at `trace` for the declared
@@ -154,9 +162,27 @@ impl RequestTraces {
         }
     }
 
-    /// A new run's tracer, writing one file under the location.
-    pub(super) fn open_run(&self) -> Tracer {
-        self.directory.open_run()
+    /// `runtime`, recording a new run in one file under the location, whose
+    /// header names the program.
+    pub(super) fn record_run(&self, runtime: &Runtime) -> Runtime {
+        runtime.with_tracer_naming_source(self.directory.open_run(), Some(self.program.clone()))
+    }
+
+    /// Record a refused webhook delivery, which is not a run, in the day's
+    /// bounded record under the location, by the writer a built server
+    /// records it with too (`corvid_runtime::refused_deliveries`). A
+    /// failure to write is said, and the delivery is still refused.
+    pub(super) fn record_refused_delivery(&self, refused: &corvid_runtime::refused_deliveries::RefusedDelivery) {
+        let dir = self.directory.dir();
+        let recorded = corvid_runtime::refused_deliveries::record(
+            dir,
+            refused,
+            corvid_trace_schema::WRITER_INTERPRETER,
+            std::time::SystemTime::now(),
+        );
+        if let Err(error) = recorded {
+            eprintln!("corvid serve: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
+        }
     }
 
     /// Delete the trace files older than `keep:`. Returns how many went.

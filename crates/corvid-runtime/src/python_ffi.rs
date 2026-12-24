@@ -27,21 +27,28 @@ impl PythonRuntime {
         args: &[Value],
         policy: &PythonSandboxProfile,
     ) -> Result<Value, RuntimeError> {
-        self.call(module, function, args, policy, false)
+        self.call(module, None, function, args, policy, false)
     }
 
     /// `typed` decodes the result through Python's `json.dumps`, so a value
-    /// that is not JSON-shaped is refused by Python's own encoder.
+    /// that is not JSON-shaped is refused by Python's own encoder. `file` is
+    /// the project's own Python file, which is loaded by its path; without
+    /// one, `module` is an installed module.
     pub(crate) fn call(
         &self,
         module: &str,
+        file: Option<&std::path::Path>,
         function: &str,
         args: &[Value],
         policy: &PythonSandboxProfile,
         typed: bool,
     ) -> Result<Value, RuntimeError> {
-        policy.check_call(module, function)?;
-        let request = json!({"op": "call", "module": module, "function": function, "args": args, "typed": typed});
+        // The policy knows Python's own modules by name. A project's file is
+        // not one of them, whatever it is called.
+        if file.is_none() {
+            policy.check_call(module, function)?;
+        }
+        let request = json!({"op": "call", "module": module, "file": file.map(|file| file.to_string_lossy()), "function": function, "args": args, "typed": typed});
         python_plugin::request(&request)?.map_err(|error| RuntimeError::PythonFailed {
             module: error.module,
             function: error.function,

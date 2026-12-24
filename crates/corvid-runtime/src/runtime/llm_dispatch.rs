@@ -64,21 +64,19 @@ impl Runtime {
     /// parameters hold a `Secret`, as for [`Self::call_tool_revealing_secrets`].
     pub async fn call_imported_python(
         &self,
-        module: &str,
-        member: &str,
-        effects: &[String],
+        call: crate::ImportedPython<'_>,
         args: Vec<serde_json::Value>,
         revealed: Option<crate::RevealedToolArguments>,
     ) -> Result<serde_json::Value, RuntimeError> {
-        let name = format!("python:{module}.{member}");
-        self.dispatch_tool(&name, args, Some((module, member, effects)), revealed).await
+        let name = format!("python:{}.{}", call.module, call.member);
+        self.dispatch_tool(&name, args, Some(call), revealed).await
     }
 
     async fn dispatch_tool(
         &self,
         name: &str,
         args: Vec<serde_json::Value>,
-        python: Option<(&str, &str, &[String])>,
+        python: Option<crate::ImportedPython<'_>>,
         revealed: Option<crate::RevealedToolArguments>,
     ) -> Result<serde_json::Value, RuntimeError> {
         // `args` is what every record of the call holds; the
@@ -100,12 +98,27 @@ impl Runtime {
         // instead of running the tool again (batch requests BR-1). Values
         // that are never recorded anywhere, a secret read or a random
         // token, are never journaled either.
-        let journaled = if is_stdlib_secret_tool(name) || super::crypto_tools::is_random_token_tool(name) {
+        //
+        // A call to an untrusted MCP server asks for its own approval, and
+        // asks before it is looked up. In a held request's run that answers
+        // the approval step this call is, so the run is past that step when
+        // the call is looked up, and it is made and recorded, or served if
+        // an earlier run made it. Looked up first, it was still before its
+        // step and refused as changed work, so it could never run. A replay
+        // serves the call from its trace and asks nothing.
+        let mcp_denied = if is_mcp_call_tool(name) && self.replay_source()?.is_none() {
+            self.approve_mcp_call(&args).await?
+        } else {
+            None
+        };
+        let journaled = if mcp_denied.is_some() || is_stdlib_secret_tool(name) || super::crypto_tools::is_random_token_tool(name) {
             super::job_journal::Journaled::Off
         } else {
             self.journal_lookup("tool", serde_json::json!({ "tool": name, "args": args }))?
         };
-        let dispatch_result: Result<serde_json::Value, RuntimeError> = if let super::job_journal::Journaled::Served(recorded) = &journaled {
+        let dispatch_result: Result<serde_json::Value, RuntimeError> = if let Some(denied) = mcp_denied {
+            Ok(denied)
+        } else if let super::job_journal::Journaled::Served(recorded) = &journaled {
             Ok(recorded.clone())
         } else if is_stdlib_secret_tool(name)
         {
@@ -130,20 +143,21 @@ impl Runtime {
             super::crypto_tools::random_token(implementation_args)
         } else if let Some(replay) = self.replay_source()? {
             replay.replay_tool_call(name, &args)
-        } else if let Some((module, member, effects)) = python {
+        } else if let Some(call) = python {
             #[cfg(feature = "python")]
             {
-                let policy = crate::PythonSandboxProfile::new(effects.iter().cloned());
-                let module = module.to_owned();
-                let member = member.to_owned();
+                let policy = crate::PythonSandboxProfile::new(call.effects.iter().cloned());
+                let module = call.module.to_owned();
+                let member = call.member.to_owned();
+                let file = call.file.map(std::path::Path::to_path_buf);
                 let args = implementation_args.to_vec();
                 tokio::task::spawn_blocking(move || {
-                    crate::PythonRuntime::new().call(&module, &member, &args, &policy, true)
+                    crate::PythonRuntime::new().call(&module, file.as_deref(), &member, &args, &policy, true)
                 }).await.map_err(|e| RuntimeError::ToolFailed { tool: name.into(), message: e.to_string() })?
             }
             #[cfg(not(feature = "python"))]
             {
-                let _ = (module, member, effects);
+                let _ = call;
                 Err(RuntimeError::ToolFailed { tool: name.into(), message: "this runtime was built without Python support".into() })
             }
         } else if is_stdlib_cache_tool(name) {
@@ -162,7 +176,7 @@ impl Runtime {
             super::crypto_tools::hash_password(implementation_args).await
         } else if is_stdlib_rag_tool(name) {
             self.dispatch_stdlib_rag_tool(name, implementation_args).await
-        } else if name == "mcp_call" {
+        } else if is_mcp_call_tool(name) {
             self.dispatch_stdlib_mcp_tool(implementation_args).await
         } else if let Some(spec) = self.connector_calls.get(name) {
             // Slice 52g-3c-4: a connector operation in `real` mode. This
@@ -380,6 +394,35 @@ impl Runtime {
         }
     }
 
+    /// Ask for the approval a call to an untrusted MCP server needs, before
+    /// the call is looked up or made: `Some` with the call's answer when it
+    /// was denied, `None` when it may go ahead. A trusted server, an
+    /// unconfigured one and malformed arguments ask nothing; the dispatch
+    /// answers those.
+    async fn approve_mcp_call(&self, args: &[serde_json::Value]) -> Result<Option<serde_json::Value>, RuntimeError> {
+        let (Some(server), Some(tool), Some(args_json)) = (
+            args.first().and_then(|v| v.as_str()),
+            args.get(1).and_then(|v| v.as_str()),
+            args.get(2).and_then(|v| v.as_str()),
+        ) else {
+            return Ok(None);
+        };
+        if self.mcp.server(server).is_none_or(|config| config.trusted) {
+            return Ok(None);
+        }
+        let request = crate::ApprovalRequest {
+            label: format!("mcp:{server}:{tool}"),
+            args: vec![serde_json::json!(args_json)],
+        };
+        if self.approver.approve(&request).await? == crate::ApprovalDecision::Approve {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::json!({
+            "tag": "err",
+            "err": format!("approval denied for MCP call `{tool}` on untrusted server `{server}` (mark it trust = \"autonomous\" in corvid.toml to skip approval)"),
+        })))
+    }
+
     /// Slice 46f: the executing MCP surface — one governed tool.
     /// UNTRUSTED servers (the default) route every call through the
     /// runtime `Approver` before any transport I/O; `trust =
@@ -406,23 +449,13 @@ impl Runtime {
         let err = |message: String| {
             serde_json::json!({ "tag": "err", "err": message })
         };
-        let Some(config) = self.mcp.server(server) else {
+        if self.mcp.server(server).is_none() {
             return Ok(err(format!(
                 "MCP server `{server}` is not configured — add [mcp.servers.{server}] to corvid.toml"
             )));
-        };
-        if !config.trusted {
-            let request = crate::ApprovalRequest {
-                label: format!("mcp:{server}:{tool}"),
-                args: vec![serde_json::json!(args_json)],
-            };
-            let decision = self.approver.approve(&request).await?;
-            if decision != crate::ApprovalDecision::Approve {
-                return Ok(err(format!(
-                    "approval denied for MCP call `{tool}` on untrusted server `{server}` (mark it trust = \"autonomous\" in corvid.toml to skip approval)"
-                )));
-            }
         }
+        // An untrusted server's call was approved before it got here
+        // ([`Self::approve_mcp_call`], from `dispatch_tool`).
         let arguments: serde_json::Value = match serde_json::from_str(args_json) {
             Ok(v) => v,
             Err(e) => return Ok(err(format!("args_json is not valid JSON: {e}"))),
@@ -1183,6 +1216,9 @@ impl Runtime {
             local: provider.as_deref() == Some("ollama") || privacy_tier.as_deref() == Some("local"),
         };
         if !journaled {
+            if let Some(run) = &self.run_usage {
+                run.record(usage_record.clone());
+            }
             self.usage_ledger.record(usage_record.clone());
         }
         self.emit_host_event(
@@ -1635,7 +1671,9 @@ impl Runtime {
         // streamed prompt is journaled by `call_llm_stream` when its stream
         // ends; a request with a tool turn belongs to a function-calling
         // prompt, which journals its own turns.
-        let journaled = if !streamed && req.tool_turn.is_none() {
+        // A held request's run has no such prompt journal, so there its
+        // turns are looked up here too.
+        let journaled = if !streamed && (req.tool_turn.is_none() || self.journals_prompt_turns()) {
             self.journal_lookup(
                 "model",
                 serde_json::json!({ "prompt": req.prompt, "model": req.model, "rendered": trace_rendered, "args": req.args }),
@@ -1806,6 +1844,18 @@ impl Runtime {
         label: &str,
         args: Vec<serde_json::Value>,
     ) -> Result<(), RuntimeError> {
+        self.approval_gate_by(label, args, None).await
+    }
+
+    /// [`Self::approval_gate`] for a step whose source names the role that
+    /// decides it (`approve Action(...) by "finance"`): a server's queue
+    /// sends it to that role's reviewers ([`Approver::approve_by`]).
+    pub async fn approval_gate_by(
+        &self,
+        label: &str,
+        args: Vec<serde_json::Value>,
+        role: Option<&str>,
+    ) -> Result<(), RuntimeError> {
         let trace_enabled = self.tracer.is_enabled();
         let label_owned = label.to_string();
         if trace_enabled {
@@ -1832,7 +1882,7 @@ impl Runtime {
                     });
             (outcome.approved, detail)
         } else {
-            let approved = self.approver.approve(&req).await? == ApprovalDecision::Approve;
+            let approved = self.approver.approve_by(&req, role).await? == ApprovalDecision::Approve;
             let detail = Some(crate::catalog_c_api::take_last_approval_detail().unwrap_or(
                 crate::approver_bridge::ApprovalDecisionInfo {
                     accepted: approved,
@@ -2280,6 +2330,12 @@ fn dispatch_stdlib_random_tool(
     }
 }
 
+/// `std:mcp`'s `mcp_call`, which the runtime dispatches to a configured
+/// MCP server, for the interpreter and for native code alike.
+pub fn is_mcp_call_tool(name: &str) -> bool {
+    name == "mcp_call"
+}
+
 /// The tools the runtime implements that native code calls through
 /// `corvid_runtime_call` (native dispatch N2): the time tools, the
 /// random draws, the UUID tools and `secret_read`. Built from the gates
@@ -2293,8 +2349,11 @@ fn dispatch_stdlib_random_tool(
 /// `Secret`, which only the runtime call's decoder can build. So is
 /// `hash_password(secret, cost)`, whose secret argument the runtime call
 /// records as `<redacted>` and reveals only to the implementation.
+/// `mcp_call` is on the list: native code asks the same approval and
+/// reaches the same servers through this dispatch.
 pub fn is_native_runtime_tool(name: &str) -> bool {
     is_stdlib_time_tool(name)
+        || is_mcp_call_tool(name)
         || is_stdlib_random_tool(name)
         || super::uuid::is_uuid_tool(name)
         || name == "secret_read"

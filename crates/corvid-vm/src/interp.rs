@@ -2486,9 +2486,15 @@ impl<'ir> Interpreter<'ir> {
                     let revealed =
                         secret_tools::revealed_arguments(tool, &json_args, &arg_values, &self.types_by_id, span)?;
                     echo_scrub = revealed.clone();
-                    let outcome = if let Some((module, member)) = &tool.python {
+                    let outcome = if let Some(python) = &tool.python {
+                        let call = corvid_runtime::ImportedPython {
+                            module: &python.module,
+                            member: &python.member,
+                            file: python.file.as_deref(),
+                            effects: &tool.effect_names,
+                        };
                         self.runtime
-                            .call_imported_python(module, member, &tool.effect_names, json_args, revealed)
+                            .call_imported_python(call, json_args, revealed)
                             .await
                     } else if let Some(revealed) = revealed {
                         self.runtime.call_tool_revealing_secrets(callee_name, json_args, revealed).await

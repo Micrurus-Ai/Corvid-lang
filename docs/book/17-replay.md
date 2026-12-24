@@ -19,7 +19,7 @@ corvid trace list                    # show recent traces
 corvid replay target/trace/<trace-id>.jsonl
 ```
 
-A trace made by `corvid run` names the program it is a run of, by the way from the trace file to the source file, so a project that is moved or sent to someone still replays. For a trace that names no program (one made by an older Corvid, or by a compiled binary run on its own), pass `--source <file>`; `--source` also replays a trace against another copy of the program.
+A trace made by `corvid run`, or recorded by `corvid serve` for a request, names the program it is a run of, by the way from the trace file to the source file, so a project that is moved or sent to someone still replays. For a trace that names no program (one made by an older Corvid, or by a compiled binary or built server run on its own), pass `--source <file>`; `--source` also replays a trace against another copy of the program.
 
 When the program no longer does what the trace recorded, replay stops and says where: the step, the line of the trace, what was recorded there and what the run did instead.
 

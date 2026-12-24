@@ -85,7 +85,7 @@ visibility        ::= 'public' ('(' 'package' ')')?
 
 Local modules, package URIs (`corvid://name@version`), remote URLs
 (hash-pinned), and external-ecosystem imports all use string targets;
-the `use` list is braceless with optional per-item aliases. A Python import can end with an indented signature block: declare each Python function once, with its parameters and return type. A model import can end with an indented block of `output "<name in the file>" as <name>` lines, which name the model's outputs whose file names are not Corvid names, such as `onnx::Gemm_12`. A remote URL requires a SHA-256 pin with exactly 64 hexadecimal digits. Quote a digest that starts with a digit. Package imports use the digest in `Corvid.lock`.
+the `use` list is braceless with optional per-item aliases. A Python import whose string starts with `./` or `../` names a file of the project, found from the folder of the importing file; any other string is an installed module. A Python import can end with an indented signature block: declare each Python function once, with its parameters and return type. A model import can end with an indented block of `output "<name in the file>" as <name>` lines, which name the model's outputs whose file names are not Corvid names, such as `onnx::Gemm_12`. A remote URL requires a SHA-256 pin with exactly 64 hexadecimal digits. Quote a digest that starts with a digit. Package imports use the digest in `Corvid.lock`.
 
 ```ebnf
 import_decl       ::= 'import' import_target import_constraint* ('as' IDENT)? ('effects' ':' IDENT (',' IDENT)*)? ('use' import_list)? (':' NEWLINE INDENT (python_signature+ | model_output+) DEDENT | NEWLINE)
@@ -521,9 +521,16 @@ upload_annotation ::= '@' 'upload' '(' (upload_arg (',' upload_arg)* ','?)? ')'
 # field's `@upload` refuses it.
 upload_arg        ::= ('max_mb' | 'max_bytes' | 'retention_days' | 'disk_over_mb') ':' INT | 'mime' ':' STRING_LITERAL
 approval_annotation ::= '@' 'approval' '(' approval_arg (',' approval_arg)* ','? ')'
+# `reviewers` says whether one person may approve every step of a request
+# that reaches more than one `approve`: `different` (each step by a
+# person who approved no earlier one) or `may_repeat`. Optional; an entry
+# point that can reach more than one `approve` without it is warned
+# (`W0102`), and later refused. `different` and `may_repeat` are ordinary
+# names elsewhere.
 approval_arg      ::= ('role' | 'risk' | 'data') ':' STRING_LITERAL
                     | 'expires_ms' ':' INT | 'max_cost_usd' ':' '$' (FLOAT | INT)
                     | 'irreversible' ':' ('true' | 'false')
+                    | 'reviewers' ':' ('different' | 'may_repeat')
 
 http_method       ::= 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'HEAD' | 'OPTIONS'
 
@@ -831,7 +838,10 @@ for_stmt          ::= 'for' IDENT 'in' expr ':' INDENT block DEDENT
 # unbounded (no static iteration count).
 while_stmt        ::= 'while' expr ':' INDENT block DEDENT
 
-approve_stmt      ::= 'approve' IDENT ('.' IDENT)? '(' arg_list? ')' NEWLINE
+# `by` names the role that decides this step on a server, in place of
+# the entry point's `@approval` role; it must be declared and grant
+# `approvals.decide`. `by` is an ordinary name elsewhere.
+approve_stmt      ::= 'approve' IDENT ('.' IDENT)? '(' arg_list? ')' ('by' STRING_LITERAL)? NEWLINE
 
 break_stmt        ::= 'break' NEWLINE
 continue_stmt     ::= 'continue' NEWLINE

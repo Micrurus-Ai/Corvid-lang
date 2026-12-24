@@ -48,13 +48,17 @@ pub(super) async fn run_route(
     // Verified webhooks (B16): a provider's signature is checked over the
     // exact bytes that arrived before anything else reads the request.
     // The checker refuses `requires` and uploads on a verified route, so
-    // the body is always buffered here.
+    // the body is always buffered here. A refusal is recorded in the day's
+    // record of refused deliveries, not as a run; a verified delivery's
+    // check is recorded in the run that handles it, below.
+    let mut verified_delivery = None;
     if let Some(webhook) = &meta.webhook {
         let RouteRequestBody::Buffered(bytes) = &body else {
             return internal_error("request_body_mode_mismatch", "a verified route reached the streaming upload path");
         };
-        if let Err(refused) = super::webhook::verify(webhook, &state.runtime, &meta.route_path, &headers, bytes, epoch_ms()) {
-            return refused;
+        match super::webhook::check(webhook, state.request_traces.as_deref(), &meta.route_path, &headers, bytes, epoch_ms()) {
+            Ok(verified) => verified_delivery = Some(verified),
+            Err(refused) => return refused,
         }
     }
 
@@ -244,6 +248,11 @@ pub(super) async fn run_route(
         format!("{} {}", meta.method.as_str(), meta.route_path),
         &args,
     );
+    // The check is the run's first event after its request, before
+    // anything the handler does, as on a built server.
+    if let Some(verified) = &verified_delivery {
+        verified.record(&request_runtime);
+    }
     // The page's refusal, when it was returned with one, comes back with
     // this request's own result, never through anything another request
     // could see.
@@ -258,7 +267,7 @@ pub(super) async fn run_route(
         Ok((value, page_status)) => (Ok(value), page_status),
         Err(error) => (Err(error), None),
     };
-    capture_pending_invocation_if_queued(&state, &meta.handler_agent, &args, &outcome);
+    capture_pending_invocation_if_queued(&state, &request_runtime, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
     let mut response = finish(
         outcome,
@@ -295,7 +304,7 @@ pub(super) fn request_runtime(
 ) -> Runtime {
     let runtime = approval_runtime(state, enforced, policy, label.clone(), args);
     let Some(traces) = &state.request_traces else { return runtime };
-    let runtime = runtime.with_tracer(traces.open_run());
+    let runtime = traces.record_run(&runtime);
     let (method, route) = label.split_once(' ').unwrap_or(("", label.as_str()));
     runtime.emit_host_event(
         corvid_runtime::ROUTE_REQUEST_EVENT,
@@ -318,12 +327,13 @@ pub(super) fn with_run_header(state: &ServeState, runtime: &Runtime, mut respons
     response
 }
 
-/// The request an approval holds, as one text: the route or action, the
-/// person, and the input as sent, each argument in its lossless encoding.
-/// Two requests are the same request exactly when these texts are equal.
+/// The request an approval holds, as one text
+/// (`corvid_runtime::queue_approver::request_identity`), each argument in
+/// its lossless encoding, an upload by its checksum
+/// (`held_requests::identity_input`).
 fn request_identity(label: &str, enforced: &EnforcedRouteActor, args: &[Value]) -> String {
-    let input: Vec<serde_json::Value> = args.iter().map(corvid_vm::value_to_json).collect();
-    serde_json::json!({ "call": label, "person": enforced.actor.id, "input": input }).to_string()
+    let input = super::held_requests::identity_input(args);
+    corvid_runtime::queue_approver::request_identity(label, &enforced.actor.id, &input)
 }
 
 fn approval_runtime(
@@ -349,7 +359,14 @@ fn approval_runtime(
                 max_cost_usd: policy.max_cost_usd,
                 irreversible: policy.irreversible,
             },
-        ).for_request(request_identity(&label, enforced, args)))),
+        ).for_request(request_identity(&label, enforced, args))))
+        // What the request does before its first `approve` is recorded as
+        // it goes, so each approval's run is served it and does none of it
+        // again (`corvid_runtime::held_record`).
+        .with_held_record(Arc::new(corvid_runtime::held_record::HeldRecord::first_run(
+            state.held_requests.call_records(),
+            corvid_runtime::held_record::fresh_key(),
+        ))),
         _ => state.runtime.clone(),
     }
 }

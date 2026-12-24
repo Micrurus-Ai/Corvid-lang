@@ -34,6 +34,11 @@ impl TraceDirectory {
         Ok(Self { dir, keep })
     }
 
+    /// The directory each run's trace is written in.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// A new run's tracer, writing one file under the location.
     pub fn open_run(&self) -> Tracer {
         Tracer::open(&self.dir, fresh_run_id())

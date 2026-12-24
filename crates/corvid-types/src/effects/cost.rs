@@ -283,6 +283,7 @@ impl<'a> CostAnalyzer<'a> {
             | corvid_ast::Stmt::Approve {
                 action: value,
                 span,
+                ..
             } => {
                 let mut estimate = match (stmt, value) {
                     (corvid_ast::Stmt::Approve { .. }, corvid_ast::Expr::Call { args, .. }) => {

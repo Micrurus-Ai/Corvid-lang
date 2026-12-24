@@ -93,6 +93,21 @@ pub struct QueueApprover {
     request: Option<String>,
 }
 
+/// The request an approval holds, as one text: the route or action
+/// `label`, the `person` who sent it, and its `input`, each argument as
+/// the server writes it, an upload as its recording form
+/// (`crate::kept_uploads::recording_form`), never its bytes. Two requests
+/// are the same request exactly when these texts are equal, so the same
+/// request asked again while its approval waits joins that approval
+/// ([`QueueApprover::for_request`]).
+///
+/// The text is stored with each approval and compared with what later
+/// requests make, so it never changes: a request sent after an upgrade
+/// still joins one that an earlier release queued.
+pub fn request_identity(label: &str, person: &str, input: &[serde_json::Value]) -> String {
+    serde_json::json!({ "call": label, "person": person, "input": input }).to_string()
+}
+
 impl QueueApprover {
     pub fn new(
         queue: Arc<ApprovalQueueRuntime>,
@@ -130,7 +145,18 @@ impl Approver for QueueApprover {
         &'a self,
         req: &'a ApprovalRequest,
     ) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
+        self.approve_by(req, None)
+    }
+
+    /// Queue the step for the reviewers of `role`, the one its `approve`
+    /// names with `by`, or of the policy's role when it names none.
+    fn approve_by<'a>(
+        &'a self,
+        req: &'a ApprovalRequest,
+        role: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ApprovalDecision, RuntimeError>> {
         async move {
+            let required_role = role.map(str::to_string).unwrap_or_else(|| self.policy.required_role.clone());
             let approval_id = self.mint_approval_id();
             let now_ms = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -148,7 +174,7 @@ impl Approver for QueueApprover {
                     target_kind: "http_route".to_string(),
                     target_id: self.policy.route.clone(),
                     tenant_id: self.requester.tenant_id.clone(),
-                    required_role: self.policy.required_role.clone(),
+                    required_role,
                     max_cost_usd: self.policy.max_cost_usd,
                     data_class: self.policy.data_class.clone(),
                     irreversible: self.policy.irreversible,
@@ -174,6 +200,17 @@ impl Approver for QueueApprover {
 mod tests {
     use super::*;
 
+    /// The text approvals already stored were written with: a request sent
+    /// after an upgrade must still join one an earlier release queued.
+    #[test]
+    fn a_requests_identity_is_the_text_earlier_releases_stored() {
+        let input = [serde_json::json!({ "id": 7, "note": "charged twice" }), serde_json::json!("hana")];
+        assert_eq!(
+            request_identity("POST /payouts", "hana", &input),
+            r#"{"call":"POST /payouts","input":[{"id":7,"note":"charged twice"},"hana"],"person":"hana"}"#
+        );
+    }
+
     fn fresh_queue() -> Arc<ApprovalQueueRuntime> {
         Arc::new(
             ApprovalQueueRuntime::open_in_memory().expect("open in-memory approval queue"),
@@ -190,6 +227,23 @@ mod tests {
             max_cost_usd: corvid_decimal::Decimal::parse("2.5").unwrap(),
             irreversible: true,
         }
+    }
+
+    /// `approve FinanceSignOff(id) by "finance"`: the step is queued for
+    /// the reviewers of the role it names, not the policy's.
+    #[tokio::test]
+    async fn a_step_that_names_its_role_is_queued_for_that_role() {
+        let queue = fresh_queue();
+        let approver = QueueApprover::new(
+            queue.clone(),
+            ApprovalRequester { actor_id: "requester-7".into(), tenant_id: "tenant-blue".into() },
+            policy(),
+        );
+        let req = ApprovalRequest { label: "FinanceSignOff".to_string(), args: vec![] };
+        let Err(RuntimeError::ApprovalQueued { approval_id }) = approver.approve_by(&req, Some("finance")).await else {
+            panic!("the step is queued");
+        };
+        assert_eq!(queue.get(&approval_id).unwrap().unwrap().required_role, "finance");
     }
 
     #[tokio::test]

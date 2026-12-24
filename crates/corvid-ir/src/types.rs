@@ -459,11 +459,24 @@ impl IrField {
     }
 }
 
+/// The Python function a typed host call runs.
+#[derive(Debug, Clone)]
+pub struct IrPythonCall {
+    /// The module as the source writes it, which is how traces name it.
+    pub module: String,
+    pub member: String,
+    /// The module whose import it is, as on [`IrImport::declared_in`].
+    pub declared_in: Option<std::path::PathBuf>,
+    /// The project's own file, for a module written as a path. The driver
+    /// fills it after lowering; `None` is an installed module.
+    pub file: Option<std::path::PathBuf>,
+}
+
 /// A tool declaration (no body — externally implemented).
 #[derive(Debug, Clone)]
 pub struct IrTool {
-    /// Python module and member implementing this typed host call.
-    pub python: Option<(String, String)>,
+    /// The Python function implementing this typed host call.
+    pub python: Option<IrPythonCall>,
     pub python_approval_required: bool,
     /// Circuit breaker threshold (slice 50k).
     pub breaker: Option<u64>,
@@ -1112,6 +1125,9 @@ pub enum IrStmt {
     Approve {
         label: String,
         args: Vec<IrExpr>,
+        /// `by "finance"`: the role that decides this step on a server,
+        /// in place of the entry point's `@approval` role.
+        by: Option<String>,
         span: Span,
     },
 

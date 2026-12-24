@@ -217,6 +217,22 @@ pub(super) fn held_entry_point(state: &ServeState, agent: &str) -> Option<(corvi
         .and_then(|route| route.policy.clone().map(|policy| (policy, route.path.clone())))
 }
 
+/// The `@approval` policy of the action or route whose handler is `agent`,
+/// as the program reads now.
+pub(super) fn held_approval_policy(state: &ServeState, agent: &str) -> Option<corvid_ast::ApprovalSpec> {
+    let ir = &state.ir;
+    if let Some(defined) = ir.agents.iter().find(|candidate| candidate.name == agent) {
+        if let Some(action) = ir.actions.iter().find(|action| action.agent == defined.id) {
+            return action.approval.clone();
+        }
+    }
+    ir.servers
+        .iter()
+        .flat_map(|server| server.routes.iter())
+        .find(|route| route.handler_agent == agent)
+        .and_then(|route| route.approval_policy.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

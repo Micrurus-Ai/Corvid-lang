@@ -196,6 +196,40 @@ impl Execution {
     }
 }
 
+/// What a call's runs spent on models, from the run's own usage records
+/// (`LlmUsageLedger::totals`): the known spend in dollars, exactly, and how
+/// many calls cost an amount nobody knows, which the known spend leaves
+/// out and never counts as $0. Written into the entry as `cost_usd` and,
+/// when any, `unknown_cost_calls`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunCost {
+    #[serde(with = "corvid_decimal::json_number::spend")]
+    pub cost_usd: corvid_decimal::Decimal,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unknown_cost_calls: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+impl RunCost {
+    /// What a run spent, as its usage ledger adds it up.
+    pub fn of(totals: &crate::usage::LlmUsageTotals) -> Self {
+        RunCost { cost_usd: totals.cost_usd, unknown_cost_calls: totals.unknown_cost_calls }
+    }
+
+    /// This and a later run of the same call, together. A sum past an
+    /// exact amount keeps what was known and counts the later run's spend
+    /// as unknown, so the total is never wrong, only incomplete.
+    fn plus(&self, later: &RunCost) -> RunCost {
+        match self.cost_usd.checked_add(&later.cost_usd) {
+            Ok(cost_usd) => RunCost { cost_usd, unknown_cost_calls: self.unknown_cost_calls + later.unknown_cost_calls },
+            Err(_) => RunCost { cost_usd: self.cost_usd, unknown_cost_calls: self.unknown_cost_calls + later.unknown_cost_calls + 1 },
+        }
+    }
+}
+
 /// One call's whole record, as the person reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ActivityEntry {
@@ -205,9 +239,16 @@ pub struct ActivityEntry {
     pub on_behalf_of: String,
     pub inputs: serde_json::Value,
     pub requested_ms: u64,
+    /// What the assistant that asked said about it, in its own words
+    /// (`assistant_answers::assistant_said`); absent when it said nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub assistant_said: Option<String>,
     pub confirmation: Option<Confirmation>,
     pub approval: Option<Approval>,
     pub execution: Execution,
+    /// What its runs spent on models, once one has ended; absent before.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub cost: Option<RunCost>,
     /// Filled by agent activity AA-2, when the change can be undone.
     pub undo: Option<serde_json::Value>,
     #[serde(skip)]
@@ -310,6 +351,17 @@ impl ActivityStore {
         if !has_changes {
             conn.execute_batch("alter table action_activity add column changes text").map_err(store_error)?;
         }
+        // What a call's runs cost and what its assistant said; a store
+        // made before either gains the column here.
+        for column in ["cost", "assistant_said"] {
+            let has: bool = conn
+                .prepare("select 1 from pragma_table_info('action_activity') where name = ?1")
+                .and_then(|mut statement| statement.exists(params![column]))
+                .map_err(store_error)?;
+            if !has {
+                conn.execute_batch(&format!("alter table action_activity add column {column} text")).map_err(store_error)?;
+            }
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -381,6 +433,34 @@ impl ActivityStore {
             )
             .map_err(store_error)?;
         Ok(ended > 0)
+    }
+
+    /// Adds what one run of entry `id` spent to what its earlier runs
+    /// spent: a call a durable job runs again is charged for every run.
+    pub fn charge(&self, id: &str, cost: &RunCost) -> Result<(), RuntimeError> {
+        let Some(seq) = seq_of(id) else {
+            return Err(RuntimeError::Other(format!("no activity entry `{id}`")));
+        };
+        let mut conn = self.lock()?;
+        let transaction = conn.transaction().map_err(store_error)?;
+        let earlier: Option<String> = transaction
+            .query_row("select cost from action_activity where seq = ?1", params![seq], |row| row.get(0))
+            .optional()
+            .map_err(store_error)?
+            .flatten();
+        let total = match earlier.and_then(|text| serde_json::from_str::<RunCost>(&text).ok()) {
+            Some(earlier) => earlier.plus(cost),
+            None => cost.clone(),
+        };
+        transaction.execute("update action_activity set cost = ?1 where seq = ?2", params![to_json(&total), seq]).map_err(store_error)?;
+        transaction.commit().map_err(store_error)
+    }
+
+    /// What the assistant that asked for entry `id` said about it, in its
+    /// own words, already cleaned and capped
+    /// (`assistant_answers::assistant_said`).
+    pub fn set_assistant_said(&self, id: &str, said: &str) -> Result<(), RuntimeError> {
+        self.set(id, "assistant_said", said)
     }
 
     /// The entry's undo part, as the person reads it (AA-2).
@@ -525,7 +605,7 @@ impl ActivityStore {
 }
 
 const SELECT: &str =
-    "select seq, tenant_id, actor_id, action, requested_by, inputs, requested_ms, confirmation, approval, execution, undo from action_activity";
+    "select seq, tenant_id, actor_id, action, requested_by, inputs, requested_ms, confirmation, approval, execution, undo, cost, assistant_said from action_activity";
 
 fn read_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActivityEntry> {
     let json = |index: usize| -> rusqlite::Result<Option<serde_json::Value>> {
@@ -543,6 +623,8 @@ fn read_entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<ActivityEntry> {
         approval: parsed(json(8)?),
         execution: parsed(json(9)?).unwrap_or(Execution::Pending),
         undo: json(10)?,
+        cost: parsed(json(11)?),
+        assistant_said: row.get(12)?,
     })
 }
 
@@ -719,6 +801,32 @@ mod tests {
             assert_eq!(serde_json::to_value(state).unwrap(), status);
             assert_eq!(serde_json::to_value(Execution::streamed(&ended, 0, 9)).unwrap()["status"], status);
         }
+    }
+
+    /// An entry says what its runs cost, added up across runs, and what its
+    /// assistant said; an entry with neither carries no such fields.
+    #[test]
+    fn an_entry_keeps_what_its_runs_cost_and_what_its_assistant_said() {
+        let store = ActivityStore::in_memory().unwrap();
+        let money = |text: &str| corvid_decimal::Decimal::parse(text).unwrap();
+        let plain = store.record(&request("ana", RequestedBy::Person)).unwrap();
+        let json = |id: &str| serde_json::to_value(store.get(id, "public", "ana").unwrap().unwrap()).unwrap();
+        assert!(json(&plain).get("cost_usd").is_none() && json(&plain).get("assistant_said").is_none(), "{}", json(&plain));
+
+        let asked = store.record(&request("ana", RequestedBy::Assistant { delegation: None, label: None })).unwrap();
+        store.set_assistant_said(&asked, "The card is finished.").unwrap();
+        store.charge(&asked, &RunCost { cost_usd: money("0.0042"), unknown_cost_calls: 0 }).unwrap();
+        let entry = json(&asked);
+        assert_eq!(entry["assistant_said"], "The card is finished.");
+        assert_eq!(entry["cost_usd"].as_f64(), Some(0.0042), "{entry}");
+        assert!(entry.get("unknown_cost_calls").is_none(), "{entry}");
+        // A second run of the same call adds to the first, exactly.
+        store.charge(&asked, &RunCost { cost_usd: money("0.0008"), unknown_cost_calls: 1 }).unwrap();
+        let entry = json(&asked);
+        assert_eq!((entry["cost_usd"].as_f64(), entry["unknown_cost_calls"].as_u64()), (Some(0.005), Some(1)), "{entry}");
+        let free = store.record(&request("ana", RequestedBy::Person)).unwrap();
+        store.charge(&free, &RunCost { cost_usd: corvid_decimal::Decimal::ZERO, unknown_cost_calls: 0 }).unwrap();
+        assert_eq!(json(&free)["cost_usd"].as_f64(), Some(0.0), "a run that spent nothing says $0, not nothing");
     }
 
     #[test]

@@ -167,6 +167,7 @@ mod tests {
                 ],
                 span: sp(),
             },
+            by: None,
             span: sp(),
         };
 

@@ -5,13 +5,18 @@
 //! a forged, changed or unsigned one, and one whose signed time is outside
 //! the route's declared window, is refused 401 before the handler runs. A
 //! server whose secret is not set refuses to start, by the same sentence.
-//! The secret is never in an answer, a log line or a trace. (What each
-//! server's traces record about a delivery is not yet the same; see the
-//! market-readiness list, item 280.)
+//! The secret is never in an answer, a log line or a trace.
+//!
+//! Both servers record each delivery alike
+//! (`docs/proposals/a-webhook-check-is-traced-alike.md`): a verified one
+//! as `webhook.verified` directly after its run's `route.request`, a
+//! refused one as a line in the day's record of refused deliveries, with
+//! no run of its own.
 
 mod serve_support;
 
 use corvid_crypto::{hmac_sha256, Bytes, HmacKey};
+use corvid_trace_schema::{read_events_from_path, TraceEvent};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -102,17 +107,17 @@ fn stripe_signature(timestamp: u64, body: &str) -> String {
 
 /// The status and body of one Stripe delivery.
 fn deliver(port: u16, signature: Option<&str>, body: &str) -> (u16, String) {
-    deliver_to(port, "/webhooks/stripe", signature.map(|signature| ("Stripe-Signature", signature)), body)
+    deliver_to(port, "/webhooks/stripe", &signature.map(|signature| ("Stripe-Signature", signature)).into_iter().collect::<Vec<_>>(), body)
 }
 
 /// The status and body of one delivery to `path`, with its signature
-/// header.
-fn deliver_to(port: u16, path: &str, signature: Option<(&str, &str)>, body: &str) -> (u16, String) {
+/// and delivery headers.
+fn deliver_to(port: u16, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     let mut head = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
-    if let Some((name, signature)) = signature {
-        head.push_str(&format!("{name}: {signature}\r\n"));
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
     stream.write_all(head.as_bytes()).unwrap();
@@ -154,9 +159,9 @@ fn answers(port: u16) -> Vec<(&'static str, u16, String)> {
     }).collect();
     // GitHub signs the raw body and no time; its route takes `Bytes`.
     let github = format!("sha256={}", hmac_hex(GITHUB_KEY, EVENT.as_bytes()));
-    let (status, reply) = deliver_to(port, "/webhooks/github", Some(("X-Hub-Signature-256", &github)), EVENT);
+    let (status, reply) = deliver_to(port, "/webhooks/github", &[("X-Hub-Signature-256", &github), ("X-GitHub-Delivery", "gh-genuine-1")], EVENT);
     answered.push(("github genuine", status, reply));
-    let (status, reply) = deliver_to(port, "/webhooks/github", Some(("X-Hub-Signature-256", &github)), &tampered);
+    let (status, reply) = deliver_to(port, "/webhooks/github", &[("X-Hub-Signature-256", &github), ("X-GitHub-Delivery", "gh-changed-2")], &tampered);
     answered.push(("github changed body", status, reply));
     answered
 }
@@ -173,6 +178,48 @@ fn all_text(dir: &Path) -> String {
         }
     }
     text
+}
+
+/// The host events of the trace at `path`, by name and payload.
+fn host_events(path: &Path) -> Vec<(String, serde_json::Value)> {
+    read_events_from_path(path)
+        .unwrap_or_else(|error| panic!("{} does not read as a trace: {error}", path.display()))
+        .into_iter()
+        .filter_map(|event| match event {
+            TraceEvent::HostEvent { name, payload, .. } => Some((name, payload)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a server's traces directory records about the deliveries: each
+/// run's `webhook.verified` payload, sorted, and the day's record's
+/// `webhook.refused` payloads, in the order they came. Each run starts
+/// with its request and then the check.
+fn recorded_deliveries(server: &str, traces: &Path) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
+    let mut verified = Vec::new();
+    let mut refused = Vec::new();
+    let mut records = 0;
+    for entry in std::fs::read_dir(traces).unwrap().flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "jsonl") {
+            continue;
+        }
+        let events = host_events(&path);
+        if path.file_name().unwrap().to_string_lossy().starts_with("refused-deliveries-") {
+            records += 1;
+            assert!(events.iter().all(|(name, _)| name == "webhook.refused"), "{server}: the day's record holds {events:?}");
+            refused.extend(events.into_iter().map(|(_, payload)| payload));
+            continue;
+        }
+        let names: Vec<&str> = events.iter().take(2).map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["route.request", "webhook.verified"], "{server}: a run starts with its request, then the check: {events:?}");
+        assert!(events.iter().all(|(name, _)| name != "webhook.refused"), "{server}: a refusal recorded in a run: {events:?}");
+        verified.push(events[1].1.clone());
+    }
+    assert_eq!(records, 1, "{server}: one day's record of refused deliveries");
+    verified.sort_by_key(|payload| payload.to_string());
+    (verified, refused)
 }
 
 #[test]
@@ -203,6 +250,36 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
         assert_eq!((serve.1, serve.2.contains(said)), (*status, true), "corvid serve, {case}: {}", serve.2);
     }
     assert_eq!(from_built, from_serve, "the built server answers every delivery as corvid serve does");
+
+    let (serve_verified, serve_refused) = recorded_deliveries("corvid serve", serve_traces.path());
+    let stripe = |error: &str| serde_json::json!({ "route": "/webhooks/stripe", "scheme": "stripe", "delivery_id": null, "error": error });
+    let github = |error: &str| serde_json::json!({ "route": "/webhooks/github", "scheme": "github", "delivery_id": "gh-changed-2", "error": error });
+    assert_eq!(
+        serve_refused,
+        vec![
+            stripe("webhook_signature_invalid"),
+            stripe("webhook_signature_invalid"),
+            stripe("webhook_signature_invalid"),
+            stripe("webhook_expired"),
+            github("webhook_signature_invalid"),
+        ],
+        "corvid serve records each refusal, and only route, scheme, delivery id and error"
+    );
+    let verified = |route: &str, scheme: &str, delivery: Option<&str>| serde_json::json!({ "route": route, "scheme": scheme, "delivery_id": delivery });
+    assert_eq!(
+        serve_verified,
+        vec![
+            verified("/webhooks/github", "github", Some("gh-genuine-1")),
+            verified("/webhooks/stripe", "stripe", None),
+            verified("/webhooks/stripe", "stripe", None),
+        ],
+        "corvid serve records each verified check in the run that handles it"
+    );
+    assert_eq!(
+        recorded_deliveries("the built server", built_traces.path()),
+        (serve_verified, serve_refused),
+        "the built server records every delivery as corvid serve does"
+    );
 
     for (server, said, traces) in [("corvid serve", &serve_said, serve_traces.path()), ("the built server", &built_said, built_traces.path())] {
         let recorded = all_text(traces);

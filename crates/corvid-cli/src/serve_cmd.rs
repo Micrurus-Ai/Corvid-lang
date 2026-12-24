@@ -294,24 +294,16 @@ pub(crate) fn cmd_serve(
     // P1.1, now an honest signal rather than a silent regression.
     let host_tools = crate::host_tools::host_tools(file, &ir, tools_cdylib, "corvid serve")?;
 
-    let http_policy = corvid_driver::load_http_egress_policy(file);
-    let io_policy = corvid_driver::load_io_tool_policy(file);
-    let rag_embedder = match corvid_driver::load_rag_embedder(file) {
-        Ok(embedder) => embedder,
+    // What the project's `corvid.toml` says the program may reach (the
+    // model catalog, file root, HTTP allowlist, embedder and MCP servers),
+    // read by the one step `corvid run` and `corvid test` read it with.
+    let mut builder = match corvid_driver::apply_project_config(Runtime::builder(), file) {
+        Ok(builder) => builder,
         Err(problem) => {
             eprintln!("error: {} cannot start: {problem}", file.display());
             return Ok(1);
         }
     };
-    let mut builder = Runtime::builder();
-    // The model catalog is the program's project's, wherever serve is
-    // started from, as `corvid run` reads it (config location CL-1).
-    if let Some(dir) = std::fs::canonicalize(file).ok().and_then(|source| source.parent().map(Path::to_path_buf)) {
-        builder = builder.model_catalog_root(dir);
-    }
-    if let Some(embedder) = rag_embedder.clone() {
-        builder = builder.rag_embedder(embedder);
-    }
     // Sign-in keeps provider tokens in the auth context's store; the
     // runtime reads the same store for `by.token(...)`.
     if let Some(ctx) = &auth_context {
@@ -323,8 +315,6 @@ pub(crate) fn cmd_serve(
     let answers_dir = answers.is_some().then(|| corvid_driver::answers_dir_for(file));
     let runtime = corvid_driver::apply_model_wiring(
         builder
-            .http_policy(http_policy.clone())
-            .io_policy(io_policy.clone())
             // The process-wide runtime has no requester identity. Every
             // authenticated HTTP request installs its own contextual
             // QueueApprover below; any accidental non-request path fails
@@ -593,7 +583,7 @@ pub(crate) fn cmd_serve(
     };
     // Lineage L3b: a program that records its requests says where and
     // for how long; a location that cannot be made refuses to start.
-    let request_traces = match request_traces::RequestTraces::from_source(&source) {
+    let request_traces = match request_traces::RequestTraces::from_source(&source, file) {
         Ok(traces) => traces.map(Arc::new),
         Err(problem) => {
             eprintln!("error: {} records its requests (`traces:`), but {problem}", file.display());

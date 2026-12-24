@@ -99,11 +99,13 @@ fn start_built(dir: &Path) -> (Guard, u16) {
 }
 
 /// An answer without what differs between two servers' runs of the same
-/// requests: entry ids and times.
+/// requests: entry ids and times. What a run cost is left out too: only
+/// `corvid serve` records it so far, and a built server's half is open
+/// (docs/proposals/an-assistants-reason-is-shown.md).
 fn without_ids_and_times(mut value: Value) -> Value {
     match &mut value {
         Value::Object(fields) => {
-            for name in ["id", "requested_ms", "at_ms"] {
+            for name in ["id", "requested_ms", "at_ms", "cost_usd", "unknown_cost_calls"] {
                 fields.remove(name);
             }
             for field in fields.values_mut() {

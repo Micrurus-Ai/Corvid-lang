@@ -1640,6 +1640,7 @@ impl<'a> Checker<'a> {
 }
 
 mod actions;
+mod approval_steps;
 mod call;
 mod test_caller;
 mod media_routes;
