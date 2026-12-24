@@ -15,9 +15,11 @@ pub const LOOK_PATH: &str = "/target/wasm/page-look.css";
 pub const LOOK_LINK: &str = r#"<link rel="stylesheet" data-corvid-look href="/target/wasm/page-look.css">"#;
 
 /// Whether a page brings styling of its own: a `style` element anywhere,
-/// or a stylesheet it links. Its author has taken the look over.
+/// or a stylesheet it links. Its author has taken the look over. Both are
+/// read as a browser reads the page's tags (`crate::page_tags`): in any
+/// case, and never in a script's text or a comment.
 pub fn has_its_own_look(document: &str) -> bool {
-    document.contains("<style") || document.contains("rel=\"stylesheet\"") || document.contains("rel=stylesheet")
+    crate::page_tags::start_tag_name_end(document, "style").is_some() || crate::page_tags::links_a(document, "stylesheet")
 }
 
 /// Add Corvid's look to a page that brings none of its own. A page with
@@ -29,7 +31,7 @@ pub fn with_look(document: &mut String) {
     if has_its_own_look(document) {
         return;
     }
-    if let Some(end) = document.find("</head>") {
+    if let Some(end) = crate::page_tags::end_tag_start(document, "head") {
         document.insert_str(end, LOOK_LINK);
     }
 }
@@ -61,7 +63,7 @@ pub fn with_the_look_it_declares(document: &mut String, page_language: Option<&s
         return Ok(());
     }
     let values = declared_look_values(document)?;
-    if let Some(end) = document.find("</head>") {
+    if let Some(end) = crate::page_tags::end_tag_start(document, "head") {
         document.insert_str(end, &format!("{LOOK_LINK}{values}"));
     }
     Ok(())
@@ -136,5 +138,59 @@ mod tests {
     fn the_link_names_the_address_the_stylesheet_is_sent_at() {
         assert!(LOOK_LINK.contains(&format!("href=\"{LOOK_PATH}\"")), "{LOOK_LINK}");
         assert!(LOOK_PATH.ends_with(&format!("/{LOOK_NAME}")), "{LOOK_PATH}");
+    }
+
+    fn finished(page: &str) -> String {
+        let mut page = page.to_string();
+        with_the_look_it_declares(&mut page, Some("fr"), crate::page_part::PageRequest { route: "GET /", fetched_by_a_script: false }).expect("finished");
+        page
+    }
+
+    #[test]
+    fn a_tag_written_inside_a_script_a_style_or_a_comment_is_never_read_as_the_pages_own() {
+        use crate::page_icon::ICON_LINK;
+        // The `<html>` and `</head>` inside the script's string are its
+        // text: the language goes on the `<html>` a browser reads, and the
+        // script reaches the browser exactly as written.
+        let script = r#"<script>let s = "<html><style></head>"; let t = '<link rel=stylesheet>';</script>"#;
+        assert_eq!(
+            finished(&format!("<!doctype html>{script}<title>Shop</title><p>Open</p>")),
+            format!("<!doctype html><html lang=\"fr\"><head>{script}<title>Shop</title>{ICON_LINK}{LOOK_LINK}</head><p>Open</p>")
+        );
+        // A comment that holds tags, and a title or a style that reads like
+        // one, hold none.
+        assert_eq!(
+            finished("<!doctype html><html><head><!-- <html lang=\"de\"></head> --><title>a <style> b</title></head><body></body></html>"),
+            format!("<!doctype html><html lang=\"fr\"><head><!-- <html lang=\"de\"></head> --><title>a <style> b</title>{ICON_LINK}{LOOK_LINK}</head><body></body></html>")
+        );
+        assert_eq!(
+            finished("<!doctype html><html><head><style>p::after{content:\"</head>\"}</style></head><body></body></html>"),
+            format!("<!doctype html><html lang=\"fr\"><head><style>p::after{{content:\"</head>\"}}</style>{ICON_LINK}</head><body></body></html>")
+        );
+    }
+
+    #[test]
+    fn the_pages_own_tags_are_read_in_any_case() {
+        use crate::page_icon::ICON_LINK;
+        // `</HEAD>` is the head's end: the page gets the icon and the look.
+        assert_eq!(
+            finished("<!DOCTYPE HTML><HTML><HEAD><TITLE>Shop</TITLE></HEAD><BODY></BODY></HTML>"),
+            format!("<!DOCTYPE HTML><HTML lang=\"fr\"><HEAD><TITLE>Shop</TITLE>{ICON_LINK}{LOOK_LINK}</HEAD><BODY></BODY></HTML>")
+        );
+        // `<STYLE>` is the page's own look: Corvid's is not put on top.
+        assert_eq!(
+            finished("<!doctype html><html><head><STYLE>p{}</STYLE></head><body></body></html>"),
+            format!("<!doctype html><html lang=\"fr\"><head><STYLE>p{{}}</STYLE>{ICON_LINK}</head><body></body></html>")
+        );
+        // `</SCRIPT>` ends a script.
+        assert_eq!(
+            finished("<!doctype html><html><head><SCRIPT>1</SCRIPT></head><body></body></html>"),
+            format!("<!doctype html><html lang=\"fr\"><head><SCRIPT>1</SCRIPT>{ICON_LINK}{LOOK_LINK}</head><body></body></html>")
+        );
+        // A stylesheet linked as `REL="Stylesheet"` is the page's own look too.
+        assert_eq!(
+            finished("<!doctype html><html><head><LINK REL=\"Stylesheet\" href=\"/a.css\"></head><body></body></html>"),
+            format!("<!doctype html><html lang=\"fr\"><head><LINK REL=\"Stylesheet\" href=\"/a.css\">{ICON_LINK}</head><body></body></html>")
+        );
     }
 }
