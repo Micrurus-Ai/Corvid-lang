@@ -194,3 +194,21 @@ async fn a_built_program_calls_mcp_servers_as_the_interpreter_does() {
     assert_eq!(native, interpreted, "the built program answers as the interpreter does");
     assert_eq!(tool_events(&native_trace), tool_events(&interpreter_trace), "both record the same tool events");
 }
+
+/// A configuration the built program cannot read stops it at start, by the
+/// file's name, before it runs: it never runs as if no server were
+/// declared.
+#[test]
+fn a_built_program_whose_configuration_cannot_be_read_stops_by_name() {
+    let server = LocalServer::start();
+    let project = project(server.port);
+    std::fs::write(&project.config, "[mcp.servers.notes\nurl = ").unwrap();
+    native_ability(&project.ir).expect("a program calling an MCP server compiles to native code");
+    corvid_test_paths::linked_test_tools_staticlib();
+    let binary = build_or_get_cached_native(&project.source, PROGRAM, &project.ir, None).expect("native build").path;
+    let output = Command::new(&binary).env("CORVID_CONFIG", &project.config).env_remove("CORVID_TRACE_PATH").stdin(Stdio::null()).output().expect("run native binary");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "a program with an unreadable configuration ran: {}", String::from_utf8_lossy(&output.stdout));
+    assert!(said.contains("cannot be read") && said.contains("corvid.toml"), "{said}");
+    assert_eq!(server.hits(0) + server.hits(1), 0, "nothing was called");
+}

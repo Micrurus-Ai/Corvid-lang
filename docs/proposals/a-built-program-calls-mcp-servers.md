@@ -42,6 +42,18 @@ be read stops the program at start, by name. One function turns
 (`corvid_runtime::mcp::servers_from_config`), and both `corvid run` and a
 built program call it.
 
+**In a served request, approval is the request's approver.** `corvid
+serve` decides every approval in a request, an untrusted MCP call
+included, with the request's approver: the approval queue for a signed-in
+caller of an entry behind `@approval`, and refusal otherwise. A built
+server's route runner used that approver only for an `approve` statement.
+An approval the runtime asked for itself went to the program's own
+approver, which is the terminal. A route runner's standard input is the
+request's body, and the terminal approver printed its card into the answer.
+The runtime's approver in a built program now makes the same choice the
+`approve` statement makes (`approval_exports::chosen_for_this_run`), so no
+approval in a served request reaches the terminal or `CORVID_APPROVE_AUTO`.
+
 `trust` is unchanged. A server is approval-gated unless it says
 `trust = "autonomous"`. Approval is the safe default, so no hidden
 permission is granted.
@@ -59,8 +71,8 @@ permission is granted.
 
 - Backend: an MCP server's tools reach a built server's routes and jobs
   with the same approval and budget accounting as on `corvid serve`.
-- Interface: an untrusted server's call is held for approval by whichever
-  approver the program runs with, the same one the interpreter uses there.
+- Interface: an untrusted server's call in a request is decided by the
+  request's approver, the same on both servers.
 - AI: nothing new is exposed. A server's tools are reached only through the
   declared `mcp_call`.
 
@@ -77,4 +89,7 @@ ran before changes.
   program on the interpreter and as a built binary against a local MCP server.
   It covers a trusted call, an untrusted call that is denied without contacting
   the server, and an unknown server, and compares the answers and the tool
-  events.
+  events. A second test runs a route on `corvid serve` and on a built server:
+  it calls a trusted and an untrusted server, gets the same answer from both,
+  and never reaches the terminal. A third holds that an unreadable
+  configuration stops a built program by name.

@@ -75,11 +75,14 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
 
     // Approver: interactive stdin by default; programmatic-yes if the
     // user has opted into auto-approve (useful for batch / CI runs).
-    if std::env::var("CORVID_APPROVE_AUTO").ok().as_deref() == Some("1") {
-        b = b.approver(Arc::new(ProgrammaticApprover::always_yes()));
+    // A served request decides by its route's approver instead, as
+    // `corvid serve` does (`approval_exports::RunApprover`).
+    let own: Arc<dyn crate::approvals::Approver> = if std::env::var("CORVID_APPROVE_AUTO").ok().as_deref() == Some("1") {
+        Arc::new(ProgrammaticApprover::always_yes())
     } else {
-        b = b.approver(Arc::new(StdinApprover::new()));
-    }
+        Arc::new(StdinApprover::new())
+    };
+    b = b.approver(Arc::new(super::approval_exports::RunApprover(own)));
 
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {
