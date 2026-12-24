@@ -4,7 +4,7 @@ use crate::errors::{InterpError, InterpErrorKind};
 use super::expr::eval_binop;
 use crate::step::{StepAction, StepEvent, StmtKind};
 use crate::value::{StreamChunk, StreamValue, Value};
-use async_recursion::async_recursion;
+use super::stack_room::WithStackRoom;
 use corvid_ast::{BackpressurePolicy, Span};
 use corvid_ir::{IrAgent, IrBlock, IrExpr, IrExprKind, IrPathSeg, IrStmt};
 use corvid_types::Type;
@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 impl<'ir> Interpreter<'ir> {
     pub(super) async fn run_body(&mut self, agent: &'ir IrAgent) -> Result<Value, InterpError> {
+       
         // Entering a body is a round of a calc rule's budget.
         self.spend_round(agent.span)?;
         let risk = self.ir.actions.iter()
@@ -25,6 +26,7 @@ impl<'ir> Interpreter<'ir> {
         if matches!(&agent.return_ty, Type::Stream(_)) {
             return self.spawn_stream_agent(agent).await;
         }
+       
         let saved_budget = self.cost_budget;
         let saved_used = self.cost_used;
         let saved_enclosing = self.enclosing_budgets.len();
@@ -322,26 +324,30 @@ impl<'ir> Interpreter<'ir> {
         budgets
     }
 
-    #[async_recursion]
-    pub(super) async fn eval_block(
-        &mut self,
+    /// Every block a program enters is polled with room on the stack for
+    /// its nesting, whatever thread runs it (`stack_room`).
+    pub(super) fn eval_block<'a>(
+        &'a mut self,
         block: &'ir IrBlock,
-    ) -> Result<Flow, InterpError> {
-        let depth = self.env.approval_depth();
-        let mut flow = Ok(Flow::Normal);
-        for stmt in &block.stmts {
-            flow = self.eval_stmt(stmt).await;
-            if !matches!(flow, Ok(Flow::Normal)) {
-                break;
+    ) -> WithStackRoom<'a, Result<Flow, InterpError>> {
+        WithStackRoom(Box::pin(async move {
+           
+            let depth = self.env.approval_depth();
+            let mut flow = Ok(Flow::Normal);
+            for stmt in &block.stmts {
+                flow = self.eval_stmt(stmt).await;
+                if !matches!(flow, Ok(Flow::Normal)) {
+                    break;
+                }
             }
-        }
-        self.env.leave_approval_scope(depth);
-        flow
+            self.env.leave_approval_scope(depth);
+            flow
+        }))
     }
 
-    #[async_recursion]
-    async fn eval_stmt(&mut self, stmt: &'ir IrStmt) -> Result<Flow, InterpError> {
-        match stmt {
+    fn eval_stmt<'a>(&'a mut self, stmt: &'ir IrStmt) -> futures::future::BoxFuture<'a, Result<Flow, InterpError>> {
+
+        boxed_arms! { stmt =>
             IrStmt::Let {
                 local_id,
                 name,
@@ -385,7 +391,7 @@ impl<'ir> Interpreter<'ir> {
                     self.stream_locals.remove(local_id);
                 }
                 Ok(Flow::Normal)
-            }
+            },
             IrStmt::Return { value, status, .. } => {
                 let v = match value {
                     Some(e) => match self.eval_expr(e).await?.into_value() {
@@ -402,7 +408,7 @@ impl<'ir> Interpreter<'ir> {
                     check.returning(expr);
                 }
                 Ok(Flow::Return(v))
-            }
+            },
             IrStmt::Yield { value, span } => {
                 let yielded = match self.eval_expr(value).await?.into_value() {
                     Ok(v) | Err(v) => v,
@@ -427,7 +433,7 @@ impl<'ir> Interpreter<'ir> {
                     return Ok(Flow::Return(Value::Nothing));
                 }
                 Ok(Flow::Normal)
-            }
+            },
             IrStmt::If {
                 cond,
                 then_block,
@@ -450,7 +456,7 @@ impl<'ir> Interpreter<'ir> {
                 } else {
                     Ok(Flow::Normal)
                 }
-            }
+            },
             IrStmt::For {
                 var_local,
                 iter,
@@ -525,7 +531,7 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 Ok(Flow::Normal)
-            }
+            },
             // `parallel:` block (slice 46e): every arm's call runs
             // CONCURRENTLY on its own sub-interpreter (cloned env —
             // shared cells stay shared per the reference-semantics
@@ -566,7 +572,7 @@ impl<'ir> Interpreter<'ir> {
                     self.env.bind(local_id, value);
                 }
                 Ok(Flow::Normal)
-            }
+            },
             // Destructuring binding (slice 45n): evaluate once,
             // bind every pattern binding transactionally through
             // the 45i pattern machinery. The checker guarantees
@@ -595,7 +601,7 @@ impl<'ir> Interpreter<'ir> {
                     self.env.bind(local_id, bound);
                 }
                 Ok(Flow::Normal)
-            }
+            },
             // `while cond:` (slice 45k) — re-evaluate the condition
             // before every iteration; a non-Bool condition traps
             // (the checker only lets Bool/Unknown through).
@@ -641,7 +647,7 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 Ok(Flow::Normal)
-            }
+            },
             IrStmt::Approve { label, args, by, span } => {
                 let mut json_args = Vec::with_capacity(args.len());
                 for a in args {
@@ -718,13 +724,13 @@ impl<'ir> Interpreter<'ir> {
                     self.env.record_python_approval(label, args);
                 }
                 Ok(Flow::Normal)
-            }
+            },
             IrStmt::Expr { expr, .. } => {
                 if let Err(v) = self.eval_expr(expr).await?.into_value() {
                     return Ok(Flow::Return(v));
                 }
                 Ok(Flow::Normal)
-            }
+            },
             // Place assignment (45b): `x.field = v`, `xs[i] = v`,
             // compound `op=`. Reference semantics: structs and lists
             // are shared heap cells, so mutation through one binding
@@ -898,7 +904,7 @@ impl<'ir> Interpreter<'ir> {
                     }
                 }
                 Ok(Flow::Normal)
-            }
+            },
             IrStmt::Break { .. } => Ok(Flow::Break),
             IrStmt::Continue { .. } => Ok(Flow::Continue),
             IrStmt::Pass { .. } => Ok(Flow::Normal),
