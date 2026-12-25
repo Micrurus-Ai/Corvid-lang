@@ -30,9 +30,9 @@ The effect analysis read a call of a function value as doing nothing. A lambda's
 
 ## Tested
 
-- `cargo test -p corvid-types --lib`: see the pull request for the count. New `tests/function_value_effects.rs` (10 tests): a lambda that calls a dangerous tool passed to an `@trust(autonomous)` agent, and one that calls a costly prompt passed to a `@budget($0.10)` agent (the two bypasses); the same through a local, through another lambda, into a record field, returned, into a `calc`, and through a parameter of unknown type; a tool called as a method in a lambda and in a `calc`; and, as controls that must compile, pure lambdas passed to an autonomous, budgeted agent, kept in a record and given to `map`, and a lambda with effects given to `map` (whose cost still reaches the writer's `@budget`).
-- Seen failing before the fix: see the pull request.
-- `cargo check --workspace --tests`, the corpus gate, and `docs/reference/errors.md`: see the pull request.
+- `cargo test -p corvid-types --lib`: 709 passed, after merging `main` with #1337. New `tests/function_value_effects.rs` (10 tests): a lambda that calls a dangerous tool passed to an `@trust(autonomous)` agent, and one that calls a costly prompt passed to a `@budget($0.10)` agent (the two bypasses); the same through a local, through another lambda, into a record field, returned, into a `calc`, and through a parameter of unknown type; a tool called as a method in a lambda and in a `calc`; and, as controls that must compile, pure lambdas passed to an autonomous, budgeted agent, kept in a record and given to `map`, and a lambda with effects given to `map` (whose cost still reaches the writer's `@budget`).
+- Seen failing before the fix: with the checks switched off (assignability ignoring effects, the lambda refusal, the unknown-callee refusal, the method call in the walk), 8 of the 10 new tests failed; the 2 that passed are the controls that must compile.
+- `cargo check --workspace --tests`: no errors or warnings. `docs/reference/errors.md` regenerated (`E0748`); the error-reference tests pass. Corpus gate: only the deliberate `tests/corpus/should_fail/tier_disagree.cor` diverges (exit read as 0 through WSL, the known quirk). `corvid check examples/trail_guide/src/main.cor`, the one example that passes lambdas to written function types: no errors.
 
 ## Not tested
 

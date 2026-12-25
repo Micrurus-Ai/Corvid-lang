@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**234 of 268** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**235 of 269** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -277,6 +277,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0745` | `TypeErrorKind::ShowEachNeedsCalc` | `items.show_each(draw)` whose `draw` is not the name of a `calc`: a stop is caught only in code that changes nothing. | Yes |
 | `E0746` | `TypeErrorKind::ShowEachNeedsView` | `items.show_each(draw)` whose calc gives something that is not drawn, a `View` or a table's row (`List<View>`). | Yes |
 | `E0747` | `TypeErrorKind::PersonQuestionWithNoOneToAnswer` | An action, a route or a scheduled job that can reach `ask` or `choose`, which ask the person at a terminal: where it runs, no one is at one. | Yes |
+| `E0748` | `TypeErrorKind::FunctionValueHasEffects` | A function value that does something outside itself (calls a tool, prompt or agent, asks a person, uses the database) where a function type, which promises it does not, is required: passed to an agent or `calc`, kept in a field, or returned. | Yes |
 
 ## E08xx: Connectors
 

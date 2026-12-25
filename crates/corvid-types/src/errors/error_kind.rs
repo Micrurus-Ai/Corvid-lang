@@ -436,8 +436,7 @@ pub enum TypeErrorKind {
     /// A function value that does something outside itself (calls a tool,
     /// prompt or agent, asks a person, uses the database) where a function
     /// type, which promises it does not, is required: passed to an agent or
-    /// `calc`, kept in a field, or returned. `what` names the first such
-    /// thing when the lambda is written there; `context` is where, or empty.
+    /// `calc`, kept in a field, or returned.
     FunctionValueHasEffects { expected: String, context: String, what: Option<String> },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
