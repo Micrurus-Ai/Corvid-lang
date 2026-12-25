@@ -117,7 +117,7 @@ pub fn snapshot_revision(side: &Path) -> Result<RevisionSnapshot> {
             })
             .collect();
         let registry = EffectRegistry::from_decls_with_config(&effect_decls, config.as_ref());
-        let summaries = analyze_effects(&parsed, &resolved, &registry);
+        let summaries = analyze_effects(&parsed, &resolved, &registry, &checked.method_calls);
         for summary in summaries {
             let mut dims: BTreeMap<String, DimensionValue> = BTreeMap::new();
             for (name, value) in &summary.composed.dimensions {

@@ -682,6 +682,7 @@ mod analyze;
 mod compose;
 mod cost;
 mod grounded;
+mod method_calls;
 mod trust;
 
 pub(crate) use analyze::{confidence_gated_effect, find_agent, find_tool, imported_callee, python_call_target};
@@ -704,6 +705,8 @@ pub use grounded::{
     ProvenanceViolation,
 };
 pub use trust::{effect_requires_approval, effect_row_trust_requires_approval};
+pub use method_calls::MethodCalls;
+pub(crate) use method_calls::{method_agents, method_call_target, method_decl, MethodDecl};
 
 #[cfg(test)]
 mod tests {

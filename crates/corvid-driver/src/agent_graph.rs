@@ -164,10 +164,11 @@ pub fn agent_graph(
     }
     let registry = corvid_types::effect_registry_for(&file, typechecked.result.modules.as_ref(), config);
     let types = &typechecked.result.checked.types;
+    let methods = &typechecked.result.checked.method_calls;
     let cost_imports =
         typechecked.result.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config));
     let estimate = |name: &str| {
-        corvid_types::compute_worst_case_cost_with_types(&file, &resolved, &registry, name, types, cost_imports.as_ref())
+        corvid_types::compute_worst_case_cost_with_types(&file, &resolved, &registry, name, types, methods, cost_imports.as_ref())
     };
 
     let agents: Vec<&corvid_ast::AgentDecl> = file
@@ -225,6 +226,7 @@ pub fn agent_graph(
                     route,
                     &id,
                     types,
+                    methods,
                     cost_imports.as_ref(),
                 ),
                 id,

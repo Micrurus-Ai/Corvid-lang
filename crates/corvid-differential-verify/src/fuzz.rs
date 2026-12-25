@@ -2,7 +2,7 @@ use anyhow::{anyhow, bail, Result};
 use corvid_ast::{Decl, DimensionValue};
 use corvid_resolve::resolve;
 use corvid_syntax::{lex, parse_file};
-use corvid_types::{analyze_effects, EffectRegistry};
+use corvid_types::{analyze_effects, typecheck, EffectRegistry};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -213,7 +213,10 @@ fn analyze_source(source: &str) -> Result<Vec<CanonicalSummary>> {
         })
         .collect();
     let registry = EffectRegistry::from_decls(&effect_decls);
-    let mut summaries: Vec<_> = analyze_effects(&file, &resolved, &registry)
+    // Checked, so a call written as a method is followed as the checker
+    // follows it.
+    let checked = typecheck(&file, &resolved);
+    let mut summaries: Vec<_> = analyze_effects(&file, &resolved, &registry, &checked.method_calls)
         .into_iter()
         .map(|summary| CanonicalSummary {
             agent_name: summary.agent_name,

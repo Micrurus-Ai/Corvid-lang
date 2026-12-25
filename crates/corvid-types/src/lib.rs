@@ -49,7 +49,7 @@ pub use determinism::{
 pub use effects::{
     analyze_effects, check_grounded_returns, compose_dimension_public, compute_route_cost_with_types, compute_worst_case_cost, compute_worst_case_cost_with_types,
     format_numeric_dimension, render_cost_tree, AgentEffectSummary, ComposedProfile, ConstraintViolation, CostEstimate, CostImports,
-    CostNodeKind, CostTreeNode, CostWarning, CostWarningKind, EffectProfile, EffectRegistry,
+    CostNodeKind, CostTreeNode, CostWarning, CostWarningKind, EffectProfile, EffectRegistry, MethodCalls,
     ProvenanceViolation,
 };
 pub use errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind, STOPS_COMPILING};
