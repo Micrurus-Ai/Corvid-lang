@@ -13,6 +13,7 @@ mod audit;
 mod decision_in_progress;
 mod joining;
 mod records;
+mod running;
 mod sqlite;
 mod steps;
 mod whether_it_ran;
@@ -25,6 +26,7 @@ pub use records::{
 };
 
 pub use decision_in_progress::{DecisionBegin, DecisionInProgress};
+pub use running::RunStartFound;
 
 use audit::insert_audit_tx;
 use decision_in_progress::settle_tx;

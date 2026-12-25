@@ -43,6 +43,7 @@ pub mod page_answer;
 pub mod page_forms;
 pub mod page_icon;
 pub mod page_look;
+pub mod row_not_shown;
 pub mod page_language;
 pub mod page_part;
 pub mod page_scripts;
@@ -112,6 +113,7 @@ pub mod env;
 pub mod errors {
     pub use corvid_runtime_core::errors::*;
 }
+pub mod call_depth;
 pub mod ffi_bridge;
 pub mod grounded_handles;
 pub mod human;
@@ -128,6 +130,7 @@ pub mod lineage_incidents;
 pub mod lineage_redact;
 pub mod lineage_render;
 pub mod lineage_trace;
+pub mod refused_request;
 pub mod budget;
 pub mod parallel_events;
 pub mod parallel_group;
@@ -144,6 +147,7 @@ pub mod upload_reading;
 pub mod process_lock;
 pub mod approval_decider;
 pub mod approval_decision;
+pub mod request_run;
 pub mod approval_decisions;
 pub mod approval_activity;
 pub mod granted_approval;
@@ -345,6 +349,7 @@ pub use lineage_redact::{
 };
 pub use lineage_render::render_lineage_tree;
 pub use lineage_trace::{lineage_from_trace, ROUTE_REQUEST_EVENT};
+pub use refused_request::{record_refused_request, REQUEST_REFUSED_EVENT};
 pub use parallel_events::{PARALLEL_BRANCH_FINISHED, PARALLEL_BRANCH_STARTED, PARALLEL_OUTCOMES, PARALLEL_SCHEDULED};
 pub use llm::{
     anthropic::AnthropicAdapter,

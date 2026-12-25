@@ -38,13 +38,12 @@ calc or_nothing(amount: Option<Decimal>) -> Decimal:
         Some(spent) -> spent
         None -> zero
 
-agent row(e: Expense) -> List<View>:
+calc expense_row(e: Expense) -> List<View>:
     return [ui.inline_text(e.id.to_string()), ui.inline_text(e.what), ui.inline_text(e.amount.to_string()), ui.inline_text(name_of(e.category))]
 
 agent page(notice: String) -> String:
-    rows: List<List<View>> = []
-    for e in Expense.all().take(200):
-        rows = rows + [row(e)]
+    # A row that cannot be drawn is marked in its place, and the rest of the page is drawn.
+    rows = Expense.all().take(200).show_each(expense_row)
     total = Expense.all().sum(e -> e.amount)
     listing = ui.table("Expenses", ["No.", "What", "Amount", "Category"], rows)
     shares: List<List<View>> = []

@@ -196,10 +196,14 @@ pub(crate) async fn job_worker(
     // native code cannot compile is refused here, by name, never run on the
     // interpreter instead.
     let tier = native_jobs_tier(source_path)?;
-    let mut executor = crate::jobs_actions::ActionJobExecutor::new(
-        ir.clone(),
-        DefaultJobRuntimeExecutor::new(ir.clone()).with_durable_queue(queue.clone()),
-    )?;
+    // Each `@replayable` agent's job is recorded in its own trace, whose
+    // header names the program, on either tier, so `corvid replay <trace>`
+    // finds the program without being told.
+    let interpreted = DefaultJobRuntimeExecutor::new(ir.clone()).with_durable_queue(queue.clone());
+    let trace_dir = std::path::absolute(interpreted.trace_dir()).unwrap_or_else(|_| interpreted.trace_dir().to_path_buf());
+    let trace_source = corvid_driver::source_for_trace(source_path, &trace_dir);
+    let interpreted = interpreted.with_trace_source(Some(trace_source.clone()));
+    let mut executor = crate::jobs_actions::ActionJobExecutor::new(ir.clone(), interpreted)?;
     match tier {
         corvid_types::JobTier::Interpreter => println!("jobs run: interpreter"),
         corvid_types::JobTier::Native => {
@@ -218,7 +222,13 @@ pub(crate) async fn job_worker(
             }
             let runner = build_job_runner(source_path)?;
             println!("jobs run: native ({})", runner.display());
-            executor = executor.with_plain_jobs(Arc::new(crate::native_jobs::NativeJobExecutor::new(runner, &database, tools_cdylib)?));
+            let traces = crate::native_jobs::JobTraces {
+                dir: trace_dir,
+                source: trace_source,
+                agents: ir.agents.iter().filter(|agent| agent.is_replayable).map(|agent| agent.name.clone()).collect(),
+            };
+            let native = crate::native_jobs::NativeJobExecutor::new(runner, &database, tools_cdylib)?.with_traces(traces);
+            executor = executor.with_plain_jobs(Arc::new(native));
         }
     }
     let executor: Arc<dyn JobRuntimeExecutor> = Arc::new(executor);
@@ -331,9 +341,6 @@ pub(crate) fn cmd_jobs_replay(
     state: Option<&Path>,
 ) -> Result<u8> {
     use corvid_driver::replay_job_from_source;
-    use corvid_runtime::approvals::StdinApprover;
-    use corvid_runtime::Runtime;
-    use std::sync::Arc;
 
     if let Some(state_path) = state {
         let queue = DurableQueueRuntime::open(state_path).with_context(|| {
@@ -352,7 +359,9 @@ pub(crate) fn cmd_jobs_replay(
         }
     }
 
-    let base_builder = Runtime::builder().approver(Arc::new(StdinApprover::new()));
+    // The runtime every replay starts from: the models and recorded
+    // answers the job's run could reach.
+    let base_builder = corvid_driver::replay_runtime_builder(source)?;
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()

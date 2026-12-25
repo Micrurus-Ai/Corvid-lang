@@ -148,6 +148,7 @@ mod state;
 mod refinement_hold;
 pub mod rule_budget;
 mod library_float_arguments;
+pub mod call_depth;
 mod rule_refusal;
 mod rule_entries;
 mod decoded_rules;

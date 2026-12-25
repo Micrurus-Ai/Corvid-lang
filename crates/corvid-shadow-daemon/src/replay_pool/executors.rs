@@ -24,6 +24,7 @@ impl InterpreterShadowExecutor {
         }
         let (ir, metadata) = parse_program_source(path)
             .map_err(|err| ShadowExecutorError::Compile(err.to_string()))?;
+        refuse_unreadable_answers_line(path)?;
         Ok(Self {
             source_path: path.to_path_buf(),
             ir: Arc::new(ir),
@@ -31,29 +32,28 @@ impl InterpreterShadowExecutor {
         })
     }
 
-    fn build_runtime(&self, trace_path: &Path, mode: &ShadowExecutionMode) -> Runtime {
+    fn build_runtime(
+        &self,
+        trace_path: &Path,
+        mode: &ShadowExecutionMode,
+    ) -> Result<Runtime, ShadowExecutorError> {
         let emit_dir =
             std::env::temp_dir().join(format!("corvid-shadow-{}", corvid_runtime::fresh_run_id()));
         let _ = std::fs::create_dir_all(&emit_dir);
         let tracer = Tracer::open(&emit_dir, corvid_runtime::fresh_run_id())
             .with_redaction(RedactionSet::empty());
 
-        let mut builder = Runtime::builder()
+        // Model calls are answered as every replay command answers them,
+        // and as `corvid run` does: the test stand-in only when
+        // `CORVID_TEST_MOCK_LLM=1` asks for it, the project's recorded
+        // answers when its `answers` line chose them, then the providers.
+        // A shadow run has no person at a terminal, so it approves itself.
+        let builder = corvid_driver::replay_runtime_builder(&self.source_path)
+            .map_err(|err| ShadowExecutorError::ModelAnswers(err.to_string()))?
             .tracer(tracer)
-            .approver(Arc::new(ProgrammaticApprover::always_yes()))
-            .llm(Arc::new(EnvVarMockAdapter::from_env()));
+            .approver(Arc::new(ProgrammaticApprover::always_yes()));
 
-        if let Ok(model) = std::env::var("CORVID_MODEL") {
-            builder = builder.default_model(&model);
-        }
-        if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-            builder = builder.llm(Arc::new(AnthropicAdapter::new(key)));
-        }
-        if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-            builder = builder.llm(Arc::new(OpenAiAdapter::new(key)));
-        }
-
-        match mode {
+        Ok(match mode {
             ShadowExecutionMode::Replay => builder.replay_from(trace_path).build(),
             ShadowExecutionMode::Differential { model } => builder
                 .differential_replay_from(trace_path, model.clone())
@@ -61,7 +61,7 @@ impl InterpreterShadowExecutor {
             ShadowExecutionMode::Mutation(spec) => builder
                 .mutation_replay_from(trace_path, spec.step_1based, spec.replacement.clone())
                 .build(),
-        }
+        })
     }
 }
 
@@ -76,6 +76,7 @@ impl NativeShadowExecutor {
             .map_err(|err| ShadowExecutorError::Io(format!("read `{}`: {err}", path.display())))?;
         let (ir, metadata) = parse_program_source(path)
             .map_err(|err| ShadowExecutorError::Compile(err.to_string()))?;
+        refuse_unreadable_answers_line(path)?;
         let cached = build_or_get_cached_native(path, &source, &ir, None)
             .map_err(|err| ShadowExecutorError::Compile(err.to_string()))?;
         Ok(Self {
@@ -165,7 +166,7 @@ impl ShadowReplayExecutor for InterpreterShadowExecutor {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        let runtime = self.build_runtime(trace_path, &mode);
+        let runtime = self.build_runtime(trace_path, &mode)?;
         let shadow_trace_path = runtime.tracer().path().to_path_buf();
         let run_result = run_agent(&self.ir, &agent.name, args, &runtime).await;
         let shadow_output = run_result.as_ref().ok().map(value_to_json);
@@ -307,8 +308,15 @@ impl ShadowReplayExecutor for NativeShadowExecutor {
             corvid_runtime::fresh_run_id()
         ));
 
+        // The built program answers models as `corvid run` starts it: from
+        // the project's recorded answers when its `answers` line chose
+        // them, with the project's `corvid.toml`. It sits in the build
+        // cache, so without these it would read neither.
+        let project_env = corvid_driver::project_env_for_built_program(&self.source_path)
+            .map_err(ShadowExecutorError::ModelAnswers)?;
         let mut cmd = std::process::Command::new(&self.binary_path);
         cmd.args(&argv)
+            .envs(project_env)
             .env("CORVID_TRACE_PATH", &shadow_trace_path)
             .env("CORVID_REPLAY_TRACE_PATH", trace_path)
             .env("CORVID_APPROVE_AUTO", "1");
@@ -390,6 +398,15 @@ impl ShadowReplayExecutor for NativeShadowExecutor {
             error,
         })
     }
+}
+
+/// A shadow daemon whose project's `answers` line cannot be read does not
+/// start: every replay it ran would be refused for the same reason, or
+/// answered by models the project did not choose.
+fn refuse_unreadable_answers_line(source_path: &Path) -> Result<(), ShadowExecutorError> {
+    corvid_driver::load_recorded_answers(source_path)
+        .map(drop)
+        .map_err(ShadowExecutorError::ModelAnswers)
 }
 
 fn native_arg_from_json(value: &serde_json::Value) -> Result<String, ShadowExecutorError> {

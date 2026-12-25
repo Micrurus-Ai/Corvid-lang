@@ -26,6 +26,19 @@ pub(crate) struct NativeJobExecutor {
     /// `CORVID_TOOLS_CDYLIB` (worker tools WT-2).
     tools: Option<PathBuf>,
     outcomes: tempfile::TempDir,
+    /// Where a `@replayable` agent's job is recorded, as the interpreter
+    /// records it: `<dir>/<job id>.jsonl`, its header naming the program.
+    traces: Option<JobTraces>,
+}
+
+/// How the jobs of `@replayable` agents are recorded.
+pub(crate) struct JobTraces {
+    /// The directory each job's trace is written in.
+    pub(crate) dir: PathBuf,
+    /// How a trace in `dir` names the program (`source_for_trace`).
+    pub(crate) source: String,
+    /// The agents whose jobs are recorded: the `@replayable` ones.
+    pub(crate) agents: std::collections::HashSet<String>,
 }
 
 impl NativeJobExecutor {
@@ -35,7 +48,14 @@ impl NativeJobExecutor {
         let queue = std::fs::canonicalize(queue).unwrap_or_else(|_| queue.to_path_buf());
         let tools = tools.map(|tools| std::fs::canonicalize(tools).unwrap_or_else(|_| tools.to_path_buf()));
         let outcomes = tempfile::Builder::new().prefix("corvid-job-outcomes-").tempdir()?;
-        Ok(Self { runner, queue, tools, outcomes })
+        Ok(Self { runner, queue, tools, outcomes, traces: None })
+    }
+
+    /// Record each `@replayable` agent's job in `traces.dir`, as the
+    /// interpreter's executor does.
+    pub(crate) fn with_traces(mut self, traces: JobTraces) -> Self {
+        self.traces = Some(traces);
+        self
     }
 }
 
@@ -69,6 +89,16 @@ impl JobRuntimeExecutor for NativeJobExecutor {
             .stdin(Stdio::null());
         if let Some(tools) = &self.tools {
             command.env("CORVID_TOOLS_CDYLIB", tools);
+        }
+        // A `@replayable` agent's job writes its own trace, named for the
+        // job, whose header names the program, so `corvid replay <trace>`
+        // runs it again without being told where the program is.
+        if let Some(traces) = self.traces.as_ref().filter(|traces| traces.agents.contains(&job.task)) {
+            let _ = std::fs::create_dir_all(&traces.dir);
+            command
+                .env("CORVID_TRACE_PATH", traces.dir.join(format!("{}.jsonl", job.id)))
+                .env(corvid_runtime::TRACE_RUN_ID_ENV, &job.id)
+                .env(corvid_runtime::TRACE_SOURCE_ENV, &traces.source);
         }
         let run = command.output();
         let output = match run {

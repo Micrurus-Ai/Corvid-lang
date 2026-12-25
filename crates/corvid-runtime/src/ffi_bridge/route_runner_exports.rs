@@ -384,6 +384,14 @@ pub(super) fn answer_refused_input(refused: &corvid_public_json::refused_input::
 }
 
 fn answer_refused_text(body: &str) -> ! {
+    // The run ends with what was refused and how, never what was sent, as
+    // `corvid serve` records it (`corvid_runtime::refused_request`). A
+    // request refused before its run began has no run to record it in.
+    if RUN_ANNOUNCED.load(std::sync::atomic::Ordering::Acquire) {
+        if let Some(bridge) = super::state::bridge_if_initialized() {
+            crate::record_refused_request(&bridge.corvid_runtime(), 400, body.as_bytes());
+        }
+    }
     println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
@@ -502,6 +510,10 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         }
         _ => None,
     };
+    // A caller the route's `requires` refuses is answered before the run
+    // begins, so the request is not a run and leaves no trace, as on
+    // `corvid serve`; a caller let through makes it one again.
+    super::state::not_a_run();
     let caller = granted.or_else(|| {
         if live {
             return None;
@@ -523,6 +535,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
             optional_caller(&table, policy, &label, credentials)
         }
     });
+    super::state::a_run_after_all();
     if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }
@@ -896,7 +909,12 @@ pub(super) fn caller_actor(caller: &crate::route_policy::AuthorizedCaller) -> Va
 /// server the run's id. A run that records nothing announces an empty id,
 /// so the server, which may wait for the announcement before it answers a
 /// stream, always hears one before the handler starts.
+/// Set once the request's run is announced, so a refusal after it is
+/// recorded in the run (`answer_refused_text`).
+static RUN_ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn announce_run(label: &str) {
+    RUN_ANNOUNCED.store(true, std::sync::atomic::Ordering::Release);
     if std::env::var(REPORT_COMMITS_ENV).as_deref() == Ok("1") {
         crate::tables::report_commits_with(report_commit_line);
     }

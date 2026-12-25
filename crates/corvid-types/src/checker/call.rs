@@ -1318,10 +1318,13 @@ impl<'a> Checker<'a> {
                     ));
                 }
             }
-            if sig.kind == BuiltinMethodKind::ListMap {
+            if matches!(sig.kind, BuiltinMethodKind::ListMap | BuiltinMethodKind::ListShowEach) {
                 if let Type::Function { ret, .. } = &first_arg_ty {
                     sig.ret = Type::List(ret.clone());
                 }
+            }
+            if sig.kind == BuiltinMethodKind::ListShowEach {
+                self.check_show_each(&args[0], &first_arg_ty);
             }
             // Option/Result refinement (45l): `ok_or`'s error type
             // is its argument's; `map_err`'s is the lambda's checked

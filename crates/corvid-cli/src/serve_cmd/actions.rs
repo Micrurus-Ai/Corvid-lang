@@ -34,7 +34,7 @@ use crate::action_calls::{decode_text_input, TextInputRefusal};
 use crate::request_text::urlencoded_values;
 
 use super::{
-    bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish, joined_before_it_runs, open_request_run, runtime_in_run, with_run_header,
+    bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish, open_request_run, start_or_join, runtime_in_run, with_run_header,
     reply_encoding, EnforcedRouteActor, ServeState,
 };
 
@@ -128,7 +128,7 @@ pub(super) async fn answer_action(
         let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
         let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
             Ok(inputs) => inputs,
-            Err(refused) => return with_run_header(state, &opened, refused),
+            Err(refused) => return with_run_header(state, &opened, super::run_route::refused_in_run(&opened, refused).await),
         };
         let surface = serde_json::json!({ "surface": "assistant", "mode": "allow", "delegation": grant.id, "label": grant.label });
         if endpoint.durable && !super::action_runs::prefers_async(headers) {
@@ -162,7 +162,7 @@ pub(super) async fn answer_action(
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
     let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
-        Err(refused) => return with_run_header(state, &opened, refused),
+        Err(refused) => return with_run_header(state, &opened, super::run_route::refused_in_run(&opened, refused).await),
     };
     // A durable action can wait hours, so it is called only for a run
     // receipt (durable action runs DR-1).
@@ -454,7 +454,12 @@ async fn run_with(
     // Recorded in the call's run, where a built server records it.
     opened.emit_host_event("action", event);
     let route = action_label(endpoint);
-    let joined = joined_before_it_runs(state, enforced, endpoint.approval.as_ref(), &route, &args);
+    // Kept until the call is answered: the same request sent meanwhile
+    // waits, then joins the approval this run reaches.
+    let (joined, _running) = match start_or_join(state, enforced, endpoint.approval.as_ref(), &route, &args).await {
+        Ok(running) => (None, running),
+        Err(stopped) => (Some(stopped), None),
+    };
     let runtime = runtime_in_run(state, &opened, enforced, endpoint.approval.as_ref(), route.clone(), &args);
     let cancel_asked = progress.clone();
     // A run, one followed through `progress`, keeps a stream's items for

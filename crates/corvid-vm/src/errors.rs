@@ -56,6 +56,47 @@ impl InterpErrorKind {
         self.outage_kind().is_some()
     }
 
+    /// Whether a row `show_each` draws may be marked for this stop and the
+    /// rest of the list drawn (docs/proposals/one-row-that-cannot-be-shown.md):
+    /// a fault in the row's own computation. A limit, a person's stop, an
+    /// outage, a decision, or a construct this engine does not run is not
+    /// the row's, and still stops the page. Every kind is named, so a new
+    /// one is decided here.
+    pub fn is_the_rows_own_fault(&self) -> bool {
+        match self {
+            Self::TypeMismatch { .. }
+            | Self::UnknownField { .. }
+            | Self::Arithmetic(_)
+            | Self::FloatArithmetic(_)
+            | Self::IndexOutOfBounds { .. }
+            | Self::MissingMapKey { .. }
+            | Self::RefinementViolated { .. }
+            | Self::RuleRefused { .. }
+            | Self::ArgumentOutOfRange { .. }
+            | Self::MissingReturn
+            | Self::Other(_) => true,
+            Self::Timeout { .. }
+            | Self::StepLimit
+            | Self::CallsNestTooDeep { .. }
+            | Self::UndefinedLocal(_)
+            | Self::BudgetExceeded { .. }
+            | Self::FanOutOverBudget { .. }
+            | Self::FanOutLimit { .. }
+            | Self::ParallelArmCancelled
+            | Self::StoppedByPerson
+            | Self::ConfidenceFloorBreached { .. }
+            | Self::TokenLimitExceeded { .. }
+            | Self::NotImplemented(_)
+            | Self::ApprovalDenied(_)
+            | Self::CallerLacksAuthority { .. }
+            | Self::RefusedForTestCaller { .. }
+            | Self::DispatchFailed(_)
+            | Self::Runtime(_)
+            | Self::Marshal(_)
+            | Self::UnusableReply(_) => false,
+        }
+    }
+
     /// Whether this is a stop, not a failure: an arm a sibling's failure
     /// cancelled, or a run, or a branch of it, its person stopped. A group
     /// counts such an arm cancelled, and never takes it as its result.
@@ -80,6 +121,7 @@ impl InterpErrorKind {
             Self::Runtime(error) => error.outage_kind(),
             // A spent step budget is never an outage: `try` must not catch it.
             Self::StepLimit
+            | Self::CallsNestTooDeep { .. }
             | Self::UndefinedLocal(_)
             | Self::TypeMismatch { .. }
             | Self::UnknownField { .. }
@@ -125,6 +167,10 @@ pub enum InterpErrorKind {
     /// compiler sets one, to evaluate a constant expression; it reads this
     /// as "not known while compiling", never as a failure of the program.
     StepLimit,
+    /// A program's calls nested deeper than `limit`, counted, which is what
+    /// a recursion that never reaches its base case does. It stops the
+    /// same call on every machine, before it uses the machine's memory.
+    CallsNestTooDeep { limit: u32 },
     /// A local was referenced that has no binding in the current env.
     /// Reaching this typically means the resolver / IR lowering are out
     /// of sync with the interpreter.
@@ -300,6 +346,7 @@ impl fmt::Display for InterpErrorKind {
             }
             Self::Timeout { milliseconds } => write!(f, "timed out after {milliseconds}ms"),
             Self::StepLimit => write!(f, "the evaluation used its whole step budget"),
+            Self::CallsNestTooDeep { limit } => f.write_str(&corvid_runtime::call_depth::calls_nested_too_deep(*limit)),
             Self::CallerLacksAuthority { action, caller, missing } => {
                 f.write_str(&corvid_runtime::route_policy::lacks_authority(action, caller, missing))
             }

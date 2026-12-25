@@ -890,36 +890,23 @@ pub fn refinement_breach_of(refinement: &corvid_ast::Refinement, value: &Value) 
     (!admitted).then(|| value_to_json(value).to_string())
 }
 
-/// Slice 50j — enforce a field's declared value refinement after
-/// its structural decode. Violations render actionably (field,
-/// value, refinement) because this exact string is what `with
-/// repair N` feeds back to the model.
+/// Enforce a field's declared rule after its structural decode by the
+/// interpreter's own JSON form. A breach is told in the one sentence a
+/// run stops with, as the public decoder tells a model's reply
+/// (`corvid_public_json::JsonDecodeError::message`).
 pub fn check_field_refinement(
     struct_name: &str,
     field: &corvid_ir::IrField,
     value: &Value,
 ) -> Result<(), ConvError> {
-    if let Some(got) = refinement_breach(field, value) {
+    if let (Some(got), Some(rule)) = (refinement_breach(field, value), &field.refinement) {
         return Err(ConvError::RefinementViolated {
             struct_name: struct_name.to_string(),
             field: field.name.clone(),
-            // In words: this message is what `with repair N` sends back
-            // to the model, and what a tool's author reads, and neither
-            // reads the program's source. It is the wording a refused
-            // request gets (`corvid_public_json::refinement_violation`).
-            refinement: field
-                .refinement
-                .as_ref()
-                .map(|r| {
-                    let measured = match value {
-                        Value::List(_) => corvid_ast::Measured::Items,
-                        Value::String(_) => corvid_ast::Measured::Characters,
-                        _ => corvid_ast::Measured::Number,
-                    };
-                    r.in_words(measured).unwrap_or_else(|| format!("a value {}", r.describe()))
-                })
-                .unwrap_or_default(),
-            words: field.refinement.as_ref().and_then(|r| r.message()).map(str::to_string),
+            rule: rule.clone(),
+            // What the rule measures decides its words, as for a run's
+            // stop (`interp::hold_refinement`).
+            measured: field.ty.rule_measures(),
             got,
         });
     }
@@ -931,16 +918,16 @@ pub enum ConvError {
     TypeMismatch { expected: String, got: String },
     MissingField { struct_name: String, field: String },
     UnknownStructType(DefId),
-    /// Slice 50j — a structurally valid field value violated its
-    /// declared refinement. The message names the field, the value,
-    /// and the refinement so the structured-output repair loop can
-    /// feed the model an actionable correction.
+    /// A structurally valid field value broke its declared rule. It is
+    /// told in the sentence a run stops with (`corvid_ast::rule_refusal`):
+    /// the place, what to write (or the rule's `else` words), the value
+    /// and the rule as the source spells it.
     RefinementViolated {
         struct_name: String,
         field: String,
-        refinement: String,
-        /// The rule's `else "..."`, told in place of `refinement`.
-        words: Option<String>,
+        rule: corvid_ast::Refinement,
+        measured: corvid_ast::Measured,
+        /// The value as a message shows it.
         got: String,
     },
 }
@@ -954,24 +941,10 @@ impl std::fmt::Display for ConvError {
             Self::MissingField { struct_name, field } => {
                 write!(f, "field `{field}` missing on `{struct_name}`")
             }
-            Self::RefinementViolated {
-                struct_name,
-                field,
-                refinement: _,
-                words: Some(words),
-                got,
-            } => write!(f, "field `{field}` on `{struct_name}`: {words} (this value is {got})"),
-            Self::RefinementViolated {
-                struct_name,
-                field,
-                refinement,
-                words: None,
-                got,
-            } => {
-                write!(
-                    f,
-                    "field `{field}` on `{struct_name}` must be {refinement}, and {got} is not"
-                )
+            // The one sentence for a broken rule, on every engine.
+            Self::RefinementViolated { struct_name, field, rule, measured, got } => {
+                let (before, after) = corvid_ast::rule_refusal(&format!("{struct_name}.{field}"), rule, *measured);
+                write!(f, "{before}{got}{after}")
             }
             Self::UnknownStructType(id) => {
                 write!(f, "no IR type registered for DefId({})", id.0)
@@ -1021,9 +994,9 @@ mod tests {
         )
         .expect_err("out-of-range value must refuse decode");
         let message = err.to_string();
-        assert!(
-            message == "field `age` on `Person` must be a number between 0 and 150, and 200 is not",
-            "the violation must name field, refinement, and value (it feeds the repair loop): {message}"
+        assert_eq!(
+            message, "`Person.age`: Write a number between 0 and 150 (this value is 200, which `between(0, 150)` refuses)",
+            "the sentence a run stops with: the place, what to write, the value and the rule"
         );
     }
 
@@ -1054,8 +1027,8 @@ mod tests {
         for inside in ["0.01", "100000", "100000.00"] {
             assert_eq!(read(inside), Ok(()), "{inside}");
         }
-        assert_eq!(read("0.009"), Err("field `amount` on `Invoice` must be a number between 0.01 and 100000, and 0.009 is not".into()));
-        assert_eq!(read("100000.01"), Err("field `amount` on `Invoice` must be a number between 0.01 and 100000, and 100000.01 is not".into()));
+        assert_eq!(read("0.009"), Err("`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 0.009, which `between(0.01, 100000)` refuses)".into()));
+        assert_eq!(read("100000.01"), Err("`Invoice.amount`: Write a number between 0.01 and 100000 (this value is 100000.01, which `between(0.01, 100000)` refuses)".into()));
         // In code, the value is shown as the number it is.
         let rule = ir_type.fields[0].refinement.as_ref().unwrap();
         assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("0.009"))).as_deref(), Some("0.009"));
@@ -1086,7 +1059,7 @@ mod tests {
         types_by_id.insert(ir_type.id, &ir_type);
         let read = |quantity: i64| json_to_value(serde_json::json!({ "quantity": quantity }), &Type::Struct(ir_type.id), &types_by_id).map(|_| ()).map_err(|e| e.to_string());
         assert_eq!(read(99), Ok(()));
-        assert_eq!(read(100), Err("field `quantity` on `Order`: Order between 1 and 99 (this value is 100)".into()));
+        assert_eq!(read(100), Err("`Order.quantity`: Order between 1 and 99 (this value is 100, which `between(1, 99)` refuses)".into()));
     }
 
     /// A `Decimal` field's places are held by the same one check, counted
@@ -1118,9 +1091,12 @@ mod tests {
             assert_eq!(read(inside, "3"), Ok(()), "{inside}");
         }
         for outside in ["1.005", "1.500", "100000.01", "0.001"] {
-            assert_eq!(read(outside, "3"), Err(format!("field `amount` on `Invoice` must be a number between 0.01 and 100000 with at most 2 decimal places, and {outside} is not")));
+            assert_eq!(
+                read(outside, "3"),
+                Err(format!("`Invoice.amount`: Write a number between 0.01 and 100000 with at most 2 decimal places (this value is {outside}, which `between(0.01, 100000) and at_most_places(2)` refuses)"))
+            );
         }
-        assert_eq!(read("1", "3.0"), Err("field `units` on `Invoice` must be an amount with no decimal places, and 3.0 is not".into()));
+        assert_eq!(read("1", "3.0"), Err("`Invoice.units`: Write an amount with no decimal places (this value is 3.0, which `at_most_places(0)` refuses)".into()));
         // In code, the value is shown as the number it is, zeros and all.
         let rule = ir_type.fields[0].refinement.as_ref().unwrap();
         assert_eq!(refinement_breach_of(rule, &Value::Decimal(decimal("1.500"))).as_deref(), Some("1.500"));

@@ -140,7 +140,7 @@ impl OutagePlan {
             let mut changed = false;
             for agent in &ir.agents {
                 if !plan.fallible.contains(&agent.id)
-                    && (plan.checks_parameters_on_entry(agent) || plan.block_can_fail(&agent.body))
+                    && (plan.tests_on_entry(agent) || plan.block_can_fail(&agent.body))
                 {
                     plan.fallible.insert(agent.id);
                     changed = true;
@@ -267,6 +267,16 @@ impl OutagePlan {
     /// parameters, and lowering holds the check's failure.
     pub fn checks_parameters_on_entry(&self, agent: &corvid_ir::IrAgent) -> bool {
         self.library && agent.params.iter().any(|param| param.refinement.is_some())
+    }
+
+    /// Whether `agent`'s body begins by testing for a held failure, so one
+    /// held as it began unwinds before anything runs, in a library build: a
+    /// refined parameter's (LF-3c), and, for every agent the program
+    /// declares, calls nested past the limit both engines share
+    /// (`corvid_runtime::call_depth`), counted as it begins. An arm the
+    /// compiler lifted is not counted, so it has no such test.
+    pub fn tests_on_entry(&self, agent: &corvid_ir::IrAgent) -> bool {
+        self.library && (self.checks_parameters_on_entry(agent) || !crate::outage_lift::is_lifted_arm(&agent.name))
     }
 
     /// Whether the assignment `stmt` can fail in a library build (library
