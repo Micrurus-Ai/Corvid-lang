@@ -449,6 +449,21 @@ pub struct ScheduleDecl {
     pub span: Span,
 }
 
+impl ScheduleDecl {
+    /// The call each run of the schedule makes, `target(args)`, as if it
+    /// were written in the file: the target's name keeps its own span, where
+    /// the resolver binds it. An analysis that follows calls (into this file
+    /// or into a module it imports) follows a schedule through this, so a
+    /// schedule reaches exactly what the same call written in code reaches.
+    pub fn target_call(&self) -> Expr {
+        Expr::Call {
+            callee: Box::new(Expr::Ident { name: self.target.clone(), span: self.target.span }),
+            args: self.args.clone(),
+            span: self.span,
+        }
+    }
+}
+
 /// What a schedule does with the runs it missed (schedule policy SP-1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MissedRuns {
