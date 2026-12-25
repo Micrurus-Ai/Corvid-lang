@@ -17,11 +17,13 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::route_runner_exports::{request, stop};
+use crate::approval_decider::ApprovalDecider;
 use crate::approval_queue::{approval_store_in, ApprovalQueueRuntime};
 use crate::approvals::{Approver, ProgrammaticApprover};
 use crate::held_requests::HeldRequestStore;
 use crate::kept_uploads::{Content, KeptUploads};
 use crate::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
+use crate::request_run::{RunStart, StartedRun};
 use crate::RuntimeError;
 
 /// What an entry behind `@approval` declares: its handler, and the policy
@@ -208,12 +210,16 @@ fn queue_approver(label: &str) -> Option<QueueApprover> {
 }
 
 /// Before the handler of a request that can wait for approval runs, once
-/// its arguments are held: when the same request already waits, it joins
-/// that approval and is answered `202` as its run would have been, and
-/// nothing runs, so nothing the handler does before its `approve` is done
-/// a second time (`QueueApprover::join_waiting`, as `corvid serve` joins
-/// it). Nothing is held and no upload is kept for the joined request.
-/// Returns 0 when the request does not wait, and the handler runs.
+/// its arguments are held, its run is started
+/// (`crate::request_run::start`, as `corvid serve` starts it). When the
+/// same request already waits, it joins that approval and is answered
+/// `202` as its run would have been, and nothing runs, so nothing the
+/// handler does before its `approve` is done a second time. When the same
+/// request is running now, in another of the server's processes, this one
+/// waits and asks again, and joins the approval that run reaches. Nothing
+/// is held and no upload is kept for a joined request. Returns 0 when the
+/// handler runs; the request is then reserved for this run until the
+/// process ends, after it is answered ([`end_run_at_exit`]).
 #[no_mangle]
 pub extern "C" fn corvid_route_join_waiting() -> i64 {
     // A held request's own run is the approval's, never a new request.
@@ -221,13 +227,49 @@ pub extern "C" fn corvid_route_join_waiting() -> i64 {
         return 0;
     }
     let Some(queued) = queue_approver(request().label()) else { return 0 };
-    match queued.join_waiting() {
-        None => 0,
-        Some(joined @ RuntimeError::ApprovalQueued { .. }) => {
-            let failure = answer(joined);
-            stop(format!("the request could not join its waiting approval: {failure}"))
+    let dir = data_dir();
+    // This process is the run's runner: its lock tells another process
+    // whether the run is still alive.
+    let runner = Arc::new(ApprovalDecider::open(&dir).unwrap_or_else(|problem| stop(format!("the request's run could not be started: {problem}"))));
+    loop {
+        match crate::request_run::start(&queued, &runner, Some(&dir)) {
+            RunStart::Run(started) => {
+                if let Some(started) = started {
+                    *STARTED.lock().unwrap() = Some(started);
+                    // SAFETY: registers a plain function with the C library.
+                    unsafe { atexit(end_run_at_exit) };
+                }
+                return 0;
+            }
+            RunStart::Wait => std::thread::sleep(crate::request_run::ASK_AGAIN_AFTER),
+            RunStart::Stop(joined @ RuntimeError::ApprovalQueued { .. }) => {
+                let failure = answer(joined);
+                stop(format!("the request could not join its waiting approval: {failure}"))
+            }
+            RunStart::Stop(failure) => stop(format!("the request could not join its waiting approval: {failure}")),
         }
-        Some(failure) => stop(format!("the request could not join its waiting approval: {failure}")),
+    }
+}
+
+/// This process's run of its request, reserved until the process ends.
+static STARTED: Mutex<Option<StartedRun>> = Mutex::new(None);
+
+extern "C" {
+    /// The C library's hook for the end of a process, which every end of
+    /// a run reaches (`process_end::end_process`, and the return from
+    /// `main`).
+    fn atexit(callback: extern "C" fn()) -> i32;
+}
+
+/// End this process's run of its request when the process ends, after
+/// the request was answered and, if it reached `approve`, held: the same
+/// request waiting in another process then joins that approval, and finds
+/// the request held with what this run did. Statics are never dropped, so
+/// the run is ended here; a process killed before this leaves its row
+/// naming a runner whose lock is free, which the next run takes over.
+extern "C" fn end_run_at_exit() {
+    if let Ok(mut started) = STARTED.lock() {
+        drop(started.take());
     }
 }
 

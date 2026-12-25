@@ -255,10 +255,9 @@ fn work_before_an_approved_step_that_would_now_differ_is_refused() {
 }
 
 /// Whether a built server reserves a request's run when it starts, so the
-/// same request sent at the same moment waits and joins it. The built
-/// server's half is open (readiness item 371); until it lands, the test
-/// below runs on `corvid serve` only.
-const BUILT_SERVER_RESERVES_A_RUN: bool = false;
+/// same request sent at the same moment waits and joins it. Both servers
+/// do (readiness item 371), so the test below runs on both.
+const BUILT_SERVER_RESERVES_A_RUN: bool = true;
 
 /// The ledger, with work before its first `approve` that takes long enough
 /// for two requests sent together to both be doing it.
