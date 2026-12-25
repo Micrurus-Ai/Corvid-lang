@@ -54,6 +54,13 @@ pub enum TypeErrorKind {
     /// a name again to another type is allowed, since nothing can skip it.
     LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
 
+    /// A name that the arms of a `match` bind with different types
+    /// (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after
+    /// the `match`, or in an arm reached when an earlier arm's guard
+    /// failed. There it could hold either value. Inside each arm that
+    /// binds it, the name is that arm's own and has that arm's type.
+    LocalTypeDependsOnArm { name: String, types: String },
+
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
         expected: String,
@@ -979,6 +986,7 @@ impl TypeErrorKind {
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
+            Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1216,6 +1224,9 @@ impl TypeErrorKind {
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
+            }
+            Self::LocalTypeDependsOnArm { name, types } => {
+                format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
             }
             Self::TypeMismatch {
                 expected,
@@ -1982,6 +1993,9 @@ impl TypeErrorKind {
             ),
             Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
                 "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
+            )),
+            Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
+                "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
             )),
             Self::TypeMismatch { expected, got, .. } => Some(match (expected.as_str(), got.as_str()) {
                 ("Decimal", "Int") => "convert with `.to_decimal()`, which is exact".into(),

@@ -33,6 +33,6 @@ Still allowed:
 - the same type in each branch, read after them: `if flag: result = "yes" else: result = "no"`, then `return result`;
 - a list that starts as `[]` and grows in a loop: `kept = kept + [item]`.
 
-A match arm's pattern binds a name the same way, so `Ok(v) -> ...` beside `Err(v) -> ...` with two different types is refused too; name each for what it holds, `Ok(count)` and `Err(reason)`.
+A match pattern that binds a name from before the `match` binds it the same way, and is held to the same rule. A name that is new to the `match` belongs to its arms: each arm has its own, so `Ok(v) -> v.length()` beside `Err(v) -> v` is fine with two different types. Only reading that `v` after the `match` is refused (`E0272`), since it could hold either; use it inside the arms, or name each for what it holds, `Ok(count)` and `Err(reason)`.
 
 The rule and the alternatives considered: [the proposal](../docs/proposals/a-local-keeps-one-type-across-a-branch.md).

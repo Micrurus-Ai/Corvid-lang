@@ -28,8 +28,9 @@ declared to return a `String`. The same happened
   way through: a `break` or `continue` between the two left the first value
   for the code after the loop;
 - in a match arm, whose pattern binds a name the same way `=` does
-  (`Some(word) -> ...` binds the `word` from before the `match`), and in two
-  arms of one `match` binding one name to two types (`Ok(v)`, `Err(v)`).
+  (`Some(word) -> ...` binds the `word` from before the `match`);
+- after a `match` whose arms bind one name to two types (`Ok(v)`, `Err(v)`):
+  `return v` read the type of the last arm, whichever arm ran.
 
 A build refused these shapes by name (the native side's guard), so the two
 engines disagreed about the same program.
@@ -41,6 +42,29 @@ that already holds a value can only be given a value of the same type.**
 Outside every such block, binding a name again to another type stays
 allowed, as it always was: nothing can skip that line, so everything after it
 sees the new value.
+
+**A name a match pattern binds that held nothing before the `match` belongs
+to the arms.** Each arm that binds it has its own, of its own type, and the
+arms are not compared, so the common shape stays as it is:
+
+```corvid
+agent size(r: Result<String, Int>) -> Int:
+    return match r:
+        Ok(v) -> v.length()
+        Err(v) -> v
+```
+
+Only a read of such a name outside the arms that bind it (after the `match`,
+or in an arm reached when an earlier arm's guard failed), where the arms gave
+it different types, is refused, with `E0272`:
+
+```text
+[E0272] error: the arms of a `match` above give `v` the types `Int` and `String`, so here it could hold either
+  help: use `v` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`
+```
+
+A later `match` may bind the same name afresh to another type. Binding it with
+`=` outside every block settles it: from there it holds that value.
 
 ```corvid
 agent pick(flag: Bool) -> String:
@@ -122,12 +146,13 @@ does not.
    name would stop overwriting it. A change of meaning for correct programs
    is the rarest kind under the stability page and was not needed.
 3. **Refuse only a name bound before the block** (the first form of option
-   (a)). It misses the loop with `break` and two arms binding one name to two
-   types, where the name is first bound inside the block.
+   (a)). It misses the loop with `break`, where the name is first bound inside
+   the block.
 
 The chosen rule is checked where the checker already records a name's type
 (`local_types`), through one function, `bind_local`, that every `=` binding
-and every pattern binding calls. The blocks around the code are a stack the
+and every pattern binding calls, and one, `read_local`, that every read of a
+name calls. The blocks around the code are a stack the
 `if`, loop and match checks push and pop. No scope is modelled twice.
 
 ## Each kind of block, checked
@@ -140,7 +165,8 @@ and every pattern binding calls. The blocks around the code are a stack the
 | `for`, `while`, name bound before the loop | wrong type on the next pass | refused |
 | `for`, `while`, name first bound in the body, retyped before a `break` or `continue` | wrong type after the loop | refused |
 | a match arm's pattern rebinding a name from before the `match` | wrong type after the `match` | refused |
-| two arms binding one name to two types | wrong type after the `match` | refused |
+| two arms binding one new name to two types, read only in the arms | correct | allowed: each arm has its own |
+| the same name read after that `match` | wrong type | refused, `E0272` |
 | `atomic:` | straight line: nothing leaves it part way but a `?`, which leaves the agent | unchanged, allowed |
 | `try ... else` | an expression; its failure name is new to the fallback | nothing to check |
 | a lambda | its body is one expression; its parameters and the names its patterns bind are its own | nothing to check |
@@ -166,8 +192,7 @@ guard is no longer reached by a program that checks.
 [What may change](../stability.md), "New refusals". Each refused program
 could return, pass or compare a value as a type it was not. Some refused
 programs were correct as run: a branch that gives a name a new type and
-returns at once, or two arms that bind one name to two types that is never
-read after the `match`. The checker cannot tell those from the wrong ones
+returns at once. The checker cannot tell those from the wrong ones
 without the flow analysis set aside above; the fix is to rename, which the
 error says. They are listed in the release note.
 

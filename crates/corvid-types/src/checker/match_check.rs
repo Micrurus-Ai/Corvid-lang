@@ -48,10 +48,11 @@ impl<'a> Checker<'a> {
 
         let mut result_ty: Option<Type> = None;
         let mut arm_types: Vec<(Span, Type)> = Vec::with_capacity(arms.len());
+        self.enter_match();
         for arm in arms {
-            // An arm may not run, so a name its pattern binds again keeps
-            // its type (`branch_bindings.rs`).
-            self.blocks.push(super::branch_bindings::BlockKind::MatchArm);
+            // An arm may not run: a name from before the `match` keeps its
+            // type, and a name new to the arms is each arm's own (`branch_bindings.rs`).
+            self.enter_arm();
             self.check_pattern(&arm.pattern, &scrut_ty);
             if let Some(guard) = &arm.guard {
                 let g_ty = self.check_expr(guard);
@@ -79,7 +80,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let body_ty = self.check_expr_as(&arm.body, expected.or(result_ty.as_ref()));
-            self.blocks.pop();
+            self.leave_arm();
             arm_types.push((arm.body.span(), body_ty.clone()));
             result_ty = Some(match result_ty {
                 None => body_ty,
@@ -128,6 +129,7 @@ impl<'a> Checker<'a> {
             });
         }
 
+        self.leave_match();
         self.pattern_untrusted = outer_pattern;
         self.note_amount_patterns(scrutinee, arms);
         // An arm that propagates a failure with `?` leaves the agent, so

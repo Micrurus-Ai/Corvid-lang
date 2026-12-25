@@ -137,19 +137,73 @@ fn a_name_a_match_arm_binds_with_another_type_is_refused() {
     );
 }
 
+/// A name new to the `match` is each arm's own: two arms may bind it to two
+/// types, and each arm reads its own.
 #[test]
-fn the_same_name_bound_to_two_types_by_two_arms_is_refused() {
-    let found = refusals(
+fn two_arms_may_bind_one_new_name_to_two_types() {
+    checks(
+        "agent size(r: Result<String, Int>) -> Int:
+    return match r:
+        Ok(v) -> v.length()
+        Err(v) -> v + 0
+",
+    );
+    // A later `match` may bind the same name afresh, to another type.
+    checks(
+        "agent size(first: Result<Int, String>, second: Result<String, String>) -> Int:
+    a = match first:
+        Ok(v) -> v
+        Err(e) -> 0
+    b = match second:
+        Ok(v) -> v.length()
+        Err(e) -> e.length()
+    return a + b
+",
+    );
+}
+
+/// The errors of the kind a read outside the arms gets.
+fn read_refusals(src: &str) -> Vec<(String, String)> {
+    check(src)
+        .errors
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            TypeErrorKind::LocalTypeDependsOnArm { name, types } => Some((name, types)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// After the `match`, a name its arms gave two types could hold either:
+/// with `r` an `Err`, `return v` returned the `String`.
+#[test]
+fn a_name_two_arms_gave_two_types_is_refused_after_the_match() {
+    let src = "agent pick(r: Result<Int, String>) -> Int:
+    n = match r:
+        Ok(v) -> 1
+        Err(v) -> 2
+    return v
+";
+    assert_eq!(read_refusals(src), vec![("v".to_string(), "`Int` and `String`".to_string())]);
+    assert!(refusals(src).is_empty(), "the arms themselves are not refused");
+    // Bound again outside every block, it holds one type from there.
+    checks(
         "agent pick(r: Result<Int, String>) -> Int:
+    n = match r:
+        Ok(v) -> 1
+        Err(v) -> 2
+    v = 5
+    return v
+",
+    );
+    // A name the arms gave one type is read after the `match` as before.
+    checks(
+        "agent pick(r: Result<Int, Int>) -> Int:
     n = match r:
         Ok(v) -> 1
         Err(v) -> 2
     return v
 ",
-    );
-    assert_eq!(
-        found,
-        vec![("v".to_string(), "Int".to_string(), "String".to_string(), "match arm".to_string())]
     );
 }
 
