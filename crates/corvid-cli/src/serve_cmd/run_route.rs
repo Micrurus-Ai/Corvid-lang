@@ -109,18 +109,22 @@ pub(super) async fn run_route(
     let response = answer_in_run(&state, &meta, &opened, &named, &raw_query, &headers, body, enforced_actor, fetched_by_a_script, &handler_started).await;
     // A value refused before the handler started ends the run with what
     // was refused and how, as on a built server.
-    let response = if !handler_started.load(std::sync::atomic::Ordering::Acquire) && response.status() == StatusCode::BAD_REQUEST {
-        record_refusal(&opened, response).await
-    } else {
+    let response = if handler_started.load(std::sync::atomic::Ordering::Acquire) {
         response
+    } else {
+        refused_in_run(&opened, response).await
     };
     with_run_header(&state, &opened, response)
 }
 
-/// Record `response`, a refusal answered in the request's run `opened`, as
-/// the run's last event (`corvid_runtime::record_refused_request`), from
-/// the body it sends; the response goes out unchanged.
-async fn record_refusal(opened: &Runtime, response: Response) -> Response {
+/// `response`, answered in the request's run `opened` before its handler or
+/// action started: a value refused with a 400 is recorded as the run's last
+/// event (`corvid_runtime::record_refused_request`), from the body it sends,
+/// as a built server's runner records it. The response goes out unchanged.
+pub(super) async fn refused_in_run(opened: &Runtime, response: Response) -> Response {
+    if response.status() != StatusCode::BAD_REQUEST {
+        return response;
+    }
     let (parts, body) = response.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
         return Response::from_parts(parts, axum::body::Body::empty());
