@@ -1378,18 +1378,19 @@ mod tests {
     #[test]
     fn a_repair_retry_matches_by_its_prompt_and_refused_reply_not_its_words() {
         let reply = serde_json::json!({ "name": "Ana", "age": 969 });
-        let old = crate::prompt_repair_rendered("Who is \"the oldest\"", &reply, "prompt `guess`: at `age`: expected a number between 0 and 150, found 969");
+        let old = crate::prompt_repair_rendered("Who is \"the oldest\"", &reply, crate::RefusedBy::Type, "prompt `guess`: at `age`: expected a number between 0 and 150, found 969");
         let new = crate::prompt_repair_rendered(
             "Who is \"the oldest\"",
             &reply,
+            crate::RefusedBy::Type,
             "prompt `guess`: `age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)",
         );
         assert!(matches_recorded(&old, &new));
         // A prompt's own line endings are allowed for as on any call: a
         // source checked out with CRLF renders its prompt with them, while
         // the retry's fixed text is always written with LF.
-        let old_crlf = crate::prompt_repair_rendered("Who is\r\n\"the oldest\"", &reply, "old words");
-        let new_lf = crate::prompt_repair_rendered("Who is\n\"the oldest\"", &reply, "new words");
+        let old_crlf = crate::prompt_repair_rendered("Who is\r\n\"the oldest\"", &reply, crate::RefusedBy::Type, "old words");
+        let new_lf = crate::prompt_repair_rendered("Who is\n\"the oldest\"", &reply, crate::RefusedBy::Type, "new words");
         assert!(matches_recorded(&old_crlf, &new_lf));
     }
 
@@ -1399,9 +1400,9 @@ mod tests {
     #[test]
     fn a_repair_retry_of_another_prompt_or_reply_and_a_changed_prompt_still_diverge() {
         let reply = serde_json::json!({ "name": "Ana", "age": 969 });
-        let recorded = crate::prompt_repair_rendered("Who is \"the oldest\"", &reply, "old words");
-        let other_prompt = crate::prompt_repair_rendered("Who is \"the youngest\"", &reply, "old words");
-        let other_reply = crate::prompt_repair_rendered("Who is \"the oldest\"", &serde_json::json!({ "name": "Ana", "age": 970 }), "old words");
+        let recorded = crate::prompt_repair_rendered("Who is \"the oldest\"", &reply, crate::RefusedBy::Type, "old words");
+        let other_prompt = crate::prompt_repair_rendered("Who is \"the youngest\"", &reply, crate::RefusedBy::Type, "old words");
+        let other_reply = crate::prompt_repair_rendered("Who is \"the oldest\"", &serde_json::json!({ "name": "Ana", "age": 970 }), crate::RefusedBy::Type, "old words");
         assert!(!matches_recorded(&recorded, &other_prompt));
         assert!(!matches_recorded(&recorded, &other_reply));
         assert!(!matches_recorded(&recorded, "Who is \"the oldest\""));

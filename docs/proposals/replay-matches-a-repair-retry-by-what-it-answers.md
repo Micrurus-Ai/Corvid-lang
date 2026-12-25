@@ -16,6 +16,8 @@ It failed schema validation: {why it was refused}
 Respond again, matching the required schema exactly.
 ```
 
+(Since readiness item 435, a reply a `with judged` guard refused is retried with "A judge refused it: {why}" and "Respond again, with an answer the judge will accept." in place of the last two pieces. The reader accepts both, and the matching below does not depend on which.)
+
 Replay checks every model call against the recording by its prompt name, model, arguments and this text. "Why it was refused" is the decoder's words, and #1311 changed them ("at `age`: expected a number between 0 and 150, found 969" became "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)"). So a trace recorded on an earlier release of a call that was retried stops replaying at the retry, with a divergence, though the program and the model's answers are the same. The [stability promise](../stability.md) says a trace recorded by any release from 0.2.0 on replays on every later one.
 
 ## What decides a retry

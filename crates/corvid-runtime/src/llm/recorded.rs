@@ -584,10 +584,11 @@ mod tests {
     async fn an_answer_recorded_for_a_retry_answers_it_after_its_refusal_is_reworded() {
         let dir = tempfile::tempdir().unwrap();
         let reply = serde_json::json!({ "name": "Ana", "age": 969 });
-        let before = crate::prompt_repair_rendered("Who is the oldest?", &reply, "at `age`: expected a number between 0 and 150, found 969");
+        let before = crate::prompt_repair_rendered("Who is the oldest?", &reply, crate::RefusedBy::Type, "at `age`: expected a number between 0 and 150, found 969");
         let now = crate::prompt_repair_rendered(
             "Who is the oldest?",
             &reply,
+            crate::RefusedBy::Type,
             "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)",
         );
         let line = |asked: &str, answer: serde_json::Value| format!("{}\n", serde_json::json!({ "asked": RecordedAnswers::normalized(asked), "answer": answer }));
@@ -601,9 +602,9 @@ mod tests {
         let answered = answers.call(&request("guess", &now)).await.expect("the recorded retry answers the reworded one");
         assert_eq!(answered.value, serde_json::json!({ "name": "Ana", "age": 96 }));
 
-        let other_reply = crate::prompt_repair_rendered("Who is the oldest?", &serde_json::json!({ "name": "Ana", "age": 970 }), "x");
+        let other_reply = crate::prompt_repair_rendered("Who is the oldest?", &serde_json::json!({ "name": "Ana", "age": 970 }), crate::RefusedBy::Type, "x");
         assert!(matches!(answers.call(&request("guess", &other_reply)).await, Err(RuntimeError::NoRecordedAnswer { .. })));
-        let other_prompt = crate::prompt_repair_rendered("Who is the youngest?", &reply, "x");
+        let other_prompt = crate::prompt_repair_rendered("Who is the youngest?", &reply, crate::RefusedBy::Type, "x");
         assert!(matches!(answers.call(&request("guess", &other_prompt)).await, Err(RuntimeError::NoRecordedAnswer { .. })));
         assert!(matches!(answers.call(&request("guess", "Who is the oldest?!")).await, Err(RuntimeError::NoRecordedAnswer { .. })));
         assert_eq!(answers.call(&request("guess", "Who is the oldest?")).await.unwrap().value, reply);

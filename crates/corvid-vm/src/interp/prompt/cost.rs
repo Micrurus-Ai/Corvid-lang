@@ -4,7 +4,7 @@ use crate::step::{StepAction, StepEvent};
 use crate::value::{value_confidence, Value};
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
-use corvid_runtime::{LlmRequest, TokenUsage};
+use corvid_runtime::{LlmRequest, RefusedBy, TokenUsage};
 use corvid_types::Type;
 
 use super::{PromptCallResult, DEFAULT_COMPLETION_TOKEN_ESTIMATE};
@@ -478,23 +478,24 @@ impl<'ir> Interpreter<'ir> {
         ) {
             Ok(result) => self
                 .apply_judged_guard(prompt, callee_name, result, span)
-                .await,
-            Err(e) => Err(e),
+                .await
+                .map_err(|e| (e, RefusedBy::Judge)),
+            Err(e) => Err((e, RefusedBy::Type)),
         };
 
-        // Structured-output auto-repair (slice 46h): on a typed
-        // decode failure, re-ask with the schema-violation feedback
-        // appended — bounded by `with repair N`. Every attempt is a
+        // Structured-output auto-repair (slice 46h): on an unusable
+        // reply, re-ask saying what refused it (its type, or the judge)
+        // and why — bounded by `with repair N`. Every attempt is a
         // fully traced LLM call (replay reproduces the sequence),
         // and failed attempts still cost: their estimated cost
         // accumulates onto the final result.
-        let (mut last_err, mut wasted_cost) = match first {
+        let (mut last_err, mut refused_by, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
-            Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
+            Err((e, refused_by)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
                 let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
-                (e, wasted)
+                (e, refused_by, wasted)
             }
-            Err(e) => return Err(e),
+            Err((e, _)) => return Err(e),
         };
         let attempts = prompt.repair_attempts.unwrap_or(0);
         let mut failed_value = resp.value;
@@ -502,7 +503,7 @@ impl<'ir> Interpreter<'ir> {
             let InterpErrorKind::UnusableReply(feedback) = &last_err.kind else {
                 return Err(last_err);
             };
-            let retry_rendered = corvid_runtime::prompt_repair_rendered(rendered, &failed_value, feedback);
+            let retry_rendered = corvid_runtime::prompt_repair_rendered(rendered, &failed_value, refused_by, feedback);
             let retry_req = LlmRequest {
                 cache_point: super::cache_point_for(prompt),
                 declared_in: prompt.declared_in.clone(),
@@ -535,20 +536,22 @@ impl<'ir> Interpreter<'ir> {
             ) {
                 Ok(result) => self
                     .apply_judged_guard(prompt, callee_name, result, span)
-                    .await,
-                Err(e) => Err(e),
+                    .await
+                    .map_err(|e| (e, RefusedBy::Judge)),
+                Err(e) => Err((e, RefusedBy::Type)),
             } {
                 Ok(mut result) => {
                     result.cost = super::super::add_spend(result.cost, wasted_cost, span)?;
                     return Ok(result);
                 }
-                Err(e) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
+                Err((e, kind)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
                     let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
                     wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
                     last_err = e;
+                    refused_by = kind;
                 }
-                Err(e) => return Err(e),
+                Err((e, _)) => return Err(e),
             }
         }
         Err(last_err)

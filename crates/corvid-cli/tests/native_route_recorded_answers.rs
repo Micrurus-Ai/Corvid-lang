@@ -48,7 +48,7 @@ const ANSWER: &str = r#"{"asked": "Summarize: \"Buy milk.\"", "answer": "Milk is
 /// item 421).
 fn guess_answers() -> String {
     let refused = serde_json::json!({ "name": "Ana", "age": 969 });
-    let retry = corvid_runtime::prompt_repair_rendered("Who is \"the oldest\"", &refused, "at `age`: expected a number between 0 and 150, found 969");
+    let retry = corvid_runtime::prompt_repair_rendered("Who is \"the oldest\"", &refused, corvid_runtime::RefusedBy::Type, "at `age`: expected a number between 0 and 150, found 969");
     let line = |asked: &str, answer: serde_json::Value| format!("{}\n", serde_json::json!({ "asked": asked, "answer": answer }));
     format!("{}{}", line("Who is \"the oldest\"", refused), line(&corvid_runtime::llm::recorded::RecordedAnswers::normalized(&retry), serde_json::json!({ "name": "Ana", "age": 96 })))
 }

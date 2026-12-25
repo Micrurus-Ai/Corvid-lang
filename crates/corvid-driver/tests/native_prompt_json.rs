@@ -937,6 +937,7 @@ async fn a_judges_guard_asks_the_same_questions_on_both_tiers() {
             // verdict, and the judge again.
             assert_eq!(native_calls.len(), 4, "{native_calls:#?}");
             assert!(native_calls[2].contains("judged guard failed"), "the retry is told why: {native_calls:#?}");
+            assert!(native_calls[2].contains("\n\nA judge refused it: ") && !native_calls[2].contains("schema validation"), "the retry says the judge refused it: {native_calls:#?}");
         }
     }
 }

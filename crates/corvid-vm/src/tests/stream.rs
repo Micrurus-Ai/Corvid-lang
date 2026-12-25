@@ -935,6 +935,110 @@ agent main() -> String:
     assert_eq!(value, Value::String(Arc::from("A clean, anonymous summary.")));
 }
 
+/// Every prompt text a traced run sent a model, in order.
+fn sent_texts(trace: &std::path::Path) -> Vec<(String, String)> {
+    corvid_trace_schema::read_events_from_path(trace)
+        .unwrap()
+        .into_iter()
+        .filter_map(|event| match event {
+            TraceEvent::LlmCall { prompt, rendered, .. } => Some((prompt, rendered.unwrap_or_default())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A reply a judge refused is retried saying the judge refused it, with
+/// the judge's verdict, never that it failed schema validation, which did
+/// not happen. A retry in the words earlier releases wrote for it still
+/// replays.
+#[tokio::test]
+async fn a_judged_refusal_is_retried_saying_the_judge_refused_it() {
+    let src = "\
+prompt summarize(text: String) -> String:
+    with repair 1
+    with judged \"contains no PII\" min 0.9
+    \"Summarize {text}\"
+
+agent main() -> String:
+    return summarize(\"secret data\")
+";
+    let ir = ir_of(src);
+    let dir = tempfile::tempdir().unwrap();
+    let rt = Runtime::builder()
+        .llm(Arc::new(
+            MockAdapter::new("mock-1")
+                .reply("summarize", json!("Bob lives at 12 Elm St."))
+                .reply("__corvid_eval_judge", json!({"score": 0.2})),
+        ))
+        .default_model("mock-1")
+        .trace_to(dir.path())
+        .build();
+    let err = run_agent(&ir, "main", vec![], &rt).await.expect_err("the judge refuses both replies");
+    assert!(format!("{err:?}").contains("judged guard failed"), "{err:?}");
+    let trace = rt.tracer().path().to_path_buf();
+    drop(rt);
+    let sent = sent_texts(&trace);
+    let names: Vec<&str> = sent.iter().map(|(prompt, _)| prompt.as_str()).collect();
+    assert_eq!(names, ["summarize", "__corvid_eval_judge", "summarize", "__corvid_eval_judge"], "{sent:#?}");
+    let retry = &sent[2].1;
+    assert!(
+        retry.starts_with("Summarize \"secret data\"\n\nYour previous response was:\n\"Bob lives at 12 Elm St.\"\n\nA judge refused it: prompt `summarize`: judged guard failed"),
+        "{retry}"
+    );
+    assert!(retry.ends_with("\nRespond again, with an answer the judge will accept."), "{retry}");
+    assert!(!retry.contains("schema"), "the retry does not say schema validation refused it: {retry}");
+
+    // The retry as earlier releases wrote it, with the type's words.
+    let earlier = dir.path().join("earlier.jsonl");
+    let mut events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
+    let mut rewritten = 0;
+    for event in &mut events {
+        if let TraceEvent::LlmCall { rendered: Some(rendered), .. } = event {
+            if rendered.contains("\n\nA judge refused it: ") {
+                *rendered = rendered
+                    .replace("\n\nA judge refused it: ", "\n\nIt failed schema validation: ")
+                    .replace("\nRespond again, with an answer the judge will accept.", "\nRespond again, matching the required schema exactly.");
+                rewritten += 1;
+            }
+        }
+    }
+    assert_eq!(rewritten, 1);
+    corvid_trace_schema::write_events_to_path(&earlier, &events).unwrap();
+    let replay = Runtime::builder().default_model("mock-1").replay_from(&earlier).build();
+    let replayed = run_agent(&ir, "main", vec![], &replay).await.expect_err("the replay fails as the run did");
+    let replayed = format!("{replayed:?}");
+    assert!(replayed.contains("judged guard failed") && !replayed.contains("diverge"), "{replayed}");
+}
+
+/// A reply its type refuses is still retried saying it failed schema
+/// validation, with why.
+#[tokio::test]
+async fn a_reply_its_type_refuses_is_retried_saying_it_failed_schema_validation() {
+    let src = "\
+prompt score(text: String) -> Int:
+    with repair 1
+    \"Score {text}\"
+
+agent main() -> Int:
+    return score(\"great\")
+";
+    let ir = ir_of(src);
+    let dir = tempfile::tempdir().unwrap();
+    let rt = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("mock-1").reply("score", json!("very good"))))
+        .default_model("mock-1")
+        .trace_to(dir.path())
+        .build();
+    run_agent(&ir, "main", vec![], &rt).await.expect_err("the type refuses both replies");
+    let trace = rt.tracer().path().to_path_buf();
+    drop(rt);
+    let sent = sent_texts(&trace);
+    assert_eq!(sent.len(), 2, "{sent:#?}");
+    let retry = &sent[1].1;
+    assert!(retry.starts_with("Score \"great\"\n\nYour previous response was:\n\"very good\"\n\nIt failed schema validation: prompt `score`: "), "{retry}");
+    assert!(retry.ends_with("\nRespond again, matching the required schema exactly."), "{retry}");
+}
+
 #[tokio::test]
 async fn first_chunk_deadline_cancels_the_producer_awaiting_its_tool() {
     let ir = ir_of("tool slow() -> String\nagent chunks() -> Stream<String>:\n    yield slow()\nagent main() -> Stream<String>:\n    return try chunks() timeout 50\n");

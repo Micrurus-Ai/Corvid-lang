@@ -231,7 +231,10 @@ failures error too. The judge call is an ordinary LLM call: traced,
 cost-accounted (the budget checker counts one extra call per
 attempt), and replay-substituted. Guards compose with `with repair
 N` — a below-threshold output re-asks with the judge's verdict, so
-guarded outputs heal until they pass. It is the same judge that
+guarded outputs heal until they pass. The re-ask tells the model a
+judge refused its answer ("A judge refused it: ...") and gives the
+score, the floor and the criteria; it never says the answer failed
+schema validation. It is the same judge that
 powers `assert judged` in evals: one scoring contract from tests to
 production.
 
