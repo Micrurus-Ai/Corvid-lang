@@ -10,14 +10,22 @@
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub use super::arm_scheduler::wait;
 
-/// Whether a tool call may go ahead; see `arm_scheduler::before_tool_call`.
+/// Whether a tool or model call may go ahead; see
+/// `arm_scheduler::before_tool_call` and `arm_scheduler::before_model_call`.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
-pub use super::arm_scheduler::before_tool_call;
+pub use super::arm_scheduler::{before_model_call, before_tool_call};
 
 /// Whether a tool call may go ahead. Where there is no arm scheduler there
 /// are no arms, so every call may.
 #[cfg(any(all(windows, target_arch = "aarch64"), target_family = "wasm"))]
 pub fn before_tool_call(_tool: &str, _reversible: bool) -> bool {
+    true
+}
+
+/// Whether a model call may go ahead. Native code is refused by name where
+/// there is no arm scheduler, so nothing here is cancelled.
+#[cfg(any(all(windows, target_arch = "aarch64"), target_family = "wasm"))]
+pub fn before_model_call(_prompt: &str) -> bool {
     true
 }
 

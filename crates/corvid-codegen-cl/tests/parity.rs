@@ -128,6 +128,8 @@ mod function_values;
 mod outages;
 #[path = "parity/tensors.rs"]
 mod tensors;
+#[path = "parity/rebinding.rs"]
+mod rebinding;
 
 /// Path to the `corvid-test-tools` staticlib. The parity harness links
 /// this into every compiled Corvid binary so `#[tool]`-declared mocks

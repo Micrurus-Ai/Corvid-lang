@@ -135,6 +135,18 @@ fn a_lambda_bound_to_a_name_is_called_by_it() {
     );
 }
 
+/// A lambda bound to a name with no type written, whose calls fix its
+/// parameter's type (a literal and a name bound before it), and one that
+/// calls an agent with its type written.
+#[test]
+fn a_lambda_bound_without_its_type_is_called_by_it() {
+    assert_parity_bool(
+        "agent doubled(n: Int) -> Int:\n    return n * 2\n\n\
+         agent main() -> Bool:\n    mark = \"!\" + \"!\"\n    word = \"a\" + \"b\"\n    loud = text -> text + mark\n    twice: (Int) -> Int = n -> doubled(n)\n    return loud(\"x\") + loud(word) == \"x!!ab!!\" and twice(2) + twice(doubled(1)) == 8\n",
+        true,
+    );
+}
+
 /// A lambda that takes a record and a list and returns a number, and one
 /// that returns a list.
 #[test]
@@ -329,5 +341,15 @@ fn list_methods_with_a_lambda_that_reads_names_around_it() {
         "type Card:\n    owner: String\n    points: Int\n\n\
          agent main() -> Int:\n    owner = \"ana\" + \"\"\n    bonus = 3\n    seen = [\"x\" + \"\"]\n    cards = [Card(\"ana\" + \"\", 2), Card(\"bo\" + \"\", 5), Card(\"ana\" + \"\", 7)]\n    mine = cards.filter(c -> c.owner == owner)\n    raised = mine.map(c -> c.points + bonus)\n    total = raised.fold(bonus, (sum, p) -> sum + p * bonus)\n    some = cards.any(c -> c.owner == owner and c.points > bonus)\n    every = cards.all(c -> c.points > seen.length())\n    named = cards.map(c -> c.owner + owner)\n    flags = 0\n    if some and every:\n        flags = 1000\n    return total * 100 + mine.length() * 10 + named.length() + flags\n",
         5823,
+    );
+}
+
+/// A lambda bound to a name with no type written, called with names bound
+/// after it and before the call, on both tiers.
+#[test]
+fn a_lambda_bound_without_its_type_reads_a_name_bound_before_its_call() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"\"\n    loud = text -> text + mark\n    word = \"a\" + \"b\"\n    size = text -> text.length()\n    other = word + \"z\"\n    return loud(word) == \"ab!\" and size(other) == 3\n",
+        true,
     );
 }

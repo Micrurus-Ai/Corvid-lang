@@ -76,19 +76,61 @@ pub fn current_gate() -> Option<Arc<ArmGate>> {
     CURRENT_GATE.with(|gate| gate.borrow().clone())
 }
 
+/// Make `gate`, a run's own gate, the gate of the code running now on this
+/// thread: the run's own code, outside any arm. Every tool and model call
+/// it makes then asks it, and a group it starts runs inside it, as on the
+/// interpreter, so a person who cancels the run stops it at its next call
+/// (`run_progress_exports::follow`).
+pub(crate) fn set_run_gate(gate: Arc<ArmGate>) {
+    CURRENT_GATE.with(|current| *current.borrow_mut() = Some(gate));
+}
+
 /// Asked before every tool call native code makes, with whether the tool is
-/// reversible. Outside an arm it always says go on. On an arm it asks the
-/// arm's gate: an arm its group cancelled stops here, before the effect,
-/// unless it is past a non-reversible step. A stopped arm gets a
-/// cancellation held in its own slot, and the caller returns zero bits, so
-/// the arm unwinds to its top by ordinary early returns.
+/// reversible. With no gate it always says go on. Otherwise it asks the
+/// gate of the code running: an arm its group cancelled, or a run its
+/// person cancelled, stops here, before the effect, unless it is past a
+/// non-reversible step. A stopped arm gets a cancellation held in its own
+/// slot, and the caller returns zero bits, so it unwinds by ordinary early
+/// returns; the run's own code stops there ([`stop_call`]).
 pub fn before_tool_call(tool: &str, reversible: bool) -> bool {
     let Some(gate) = current_gate() else { return true };
     if gate.before_dispatch(reversible).is_ok() {
         return true;
     }
-    super::outage::hold_cancellation(format!("corvid: `{tool}` was not called: a parallel arm beside this one failed"));
+    stop_call(not_called(&format!("`{tool}` was not called"), gate.stop_cause()));
     false
+}
+
+/// Asked before every model call native code makes: a run its person
+/// cancelled, or an arm its group cancelled, makes no further model call,
+/// as on the interpreter. A model call undoes nothing, so it never crosses
+/// a gate. A stopped call stops as a tool call's does ([`stop_call`]).
+pub fn before_model_call(prompt: &str) -> bool {
+    let Some(gate) = current_gate() else { return true };
+    let Some(cause) = gate.stop_cause() else { return true };
+    stop_call(not_called(&format!("the model was not asked `{prompt}`"), Some(cause)));
+    false
+}
+
+/// Stop the code running now at a call its gate refused. An arm unwinds to
+/// its top by a cancellation held in its own slot. The run's own code
+/// stops there, as at any call that fails outside a `try`: the program
+/// ends, answering its route as the reason requires, so a run its person
+/// cancelled answers the cancelled result (`route_runner_exports::answer_stop`).
+fn stop_call(message: String) {
+    if CURRENT.with(Cell::get).is_null() {
+        super::outage::stop_program(&message, None);
+    }
+    super::outage::hold_cancellation(message);
+}
+
+/// The line a call its gate stopped is held with: what was not done, and
+/// why, in the interpreter's words for the person's cancel.
+fn not_called(what: &str, cause: Option<crate::parallel_group::StopCause>) -> String {
+    match cause {
+        Some(crate::parallel_group::StopCause::PersonStopped) => format!("corvid: {what}: {}", crate::activity::PERSON_STOPPED),
+        _ => format!("corvid: {what}: a parallel arm beside this one failed"),
+    }
 }
 
 /// Waits for `future`: on an arm, by suspending the arm until the scheduler
