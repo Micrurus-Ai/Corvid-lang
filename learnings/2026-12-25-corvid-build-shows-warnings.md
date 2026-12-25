@@ -33,4 +33,4 @@ Before this, `corvid build` printed only errors, so a developer who only built n
 - Every target shows them: `native` (the default), `jobs`, `server`, `wasm`, `cdylib`, `staticlib`, and `web` (for `src/main.cor`).
 - A build that stops for an error shows the warnings beside its errors, as `corvid check` does.
 
-Not covered yet: `corvid run` and `corvid serve` still show no warnings from the checker. Run `corvid check` to see them.
+`corvid run` and `corvid serve` show them too (see the entry of the same day, `corvid run` and `corvid serve` show warnings).
