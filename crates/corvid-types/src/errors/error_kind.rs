@@ -61,6 +61,12 @@ pub enum TypeErrorKind {
     /// binds it, the name is that arm's own and has that arm's type.
     LocalTypeDependsOnArm { name: String, types: String },
 
+    /// A name first bound in a loop body is read after the loop, and a
+    /// `break` or `continue` in the body left it holding a value of
+    /// another type than the body's end gives it. After the loop it could
+    /// hold either. Bound again after the loop, it holds one type.
+    LocalTypeDependsOnLoopExit { name: String, types: String },
+
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
         expected: String,
@@ -987,6 +993,7 @@ impl TypeErrorKind {
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnArm { .. } => "E0272",
+            Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1227,6 +1234,9 @@ impl TypeErrorKind {
             }
             Self::LocalTypeDependsOnArm { name, types } => {
                 format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
+            }
+            Self::LocalTypeDependsOnLoopExit { name, types } => {
+                format!("a `break` or `continue` in the loop above leaves `{name}` with the types {types}, so here it could hold either")
             }
             Self::TypeMismatch {
                 expected,
@@ -1996,6 +2006,9 @@ impl TypeErrorKind {
             )),
             Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
                 "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
+            )),
+            Self::LocalTypeDependsOnLoopExit { name, .. } => Some(format!(
+                "give the value bound after the `break` or `continue` its own name, or bind `{name}` again after the loop before reading it"
             )),
             Self::TypeMismatch { expected, got, .. } => Some(match (expected.as_str(), got.as_str()) {
                 ("Decimal", "Int") => "convert with `.to_decimal()`, which is exact".into(),
