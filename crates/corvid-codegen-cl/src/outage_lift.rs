@@ -292,7 +292,7 @@ impl Lifter<'_> {
                 // checked is still lifted first, below.
                 let written_in = list_transform(*kind)
                     && args.last().is_some_and(|function| matches!((&function.kind, &function.ty),
-                        (Lambda { params, body }, corvid_types::Type::Function { params: takes, .. })
+                        (Lambda { params, body, .. }, corvid_types::Type::Function { params: takes, .. })
                             if params.len() == takes.len() && !self.checked_lift(body)));
                 let last = args.len().saturating_sub(1);
                 for (index, arg) in args.iter_mut().enumerate() {
@@ -320,7 +320,7 @@ impl Lifter<'_> {
                 // which the expansion hoists and tests as any call, so its
                 // outage unwinds out of the loop at the item that failed.
                 let inline = match &function.kind {
-                    IrExprKind::Lambda { params, body } => {
+                    IrExprKind::Lambda { params, body, .. } => {
                         let body = match &body.kind {
                             Outage(corvid_ir::IrOutage::Checked(call)) => call.as_ref(),
                             _ => body.as_ref(),
@@ -480,6 +480,7 @@ impl Lifter<'_> {
             idempotency_key_param: None,
             body,
             span,
+            source_hash: None,
             borrow_sig: None,
         });
         (id, name)

@@ -190,6 +190,7 @@ mod tests {
                 span: span(),
             },
             span: span(),
+            source_hash: None,
             borrow_sig: None,
         }
     }

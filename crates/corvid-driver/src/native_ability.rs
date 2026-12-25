@@ -2386,6 +2386,7 @@ agent main() -> String:
                     span,
                 },
                 span,
+                source_hash: None,
                 borrow_sig: Some(vec![]),
             }],
             evals: vec![],

@@ -14,9 +14,13 @@
 //!
 //! A function's parameters are named as the interpreter names them, by the
 //! value itself: the table of names holds, for the code of every function
-//! value the program makes, its parameters' names (a count, then three
-//! words each: the code, and where and how long the JSON array of names
-//! is). The definition is finished from them with
+//! value the program makes, what the compiler knows of it (a count, then
+//! three words each: the code, and where and how long its JSON is). The
+//! JSON is `{"names": [...], "source": hash or null, "captures": bool}`:
+//! its parameters' names, the hash of its source text and whether it
+//! captures a value, which name it in a durable job's journal as the
+//! interpreter names it (`crate::prompt_functions::journal_name`). The
+//! definition is finished from the names with
 //! `crate::prompt_functions::definition`, as the interpreter's is.
 //!
 //! An argument is read with the decoder a typed reply uses, by the same
@@ -31,7 +35,7 @@ use super::strings::{borrow_corvid_string, read_corvid_string};
 use super::typed_json::{native_answer_from_model_reply, NativeAnswer};
 use crate::abi::CorvidString;
 use crate::llm::LlmResponse;
-use crate::prompt_functions::{ConversationStop, PromptFunctions, RunsBlocking};
+use crate::prompt_functions::{journal_name, ConversationStop, JournalNames, PromptFunctions, RunsBlocking};
 use serde_json::Value;
 use std::ffi::c_void;
 
@@ -53,6 +57,8 @@ struct Function {
     parameters: Vec<Parameter>,
     adapter: Adapter,
     value: i64,
+    /// What names it in a durable job's journal, or why nothing can.
+    journal_name: Result<String, String>,
 }
 
 /// An argument read for a call that has not run yet: released if the call
@@ -125,11 +131,12 @@ impl<'a> NativeFunctions<'a> {
             let value = row[4];
             // A function value's first word is its code.
             let code = unsafe { *(value as *const i64) };
-            let names = unsafe { parameter_names(row[5] as *const i64, code) }
-                .filter(|names| names.len() == schemas.len())
+            let known = unsafe { function_value(row[5] as *const i64, code) }
+                .filter(|known| known.names.len() == schemas.len())
                 .ok_or_else(|| format!("a function given for `{name}` has no parameter names to show the model"))?;
-            definitions.push(crate::prompt_functions::definition(&name, names.into_iter().zip(schemas)));
-            functions.push(Function { name, parameters, adapter, value });
+            let journal_name = journal_name(known.source.as_deref(), known.captures);
+            definitions.push(crate::prompt_functions::definition(&name, known.names.into_iter().zip(schemas)));
+            functions.push(Function { name, parameters, adapter, value, journal_name });
         }
         Ok(Self { state, model, declared, definitions, functions })
     }
@@ -150,8 +157,11 @@ impl PromptFunctions for NativeFunctions<'_> {
         &self.definitions
     }
 
-    fn journal_names(&self) -> Result<Vec<String>, String> {
-        Err(DURABLE_NOT_BUILT.into())
+    fn journal_names(&self) -> Result<JournalNames, String> {
+        // Native code never gave the names an earlier release gave; a job
+        // saved under one is refused by the journal, by name.
+        let names = self.functions.iter().map(|function| function.journal_name.clone()).collect::<Result<_, _>>()?;
+        Ok(JournalNames { names, earlier: None })
     }
 
     fn read_argument(&self, function: &str, index: usize, raw: &Value) -> Result<Argument, String> {
@@ -188,12 +198,12 @@ impl RunsBlocking for NativeFunctions<'_> {
     }
 }
 
-/// The names of the parameters of the function value whose code is `code`,
+/// What the compiler knows of the function value whose code is `code`,
 /// from the program's table of them at `table`.
 ///
 /// # Safety
 /// `table` is a table of function value names as this module lays it out.
-unsafe fn parameter_names(table: *const i64, code: i64) -> Option<Vec<String>> {
+unsafe fn function_value(table: *const i64, code: i64) -> Option<FunctionValue> {
     let count = usize::try_from(unsafe { *table }).ok()?;
     (0..count).find_map(|index| unsafe {
         let row = table.add(1 + index * 3);
@@ -205,10 +215,13 @@ unsafe fn parameter_names(table: *const i64, code: i64) -> Option<Vec<String>> {
     })
 }
 
-/// The refusal for a function-calling prompt in a durable job, until a
-/// conversation's journal is named alike on both engines.
-pub(crate) const DURABLE_NOT_BUILT: &str =
-    "a function-calling prompt inside a durable job runs on the interpreter only for now; run the job with `corvid run`";
+/// What the compiler knows of one function value, from the table of names.
+#[derive(serde::Deserialize)]
+struct FunctionValue {
+    names: Vec<String>,
+    source: Option<String>,
+    captures: bool,
+}
 
 /// How a built program says a conversation broke one of its rules: the
 /// words the interpreter's error gives (`call dispatch failed: ...`).

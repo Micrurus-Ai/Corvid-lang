@@ -114,8 +114,8 @@ fn names_table(module: &mut ObjectModule, runtime: &RuntimeFuncs, span: Span) ->
 
 /// Defines the table of function value names, once every function is
 /// compiled, when a prompt used it. It is a count, then three words per
-/// function value: its code, and where and how long the JSON array of
-/// its parameter names is (`corvid_runtime::ffi_bridge::prompt_functions_native`
+/// function value: its code, and where and how long the JSON of what a
+/// prompt needs to know of it is ([`super::runtime::FunctionValueName`]) (`corvid_runtime::ffi_bridge::prompt_functions_native`
 /// reads it).
 pub(super) fn define_names_table(module: &mut ObjectModule, runtime: &RuntimeFuncs) -> Result<(), CodegenError> {
     let Some(table) = runtime.function_names_table.get() else {
@@ -128,8 +128,8 @@ pub(super) fn define_names_table(module: &mut ObjectModule, runtime: &RuntimeFun
     let mut bytes = vec![0u8; pool_start];
     bytes[..8].copy_from_slice(&(entries.len() as u64).to_le_bytes());
     let mut places = Vec::with_capacity(entries.len());
-    for (index, (_, names)) in entries.iter().enumerate() {
-        let text = serde_json::to_string(names).expect("names are text");
+    for (index, (_, known)) in entries.iter().enumerate() {
+        let text = known.to_json();
         let at = header + index * row;
         places.push((at, bytes.len()));
         bytes[at + 16..at + 24].copy_from_slice(&(text.len() as u64).to_le_bytes());
