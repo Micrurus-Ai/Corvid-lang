@@ -75,11 +75,7 @@ impl<'a> Checker<'a> {
                 };
                 if !value_ty.is_assignable_to(&local_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&local_ty),
-                            got: self.type_name(&value_ty),
-                            context: format!("assignment to `{}`", name.name),
-                        },
+                        self.mismatch(&local_ty, &value_ty, format!("assignment to `{}`", name.name)),
                         value.span(),
                     ));
                 }
@@ -115,6 +111,10 @@ impl<'a> Checker<'a> {
                             Some(operand) => TypeError::new(
                                 TypeErrorKind::OperandWithoutSource { expected: self.type_name(&expected) },
                                 operand,
+                            ),
+                            None if self.only_effects_differ(&expected, &got) => TypeError::new(
+                                self.mismatch(&expected, &got, "the value returned".into()),
+                                *span,
                             ),
                             None => TypeError::new(
                                 TypeErrorKind::ReturnTypeMismatch {
@@ -509,11 +509,7 @@ impl<'a> Checker<'a> {
                         }
                         if !value_ty.is_assignable_to(&target_ty) {
                             self.errors.push(TypeError::new(
-                                TypeErrorKind::TypeMismatch {
-                                    expected: self.type_name(&target_ty),
-                                    got: self.type_name(&value_ty),
-                                    context: "assignment target".into(),
-                                },
+                                self.mismatch(&target_ty, &value_ty, "assignment target".into()),
                                 value.span(),
                             ));
                         }
@@ -531,11 +527,7 @@ impl<'a> Checker<'a> {
                 };
                 if !result_ty.is_assignable_to(&target_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&target_ty),
-                            got: self.type_name(&result_ty),
-                            context: "assignment target".into(),
-                        },
+                        self.mismatch(&target_ty, &result_ty, "assignment target".into()),
                         value.span(),
                     ));
                 }

@@ -85,11 +85,7 @@ impl<'a> Checker<'a> {
                 let got = self.type_ref_to_type(&mock_param.ty);
                 if expected != got {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&expected),
-                            got: self.type_name(&got),
-                            context: format!("mock `{written}` parameter `{}`", mock_param.name.name),
-                        },
+                        self.mismatch(&expected, &got, format!("mock `{written}` parameter `{}`", mock_param.name.name)),
                         mock_param.span,
                     ));
                 }
@@ -98,11 +94,7 @@ impl<'a> Checker<'a> {
             let got = self.type_ref_to_type(&m.return_ty);
             if expected != got {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::TypeMismatch {
-                        expected: self.type_name(&expected),
-                        got: self.type_name(&got),
-                        context: format!("mock `{written}` return type"),
-                    },
+                    self.mismatch(&expected, &got, format!("mock `{written}` return type")),
                     m.return_ty.span(),
                 ));
             }

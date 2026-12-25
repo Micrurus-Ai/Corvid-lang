@@ -318,11 +318,7 @@ impl<'a> Checker<'a> {
             let got = self.check_expr_as(arg, Some(param));
             if !got.is_assignable_to(param) {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::TypeMismatch {
-                        expected: self.type_name(&param),
-                        got: self.type_name(&got),
-                        context: format!("argument to `Tensor.{method}`"),
-                    },
+                    self.mismatch(&param, &got, format!("argument to `Tensor.{method}`")),
                     arg.span(),
                 ));
             }
@@ -528,7 +524,7 @@ impl<'a> super::Checker<'a> {
         let (scored, rescored) = reranked_item(&item);
         let text_ty = self.check_expr_as(
             text,
-            Some(&Type::Function { params: vec![scored.clone()], ret: Box::new(Type::String), effect: corvid_ast::Effect::Safe }),
+            Some(&Type::Function { params: vec![scored.clone()], ret: Box::new(Type::String), effect: corvid_ast::Effect::Safe, has_effects: true }),
         );
         match &text_ty {
             Type::Function { params, ret, .. } => {

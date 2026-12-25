@@ -56,16 +56,13 @@ impl<'a> Checker<'a> {
             param_tys.push(ty);
         }
 
+        let outer_calls_value = std::mem::replace(&mut self.calls_value_with_effects, false);
         let ret_ty = match &expected_fn {
             Some((_, expected_ret)) if !matches!(expected_ret, Type::Unknown) => {
                 let body_ty = self.check_expr_as(body, Some(expected_ret));
                 if !body_ty.is_assignable_to(expected_ret) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&expected_ret),
-                            got: self.type_name(&body_ty),
-                            context: "lambda body".into(),
-                        },
+                        self.mismatch(&expected_ret, &body_ty, "lambda body".into()),
                         body.span(),
                     ));
                 }
@@ -74,10 +71,33 @@ impl<'a> Checker<'a> {
             _ => self.check_expr(body),
         };
 
+        // Whether the lambda does something outside itself. A lambda
+        // around this one that calls a value with effects is read as
+        // doing so too, though it may only build this one: the safe side.
+        let calls_value = self.calls_value_with_effects;
+        self.calls_value_with_effects = outer_calls_value || calls_value;
+        let mut has_effects = false;
+        if let Some((what, at)) = self.lambda_effects(body, calls_value) {
+            match expected {
+                // Written where a function type takes it, `guarded(fn (x)
+                // -> drain(x))`: said here, naming the call, and the lambda
+                // read as fitting so the same refusal is not said twice.
+                Some(Type::Function { has_effects: false, .. }) => {
+                    let expected_name = self.type_name(expected.expect("matched"));
+                    self.errors.push(TypeError::new(
+                        TypeErrorKind::FunctionValueHasEffects { expected: expected_name, context: String::new(), what: Some(what) },
+                        at,
+                    ));
+                }
+                _ => has_effects = true,
+            }
+        }
+
         Type::Function {
             params: param_tys,
             ret: Box::new(ret_ty),
             effect: Effect::Safe,
+            has_effects,
         }
     }
 }

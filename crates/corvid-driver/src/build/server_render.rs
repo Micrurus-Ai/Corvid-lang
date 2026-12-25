@@ -1958,7 +1958,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
         }}
         Ok(Ok(Some((code, refusal)))) => {{
-            return match refusal_status(code) {{
+            let mut response = match refusal_status(code) {{
                 Some(status) => complete(state, &method_text, &path, status, "application/json", refusal, request_id, started),
                 // A refusal with a status of its own (an input sent as a
                 // type the action does not read, a grant that does not
@@ -1978,6 +1978,13 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
                     error_response(state, 500, &method_text, &path, "handler_failed", HANDLER_FAILED_DETAIL, request_id, started)
                 }}
             }};
+            // A refusal after the runner announced its run names that run,
+            // as any route's answer does, and as `corvid serve` names it.
+            let run = tokio::task::spawn_blocking(move || run_rx.recv_timeout(Duration::from_secs(5)).ok().flatten()).await.ok().flatten();
+            if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
+                response.headers_mut().insert("corvid-run", value);
+            }}
+            return response;
         }}
         Ok(_) => {{}}
     }}

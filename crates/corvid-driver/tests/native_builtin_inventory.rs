@@ -128,10 +128,11 @@ fn probe(receiver: &Type, name: &str, params: &[Type], ret: &Type) -> Result<Str
 fn settled(ty: &Type) -> Type {
     match ty {
         Type::Unknown => Type::Int,
-        Type::Function { params, ret, effect } => Type::Function {
+        Type::Function { params, ret, effect, has_effects } => Type::Function {
             params: params.iter().map(settled).collect(),
             ret: Box::new(settled(ret)),
             effect: effect.clone(),
+            has_effects: *has_effects,
         },
         Type::List(inner) => Type::List(Box::new(settled(inner))),
         Type::Option(inner) => Type::Option(Box::new(settled(inner))),
