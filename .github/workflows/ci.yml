@@ -398,8 +398,8 @@ jobs:
         # model, and say alike that undo cannot put the row back yet.
         run: cargo test --locked -p corvid-cli --features local-models --test a_reversible_action_with_an_embedding_row_runs
 
-      - name: cargo test -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers (migrations, the start check and a numbered key on PostgreSQL)
-        run: cargo test --locked -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers
+      - name: cargo test -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers --test undoing_a_delete_on_a_numbered_table (migrations, the start check, a numbered key and undoing a delete on one, on PostgreSQL)
+        run: cargo test --locked -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers --test undoing_a_delete_on_a_numbered_table
 
       - name: cargo test -p corvid-runtime --lib tables (the connection pool on PostgreSQL)
         run: cargo test --locked -p corvid-runtime --lib tables
