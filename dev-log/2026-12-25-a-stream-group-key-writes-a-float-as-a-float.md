@@ -44,8 +44,9 @@ A built program does not run `split_by`: `corvid-driver/src/native_ability.rs` r
 
 ## Tested
 
-- `cargo test -p corvid-vm --lib -- split_by` in WSL: see the pull request. The new test `split_by_a_float_field_groups_values_that_are_equal` failed before the change (four groups: `-0.0` apart from `0.0`) and passes after.
-- `cargo test -p corvid-vm --lib` (map keys included): see the pull request.
+- `cargo test -p corvid-vm --lib -- split_by` in WSL with the fix taken out: the new test `split_by_a_float_field_groups_values_that_are_equal` failed (`["a", "e", "b", "c", "d"]`: four groups, `-0.0` apart from `0.0`); the existing `split_by` test passed.
+- `cargo test -p corvid-vm --lib` in WSL with the fix: 346 passed, 0 failed, 1 ignored. This includes the new test, the existing `split_by` test and `map_key`'s tests.
+- The learnings example was not run on its own; it is the same program shape as the new test.
 
 ## Not tested
 
