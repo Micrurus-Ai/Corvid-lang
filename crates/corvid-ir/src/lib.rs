@@ -21,6 +21,7 @@ mod native_table;
 pub use native_table::table_not_native;
 pub use secret_types::{holds, holds_secret};
 mod type_visit;
+pub mod specialize;
 mod provider_cache;
 mod stream_answer;
 pub use stream_answer::streamed_item;
