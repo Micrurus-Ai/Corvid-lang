@@ -149,6 +149,36 @@ impl<'a> Checker<'a> {
         if import.required_constraints.is_empty() {
             return;
         }
+        // Each exported agent's effects, by the analysis an agent's own
+        // constraints are held to: through the calls it makes by name, as
+        // a method and into the modules it imports. The module's summary,
+        // made when it was loaded, follows neither of the last two.
+        let profiles: Vec<(String, ComposedProfile)> = match self.root_imports {
+            Some(root) => {
+                let registry = super::module_effect_registry(module, root.all_modules, root.config);
+                let there = crate::effects::CostImports { all_modules: root.all_modules, here: module.imports.clone(), config: root.config };
+                crate::effects::analyze_effects_with_imports(
+                    &module.file,
+                    &module.resolved,
+                    &registry,
+                    Some(&there),
+                    crate::effects::module_method_calls(module),
+                )
+                .into_iter()
+                .filter(|summary| module.exports.contains_key(&summary.agent_name))
+                .map(|summary| (summary.agent_name, summary.composed))
+                .collect()
+            }
+            None => module
+                .semantic_summary
+                .agents
+                .values()
+                .map(|summary| {
+                    let dimensions = summary.composed_dimensions.iter().map(|(name, value)| (name.clone(), value.clone()));
+                    (summary.name.clone(), ComposedProfile { dimensions: dimensions.collect::<HashMap<_, _>>(), effect_names: Vec::new() })
+                })
+                .collect(),
+        };
         let effect_decls = module
             .file
             .decls
@@ -159,22 +189,16 @@ impl<'a> Checker<'a> {
             })
             .collect::<Vec<_>>();
         let registry = EffectRegistry::from_decls(&effect_decls);
-        for summary in module.semantic_summary.agents.values() {
-            let profile = ComposedProfile {
-                dimensions: summary
-                    .composed_dimensions
-                    .iter()
-                    .map(|(name, value)| (name.clone(), value.clone()))
-                    .collect::<HashMap<_, _>>(),
-                effect_names: Vec::new(),
-            };
+        let mut profiles = profiles;
+        profiles.sort_by(|a, b| a.0.cmp(&b.0));
+        for (name, profile) in profiles {
             for violation in registry.check_constraints(&profile, &import.required_constraints) {
                 let message = violation.to_string();
                 self.errors.push(TypeError::with_guarantee(
                     TypeErrorKind::EffectConstraintViolation {
                         agent: format!(
                             "import `{}` exported agent `{}`",
-                            import.module, summary.name
+                            import.module, name
                         ),
                         dimension: violation.dimension,
                         message,

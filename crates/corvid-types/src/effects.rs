@@ -708,7 +708,7 @@ pub use grounded::{
 };
 pub use trust::{effect_requires_approval, effect_row_trust_requires_approval};
 pub use method_calls::MethodCalls;
-pub(crate) use method_calls::{method_agents, method_call_target, method_decl, MethodDecl};
+pub(crate) use method_calls::{agent_decl, method_agents, method_call_target, method_decl, module_method_calls, MethodDecl};
 
 #[cfg(test)]
 mod tests {
