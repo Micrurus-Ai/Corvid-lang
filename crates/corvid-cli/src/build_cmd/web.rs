@@ -112,13 +112,16 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
     }
     let source = fs::read_to_string(&main)?;
     let config = corvid_driver::load_corvid_config_for(&main);
-    let ir = corvid_driver::compile_to_ir_with_config_at_path(&source, &main, config.as_ref())
-        .map_err(|errors| {
-            anyhow::anyhow!(
-                "{}",
-                corvid_driver::render_all_pretty(&errors, &entry, &source)
-            )
-        })?;
+    // Compiled as `corvid check` checks it, so the bundle shows the same
+    // warnings for the application.
+    let (checked, ir) = corvid_driver::compile_checked_at_path(&source, &main, config.as_ref());
+    crate::commands::misc::show_warnings(&checked.warnings, &entry, &source);
+    let ir = ir.ok_or_else(|| {
+        anyhow::anyhow!(
+            "{}",
+            corvid_driver::render_all_pretty(&checked.diagnostics, &entry, &source)
+        )
+    })?;
     if ir.servers.is_empty() && entry_components.len() == 1 {
         use std::io::Write;
         let component = &entry_components[0];
