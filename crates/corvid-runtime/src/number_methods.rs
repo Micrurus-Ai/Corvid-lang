@@ -67,9 +67,28 @@ pub fn int_pow(base: i64, exponent: i64) -> Result<i64, String> {
 /// in its place would spread through everything computed from it.
 pub fn float_sqrt(x: f64) -> Result<f64, String> {
     if x < 0.0 {
-        return Err(format!("sqrt() of a negative number ({x}) — a silent NaN would poison downstream arithmetic"));
+        return Err(format!("sqrt() of a negative number ({}) — a silent NaN would poison downstream arithmetic", float_text(x)));
     }
     Ok(x.sqrt())
+}
+
+/// What a run stops with when a `Float` cannot become an `Int`:
+/// `to_int_truncated()`, `floor()`, `ceil()` and `round()` on a value past
+/// the `Int` range, or one that is not a finite number. The one sentence
+/// for the interpreter and a built program, which stops with it as an
+/// arithmetic failure (`ffi_bridge::outage`, kind 4).
+pub const FLOAT_TO_INT_FAILURE: &str = "a Float outside the Int range, or not a finite number, cannot become an Int";
+
+/// A whole `Float` (already truncated, floored, ceiled or rounded) as an
+/// `Int`, or [`FLOAT_TO_INT_FAILURE`]. `2^63` is a `Float` while the
+/// largest `Int` rounds up to it, so the upper end is excluded; ordered
+/// comparisons refuse NaN and both infinities, as a built program's do.
+pub fn float_to_int(whole: f64) -> Result<i64, &'static str> {
+    if whole >= i64::MIN as f64 && whole < -(i64::MIN as f64) {
+        Ok(whole as i64)
+    } else {
+        Err(FLOAT_TO_INT_FAILURE)
+    }
 }
 
 #[cfg(test)]
@@ -88,6 +107,16 @@ mod tests {
         assert_eq!(float_pow(0.0, -1.0).unwrap_err(), "pow() of zero to a negative power is division by zero: `0.0.pow(-1.0)`");
         assert_eq!(float_pow(10.0, 400.0).unwrap_err(), "pow() overflows: `10.0.pow(400.0)` does not fit in a Float");
         assert_eq!(float_pow(-10.0, 401.0).unwrap_err(), "pow() overflows: `(-10.0).pow(401.0)` does not fit in a Float");
+    }
+
+    #[test]
+    fn a_float_becomes_an_int_only_inside_the_int_range() {
+        assert_eq!(float_to_int(-3.0), Ok(-3));
+        assert_eq!(float_to_int(i64::MIN as f64), Ok(i64::MIN));
+        for refused in [9223372036854775808.0, -9223372036854777856.0, 1e300, f64::NAN, f64::INFINITY] {
+            assert_eq!(float_to_int(refused), Err(FLOAT_TO_INT_FAILURE), "{refused:?}");
+        }
+        assert_eq!(float_sqrt(-4.0).unwrap_err(), "sqrt() of a negative number (-4.0) — a silent NaN would poison downstream arithmetic");
     }
 
     #[test]

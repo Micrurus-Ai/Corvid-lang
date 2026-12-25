@@ -133,3 +133,15 @@ fn float_remainder_is_exact_on_both_tiers() {
     let tiny: f64 = words[6].parse().expect("a number");
     assert!(tiny.is_finite() && (0.0..1e-10).contains(&tiny), "1e308 % 1e-10 is a finite remainder below the divisor, got {text}");
 }
+
+/// A `Float` is written the same way on both tiers, always with a point:
+/// a very large or very small one with an exponent (`1.0e300`), where
+/// `1e300` was 301 digits, and every value reads back as itself. Values
+/// between `0.0001` and `1e16` are written out, as before.
+#[test]
+fn a_large_or_small_float_is_written_short_and_reads_back_on_both_tiers() {
+    let text = assert_parity_text(
+        "agent f() -> String:\n    big = 1e300\n    tiny = 0.00000025\n    edge = 1e16\n    below = 1e15\n    written = big.to_string() + \" \" + (0.0 - big).to_string() + \" \" + tiny.to_string() + \" \" + edge.to_string() + \" \" + below.to_string() + \" \" + 1.5.to_string() + \" \" + 0.0001.to_string()\n    back = written.split(\" \")\n    same = back[0].parse_float().unwrap_or(0.0) == big and back[2].parse_float().unwrap_or(0.0) == tiny\n    if same:\n        return written + \" true\"\n    return written + \" false\"\n",
+    );
+    assert_eq!(text, "1.0e300 -1.0e300 2.5e-7 1.0e16 1000000000000000.0 1.5 0.0001 true");
+}

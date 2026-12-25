@@ -133,15 +133,16 @@ fn float_entry_that_divides_zero_by_zero_stops() {
 }
 
 /// A printed `Float` reads as one on both tiers: `2.0`, never `2`, the
-/// form `to_string()` writes, and a large one in full, never cut short.
+/// form `to_string()` writes, and a very large one short, with an
+/// exponent and a point (`1.0e300`), where it was 301 digits.
 #[test]
-fn a_printed_float_keeps_its_point_and_every_digit_on_both_tiers() {
-    // Corvid has no exponent literal: 1e300 is written out.
+fn a_printed_float_keeps_its_point_and_a_large_one_is_short_on_both_tiers() {
     let large = format!("1{}.0", "0".repeat(300));
     for (value, printed) in [
-        ("2.0", "2.0".to_string()),
-        ("0.1", "0.1".to_string()),
-        (large.as_str(), corvid_runtime::number_text::float_to_string(1e300)),
+        ("2.0", "2.0"),
+        ("0.1", "0.1"),
+        (large.as_str(), "1.0e300"),
+        ("1e300", "1.0e300"),
     ] {
         let src = format!("agent n() -> Float:\n    return {value}\n");
         let ir = ir_of(&src);
@@ -158,7 +159,6 @@ fn a_printed_float_keeps_its_point_and_every_digit_on_both_tiers() {
         let (out, _) = compile_and_run(&src, &[]);
         assert_eq!(out.trim(), printed, "native code prints `{value}`");
     }
-    assert!(corvid_runtime::number_text::float_to_string(1e300).len() > 300);
 }
 
 #[test]

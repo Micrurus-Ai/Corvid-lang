@@ -1332,7 +1332,7 @@ agent root(x: Float) -> Float:
         assert_eq!(call("square", "[3]"), (CorvidCallStatus::Ok, Some("10".to_string())), "the host is still running");
         let (status, text) = call("root", "[-4.0]");
         assert_eq!(status, CorvidCallStatus::RuntimeError);
-        assert!(text.as_deref().unwrap_or("").contains("sqrt() of a negative number (-4)"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("sqrt() of a negative number (-4.0)"), "{text:?}");
         assert_eq!(call("root", "[6.25]"), (CorvidCallStatus::Ok, Some("2.5".to_string())));
         std::mem::forget(lib);
     }
@@ -1455,7 +1455,7 @@ agent whole(x: Float) -> Int:
         };
         let (status, text) = call("[1e300]");
         assert_eq!(status, CorvidCallStatus::RuntimeError);
-        assert!(text.as_deref().unwrap_or("").contains("within Int range"), "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains(corvid_runtime::number_methods::FLOAT_TO_INT_FAILURE), "{text:?}");
         assert_eq!(call("[1.5]"), (CorvidCallStatus::Ok, Some("1501".to_string())), "the host is still running");
         std::mem::forget(lib);
     }
@@ -2195,7 +2195,7 @@ agent squared_echo(x: Float) -> Float:
             );
             (status, (!result.is_null()).then(|| load_string(result)))
         };
-        let overflow = "Float overflow: `1e200 * 1e200` does not fit in a Float";
+        let overflow = "Float overflow: `1.0e200 * 1.0e200` does not fit in a Float";
         let (status, text) = call("squared_json", "[1e200]");
         assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
         assert!(text.as_deref().unwrap_or("").contains(overflow), "{text:?}");

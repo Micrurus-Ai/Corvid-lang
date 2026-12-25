@@ -106,9 +106,14 @@ agent conversions() -> Result<String, String>:
     return Ok(count_text)
 ```
 
-Float-to-string rendering always shows a decimal point or exponent
-(`42.0` renders as `"42.0"`, never `"42"`) so string output — which
-feeds LLM prompts and JSON — stays visibly typed.
+Float-to-string rendering always shows a decimal point
+(`42.0` renders as `"42.0"`, never `"42"`) so string output stays
+visibly typed. A `Float` from `0.0001` up to `1e16` is written out; a
+larger or smaller one is written with an exponent, keeping the point:
+`1e300.to_string()` is `"1.0e300"`, `0.00000025.to_string()` is
+`"2.5e-7"`. The text is always the shortest that reads back as the same
+number, so `x.to_string().parse_float()` gives `x` again, and the
+interpreter and a built program write the same text.
 
 The math methods live on the same table, under the same
 always-checked rule — `abs` on the minimum Int traps, `pow` traps
@@ -143,7 +148,7 @@ Integer arithmetic is checked by default. Arithmetic written entirely as constan
 
 | Operation | Stops when | The run stops with |
 | --- | --- | --- |
-| `+`, `-`, `*`, `/` | the answer is past the largest `Float` | ``Float overflow: `1e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)`` |
+| `+`, `-`, `*`, `/` | the answer is past the largest `Float` | ``Float overflow: `1.0e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)`` |
 | `/` | the divisor is zero, `0.0 / 0.0` included | ``division by zero: `1.0 / 0.0` `` |
 | `%` | the divisor is zero | ``modulo by zero: `5.5 % 0.0` `` |
 | `pow` | a negative base to a fractional power | ``pow() of a negative number to a fractional power has no real answer: `(-1.0).pow(0.5)` `` |
