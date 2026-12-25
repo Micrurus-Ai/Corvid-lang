@@ -59,6 +59,31 @@ pub struct OutagePlan {
     /// can fail (library failures LF-3c). A refinement on a type it does
     /// not constrain is counted too, which costs only a test.
     refined_constructors: HashSet<DefId>,
+    /// The agents compiled to hold a stop as a library's code does: each
+    /// calc a `show_each` draws its rows with, and every function it
+    /// reaches (docs/proposals/one-row-that-cannot-be-shown.md). A stop in
+    /// one is held only while a row is drawn; anywhere else it ends the
+    /// program as before.
+    held: HashSet<DefId>,
+    /// Each function that draws one row of a `show_each`
+    /// (`shown_rows`), with the name of the calc it calls. Its call of the
+    /// calc is not tested: the function takes a held stop itself.
+    pub row_draws: HashMap<DefId, String>,
+    /// The agent being planned, expanded or lowered now, which decides
+    /// whether a stop in it is held ([`OutagePlan::holds`]).
+    current: std::cell::Cell<Option<DefId>>,
+}
+
+/// The agent an [`OutagePlan`] answers for until this is dropped.
+pub struct Within<'a> {
+    plan: &'a OutagePlan,
+    outer: Option<DefId>,
+}
+
+impl Drop for Within<'_> {
+    fn drop(&mut self) {
+        self.plan.current.set(self.outer);
+    }
 }
 
 /// The pipeline an `adversarial:` prompt names: the prompt that proposes
@@ -124,6 +149,8 @@ impl OutagePlan {
             routes: route_arms(ir),
             adversarial: adversarial_stages(ir),
             closures_can_fail: library || has_lifted_lambda(ir),
+            held: crate::shown_rows::held_functions(ir),
+            row_draws: crate::shown_rows::row_draws(ir),
             refined_constructors: ir
                 .types
                 .iter()
@@ -139,6 +166,14 @@ impl OutagePlan {
         loop {
             let mut changed = false;
             for agent in &ir.agents {
+                // The plan is being built, so it answers for this agent
+                // without a guard borrowing it.
+                plan.current.set(Some(agent.id));
+                // A row's function takes its calc's held stop itself, so a
+                // call of it never fails.
+                if plan.row_draws.contains_key(&agent.id) {
+                    continue;
+                }
                 if !plan.fallible.contains(&agent.id)
                     && (plan.tests_on_entry(agent) || plan.block_can_fail(&agent.body))
                 {
@@ -147,6 +182,7 @@ impl OutagePlan {
                 }
             }
             for agent in &ir.agents {
+                plan.current.set(Some(agent.id));
                 if !plan.blocked.contains_key(&agent.id) {
                     if let Some(reason) = plan.block_reason(&agent.body) {
                         plan.blocked.insert(agent.id, reason);
@@ -154,6 +190,7 @@ impl OutagePlan {
                     }
                 }
             }
+            plan.current.set(None);
             if !changed {
                 let mut catches = ir.agents.iter().any(|agent| block_runs_arms(&agent.body));
                 corvid_ir::for_each_expr(ir, &mut |_, e| catches |= plan.catches_natively(e) || runs_fan_out(e));
@@ -163,6 +200,25 @@ impl OutagePlan {
         }
     }
 
+    /// Answer for `agent` until the guard is dropped: whether a stop in it
+    /// is held, and so which of its operations can fail.
+    pub fn within(&self, agent: DefId) -> Within<'_> {
+        Within { plan: self, outer: self.current.replace(Some(agent)) }
+    }
+
+    /// Whether a stop in pure code in the agent answered for now is held
+    /// and unwinds by ordinary returns: everywhere in a library build, and
+    /// in a function a `show_each` row reaches.
+    pub fn holds(&self) -> bool {
+        self.library || self.current.get().is_some_and(|agent| self.held.contains(&agent))
+    }
+
+    /// Whether `agent` holds its stops, as [`OutagePlan::holds`] answers
+    /// inside it.
+    pub fn holds_in(&self, agent: DefId) -> bool {
+        self.library || self.held.contains(&agent)
+    }
+
     /// Whether this call can raise an outage.
     pub fn call_can_fail(&self, kind: &IrCallKind) -> bool {
         match kind {
@@ -170,7 +226,7 @@ impl OutagePlan {
             IrCallKind::Agent { def_id } => self.fallible.contains(def_id),
             // Which closure runs is not known where it is called, and a
             // lambda's failure is held in a library (LF-4b).
-            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => self.closures_can_fail,
+            IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. } => self.closures_can_fail || self.holds(),
             _ => false,
         }
     }
@@ -182,7 +238,7 @@ impl OutagePlan {
     /// hoist (in a lambda, a `match` arm or a guard) until LF-4.
     pub fn traps(&self, expr: &IrExpr) -> bool {
         use corvid_ast::{BinaryOp, UnaryOp};
-        if !self.library {
+        if !self.holds() {
             return false;
         }
         match &expr.kind {
@@ -266,17 +322,18 @@ impl OutagePlan {
     /// its refinement unwinds by an ordinary return that releases the
     /// parameters, and lowering holds the check's failure.
     pub fn checks_parameters_on_entry(&self, agent: &corvid_ir::IrAgent) -> bool {
-        self.library && agent.params.iter().any(|param| param.refinement.is_some())
+        self.holds_in(agent.id) && agent.params.iter().any(|param| param.refinement.is_some())
     }
 
     /// Whether `agent`'s body begins by testing for a held failure, so one
-    /// held as it began unwinds before anything runs, in a library build: a
+    /// held as it began unwinds before anything runs, wherever failures are
+    /// held (a library build, or an agent a shown row reaches): a
     /// refined parameter's (LF-3c), and, for every agent the program
     /// declares, calls nested past the limit both engines share
     /// (`corvid_runtime::call_depth`), counted as it begins. An arm the
     /// compiler lifted is not counted, so it has no such test.
     pub fn tests_on_entry(&self, agent: &corvid_ir::IrAgent) -> bool {
-        self.library && (self.checks_parameters_on_entry(agent) || !crate::outage_lift::is_lifted_arm(&agent.name))
+        self.holds_in(agent.id) && (self.checks_parameters_on_entry(agent) || !crate::outage_lift::is_lifted_arm(&agent.name))
     }
 
     /// Whether the assignment `stmt` can fail in a library build (library
@@ -290,7 +347,7 @@ impl OutagePlan {
         use corvid_ast::BinaryOp;
         use corvid_types::Type;
         let IrStmt::Assign { root_ty, path, op, value, .. } = stmt else { return false };
-        if !self.library {
+        if !self.holds() {
             return false;
         }
         let integer_arithmetic = matches!(value.ty, Type::Int | Type::Float)
@@ -367,7 +424,7 @@ impl OutagePlan {
     fn block_can_fail(&self, block: &IrBlock) -> bool {
         // In a library a refused approval and a failing assignment are
         // held and unwind to the host (LF-1, LF-3c).
-        if self.library
+        if self.holds()
             && any_stmt(block, &|stmt| matches!(stmt, IrStmt::Approve { .. }) || self.assignment_can_fail(stmt))
         {
             return true;

@@ -344,7 +344,7 @@ pub(super) fn lower_prompt_call(
         // Checked before the model is called (parameter refinements PR-2).
         // In a library a hoisted call's failure is held, and the runtime
         // then never asks the model (LF-3c).
-        super::expr::hold_parameter_refinement(builder, module, runtime, &prompt.name, param, v, runtime.outage_plan.library && checked, a.span)?;
+        super::expr::hold_parameter_refinement(builder, module, runtime, &prompt.name, param, v, runtime.outage_plan.holds() && checked, a.span)?;
         let pinned = is_string_like_prompt_arg(&a.ty)
             && matches!(&a.kind, IrExprKind::Local { .. })
             && pinned_locals.is_some_and(|set| {
@@ -388,7 +388,7 @@ pub(super) fn lower_prompt_call(
         }
         // A value with no JSON form (a NaN Float) may be held only while
         // encoding, in a hoisted call in a library (LF-2).
-        let holds = runtime.outage_plan.library && checked;
+        let holds = runtime.outage_plan.holds() && checked;
         if holds {
             super::expr::set_runtime_may_hold(builder, module, runtime, true);
         }

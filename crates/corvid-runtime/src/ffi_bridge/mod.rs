@@ -112,6 +112,7 @@ pub use approval_wait_exports::KEPT_UPLOADS_CHECK_ENV;
 pub use route_runner_exports::{ANSWER_LINE, BAD_REQUEST_EXIT, COMMITTED_LINE, FORBIDDEN_EXIT, REPORT_COMMITS_ENV, RUN_LINE, ANSWER_EXIT, RUN_ACTION_EXIT, UNAUTHENTICATED_EXIT};
 pub(crate) mod last_failure;
 pub(crate) mod library_lock;
+mod row_scope;
 mod agent_frame_exports;
 pub(crate) mod declared_risk;
 pub(crate) mod budget_exports;

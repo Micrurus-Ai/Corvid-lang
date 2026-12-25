@@ -433,7 +433,7 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Whether the agent being lowered has its spans in the root file,
     /// so a line can be read from `line_starts`.
     pub line_known: std::cell::Cell<bool>,
-    /// `corvid_library_arithmetic_failed(kind)`.
+    /// `corvid_library_arithmetic_failed(kind, line)`.
     pub library_arithmetic_failed: FuncId,
     /// `corvid_library_index_failed(index, length)`.
     pub library_index_failed: FuncId,
@@ -445,6 +445,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// that took them (native agent nesting NN-1).
     pub agent_enter: FuncId,
     pub agent_leave: FuncId,
+    /// `corvid_row_scope_begin(position, of, calc)` and
+    /// `corvid_row_scope_end()`: the scope of one row `show_each` draws,
+    /// in which a stop in pure code is held (`shown_rows`).
+    pub row_scope_begin: FuncId,
+    pub row_scope_end: FuncId,
+    /// Whether the function being lowered draws a row, so each of its
+    /// returns closes the row's scope.
+    pub in_row_scope: std::cell::Cell<bool>,
     /// `corvid_declared_risk_enter(risk)` and `corvid_declared_risk_leave()`:
     /// an action whose `@approval` declares a risk holds it for as long as
     /// its agent runs, so an `approve` inside it shows that risk, as on the

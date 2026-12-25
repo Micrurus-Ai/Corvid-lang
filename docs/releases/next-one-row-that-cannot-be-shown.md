@@ -17,7 +17,7 @@ agent page() -> String:
 
 `ui.table` draws a marked row as one cell across the table. The calc must be named (`E0745`) and give a `View` or a table's row, `List<View>` (`E0746`).
 
-It runs on `corvid serve` and `corvid run`. A built server refuses a program that calls `show_each`, by naming it, until native code runs it.
+It runs on `corvid serve`, `corvid run` and a built server, which draws the same page and records the row the same way.
 
 The reasons, and the alternatives that were not chosen, are in [the proposal](../proposals/one-row-that-cannot-be-shown.md).
 

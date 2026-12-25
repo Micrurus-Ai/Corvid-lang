@@ -71,6 +71,14 @@ pub(crate) fn in_catalog_call() -> bool {
     CATALOG_CALLS.with(|calls| calls.get() > 0) || WRAPPER_CALLS.with(|calls| calls.get() > 0)
 }
 
+/// Whether a stop in pure code is held for compiled code to unwind, not
+/// the end of the program: inside a call a library's host made, which
+/// returns it as the call's status, or while a row `show_each` draws is
+/// drawn, whose function gives the mark in the row's place.
+pub(crate) fn holds_stops() -> bool {
+    in_catalog_call() || super::row_scope::in_row_scope()
+}
+
 /// Whether this thread is inside a call made through the catalog's C API,
 /// whose invoker takes a held failure as the call's status.
 pub(crate) fn in_catalog_api_call() -> bool {
