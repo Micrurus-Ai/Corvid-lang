@@ -128,7 +128,7 @@ pub(super) async fn answer_action(
         let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
         let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
             Ok(inputs) => inputs,
-            Err(refused) => return with_run_header(state, &opened, refused),
+            Err(refused) => return with_run_header(state, &opened, super::run_route::refused_in_run(&opened, refused).await),
         };
         let surface = serde_json::json!({ "surface": "assistant", "mode": "allow", "delegation": grant.id, "label": grant.label });
         if endpoint.durable && !super::action_runs::prefers_async(headers) {
@@ -162,7 +162,7 @@ pub(super) async fn answer_action(
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
     let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
-        Err(refused) => return with_run_header(state, &opened, refused),
+        Err(refused) => return with_run_header(state, &opened, super::run_route::refused_in_run(&opened, refused).await),
     };
     // A durable action can wait hours, so it is called only for a run
     // receipt (durable action runs DR-1).

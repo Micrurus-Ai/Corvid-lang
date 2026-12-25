@@ -8,8 +8,9 @@
 //!
 //! The same requests go to both servers. Each is answered alike, each
 //! answer names its run in `Corvid-Run`, and each server's traces hold
-//! the same runs: a refused request's run is its `route.request` and
-//! nothing the handler did. An action's call is held to the same rule:
+//! the same runs: a refused request's run is its `route.request`, then a
+//! `request.refused` naming its status and error code and nothing it sent,
+//! and nothing the handler did. An action's call is held to the same rule:
 //! its run opens before its input is read.
 
 mod serve_support;
@@ -147,12 +148,19 @@ fn a_refused_request_is_a_run_on_both_servers() {
     assert_eq!(from_built, from_serve, "the built server answers every request as corvid serve does");
 
     let request = |method: &str, route: &str| vec![("route.request".to_string(), serde_json::json!({ "method": method, "route": route }))];
+    // A refused request's run ends with its status and error code, and
+    // nothing it sent (readiness item 399).
+    let refused = |method: &str, route: &str, error: &str| {
+        let mut events = request(method, route);
+        events.push(("request.refused".to_string(), serde_json::json!({ "status": 400, "error": error })));
+        events
+    };
     let from_serve_runs = runs(serve_traces.path());
     let mut expected_runs = vec![
-        (request("POST", "/notes"), false),
-        (request("POST", "/notes"), false),
-        (request("GET", "/notes/{id}"), false),
-        (request("GET", "/search"), false),
+        (refused("POST", "/notes", "invalid_body"), false),
+        (refused("POST", "/notes", "invalid_json"), false),
+        (refused("GET", "/notes/{id}", "invalid_path_param"), false),
+        (refused("GET", "/search", "invalid_query"), false),
         (request("POST", "/notes"), true),
     ];
     expected_runs.sort_by_key(|run| format!("{run:?}"));
@@ -210,8 +218,17 @@ fn a_refused_action_input_is_a_run_on_both_servers() {
 
     let from_serve_runs = runs(serve_traces.path());
     let request = vec![("route.request".to_string(), serde_json::json!({ "method": "POST", "route": "/actions/add_note" }))];
-    let refused_runs: Vec<_> = from_serve_runs.iter().filter(|(_, handled)| !handled).collect();
-    assert_eq!(refused_runs, [&(request.clone(), false), &(request.clone(), false)], "corvid serve records each refused call as a run holding its request: {from_serve_runs:?}");
+    // Each refused call's run ends with its status and the code its answer
+    // carries, and nothing it sent (readiness item 399).
+    let refused_with = |answer: &serde_json::Value| {
+        let mut events = request.clone();
+        events.push(("request.refused".to_string(), serde_json::json!({ "status": 400, "error": answer["error"] })));
+        (events, false)
+    };
+    let mut expected_refused = vec![refused_with(&from_serve[0].2), refused_with(&from_serve[1].2)];
+    expected_refused.sort_by_key(|run| format!("{run:?}"));
+    let refused_runs: Vec<_> = from_serve_runs.iter().filter(|(_, handled)| !handled).cloned().collect();
+    assert_eq!(refused_runs, expected_refused, "corvid serve records each refused call as a run holding its request and why it was refused: {from_serve_runs:?}");
     assert_eq!(from_serve_runs.len(), 3, "corvid serve records each call as one run: {from_serve_runs:?}");
     assert_eq!(runs(built_traces.path()), from_serve_runs, "the built server records every call as corvid serve does");
 }
