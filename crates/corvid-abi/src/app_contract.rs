@@ -1168,6 +1168,7 @@ impl CallableCosts<'_> {
                     self.registry,
                     name,
                     &self.checked.types,
+                    &self.checked.method_calls,
                     self.imports,
                 );
                 let reaches_batch = estimate.as_ref().is_some_and(|estimate| estimate.tree.reaches_batch());

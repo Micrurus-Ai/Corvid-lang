@@ -56,6 +56,7 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
             &registry,
             name,
             &typechecked.checked.types,
+            &typechecked.checked.method_calls,
             imports.as_ref(),
         ) else {
             continue;

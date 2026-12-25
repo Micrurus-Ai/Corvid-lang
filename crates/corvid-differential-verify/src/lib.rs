@@ -122,6 +122,8 @@ struct Frontend {
     modules: Option<corvid_resolve::ModuleResolution>,
     config: Option<corvid_types::CorvidConfig>,
     registry: EffectRegistry,
+    /// What each call written as a method reaches, as the checker resolved it.
+    method_calls: corvid_types::MethodCalls,
     ir: corvid_ir::IrFile,
     entry_agent: String,
     /// Every prompt and tool a run can call: the program's own, and
@@ -199,6 +201,7 @@ impl Frontend {
             let listed: Vec<String> = diagnostics.iter().map(|d| format!("  [{}] {}", d.code, d.message)).collect();
             anyhow!("`{}` does not compile:\n{}", path.display(), listed.join("\n"))
         })?;
+        let method_calls = program.checked.method_calls;
         let (file, resolved, modules, ir) = (program.file, program.resolved, program.modules, program.ir);
         let entry_agent = select_entry_agent(&ir)?;
         // The registry the checker composes with: imported public
@@ -226,6 +229,7 @@ impl Frontend {
             modules,
             config,
             registry,
+            method_calls,
             ir,
             entry_agent,
             prompts,
@@ -237,7 +241,7 @@ impl Frontend {
 fn checker_report(frontend: &Frontend) -> Result<TierReport> {
     // Followed into imported modules, as the checker follows them.
     let imports = frontend.modules.as_ref().map(|modules| CostImports::for_root(modules, frontend.config.as_ref()));
-    let summaries = analyze_effects_with_imports(&frontend.file, &frontend.resolved, &frontend.registry, imports.as_ref());
+    let summaries = analyze_effects_with_imports(&frontend.file, &frontend.resolved, &frontend.registry, imports.as_ref(), &frontend.method_calls);
     let summary = summaries
         .into_iter()
         .find(|summary| summary.agent_name == frontend.entry_agent)

@@ -207,7 +207,7 @@ fn composed_values(
     if !resolved.errors.is_empty() {
         bail!("resolve failed: {:?}", resolved.errors);
     }
-    let _checked = typecheck_with_config(&file, &resolved, None);
+    let checked = typecheck_with_config(&file, &resolved, None);
 
     let effect_decls: Vec<_> = file
         .decls
@@ -220,7 +220,7 @@ fn composed_values(
 
     // --- Correct rule (as the real checker sees it). ---
     let correct_registry = EffectRegistry::from_decls(&effect_decls);
-    let correct_summaries = analyze_effects(&file, &resolved, &correct_registry);
+    let correct_summaries = analyze_effects(&file, &resolved, &correct_registry, &checked.method_calls);
     let correct_agent = correct_summaries
         .iter()
         .find(|s| s.agent_name == "main")
@@ -241,7 +241,7 @@ fn composed_values(
     if let Some(schema) = attacker_registry.dimensions.get_mut(ce.dimension) {
         schema.composition = ce.attacker_rule;
     }
-    let attacker_summaries = analyze_effects(&file, &resolved, &attacker_registry);
+    let attacker_summaries = analyze_effects(&file, &resolved, &attacker_registry, &checked.method_calls);
     let attacker_agent = attacker_summaries
         .iter()
         .find(|s| s.agent_name == "main")
