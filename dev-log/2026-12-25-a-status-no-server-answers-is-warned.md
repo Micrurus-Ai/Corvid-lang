@@ -4,7 +4,7 @@ Readiness item 497, found by #1377. A case of an error type can carry `@status(c
 
 ## What was built
 
-- **The warning, W0703**, at each `@status(code)` written on a case: "no server answers with `@status(404)` yet: a route or action that returns `LookupError.NotFound` as its error is answered 422, not 404". The hint says a caller reads which error it was from the body's `err`, that the contract keeps the number so it takes effect when servers answer it, and to remove it if that is not wanted. `corvid check` and `corvid build` both show it (the build shows what check shows since #1191's change).
+- **The warning, W0703**, at each `@status(code)` written on a case: "no server answers with `@status(404)` yet: a route or action that returns `LookupError.NotFound` as its error is answered 422, not 404". The hint says a caller reads which error it was from the body's `err`, that the contract keeps the number so it takes effect when servers answer it, and to remove it if that is not wanted. `corvid check` and `corvid build` both show it, since a build shows the warnings check shows.
 - **Where it points.** `SumVariant` now keeps `status_span`, the span of `@status(...)`, so the warning shows the attribute and not the case's name. The field is skipped when it is empty, so a case without `@status` serializes as before.
 - **The check** is its own file, `corvid-types/src/checker/variant_status.rs`, called for each type declaration.
 
@@ -28,3 +28,16 @@ No `.cor` file in `examples/`, `tests/corpus`, `std` or `docs/book` writes `@sta
 ## Widening
 
 A server answers a variant's `@status(code)`: both servers choose the status from the returned value with one function, the contract, OpenAPI and the clients list it, and W0703 is removed. Native runner work.
+
+## Tested
+
+- `corvid-types` `tests::variant_status` (2 tests). With the checker's call commented out, the warning test failed and the no-warning test passed. With the call restored, both pass.
+- `corvid-cli` `a_status_no_server_answers_is_warned.rs` (2 tests): `corvid check` and `corvid build --target=server` each show one W0703 and succeed; without `@status`, check shows none. With the call commented out, the check-and-build test failed at its first W0703 assertion. Restored, both pass.
+- `corvid-runtime` `variant_status_warning_names_the_answered_status.rs`: 1 passed.
+- `corvid-driver` `error_reference` tests: 6 passed after regenerating `docs/reference/errors.md`.
+- Library tests of `corvid-types` (740), `corvid-syntax` (287) and `corvid-ast` (32): all passed.
+
+## Not tested
+
+- The full `corvid-cli` and `corvid-abi` suites. CI runs them.
+- Warning output on Windows and macOS.
