@@ -265,7 +265,7 @@ fn read_line() -> String {
 /// Read the call from standard input: the line of its headers, then its
 /// body.
 pub(super) fn read_call() -> ActionCall {
-    let head: CallHead = serde_json::from_str(read_line().trim()).unwrap_or_else(|error| stop(format!("the call's headers do not read: {error}")));
+    let head = call_head(read_line().trim()).unwrap_or_else(|error| stop(error));
     let mut body = Vec::new();
     {
         use std::io::Read;
@@ -281,13 +281,30 @@ pub(super) fn read_call() -> ActionCall {
         };
         read.unwrap_or_else(|error| stop(format!("the call's body could not be read: {error}")));
     }
-    let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
-    let media = match media_type.as_str() {
-        "application/json" => Media::Json,
-        "application/x-www-form-urlencoded" => Media::Form,
-        _ => Media::Other,
-    };
-    ActionCall { head, media, body, grant: None }
+    ActionCall::with_body(head, body)
+}
+
+/// A call that is only its head, with no body: a check of who the caller
+/// is reads no input (`run_check_exports`). The head is read as
+/// [`read_call`] reads it.
+pub(super) fn call_without_body(line: &str) -> Result<ActionCall, String> {
+    Ok(ActionCall::with_body(call_head(line)?, Vec::new()))
+}
+
+fn call_head(line: &str) -> Result<CallHead, String> {
+    serde_json::from_str(line).map_err(|error| format!("the call's headers do not read: {error}"))
+}
+
+impl ActionCall {
+    fn with_body(head: CallHead, body: Vec<u8>) -> Self {
+        let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
+        let media = match media_type.as_str() {
+            "application/json" => Media::Json,
+            "application/x-www-form-urlencoded" => Media::Form,
+            _ => Media::Other,
+        };
+        ActionCall { head, media, body, grant: None }
+    }
 }
 
 /// Admit an assistant presenting a person's grant, as `corvid serve` does.
