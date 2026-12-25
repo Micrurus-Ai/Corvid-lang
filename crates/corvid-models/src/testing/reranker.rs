@@ -38,11 +38,14 @@ pub struct TinyCrossEncoder {
     pub labels: usize,
     /// The model's length, which a passage is cut to.
     pub max_length: usize,
+    /// A word whose weight is infinite, so a passage holding it scores
+    /// a number that is not finite, as a broken model's would.
+    pub infinite_word: Option<&'static str>,
 }
 
 impl Default for TinyCrossEncoder {
     fn default() -> Self {
-        Self { labels: 1, max_length: 64 }
+        Self { labels: 1, max_length: 64, infinite_word: None }
     }
 }
 
@@ -59,7 +62,7 @@ impl TinyCrossEncoder {
         });
         std::fs::write(folder.join("config.json"), serde_json::to_string_pretty(&config).unwrap()).unwrap();
         std::fs::write(folder.join("tokenizer.json"), tokenizer()).unwrap();
-        std::fs::write(folder.join("onnx/model.onnx"), model()).unwrap();
+        std::fs::write(folder.join("onnx/model.onnx"), model(self.infinite_word)).unwrap();
     }
 }
 
@@ -141,12 +144,12 @@ fn int_attribute(name: &str, value: i64) -> pb::AttributeProto {
 }
 
 /// `logits[b, 0] = Σ_s weight[input_ids[b, s]] · token_type_ids[b, s] · attention_mask[b, s]`.
-fn model() -> Vec<u8> {
+fn model(infinite_word: Option<&str>) -> Vec<u8> {
     let weights = pb::TensorProto {
         name: "weight".to_string(),
         dims: vec![WORDS.len() as i64],
         data_type: 1,
-        float_data: WORDS.iter().map(|(_, weight)| *weight).collect(),
+        float_data: WORDS.iter().map(|(word, weight)| if Some(*word) == infinite_word { f32::INFINITY } else { *weight }).collect(),
         ..Default::default()
     };
     let axes = pb::TensorProto { name: "axes".to_string(), dims: vec![1], data_type: 7, int64_data: vec![1], ..Default::default() };

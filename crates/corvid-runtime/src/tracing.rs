@@ -132,6 +132,11 @@ impl Tracer {
         self.inner.redaction.redact_within(text)
     }
 
+    /// The secrets this trace replaces wherever they appear.
+    pub fn redaction(&self) -> &RedactionSet {
+        &self.inner.redaction
+    }
+
     pub fn path(&self) -> &Path {
         self.inner.writer.path()
     }
@@ -219,201 +224,7 @@ impl Tracer {
             }
             return;
         }
-        let event = self.apply_redaction(event);
-        self.inner.writer.append(&event);
-    }
-
-    fn apply_redaction(&self, event: TraceEvent) -> TraceEvent {
-        if self.inner.redaction.is_empty() {
-            return event;
-        }
-        let r = &self.inner.redaction;
-        match event {
-            TraceEvent::ToolCall {
-                ts_ms,
-                run_id,
-                tool,
-                args,
-            } => TraceEvent::ToolCall {
-                ts_ms,
-                run_id,
-                tool,
-                args: r.redact_args(args),
-            },
-            TraceEvent::RunStarted {
-                ts_ms,
-                run_id,
-                agent,
-                args,
-            } => TraceEvent::RunStarted {
-                ts_ms,
-                run_id,
-                agent,
-                args: r.redact_args(args),
-            },
-            TraceEvent::RunCompleted {
-                ts_ms,
-                run_id,
-                ok,
-                result,
-                error,
-            } => TraceEvent::RunCompleted {
-                ts_ms,
-                run_id,
-                ok,
-                result: result.map(|value| r.redact(value)),
-                // An error message can quote what the run was given.
-                error: error.map(|message| r.redact_within(&message)),
-            },
-            TraceEvent::ToolResult {
-                ts_ms,
-                run_id,
-                tool,
-                result,
-            } => TraceEvent::ToolResult {
-                ts_ms,
-                run_id,
-                tool,
-                result: r.redact(result),
-            },
-            TraceEvent::LlmResult {
-                ts_ms,
-                run_id,
-                prompt,
-                model,
-                model_version,
-                result,
-                chunk_boundaries,
-                engine,
-                device,
-            } => TraceEvent::LlmResult {
-                ts_ms,
-                run_id,
-                prompt,
-                model,
-                model_version,
-                result: r.redact(result),
-                chunk_boundaries,
-                engine,
-                device,
-            },
-            TraceEvent::LlmCall {
-                ts_ms,
-                run_id,
-                prompt,
-                model,
-                model_version,
-                rendered,
-                args,
-                sampling,
-            } => TraceEvent::LlmCall {
-                ts_ms,
-                run_id,
-                prompt,
-                model,
-                model_version,
-                // A rendered prompt is text that embeds its arguments, so a
-                // secret is replaced within it, as in a URL.
-                rendered: rendered.map(|s| r.redact_within(&s)),
-                args: r.redact_args(args),
-                sampling,
-            },
-            TraceEvent::ApprovalRequest {
-                ts_ms,
-                run_id,
-                label,
-                args,
-            } => TraceEvent::ApprovalRequest {
-                ts_ms,
-                run_id,
-                label,
-                args: r.redact_args(args),
-            },
-            TraceEvent::ApprovalTokenIssued {
-                ts_ms,
-                run_id,
-                token_id,
-                label,
-                args,
-                scope,
-                issued_at_ms,
-                expires_at_ms,
-            } => TraceEvent::ApprovalTokenIssued {
-                ts_ms,
-                run_id,
-                token_id,
-                label,
-                args: r.redact_args(args),
-                scope,
-                issued_at_ms,
-                expires_at_ms,
-            },
-            TraceEvent::ApprovalScopeViolation {
-                ts_ms,
-                run_id,
-                token_id,
-                label,
-                reason,
-            } => TraceEvent::ApprovalScopeViolation {
-                ts_ms,
-                run_id,
-                token_id,
-                label,
-                reason,
-            },
-            TraceEvent::HostEvent {
-                ts_ms,
-                run_id,
-                name,
-                payload,
-            } => TraceEvent::HostEvent {
-                ts_ms,
-                run_id,
-                name,
-                payload: r.redact(payload),
-            },
-            // A URL can embed a secret in its path or query, and an error
-            // detail can quote the URL, so both are redacted within the
-            // text, not only when the whole string is a secret.
-            TraceEvent::HttpExchange {
-                url,
-                ts_ms,
-                run_id,
-                connector,
-                operation,
-                attempt,
-                hop,
-                method,
-                request_headers,
-                request_body_sha256,
-                request_body_bytes,
-                status,
-                response_headers,
-                response_body_bytes,
-                elapsed_ms,
-                outcome,
-                detail,
-            } => TraceEvent::HttpExchange {
-                url: r.redact_within(&url),
-                ts_ms,
-                run_id,
-                connector,
-                operation,
-                attempt,
-                hop,
-                method,
-                request_headers,
-                request_body_sha256,
-                request_body_bytes,
-                status,
-                response_headers,
-                response_body_bytes,
-                elapsed_ms,
-                outcome,
-                detail: detail.map(|d| r.redact_within(&d)),
-            },
-            other => other,
-        }
+        self.inner.writer.append(&event, &self.inner.redaction);
     }
 }
 
@@ -565,6 +376,50 @@ mod tests {
         assert!(!body.contains("tok-in-prompt"), "{body}");
         assert!(body.contains("Send the request with <redacted>"), "{body}");
         assert!(body.contains("refused <redacted>"), "{body}");
+    }
+
+    /// A secret inside a longer tool argument, inside a JSON text a tool
+    /// returns, or inside any string of an event the tracer has no field
+    /// rule for, is replaced: every string of every event goes through
+    /// one replacement.
+    #[test]
+    fn a_secret_inside_a_longer_value_of_any_event_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut redaction = crate::redact::RedactionSet::empty();
+        redaction.add("fake-secret-value-123");
+        let tracer = Tracer::open(dir.path(), "run-within").with_redaction(redaction);
+        tracer.emit(TraceEvent::ToolCall {
+            ts_ms: 1,
+            run_id: "run-within".into(),
+            tool: "fetch".into(),
+            args: vec![json!("Bearer fake-secret-value-123"), json!({"url": "/a?key=fake-secret-value-123"})],
+        });
+        tracer.emit(TraceEvent::ToolResult {
+            ts_ms: 2,
+            run_id: "run-within".into(),
+            tool: "fetch".into(),
+            result: json!("{\"token\":\"fake-secret-value-123\",\"ok\":true}"),
+        });
+        tracer.emit(TraceEvent::HostEvent {
+            ts_ms: 3,
+            run_id: "run-within".into(),
+            name: "note".into(),
+            payload: json!({"said": "the key is fake-secret-value-123"}),
+        });
+        tracer.emit(TraceEvent::ApprovalScopeViolation {
+            ts_ms: 4,
+            run_id: "run-within".into(),
+            token_id: "t1".into(),
+            label: "Charge".into(),
+            reason: "argument fake-secret-value-123 changed".into(),
+        });
+        let body = std::fs::read_to_string(tracer.path()).unwrap();
+        assert!(!body.contains("fake-secret-value-123"), "{body}");
+        assert!(body.contains("Bearer <redacted>"), "{body}");
+        assert!(body.contains("/a?key=<redacted>"), "{body}");
+        assert!(body.contains(r#"{\"token\":\"<redacted>\",\"ok\":true}"#), "{body}");
+        let events = corvid_trace_schema::read_events_from_path(tracer.path()).unwrap();
+        assert_eq!(events.len(), 4, "every redacted line still reads as its event");
     }
 
     /// A tracer opened with no redaction named still replaces the

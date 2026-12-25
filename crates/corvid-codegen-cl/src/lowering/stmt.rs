@@ -434,9 +434,10 @@ fn lower_stmt(
             let refcounted = is_refcounted_type(ty);
             // Declare-or-reuse: a fresh `LocalId` gets a new Cranelift
             // `Variable`; reassignment to a name already bound in this
-            // function reuses the existing Variable. A type change on
-            // reassignment is a typechecker bug — we surface it as a
-            // clean `CodegenError` instead of letting Cranelift panic.
+            // function reuses the existing Variable. A rebinding to a
+            // value held differently was given a local of its own before
+            // this (`retyped_locals`), so a type change here is a bug in
+            // that pass: a clean `CodegenError`, never a Cranelift panic.
             let (var, is_reassignment) = match env.get(local_id) {
                 Some(&(existing_var, existing_ty)) => {
                     if existing_ty != cl_ty {

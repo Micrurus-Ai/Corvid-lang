@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use corvid_resolve::ModuleSemanticSummary;
 use serde::Serialize;
 
-use crate::modules::summarize_module_source;
+use crate::modules::summarize_package_source;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PackageMetadata {
@@ -31,7 +31,7 @@ pub fn package_metadata_from_source(
     validate_package_name_for_metadata(name)?;
     let source = std::fs::read_to_string(source_path)
         .with_context(|| format!("read package source `{}`", source_path.display()))?;
-    let summary = summarize_module_source(&source)
+    let summary = summarize_package_source(&source)
         .map_err(|message| anyhow::anyhow!("package source failed semantic summary build: {message}"))?;
     let uri = format!("corvid://{name}/v{version}");
     Ok(PackageMetadata {
