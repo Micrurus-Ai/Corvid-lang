@@ -7,6 +7,9 @@ use corvid_ast::{Decl, Span};
 /// Browser handlers collected while parsing a component declaration.
 pub struct Component {
     pub name: String,
+    /// The `component` keyword in the author's file: where a problem with
+    /// what the build generates for the component is shown.
+    pub span: Span,
     pub events: String,
     /// Original source span for each line added to the browser event module.
     pub event_line_spans: Vec<Span>,
@@ -244,7 +247,7 @@ impl Parser<'_> {
             *args.last_mut().expect("panel children argument") = children;
         }
         self.generated.push(view_fn);
-        self.components.push(Component { name, events, event_line_spans });
+        self.components.push(Component { name, span: start, events, event_line_spans });
         Ok(import)
     }
 }
