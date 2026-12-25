@@ -108,3 +108,98 @@ recorded in a day's bounded record, not as a run."
 
 Out of scope: a refusal on a route that is not `verified` (a failed
 sign-in, a bad body) is unchanged.
+
+## A request's run opens before its body is read
+
+Market-readiness item 369, found with serve's half. Decided 2026-12-25.
+
+**What was wrong.** A delivery whose signature checks out but whose body
+then fails to decode left no run on `corvid serve`, because serve opened
+a request's run only once the handler's arguments had all decoded. A
+built server's runner opens its run (`route.request`) and checks the
+delivery (`webhook.verified`) before the compiled code reads the path,
+query or body, so it recorded the check and serve did not. The same held
+on every route, not only verified ones: a refused path, query, form or
+body left no run on serve and a run on a built server.
+
+**The rule, for both servers.** A request that passes the checks made
+before its handler's stage (the route's signature check and its
+`requires` policy) is a run from that moment. Its run opens before
+anything reads its path, query or body. A value refused from then on is
+answered as before, the same status and body, and the answer names the
+run in `Corvid-Run`, as a built server's does whatever it answers. The
+run holds `route.request`, then `webhook.verified` on a verified route,
+and nothing the handler did, because the handler never started.
+
+**Every route, not only webhook routes.** Considered:
+
+- *Only verified routes.* Fixes the case that was found and leaves the
+  same split everywhere else: a refused body would still be a run on a
+  built server and nothing on serve. Two rules for one question.
+- *Every route.* One rule, and it is the one a built server already
+  keeps, so only serve changes. A refused request becomes a trace file
+  that was not written before. That is honest: the request reached the
+  program, and a person looking up the `Corvid-Run` id a refused form
+  was answered with now finds it. It is bounded as every run is, by
+  `keep:`, and it is no new opening to fill a disk: a request that passes
+  the policy check already made a run on serve as soon as it decoded, so
+  a stranger could already make one run per request on any open route.
+
+Every route wins. A request refused by the signature check or by its
+`requires` policy is still not a run on serve, as before: the first is
+in the day's record of refused deliveries, and a failed sign-in is
+answered before anything of the program's is reached.
+
+**What is recorded about the refusal itself.** Today neither server
+records an event saying why the run ended: a built server's runner
+prints the refusal and exits, and serve answers it. The run is
+recognisable as refused because it has `route.request` and no
+`RunStarted`. A named event would be stronger: one `request.refused`
+host event, with the status and the public error code and never the
+values sent, written by one function in `corvid_runtime` that both
+servers call where they answer a refused value (serve's `plain_answers`
+refusals in `run_route`; a built server's `answer_refused_text` and the
+other refusals in its route runner). It needs the built server's half
+in the same change, so the two servers' traces stay alike, and is filed
+for that.
+
+**Actions.** An action's call (`POST /actions/<name>`) is a route too.
+A built server opens its run before it decodes the action's input
+(`corvid_action_input` runs after the runner announces its run); serve
+decoded the input before the run, in `answer_action`, so a refused
+action input was a run on a built server only. Serve's action path
+also opens its runs from durable jobs and assistant proposals, so it was
+its own slice (market-readiness item 401, decided 2026-12-25):
+
+- `answer_action` opens the call's run with the same `open_request_run`
+  once the grant or the `requires` policy lets the caller in, the point a
+  built server announces its run, and decodes the input after it. Every
+  answer from there on names the run, a refusal or a kept answer given
+  again included.
+- The run is handed to where the action runs (`run_with`, which builds
+  the handler's runtime on it with `runtime_in_run`), so one call is one
+  run. The call's `action` event is recorded in that run, after
+  `route.request`, where a built server records it; serve used to record
+  it outside the run.
+- A `Prefer: respond-async` call's transient run is the call's one run.
+  A durable action's receipt request is a run of its own (it read the
+  input) and each run of its job is another, as before. Run receipts are
+  serve's only, so no second server constrains this.
+- Calls with no request of their own before the run (an assistant's
+  call through `/mcp`, its confirmed call, a durable job's run) open it
+  where they did.
+
+**Stability.** A program's answers do not change. What changes is that
+`corvid serve` writes a trace for a request refused before its handler,
+as a built server already does. Release note: "`corvid serve` records a
+request whose path, query or body is refused as a run, as a built server
+does."
+
+- [x] Serve opens a declared route's run before it reads the request
+  (`open_request_run` in `run_route`). Held by
+  `a_refused_request_is_a_run_on_both_servers` and by
+  `a_verified_webhook_answers_alike_on_both_servers`, which sends a
+  signed delivery whose body does not decode.
+- [ ] Both servers record why a refused run ended (`request.refused`),
+  in one change with the built server's half.
+- [ ] Serve opens an action call's run before it decodes the input.

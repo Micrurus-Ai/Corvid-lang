@@ -193,8 +193,14 @@ impl OutagePlan {
             {
                 true
             }
+            // Only an `Int` answer is decided here: a `Decimal` or time
+            // answer goes on to the arm below, which holds it too.
             IrExprKind::BinOp { op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod, .. }
-            | IrExprKind::UnOp { op: UnaryOp::Neg, .. } => expr.ty == corvid_types::Type::Int,
+            | IrExprKind::UnOp { op: UnaryOp::Neg, .. }
+                if expr.ty == corvid_types::Type::Int =>
+            {
+                true
+            }
             // A list read out of bounds (LF-3b); a map's lookup is an
             // `Option` and never fails.
             IrExprKind::Index { target, .. } => matches!(target.ty, corvid_types::Type::List(_)),

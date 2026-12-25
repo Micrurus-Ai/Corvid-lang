@@ -87,21 +87,26 @@ Pass each command argument with its own `--cmd`. On Windows, quote a script path
 Discovery runs first (`tools/list`); the config entry only lands for
 a server that was actually reached. The generated
 `src/mcp/<name>.cor` has one **typed public agent per tool**, with
-parameters from the server's own JSON schemas and arguments built via
-the `std/json` builder (escaping is runtime-handled, never string
-concatenation):
+parameters from the server's own JSON schemas. Each tool's arguments
+are a record, written as JSON with `to_json()`, so escaping is the
+compiler's, never string concatenation, and the module runs the same on
+the interpreter and built with `corvid build`:
 
 ```corvid
 # GENERATED — regenerate with `corvid mcp regen github`.
 import "std:mcp" use mcp_call
-import "std:json" use json_object_new, json_object_set_string, json_object_set_int, json_object_finish
 
-public agent search_issues(limit: Int, query: String) -> Result<String, String>:
-    args = json_object_new()
-    args = json_object_set_int(args, "limit", limit)
-    args = json_object_set_string(args, "query", query)
-    return mcp_call("github", "search-issues", json_object_finish(args))
+type SearchIssuesArguments:
+    limit: Int
+    @json(key: "per-page")
+    per_page: Int
+    query: String
+
+public agent search_issues(limit: Int, per_page: Int, query: String) -> Result<String, String>:
+    return mcp_call("github", "search-issues", SearchIssuesArguments(limit, per_page, query).to_json())
 ```
+
+A key that is not a plain Corvid name, such as `per-page`, is kept with `@json(key:)`, so the server receives the key it declared. Two tools whose names read alike once written as Corvid names, such as `list-items` and `list_items`, get wrappers of their own: `list_items` and `list_items_2`.
 
 Run `corvid check src/mcp/github.cor` from the project root to check the generated module against the bundled standard library.
 

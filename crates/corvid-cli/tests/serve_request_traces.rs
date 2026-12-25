@@ -44,18 +44,26 @@ fn corvid() -> PathBuf {
 }
 
 fn serve() -> ServedApp {
+    serve_with(false)
+}
+
+/// The program under `corvid serve`, or, when `built`, built with `corvid
+/// build --target=server` and started.
+fn serve_with(built: bool) -> ServedApp {
     let dir = tempfile::tempdir().unwrap();
     let traces = tempfile::tempdir().unwrap();
     let src = dir.path().join("main.cor");
     std::fs::write(&src, PROGRAM).unwrap();
-    let (child, port) = serve_support::serve_on_its_own_port(
-        Command::new(corvid())
-            .args(["serve", src.to_str().unwrap(), "--listen", "127.0.0.1:0"])
-            // A directory that does not exist yet, so the server must create
-            // it, privately.
-            .env("CORVID_TEST_TRACE_DIR", traces.path().join("runs"))
-            .current_dir(dir.path()),
-    );
+    let mut command = if built {
+        serve_support::built_server(dir.path())
+    } else {
+        let mut command = Command::new(corvid());
+        command.args(["serve", src.to_str().unwrap(), "--listen", "127.0.0.1:0"]).current_dir(dir.path());
+        command
+    };
+    // A directory that does not exist yet, so the server must create it,
+    // privately.
+    let (child, port) = serve_support::serve_on_its_own_port(command.env("CORVID_TEST_TRACE_DIR", traces.path().join("runs")));
     ServedApp { child, port, traces, _dir: dir }
 }
 
@@ -105,11 +113,18 @@ fn each_request_is_its_own_run_named_in_the_response_and_rooted_at_its_route() {
 }
 
 /// A request's trace names the program it is a run of, as a trace made by
-/// `corvid run` does, so it replays without `--source`. It used to name
-/// none, and every replay of a served request had to be told the program.
+/// `corvid run` does, so it replays without `--source`, on both servers.
+/// It used to name none, and every replay of a served request had to be
+/// told the program; a built server's still named none.
 #[test]
 fn a_requests_trace_replays_without_being_told_its_program() {
-    let app = serve();
+    for built in [false, true] {
+        a_requests_trace_names_its_program(built);
+    }
+}
+
+fn a_requests_trace_names_its_program(built: bool) {
+    let app = serve_with(built);
     let response = post(&app, "/actions/rename", r#"{"card":3,"title":"Ship it"}"#);
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     let run = run_header(&response).unwrap_or_else(|| panic!("no Corvid-Run header:\n{response}"));
@@ -118,15 +133,15 @@ fn a_requests_trace_replays_without_being_told_its_program() {
     let header: serde_json::Value = serde_json::from_str(trace.lines().next().unwrap()).unwrap();
     // The way from the traces directory to the program, as `corvid run`
     // writes it: no path of this machine while the two share a root.
-    let named = header["source_path"].as_str().unwrap_or_else(|| panic!("the header names no program: {header}"));
-    assert!(named.starts_with("..") && named.ends_with("/main.cor"), "{header}");
+    let named = header["source_path"].as_str().unwrap_or_else(|| panic!("built: {built}; the header names no program: {header}"));
+    assert!(named.starts_with("..") && named.ends_with("/main.cor"), "built: {built}; {header}");
 
     // From somewhere that is neither the project nor the traces.
     let elsewhere = tempfile::tempdir().unwrap();
     let replayed = Command::new(corvid()).args(["replay", trace_path.to_str().unwrap()]).current_dir(elsewhere.path()).env_remove("CORVID_MODEL").output().unwrap();
     let (stdout, stderr) = (String::from_utf8_lossy(&replayed.stdout), String::from_utf8_lossy(&replayed.stderr));
-    assert!(replayed.status.success(), "{stderr}");
-    assert!(stdout.contains("replay completed") && stdout.contains("card 3 is now Ship it"), "the same answer: {stdout}");
+    assert!(replayed.status.success(), "built: {built}; {stderr}");
+    assert!(stdout.contains("replay completed") && stdout.contains("card 3 is now Ship it"), "built: {built}; the same answer: {stdout}");
 }
 
 #[cfg(unix)]

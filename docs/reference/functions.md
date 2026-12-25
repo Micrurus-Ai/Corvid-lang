@@ -87,6 +87,7 @@ For worked examples, see [Function usage notes and examples](function-usage.md),
 - `List<T>.fold(init: U, f: (U, T) -> U) -> U`
 - `List<T>.any(pred: (T) -> Bool) -> Bool`
 - `List<T>.all(pred: (T) -> Bool) -> Bool`
+- `List<T>.show_each(draw: (T) -> V) -> List<V>`
 
 ## Map
 

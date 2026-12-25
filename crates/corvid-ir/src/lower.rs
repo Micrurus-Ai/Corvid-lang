@@ -733,6 +733,7 @@ impl<'a> Lowerer<'a> {
 
         IrFile {
             root_dir: None,
+            source_path: None,
             agent_sources: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),

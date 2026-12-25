@@ -7,6 +7,24 @@
 //! backend, which will also be async-native. Behavioural parity is what
 //! makes this interpreter useful as a correctness oracle.
 
+/// A `match` whose every arm is its own boxed future: `boxed_arms! {
+/// scrutinee => pattern => body, ... }`.
+///
+/// Polling a future reserves stack for the locals of every arm of its
+/// `match` at once, and an unoptimized build gives each local its own
+/// slot. One `async` match over every kind of statement or call held
+/// about 170 kilobytes of stack per level of a program's nesting, so a
+/// recursive agent a few calls deep overflowed a 2 MB thread. Boxing each
+/// arm on its own means only the arm that runs is on the stack, and the
+/// state it keeps across an `.await` lives on the heap.
+macro_rules! boxed_arms {
+    ($scrutinee:expr => $($pattern:pat $(if $guard:expr)? => $body:expr),+ $(,)?) => {
+        match $scrutinee {
+            $($pattern $(if $guard)? => Box::pin(async move { $body }),)+
+        }
+    };
+}
+
 #[path = "interp/action_caller.rs"]
 mod action_caller;
 #[path = "interp/effect_compose.rs"]
@@ -27,6 +45,8 @@ mod constant_eval;
 mod calc_rules;
 #[path = "interp/parallel_arms.rs"]
 mod parallel_arms;
+#[path = "interp/stack_room.rs"]
+mod stack_room;
 #[path = "interp/stmt.rs"]
 mod stmt;
 #[path = "interp/stream_ops.rs"]
@@ -49,6 +69,7 @@ mod decimal;
 mod time;
 #[path = "interp/currency.rs"]
 mod currency;
+mod shown_rows;
 #[path = "interp/crypto.rs"]
 mod crypto;
 mod tensor;
@@ -209,11 +230,11 @@ struct Interpreter<'ir> {
     /// (one function body entered, or one pass of a loop), which native
     /// code counts the same way (`ffi_bridge::rule_budget`).
     budget_unit: BudgetUnit,
-    /// How many calls deep this interpreter is, counted only under a
-    /// step budget. Each call nests the host's own stack, so a calc that
-    /// recurses a hundred thousand deep would overflow it long before a
-    /// step budget ran out. A budgeted evaluation stops at
-    /// [`BUDGETED_CALL_DEPTH`] instead, with the budget's own error.
+    /// How many calls deep this interpreter is. A budgeted evaluation
+    /// stops at [`BUDGETED_CALL_DEPTH`], with the budget's own error, so a
+    /// calc that recurses a hundred thousand deep ends long before its
+    /// step budget would. A program stops at
+    /// [`stack_room::NESTED_CALL_LIMIT`], with a sentence that says so.
     call_depth: u32,
     runtime: &'ir Runtime,
     local_names: HashMap<LocalId, String>,
@@ -402,6 +423,7 @@ impl<'ir> Interpreter<'ir> {
         sub.mock_tools = self.mock_tools.clone();
         sub.step_budget = self.step_budget.clone();
         sub.budget_unit = self.budget_unit;
+        sub.call_depth = self.call_depth + 1;
         sub.bind_ir_params(name, &mock.params, args, span)?;
         // A mock for a streaming prompt or tool yields its items, so its
         // body runs as a stream's producer, as a streaming agent's does,
@@ -591,6 +613,7 @@ impl<'ir> Interpreter<'ir> {
         let mut sub = Interpreter::new(self.ir, self.runtime);
         sub.step_budget = self.step_budget.clone();
         sub.budget_unit = self.budget_unit;
+        sub.call_depth = self.call_depth + 1;
         sub.bind_ir_params(callee_name, &tool.params, arg_values, span)?;
         match sub.eval_expr(mock_expr).await?.into_value() {
             Ok(value) => {
@@ -848,15 +871,7 @@ impl<'ir> Interpreter<'ir> {
             }
         }
         // Poll only the selected expression's future at each recursion level.
-        // One async match reserves stack space for unrelated variants as well.
-        macro_rules! dispatch {
-            ($($pattern:pat $(if $guard:expr)? => $body:expr),+ $(,)?) => {
-                match &expr.kind {
-                    $($pattern $(if $guard)? => Box::pin(async move { $body }),)+
-                }
-            };
-        }
-        dispatch! {
+        boxed_arms! { &expr.kind =>
             // Builtin methods (slice 45c) — one arm per
             // `BuiltinMethodKind`; the shared corvid_types table
             // guarantees the checker only let matching receivers
@@ -937,6 +952,15 @@ impl<'ir> Interpreter<'ir> {
                 // sync helper.
                 {
                     use corvid_types::BuiltinMethodKind as Bmk;
+                    // A list drawn one row at a time: a row whose drawing
+                    // stops is given Corvid's mark in its place.
+                    if *kind == Bmk::ListShowEach {
+                        let calc = match args.first().map(|arg| &arg.kind) {
+                            Some(IrExprKind::Decl { name, .. }) => name.clone(),
+                            _ => "the row's calc".to_string(),
+                        };
+                        return self.eval_show_each(recv, arg_vals, &expr.ty, &calc, expr.span).await.map(ExprFlow::Value);
+                    }
                     if matches!(
                         kind,
                         Bmk::ListMap
@@ -2193,16 +2217,15 @@ impl<'ir> Interpreter<'ir> {
     }
 
     /// Dispatch a call whose arguments [`Self::eval_call`] evaluated.
-    #[async_recursion]
-    async fn dispatch_evaluated_call(
-        &mut self,
-        kind: &IrCallKind,
-        callee_name: &str,
+    fn dispatch_evaluated_call<'a>(
+        &'a mut self,
+        kind: &'a IrCallKind,
+        callee_name: &'a str,
         arg_values: Vec<Value>,
-        result_ty: &Type,
+        result_ty: &'a Type,
         span: Span,
-    ) -> Result<ExprFlow, InterpError> {
-        match kind {
+    ) -> futures::future::BoxFuture<'a, Result<ExprFlow, InterpError>> {
+        boxed_arms! { kind =>
             IrCallKind::Tool { def_id, .. } => {
                 let tool = self.tools_by_id.get(def_id).copied().ok_or_else(|| {
                     InterpError::new(
@@ -2577,11 +2600,11 @@ impl<'ir> Interpreter<'ir> {
                     result_value,
                     &self.types_by_id,
                 )))
-            }
+            },
             IrCallKind::Prompt { def_id, .. } => {
                 self.dispatch_prompt_expr(*def_id, callee_name, &arg_values, span)
                     .await
-            }
+            },
             // A local model file (B51): its inputs are tensors, it runs and
             // is traced through the runtime, and a replay is served its
             // recorded outputs without the model.
@@ -2622,10 +2645,10 @@ impl<'ir> Interpreter<'ir> {
                 Ok(ExprFlow::Value(model_files::model_result(name, names, outputs).map_err(|message| {
                     InterpError::new(InterpErrorKind::DispatchFailed(message), span)
                 })?))
-            }
+            },
             IrCallKind::Tokenizer { name, operation, declared_in } => {
                 self.call_tokenizer(name, *operation, declared_in.as_deref(), &arg_values, span).await
-            }
+            },
             IrCallKind::Transcribe { name, declared_in } => self.call_transcribe(name, declared_in.as_deref(), &arg_values, span).await,
             IrCallKind::Rerank { name, declared_in } => self.call_rerank(name, declared_in.as_deref(), arg_values, span).await,
             IrCallKind::TranscribeHosted { model } => self.call_transcribe_hosted(model, &arg_values, span).await,
@@ -2636,7 +2659,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let image = self.runtime.draw(model, &prompt).await.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
                 Ok(ExprFlow::Value(Value::Bytes(corvid_crypto::Bytes::new(&image))))
-            }
+            },
             IrCallKind::Speak { model } => {
                 let text = match arg_values.as_slice() {
                     [Value::String(text)] => text.to_string(),
@@ -2644,7 +2667,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let audio = self.runtime.speak(model, &text).await.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
                 Ok(ExprFlow::Value(Value::Bytes(corvid_crypto::Bytes::new(&audio))))
-            }
+            },
             IrCallKind::Embed { model } => {
                 let text = match arg_values.as_slice() {
                     [Value::String(text)] => text.to_string(),
@@ -2657,7 +2680,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let vector = self.runtime.embed(model, &text).await.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
                 Ok(ExprFlow::Value(Value::Tensor(std::sync::Arc::new(vector))))
-            }
+            },
             IrCallKind::Agent { def_id } => {
                 let agent = self.agents_by_id.get(def_id).copied().ok_or_else(|| {
                     InterpError::new(
@@ -2689,11 +2712,16 @@ impl<'ir> Interpreter<'ir> {
                 sub.breaker_state = Arc::clone(&self.breaker_state);
                 sub.step_budget = self.step_budget.clone();
                 sub.budget_unit = self.budget_unit;
+                sub.call_depth = self.call_depth + 1;
                 if sub.step_budget.is_some() {
-                    sub.call_depth = self.call_depth + 1;
                     if sub.call_depth > BUDGETED_CALL_DEPTH {
                         return Err(InterpError::new(InterpErrorKind::StepLimit, span));
                     }
+                } else if sub.call_depth > stack_room::NESTED_CALL_LIMIT {
+                    return Err(InterpError::new(
+                        InterpErrorKind::CallsNestTooDeep { limit: stack_room::NESTED_CALL_LIMIT },
+                        span,
+                    ));
                 }
                 sub.waiting_on = Arc::clone(&self.waiting_on);
                 sub.test_fallbacks = self.test_fallbacks.as_ref().map(|_| Box::default());
@@ -2756,7 +2784,7 @@ impl<'ir> Interpreter<'ir> {
                 }
 
                 result
-            }
+            },
             IrCallKind::Fixture { def_id } => {
                 let fixture = self.fixtures_by_id.get(def_id).copied().ok_or_else(|| {
                     InterpError::new(
@@ -2770,6 +2798,7 @@ impl<'ir> Interpreter<'ir> {
                 sub.mock_tools = self.mock_tools.clone();
                 sub.step_budget = self.step_budget.clone();
                 sub.budget_unit = self.budget_unit;
+                sub.call_depth = self.call_depth + 1;
                 sub.waiting_on = Arc::clone(&self.waiting_on);
                 sub.test_fallbacks = self.test_fallbacks.as_ref().map(|_| Box::default());
                 sub.bind_ir_params(callee_name, &fixture.params, arg_values, span)?;
@@ -2785,7 +2814,7 @@ impl<'ir> Interpreter<'ir> {
                         fixture.span,
                     )),
                 })
-            }
+            },
             // Sum-variant construction (45h): positional payload,
             // variant metadata from the owning IrType.
             // A table write's conflict (B09): compiler-known, so its
@@ -2798,7 +2827,7 @@ impl<'ir> Interpreter<'ir> {
                     )
                 })?;
                 Ok(ExprFlow::Value(Value::conflict(case, arg_values.into_iter().next())))
-            }
+            },
             IrCallKind::EnumConstructor {
                 def_id,
                 variant_index,
@@ -2843,7 +2872,7 @@ impl<'ir> Interpreter<'ir> {
                     variant.name.clone(),
                     arg_values,
                 ))))
-            }
+            },
             IrCallKind::StructConstructor { def_id } => {
                 // Build a `Value::Struct` from the constructor args, in
                 // field declaration order (mirrors the codegen-cl
@@ -2878,7 +2907,7 @@ impl<'ir> Interpreter<'ir> {
                 Ok(ExprFlow::Value(Value::Struct(
                     crate::value::StructValue::new(ir_type.id, ir_type.name.clone(), fields),
                 )))
-            }
+            },
             // Closure call (slice 45j): `f(x)` where `f` is a
             // function-typed local holding a closure value.
             IrCallKind::ClosureLocal { local_id, .. } => {
@@ -2896,7 +2925,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let result = self.apply_closure(&closure, arg_values, span).await?;
                 Ok(ExprFlow::Value(result))
-            }
+            },
             // A function value that is not a name: its value is the first
             // argument, already evaluated with the others.
             IrCallKind::ClosureValue { .. } => {
@@ -2910,7 +2939,7 @@ impl<'ir> Interpreter<'ir> {
                 };
                 let result = self.apply_closure(&closure, arg_values, span).await?;
                 Ok(ExprFlow::Value(result))
-            }
+            },
             IrCallKind::Unknown => {
                 let _ = result_ty;
                 Err(InterpError::new(
@@ -2919,7 +2948,7 @@ impl<'ir> Interpreter<'ir> {
                     )),
                     span,
                 ))
-            }
+            },
         }
     }
 }
@@ -3164,7 +3193,7 @@ fn extract_db_params(
 // fall through to the normal JSON dispatch path.
 // ============================================================================
 
-fn is_stdlib_json_tool(name: &str) -> bool {
+pub fn is_stdlib_json_tool(name: &str) -> bool {
     matches!(
         name,
         "json_parse"

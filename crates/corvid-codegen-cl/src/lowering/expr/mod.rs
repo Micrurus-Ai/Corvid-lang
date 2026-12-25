@@ -2239,7 +2239,7 @@ pub(super) fn lower_expr(
         // other positions the typecheck doesn't intercept.
         IrExprKind::ResultOk { .. } | IrExprKind::ResultErr { .. } => {
             Err(CodegenError::not_supported(
-                "`Result<T, E>` construction (`Ok(...)` / `Err(...)`) — native tagged-union lowering is not implemented yet; use the interpreter tier (`corvid run --tier interp`) until then",
+                "`Result<T, E>` construction (`Ok(...)` / `Err(...)`) — native tagged-union lowering is not implemented yet; use the interpreter tier (`corvid run --target interpreter`) until then",
                 expr.span,
             ))
         }
@@ -2375,7 +2375,7 @@ pub(super) fn lower_expr(
         }
         }
         IrExprKind::Replay { .. } => Err(CodegenError::not_supported(
-            "`replay` expressions require runtime pattern-dispatch over a recorded trace; they are not compiled to native code yet. Use the interpreter (`corvid run --tier interp`).",
+            "`replay` expressions require runtime pattern-dispatch over a recorded trace; they are not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
             expr.span,
         )),
         IrExprKind::StreamSplitBy { .. }
@@ -2386,7 +2386,7 @@ pub(super) fn lower_expr(
         | IrExprKind::Ask { .. }
         | IrExprKind::Choose { .. } => {
             Err(CodegenError::not_supported(
-                "human-boundary and stream combinators are interpreter-backed in this release; use the interpreter tier (`corvid run --tier interp`)",
+                "human-boundary and stream combinators are interpreter-backed in this release; use the interpreter tier (`corvid run --target interpreter`)",
                 expr.span,
             ))
         }

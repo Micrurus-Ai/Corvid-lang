@@ -1526,6 +1526,77 @@ agent share(total: Int, people: Int) -> String:
     }
 }
 
+/// A `Decimal` operation is held by itself, with no method after it to be
+/// held instead: a remainder by zero and a product past 38 digits are each a
+/// runtime error handed to the host, as the same failure of an `Int` is, and
+/// the next call works (readiness item 355). Before, the check for a held
+/// operation asked only whether arithmetic answered an `Int`, so a bare
+/// `Decimal` operation was not held and its failure stopped the host's
+/// process.
+#[test]
+fn a_bare_decimal_operation_that_fails_inside_a_library_returns_a_runtime_error() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent divides(people: Int) -> Int:
+    amount: Decimal = 10.00
+    left_over = amount % people
+    return people
+
+pub extern "c"
+agent grows(n: Int) -> Int:
+    amount: Decimal = 10.00
+    big = amount * n * n * n * n * n
+    return 1
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = |name: &str, args: &str| {
+            let agent = CString::new(name).unwrap();
+            let args = CString::new(args).unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        let (status, text) = call("divides", "[0]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert!(text.as_deref().unwrap_or("").contains("runtime error"), "{text:?}");
+        assert_eq!(call("divides", "[4]"), (CorvidCallStatus::Ok, Some("4".to_string())), "the host is still running");
+        let (status, text) = call("grows", "[9223372036854775807]");
+        assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+        assert_eq!(call("grows", "[2]"), (CorvidCallStatus::Ok, Some("1".to_string())));
+        std::mem::forget(lib);
+    }
+}
+
 /// An endless recursion inside a library call stops at the nesting limit
 /// both engines share and returns a runtime error with the interpreter's
 /// sentence to the host, which keeps running (readiness item 397). A text

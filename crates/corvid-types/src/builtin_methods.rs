@@ -181,6 +181,13 @@ pub enum BuiltinMethodKind {
     ListAny,
     /// `List<T>.all(pred: (T) -> Bool) -> Bool` — short-circuits.
     ListAll,
+    /// `List<T>.show_each(draw: (T) -> V) -> List<V>`, where `draw` names
+    /// a `calc` and `V` is `std:ui`'s `View` or `List<View>`: `map`, except
+    /// that an item whose drawing stops is given Corvid's mark, "This row
+    /// could not be shown.", in its place, and the stop is recorded
+    /// (docs/proposals/one-row-that-cannot-be-shown.md). The checker holds
+    /// the calc and the view; the interpreter catches the stop.
+    ListShowEach,
 
     // ----- math (slice 45m) ----------------------------------------
     //
@@ -1207,6 +1214,7 @@ pub const BUILTIN_METHOD_NAMES: &[&str] = &[
     "sha384",
     "sha512",
     "shape",
+    "show_each",
     "size",
     "slice",
     "sort",
@@ -1701,6 +1709,11 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
         }
         (Type::List(elem), "map") => sig(
             ListMap,
+            vec![func(vec![(**elem).clone()], Type::Unknown)],
+            Type::List(Box::new(Type::Unknown)),
+        ),
+        (Type::List(elem), "show_each") => sig(
+            ListShowEach,
             vec![func(vec![(**elem).clone()], Type::Unknown)],
             Type::List(Box::new(Type::Unknown)),
         ),

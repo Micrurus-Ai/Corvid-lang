@@ -9,7 +9,7 @@ pub mod parser;
 pub mod token;
 
 pub use errors::{LexError, LexErrorKind, ParseError, ParseErrorKind};
-pub use lexer::{is_plain_name, lex};
+pub use lexer::{is_plain_name, lex, string_literal};
 pub use parser::{parse_block, parse_expr, parse_file, parse_repl_input, ReplItem};
 pub use token::{TokKind, Token};
 
@@ -20,6 +20,14 @@ mod tests {
     /// Strip spans; keep just `TokKind` sequence — makes tests readable.
     fn kinds(source: &str) -> Vec<TokKind> {
         lex(source).unwrap().into_iter().map(|t| t.kind).collect()
+    }
+
+    #[test]
+    fn a_written_string_literal_lexes_back_to_its_text() {
+        for text in ["", "plain", "per-page", "a \"quoted\" key", "back\\slash", "lines\nand\ttabs\r", "nul\0", "é ✓"] {
+            let literal = string_literal(text);
+            assert_eq!(kinds(&literal), vec![TokKind::StringLit(text.to_string()), TokKind::Newline, TokKind::Eof], "{literal}");
+        }
     }
 
     #[test]

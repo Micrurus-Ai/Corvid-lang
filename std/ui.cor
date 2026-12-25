@@ -260,12 +260,17 @@ calc render_table(caption: String, columns: List<String>, rows: List<List<View>>
     for cells in rows:
         parts.append("<tr>")
         needs_row_header = row_headers
-        for cell in cells:
-            if needs_row_header:
-                parts.append("<th scope=\"row\">" + cell.html + "</th>")
-                needs_row_header = false
-            else:
-                parts.append("<td>" + cell.html + "</td>")
+        # A row `show_each` could not draw holds only Corvid's mark, drawn
+        # as one cell across the table so it is read in the row's place.
+        if cells.length() == 1 and cells[0].html.starts_with("<span data-corvid-row-not-shown"):
+            parts.append("<td colspan=\"" + columns.length().to_string() + "\">" + cells[0].html + "</td>")
+        else:
+            for cell in cells:
+                if needs_row_header:
+                    parts.append("<th scope=\"row\">" + cell.html + "</th>")
+                    needs_row_header = false
+                else:
+                    parts.append("<td>" + cell.html + "</td>")
         parts.append("</tr>")
     parts.append("</tbody></table>")
     return View(parts.join(""))
