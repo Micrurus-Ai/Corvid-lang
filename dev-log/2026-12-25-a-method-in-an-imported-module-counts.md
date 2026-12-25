@@ -33,8 +33,13 @@ A second walk over the same ground had a second hole of the same kind: the agent
 
 ## Tested
 
-- `cargo test -p corvid-types --lib -- method_call_effects`: see the pull request. New: `a_method_called_inside_an_imported_module_counts_toward_the_callers_trust` (the checker's own fallback, with a module graph no one checked). It failed before the fix.
-- `cargo test -p corvid-driver --test effects_across_modules`: new tests for trust, budget, a constraint in a middle module two modules from the method, an import's `requires @trust`, and a method within the limits that must still compile. Before the fix, the trust, budget and middle-module tests failed and the within-limits test passed; the `requires` test was added with its fix.
+All after merging `main` (with #1340), in WSL:
+
+- `cargo check --workspace --tests`: no errors or warnings.
+- `cargo test -p corvid-types --lib`: 710 passed. New: `a_method_called_inside_an_imported_module_counts_toward_the_callers_trust` in `tests/method_call_effects.rs` (the checker's own fallback, with a module graph no one checked). It failed before the fix.
+- `cargo test -p corvid-resolve --lib`: 48 passed. `cargo test -p corvid-driver --lib`: 305 passed.
+- `cargo test -p corvid-driver --test effects_across_modules`: 10 passed. New tests for trust, budget, a constraint in a middle module two modules from the method, an import's `requires @trust`, and a method within the limits that must still compile. Before the fix, the trust, budget and middle-module tests failed and the within-limits test passed; the `requires` test was added with its fix and not run against the code before it.
+- `corvid verify --corpus tests/corpus`: diverges only on the deliberate `should_fail/tier_disagree.cor`, as before.
 
 ## Not tested
 
