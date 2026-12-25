@@ -15,6 +15,7 @@ use corvid_vm::UnknownFields;
 
 use crate::request_text::urlencoded_record;
 use corvid_runtime::queue_approver::{ApprovalQueuePolicy, ApprovalRequester, QueueApprover};
+use corvid_runtime::request_run::{self, RunStart, StartedRun};
 
 use super::caller::{enforce_route_policy, optional_route_actor, stub_actor_value, EnforcedRouteActor};
 use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_body, no_route_answers, refused_values};
@@ -298,7 +299,12 @@ async fn answer_in_run(
 
     handler_started.store(true, std::sync::atomic::Ordering::Release);
     let label = format!("{} {}", meta.method.as_str(), meta.route_path);
-    let joined = joined_before_it_runs(state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args);
+    // Kept until the request is answered: the same request sent meanwhile
+    // waits, then joins the approval this run reaches.
+    let (joined, _running) = match start_or_join(state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args).await {
+        Ok(running) => (None, running),
+        Err(stopped) => (Some(stopped), None),
+    };
     let request_runtime = runtime_in_run(state, opened, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);
     // The page's refusal, when it was returned with one, comes back with
     // this request's own result, never through anything another request
@@ -401,21 +407,33 @@ fn queue_approver(
 
 /// Before the handler runs: when the same request already waits for
 /// approval, it is joined, and the outcome its run would have stopped with
-/// is returned, so nothing the handler does before its `approve` is done
-/// again (`QueueApprover::join_waiting`). `None` when the request is to be
-/// run. The request is named exactly as its `approve` would name it.
-pub(super) fn joined_before_it_runs(
+/// is the `Err`, so nothing the handler does before its `approve` is done
+/// again. Otherwise the request is reserved for this run, and `Ok` holds
+/// the reservation, which ends when it is dropped; the same request sent
+/// meanwhile waits for this run to end, then joins the approval it
+/// reached (`corvid_runtime::request_run`). `Ok(None)` for a request that
+/// cannot wait for approval. The request is named exactly as its
+/// `approve` would name it.
+pub(super) async fn start_or_join(
     state: &ServeState,
     enforced: Option<&EnforcedRouteActor>,
     policy: Option<&corvid_ast::ApprovalSpec>,
     label: &str,
     args: &[Value],
-) -> Option<corvid_driver::RunError> {
-    let stopped = queue_approver(state, enforced, policy, label, args)?.join_waiting()?;
-    Some(corvid_driver::RunError::Interp(corvid_vm::InterpError::new(
-        corvid_vm::InterpErrorKind::Runtime(stopped),
-        corvid_ast::Span::new(0, 0),
-    )))
+) -> Result<Option<StartedRun>, corvid_driver::RunError> {
+    let Some(approver) = queue_approver(state, enforced, policy, label, args) else { return Ok(None) };
+    loop {
+        match request_run::start(&approver, &state.decider, state.approvals_dir.as_deref()) {
+            RunStart::Run(started) => return Ok(started),
+            RunStart::Stop(stopped) => {
+                return Err(corvid_driver::RunError::Interp(corvid_vm::InterpError::new(
+                    corvid_vm::InterpErrorKind::Runtime(stopped),
+                    corvid_ast::Span::new(0, 0),
+                )))
+            }
+            RunStart::Wait => tokio::time::sleep(request_run::ASK_AGAIN_AFTER).await,
+        }
+    }
 }
 
 /// The runtime one request's handler runs on, recording to the request's

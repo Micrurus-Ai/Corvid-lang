@@ -183,6 +183,20 @@ A random token (a session token, a password-reset code) is never recorded anywhe
 
 **What remains.** Two of the same request sent at the same moment, before either is held, both pass the check, both run, and the second joins at the `approve` as before, so its work before the `approve` is done twice. Closing that needs the request to be reserved before it runs, not only when it is held; filed as its own item. A built server does the same since 2026-12-24. Once its handler's arguments are held, and before the handler runs, compiled code calls `corvid_route_join_waiting`. That export builds the same `QueueApprover` the `approve` uses (`approval_wait_exports::queue_approver`), with the same identity, and calls `join_waiting`. A joined request is answered `202` with the waiting approval, and nothing runs, is held or is kept.
 
+### The same request sent at the same moment runs once
+
+(Added 2026-12-25, readiness item 371, found with #1267.) The join before a run finds a request that already waits. Two of the same request that start before either waits both pass it, so both did their work before the `approve`. The request is now **reserved when its run starts**, in the approval queue's own store, by the same identity and tenant the join uses.
+
+**What the server does.** Instead of only asking whether the request waits, the server starts the request's run (`corvid_runtime::request_run::start`). In one transaction on the queue's store, taken for writing at once so two processes cannot interleave it (`approval_queue/running.rs`): join the approval the same request waits for, if any; otherwise reserve the request for this run with a row naming the run and the process running it (its runner, the same `ApprovalDecider` that names a process deciding an approval); unless another run of it holds the row and its runner is alive, in which case the answer is "wait". A request told to wait asks again every 20 ms. When the first run ends, its row goes; the second then finds the approval the first reached and joins it, and is answered `202` with it. If the first ended without reaching an `approve` (a value, an error, a refusal), the second then runs, as any request sent after it would.
+
+**Every exit releases the row.** The reservation is a value (`StartedRun`) the server holds until the request is answered; dropping it removes the row. A run that returns, fails, is refused or is queued drops it; so does a request whose caller hung up, since its future is dropped. A process that stops without dropping it (killed, a power cut) leaves its row naming a runner whose lock file is free, and the next run of the same request takes the row over, so nothing stays blocked across a restart. A row lasts at most as long as the run, or the process, that holds it, and there is at most one per request running.
+
+**Why wait, not refuse.** The second request is the same request; the person asked once, twice. Waiting gives it the answer the first gets, with nothing done twice. Refusing it (`409`) would turn a double click into an error the page has to explain.
+
+**Why the store, not memory.** A built server runs each request in its own process, and two `corvid serve` processes may share one data directory. The queue's store is what every one of them shares, and the join already lives there, so the join and the reservation are one transaction.
+
+**Narrowed.** Only requests that can wait for approval are reserved: a signed-in caller of an entry point behind `@approval`, the requests that have an identity. On a built server the reservation is not taken yet; its half is open.
+
 ## 248: the program says whether one person may approve every step
 
 ### The policy
