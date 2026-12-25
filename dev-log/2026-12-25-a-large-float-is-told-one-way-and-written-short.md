@@ -19,13 +19,13 @@ The shortest digits that read back as the same number, always with a decimal poi
 - **The thresholds are Python's `repr` and Rust's `{:?}`.** Past `1e16` a `Float` holds no more than 17 significant digits, so writing it out pads with zeros the number does not hold (`12345678901234567890.0` was written `12345678901234567000.0`, digits that look exact and are not). Below `0.0001` the leading zeros are hard to count.
 - **The point stays in the exponent form** (`1.0e300`, not `1e300`), because Corvid's rule is that a `Float` always reads as one; `1e300` would read to a person as a whole number. Java writes `1.0E300` for the same reason.
 - **Round trip:** `parse_float(x.to_string()) == x` for every finite value, held by a unit test over the edges and a both-engine test. The text is also a Corvid literal for the same number.
-- **JSON keeps JSON's form** (`1e300`), through `float_json`: a prompt's value, a trace and a JSON body are read by JSON readers, which do not need the point.
+- **JSON keeps JSON's form** (`1e+300`), through `float_json`: a prompt's value, a trace and a JSON body are read by JSON readers, which do not need the point.
 
 Alternatives considered:
 
 1. **JavaScript's thresholds (`1e21`, `1e-7`).** Writes up to 21 digits, four of them zeros the number does not hold. Rejected for the reason above.
 2. **Always the exponent form past some digit count, or `%g`-style.** `%.17g` writes `0.1` as `0.10000000000000001`; that is why native code moved off it. Rejected.
-3. **`1e300` with no point, as JSON writes it.** One fewer character, but a `Float` would then print like an `Int` written with an exponent, against the rule. Rejected.
+3. **`1e300` with no point, close to JSON's `1e+300`.** One fewer character, but a `Float` would then print like an `Int` written with an exponent, against the rule. Rejected.
 4. **Keep two writers, one for sentences and one for `to_string()`.** A stop would then name `1e308` while printing the same value showed `1.0e308`. Rejected under "one implementation of each piece of logic".
 
 ## The sentence for a `Float` that cannot become an `Int`, and why

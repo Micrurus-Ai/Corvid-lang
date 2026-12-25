@@ -21,7 +21,7 @@ A value in a stop's sentence follows the same rule, so the overflow sentence now
 
 The REPL showed a whole `Float` without its point (`2`); it now shows `2.0`, as `to_string()` does.
 
-JSON is unchanged: a value in a prompt, a trace or a JSON body is the JSON number (`1e300`).
+JSON is unchanged: a value in a prompt, a trace or a JSON body is the JSON number (`1e+300`).
 
 **A `Float` too large for an `Int` is told one way.** `to_int_truncated()`, `floor()`, `ceil()` and `round()` on a value past the `Int` range stop with an arithmetic error on both engines, saying `a Float outside the Int range, or not a finite number, cannot become an Int`. The interpreter called it a type mismatch (`expected a Float within Int range for `floor`, got …` with every digit of the value), and a built program said `expected a finite Float within Int range`. Which values stop is unchanged.
 

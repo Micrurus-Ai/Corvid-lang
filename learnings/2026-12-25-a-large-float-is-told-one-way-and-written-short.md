@@ -9,7 +9,7 @@ agent main() -> String:
     return big.to_string() + " " + tiny.to_string() + " " + 1.5.to_string()
 ```
 
-prints `1.0e300 2.5e-7 1.5`, on `corvid run` and in a program built with `corvid build`. Before, `1e300` was written as 301 digits. `big.to_string().parse_float()` gives `big` again. JSON (a prompt's value, a trace) still writes `1e300`.
+prints `1.0e300 2.5e-7 1.5`, on `corvid run` and in a program built with `corvid build`. Before, `1e300` was written as 301 digits. `big.to_string().parse_float()` gives `big` again. JSON (a prompt's value, a trace) still writes `1e+300`.
 
 A `Float` past the `Int` range given to `to_int_truncated()`, `floor()`, `ceil()` or `round()` stops the run on both engines with one arithmetic error:
 
