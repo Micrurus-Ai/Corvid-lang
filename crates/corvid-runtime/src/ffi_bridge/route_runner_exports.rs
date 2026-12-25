@@ -502,6 +502,10 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         }
         _ => None,
     };
+    // A caller the route's `requires` refuses is answered before the run
+    // begins, so the request is not a run and leaves no trace, as on
+    // `corvid serve`; a caller let through makes it one again.
+    super::state::not_a_run();
     let caller = granted.or_else(|| {
         if live {
             return None;
@@ -523,6 +527,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
             optional_caller(&table, policy, &label, credentials)
         }
     });
+    super::state::a_run_after_all();
     if REQUEST.set(Request { route, path, query, table, caller, action }).is_err() {
         stop("internal compiler error: a route runner selected its route twice".into());
     }

@@ -309,6 +309,12 @@ pub(super) fn not_a_run() {
     NOT_A_RUN.store(true, Ordering::Release);
 }
 
+/// Undo [`not_a_run`]: the question this process answered first let the
+/// request through, and the process runs it.
+pub(super) fn a_run_after_all() {
+    NOT_A_RUN.store(false, Ordering::Release);
+}
+
 /// Drop the bridge state cleanly.
 #[no_mangle]
 pub extern "C" fn corvid_runtime_shutdown() {
