@@ -144,6 +144,13 @@ pub struct ReplaySource {
     /// Warnings for `random_token` calls replay re-drew, because the
     /// trace never holds a token.
     redrawn_tokens: ReplayRedrawnTokens,
+    /// The environment's secrets, as the replaying run's own trace
+    /// replaces them. A live call and its record are both compared with
+    /// these replaced (the record when it is loaded), so a call that
+    /// passed a secret (whole, or inside a longer value) matches a record
+    /// that holds `<redacted>` there or, written by an earlier release,
+    /// the secret itself; and a divergence message never prints it.
+    redaction: crate::redact::RedactionSet,
 }
 
 /// One recorded `parallel` arm's terminal state (slice 52d-3).
@@ -347,6 +354,18 @@ impl ReplaySource {
 
         let parallel_outcomes = compute_parallel_outcomes(&events);
 
+        // Both sides of every comparison take the same form: a live call
+        // is redacted before it is compared, and so is each recorded
+        // event here. A trace written by an earlier release, which could
+        // leave a secret in an event, then still matches a live run with
+        // that secret set, and no divergence message prints it.
+        let redaction = crate::redact::RedactionSet::from_env();
+        let events: Vec<TraceEvent> = if redaction.is_empty() {
+            events
+        } else {
+            events.into_iter().map(|event| redaction.redact_event(event)).collect()
+        };
+
         Ok(Self {
             path,
             events: Arc::new(events),
@@ -358,6 +377,7 @@ impl ReplaySource {
             zone_rules: ReplayZoneRules::new(recorded_tzdb),
             scrubbed_results: ReplayScrubbedResults::default(),
             redrawn_tokens: ReplayRedrawnTokens::default(),
+            redaction,
         })
     }
 
@@ -431,6 +451,8 @@ impl ReplaySource {
     }
 
     pub fn prepare_run(&self, agent: &str, args: &[serde_json::Value]) -> Result<(), RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         cursor
             .expect_next(
@@ -461,6 +483,11 @@ impl ReplaySource {
         result: Option<&serde_json::Value>,
         error: Option<&str>,
     ) -> Result<(), RuntimeError> {
+        // Compared in the form the trace holds them, secrets replaced.
+        let result = result.map(|result| self.redaction.redact_within_value(result.clone()));
+        let result = result.as_ref();
+        let error = error.map(|error| self.redaction.recorded_text(error));
+        let error = error.as_deref();
         let mut cursor = self.cursor.lock().unwrap();
         match &self.mode {
             ReplayMode::Substitute => {
@@ -579,6 +606,8 @@ impl ReplaySource {
     /// the trace. A trace that does not hold them at this point is
     /// accepted unchanged: the call itself is re-executed either way.
     pub fn step_past_reexecuted_tool_call(&self, tool: &str, args: &[serde_json::Value]) {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         let stepped = cursor.advance_if(&self.events, |event| {
             matches!(
@@ -622,6 +651,8 @@ impl ReplaySource {
     }
 
     fn replay_tool(&self, tool: &str, args: &[serde_json::Value], streamed: bool) -> Result<serde_json::Value, RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         match &self.mode {
             ReplayMode::Substitute => {
@@ -883,6 +914,10 @@ impl ReplaySource {
         llms: &LlmRegistry,
         streamed: bool,
     ) -> Result<LlmResponse, RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
+        let rendered = self.redaction.recorded_text(rendered);
+        let rendered: &str = &rendered;
         let mut replayed_chunk_boundaries: Option<Vec<u64>> = None;
         // A streamed prompt's result is recorded when its stream ends,
         // after the events of the loop that read it, so it is read from
@@ -1048,6 +1083,8 @@ impl ReplaySource {
         label: &str,
         args: &[serde_json::Value],
     ) -> Result<ReplayApprovalOutcome, RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         match &self.mode {
             ReplayMode::Substitute => {
@@ -1408,6 +1445,114 @@ mod tests {
         assert!(!matches_recorded(&recorded, "Who is \"the oldest\""));
         assert!(!matches_recorded("Who is \"the oldest\"", "Who is \"the youngest\""));
         assert!(matches_recorded("Who is \"the oldest\"", "Who is \"the oldest\""));
+    }
+
+    /// A made-up secret, set in the environment by the tests that use it.
+    /// Its name and value are this module's own, so no other test that
+    /// reads the environment meets it.
+    const OLD_TRACE_SECRET_VAR: &str = "CORVID_REPLAY_OLD_TRACE_API_KEY";
+    const OLD_TRACE_SECRET: &str = "fake-old-trace-secret-123";
+
+    /// A trace as a release before every trace was redacted wrote it: the
+    /// secret left as it is in the run's argument, a tool's argument, the
+    /// tool's result and the run's result.
+    fn write_trace_with_raw_secret(path: &std::path::Path, recorded_tool_arg: &str) {
+        let run = || "run".to_string();
+        write_events_to_path(
+            path,
+            &[
+                TraceEvent::SchemaHeader {
+                    version: SCHEMA_VERSION,
+                    writer: corvid_trace_schema::WRITER_INTERPRETER.into(),
+                    commit_sha: None,
+                    source_path: None,
+                    tzdb_version: None,
+                    ts_ms: 0,
+                    run_id: run(),
+                },
+                TraceEvent::SeedRead { ts_ms: 0, run_id: run(), purpose: "rollout_default_seed".into(), value: 1 },
+                TraceEvent::RunStarted {
+                    ts_ms: 0,
+                    run_id: run(),
+                    agent: "main".into(),
+                    args: vec![serde_json::json!(OLD_TRACE_SECRET)],
+                },
+                TraceEvent::ToolCall {
+                    ts_ms: 0,
+                    run_id: run(),
+                    tool: "fetch".into(),
+                    args: vec![serde_json::json!(recorded_tool_arg)],
+                },
+                TraceEvent::ToolResult {
+                    ts_ms: 0,
+                    run_id: run(),
+                    tool: "fetch".into(),
+                    result: serde_json::json!({ "echo": format!("you sent {OLD_TRACE_SECRET}") }),
+                },
+                TraceEvent::RunCompleted {
+                    ts_ms: 0,
+                    run_id: run(),
+                    ok: true,
+                    result: Some(serde_json::json!(format!("done with {OLD_TRACE_SECRET}"))),
+                    error: None,
+                },
+            ],
+        )
+        .unwrap();
+    }
+
+    fn with_old_trace_secret_set<T>(body: impl FnOnce() -> T) -> T {
+        // The tests that set the variable take turns, so one never removes
+        // it while another reads it.
+        static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::env::set_var(OLD_TRACE_SECRET_VAR, OLD_TRACE_SECRET);
+        let outcome = body();
+        std::env::remove_var(OLD_TRACE_SECRET_VAR);
+        outcome
+    }
+
+    /// A trace written by an earlier release, holding the secret as it is,
+    /// replays with that secret in the environment: the live call is
+    /// redacted before it is compared, and so is the record, so the two
+    /// still match. The tool's result is served as a trace written today
+    /// would hold it.
+    #[test]
+    fn a_trace_written_before_redaction_replays_with_the_secret_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.jsonl");
+        let bearer = format!("Bearer {OLD_TRACE_SECRET}");
+        write_trace_with_raw_secret(&path, &bearer);
+        with_old_trace_secret_set(|| {
+            let replay = ReplaySource::from_path(&path).unwrap();
+            replay.prepare_run("main", &[serde_json::json!(OLD_TRACE_SECRET)]).unwrap();
+            let served = replay.replay_tool_call("fetch", &[serde_json::json!(bearer)]).unwrap();
+            assert_eq!(served, serde_json::json!({ "echo": "you sent <redacted>" }));
+            replay
+                .complete_run(true, Some(&serde_json::json!(format!("done with {OLD_TRACE_SECRET}"))), None)
+                .unwrap();
+        });
+    }
+
+    /// Redacting the record does not loosen the comparison: a recorded
+    /// argument that differs from the live one still stops the replay, and
+    /// the message names neither side's secret.
+    #[test]
+    fn a_trace_written_before_redaction_still_diverges_on_a_different_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.jsonl");
+        write_trace_with_raw_secret(&path, &format!("Bearer {OLD_TRACE_SECRET}"));
+        let message = with_old_trace_secret_set(|| {
+            let replay = ReplaySource::from_path(&path).unwrap();
+            replay.prepare_run("main", &[serde_json::json!(OLD_TRACE_SECRET)]).unwrap();
+            replay
+                .replay_tool_call("fetch", &[serde_json::json!(format!("Basic {OLD_TRACE_SECRET}"))])
+                .expect_err("a different argument diverges")
+                .to_string()
+        });
+        assert!(message.contains("Bearer <redacted>"), "the record is shown redacted");
+        assert!(message.contains("Basic <redacted>"), "the live call is shown redacted");
+        assert!(!message.contains(OLD_TRACE_SECRET), "a divergence message printed the secret");
     }
 }
 

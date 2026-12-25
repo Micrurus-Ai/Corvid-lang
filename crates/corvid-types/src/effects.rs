@@ -689,7 +689,7 @@ mod trust;
 pub(crate) use analyze::{confidence_gated_effect, find_agent, find_tool, imported_callee, python_call_target};
 pub use person_question::{person_question_in_agent, person_question_in_block, person_question_in_call, PersonQuestion};
 pub use analyze::{
-    analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_callee_needs_approval,
+    analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_agent_effects, module_callee_needs_approval,
     AgentEffectSummary,
 };
 pub use compose::{canonical_dimension_name, compose_dimension_public};

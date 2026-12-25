@@ -52,6 +52,34 @@ pub fn analyze_effects(
     analyze_effects_with_imports(file, resolved, registry, None, methods)
 }
 
+/// The effects each agent declared in an imported `module` reaches, by the
+/// analysis an agent's own constraints are held to: through the calls it
+/// makes by name, as a method (the module's own record of its method
+/// calls, [`corvid_resolve::ResolvedModule::method_calls`]) and into the
+/// modules it imports, each read with its own module's effects.
+///
+/// `import ... requires @trust(...)` is checked against it, and the
+/// module's semantic summary (what `corvid import-summary`, `corvid audit`
+/// and the package registry show and publish) is made from it, so what a
+/// module is said to do and what the checker holds it to are one answer.
+/// A module whose method calls are not recorded yet has none followed;
+/// [`crate::checker::record_imported_method_calls`] records them.
+pub fn module_agent_effects(
+    module: &corvid_resolve::ResolvedModule,
+    all_modules: &HashMap<std::path::PathBuf, corvid_resolve::ResolvedModule>,
+    config: Option<&crate::config::CorvidConfig>,
+) -> Vec<AgentEffectSummary> {
+    let registry = crate::checker::module_effect_registry(module, all_modules, config);
+    let there = super::cost::CostImports { all_modules, here: module.imports.clone(), config };
+    analyze_effects_with_imports(
+        &module.file,
+        &module.resolved,
+        &registry,
+        Some(&there),
+        super::module_method_calls(module),
+    )
+}
+
 /// [`analyze_effects`], following each call into an imported module, through
 /// a `use` name or `alias.name`: the callee's effects are read in its own
 /// module, with that module's registry, so a private effect a public tool
