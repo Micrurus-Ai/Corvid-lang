@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**235 of 269** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**236 of 270** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -130,6 +130,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0268` | `TypeErrorKind::ConstantArithmeticFault` | `Int` arithmetic on constants that can never succeed: `9223372036854775807 + 1`, `total = 10 / 0`. It was found only when the line ran. | Yes |
 | `E0269` | `constant evaluation` | An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range). | Yes |
 | `E0270` | `TypeErrorKind::ExternCNameTaken` | `pub extern "c" agent read(...)`: an exported agent named for a C library function, `main`, or a `corvid_` runtime entry point. Exported under that name, it would replace that function in the host's process. Rename the agent. | Yes |
+| `E0271` | `TypeErrorKind::LocalChangesTypeInBlock` | A name that already holds a value is given a value of another type inside an `if`, an `else`, a loop or a match arm. When that block does not run, or stops part way, or on the loop's next pass, the name still holds the first value, so code reading it as the new type would get the old one. Inside such a block a name keeps its type; the new value takes a new name. Outside every block, binding a name again to another type is allowed, since nothing can skip it. | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
 
 ## E03xx: Names and imports

@@ -701,6 +701,10 @@ struct Checker<'a> {
     /// being checked — `break`/`continue` require depth > 0
     /// (slice 45k).
     loop_depth: usize,
+    /// The `if`, `else`, loop bodies and match arms around the code being
+    /// checked, innermost last. Inside any of them a name already holding
+    /// a value keeps its type (`checker/branch_bindings.rs`).
+    blocks: Vec<branch_bindings::BlockKind>,
     /// The condition, when the code being checked runs only because of
     /// what an untrusted value said (tainted methods TM-1): inside a
     /// branch a `Tainted<Bool>` chose, or after one that can leave its
@@ -1259,6 +1263,7 @@ impl<'a> Checker<'a> {
             in_agent_body: false,
             wrapping_arithmetic: false,
             loop_depth: 0,
+            blocks: Vec::new(),
             untrusted_branch: None,
             pattern_untrusted: false,
             module_registries: None,
@@ -1709,6 +1714,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod approval_steps;
+mod branch_bindings;
 mod runtime_approvals;
 mod call;
 mod test_caller;

@@ -45,6 +45,15 @@ pub enum TypeErrorKind {
     /// The two values of `a if condition else b` do not agree.
     ConditionalSides { then_type: String, else_type: String },
 
+    /// A name that already holds a value is given a value of another type
+    /// inside an `if`, an `else`, a loop or a match arm. When that block
+    /// does not run, or stops part way, or on the loop's next pass, the
+    /// name still holds the first value, so code reading it as the new
+    /// type would get the old one. Inside such a block a name keeps its
+    /// type; the new value takes a new name. Outside every block, binding
+    /// a name again to another type is allowed, since nothing can skip it.
+    LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
+
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
         expected: String,
@@ -969,6 +978,7 @@ impl TypeErrorKind {
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
+            Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1203,6 +1213,9 @@ impl TypeErrorKind {
             }
             Self::ConditionalSides { then_type, else_type } => {
                 format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
+            }
+            Self::LocalChangesTypeInBlock { name, held, given, block } => {
+                format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
             }
             Self::TypeMismatch {
                 expected,
@@ -1967,6 +1980,9 @@ impl TypeErrorKind {
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
+            Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
+                "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
+            )),
             Self::TypeMismatch { expected, got, .. } => Some(match (expected.as_str(), got.as_str()) {
                 ("Decimal", "Int") => "convert with `.to_decimal()`, which is exact".into(),
                 ("Decimal", "Float") => "convert with `.to_decimal()`, which keeps the digits the Float shows, or declare the value as a `Decimal` from the start".into(),
