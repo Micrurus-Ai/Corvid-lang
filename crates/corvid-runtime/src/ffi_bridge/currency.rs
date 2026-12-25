@@ -38,7 +38,7 @@ pub unsafe extern "C" fn corvid_decimal_format_currency(
         unsafe { (super::decimal::decimal_of(&amount), currency_of(&currency), locale_of(&locale)) };
     match corvid_currency::format(&amount, currency, &locale) {
         Ok(text) => string_from_rust(text),
-        Err(error) => super::outage::held_or_trap(&error),
+        Err(error) => super::outage::held_or_trap_arithmetic(&error),
     }
 }
 

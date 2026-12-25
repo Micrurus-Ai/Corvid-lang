@@ -17,7 +17,7 @@ A model now reads different words when it is asked to repair a reply that broke 
 
 ## Who is affected
 
-A tool, test or log reader that matches the `message` of a `JsonError` from `from_json`, a prompt's unusable-reply failure, a tool's unusable answer, or a recorded repair prompt, for a value a built-in rule refused. Replay compares a model call's prompt text with the recorded one, so a recording made on an earlier release of a call that was retried after breaking a rule holds the old retry text and no longer matches at that retry; record it again. Recordings of every other call are not affected.
+A tool, test or log reader that matches the `message` of a `JsonError` from `from_json`, a prompt's unusable-reply failure, a tool's unusable answer, or a recorded repair prompt, for a value a built-in rule refused. A trace recorded on an earlier release of a call that was retried after breaking a rule holds the old retry text, and still replays: replay matches a retry by the prompt's text and the reply that was refused, not by the words that say why. A recorded answer in `answers/` for such a retry is matched the same way, and still answers it. A durable job started on the earlier release and resumed on this one asks the model again at that retry, where it would have used the answer it recorded: the earlier release kept only a fingerprint of the retry's whole text, which cannot be read back. A job started on this release is named by what its retry answers, and resumes across a later rewording without asking again.
 
 ## What to do
 

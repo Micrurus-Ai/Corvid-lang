@@ -60,6 +60,7 @@ fn lift_arms(ir: &IrFile, library: bool) -> Option<IrFile> {
     let mut agents = ir.agents.clone();
     let mut next = Lifter { plan: &plan, used: used_ids(ir), next_id: u32::MAX, lifted: &mut lifted, has_try: has_try(ir) };
     for agent in &mut agents {
+        let _within = plan.within(agent.id);
         let owner = Owner { name: agent.name.clone(), wrapping_arithmetic: agent.wrapping_arithmetic };
         next.block(&mut agent.body, &owner);
     }
@@ -264,6 +265,20 @@ impl Lifter<'_> {
             MapLiteral { keys, values } => {
                 keys.iter_mut().chain(values.iter_mut()).for_each(|e| self.expr(e, owner))
             }
+            // `show_each` with a calc becomes a call of the loop that draws
+            // each row through a function of its own (`shown_rows`).
+            BuiltinMethod { receiver, args, kind: corvid_types::BuiltinMethodKind::ListShowEach } if crate::shown_rows::drawn_by(args).is_some() => {
+                self.expr(receiver, owner);
+                let span = expr.span;
+                let (calc, calc_name) = crate::shown_rows::drawn_by(args).map(|(id, name)| (id, name.to_string())).expect("checked by the guard");
+                let (params, body) = crate::shown_rows::row_written_out(&receiver.ty, &expr.ty, (calc, &calc_name), span);
+                let row_ty = crate::shown_rows::row_type(&expr.ty).clone();
+                let row = self.add_named(params, row_ty, body, owner, span, &|id| crate::shown_rows::row_function_name(&calc_name, id));
+                let (params, body) = crate::shown_rows::loop_written_out(&receiver.ty, &expr.ty, (row.0, &row.1), span);
+                let (def_id, callee_name) = self.add(params, expr.ty.clone(), body, owner, span);
+                let list = std::mem::replace(receiver.as_mut(), nothing(span));
+                expr.kind = Call { kind: IrCallKind::Agent { def_id }, callee_name, args: vec![list] };
+            }
             BuiltinMethod { receiver, args, kind } => {
                 self.expr(receiver, owner);
                 // A lambda this method writes into its loop is not lifted
@@ -344,7 +359,7 @@ impl Lifter<'_> {
             // the slot after it. In a library any failure unwinds to the
             // host (LF-4b); in a program with a `try` that catches natively,
             // an outage reaches the `try` (TE-3f).
-            Lambda { body, .. } if self.checked_lift(body) => {
+            Lambda { body, .. } if self.checked_lift_as_value(body) => {
                 self.lift(body, owner);
                 let span = body.span;
                 let ty = body.ty.clone();
@@ -390,7 +405,16 @@ impl Lifter<'_> {
     /// failure (LF-4b), and in a program with a `try` an outage (TE-3f).
     fn checked_lift(&self, body: &IrExpr) -> bool {
         !matches!(body.kind, IrExprKind::Outage(corvid_ir::IrOutage::Checked(_)))
-            && ((self.plan.library && self.plan.can_fail_or_trap(body)) || (self.has_try && self.plan.can_fail(body)))
+            && ((self.plan.holds() && self.plan.can_fail_or_trap(body)) || (self.has_try && self.plan.can_fail(body)))
+    }
+
+    /// [`Lifter::checked_lift`] for a lambda kept as a function value: when
+    /// a `show_each` row calls function values, its body is lifted to hold
+    /// what can stop in it, wherever the lambda is written, so a value a
+    /// row calls stops the row and not the program.
+    fn checked_lift_as_value(&self, body: &IrExpr) -> bool {
+        let _value = self.plan.as_function_value();
+        self.checked_lift(body)
     }
 
     fn lift(&mut self, body: &mut IrExpr, owner: &Owner) {
@@ -418,12 +442,25 @@ impl Lifter<'_> {
     /// Adds an agent the compiler makes to the program, with an id no
     /// declaration uses, and gives back its id and name for the call.
     fn add(&mut self, params: Vec<IrParam>, return_ty: corvid_types::Type, body: IrBlock, owner: &Owner, span: corvid_ast::Span) -> (DefId, String) {
+        self.add_named(params, return_ty, body, owner, span, &|id| lifted_arm_name(&owner.name, id))
+    }
+
+    /// [`Lifter::add`], with the name `name` gives for the new agent's id.
+    fn add_named(
+        &mut self,
+        params: Vec<IrParam>,
+        return_ty: corvid_types::Type,
+        body: IrBlock,
+        owner: &Owner,
+        span: corvid_ast::Span,
+        name: &dyn Fn(u32) -> String,
+    ) -> (DefId, String) {
         while self.used.contains(&self.next_id) {
             self.next_id -= 1;
         }
         let id = DefId(self.next_id);
         self.used.insert(self.next_id);
-        let name = lifted_arm_name(&owner.name, id.0);
+        let name = name(id.0);
         self.lifted.push(IrAgent {
             id,
             name: name.clone(),

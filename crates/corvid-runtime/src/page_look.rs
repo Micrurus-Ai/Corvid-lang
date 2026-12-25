@@ -170,6 +170,20 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_inside_a_scripts_escaped_text_is_never_read_as_the_pages_own() {
+        use crate::page_icon::ICON_LINK;
+        // After `<!--<script>` in a script's text, a browser reads the next
+        // `</script>` as text, so the `<html>`, `<style>` and `</head>` after
+        // it are still the script's. The script reaches the browser exactly
+        // as written.
+        let script = r#"<script>let s = "<!--<script>"; let t = "</script><html><style></head>";</script>"#;
+        assert_eq!(
+            finished(&format!("<!doctype html>{script}<title>Shop</title><p>Open</p>")),
+            format!("<!doctype html><html lang=\"fr\"><head>{script}<title>Shop</title>{ICON_LINK}{LOOK_LINK}</head><p>Open</p>")
+        );
+    }
+
+    #[test]
     fn the_pages_own_tags_are_read_in_any_case() {
         use crate::page_icon::ICON_LINK;
         // `</HEAD>` is the head's end: the page gets the icon and the look.

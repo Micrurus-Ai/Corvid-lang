@@ -101,8 +101,11 @@ impl HeldRecord {
     /// Look up the call `kind` named by `identity`; `call` names it for a
     /// person when it is refused.
     pub fn look_up(&self, kind: &str, identity: &Value, call: &str) -> Result<Looked, RuntimeError> {
-        let label = crate::runtime::call_label(&self.counts, kind, &fingerprint_form(identity));
+        let crate::runtime::CallLabel { label, earlier } = crate::runtime::call_label(&self.counts, kind, &fingerprint_form(identity));
         if let Some(result) = self.recorded_result(&label)? {
+            return Ok(Looked::Served(result));
+        }
+        if let Some(result) = earlier.map(|earlier| self.recorded_result(&earlier)).transpose()?.flatten() {
             return Ok(Looked::Served(result));
         }
         if let Some(granted) = self.granted.as_ref().filter(|granted| granted.before_last_step()) {

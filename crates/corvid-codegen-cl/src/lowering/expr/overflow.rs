@@ -54,7 +54,8 @@ pub(super) fn convert_number(
         // test after the statement unwinds before the result is used.
         let failed = module.declare_func_in_func(runtime.library_arithmetic_failed, builder.func);
         let kind = builder.ins().iconst(I64, 4);
-        builder.ins().call(failed, &[kind]);
+        let line = source_line(builder, span, runtime);
+        builder.ins().call(failed, &[kind, line]);
         builder.ins().jump(success, &[]);
         builder.switch_to_block(success);
         builder.seal_block(success);
@@ -191,10 +192,16 @@ pub fn flush_float_checks(builder: &mut FunctionBuilder, pending: Vec<PendingFlo
 /// `corvid_runtime_fail(kind, line)`, which prints the cause and the
 /// line and exits. The line is 0, and left out of the message, when the
 /// agent's source is not the root file or no source was given.
-fn stop(builder: &mut FunctionBuilder, kind: ClValue, span: Span, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+/// The source line of `span` as a value for a failure entry, or 0 when the
+/// line is not known.
+fn source_line(builder: &mut FunctionBuilder, span: Span, runtime: &RuntimeFuncs) -> ClValue {
     let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, span.start) } else { 0 };
+    builder.ins().iconst(I64, i64::from(line))
+}
+
+fn stop(builder: &mut FunctionBuilder, kind: ClValue, span: Span, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
     let callee_ref = module.declare_func_in_func(runtime.overflow, builder.func);
-    let line = builder.ins().iconst(I64, i64::from(line));
+    let line = source_line(builder, span, runtime);
     builder.ins().call(callee_ref, &[kind, line]);
     builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
 }
@@ -246,7 +253,8 @@ fn fail_if(
     builder.seal_block(fail_block);
     if held {
         let failed = module.declare_func_in_func(runtime.library_arithmetic_failed, builder.func);
-        builder.ins().call(failed, &[kind]);
+        let line = source_line(builder, span, runtime);
+        builder.ins().call(failed, &[kind, line]);
         builder.ins().jump(cont_block, &[]);
     } else {
         stop(builder, kind, span, module, runtime);

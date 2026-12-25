@@ -51,6 +51,9 @@ server paris:
     route GET "/script" -> html:
         return "<!doctype html><script>let s = \"<html><style></head>\";</script><TITLE>Script</TITLE></HEAD><p>Ouvert</p>"
 
+    route GET "/escaped-script" -> html:
+        return "<!doctype html><script>let s = \"<!--<script>\"; let t = \"</script><html><style></head>\";</script><TITLE>Script</TITLE></HEAD><p>Ouvert</p>"
+
     route GET "/upper-case" -> html:
         return "<!doctype html><HTML><HEAD><STYLE>main</STYLE></HEAD><BODY><p>Ouvert</p></BODY></HTML>"
 
@@ -125,6 +128,10 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
     // Corvid's look off it, in any case.
     let script_text = "<script>let s = \"<html><style></head>\";</script>";
     let script = format!("<!doctype html><html lang=\"fr\">{script_text}<TITLE>Script</TITLE>{ICON_LINK}{LOOK_LINK}</HEAD><p>Ouvert</p>");
+    // After `<!--<script>` in a script's text, a browser reads the next
+    // `</script>` as text: the tags after it are still the script's.
+    let escaped_script_text = "<script>let s = \"<!--<script>\"; let t = \"</script><html><style></head>\";</script>";
+    let escaped_script = format!("<!doctype html><html lang=\"fr\">{escaped_script_text}<TITLE>Script</TITLE>{ICON_LINK}{LOOK_LINK}</HEAD><p>Ouvert</p>");
     let upper_case = format!("<!doctype html><HTML lang=\"fr\"><HEAD><STYLE>main</STYLE>{ICON_LINK}</HEAD><BODY><p>Ouvert</p></BODY></HTML>");
     let cases: Vec<(&str, u16, String, &str)> = vec![
         // A heading: the declared language, the heading as the title.
@@ -146,6 +153,7 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
         ("/doctype", 200, doctype.clone(), doctype.as_str()),
         ("/no-head", 200, no_head.clone(), no_head.as_str()),
         ("/script", 200, script.clone(), script.as_str()),
+        ("/escaped-script", 200, escaped_script.clone(), escaped_script.as_str()),
         ("/upper-case", 200, upper_case.clone(), upper_case.as_str()),
         // A server with no `page language` says none; it is not guessed.
         ("/hello", 200, finished("", "Hello", "<h1>Hello</h1>"), "<h1>Hello</h1>"),
@@ -158,6 +166,9 @@ fn both_servers_send_a_part_of_a_page_as_a_whole_page() {
             assert_eq!(get(built.1, path, &asked), from_serve, "{path} asked with {asked:?}: the two servers send the same page");
             if *path == "/script" {
                 assert_eq!(from_serve.body.matches(script_text).count(), 1, "the script is sent byte for byte: {}", from_serve.body);
+            }
+            if *path == "/escaped-script" {
+                assert_eq!(from_serve.body.matches(escaped_script_text).count(), 1, "the script is sent byte for byte: {}", from_serve.body);
             }
         }
         // A part a script fetches is sent as it is, to swap into its page,

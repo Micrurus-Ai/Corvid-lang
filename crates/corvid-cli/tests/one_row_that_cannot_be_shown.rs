@@ -9,9 +9,8 @@
 //! The same list drawn with `map` still fails whole, as a page that did
 //! not ask for it must.
 //!
-//! The built server's half belongs to native code. Until it lands,
-//! `corvid build` refuses the program by naming `show_each`, which this
-//! test holds; when it builds, the test compares the two servers' pages.
+//! The built server draws the same page, records the same event in its
+//! run's trace and writes the same line to its log.
 
 mod serve_support;
 
@@ -111,17 +110,10 @@ fn a_row_that_cannot_be_drawn_is_marked_and_the_page_is_answered() {
 
     // The run's trace holds where the row was, of how many, which calc
     // drew it, and why it stopped.
-    let run = run.expect("the run is named in its answer");
-    let trace = std::fs::read_to_string(traces.join(format!("{run}.jsonl"))).expect("the run's trace");
-    let event = trace
-        .lines()
-        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .find(|event| event["name"] == "row_not_shown")
-        .unwrap_or_else(|| panic!("the trace records the row: {trace}"));
-    let payload = &event["payload"];
-    assert_eq!((payload["position"].as_u64(), payload["of"].as_u64()), (Some(2), Some(3)), "{event}");
-    assert_eq!(payload["calc"], "amount_row", "{event}");
-    assert!(payload["reason"].as_str().is_some_and(|why| why.contains("formatting never rounds")), "{event}");
+    let payload = row_not_shown(&traces, run, "corvid serve");
+    assert_eq!((payload["position"].as_u64(), payload["of"].as_u64()), (Some(2), Some(3)), "{payload}");
+    assert_eq!(payload["calc"], "amount_row", "{payload}");
+    assert!(payload["reason"].as_str().is_some_and(|why| why.contains("formatting never rounds")), "{payload}");
 
     // A list that did not ask to be drawn a row at a time still fails whole.
     let (whole, _, whole_page) = get(served.1, "/whole");
@@ -130,23 +122,28 @@ fn a_row_that_cannot_be_drawn_is_marked_and_the_page_is_answered() {
     let log = served.log();
     assert!(log.contains("corvid: row 2 of 3 could not be shown by `amount_row`: "), "the server's log has the row: {log}");
 
-    // The built server: refused by name until native code runs `show_each`,
-    // then the same page.
-    let built = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["build", "main.cor", "--target=server"])
-        .current_dir(dir.path())
-        .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
-        .output()
-        .expect("run corvid build");
-    if !built.status.success() {
-        let why = format!("{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
-        assert!(why.contains("`show_each`"), "a built server is refused by naming `show_each`, never drawn another way: {why}");
-        return;
-    }
+    // The built server draws the same page and records the row alike.
     let mut command = serve_support::built_server(dir.path());
     let built = start(&mut command, &traces);
-    let (status, _, built_page) = get(built.1, "/");
+    let (status, built_run, built_page) = get(built.1, "/");
     assert_marked_page(status, &built_page, "the built server");
     assert_eq!(built_page, page, "the two servers draw the page alike");
-    assert!(built.log().contains("corvid: row 2 of 3 could not be shown by `amount_row`: "));
+    assert_eq!(row_not_shown(&traces, built_run, "the built server"), payload, "the two servers record the row alike");
+    let (whole, _, whole_page) = get(built.1, "/whole");
+    assert_eq!(whole, 500, "the built server: a list drawn with `map` still fails whole: {whole_page}");
+    let built_log = built.log();
+    let line = |log: &str| log.lines().find(|line| line.starts_with("corvid: row ")).map(str::to_string);
+    assert_eq!(line(&built_log), line(&log), "the two servers log the row alike: {built_log}");
+}
+
+/// The `row_not_shown` event in the trace of the run named `run`.
+fn row_not_shown(traces: &Path, run: Option<String>, server: &str) -> serde_json::Value {
+    let run = run.unwrap_or_else(|| panic!("{server}: the run is named in its answer"));
+    let trace = std::fs::read_to_string(traces.join(format!("{run}.jsonl"))).unwrap_or_else(|_| panic!("{server}: the run's trace"));
+    let event = trace
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| event["name"] == "row_not_shown")
+        .unwrap_or_else(|| panic!("{server}: the trace records the row: {trace}"));
+    event["payload"].clone()
 }

@@ -86,11 +86,18 @@ pub fn insert_dup_drop_with(agent: &IrAgent, outages: &crate::outage_plan::Outag
 pub(crate) fn expand_propagation(agent: &IrAgent, outages: &crate::outage_plan::OutagePlan) -> (IrAgent, u32) {
     let mut expanded = agent.clone();
     let mut next = next_local_id(agent);
+    // A row's function takes its calc's held stop itself (`shown_rows`):
+    // nothing in it is tested or unwound.
+    if outages.row_draws.contains_key(&agent.id) {
+        return (expanded, next);
+    }
+    let _within = outages.within(agent.id);
     let cx = propagation::Cx { return_ty: &agent.return_ty, outages, unwind: outage::Unwind::Return, open_deadlines: 0 };
     propagation::expand_block(&mut expanded.body, &cx, &mut next);
-    // A refined parameter's held failure unwinds before the body runs
-    // (library failures LF-3c).
-    if outages.checks_parameters_on_entry(agent) {
+    // A failure held as the agent began, a refined parameter's (library
+    // failures LF-3c) or calls nested too deep, unwinds before the body
+    // runs.
+    if outages.tests_on_entry(agent) {
         expanded.body.stmts.insert(0, outage::test_after(&cx, agent.span));
     }
     (expanded, next)

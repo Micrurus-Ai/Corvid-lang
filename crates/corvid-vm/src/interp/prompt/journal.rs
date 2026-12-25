@@ -7,6 +7,16 @@ use std::collections::VecDeque;
 /// Replay saved results in invocation order. A partial parallel-call batch
 /// leaves its assistant message in each committed result, so the remaining
 /// calls can finish before the next request to the provider.
+///
+/// A conversation is named by a fingerprint of its first request only. A
+/// `with repair N` retry of a function-calling prompt never comes here: it
+/// is sent without the functions, as an ordinary model call, and the job's
+/// call journal names it by what it answers (`call_label` in
+/// `corvid-runtime/src/runtime/job_journal.rs`), not by the words saying why
+/// the reply was refused. The test
+/// `a_function_calling_prompts_retry_is_journalled_by_what_it_answers` holds
+/// that. A change that sends a retry through this journal must name it the
+/// same way, through `RepairRetry::answers`.
 pub(super) struct ConversationJournal {
     job: DurableJobContext,
     label: String,
