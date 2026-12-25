@@ -198,6 +198,10 @@ fn typecheck_with_everything(
     modules: Option<&corvid_resolve::ModuleResolution>,
     models: Option<&crate::model_table::ModelTable>,
 ) -> Checked {
+    // What each imported module's method calls reach, known before any
+    // analysis below follows a call into the module.
+    let recorded = modules.and_then(|modules| imported_methods::with_imported_method_calls(modules, config));
+    let modules = recorded.as_ref().or(modules);
     typecheck_knowing_quiet_agents(file, resolved, config, modules, models, None)
 }
 
@@ -1750,6 +1754,7 @@ mod expr;
 mod fan_out;
 pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
+mod imported_methods;
 mod stream_view;
 mod shown_rows;
 mod json_methods;
