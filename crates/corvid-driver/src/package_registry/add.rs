@@ -6,7 +6,7 @@ use anyhow::{anyhow, Context, Result};
 use semver::Version;
 
 use crate::import_integrity::sha256_hex;
-use crate::modules::summarize_module_source;
+use crate::modules::summarize_package_source;
 use crate::package_lock::{
     load_or_empty_at, lock_path_for_project, remove_packages_by_name, upsert_package,
     write_package_lock, LockedPackage,
@@ -97,7 +97,7 @@ pub(super) fn add_resolved(
             selected.name, selected.version
         )
     })?;
-    let summary = summarize_module_source(&source).map_err(|message| {
+    let summary = summarize_package_source(&source).map_err(|message| {
         anyhow!(
             "package `{}`@{} failed semantic summary build: {message}",
             selected.name,
