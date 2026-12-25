@@ -649,7 +649,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                         Ok(score) if score < *min => {
                             answer.discard();
                             let feedback = crate::judged_guard::judged_guard_failure(&prompt_name, score, *min, criteria);
-                            attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, &feedback);
+                            attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Judge, &feedback);
                             last_failure = feedback;
                             continue;
                         }
@@ -781,7 +781,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 return 0;
             }
             Err(feedback) => {
-                attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, &feedback);
+                attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Type, &feedback);
                 last_failure = feedback;
             }
         }

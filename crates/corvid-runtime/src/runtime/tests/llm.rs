@@ -545,7 +545,7 @@ async fn a_job_resumed_across_a_reworded_refusal_is_served_its_retry() {
         declared_in: None,
         prompt: "guess".into(),
         model: "gpt".into(),
-        rendered: crate::prompt_repair_rendered("Who is the oldest?", refused, refusal),
+        rendered: crate::prompt_repair_rendered("Who is the oldest?", refused, crate::RefusedBy::Type, refusal),
         args: vec![],
         output_schema: None,
         sampling: Default::default(),
@@ -570,7 +570,7 @@ async fn a_job_resumed_across_a_reworded_refusal_is_served_its_retry() {
     // A journal an earlier release wrote names the retry by its exact
     // text; a job it started resumes where those words are unchanged.
     let earlier_job = queue.enqueue("guess", json!([]), 0, 0.0, None, None).unwrap();
-    let identity = json!({ "prompt": "guess", "model": "gpt", "rendered": crate::prompt_repair_rendered("Who is the oldest?", &reply, now), "args": [] });
+    let identity = json!({ "prompt": "guess", "model": "gpt", "rendered": crate::prompt_repair_rendered("Who is the oldest?", &reply, crate::RefusedBy::Type, now), "args": [] });
     let fingerprint = corvid_models::sha256_hex(json!({ "kind": "model", "identity": identity }).to_string().as_bytes());
     queue
         .record_checkpoint(

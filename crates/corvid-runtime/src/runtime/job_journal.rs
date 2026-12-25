@@ -229,7 +229,7 @@ mod tests {
 
         let reply = json!({ "age": 969 });
         let retry = |prompt: &str, reply: &Value, refusal: &str| {
-            json!({ "prompt": "guess", "model": "gpt", "rendered": crate::prompt_repair_rendered(prompt, reply, refusal), "args": [] })
+            json!({ "prompt": "guess", "model": "gpt", "rendered": crate::prompt_repair_rendered(prompt, reply, crate::RefusedBy::Type, refusal), "args": [] })
         };
         let before = retry("Who is the oldest?", &reply, "at `age`: expected a number between 0 and 150, found 969");
         let now = retry("Who is the oldest?", &reply, "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)");
@@ -244,7 +244,7 @@ mod tests {
         assert_ne!(call_label(&counts(), "model", &retry("Who is the youngest?", &reply, "x")).label, first.label);
         assert_ne!(call_label(&counts(), "model", &retry("Who is the oldest?", &json!({ "age": 970 }), "x")).label, first.label);
         // A tool whose argument reads as a retry is still named as before.
-        let tool_with_text = json!({ "tool": "lookup", "rendered": crate::prompt_repair_rendered("a", &reply, "b") });
+        let tool_with_text = json!({ "tool": "lookup", "rendered": crate::prompt_repair_rendered("a", &reply, crate::RefusedBy::Type, "b") });
         assert_eq!(call_label(&counts(), "tool", &tool_with_text).earlier, None);
     }
 }
