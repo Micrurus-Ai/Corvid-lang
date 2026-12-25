@@ -798,6 +798,15 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare runtime_embed_init: {e}"), Span::new(0, 0))
         })?;
 
+    // `corvid_library_float_argument_refused(value, slot)`: a host passed
+    // an exported function a `Float` that is not a finite number.
+    let mut float_argument_sig = module.make_signature();
+    float_argument_sig.params.push(AbiParam::new(F64));
+    float_argument_sig.params.push(AbiParam::new(I64));
+    let library_float_argument_refused = module
+        .declare_function("corvid_library_float_argument_refused", Linkage::Import, &float_argument_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare library_float_argument_refused: {e}"), Span::new(0, 0)))?;
+
     let library_lock_sig = module.make_signature();
     let library_enter_id = module
         .declare_function(LIBRARY_ENTER_SYMBOL, Linkage::Import, &library_lock_sig)
@@ -1405,6 +1414,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         upload_bytes,
         runtime_shutdown: runtime_shutdown_id,
         runtime_embed_init: embed_init_id,
+        library_float_argument_refused,
         library_enter: library_enter_id,
         library_leave: library_leave_id,
         library_failed: library_failed_id,

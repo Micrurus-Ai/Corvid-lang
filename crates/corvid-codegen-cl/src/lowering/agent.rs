@@ -111,6 +111,32 @@ pub(super) fn define_extern_c_wrapper(
         emit_zero_return(&mut builder, module, runtime, agent)?;
         builder.switch_to_block(running_block);
         builder.seal_block(running_block);
+        // A `Float` the host passed that is not a finite number: the agent
+        // never runs, and the host reads why with `corvid_last_failure`.
+        // Every `Float` a program holds is finite, and a raw double is the
+        // one way left for NaN or an infinity to come in.
+        for (idx, param) in agent.params.iter().enumerate() {
+            if param.ty != Type::Float {
+                continue;
+            }
+            let raw = builder.block_params(entry)[idx];
+            // `x - x` is NaN exactly when `x` is NaN or an infinity.
+            let difference = builder.ins().fsub(raw, raw);
+            let finite = builder.ins().fcmp(FloatCC::Ordered, difference, difference);
+            let refused_block = builder.create_block();
+            let finite_block = builder.create_block();
+            builder.ins().brif(finite, finite_block, &[], refused_block, &[]);
+            builder.switch_to_block(refused_block);
+            builder.seal_block(refused_block);
+            let slot = format!("`{}` of `{}`", param.name, agent.name);
+            let slot = super::prompt::emit_string_const(&mut builder, module, runtime, &slot, param.span)?;
+            let refuse = module.declare_func_in_func(runtime.library_float_argument_refused, builder.func);
+            builder.ins().call(refuse, &[raw, slot]);
+            emit_release(&mut builder, module, runtime, slot);
+            emit_zero_return(&mut builder, module, runtime, agent)?;
+            builder.switch_to_block(finite_block);
+            builder.seal_block(finite_block);
+        }
         let begin_observation_ref =
             module.declare_func_in_func(runtime.begin_direct_observation, builder.func);
         // An agent with a `@budget` passes it as its exact decimal text, a

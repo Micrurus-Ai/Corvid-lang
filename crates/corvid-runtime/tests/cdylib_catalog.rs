@@ -2361,6 +2361,54 @@ agent shout(value: String) -> String:
     }
 }
 
+/// A host that passes an exported function a `Float` that is not a finite
+/// number, NaN or an infinity, as a raw double, is refused before the agent
+/// runs: the call returns zero bits and the host reads why with
+/// `corvid_last_failure`, naming the argument (readiness item 373). Every
+/// `Float` a program holds is finite, and before this a raw double was the
+/// one way for NaN to come in and spread unchecked.
+#[test]
+fn a_direct_call_given_a_float_that_is_not_finite_is_refused_before_the_agent_runs() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_from(
+        r#"
+pub extern "c"
+agent scale(amount: Float, by: Float) -> Float:
+    return amount * by
+"#,
+    );
+    unsafe {
+        let lib = Library::new(&built.path).expect("load library");
+        let scale: libloading::Symbol<unsafe extern "C" fn(f64, f64, *mut u64) -> f64> = lib.get(b"scale").expect("resolve scale");
+        let last_failure: libloading::Symbol<unsafe extern "C" fn(*mut CorvidCallStatus, *mut *mut c_char) -> i32> =
+            lib.get(b"corvid_last_failure").expect("resolve corvid_last_failure");
+        let free_result: libloading::Symbol<unsafe extern "C" fn(*mut c_char)> = lib.get(b"corvid_free_result").expect("resolve corvid_free_result");
+        let read_failure = || {
+            let mut status = CorvidCallStatus::Ok;
+            let mut message = std::ptr::null_mut();
+            let failed = last_failure(&mut status, &mut message);
+            let text = (!message.is_null()).then(|| load_string(message));
+            free_result(message);
+            (failed, status, text)
+        };
+        let mut observation = 0u64;
+        for (amount, by, said) in [
+            (f64::NAN, 2.0, "passed NaN as `amount` of `scale`"),
+            (3.0, f64::INFINITY, "passed positive infinity as `by` of `scale`"),
+            (f64::NEG_INFINITY, 1.0, "passed negative infinity as `amount` of `scale`"),
+        ] {
+            let answer = scale(amount, by, &mut observation);
+            assert_eq!(answer.to_bits(), 0f64.to_bits(), "a refused call returns zero bits");
+            let (failed, status, text) = read_failure();
+            assert_eq!((failed, status), (1, CorvidCallStatus::RuntimeError), "{text:?}");
+            assert!(text.as_deref().unwrap_or("").contains(said), "{text:?}");
+        }
+        assert_eq!(scale(1.5, 2.0, &mut observation), 3.0, "the host is still running");
+        assert_eq!(read_failure().0, 0, "a finite call leaves no failure");
+        std::mem::forget(lib);
+    }
+}
+
 /// A failure in a `match` arm's body or in a guard, inside a library,
 /// returns a runtime error to the host, which keeps running (LF-4): the arm
 /// or guard is lifted into an agent whose operations unwind.

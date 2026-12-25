@@ -311,6 +311,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub upload_bytes: FuncId,
     pub runtime_shutdown: FuncId,
     pub runtime_embed_init: FuncId,
+    /// `corvid_library_float_argument_refused(value, slot)`: an exported
+    /// function's `Float` argument that is not a finite number, refused
+    /// before the agent runs.
+    pub library_float_argument_refused: FuncId,
     /// `corvid_library_enter()`, first in each exported agent's wrapper.
     pub library_enter: FuncId,
     /// `corvid_library_leave()`, just before the wrapper returns.
