@@ -434,3 +434,60 @@ agent other_bot() -> Int:
         "got: {msg}"
     );
 }
+
+/// A replay command answers model calls the way `corvid run` does: from
+/// the one model wiring, with the project's recorded answers. Before, the
+/// replay commands wired only the Anthropic and OpenAI keys themselves, so
+/// a differential replay of a project that answers from recordings had no
+/// model to ask and failed.
+#[test]
+fn differential_replay_answers_from_the_projects_recorded_answers_as_corvid_run_does() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source_path = write_source_tempfile(tmp.path(), SRC);
+    std::fs::write(tmp.path().join("corvid.toml"), "[models]\nanswers = \"recorded\"\n").unwrap();
+    let answers = tmp.path().join("answers");
+    std::fs::create_dir_all(&answers).unwrap();
+    std::fs::write(
+        answers.join("decide_refund.jsonl"),
+        "{\"asked\": \"Should we refund 42?\", \"answer\": true}\n",
+    )
+    .unwrap();
+
+    // Record the run the way `corvid run` makes it.
+    let trace_dir = tmp.path().join("traces");
+    std::fs::create_dir_all(&trace_dir).unwrap();
+    let recorded_answers =
+        corvid_driver::load_recorded_answers(&source_path).expect("the answers line reads");
+    assert!(recorded_answers.is_some(), "the project answers from recordings");
+    let runtime = corvid_driver::apply_model_wiring(
+        Runtime::builder()
+            .approver(Arc::new(ProgrammaticApprover::always_yes()))
+            .trace_to(&trace_dir),
+        recorded_answers,
+    )
+    .build();
+    let ir = compile_to_ir(SRC).expect("source compiles");
+    let tokio_rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    tokio_rt
+        .block_on(run_ir_with_runtime(&ir, Some("refund_bot"), vec![], &runtime))
+        .expect("the recorded run answers from its recordings");
+    drop(runtime);
+    let trace_path = trace_file_in(&trace_dir);
+
+    // Replay it against another model through the replay command's own
+    // runtime, not one this test builds.
+    let outcome = corvid_driver::run_replay_from_source(
+        &trace_path,
+        &source_path,
+        ReplayMode::Differential("a-model-nobody-configured".into()),
+    )
+    .expect("differential replay runs");
+
+    assert!(outcome.ran_cleanly(), "replay errored: {:?}", outcome.result_error);
+    let report = outcome.differential_report.as_ref().expect("differential report present");
+    assert!(
+        report.llm_divergences.is_empty(),
+        "the recorded answer should answer the replay too, got {:?}",
+        report.llm_divergences
+    );
+}

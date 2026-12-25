@@ -148,7 +148,7 @@ pub use pipeline::{
 };
 pub(crate) use pipeline::{lower_driver_file, typecheck_driver_file};
 pub use replay::{
-    configure_replay_mode, run_replay_from_source, run_replay_from_source_with_builder,
+    configure_replay_mode, replay_runtime_builder, run_replay_from_source, run_replay_from_source_with_builder,
     run_replay_from_source_with_builder_async, ReplayMode, ReplayOutcome,
 };
 pub use replay_job::replay_job_from_source;
