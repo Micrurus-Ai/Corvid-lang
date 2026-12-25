@@ -147,6 +147,7 @@ mod prompt_stream_object;
 mod state;
 mod refinement_hold;
 pub mod rule_budget;
+pub mod call_depth;
 mod rule_refusal;
 mod rule_entries;
 mod decoded_rules;
