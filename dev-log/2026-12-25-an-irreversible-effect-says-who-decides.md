@@ -30,4 +30,15 @@ All given a tier, none changes behaviour: `tests/corpus/reversible_string.cor`, 
 
 ## Tested
 
-See the pull request; recorded below when it ran.
+In WSL, after touching every source:
+
+- `corvid-types` lib, new `tests::irreversible_effect_trust` (7 tests): 3 failed with the checker's call to the rule taken out (the warned-by-name, unused-effect and approve-does-not-silence cases), all 7 pass with it. The other 4 hold behaviour that did not change (a written tier, `E0109` for `human_required`, a reversible effect).
+- `corvid-cli --test an_irreversible_effect_says_who_decides` (2 tests): `corvid check` and `corvid build` both warn W0104 once and still succeed; neither warns with `trust: autonomous`.
+- Passing: `corvid-types` lib (729), `corvid-driver` lib (306, including the error reference, regenerated with `CORVID_UPDATE_SNAPSHOTS=1`), `corvid-cli --test upgrade_preview` (6), `corvid-driver --test undo_reversibility --test connector_any_host --test connector_uploads --test book_snippets_compile`, `corvid-syntax --test grammar_drift`.
+- Corpus: `verify --corpus tests/corpus` exited 0, listing only the deliberate `tests/corpus/should_fail/tier_disagree.cor`.
+
+## Not tested
+
+- The full workspace suite and the other `corvid-cli` test files; CI runs them (`full-ci`).
+- A warning on an imported module's effect, as the importing file shows it: no test holds it.
+- macOS and Windows.
