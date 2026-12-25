@@ -303,6 +303,7 @@ fn typecheck_knowing_quiet_agents(
 
     for effect in &effect_decls {
         c.check_effect_decl_confidence(effect);
+        c.check_irreversible_effect_says_who_decides(effect);
     }
 
     // Validate config-declared dimensions up-front so malformed entries

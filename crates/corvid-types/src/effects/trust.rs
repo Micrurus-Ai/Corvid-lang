@@ -37,6 +37,26 @@ pub fn effect_requires_approval(effect: &str, registry: &EffectRegistry) -> bool
     })
 }
 
+/// Whether a declared effect says it cannot be undone (`reversible: false`)
+/// and leaves unsaid who may perform it (no `trust:`).
+///
+/// "Cannot be undone" is the consequence; who may cause it (a person, a
+/// supervisor, or nobody asked) has more than one reasonable answer, so the
+/// declaration says it (docs/proposals/an-irreversible-effect-says-who-decides.md).
+/// Any written trust counts, `autonomous_if_confident(...)` included: the
+/// author chose. `corvid check` and `corvid build` both run the checker
+/// that applies it.
+pub fn irreversible_effect_leaves_trust_unsaid(effect: &corvid_ast::EffectDecl) -> bool {
+    let named = |name: &'static str| {
+        effect
+            .dimensions
+            .iter()
+            .filter(move |dim| super::canonical_dimension_name(&dim.name.name) == name)
+    };
+    let irreversible = named("reversible").any(|dim| dim.value == DimensionValue::Bool(false));
+    irreversible && named("trust").next().is_none()
+}
+
 pub fn effect_row_trust_requires_approval(
     effect_row: &corvid_ast::EffectRow,
     registry: &EffectRegistry,
