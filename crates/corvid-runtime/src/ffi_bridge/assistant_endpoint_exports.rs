@@ -216,7 +216,7 @@ fn decide(table: &RouteTable, decision: &Decide, credentials: Credentials) -> ! 
     let caller = authorize(table, &signed_in, &format!("POST /__confirmations/{}", decision.id), credentials);
     let store = super::action_endpoint_exports::activity_store().unwrap_or_else(|error| super::route_runner_exports::stop(error));
     let (decided, done) = crate::assistant_confirmations::decide(&store, &session_store(), &decision.id, &caller.actor.id, &caller.actor.tenant_id, decision.confirm, now_ms());
-    told(done);
+    told(if decision.confirm { "/__confirmations/{id}/confirm" } else { "/__confirmations/{id}/decline" }, done);
     let pending = match decided {
         crate::assistant_confirmations::Decided::Answered(answer) => answer_envelope(answer.status, answer.body.unwrap_or(Value::Null)),
         crate::assistant_confirmations::Decided::Run(pending) => pending,
@@ -238,13 +238,10 @@ fn did_not_run(confirmed: &ConfirmedCall, reason: &str) {
     }
 }
 
-/// Trace what a decision did, and report a record that could not be written.
-fn told(done: crate::delegation_grants::Done) {
-    if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
-        for (event, trace) in done.traces {
-            runtime.emit_host_event(event, trace);
-        }
-    }
+/// Trace what a decision at `route` did in a run of its request, and
+/// report a record that could not be written.
+fn told(route: &str, done: crate::delegation_grants::Done) {
+    super::route_runner_exports::record_in_its_run("POST", route, done.traces);
     for failure in done.store_failures {
         eprintln!("corvid: the activity store failed: {failure}");
     }
