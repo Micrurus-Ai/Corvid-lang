@@ -43,6 +43,7 @@ pub mod page_answer;
 pub mod page_forms;
 pub mod page_icon;
 pub mod page_look;
+pub mod row_not_shown;
 pub mod page_language;
 pub mod page_part;
 pub mod page_scripts;

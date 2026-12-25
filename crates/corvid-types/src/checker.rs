@@ -1692,6 +1692,7 @@ mod fan_out;
 pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
 mod stream_view;
+mod shown_rows;
 mod json_methods;
 mod regex_methods;
 mod request_text;

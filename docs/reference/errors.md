@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**231 of 265** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**233 of 267** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -274,6 +274,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0742` | `TypeErrorKind::RefusalPageNotText` | `return status N <page>` whose page is not a `String`. | Yes |
 | `E0743` | `TypeErrorKind::PageLanguageNotATag` | A server's `page language:` that is not a language tag Corvid knows, read as a `Locale` is read. | Yes |
 | `E0744` | `TypeErrorKind::RefusalPageMovesOn` | `return status N <page>` whose page is a call of `std:ui`'s `redirect_page`: a refusal page stays where it is. | Yes |
+| `E0745` | `TypeErrorKind::ShowEachNeedsCalc` | `items.show_each(draw)` whose `draw` is not the name of a `calc`: a stop is caught only in code that changes nothing. | Yes |
+| `E0746` | `TypeErrorKind::ShowEachNeedsView` | `items.show_each(draw)` whose calc gives something that is not drawn, a `View` or a table's row (`List<View>`). | Yes |
 
 ## E08xx: Connectors
 

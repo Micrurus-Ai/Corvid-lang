@@ -56,6 +56,46 @@ impl InterpErrorKind {
         self.outage_kind().is_some()
     }
 
+    /// Whether a row `show_each` draws may be marked for this stop and the
+    /// rest of the list drawn (docs/proposals/one-row-that-cannot-be-shown.md):
+    /// a fault in the row's own computation. A limit, a person's stop, an
+    /// outage, a decision, or a construct this engine does not run is not
+    /// the row's, and still stops the page. Every kind is named, so a new
+    /// one is decided here.
+    pub fn is_the_rows_own_fault(&self) -> bool {
+        match self {
+            Self::TypeMismatch { .. }
+            | Self::UnknownField { .. }
+            | Self::Arithmetic(_)
+            | Self::FloatArithmetic(_)
+            | Self::IndexOutOfBounds { .. }
+            | Self::MissingMapKey { .. }
+            | Self::RefinementViolated { .. }
+            | Self::RuleRefused { .. }
+            | Self::ArgumentOutOfRange { .. }
+            | Self::MissingReturn
+            | Self::Other(_) => true,
+            Self::Timeout { .. }
+            | Self::StepLimit
+            | Self::UndefinedLocal(_)
+            | Self::BudgetExceeded { .. }
+            | Self::FanOutOverBudget { .. }
+            | Self::FanOutLimit { .. }
+            | Self::ParallelArmCancelled
+            | Self::StoppedByPerson
+            | Self::ConfidenceFloorBreached { .. }
+            | Self::TokenLimitExceeded { .. }
+            | Self::NotImplemented(_)
+            | Self::ApprovalDenied(_)
+            | Self::CallerLacksAuthority { .. }
+            | Self::RefusedForTestCaller { .. }
+            | Self::DispatchFailed(_)
+            | Self::Runtime(_)
+            | Self::Marshal(_)
+            | Self::UnusableReply(_) => false,
+        }
+    }
+
     /// Whether this is a stop, not a failure: an arm a sibling's failure
     /// cancelled, or a run, or a branch of it, its person stopped. A group
     /// counts such an arm cancelled, and never takes it as its result.

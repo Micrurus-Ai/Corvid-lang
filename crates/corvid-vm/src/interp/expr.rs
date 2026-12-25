@@ -688,7 +688,7 @@ pub(super) fn eval_builtin_method(
         // The lambda-taking methods (45j) are intercepted in the
         // ASYNC evaluator (applying a closure re-enters eval); this
         // arm is a loud backstop, not a code path.
-        ListMap | ListFilter | ListFold | ListAny | ListAll | ResultMapErr => Err(InterpError::new(
+        ListMap | ListShowEach | ListFilter | ListFold | ListAny | ListAll | ResultMapErr => Err(InterpError::new(
             InterpErrorKind::DispatchFailed(
                 "higher-order list methods dispatch through the async evaluator".into(),
             ),
