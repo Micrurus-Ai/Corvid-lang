@@ -29,6 +29,7 @@ impl<'a> Parser<'a> {
                 variants: Vec::new(),
                 alias: Some(target),
                 json_case: None,
+                deprecated_type: None,
                 visibility,
                 span: start.merge(end),
             });
@@ -91,12 +92,14 @@ impl<'a> Parser<'a> {
             });
         }
 
+        let deprecated_type = (!choice && !variants.is_empty()).then_some(start);
         Ok(TypeDecl {
             name: Ident::new(name, name_span),
             fields,
             variants,
             alias: None,
             json_case: None,
+            deprecated_type,
             visibility,
             span: start.merge(end),
         })

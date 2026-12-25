@@ -119,7 +119,8 @@ choice_variant    ::= IDENT ('(' field_list ')')? NEWLINE
 # Variant names are file-scope constructors (duplicates across types
 # are duplicate-declaration errors).
 type_field        ::= json_key_attr? IDENT ':' type_ref ('shown' 'as' STRING)? refinement? NEWLINE
-                    | '|' IDENT ('(' field_list ')')? NEWLINE       # sum-type variant
+                    | '|' IDENT ('(' field_list ')')? NEWLINE       # sum-type variant, the deprecated
+                                                                    # spelling of `choice` (W0216)
 
 # A field's key in the public JSON form (HTTP bodies, `to_json`,
 # `from_json`, prompts, OpenAPI, generated clients) when it differs from

@@ -556,7 +556,7 @@ fn respell_files(root: &Path) -> Result<Vec<UpgradeFinding>> {
                     path: path.display().to_string(),
                     rule_id: "syntax.old_spellings",
                     kind: "deprecation",
-                    message: "rewrote `fn` declarations to `calc` and `fn (x) -> ...` lambdas to `x -> ...`".to_string(),
+                    message: "rewrote deprecated spellings: `fn` declarations to `calc`, `fn (x) -> ...` lambdas to `x -> ...`, and `type` with `|` options to `choice`".to_string(),
                     replacement: Some(FIXED_BY_APPLY),
                     occurrences: 1,
                     line: None,
