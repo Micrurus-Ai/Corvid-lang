@@ -87,16 +87,7 @@ pub fn compile_with_config(source: &str, config: Option<&CorvidConfig>) -> Compi
     // 4. Typecheck (collects errors — this is where the killer feature lives)
     let checked = typecheck_with_config(&file, &resolved, config);
     diagnostics.extend(checked.errors.iter().cloned().map(Diagnostic::from));
-    // Self-trial round 4 Gap A: thread warnings through so the CLI can
-    // surface them at `corvid check` time. Previously dropped silently.
-    let mut warnings: Vec<Diagnostic> = checked
-        .warnings
-        .iter()
-        .cloned()
-        .map(Diagnostic::from)
-        .collect();
-
-    super::warnings_beside_syntax_errors(&mut warnings, &diagnostics[..syntax_errors], source);
+    let warnings = super::program_warnings(&checked, &diagnostics[..syntax_errors], source);
     super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return CompileResult {
@@ -133,6 +124,18 @@ pub fn analyze_with_open_sources(
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> CompileResult {
     compile_front_at_path(source, source_path, config, open_source).0
+}
+
+/// Compile a file exactly as `corvid check` checks it, keeping the lowered
+/// IR: what `corvid build` compiles from, so a build shows the warnings a
+/// check shows, beside its errors or before it writes the program. `None`
+/// IR means the result holds errors.
+pub fn compile_checked_at_path(
+    source: &str,
+    source_path: &Path,
+    config: Option<&CorvidConfig>,
+) -> (CompileResult, Option<corvid_ir::IrFile>) {
+    compile_front_at_path(source, source_path, config, &|_| None)
 }
 
 /// The check pipeline for a file. Returns the lowered IR alongside the
@@ -175,20 +178,7 @@ fn compile_front_at_path(
             .cloned()
             .map(Diagnostic::from),
     );
-    // Self-trial round 4 Gap A: surface warnings (separate from
-    // errors) for `corvid check`. Pre-fix these were silently
-    // dropped — including the new ScheduleNotExecutable warning that
-    // tells reviewers their cron won't fire on v1.0.
-    let mut warnings: Vec<Diagnostic> = typechecked
-        .result
-        .checked
-        .warnings
-        .iter()
-        .cloned()
-        .map(Diagnostic::from)
-        .collect();
-
-    super::warnings_beside_syntax_errors(&mut warnings, &diagnostics[..syntax_errors], source);
+    let warnings = super::program_warnings(&typechecked.result.checked, &diagnostics[..syntax_errors], source);
     super::syntax_errors_alone(&mut diagnostics, syntax_errors, source);
     if !diagnostics.is_empty() {
         return (

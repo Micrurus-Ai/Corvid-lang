@@ -25,7 +25,7 @@ pub fn build_catalog_descriptor_for_source(source_path: &Path) -> anyhow::Result
         .map_err(|e| anyhow::anyhow!("cannot read `{}`: {}", source_path.display(), e))?;
     let config = load_corvid_config_for(source_path);
     match build_frontend_bundle(&source, source_path, config.as_ref()) {
-        Err(diagnostics) => Ok(AbiBuildOutput {
+        Err(super::FrontendRefusal { diagnostics, .. }) => Ok(AbiBuildOutput {
             source,
             descriptor_json: None,
             descriptor_hash: None,

@@ -24,6 +24,15 @@ use crate::routing_report::{
     build_report, render_report as render_routing_report, RoutingReportOptions,
 };
 
+/// Print a program's warnings to stderr, as `corvid check` and `corvid
+/// build` both show them; nothing when there are none. A warning never
+/// stops either command.
+pub(crate) fn show_warnings(warnings: &[corvid_driver::Diagnostic], file: &Path, source: &str) {
+    if !warnings.is_empty() {
+        eprint!("{}", render_all_pretty_warnings(warnings, file, source));
+    }
+}
+
 /// The model the project at `root` names for questions nobody recorded,
 /// read from its `corvid.toml` by the function a run reads it with.
 fn named_local_model(root: &std::path::Path) -> Option<String> {
@@ -124,17 +133,9 @@ pub(crate) fn cmd_check(file: &Path) -> Result<u8> {
     }
     let config = load_corvid_config_for(file);
     let result = corvid_driver::analyze_with_config_at_path(&source, file, config.as_ref());
-    // Self-trial round 4 Gap A — surface warnings BEFORE the
-    // success/error branch so a reviewer sees them even when the
-    // source compiles cleanly. Pre-fix these were silently dropped
-    // and reviewers had no signal that e.g. `schedule "0 9 * * *"
-    // -> daily_summary()` parses but won't fire on v1.0.
-    if !result.warnings.is_empty() {
-        eprint!(
-            "{}",
-            render_all_pretty_warnings(&result.warnings, file, &source)
-        );
-    }
+    // Warnings come before the success or error line, so they are seen
+    // even when the source compiles cleanly.
+    show_warnings(&result.warnings, file, &source);
     if result.ok() {
         if result.warnings.is_empty() {
             println!("ok: {} — no errors", file.display());

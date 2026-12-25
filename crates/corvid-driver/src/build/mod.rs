@@ -6,8 +6,8 @@
 //! decomposition (20i-audit-driver-d).
 
 use super::{
-    compile_to_ir_with_config_at_path, load_corvid_config_for,
-    lower_driver_file, typecheck_driver_file, Diagnostic,
+    compile_checked_at_path, load_corvid_config_for, lower_driver_file_with_notes,
+    program_warnings, typecheck_driver_file, Diagnostic, PythonFiles,
 };
 pub use corvid_codegen_cl::BuildTarget;
 use corvid_ir::IrFile;
@@ -90,13 +90,18 @@ fn build_native_entry(
         .map_err(|e| anyhow::anyhow!("cannot read `{}`: {}", source_path.display(), e))?;
 
     let config = load_corvid_config_for(source_path);
-    match compile_to_ir_with_config_at_path(&source, source_path, config.as_ref()) {
+    // Compiled as `corvid check` checks it, so the build shows the same
+    // warnings, whether it builds or stops.
+    let (checked, ir) = compile_checked_at_path(&source, source_path, config.as_ref());
+    let warnings = checked.warnings;
+    match ir.ok_or(checked.diagnostics) {
         Err(diagnostics) => Ok(NativeBuildOutput {
             source,
             output_path: None,
             server_routes: Vec::new(),
             checks_tables: false,
             diagnostics,
+            warnings,
         }),
         Ok(mut ir) => {
             // A server whose program declares routes is served by them: its
@@ -110,7 +115,7 @@ fn build_native_entry(
             let (durable, assistant_tools) = if serves_routes && !ir.actions.is_empty() {
                 match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
                     Ok(contract) => (contract.durable_action_names(), corvid_abi::assistant_tools::offered(&contract)),
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics, warnings }),
                 }
             } else {
                 Default::default()
@@ -151,6 +156,7 @@ fn build_native_entry(
                                     code: "E1002",
                                 })
                                 .collect(),
+                            warnings,
                         });
                     }
                 }
@@ -206,6 +212,7 @@ fn build_native_entry(
                         ),
                         code: "E1001",
                     }],
+                    warnings,
                 });
             }
             let bin_dir = native_output_dir_for(source_path);
@@ -235,7 +242,7 @@ fn build_native_entry(
             let declared_schemas = if checks_at_start {
                 match crate::declared_schemas(&source, source_path) {
                     Ok(declared) => declared,
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics, warnings }),
                 }
             } else {
                 corvid_runtime::tables::DeclaredSchemas::default()
@@ -275,6 +282,7 @@ fn build_native_entry(
                 checks_tables: !checked.is_empty(),
                 server_routes,
                 diagnostics: Vec::new(),
+                warnings,
             })
         }
     }
@@ -290,6 +298,9 @@ pub struct NativeBuildOutput {
     /// the server listens: it serves routes and declares a table.
     pub checks_tables: bool,
     pub diagnostics: Vec<Diagnostic>,
+    /// The warnings `corvid check` shows for the program, whether or not
+    /// it built.
+    pub warnings: Vec<Diagnostic>,
 }
 
 pub struct ServerBuildOutput {
@@ -297,6 +308,8 @@ pub struct ServerBuildOutput {
     pub output_path: Option<PathBuf>,
     pub handler_path: Option<PathBuf>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The warnings `corvid check` shows for the program.
+    pub warnings: Vec<Diagnostic>,
 }
 
 pub struct TargetBuildOutput {
@@ -305,6 +318,8 @@ pub struct TargetBuildOutput {
     pub header_path: Option<PathBuf>,
     pub abi_descriptor_path: Option<PathBuf>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The warnings `corvid check` shows for the program.
+    pub warnings: Vec<Diagnostic>,
     /// True when an ed25519 attestation envelope was signed and
     /// embedded into the cdylib at this build. False for unsigned
     /// builds, every non-cdylib target, and any frontend-error path.
@@ -328,6 +343,8 @@ pub struct WasmBuildOutput {
     pub ts_types_path: Option<PathBuf>,
     pub manifest_path: Option<PathBuf>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The warnings `corvid check` shows for the program.
+    pub warnings: Vec<Diagnostic>,
 }
 
 pub struct AbiBuildOutput {
@@ -345,6 +362,15 @@ pub(super) struct FrontendBundle {
     pub checked: Checked,
     pub ir: IrFile,
     pub effect_registry: EffectRegistry,
+    /// The warnings `corvid check` shows for the program.
+    pub warnings: Vec<Diagnostic>,
+}
+
+/// A program the front end refused: its errors, and the warnings
+/// `corvid check` shows beside them.
+pub(super) struct FrontendRefusal {
+    pub diagnostics: Vec<Diagnostic>,
+    pub warnings: Vec<Diagnostic>,
 }
 
 
@@ -367,12 +393,13 @@ pub fn build_target_to_disk(
 
     let config = load_corvid_config_for(source_path);
     match build_frontend_bundle(&source, source_path, config.as_ref()) {
-        Err(diagnostics) => Ok(TargetBuildOutput {
+        Err(FrontendRefusal { diagnostics, warnings }) => Ok(TargetBuildOutput {
             source,
             output_path: None,
             header_path: None,
             abi_descriptor_path: None,
             diagnostics,
+            warnings,
             signed: false,
         }),
         Ok(frontend) => {
@@ -482,6 +509,7 @@ pub fn build_target_to_disk(
                 header_path,
                 abi_descriptor_path,
                 diagnostics: Vec::new(),
+                warnings: frontend.warnings,
                 signed,
             })
         }
@@ -510,7 +538,7 @@ pub fn build_wasm_with_component_locations(
         parse_file
     };
     match build_frontend_bundle_with_parser(&source, source_path, config.as_ref(), parser) {
-        Err(diagnostics) => Ok(WasmBuildOutput {
+        Err(FrontendRefusal { diagnostics, warnings }) => Ok(WasmBuildOutput {
             source,
             wasm_path: None,
             js_loader_path: None,
@@ -518,6 +546,7 @@ pub fn build_wasm_with_component_locations(
             ts_types_path: None,
             manifest_path: None,
             diagnostics,
+            warnings,
         }),
         Ok(frontend) => {
             if browser_events {
@@ -570,6 +599,7 @@ pub fn build_wasm_with_component_locations(
                 ts_types_path: Some(ts_types_path),
                 manifest_path: Some(manifest_path),
                 diagnostics: Vec::new(),
+                warnings: frontend.warnings,
             })
         }
     }
@@ -628,6 +658,7 @@ pub fn build_server_to_disk(
             output_path: None,
             handler_path: None,
             diagnostics: native.diagnostics,
+            warnings: native.warnings,
         });
     };
 
@@ -654,7 +685,7 @@ pub fn build_server_to_disk(
     let contract = match crate::compile_to_application_contract_with_config(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
         Ok(contract) => contract,
         Err(diagnostics) => {
-            return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics });
+            return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics, warnings: native.warnings });
         }
     };
     // An action offered to assistants is reached at `POST /mcp`, as under
@@ -741,6 +772,7 @@ pub fn build_server_to_disk(
         output_path: Some(output_path),
         handler_path: Some(handler_path),
         diagnostics: Vec::new(),
+        warnings: native.warnings,
     })
 }
 
@@ -749,7 +781,7 @@ pub(super) fn build_frontend_bundle(
     source: &str,
     source_path: &Path,
     config: Option<&CorvidConfig>,
-) -> Result<FrontendBundle, Vec<Diagnostic>> {
+) -> Result<FrontendBundle, FrontendRefusal> {
     build_frontend_bundle_with_parser(source, source_path, config, parse_file)
 }
 
@@ -758,17 +790,18 @@ fn build_frontend_bundle_with_parser(
     source_path: &Path,
     config: Option<&CorvidConfig>,
     parser: fn(&[corvid_syntax::Token]) -> (corvid_ast::File, Vec<corvid_syntax::ParseError>),
-) -> Result<FrontendBundle, Vec<Diagnostic>> {
+) -> Result<FrontendBundle, FrontendRefusal> {
     let mut diagnostics = Vec::new();
     let tokens = match lex(source) {
         Ok(tokens) => tokens,
         Err(errs) => {
             diagnostics.extend(errs.into_iter().map(Diagnostic::from));
-            return Err(diagnostics);
+            return Err(FrontendRefusal { diagnostics, warnings: Vec::new() });
         }
     };
     let (file, parse_errs) = parser(&tokens);
     diagnostics.extend(parse_errs.into_iter().map(Diagnostic::from));
+    let syntax_errors = diagnostics.len();
     let resolved = crate::modules::resolve_at_path(&file, source_path, &|_| None);
     diagnostics.extend(resolved.errors.iter().map(|e| Diagnostic::from_resolve(e, source)));
     let typechecked = typecheck_driver_file(&file, &resolved, source_path, config);
@@ -782,8 +815,9 @@ fn build_frontend_bundle_with_parser(
             .cloned()
             .map(Diagnostic::from),
     );
+    let warnings = program_warnings(&typechecked.result.checked, &diagnostics[..syntax_errors], source);
     if !diagnostics.is_empty() {
-        return Err(diagnostics);
+        return Err(FrontendRefusal { diagnostics, warnings });
     }
     let effect_decls = file
         .decls
@@ -795,7 +829,13 @@ fn build_frontend_bundle_with_parser(
         .collect::<Vec<_>>();
     let effect_registry = EffectRegistry::from_decls_with_config(&effect_decls, config);
     let checked = typechecked.result.checked.clone();
-    let ir = lower_driver_file(&file, &resolved, &typechecked.result, Some(source_path), source)?;
+    // What lowering has to say that is not an error joins the warnings, as
+    // under `corvid check`.
+    let (ir, notes) = match lower_driver_file_with_notes(&file, &resolved, &typechecked.result, Some(source_path), source, PythonFiles::Needed) {
+        Ok(lowered) => lowered,
+        Err(diagnostics) => return Err(FrontendRefusal { diagnostics, warnings }),
+    };
+    let warnings = warnings.into_iter().chain(notes).collect();
     Ok(FrontendBundle {
         modules: typechecked.result.modules,
         source: source.to_string(),
@@ -804,6 +844,7 @@ fn build_frontend_bundle_with_parser(
         checked,
         ir,
         effect_registry,
+        warnings,
     })
 }
 

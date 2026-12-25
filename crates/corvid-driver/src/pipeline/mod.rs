@@ -39,8 +39,8 @@ mod python_files;
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config};
 pub(crate) use abi::compile_to_application_contract_with_sources;
 pub use compile::{
-    analyze_with_config_at_path, analyze_with_open_sources, compile, compile_with_config,
-    CompileResult,
+    analyze_with_config_at_path, analyze_with_open_sources, compile, compile_checked_at_path,
+    compile_with_config, CompileResult,
 };
 pub use ir::{
     compile_program_at_path, compile_to_ir, compile_to_ir_for_replay_at_path, compile_to_ir_with_config,
@@ -103,6 +103,15 @@ pub(crate) fn warnings_beside_syntax_errors(warnings: &mut Vec<Diagnostic>, synt
     }
     let broken = broken_declarations(source, syntax_errors.iter().map(|d| d.span.start));
     warnings.retain(|warning| !broken.iter().any(|declaration| declaration.touches(warning)));
+}
+
+/// The warnings a checked program shows: the checker's, without those that
+/// follow from a syntax error. `corvid check` and `corvid build` both read
+/// them here, so a build shows what a check shows.
+pub(crate) fn program_warnings(checked: &Checked, syntax_errors: &[Diagnostic], source: &str) -> Vec<Diagnostic> {
+    let mut warnings: Vec<Diagnostic> = checked.warnings.iter().cloned().map(Diagnostic::from).collect();
+    warnings_beside_syntax_errors(&mut warnings, syntax_errors, source);
+    warnings
 }
 
 /// A top-level declaration that holds a syntax error: where its text is,
