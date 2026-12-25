@@ -426,6 +426,7 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
                 exports,
                 semantic_summary,
                 imports: Default::default(),
+                method_calls: None,
             },
         );
     }
@@ -475,8 +476,11 @@ fn build_semantic_summary(
         .collect();
     let registry = EffectRegistry::from_decls(&effect_decls);
     let mut agent_summaries = std::collections::BTreeMap::new();
-    // The module is not type-checked here, so a call it writes as a method
-    // is not followed yet (filed on the market-readiness list).
+    // The summary is built when the module is loaded, before it is
+    // type-checked, so a call it writes as a method is not followed here
+    // yet, nor a call into a module it imports. What `import ... requires`
+    // checks against it misses both; the checker's own analyses follow
+    // both (`ResolvedModule::method_calls`).
     for summary in analyze_effects(file, resolved, &registry, &corvid_types::MethodCalls::new()) {
         if !exports.contains_key(&summary.agent_name) {
             continue;

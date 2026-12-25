@@ -4,7 +4,7 @@ This page is the record the next release's notes copy under "What stopped compil
 
 ## What changed
 
-A function type the source writes, such as `(String) -> Int`, now takes only a function that computes its result. A lambda that calls a tool, a prompt or an agent, asks a person, or reads or writes the database cannot be passed to an agent or a `calc`, kept in a record's field, or returned through one. It is refused with `E0748`:
+A function type the source writes, such as `(String) -> Int`, now takes only a function that computes its result, wherever its calls could run unseen. A lambda that calls a tool, a prompt or an agent that does something, asks a person, or reads or writes the database cannot be passed to a limited agent (one with `@trust`, `@budget` or another limit, an action, a scheduled or exported agent) or a `calc`, kept in a record's field, or returned through one. It is refused with `E0748`:
 
 ```corvid
 effect transfer_money:
@@ -29,7 +29,11 @@ agent main() -> Int:
 
 | | Before | Now |
 | --- | --- | --- |
-| a lambda that calls a tool, prompt or agent, passed to an agent or `calc` | compiled; the receiving agent's `@trust`, `@budget` and approval count did not see the call | refused, `E0748` |
+| a lambda that calls a tool, prompt or agent that does something, passed to a limited agent or a `calc` | compiled; the receiving agent's `@trust`, `@budget` and approval count did not see the call | refused, `E0748` |
+| the same lambda passed to an agent with no limits of its own | compiled | compiles; its calls count toward the agent that wrote it |
+| an agent with no limits that hands its function parameter on to a limited agent | compiled | refused, `E0748`: the parameter may hold a function that does things |
+| a lambda that only calls agents that do nothing but compute | compiled | compiles |
+| a lambda with effects kept in a local with a written function type, and called there | compiled | compiles |
 | the same lambda kept in a record field, or returned | compiled | refused, `E0748` |
 | a `calc` that calls a tool, prompt or agent declared in an `extend` block, as a method | compiled | refused, `E0223`, as for the same call by name |
 | a pure lambda anywhere, `list.map(x -> x * 2)` | compiled | compiles |
@@ -39,10 +43,14 @@ agent main() -> Int:
 
 [What may change, and how you will be told](../stability.md), "New refusals": each refused program ran calls that a limit it declared did not see: an `@trust(autonomous)` agent took a step that needs a person, a `@budget` agent spent past its budget, a `calc` that must be pure moved money. No correct program is affected, so there is no warning period.
 
+One refusal can reach a program whose run was correct: an agent with no limits that hands its function parameter on to a limited agent. Such an agent can be given a function that does things, and handing it on is the bypass above, one step removed; "What to do" gives the one-line change.
+
 ## Who is affected
 
-A program that passes, keeps or returns a lambda that calls a tool, prompt or agent, asks a person or uses the database, through a function type it writes. None of this repository's examples, corpus programs or `std` modules does.
+A program that passes, keeps or returns a lambda that calls a tool, prompt or agent that does something, asks a person or uses the database, through a function type it writes, where the function could run unseen; and an agent with no limits that hands a function it was given on to a limited agent. None of this repository's examples, corpus programs or `std` modules does.
 
 ## What to do
 
 Make the call where the function would be passed, and pass its result; or move the call into the agent that receives the function, where it counts toward that agent's limits. A function type that says what its value may do is planned.
+
+An agent with no limits that hands a function it was given on to a limited agent is refused because it no longer promises that function computes only. Give it a limit of its own, such as the `@trust` of the agent it hands the function to: it then takes only a function that computes, and may hand it on.

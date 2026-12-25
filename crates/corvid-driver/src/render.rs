@@ -139,6 +139,16 @@ pub fn render_all_pretty_warnings(
     out
 }
 
+/// Print a program's warnings to stderr, as `corvid check`, `corvid
+/// build`, `corvid run` and `corvid serve` all show them; nothing when there
+/// are none. A warning never stops any of them, and stdout, where a run
+/// prints the program's own output, is left alone.
+pub fn show_warnings(warnings: &[Diagnostic], source_path: &Path, source: &str) {
+    if !warnings.is_empty() {
+        eprint!("{}", render_all_pretty_warnings(warnings, source_path, source));
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Severity {
     Error,

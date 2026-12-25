@@ -224,7 +224,7 @@ pub(crate) fn typecheck_with_sources(
         }
     }
     if has_corvid_imports(file) {
-        let (modules, load_errors, digest) = resolve_module_graph(file, source_path, open_source);
+        let (mut modules, load_errors, digest) = resolve_module_graph(file, source_path, open_source);
         let mut diagnostics = model_diagnostics;
         // Every module's model files open before any file is checked, so a
         // signature read from a module is typed against the module's own
@@ -232,11 +232,15 @@ pub(crate) fn typecheck_with_sources(
         let (opened, opening_diagnostics) = open_module_models(&modules, config);
         let mut models = models;
         models.imported = imported_model_files(&opened);
+        // The modules are checked before the root file, so what each one's
+        // method calls reach is recorded where the root file's analyses
+        // follow a call into it.
+        let (module_checked, schema_imports, module_models, module_diagnostics) =
+            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source);
+        record_module_method_calls(&mut modules, &module_checked);
         let checked = check_imports(file, resolved, config, &modules, &models, &load_errors);
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
         diagnostics.extend(opening_diagnostics);
-        let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source);
         diagnostics.extend(module_diagnostics);
         DriverTypecheckOutcome {
             result: DriverTypecheck {
@@ -402,7 +406,12 @@ fn typecheck_imported_modules(
         .map(|(alias, _)| (alias.clone(), root_path.to_path_buf()))
         .collect();
 
-    for module in loaded {
+    // Each module's own models, and what is said about it before it is
+    // checked, by path.
+    let mut module_models_by_path: HashMap<PathBuf, ModelTable> = HashMap::new();
+    let mut said_before: HashMap<PathBuf, Vec<Diagnostic>> = HashMap::new();
+    for module in loaded.iter().copied() {
+        let mut diagnostics = Vec::new();
         diagnostics.extend(module.resolved.errors.iter().map(|err| Diagnostic {
             origin: Some((module.path.clone(), module.source.clone())),
             ..Diagnostic::from_resolve(err, &module.source)
@@ -463,8 +472,21 @@ fn typecheck_imported_modules(
                 }
             }
         }
-        let (module_resolution, load_errors, _) =
+        said_before.insert(module.path.clone(), diagnostics);
+        module_models_by_path.insert(module.path.clone(), module_models);
+    }
+
+    // Each module is checked once, after the modules it imports, with what
+    // their method calls reach recorded, so its analyses follow a method
+    // called in one of them.
+    let mut said_in_check: HashMap<PathBuf, Vec<Diagnostic>> = HashMap::new();
+    let mut method_calls = HashMap::new();
+    for path in modules.modules_in_import_order() {
+        let Some(module) = modules.all_modules.get(&path) else { continue };
+        let module_models = module_models_by_path.remove(&module.path).unwrap_or_default();
+        let (mut module_resolution, load_errors, _) =
             resolve_module_graph(&module.file, &module.path, open_source);
+        module_resolution.record_method_calls(&method_calls);
         // The root walk already reported load errors throughout the graph.
         // This walk gives the child its own alias scope.
         let checked = if has_corvid_imports(&module.file) {
@@ -473,18 +495,45 @@ fn typecheck_imported_modules(
         } else {
             typecheck_with_models(&module.file, &module.resolved, config, None, &module_models)
         };
-        diagnostics.extend(checked.errors.iter().cloned().map(|err| {
-            let mut diagnostic = Diagnostic::from(err);
-            diagnostic.origin = Some((module.path.clone(), module.source.clone()));
-            diagnostic
-        }));
+        said_in_check.insert(
+            module.path.clone(),
+            checked
+                .errors
+                .iter()
+                .cloned()
+                .map(|err| {
+                    let mut diagnostic = Diagnostic::from(err);
+                    diagnostic.origin = Some((module.path.clone(), module.source.clone()));
+                    diagnostic
+                })
+                .collect(),
+        );
+        method_calls.insert(module.path.clone(), std::sync::Arc::new(checked.method_calls.clone()));
         checked_by_path.insert(module.path.clone(), checked);
         if !module_models.models.is_empty() {
             models_by_path.insert(module.path.clone(), module_models);
         }
     }
 
+    // What is said about each module, in the order of their paths.
+    for module in loaded {
+        diagnostics.extend(said_before.remove(&module.path).unwrap_or_default());
+        diagnostics.extend(said_in_check.remove(&module.path).unwrap_or_default());
+    }
+
     (checked_by_path, schema_imports, models_by_path, diagnostics)
+}
+
+/// Record, in `modules`, what the method calls of each module checked in
+/// `checked` reach, so the analyses that follow a call into one of them
+/// follow a method called there. A module of `modules` not in `checked` is
+/// left unrecorded, and the checker checks it itself.
+fn record_module_method_calls(modules: &mut ModuleResolution, checked: &HashMap<PathBuf, Checked>) {
+    let tables = checked
+        .iter()
+        .map(|(path, checked)| (path.clone(), std::sync::Arc::new(checked.method_calls.clone())))
+        .collect();
+    modules.record_method_calls(&tables);
 }
 
 pub(crate) fn has_corvid_imports(file: &File) -> bool {

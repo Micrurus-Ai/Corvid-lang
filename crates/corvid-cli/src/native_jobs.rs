@@ -63,14 +63,11 @@ fn failure(kind: &str, detail: String) -> JobOutcome {
     JobOutcome::Failure { failure_kind: kind.to_string(), failure_fingerprint: detail, base_delay_ms: 1_000 }
 }
 
-/// The end of `stderr`, where a failed run says why.
+/// The end of `stderr`, where a failed run says why, with every secret the
+/// environment names replaced, as the shadow daemon's report keeps it.
 fn last_of(stderr: &[u8]) -> String {
-    let text = String::from_utf8_lossy(stderr);
-    let text = text.trim();
-    match text.char_indices().rev().nth(STDERR_KEPT) {
-        Some((cut, _)) => format!("...{}", &text[cut..]),
-        None => text.to_string(),
-    }
+    let output = corvid_runtime::stopped_program_output(stderr, STDERR_KEPT, &corvid_runtime::RedactionSet::from_env());
+    if output.cut { format!("...{}", output.said) } else { output.said }
 }
 
 impl JobRuntimeExecutor for NativeJobExecutor {
@@ -114,10 +111,7 @@ impl JobRuntimeExecutor for NativeJobExecutor {
             },
             // No record: the agent failed, or the process died.
             Err(_) => {
-                let status = match output.status.code() {
-                    Some(code) => format!("exit status {code}"),
-                    None => "a signal".to_string(),
-                };
+                let status = corvid_runtime::exit_status_text(&output.status);
                 let said = last_of(&output.stderr);
                 let detail = if said.is_empty() { format!("the job's run ended with {status}") } else { format!("{said} ({status})") };
                 failure("AgentNative", detail)

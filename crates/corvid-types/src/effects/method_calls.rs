@@ -14,6 +14,16 @@ use std::collections::HashMap;
 /// span of `name` where the call writes it.
 pub type MethodCalls = HashMap<Span, DefId>;
 
+/// What the method calls written in an imported `module` reach: its own
+/// type check's record. The checker records it for every module before an
+/// analysis follows a call into one (`checker/imported_methods.rs`); a
+/// module graph built and analysed without the checker has none, and its
+/// methods are not followed.
+pub(crate) fn module_method_calls(module: &corvid_resolve::ResolvedModule) -> &MethodCalls {
+    static NONE: std::sync::OnceLock<MethodCalls> = std::sync::OnceLock::new();
+    module.method_calls.as_deref().unwrap_or_else(|| NONE.get_or_init(MethodCalls::new))
+}
+
 /// A declared method, with the type it was declared on.
 pub(crate) struct MethodDecl<'a> {
     pub type_name: &'a str,
@@ -72,6 +82,19 @@ pub(crate) fn method_decl<'a>(file: &'a File, resolved: &Resolved, def_id: DefId
             .map(|method| MethodDecl { type_name: ext.type_name.name.as_str(), kind: &method.kind }),
         _ => None,
     })
+}
+
+/// The agent `def_id` names in `file`, declared at the top level or as a
+/// method, with the name the analyses show for it (`Type.method` for a
+/// method). One lookup for the root file and an imported module alike.
+pub(crate) fn agent_decl<'a>(file: &'a File, resolved: &Resolved, def_id: DefId) -> Option<(&'a AgentDecl, String)> {
+    match method_decl(file, resolved, def_id) {
+        Some(method) => method.agent().map(|agent| (agent, method.label())),
+        None => {
+            let name = &resolved.symbols.get(def_id).name;
+            super::analyze::find_agent(file, name).map(|agent| (agent, name.clone()))
+        }
+    }
 }
 
 /// Every agent declared as a method in `file`, by the `DefId` the resolver

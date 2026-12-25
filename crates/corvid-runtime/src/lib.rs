@@ -138,6 +138,7 @@ pub mod budget;
 pub mod parallel_events;
 pub mod parallel_group;
 pub mod run_progress;
+pub mod sqlite_schema;
 pub mod streamed_result;
 pub mod kept_answer;
 pub mod agent_frames;
@@ -204,6 +205,7 @@ pub mod worker_pool;
 pub mod record;
 pub mod refused_deliveries;
 pub mod redact;
+pub mod stopped_program;
 pub mod replay;
 pub mod replay_dispatch;
 pub mod review_queue;
@@ -389,6 +391,7 @@ pub use rag::{
 };
 pub use record::{Recorder, TRACE_RUN_ID_ENV, TRACE_SOURCE_ENV};
 pub use redact::RedactionSet;
+pub use stopped_program::{exit_status_text, stopped_program_output, StoppedProgramOutput};
 pub use replay::{
     LlmDivergence, ModelDivergence, MutationDivergence, RecordedParallelArm, RecordedParallelOutcomes,
     ReplayDifferentialReport, ReplayDivergence, ReplayMutationReport, ReplaySource,
