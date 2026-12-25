@@ -158,16 +158,20 @@ pub fn analyze_effects_with_imports(
 }
 
 #[derive(Default)]
-struct BodyEffects {
+pub(super) struct BodyEffects {
     names: Vec<String>,
-    agents: Vec<DefId>,
+    pub(super) agents: Vec<DefId>,
     /// Calls into another `.cor` module, resolved after the walk.
-    imported: Vec<ImportedCall>,
+    pub(super) imported: Vec<ImportedCall>,
+    /// The first question to a person the body itself writes, `ask` or
+    /// `choose`. Kept apart from `names`, where the `human` effect it adds
+    /// is also what an agent's `uses human` adds without asking anyone.
+    pub(super) asks: Option<&'static str>,
 }
 
 /// A call into another `.cor` module, as written.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum ImportedCall {
+pub(super) enum ImportedCall {
     /// `name(...)`, for a name `import ... use name` lifted.
     Use(String),
     /// `alias.name(...)`, for `import ... as alias`.
@@ -189,7 +193,7 @@ fn imported_effects(
 /// The declaration an imported call reaches: the module that declares it,
 /// its name there and its kind. `None` when the module did not load or
 /// does not export the name.
-fn imported_target<'m>(
+pub(super) fn imported_target<'m>(
     call: &ImportedCall,
     imports: &super::cost::CostImports<'m>,
 ) -> Option<(&'m corvid_resolve::ResolvedModule, String, corvid_resolve::DeclKind)> {
@@ -359,7 +363,7 @@ fn imported_call(callee: &corvid_ast::Expr, file: &corvid_ast::File, resolved: &
     }
 }
 
-fn collect_body_effects(
+pub(super) fn collect_body_effects(
     block: &corvid_ast::Block,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
@@ -627,13 +631,13 @@ fn collect_expr_effects(
                         _ => {}
                     }
                 }
-                if matches!(
-                    resolved.bindings.get(span),
-                    Some(corvid_resolve::Binding::BuiltIn(
-                        corvid_resolve::BuiltIn::Ask | corvid_resolve::BuiltIn::Choose
-                    ))
-                ) {
+                if let Some(corvid_resolve::Binding::BuiltIn(
+                    builtin @ (corvid_resolve::BuiltIn::Ask | corvid_resolve::BuiltIn::Choose),
+                )) = resolved.bindings.get(span)
+                {
                     effects.names.push("human".into());
+                    let written = if matches!(builtin, corvid_resolve::BuiltIn::Ask) { "ask" } else { "choose" };
+                    effects.asks.get_or_insert(written);
                 }
             }
             collect_expr_effects(callee, file, resolved, effects);
