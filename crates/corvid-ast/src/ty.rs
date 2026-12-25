@@ -835,9 +835,12 @@ impl CalcRule {
     }
 }
 
-/// [`CalcRule::refusal`], for a rule known by its name and message.
+/// [`CalcRule::refusal`], for a rule known by its name and message. An
+/// empty `slot`, a value that is the whole of what was read, names no
+/// place: `Write a number between 1 and 9 (this value is 30, which `between(1, 9)` refuses)`.
 pub fn calc_rule_refusal(slot: &str, rule: &str, message: Option<&str>) -> (String, String) {
     match message {
+        Some(message) if slot.is_empty() => (format!("{message} (this value is "), format!(", which `{rule}` refuses)")),
         Some(message) => (format!("`{slot}`: {message} (this value is "), format!(", which `{rule}` refuses)")),
         None => (format!("`{slot}` must satisfy `{rule}`, and this value does not: "), String::new()),
     }

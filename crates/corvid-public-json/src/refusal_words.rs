@@ -137,6 +137,18 @@ impl Why {
         })
     }
 
+    /// What a person is told about a value a built-in rule refuses,
+    /// without a full stop: the author's words, or else the rule's plain
+    /// sentence, as [`corvid_ast::Refinement::told`] says it. `None` for
+    /// any other refusal.
+    pub fn rule_told(&self) -> Option<String> {
+        match self {
+            Why::Rule { words: Some(words), .. } => Some(words.clone()),
+            Why::Rule { allowed, measured, words: None } => Some(corvid_ast::rule_sentence(allowed, *measured)),
+            _ => None,
+        }
+    }
+
     /// The one sentence for a person: what to write there. The only place
     /// a refusal is put into words.
     pub fn message(&self) -> String {
@@ -146,7 +158,7 @@ impl Why {
             // The author's words, and nothing else, on any rule.
             Why::Rule { words: Some(words), .. } | Why::OwnRule { words: Some(words) } => words.clone(),
             // The sentence a run and the compiler say too, from one copy.
-            Why::Rule { allowed, measured, words: None } => format!("{}.", corvid_ast::rule_sentence(allowed, *measured)),
+            Why::Rule { words: None, .. } => format!("{}.", self.rule_told().unwrap_or_default()),
             Why::OwnRule { words: None } | Why::NotAccepted => "This value is not accepted.".to_string(),
             Why::NotAField => "This is not a field of what is expected here.".to_string(),
             Why::GivenMoreThanOnce => "Give one value here.".to_string(),
