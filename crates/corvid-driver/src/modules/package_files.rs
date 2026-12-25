@@ -8,15 +8,16 @@
 //! made by the loader every program is compiled with, from those files
 //! alone:
 //!
-//! - at publish, from the package's folder on disk;
+//! - at publish, from the package's folder on disk, as it is published:
+//!   each import of another package file pinned ([`super::package_pins`]);
 //! - at `corvid add` and `verify-registry`, from where the registry serves
 //!   the package, which is where a program that imports it loads it from.
 //!
 //! A relative import is followed only to a file inside the package; one
 //! that leaves the package's folder is refused, never looked for in the
-//! consumer's project. It must carry its `hash:sha256:` pin, because a
-//! program loads a package's files from the registry, and the loader
-//! fetches nothing remote without a pin. A `corvid://` import inside a
+//! consumer's project. Where the registry serves the package, it must
+//! carry its `hash:sha256:` pin, because the loader fetches nothing remote
+//! without one; publish writes those pins. A `corvid://` import inside a
 //! package is refused: a program resolves it through its own `Corvid.lock`,
 //! so what it reaches is chosen by each consumer, and no summary made where
 //! the package is published could say it. An import that does not load
@@ -30,11 +31,11 @@ use corvid_ast::{Decl, Effect, ImportDecl, ImportSource};
 use corvid_resolve::ModuleSemanticSummary;
 use corvid_types::{module_agent_effects, module_effect_registry};
 
+use super::package_pins::{name_in_folder, pin_package_files, PinnedFiles};
 use super::{
     paths_equivalent, requires_approval_trust, resolve_child_target, summarize_root, ImportTarget,
     ResolvedModule,
 };
-use crate::import_integrity::sha256_hex;
 
 /// Where a package's files are read from to make its summary.
 #[derive(Debug, Clone, Copy)]
@@ -50,9 +51,15 @@ pub(crate) enum PackageFiles<'a> {
 #[derive(Debug, Clone)]
 pub(crate) struct PackageSummary {
     pub summary: ModuleSemanticSummary,
+    /// The entry file's source that was summarised: from a folder, as it
+    /// is published, with its imports of the package's files pinned.
+    pub entry_source: String,
     /// The package's files other than its entry, each by its path from the
     /// entry's folder (with `/`), with the exact source that was summarised.
     pub files: Vec<(String, String)>,
+    /// From a folder, one line for each pin written into the published
+    /// files; empty from a registry.
+    pub pins_written: Vec<String>,
     /// For an export that needs approval, an effect that makes it need
     /// one and the package file whose tool uses that effect.
     pub approval_reached_through: BTreeMap<String, (String, String)>,
@@ -72,14 +79,7 @@ impl Boundary {
         match (self, target) {
             (Boundary::Folder(root), ImportTarget::Local(path)) => {
                 let path = std::fs::canonicalize(path).unwrap_or_else(|_| lexically_normal(path));
-                let inside = path.strip_prefix(root).ok()?;
-                Some(
-                    inside
-                        .components()
-                        .map(|part| part.as_os_str().to_string_lossy().into_owned())
-                        .collect::<Vec<_>>()
-                        .join("/"),
-                )
+                name_in_folder(&path, root)
             }
             (Boundary::Url(base), ImportTarget::Remote { url, .. }) => {
                 url.strip_prefix(base.as_str()).filter(|rest| !rest.is_empty()).map(str::to_string)
@@ -113,18 +113,25 @@ fn lexically_normal(path: &Path) -> PathBuf {
 /// No `corvid.toml` is read, so a publisher's machine cannot make a
 /// summary the registry's own check would not make again.
 pub(crate) fn summarize_package(source: &str, files: PackageFiles<'_>) -> Result<PackageSummary, String> {
-    let (root, boundary, entry_name) = match files {
+    let (root, boundary, entry_name, pinned) = match files {
         PackageFiles::Folder(entry) => {
             let entry = std::fs::canonicalize(entry)
                 .map_err(|err| format!("cannot read the package's entry file `{}`: {err}", entry.display()))?;
             let folder = entry.parent().map(Path::to_path_buf).unwrap_or_default();
             let name = file_name(&entry.to_string_lossy());
-            (ImportTarget::local(entry), Boundary::Folder(folder), name)
+            let pinned = pin_package_files(&entry, &folder);
+            (ImportTarget::local(entry), Boundary::Folder(folder), name, pinned)
         }
         PackageFiles::Artifact(url) => {
             let base = url.rfind('/').map_or(String::new(), |slash| url[..=slash].to_string());
-            (ImportTarget::remote(url.to_string()), Boundary::Url(base), file_name(url))
+            (ImportTarget::remote(url.to_string()), Boundary::Url(base), file_name(url), PinnedFiles::default())
         }
+    };
+    // From a folder, the package is summarised as it is published.
+    let entry_source = pinned.sources.get(&root.key()).cloned().unwrap_or_else(|| source.to_string());
+    let published = |path: &Path| {
+        let path = std::fs::canonicalize(path).ok()?;
+        pinned.sources.get(&path).map(|source| source.clone().into_bytes())
     };
 
     // Each package file by its loader key, with its name in the package.
@@ -161,18 +168,15 @@ pub(crate) fn summarize_package(source: &str, files: PackageFiles<'_>) -> Result
                         import.module, import.module
                     ));
                 };
-                if import.content_hash.is_none() {
-                    let pin = match &child.target {
-                        ImportTarget::Local(path) => std::fs::read(path)
-                            .map(|bytes| format!("hash:sha256:{}", sha256_hex(&bytes)))
-                            .unwrap_or_else(|_| "hash:sha256:<digest>".to_string()),
-                        _ => "hash:sha256:<digest>".to_string(),
-                    };
+                // Publish pins every import of a package file it can read;
+                // one it could not is reported by the loader. Only a
+                // package served by a registry can still lack a pin.
+                if import.content_hash.is_none() && matches!(boundary, Boundary::Url(_)) {
                     return refuse(format!(
-                        "the package's file `{importing}` imports `{}` with no pin. A program loads a package's \
-                         files from its registry, and fetches nothing from there unpinned; write \
-                         `import \"{}\" {pin}`, keeping its `as` or `use` after the pin",
-                        import.module, import.module
+                        "the package's file `{importing}` imports `{}` with no pin, and a program fetches \
+                         nothing from a registry unpinned. `corvid package publish` pins the imports between \
+                         a package's files; publish the package again with it",
+                        import.module
                     ));
                 }
                 let key = match &child.target {
@@ -186,7 +190,7 @@ pub(crate) fn summarize_package(source: &str, files: PackageFiles<'_>) -> Result
         }
     };
 
-    let summarised = summarize_root(source, &root, None, Some(&admit), None)?;
+    let summarised = summarize_root(&entry_source, &root, None, Some(&admit), None, &published)?;
     let refusals = refusals.into_inner();
     if !refusals.is_empty() {
         return Err(refusals.join("; "));
@@ -227,7 +231,13 @@ pub(crate) fn summarize_package(source: &str, files: PackageFiles<'_>) -> Result
 
     let approval_reached_through =
         approval_origins(&summarised.summary, &summarised.module, all_modules, &package_modules);
-    Ok(PackageSummary { summary: summarised.summary, files, approval_reached_through })
+    Ok(PackageSummary {
+        summary: summarised.summary,
+        entry_source,
+        files,
+        pins_written: pinned.written,
+        approval_reached_through,
+    })
 }
 
 /// For each export that needs approval, an effect it reaches that needs a

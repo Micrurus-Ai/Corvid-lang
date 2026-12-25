@@ -239,12 +239,13 @@ pub fn summarize_module_file(path: &Path) -> Result<ModuleSemanticSummary> {
         .with_context(|| format!("cannot read `{}`", path.display()))?;
     let config = crate::load_corvid_config_for(path);
     let package_lock = load_package_lock_for(path).ok().flatten();
-    summarize_root(&source, &root_target(path), package_lock.as_ref(), None, config.as_ref())
+    summarize_root(&source, &root_target(path), package_lock.as_ref(), None, config.as_ref(), &|_| None)
         .map(|summarised| summarised.summary)
         .map_err(|message| anyhow!("semantic summary failed for `{}`: {message}", path.display()))
 }
 
 mod package_files;
+mod package_pins;
 pub(crate) use package_files::{summarize_package, PackageFiles, PackageSummary};
 
 pub fn render_import_semantic_summaries(summaries: &[NamedModuleSemanticSummary]) -> String {
@@ -638,20 +639,22 @@ struct Summarised {
 /// a lex, parse or resolve error does. An import that did not load is in
 /// `load_errors`, and leaves nothing to follow, as the checker's analysis
 /// does for a module that did not load: a caller that must not summarise
-/// around it (a package's summary) refuses it.
+/// around it (a package's summary) refuses it. `open_source` gives a local
+/// file's bytes in place of the disk's (a package's files as published).
 fn summarize_root(
     source: &str,
     target: &ImportTarget,
     package_lock: Option<&PackageLockFile>,
     admit: Option<&AdmitImport<'_>>,
     config: Option<&corvid_types::CorvidConfig>,
+    open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
 ) -> Result<Summarised, String> {
     let tokens = lex(source).map_err(|errors| format!("lex errors: {errors:?}"))?;
     let (file, parse_errors) = parse_file(&tokens);
     if !parse_errors.is_empty() {
         return Err(format!("parse errors: {parse_errors:?}"));
     }
-    let (mut modules, load_errors, _) = load_module_graph(&file, target, package_lock, admit, &|_| None);
+    let (mut modules, load_errors, _) = load_module_graph(&file, target, package_lock, admit, open_source);
     let resolved = if corvid_imports(&file).any(|import| !import.use_items.is_empty()) {
         let variants = imported_variants(&file, &|import| {
             let child = resolve_child_target(target, import, package_lock).ok()?.target.key();

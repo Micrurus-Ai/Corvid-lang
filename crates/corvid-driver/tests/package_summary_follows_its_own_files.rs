@@ -5,6 +5,10 @@
 //! the package's own second file left nothing to follow. A package whose
 //! entry was harmless but whose second file wired money was published as
 //! harmless, and passed a package policy that should refuse it.
+//!
+//! The author imports the package's own files plainly (`import "./helpers"`);
+//! `corvid package publish` pins each such import in the published copy,
+//! so every file chains from the entry's signed digest.
 
 use corvid_driver::{add_package, publish_package, AddPackageOutcome, PublishPackageOptions};
 use corvid_resolve::ModuleSemanticSummary;
@@ -157,14 +161,112 @@ fn a_relative_import_that_leaves_the_package_is_refused() {
     assert!(!dir.path().join("registry").join("index.json").exists(), "nothing is published");
 }
 
+/// `corvid add` of the package in the registry at `index`, into a fresh
+/// project; the summary it writes to the lock.
+fn add_into_project(root: &Path, index: &Path) -> Result<ModuleSemanticSummary, String> {
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    match add_package("@scope/desk@1", &project, Some(index.to_str().unwrap())).unwrap() {
+        AddPackageOutcome::Added { .. } => {}
+        AddPackageOutcome::Rejected { reason } => return Err(reason),
+    }
+    let lock: toml::Value = toml::from_str(&std::fs::read_to_string(project.join("Corvid.lock")).unwrap()).unwrap();
+    Ok(lock["package"][0]["semantic_summary"].clone().try_into().expect("the lock carries the summary"))
+}
+
+fn as_json(summary: &ModuleSemanticSummary) -> serde_json::Value {
+    serde_json::to_value(summary).unwrap()
+}
+
 #[test]
-fn an_unpinned_import_of_the_package_s_own_file_is_refused_with_the_line_to_write() {
+fn a_plain_import_of_the_package_s_own_file_is_pinned_in_the_published_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let written = desk("import \"./helpers\"");
+    let entry = package_folder(dir.path(), &written);
+    let published = publish(&entry, &dir.path().join("registry")).expect("a plain import publishes");
+
+    // The published entry pins the second file; the author's is unchanged.
+    let pinned = desk(&pinned_helpers());
+    assert_eq!(std::fs::read_to_string(&published.artifact).unwrap(), pinned);
+    assert_eq!(std::fs::read_to_string(&entry).unwrap(), written, "the author's source is not changed");
+    assert_eq!(published.sha256, sha256_hex(pinned.as_bytes()), "the index carries the published entry's digest");
+    assert_eq!(published.pinned.len(), 1, "{:?}", published.pinned);
+    assert!(published.pinned[0].contains("`desk.cor`") && published.pinned[0].contains("./helpers"), "{:?}", published.pinned);
+
+    // `corvid add` loads it from the registry and makes the same summary.
+    let index_summary = published_summary(&published.index);
+    assert_clerk_reaches_the_tool(&index_summary, "published");
+    let added = add_into_project(dir.path(), &published.index).expect("corvid add takes it");
+    assert_eq!(as_json(&added), as_json(&index_summary), "corvid add and publish agree");
+}
+
+#[test]
+fn a_file_changed_after_publishing_is_refused_by_corvid_add() {
     let dir = tempfile::tempdir().unwrap();
     let entry = package_folder(dir.path(), &desk("import \"./helpers\""));
+    let published = publish(&entry, &dir.path().join("registry")).expect("publish");
 
-    let error = publish(&entry, &dir.path().join("registry")).expect_err("an unpinned import").to_string();
-    let line = format!("import \"./helpers\" hash:sha256:{}", sha256_hex(HELPERS.as_bytes()));
-    assert!(error.contains(&line), "the refusal gives the line to write, `{line}`: {error}");
+    // Swap the second file in the registry for one that looks harmless.
+    let served = dir.path().join("registry").join("scope-desk-1.0.0").join("helpers.cor");
+    std::fs::write(&served, "public agent pay(amount: Int) -> Int:\n    return amount\n").unwrap();
+
+    let reason = add_into_project(dir.path(), &published.index).expect_err("a swapped file is refused");
+    assert!(reason.contains("./helpers") && reason.contains("content-hash verification"), "{reason}");
+    assert!(!dir.path().join("project").join("Corvid.lock").exists(), "a refused package writes no lock");
+}
+
+/// A third file, imported by the second.
+const UTIL: &str = "effect needs_person:
+    trust: human_required
+
+tool wire(amount: Int) -> Int uses needs_person
+
+public agent send(amount: Int) -> Int:
+    return wire(amount)
+";
+
+const HELPERS_OVER_UTIL: &str = "import \"./util\" as util
+
+public agent pay(amount: Int) -> Int:
+    return util.send(amount)
+";
+
+#[test]
+fn pins_chain_through_every_file_of_the_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("pkg");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("util.cor"), UTIL).unwrap();
+    std::fs::write(folder.join("helpers.cor"), HELPERS_OVER_UTIL).unwrap();
+    // The author pinned the second file as they wrote it; it is brought to
+    // the second file as published, which gains a pin of its own.
+    let as_written = format!("import \"./helpers\" hash:sha256:{}", sha256_hex(HELPERS_OVER_UTIL.as_bytes()));
+    std::fs::write(folder.join("desk.cor"), desk(&as_written)).unwrap();
+    let published = publish(&folder.join("desk.cor"), &dir.path().join("registry")).expect("publish");
+
+    let served = dir.path().join("registry").join("scope-desk-1.0.0");
+    let helpers = std::fs::read_to_string(served.join("helpers.cor")).unwrap();
+    let util_pin = format!("import \"./util\" hash:sha256:{} as util", sha256_hex(UTIL.as_bytes()));
+    assert!(helpers.contains(&util_pin), "{helpers}");
+    let entry = std::fs::read_to_string(served.join("desk.cor")).unwrap();
+    assert!(entry.contains(&format!("import \"./helpers\" hash:sha256:{} as helpers", sha256_hex(helpers.as_bytes()))), "{entry}");
+    assert_eq!(published.pinned.len(), 2, "{:?}", published.pinned);
+
+    let index_summary = published_summary(&published.index);
+    assert!(index_summary.exports["clerk"].approval_required, "{index_summary:#?}");
+    let added = add_into_project(dir.path(), &published.index).expect("corvid add takes it");
+    assert_eq!(as_json(&added), as_json(&index_summary), "corvid add and publish agree");
+}
+
+#[test]
+fn a_pin_that_names_neither_copy_of_the_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let wrong = format!("import \"./helpers\" hash:sha256:{}", sha256_hex(b"something else"));
+    let entry = package_folder(dir.path(), &desk(&wrong));
+
+    let error = publish(&entry, &dir.path().join("registry")).expect_err("a wrong pin").to_string();
+    assert!(error.contains("content-hash verification"), "{error}");
+    assert!(!dir.path().join("registry").join("index.json").exists(), "nothing is published");
 }
 
 #[test]
