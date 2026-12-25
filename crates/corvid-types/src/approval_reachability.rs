@@ -209,6 +209,25 @@ impl<'a> ReachabilityPass<'a> {
         for arg in &schedule.args {
             self.check_expr(at, &entrypoint, arg, &[], &mut Visiting::new());
         }
+        // The agent each run calls, when a `use` name brings it in from
+        // another module: resolved as the same call written in code is
+        // (`imported_callee`), walked in its module and reported at the
+        // schedule's target.
+        let place = at.place;
+        if let Some(imports) = place.imports.as_ref() {
+            if let Some((module, name, kind)) =
+                imported_callee(&schedule.target_callee(), place.file, place.resolved, imports)
+            {
+                if kind == DeclKind::Agent {
+                    let there = self.place_of(module, imports);
+                    if let Some(def_id) = there.resolved.symbols.lookup_def(&name) {
+                        let at = At { place: &there, left_at: Some(schedule.target.span) };
+                        self.check_agent_body(at, &entrypoint, def_id, &mut Visiting::new());
+                    }
+                }
+                return;
+            }
+        }
         if let Some(def_id) = at.place.index.agents_by_name.get(schedule.target.name.as_str()) {
             self.check_agent_body(at, &entrypoint, *def_id, &mut Visiting::new());
         }

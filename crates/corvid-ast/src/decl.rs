@@ -456,11 +456,12 @@ impl ScheduleDecl {
     /// or into a module it imports) follows a schedule through this, so a
     /// schedule reaches exactly what the same call written in code reaches.
     pub fn target_call(&self) -> Expr {
-        Expr::Call {
-            callee: Box::new(Expr::Ident { name: self.target.clone(), span: self.target.span }),
-            args: self.args.clone(),
-            span: self.span,
-        }
+        Expr::Call { callee: Box::new(self.target_callee()), args: self.args.clone(), span: self.span }
+    }
+
+    /// The callee of [`Self::target_call`]: the target's name, as written.
+    pub fn target_callee(&self) -> Expr {
+        Expr::Ident { name: self.target.clone(), span: self.target.span }
     }
 }
 

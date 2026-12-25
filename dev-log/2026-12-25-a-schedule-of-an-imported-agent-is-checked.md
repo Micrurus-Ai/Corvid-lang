@@ -16,9 +16,9 @@ The parser takes only a plain name as a schedule's target (`-> nightly(...)`), s
 ## What changed
 
 - The resolver binds a schedule's target where a call's callee is bound (`resolver.rs`), when the name names something. A name that names nothing stays unbound, as before.
-- `ScheduleDecl::target_call()` (`corvid-ast`) gives the call each run makes, `target(args)`, with the target's own span. A schedule is one call, and the analyses that follow calls follow a schedule through it.
+- `ScheduleDecl::target_call()` and `target_callee()` (`corvid-ast`) give the call each run makes, `target(args)`, and its callee, with the target's own span. A schedule is one call, and the analyses that follow calls follow a schedule through it.
 - The served-question check follows that call with `effects::person_question_in_call`, which walks it with the effect analyzer's own `collect_expr_effects`: a call of an agent of this file, or into the module a `use` name comes from (`imported_call` / `imported_target`), is followed by the one walk the `human` effect uses. The schedule's arguments are walked too.
-- Approval reachability resolves an imported target with `effects::imported_callee` on the same call, and walks the agent in its module as #1359 walks any imported call, reported at the schedule's target.
+- Approval reachability resolves an imported target with `effects::imported_callee` on that callee, and walks the agent in its module as #1359 walks any imported call, reported at the schedule's target. The dangerous call itself is already refused in its module (`E0101`), so such a project never compiled; what changes is that the schedule is named too, as it is when the agent is in the same file.
 
 No second resolver: the binding is the resolver's, and the call into a module is resolved by `imported_callee` / `imported_target`.
 
@@ -40,9 +40,11 @@ None found. Every `schedule` in `examples/`, `tests/corpus`, `crates/corvid-code
 
 ## Tested
 
-- `crates/corvid-driver/tests/a_schedule_of_an_imported_agent_is_checked.rs` (4): the one-file job that asks; a job running an imported agent that asks through another agent of its module is refused (`E0747`) naming `nightly` → `count` → `ask` at the target; a job running an imported agent that reaches a dangerous tool is named (`E0110`) at the target, and the call is still refused in its module (`E0101`); a job running a safe imported agent checks. The `E0747` test was seen failing with the source change reversed.
+- `crates/corvid-driver/tests/a_schedule_of_an_imported_agent_is_checked.rs` (4): the one-file job that asks; a job running an imported agent that asks through another agent of its module is refused (`E0747`) naming `nightly` → `count` → `ask` at the target; a job running an imported agent that reaches a dangerous tool is named (`E0110`) at the target, and the call is still refused in its module (`E0101`); a job running a safe imported agent checks. The `E0747` and `E0110` imported-job tests were seen failing with the source change reversed (the `E0110` one with the resolver binding in place but before the change to `approval_reachability.rs`).
 - `crates/corvid-cli/tests/a_schedule_of_an_imported_agent_is_checked.rs`: `corvid check` and `corvid build` both refuse with the same `E0747`.
+- `approval_reach_across_modules.rs` (7) and `a_route_through_an_imported_agent_is_named.rs` from #1359 still pass; `cargo test -p corvid-types --lib`: 738 passed; `cargo test -p corvid-resolve --lib`: 48 passed.
 
 ## Not tested
 
-- Every crate's tests: CI runs them (`full-ci`).
+- Every crate's tests, the corpus check and clippy: CI runs them (`full-ci`).
+- An imported agent's job at fire time under `corvid schedule run` (above).
