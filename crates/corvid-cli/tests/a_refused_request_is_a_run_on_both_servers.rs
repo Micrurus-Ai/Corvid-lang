@@ -11,7 +11,8 @@
 //! the same runs: a refused request's run is its `route.request`, then a
 //! `request.refused` naming its status and error code and nothing it sent,
 //! and nothing the handler did. An action's call is held to the same rule:
-//! its run opens before its input is read.
+//! its run opens before its input is read, and every refusal given in that
+//! run, whatever its status, says why.
 
 mod serve_support;
 
@@ -231,4 +232,252 @@ fn a_refused_action_input_is_a_run_on_both_servers() {
     assert_eq!(refused_runs, expected_refused, "corvid serve records each refused call as a run holding its request and why it was refused: {from_serve_runs:?}");
     assert_eq!(from_serve_runs.len(), 3, "corvid serve records each call as one run: {from_serve_runs:?}");
     assert_eq!(runs(built_traces.path()), from_serve_runs, "the built server records every call as corvid serve does");
+}
+
+const BOARD: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+
+action move_card(card: Int, to: String) -> String requires permission("board.edit"):
+    return "moved " + card.to_string() + " to " + to
+
+action ping() -> String requires anyone:
+    return "pong"
+
+action count(from: Int) -> Stream<Int> requires authenticated:
+    yield from
+    yield from + 1
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+
+server app:
+    retries answered for: 24 hours
+"#;
+
+/// `command` given a data directory, the CSRF secret, a sign-in provider
+/// and somewhere to write its traces.
+fn signed_in_settings<'a>(command: &'a mut Command, data: &Path, traces: &Path) -> &'a mut Command {
+    command
+        .env("CORVID_SERVE_DATA_DIR", data)
+        .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+        .env("CORVID_TEST_TRACE_DIR", traces)
+}
+
+/// The calls refused before the action runs, and one that runs, by name:
+/// what each sends (action, media type, body) and whether it is sent as
+/// the signed-in editor and with which `Idempotency-Key`.
+const REFUSED_CALLS: [(&str, &str, &str, &str, bool, Option<&str>); 7] = [
+    ("an input in a media type no action reads", "ping", "text/plain", "hello", false, None),
+    ("a key on an action anyone may call", "ping", "application/json", "{}", false, Some("p1")),
+    ("a key that is not one", "move_card", "application/json", r#"{"card":3,"to":"Done"}"#, true, Some("two words")),
+    ("a key on an action that answers a stream", "count", "application/json", r#"{"from":1}"#, true, Some("count-1")),
+    ("a keyed call", "move_card", "application/json", r#"{"card":3,"to":"Done"}"#, true, Some("move-3")),
+    ("the key reused for another input", "move_card", "application/json", r#"{"card":4,"to":"Done"}"#, true, Some("move-3")),
+    ("an input refused", "move_card", "application/json", r#"{"card":"three","to":"Done"}"#, true, None),
+];
+
+/// What each of [`REFUSED_CALLS`] was answered: its status, its body, and
+/// whether the answer named a run.
+fn refused_call_answers(port: u16, editor: &[(String, String)]) -> Vec<(&'static str, u16, serde_json::Value, bool)> {
+    REFUSED_CALLS
+        .iter()
+        .map(|(name, action, media_type, body, signed_in, key)| {
+            let mut headers = if *signed_in { editor.to_vec() } else { Vec::new() };
+            if let Some(key) = key {
+                headers = serve_support::with(&headers, ("Idempotency-Key", key));
+            }
+            let (status, answered, value) =
+                serve_support::request_as(port, "POST", &format!("/actions/{action}"), media_type, body, &headers).expect("the server answers");
+            let names_its_run = answered.iter().any(|(header, value)| header == "corvid-run" && !value.is_empty());
+            (*name, status, value, names_its_run)
+        })
+        .collect()
+}
+
+/// The refusals a built server answers but does not yet record in the run
+/// (readiness item 411, built half open): its route runner answers them
+/// through `answer_envelope`, which records nothing. When it records them,
+/// this list empties and both servers' runs are compared whole.
+const NOT_YET_RECORDED_BY_A_BUILT_SERVER: [&str; 4] =
+    ["unsupported_media_type", "retries_need_sign_in", "invalid_idempotency_key", "idempotency_key_reused"];
+
+/// The calls a built server answers without naming their run in
+/// `Corvid-Run`, where `corvid serve` names it (built half open).
+const BUILT_ANSWER_NAMES_NO_RUN: [&str; 1] = ["a key on an action that answers a stream"];
+
+/// Every refusal of an action call is recorded in the call's run as
+/// `request.refused`, with its status and public error code and nothing
+/// the call sent (readiness item 411): a media type no action reads (415),
+/// each refusal of a keyed call (400, 422), and an input its types refuse
+/// (400), whether the refusal comes before or after the input is read.
+#[test]
+fn every_refused_action_call_says_why_in_its_run() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), BOARD).unwrap();
+    let (serve_data, built_data) = (dir.path().join("serve-state"), dir.path().join("built-state"));
+    std::fs::create_dir_all(&serve_data).unwrap();
+    std::fs::create_dir_all(&built_data).unwrap();
+    let serve_editor = serve_support::seed_actor(&serve_data, "ana", "editor");
+    let built_editor = serve_support::seed_actor(&built_data, "ana", "editor");
+    let (serve_traces, built_traces) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE").current_dir(dir.path());
+    let (child, port) = serve_support::serve_on_its_own_port(signed_in_settings(&mut command, &serve_data, serve_traces.path()));
+    let serve = Running(child, port);
+    let from_serve = refused_call_answers(serve.1, &serve_editor);
+    drop(serve);
+    let mut command = serve_support::built_server(dir.path());
+    let (child, port) = serve_support::serve_on_its_own_port(signed_in_settings(&mut command, &built_data, built_traces.path()));
+    let server = Running(child, port);
+    let from_built = refused_call_answers(server.1, &built_editor);
+    drop(server);
+
+    let codes: Vec<(&str, u16, Option<&str>)> = from_serve.iter().map(|(name, status, body, _)| (*name, *status, body["error"].as_str())).collect();
+    assert_eq!(
+        codes,
+        vec![
+            (REFUSED_CALLS[0].0, 415, Some("unsupported_media_type")),
+            (REFUSED_CALLS[1].0, 400, Some("retries_need_sign_in")),
+            (REFUSED_CALLS[2].0, 400, Some("invalid_idempotency_key")),
+            (REFUSED_CALLS[3].0, 400, Some("retry_key_on_a_stream")),
+            (REFUSED_CALLS[4].0, 200, None),
+            (REFUSED_CALLS[5].0, 422, Some("idempotency_key_reused")),
+            (REFUSED_CALLS[6].0, 400, Some("invalid_input")),
+        ],
+        "corvid serve: {from_serve:#?}"
+    );
+    for (name, _, _, names_its_run) in &from_serve {
+        assert!(names_its_run, "corvid serve answered {name} without naming its run");
+    }
+    // A built server answers each call alike, but its refusal of a key on a
+    // stream names no run yet (built half open).
+    let from_serve_as_built_names_runs: Vec<_> = from_serve
+        .iter()
+        .map(|(name, status, body, names_its_run)| (*name, *status, body.clone(), *names_its_run && !BUILT_ANSWER_NAMES_NO_RUN.contains(name)))
+        .collect();
+    assert_eq!(
+        from_built, from_serve_as_built_names_runs,
+        "the built server answers every call as corvid serve does, but for the answers it does not name a run in yet; \
+         if it now names one, take the call off BUILT_ANSWER_NAMES_NO_RUN"
+    );
+
+    // Each refused call's run is its request, then why it was refused, and
+    // nothing it sent; the keyed call that ran is a run of its own.
+    let from_serve_runs = runs(serve_traces.path());
+    let mut refused_runs: Vec<_> = from_serve_runs.iter().filter(|(_, handled)| !handled).cloned().collect();
+    let mut expected: Vec<_> = from_serve
+        .iter()
+        .filter(|(_, status, ..)| *status != 200)
+        .zip(REFUSED_CALLS.iter().filter(|call| call.0 != REFUSED_CALLS[4].0))
+        .map(|((_, status, body, _), call)| {
+            let events = vec![
+                ("route.request".to_string(), serde_json::json!({ "method": "POST", "route": format!("/actions/{}", call.1) })),
+                ("request.refused".to_string(), serde_json::json!({ "status": status, "error": body["error"] })),
+            ];
+            (events, false)
+        })
+        .collect();
+    expected.sort_by_key(|run| format!("{run:?}"));
+    refused_runs.sort_by_key(|run| format!("{run:?}"));
+    assert_eq!(refused_runs, expected, "corvid serve records each refused call as a run holding its request and why it was refused: {from_serve_runs:#?}");
+    assert_eq!(from_serve_runs.len(), REFUSED_CALLS.len(), "corvid serve records each call as one run: {from_serve_runs:#?}");
+    for (events, _) in &from_serve_runs {
+        let text = format!("{events:?}");
+        assert!(!text.contains("hello") && !text.contains("three") && !text.contains("two words"), "a run holds something a call sent: {text}");
+    }
+
+    // The built server records the same runs, but for the refusals it does
+    // not record yet: their runs hold only their request there.
+    let mut expected_built: Vec<_> = from_serve_runs
+        .iter()
+        .map(|(events, handled)| {
+            let kept = events
+                .iter()
+                .filter(|(name, payload)| {
+                    !(name == "request.refused" && NOT_YET_RECORDED_BY_A_BUILT_SERVER.iter().any(|code| payload["error"] == *code))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            (kept, *handled)
+        })
+        .collect();
+    expected_built.sort_by_key(|run| format!("{run:?}"));
+    assert_eq!(
+        runs(built_traces.path()),
+        expected_built,
+        "the built server records every call as corvid serve does, but for the refusals it does not record yet; \
+         if it now records one, take its code off NOT_YET_RECORDED_BY_A_BUILT_SERVER"
+    );
+}
+
+const DURABLE: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        sorter: "tickets.sort"
+
+model fast:
+    provider: openai
+    name: "gpt-4o-mini"
+
+prompt classify(text: String) -> String:
+    route:
+        _ -> fast
+    with batch
+    "Classify {text}"
+
+action sort_ticket(text: String) -> String requires permission("tickets.sort"):
+    return classify(text)
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+
+server app:
+    runs kept: 168 hours
+    runs at once: 4
+"#;
+
+/// A plain call to an action that runs as a durable job is refused (409),
+/// after its caller is let in and its input read, and its run says so.
+/// Only `corvid serve` serves such an action: a built server refuses to be
+/// built from it until it gives run receipts.
+#[test]
+fn a_plain_call_to_a_durable_action_says_why_in_its_run() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), DURABLE).unwrap();
+    let data = dir.path().join("state");
+    std::fs::create_dir_all(&data).unwrap();
+    let sorter = serve_support::seed_actor(&data, "ana", "sorter");
+    let traces = tempfile::tempdir().unwrap();
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE").current_dir(dir.path());
+    let (child, port) = serve_support::serve_on_its_own_port(signed_in_settings(&mut command, &data, traces.path()));
+    let serve = Running(child, port);
+    let (status, headers, body) =
+        serve_support::request(serve.1, "POST", "/actions/sort_ticket", r#"{"text":"printer on fire"}"#, &sorter).expect("the server answers");
+    drop(serve);
+
+    assert_eq!((status, body["error"].as_str()), (409, Some("respond_async_required")), "{body}");
+    assert!(headers.iter().any(|(header, value)| header == "corvid-run" && !value.is_empty()), "the refusal names its run");
+    let expected = vec![(
+        vec![
+            ("route.request".to_string(), serde_json::json!({ "method": "POST", "route": "/actions/sort_ticket" })),
+            ("request.refused".to_string(), serde_json::json!({ "status": 409, "error": "respond_async_required" })),
+        ],
+        false,
+    )];
+    assert_eq!(runs(traces.path()), expected, "the refused call's run holds its request and why it was refused, and nothing it sent");
 }

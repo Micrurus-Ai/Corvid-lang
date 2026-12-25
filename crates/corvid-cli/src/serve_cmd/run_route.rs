@@ -109,8 +109,9 @@ pub(super) async fn run_route(
     let handler_started = std::sync::atomic::AtomicBool::new(false);
     let response = answer_in_run(&state, &meta, &opened, &named, &raw_query, &headers, body, enforced_actor, fetched_by_a_script, &handler_started).await;
     // A value refused before the handler started ends the run with what
-    // was refused and how, as on a built server.
-    let response = if handler_started.load(std::sync::atomic::Ordering::Acquire) {
+    // was refused and how, as on a built server. A route's other refusals
+    // (413, 415) are not recorded yet on either server.
+    let response = if handler_started.load(std::sync::atomic::Ordering::Acquire) || response.status() != StatusCode::BAD_REQUEST {
         response
     } else {
         refused_in_run(&opened, response).await
@@ -119,11 +120,12 @@ pub(super) async fn run_route(
 }
 
 /// `response`, answered in the request's run `opened` before its handler or
-/// action started: a value refused with a 400 is recorded as the run's last
-/// event (`corvid_runtime::record_refused_request`), from the body it sends,
-/// as a built server's runner records it. The response goes out unchanged.
+/// action started: a refusal (any 4xx answer) is recorded as the run's last
+/// event (`corvid_runtime::record_refused_request`), its status and the
+/// error code of the body it sends, as a built server's runner records it.
+/// Any other answer records nothing. The response goes out unchanged.
 pub(super) async fn refused_in_run(opened: &Runtime, response: Response) -> Response {
-    if response.status() != StatusCode::BAD_REQUEST {
+    if !response.status().is_client_error() {
         return response;
     }
     let (parts, body) = response.into_parts();

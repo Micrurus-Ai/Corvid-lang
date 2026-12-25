@@ -189,6 +189,23 @@ its own slice (market-readiness item 401, decided 2026-12-25):
   call through `/mcp`, its confirmed call, a durable job's run) open it
   where they did.
 
+**Every refusal of an action call says why** (readiness item 411,
+decided 2026-12-25). Once an action call's run is open, every refusal
+given before the action runs ends that run with `request.refused`, its
+status and public error code, not only a 400 from reading the input: a
+media type no action reads (415), a plain call to a durable action
+(409), and each refusal of a keyed call (400 retries not declared, a
+key on an action anyone may call, a key that is not one, a key on a
+stream; 422 a key reused for another input; 409 a retry while the first
+still runs). A kept answer given again is not a refusal, whatever its
+status, and a store that failed (500) is not one either. Serve records
+them all through the one `refused_in_run`, which records any 4xx answer.
+A route still records only its 400s on both servers; its 413 and 415
+are filed. A built server records the 400s its runner answers through
+`answer_refused_text` (retries not declared, a key on a stream, a
+refused input); the refusals it answers through `answer_envelope` (415,
+and the store's refusals of a keyed call) are its open half.
+
 **Stability.** A program's answers do not change. What changes is that
 `corvid serve` writes a trace for a request refused before its handler,
 as a built server already does. Release note: "`corvid serve` records a
@@ -200,6 +217,12 @@ does."
   `a_refused_request_is_a_run_on_both_servers` and by
   `a_verified_webhook_answers_alike_on_both_servers`, which sends a
   signed delivery whose body does not decode.
-- [ ] Both servers record why a refused run ended (`request.refused`),
-  in one change with the built server's half.
-- [ ] Serve opens an action call's run before it decodes the input.
+- [x] Both servers record why a refused run ended (`request.refused`)
+  for a 400, in one change with the built server's half (#1306).
+- [x] Serve opens an action call's run before it decodes the input
+  (#1305).
+- [ ] A built server records every refusal of an action call: the 415
+  and the keyed-call refusals its runner answers through
+  `answer_envelope`. Serve records them (item 411); held by
+  `every_refused_action_call_says_why_in_its_run`, which marks them
+  open on the built side.
