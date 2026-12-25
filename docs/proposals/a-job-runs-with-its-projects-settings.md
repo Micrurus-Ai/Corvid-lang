@@ -40,7 +40,7 @@ Readiness item 379, found with #1282. `ask(question, T)` and `choose(options)` w
 
 An `ask` has no `Result` to answer with: it gives a `T`. So where no one can answer, it stops the run with a refusal of its own kind, `RuntimeError::NoPersonToAsk`, which names the question, why no one can answer it and what to do. It is a decision, not an outage, so a job's retries are not spent waiting for a different answer.
 
-- **In a job** (`corvid jobs run`, `corvid schedule run`): "nobody can answer `ask("How many seats?", Int)`: a job has no person waiting on it. Ask in an action a person calls, or give the job the answer as its input when it is enqueued". The job ends failed with that sentence as its failure. A `choose` names itself as `choose(one of 2)`.
+- **In a job** (`corvid jobs run`, `corvid schedule run`): "nobody can answer `ask("How many seats?", Int)`: a job has no person waiting on it. Give the job the answer as its input when it is enqueued". The job ends failed with that sentence as its failure. A `choose` names itself as `choose(one of 2)`.
 - **In a request `corvid serve` answers, and in a durable run it started**: the server log carries the sentence "… a served request's caller is not at the server's terminal. Take the answer as the action's input, so the page or client asks for it". The caller gets `500` with the public code `no_person_to_ask` and a fixed sentence that leaves the question out, since its text can hold data: "this request asked a person a question, and a served request has no one at the server to answer it; the action should take the answer as its input". A durable run ends `failed` with that answer as its result.
 
 The one answerer is `corvid_runtime::human::NoOneToAsk`, with a case for each place; the worker and serve each name theirs where they build their runtime.
@@ -57,7 +57,7 @@ The one answerer is `corvid_runtime::human::NoOneToAsk`, with a case for each pl
 - **`corvid run`**: a person runs it at a terminal, which still answers.
 - **A replay**: answers each question from its trace.
 
-Still to do: refuse at `corvid check`, or when serve starts, an action or a job's agent that can reach an `ask`, so the mistake is found before it runs.
+Built since: an action, a route or a scheduled job that can reach an `ask` or a `choose` is refused when checked (`E0747`), by `corvid check`, `corvid serve` and `corvid build`; see [a served action cannot ask a terminal](a-served-action-cannot-ask-a-terminal.md). An agent queued by name is still refused only when the question is reached.
 
 ## Every runtime the CLI built by hand
 

@@ -8,6 +8,7 @@
 //! See `ARCHITECTURE.md` §5–§6.
 
 mod approval_reachability;
+mod served_questions;
 pub mod builtin_methods;
 pub mod c_library_names;
 pub mod checker;

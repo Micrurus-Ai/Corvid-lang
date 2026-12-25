@@ -134,7 +134,7 @@ impl NoOneToAsk {
     /// Why no one can answer here, and what to do instead.
     pub fn reason(self) -> &'static str {
         match self {
-            NoOneToAsk::Job => "a job has no person waiting on it. Ask in an action a person calls, or give the job the answer as its input when it is enqueued",
+            NoOneToAsk::Job => "a job has no person waiting on it. Give the job the answer as its input when it is enqueued",
             NoOneToAsk::ServedRequest => "a served request's caller is not at the server's terminal. Take the answer as the action's input, so the page or client asks for it",
         }
     }
