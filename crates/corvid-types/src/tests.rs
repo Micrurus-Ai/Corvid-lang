@@ -23,6 +23,7 @@ mod unused_parameters;
 mod text_methods;
 mod function_value_calls;
 mod function_value_effects;
+mod bound_lambda_types;
 mod bytes;
 mod hmac;
 mod secrets;

@@ -39,7 +39,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn purity_findings_block(&self, block: &Block, found: &mut Vec<(String, Span)>) {
+    pub(super) fn purity_findings_block(&self, block: &Block, found: &mut Vec<(String, Span)>) {
         for stmt in &block.stmts {
             self.purity_findings_stmt(stmt, found);
         }
@@ -122,6 +122,7 @@ impl<'a> Checker<'a> {
                             let what = match self.symbols.get(*def_id).kind {
                                 DeclKind::Tool => Some("tool"),
                                 DeclKind::Prompt => Some("prompt"),
+                                DeclKind::Agent if self.is_quiet_agent_call(*def_id) => None,
                                 DeclKind::Agent => Some("agent"),
                                 DeclKind::Fixture => Some("fixture"),
                                 DeclKind::ImportedUse if !self.module_resolution
@@ -142,7 +143,9 @@ impl<'a> Checker<'a> {
                     // A tool, prompt or agent declared in an `extend` block
                     // and called as a method, `account.drain()`: the
                     // checker resolved it while checking the body.
-                    if let Some(def_id) = crate::effects::method_call_target(callee, &self.method_calls) {
+                    if let Some(def_id) = crate::effects::method_call_target(callee, &self.method_calls)
+                        .filter(|def_id| !self.is_quiet_agent_call(*def_id))
+                    {
                         let entry = self.symbols.get(def_id);
                         let kind = match entry.kind {
                             DeclKind::Tool => "tool",
