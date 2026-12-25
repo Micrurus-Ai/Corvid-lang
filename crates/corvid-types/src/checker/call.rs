@@ -115,7 +115,7 @@ impl<'a> Checker<'a> {
                 // against its parameter types. Unknown-typed locals
                 // stay lenient; anything else is not callable.
                 let lid = *lid;
-                let callee_ty = self.local_types.get(&lid).cloned().unwrap_or(Type::Unknown);
+                let callee_ty = self.read_local(lid, &name.name, name.span);
                 self.types.insert(callee.span(), callee_ty.clone());
                 let described = format!("`{}`", name.name);
                 self.check_function_value_call(callee_ty, &described, callee.span(), args, span)

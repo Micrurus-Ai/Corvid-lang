@@ -12,7 +12,6 @@ use crate::errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
 use crate::types::{ImportedStructType, Type};
 use corvid_ast::{AgentAttribute, Decl, Effect, Expr, Ident, Param, Span, WeakEffect};
 use corvid_resolve::{Binding, DeclKind, DefId, ModuleLookup, ResolvedModule};
-use std::collections::HashMap;
 
 /// Whether `path` is the bundled `std:ui`, as the module resolution names it.
 pub(super) fn is_std_ui(path: &std::path::Path) -> bool {
@@ -151,34 +150,16 @@ impl<'a> Checker<'a> {
         }
         // Each exported agent's effects, by the analysis an agent's own
         // constraints are held to: through the calls it makes by name, as
-        // a method and into the modules it imports. The module's summary,
-        // made when it was loaded, follows neither of the last two.
-        let profiles: Vec<(String, ComposedProfile)> = match self.root_imports {
-            Some(root) => {
-                let registry = super::module_effect_registry(module, root.all_modules, root.config);
-                let there = crate::effects::CostImports { all_modules: root.all_modules, here: module.imports.clone(), config: root.config };
-                crate::effects::analyze_effects_with_imports(
-                    &module.file,
-                    &module.resolved,
-                    &registry,
-                    Some(&there),
-                    crate::effects::module_method_calls(module),
-                )
+        // a method and into the modules it imports. The module's published
+        // summary is made from the same analysis.
+        let Some(modules) = self.module_resolution else { return };
+        let config = self.root_imports.and_then(|root| root.config);
+        let profiles: Vec<(String, ComposedProfile)> =
+            crate::effects::module_agent_effects(module, &modules.all_modules, config)
                 .into_iter()
                 .filter(|summary| module.exports.contains_key(&summary.agent_name))
                 .map(|summary| (summary.agent_name, summary.composed))
-                .collect()
-            }
-            None => module
-                .semantic_summary
-                .agents
-                .values()
-                .map(|summary| {
-                    let dimensions = summary.composed_dimensions.iter().map(|(name, value)| (name.clone(), value.clone()));
-                    (summary.name.clone(), ComposedProfile { dimensions: dimensions.collect::<HashMap<_, _>>(), effect_names: Vec::new() })
-                })
-                .collect(),
-        };
+                .collect();
         let effect_decls = module
             .file
             .decls
@@ -237,11 +218,8 @@ impl<'a> Checker<'a> {
                     ));
                 }
                 DeclKind::Agent => {
-                    let deterministic = module
-                        .semantic_summary
-                        .agents
-                        .get(&export.name)
-                        .is_some_and(|summary| summary.deterministic);
+                    let deterministic = matches!(imported_decl(module, export.def_id),
+                        Some(Decl::Agent(agent)) if AgentAttribute::is_deterministic(&agent.attributes));
                     if !deterministic {
                         self.errors.push(TypeError::with_guarantee(
                             TypeErrorKind::EffectConstraintViolation {
@@ -272,11 +250,8 @@ impl<'a> Checker<'a> {
             if export.kind != DeclKind::Agent {
                 continue;
             }
-            let replayable = module
-                .semantic_summary
-                .agents
-                .get(&export.name)
-                .is_some_and(|summary| summary.replayable);
+            let replayable = matches!(imported_decl(module, export.def_id),
+                Some(Decl::Agent(agent)) if AgentAttribute::is_replayable(&agent.attributes));
             if !replayable {
                 self.errors.push(TypeError::with_guarantee(
                     TypeErrorKind::EffectConstraintViolation {

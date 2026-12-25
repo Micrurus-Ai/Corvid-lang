@@ -4,7 +4,7 @@ use anyhow::{anyhow, Context, Result};
 use semver::Version;
 
 use crate::import_integrity::sha256_hex;
-use crate::modules::summarize_module_source;
+use crate::modules::summarize_package_source;
 use crate::package_version::{normalize_version, validate_package_name};
 
 use super::{
@@ -19,7 +19,7 @@ pub fn publish_package(options: PublishPackageOptions<'_>) -> Result<PublishPack
         .with_context(|| format!("create registry output dir `{}`", options.out_dir.display()))?;
     let source = std::fs::read_to_string(options.source)
         .with_context(|| format!("read package source `{}`", options.source.display()))?;
-    let summary = summarize_module_source(&source)
+    let summary = summarize_package_source(&source)
         .map_err(|message| anyhow!("package source failed semantic summary build: {message}"))?;
     let artifact_name = format!(
         "{}-{}.cor",

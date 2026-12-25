@@ -81,11 +81,6 @@ pub struct ResolvedModule {
     /// cannot accidentally leak a private binding by forgetting to
     /// check visibility on the consumer side.
     pub exports: HashMap<String, DeclExport>,
-    /// Stable semantic summary of the public boundary. This is
-    /// computed by the driver after parsing/resolution because it
-    /// needs type/effect analysis, but it lives here so every
-    /// downstream consumer sees the same module contract.
-    pub semantic_summary: ModuleSemanticSummary,
     /// This module's own Corvid imports, so a call it makes into another
     /// module can be followed (the cost analysis behind `@budget` follows
     /// it). Built by the function that builds the root file's maps.
@@ -110,7 +105,10 @@ pub struct ModuleImports {
 
 /// Public semantic contract for one imported module. The summary is
 /// intentionally export-keyed and serializable so CLI/reporting tools
-/// can show the same facts the checker uses for import requirements.
+/// and the package registry can show the same facts the checker uses for
+/// import requirements. The driver builds it after the module is checked,
+/// from the checker's own analysis of what each agent reaches (through
+/// methods and further imports), never at load time.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModuleSemanticSummary {
     pub exports: BTreeMap<String, ExportSemanticSummary>,

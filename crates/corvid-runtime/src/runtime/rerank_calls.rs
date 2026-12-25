@@ -12,6 +12,7 @@ use std::sync::Arc;
 use corvid_models::RerankerModel;
 use corvid_trace_schema::TraceEvent;
 
+use super::local_model_errors::local_model_error;
 use super::Runtime;
 use crate::errors::RuntimeError;
 use crate::replay::ReplayedModelCall;
@@ -41,12 +42,14 @@ impl Runtime {
             let file = file.clone();
             let query = query.to_string();
             let texts = texts.clone();
+            let label = label.clone();
             async move {
                 tokio::task::spawn_blocking(move || file.score(&query, &texts))
                     .await
-                    .map_err(|error| error.to_string())?
+                    .map_err(|error| RuntimeError::LocalModelFailed { model: label.clone(), message: error.to_string() })?
                     .map(|scores| scores.into_iter().map(f64::from).collect::<Vec<_>>())
-                    .map_err(|error| error.to_string())
+                    // A score that is not finite is an unusable reply `try` catches.
+                    .map_err(|error| local_model_error(label, error))
             }
         };
         let read = |recorded: &serde_json::Value| -> Result<Vec<f64>, RuntimeError> {
@@ -59,7 +62,7 @@ impl Runtime {
                 .collect()
         };
         let scores = match self.replay_source()? {
-            None => live().await.map_err(&failed)?,
+            None => live().await?,
             Some(replay) => match replay.replay_model_call(&label, &identity.sha256, &inputs)? {
                 ReplayedModelCall::Served(recorded) => {
                     let [answer] = recorded.as_slice() else {
@@ -68,7 +71,7 @@ impl Runtime {
                     read(answer)?
                 }
                 ReplayedModelCall::CompareLive { step, recorded } => {
-                    let fresh = live().await.map_err(&failed)?;
+                    let fresh = live().await?;
                     replay.compare_model_outputs(step, &label, recorded, vec![serde_json::json!({ "scores": fresh })]);
                     fresh
                 }

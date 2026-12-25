@@ -59,3 +59,112 @@ fn calls_that_disagree_leave_the_parameter_unknown() {
     assert!(checked.errors.is_empty(), "got {:?}", checked.errors);
     assert!(!has_function_taking(&checked, &[Type::Int]), "got {:?}", checked.types);
 }
+
+#[test]
+fn a_local_bound_after_the_lambda_and_before_the_call_gives_its_type() {
+    // `word` is bound after `loud` but before `loud(word)`: its type where
+    // the call is checked is `String`, so `text` is a `String`.
+    let checked = check(
+        "agent main() -> String:
+    mark = \"!\"
+    loud = text -> text + mark
+    word = mark + \"b\"
+    return loud(word)
+",
+    );
+    assert!(checked.errors.is_empty(), "got {:?}", checked.errors);
+    assert!(has_function_taking(&checked, &[Type::String]), "got {:?}", checked.types);
+}
+
+#[test]
+fn a_lambda_typed_from_a_later_local_is_still_checked_with_that_type() {
+    let checked = check(
+        "agent main() -> String:
+    label = n -> n + \"!\"
+    count = 2
+    return label(count)
+",
+    );
+    assert!(!checked.errors.is_empty(), "expected an error, got none");
+}
+
+#[test]
+fn later_locals_that_disagree_leave_the_parameter_unknown() {
+    let checked = check(
+        "agent main() -> Int:
+    same = x -> x
+    n = 1
+    s = \"one\"
+    a = same(n)
+    b = same(s)
+    return 1
+",
+    );
+    assert!(checked.errors.is_empty(), "got {:?}", checked.errors);
+    assert!(!has_function_taking(&checked, &[Type::Int]), "got {:?}", checked.types);
+    assert!(!has_function_taking(&checked, &[Type::String]), "got {:?}", checked.types);
+}
+
+#[test]
+fn a_local_bound_again_before_the_call_gives_the_type_it_has_at_the_call() {
+    // `word` is an `Int` where the lambda is written and a `String` where
+    // it is called: the call's is the one that counts, never the earlier.
+    let checked = check(
+        "agent main() -> String:
+    word = 1
+    echo = x -> x
+    word = \"b\"
+    return echo(word)
+",
+    );
+    assert!(!has_function_taking(&checked, &[Type::Int]), "got {:?}", checked.types);
+    assert!(has_function_taking(&checked, &[Type::String]), "got {:?} {:?}", checked.errors, checked.types);
+}
+
+#[test]
+fn a_call_in_a_nested_block_reads_a_local_bound_before_that_block() {
+    let checked = check(
+        "agent main(flag: Bool) -> String:
+    loud = text -> text + \"!\"
+    word = \"b\"
+    if flag:
+        return loud(word)
+    return word
+",
+    );
+    assert!(checked.errors.is_empty(), "got {:?}", checked.errors);
+    assert!(has_function_taking(&checked, &[Type::String]), "got {:?}", checked.types);
+}
+
+#[test]
+fn a_local_bound_inside_the_nested_block_of_the_call_is_not_guessed() {
+    // Bound in the same nested block as the call: not known when the
+    // lambda is checked, so `text` stays unknown, as before.
+    let checked = check(
+        "agent main(flag: Bool) -> String:
+    loud = text -> text
+    if flag:
+        word = \"b\"
+        return loud(word)
+    return \"a\"
+",
+    );
+    assert!(!has_function_taking(&checked, &[Type::String]), "got {:?}", checked.types);
+}
+
+#[test]
+fn a_lambda_is_not_checked_past_a_binding_its_body_reads() {
+    // `mark` changes between the lambda and its call, so checking the
+    // lambda at the call would read a `mark` it never meant: it is checked
+    // where it is written, and `word`, unknown there, leaves `text` unknown.
+    let checked = check(
+        "agent main() -> String:
+    mark = \"!\"
+    loud = text -> text + mark
+    mark = \"?\"
+    word = \"b\"
+    return loud(word)
+",
+    );
+    assert!(!has_function_taking(&checked, &[Type::String]), "got {:?}", checked.types);
+}
