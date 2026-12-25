@@ -93,7 +93,7 @@ impl<'a> Checker<'a> {
                     self.update_weak_local_on_assignment(*local_id, value, &local_ty);
                     self.track_browser_model(*local_id, value);
                     self.note_amount_binding(*local_id, value, &local_ty);
-                    self.local_types.insert(*local_id, local_ty);
+                    self.bind_local(*local_id, &name.name, local_ty, name.span);
                 }
             }
             Stmt::Return { value, status: Some(status), span } => {
@@ -182,14 +182,14 @@ impl<'a> Checker<'a> {
 
                 self.effect_frontier = entry_frontier;
                 self.weak_refresh = entry_weak_refresh.clone();
-                self.check_nested_block(then_block);
+                self.check_block_inside(super::branch_bindings::BlockKind::If, then_block);
                 let then_frontier = self.effect_frontier;
                 let then_refresh = self.weak_refresh.clone();
 
                 let (else_frontier, else_refresh) = if let Some(b) = else_block {
                     self.effect_frontier = entry_frontier;
                     self.weak_refresh = entry_weak_refresh.clone();
-                    self.check_nested_block(b);
+                    self.check_block_inside(super::branch_bindings::BlockKind::Else, b);
                     (self.effect_frontier, self.weak_refresh.clone())
                 } else {
                     (entry_frontier, entry_weak_refresh.clone())
@@ -293,7 +293,7 @@ impl<'a> Checker<'a> {
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
-                self.check_nested_block(body);
+                self.check_block_inside(super::branch_bindings::BlockKind::For, body);
                 self.loop_depth -= 1;
                 // The influence of anything in the body ends with the loop,
                 // unless the body can `return`: a `break` or `continue`
@@ -398,7 +398,7 @@ impl<'a> Checker<'a> {
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
-                self.check_nested_block(body);
+                self.check_block_inside(super::branch_bindings::BlockKind::While, body);
                 self.loop_depth -= 1;
                 // As for `for`: only a `return` in the body reaches past
                 // the loop.
