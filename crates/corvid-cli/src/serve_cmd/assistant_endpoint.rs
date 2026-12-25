@@ -33,7 +33,7 @@ use corvid_runtime::delegation_grants::Done;
 use serde_json::{json, Value as Json_};
 
 use super::actions::{action_label, decode_json_input, execute, execute_confirmed, ActionEndpoint};
-use super::{enforce_route_policy, epoch_ms, open_request_run, with_run_header, EnforcedRouteActor, ServeState};
+use super::{answer_in_its_run, enforce_route_policy, epoch_ms, open_request_run, with_run_header, EnforcedRouteActor, ServeState};
 
 /// Where the assistant endpoint is served.
 pub(super) const MCP_PATH: &str = answers::MCP_PATH;
@@ -268,17 +268,24 @@ async fn decide(
     // Deciding needs the session store, which signing in above has.
     let Some(ctx) = &state.auth_context else { return unknown() };
     let (decided, done) = confirmations::decide(&state.activity, &ctx.auth, id, &enforced.actor.id, &enforced.actor.tenant_id, confirm, epoch_ms());
-    report(&state.runtime, done);
+    let traces = reported_failures(done);
     let pending = match decided {
         Decided::Answered(answer) => {
             let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            return match answer.body {
+            let response = match answer.body {
                 Some(body) => (status, Json(body)).into_response(),
                 None => status.into_response(),
             };
+            // A call declined, past its time or under an ended grant is
+            // ended by this request, so this request's run records why, as
+            // a built server's deciding runner records it.
+            return answer_in_its_run(state, decision_label(confirm), traces, response);
         }
         Decided::Run(pending) => pending,
     };
+    // A confirmed call's confirmation is traced in the call's own run,
+    // below; the shared deciding traces nothing else for it.
+    debug_assert!(traces.is_empty(), "a confirmed call is traced in its run");
     let did_not_run = |reason: &str| {
         if let Some(error) = confirmations::did_not_run(&state.activity, pending.activity.as_deref(), reason, epoch_ms()) {
             eprintln!("corvid serve: the activity store failed: {error}");
@@ -333,11 +340,27 @@ fn stored_inputs(state: &ServeState, endpoint: &ActionEndpoint, inputs: &[Value]
 /// Trace what the shared holding or deciding did, and report a record that
 /// could not be written, on `runtime`.
 fn report(runtime: &corvid_driver::Runtime, done: Done) {
-    for (event, trace) in done.traces {
+    for (event, trace) in reported_failures(done) {
         runtime.emit_host_event(event, trace);
     }
+}
+
+/// Report each record the shared holding or deciding could not write, and
+/// hand back what it traced, to record in the request's run.
+fn reported_failures(done: Done) -> Vec<(&'static str, Json_)> {
     for failure in done.store_failures {
         eprintln!("corvid serve: the activity store failed: {failure}");
+    }
+    done.traces
+}
+
+/// The run a person's decision on a held call is recorded under: the
+/// decision's own route, with the held call named in its events.
+fn decision_label(confirm: bool) -> &'static str {
+    if confirm {
+        "POST /__confirmations/{id}/confirm"
+    } else {
+        "POST /__confirmations/{id}/decline"
     }
 }
 
