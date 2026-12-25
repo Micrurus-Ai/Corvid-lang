@@ -71,3 +71,11 @@ fn a_number_bound_again_as_a_yes_or_no_reads_it() {
         true,
     );
 }
+
+#[test]
+fn a_none_filled_in_inside_a_branch_stays_one_local() {
+    assert_parity(
+        "agent f() -> Int:\n    found = None\n    if 2 > 1:\n        found = Some(41)\n    return found.unwrap_or(0) + 1\n",
+        42,
+    );
+}

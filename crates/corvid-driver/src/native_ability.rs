@@ -1682,6 +1682,20 @@ agent main() -> Bool:
         native_ability(&ir).expect("a rebinding in the local's own block is native");
     }
 
+    /// A `None` filled in inside a branch and read after it is one local,
+    /// as it always was: the two bindings are one type to the checker.
+    #[test]
+    fn a_none_filled_in_inside_a_branch_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> Int:
+    found = None
+    if flag:
+        found = Some(41)
+    return found.unwrap_or(0)
+"#).expect("a valid program");
+        native_ability(&ir).expect("filling in a `None` is not another type");
+    }
+
     /// A local given another type inside a branch and read after it is
     /// refused by name: which binding the read sees depends on the branch.
     #[test]

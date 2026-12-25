@@ -25,10 +25,14 @@ The checker gives `word` its new type after a branch that rebinds it, though the
 
 ## Tested
 
-- `cargo test -p corvid-codegen-cl --test parity rebinding`: 8 tests on the interpreter and as a binary, each compared, with the leak check. Covered: `Int` to `String` (crashed before), `String` to `Int`, a local retyped twice, a parameter rebound, `Int` to `Bool` (failed to build before), a rebinding in a branch read inside it, one in a loop body for a local bound there, and a lambda made before the rebinding. Six failed before the change.
-- `cargo test -p corvid-driver --lib native_ability`: the three new tests pass. One test fails, as it does on `main` before #1358 lands.
+- `cargo test -p corvid-codegen-cl --test parity rebinding`: 9 tests on the interpreter and as a binary, each compared, with the leak check. Covered: `Int` to `String` (crashed before), `String` to `Int`, a local retyped twice, a parameter rebound, `Int` to `Bool` (failed to build before), a rebinding in a branch read inside it, one in a loop body for a local bound there, a lambda made before the rebinding, and a `None` filled in inside a branch and read after it. Six failed before the change.
+- `cargo test -p corvid-driver --lib native_ability`: the four new tests pass. One test fails, as it does on `main` before #1358 lands.
 - `cargo test -p corvid-codegen-cl`: every suite passed, 460 parity tests among them.
 - `cargo check --workspace --all-targets`: clean.
+
+## A first version refused too much
+
+The first push compared types exactly, so `summary = None` and then `summary = Some(meaning)` in a branch was refused as another type. Native code always ran it, and CI's embedding-column tests (`native_embedding_columns`) caught it. A binding the checker could not fully type on its own and one that fills it in are now one local, by the checker's own rule (`is_assignable_to`). A parity test and a driver test hold it, and `cargo test -p corvid-driver --features local-models --test native_embedding_columns` passes (3).
 
 ## Not tested
 

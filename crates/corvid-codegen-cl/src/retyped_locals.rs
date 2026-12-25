@@ -24,8 +24,10 @@
 //!
 //! Native code refuses both by name ([`refusal`]), and the compiler's
 //! answer for them is filed for the checker. A rebinding whose two types
-//! native code holds alike (two records, `Option<Int>` and its `None`) is
-//! left as it is: the slot holds either, as it always has.
+//! native code holds alike (two records), or one the checker could not
+//! fully type on its own and one that fills it in (`summary = None`, then
+//! `summary = Some(meaning)` in a branch), is left as it is: the slot
+//! holds either, as it always has.
 
 use corvid_ast::Span;
 use corvid_ir::{for_each_local_mut, IrBlock, IrFile, IrStmt};
@@ -109,6 +111,12 @@ fn held_alike(old: &Type, new: &Type) -> bool {
     if old == new {
         return true;
     }
+    // A binding the checker could not fully type on its own (`summary =
+    // None`, `seen = []`) and one that fills it in are one local: the
+    // checker's own rule says each fits the other.
+    if (old.did_not_resolve() || new.did_not_resolve()) && (old.is_assignable_to(new) || new.is_assignable_to(old)) {
+        return true;
+    }
     let span = Span::new(0, 0);
     let slot = |ty: &Type| crate::lowering::cl_type_for(ty, span).ok();
     slot(old) == slot(new) && crate::ownership::is_refcounted(old) == crate::ownership::is_refcounted(new)
@@ -152,7 +160,10 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                         known.insert(to, Known { ty: ty.clone(), outer: false, across_a_loop: false });
                     }
                     Some(old) => {
-                        let old = Known { ty: ty.clone(), ..old.clone() };
+                        // The local keeps the fuller of its two types, so
+                        // `x = Some(1)` then `x = None` still knows `x`.
+                        let ty = if ty.did_not_resolve() { old.ty.clone() } else { ty.clone() };
+                        let old = Known { ty, ..old.clone() };
                         known.insert(*local_id, old);
                     }
                     None => {
