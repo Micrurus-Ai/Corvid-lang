@@ -60,7 +60,7 @@ This writes `types.ts` and `api.ts`. They import `@corvid-lang/client`, which is
 npm install --install-links /path/to/Corvid-lang/sdk/typescript/client
 ```
 
-An action that answers `Err` reaches TypeScript as a thrown `CorvidError`, with the app's own message in its `body`.
+An action that returns `Err` reaches TypeScript as that `Err`, typed, so the call reads `if ("err" in answer) ...`, and reaches Python as the `Err` value. Any other refusal is thrown, as a `CorvidError` in TypeScript and a `CorvidHTTPError` in Python. [A route or an action that returns an error](../book/12-errors.md#a-route-or-an-action-that-returns-an-error) says what the server answers and what each client reads.
 
 ## Let an assistant use your app
 

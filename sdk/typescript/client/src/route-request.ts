@@ -10,6 +10,10 @@ export interface RouteShape {
   readonly upload?: { readonly acceptedMime: readonly string[]; readonly maxBytes: number | null };
   /** Optional for callers using the original routeStream overload. */
   readonly response?: "json" | "html" | "stream";
+  /** The status a returned `Err` is answered with (`422`, or `409` for a
+   * conflict), when the route declares a `Result`: that answer resolves to
+   * the `Err`, not a thrown `CorvidError`. */
+  readonly returnedErrorStatus?: number;
 }
 
 export function multipartFile(file: File): FormData {

@@ -9,8 +9,11 @@
 //! and the body is the same value as before.
 //!
 //! The rule reads the action's declared error type, which the compiler
-//! knows, so an author writes nothing. It lives here so that every server
-//! that answers an action gives the same status.
+//! knows, so an author writes nothing. It lives here, beside the
+//! application contract, so that every server that answers an action gives
+//! the same status, and the contract publishes that status
+//! (`returned_error_status`) for OpenAPI and every generated client to
+//! read. `corvid_runtime::action_status` is this module.
 
 use corvid_types::Type;
 

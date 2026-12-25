@@ -34,7 +34,7 @@ A program that read the status saw success for a route that had refused, so `fet
 
 A program that calls a route declared `-> json Result<T, E>` and treats any status other than `200` as a failure without reading the body. Such a program now sees the failure the body always described. A program that reads the body's `tag` keeps working unchanged.
 
-The generated TypeScript client throws a `CorvidError` for a status other than `2xx`. A call to such a route that returns `Err` now throws one carrying the status and the same body (`error.body.tag === "err"`), as a call to an action already did. Reading a returned error as the typed `Err` again is open work on the readiness list.
+The generated TypeScript and Python clients read such an answer as the typed `Err`, for a route and an action alike, so a call to such a route that returns `Err` still resolves to that `Err`. See [a generated client reads a returned error as its `Err`](next-a-generated-client-reads-a-returned-error-as-its-err.md).
 
 ## What to do
 

@@ -134,6 +134,31 @@ server board:
         let refusal = emit(&contract).unwrap_err();
         assert!(refusal.to_string().contains("/actions/get_cards"));
     }
+
+    /// A call that can return an error reads the status that error is
+    /// answered with from the contract, and only that status as its `Err`.
+    #[test]
+    fn a_call_that_can_return_an_error_names_the_status_it_is_answered_with() {
+        let contract = contract_for(
+            r#"action lend(days: Int) -> Result<Int, String> requires anyone:
+    return Err("too long")
+
+action ping() -> String requires anyone:
+    return "pong"
+
+traces: none
+
+server board:
+    route GET "/spend/{amount: Int}" -> json Result<Int, String>:
+        return Err("too much")
+"#,
+        );
+        let client = emit(&contract).unwrap();
+        let call = |name: &str| client.lines().find(|line| line.contains("self._call(") &&line.contains(name)).unwrap_or_default().to_owned();
+        assert!(call("/actions/lend").ends_with(", returned_error_status=422)"), "{client}");
+        assert!(call("/spend/{amount}").ends_with(", returned_error_status=422)"), "{client}");
+        assert!(!call("/actions/ping").contains("returned_error_status"), "{client}");
+    }
 }
 
 fn route_method(route: &ContractRoute, name: &str) -> String {
@@ -171,6 +196,7 @@ fn route_method(route: &ContractRoute, name: &str) -> String {
         args.push(format!("body: {ty}"));
         call.push_str(&format!(", body={value}, media={media:?}"));
     }
+    call.push_str(&returned_error(route.returned_error_status));
     method(
         name,
         args,
@@ -179,6 +205,12 @@ fn route_method(route: &ContractRoute, name: &str) -> String {
         route.response_media_type.as_deref(),
         route.approval.is_some(),
     )
+}
+
+/// The status a returned `Err` is answered with, from the contract, as the
+/// call's argument: that answer is read as the typed `Err`.
+fn returned_error(status: Option<u16>) -> String {
+    status.map(|status| format!(", returned_error_status={status}")).unwrap_or_default()
 }
 
 fn action_method(action: &ContractAction, name: &str) -> String {
@@ -203,9 +235,10 @@ fn action_method(action: &ContractAction, name: &str) -> String {
         body = format!("{{{body}}}");
     }
     let call = format!(
-        "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}",
+        "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}{}",
         action.path(),
-        callable.output_type
+        callable.output_type,
+        returned_error(action.returned_error_status)
     );
     let reply = callable.capabilities.streaming.then_some(STREAM);
     method(

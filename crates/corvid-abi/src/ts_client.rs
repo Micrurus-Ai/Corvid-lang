@@ -312,8 +312,11 @@ fn sum_type_declaration(ty: &ContractType) -> String {
         .iter()
         .any(|v| v.status.is_some() || !v.ui.is_empty());
     if has_meta {
+        // `status` is what the author wrote with `@status`, for the page to
+        // read. No server answers with it, and the comment says so where
+        // a frontend developer reads it.
         out.push_str(&format!(
-            "\nexport const {}Meta: Record<string, {{ status?: number; ui?: Record<string, unknown> }}> = {{\n",
+            "\n/** What each case's `@status` and `@ui` say, for a page to show. No server answers with `status`: a returned error is answered `422`, or `409` for a conflict. */\nexport const {}Meta: Record<string, {{ status?: number; ui?: Record<string, unknown> }}> = {{\n",
             ty.name
         ));
         for v in &ty.variants {
@@ -487,8 +490,14 @@ fn http_routes(contract: &ApplicationContract) -> HttpRoutes {
             let limit = policy.max_bytes.map(|n| n.to_string()).unwrap_or_else(|| "null".into());
             format!(", upload: {{ acceptedMime: {mime}, maxBytes: {limit} }}")
         }).unwrap_or_default();
+        // The status a returned `Err` is answered with, from the contract:
+        // the client reads that answer as the typed `Err`.
+        let returned_error = route
+            .returned_error_status
+            .map(|status| format!(", returnedErrorStatus: {status}"))
+            .unwrap_or_default();
         shapes.push(format!(
-            "  {key}: {{ params: [{}], query: {}, body: {body}, response: {}{upload} }},\n",
+            "  {key}: {{ params: [{}], query: {}, body: {body}, response: {}{upload}{returned_error} }},\n",
             params.join(", "),
             route.query_type.is_some(), quote(format)
         ));
@@ -550,8 +559,11 @@ fn action_method(action: &crate::app_contract::ContractAction) -> String {
     let result = ts_type(&c.output_type);
     let ret = if action.approval.is_some() { format!("{result} | ApprovalPending") } else { result.clone() };
     let cast = if action.approval.is_some() { String::new() } else { format!(" as Promise<{result}>") };
+    // A returned `Err` is answered with the contract's status; passing it
+    // lets the client read that answer as the typed `Err`, not throw it.
+    let returned_error = action.returned_error_status.map(|status| format!(", {status}")).unwrap_or_default();
     format!(
-        "  /** Calls the `{orig}` action.{deprecated}*/\n  {name}({params}): Promise<{ret}> {{\n    return this.client.action<{result}>(\"{orig}\", {input}){cast};\n  }}\n\n"
+        "  /** Calls the `{orig}` action.{deprecated}*/\n  {name}({params}): Promise<{ret}> {{\n    return this.client.action<{result}>(\"{orig}\", {input}{returned_error}){cast};\n  }}\n\n"
     )
 }
 
@@ -842,6 +854,43 @@ action rename(card: Int, title: String) -> String requires anyone:
         assert!(api.contains("rename(card: number, title: string): Promise<string>"), "{api}");
         assert!(api.contains("this.client.action<string>(\"rename\", { card, title })"), "{api}");
         assert!(!api.contains("ApprovalPending"), "no action here can wait for approval: {api}");
+    }
+
+    /// A call that can return an error tells the client the status that
+    /// error is answered with, from the contract, so the answer reaches
+    /// the caller as the typed `Err` it declared, not as a thrown error.
+    #[test]
+    fn a_call_that_can_return_an_error_passes_the_status_it_is_answered_with() {
+        let contract = contract_for(
+            "type Move:
+    card: Int
+    to: String
+
+action lend(days: Int) -> Result<Int, String> requires anyone:
+    return Err(\"too long\")
+
+action claim(card: Int) -> Result<Move, Conflict<Move>> requires anyone:
+    return Err(Taken(Move(card, \"Done\")))
+
+action ping() -> String requires anyone:
+    return \"pong\"
+
+traces: none
+
+server board:
+    route GET \"/spend/{amount: Int}\" -> json Result<Int, String>:
+        return Err(\"too much\")
+
+    route GET \"/count\" -> json Int:
+        return 1
+",
+        );
+        let api = &files_api(&contract);
+        assert!(api.contains("this.client.action<{ tag?: \"ok\"; ok: number } | { tag?: \"err\"; err: string }>(\"lend\", { days }, 422)"), "{api}");
+        assert!(api.contains("(\"claim\", { card }, 409)"), "{api}");
+        assert!(api.contains("this.client.action<string>(\"ping\", {  })") || api.contains("this.client.action<string>(\"ping\", {})"), "no status for a call that cannot return an error: {api}");
+        assert!(api.contains("\"GET /spend/{amount}\": { params: [\"amount\"], query: false, body: null, response: \"json\", returnedErrorStatus: 422 }"), "{api}");
+        assert!(api.contains("\"GET /count\": { params: [], query: false, body: null, response: \"json\" }"), "{api}");
     }
 
     #[test]

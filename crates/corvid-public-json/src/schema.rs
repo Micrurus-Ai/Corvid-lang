@@ -36,21 +36,18 @@ pub fn nullable(schema: Value) -> Value {
 
 /// `Result<T, E>`: `{"tag": "ok", "ok": T}` or `{"tag": "err", "err": E}`.
 pub fn result(ok: Value, err: Value) -> Value {
+    json!({ "oneOf": [result_case("ok", ok), result_case("err", err)] })
+}
+
+/// One case of a `Result`, `"ok"` or `"err"`: `{"tag": case, case: value}`.
+/// A server answers an `Ok` with the first and a returned `Err` with the
+/// second, each under its own status.
+pub fn result_case(case: &str, value: Value) -> Value {
     json!({
-        "oneOf": [
-            {
-                "type": "object",
-                "properties": { "tag": { "const": "ok" }, "ok": ok },
-                "required": ["ok"],
-                "additionalProperties": false
-            },
-            {
-                "type": "object",
-                "properties": { "tag": { "const": "err" }, "err": err },
-                "required": ["err"],
-                "additionalProperties": false
-            }
-        ]
+        "type": "object",
+        "properties": { "tag": { "const": case }, case: value },
+        "required": [case],
+        "additionalProperties": false
     })
 }
 
