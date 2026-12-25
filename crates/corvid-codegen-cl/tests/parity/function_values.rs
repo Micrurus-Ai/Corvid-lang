@@ -331,3 +331,23 @@ fn list_methods_with_a_lambda_that_reads_names_around_it() {
         5823,
     );
 }
+
+/// A lambda bound to a name with no type written, called with names bound
+/// after it and before the call, on both tiers.
+#[test]
+fn a_lambda_bound_without_its_type_reads_a_name_bound_before_its_call() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    mark = \"!\" + \"\"\n    loud = text -> text + mark\n    word = \"a\" + \"b\"\n    size = text -> text.length()\n    other = word + \"z\"\n    return loud(word) == \"ab!\" and size(other) == 3\n",
+        true,
+    );
+}
+
+/// The same, where the name the call reads was bound to a number before
+/// the lambda and to text after it: the call's text is what counts.
+#[test]
+fn a_lambda_bound_without_its_type_reads_the_type_a_name_has_at_its_call() {
+    assert_parity_bool(
+        "agent main() -> Bool:\n    word = 1\n    loud = text -> text + \"!\"\n    word = \"a\" + \"b\"\n    return loud(word) == \"ab!\"\n",
+        true,
+    );
+}

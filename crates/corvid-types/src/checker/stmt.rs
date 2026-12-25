@@ -26,9 +26,21 @@ impl<'a> Checker<'a> {
     fn check_statements(&mut self, b: &Block, single: Option<&std::collections::HashSet<corvid_resolve::LocalId>>) {
         // Save approval-stack depth so approvals don't leak out of this block.
         let saved_depth = self.approvals.len();
+        // Bound lambdas put off until a statement, `(lambda, statement)`:
+        // their calls read locals bound after them (`lambda_check.rs`).
+        let mut waiting: Vec<(usize, usize)> = Vec::new();
         for (i, stmt) in b.stmts.iter().enumerate() {
+            while let Some(at) = waiting.iter().position(|(_, until)| *until == i) {
+                let (lambda, _) = waiting.remove(at);
+                self.note_bound_lambda_params(&b.stmts[lambda], &b.stmts[i..]);
+                self.check_stmt(&b.stmts[lambda]);
+            }
             if let Some(single) = single {
                 self.record_constant(stmt, single);
+            }
+            if let Some(wait) = self.bound_lambda_waits(stmt, &b.stmts[i + 1..]) {
+                waiting.push((i, i + 1 + wait));
+                continue;
             }
             self.note_bound_lambda_params(stmt, &b.stmts[i + 1..]);
             self.check_stmt(stmt);
