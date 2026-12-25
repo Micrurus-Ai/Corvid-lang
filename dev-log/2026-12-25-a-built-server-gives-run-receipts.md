@@ -1,8 +1,8 @@
 # A built server gives run receipts
 
 Slice 1 of `docs/proposals/run-receipts-on-a-built-server.md` (#1335). Readiness item 431 is
-in part answered by it. Follows #1336, which moved what a receipt and its reads say into
-`corvid_runtime::run_receipts`.
+in part answered by it. Its first commit moved what a receipt and its reads say into
+`corvid_runtime::run_receipts`, unchanged, so both servers say them from one copy.
 
 ## What was wrong
 
@@ -66,7 +66,7 @@ program was built.
 
   It also holds the two refusals that are not built yet. Before this change the built server
   answered the first call `501`, so the test fails without it.
-- Unit tests: `run_receipts` (5, from #1336); `run_receipts_render` (the template is filled, and
+- Unit tests: `run_receipts` (5); `run_receipts_render` (the template is filled, and
   an answer not kept is said in the runtime's words).
 - `native_routes` (29 tests; the one test that held the old `501` for a plain action is removed,
   because the new test holds what replaced it); `serve_action_runs` (11); `serve_durable_runs`
