@@ -176,6 +176,12 @@ struct CallHead {
     /// Whether the call asks for a run receipt (`Prefer: respond-async`).
     #[serde(default)]
     respond_async: bool,
+    /// How many bytes the call's body is, when the server says: it then
+    /// keeps standard input open after the body, for the person's cancel of
+    /// the run (`run_progress_exports::follow`), so the body is read by its
+    /// length rather than to the end of the input.
+    #[serde(default)]
+    body_length: Option<u64>,
     /// The call's `Idempotency-Key`, when it carries one: its bytes as
     /// text, a byte that is not text standing as U+FFFD, which no key
     /// holds.
@@ -263,7 +269,17 @@ pub(super) fn read_call() -> ActionCall {
     let mut body = Vec::new();
     {
         use std::io::Read;
-        std::io::stdin().read_to_end(&mut body).unwrap_or_else(|error| stop(format!("the call's body could not be read: {error}")));
+        let read = match head.body_length {
+            Some(length) => std::io::stdin().lock().take(length).read_to_end(&mut body).and_then(|read| {
+                if read as u64 == length {
+                    Ok(read)
+                } else {
+                    Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("{read} of its {length} bytes arrived")))
+                }
+            }),
+            None => std::io::stdin().read_to_end(&mut body),
+        };
+        read.unwrap_or_else(|error| stop(format!("the call's body could not be read: {error}")));
     }
     let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
     let media = match media_type.as_str() {
@@ -589,7 +605,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         }
         let run = crate::run_receipts::new_run_id();
         eprintln!("{ADMITTED_LINE}{}", json!({ "run": run, "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
-        super::run_progress_exports::follow(&run);
+        super::run_progress_exports::follow(&run, call.head.body_length.is_some());
     }
     // A stream is sent as it is made, and is not kept to be sent again.
     if call.head.idempotency_key.is_some() && entry.stream {
@@ -851,6 +867,12 @@ pub(super) fn call_stopped(typed: Option<crate::public_failure_text::TypedStop>)
         };
         Execution::failed_to_answer(&detail, now_ms())
     });
+}
+
+/// The person who started the run cancelled it, and it stopped: the call's
+/// entry says so, by the store's one rule, as `corvid serve` records it.
+pub(super) fn call_stopped_by_person() {
+    end_activity(|| Execution::stopped_by_person(now_ms()));
 }
 
 /// Set with `CORVID_ACTIVITY_END` for a call whose stream had opened: how

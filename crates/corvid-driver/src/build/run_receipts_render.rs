@@ -26,6 +26,9 @@ pub(super) fn render_module() -> String {
         ("__RECEIPT__", format!("{:?}", run_receipts::receipt("__RUN__").to_string())),
         ("__PROGRESS_EVENT__", format!("{:?}", run_receipts::PROGRESS_EVENT)),
         ("__ACCESS_RECHECK_MS__", run_receipts::ACCESS_RECHECK_MS.to_string()),
+        ("__CANCEL_LINE__", format!("{:?}", run_receipts::CANCEL_LINE)),
+        ("__CANCELLED_STATUS__", run_receipts::CANCELLED_STATUS.to_string()),
+        ("__CANCELLED_RESULT__", format!("{:?}", run_receipts::cancelled_result().to_string())),
     ];
     let mut module = include_str!("run_receipts_template.rs").to_string();
     for (name, value) in filled {
@@ -34,10 +37,9 @@ pub(super) fn render_module() -> String {
     module
 }
 
-/// The router's routes for a run: its read and its progress, and its
-/// cancel, refused by name until it is built.
+/// The router's routes for a run: its read, its progress and its cancel.
 pub(super) fn routes() -> &'static str {
-    "\n        .route(runs::STATUS_PATH, get(runs::status))\n        .route(runs::PROGRESS_PATH, get(runs::progress))\n        .route(runs::CANCEL_PATH, axum::routing::post(runs::cancel_not_built))"
+    "\n        .route(runs::STATUS_PATH, get(runs::status))\n        .route(runs::PROGRESS_PATH, get(runs::progress))\n        .route(runs::CANCEL_PATH, axum::routing::post(runs::cancel))"
 }
 
 #[cfg(test)]

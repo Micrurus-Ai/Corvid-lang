@@ -1630,16 +1630,29 @@ async fn handle_app(
     let asks_receipt = request_headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {{
         value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
     }});
+    // Whether the call's runner is told its body's length, and so reads
+    // past the body for its person's cancel (`runs::Canceller`).
+    let mut framed = false;
     let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5 || ROUTES[*index].3 == "action") {{
         Some(_) => {{
             let header = |name: &str| request_headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
             let respond_async = asks_receipt;
+            // A call that asks for a receipt says how long its body is, when
+            // it is sent whole, so the runner reads the body by its length
+            // and goes on listening for the cancel.
+            let body_length = match &body {{
+                None => Some(0),
+                Some(Given::Whole(rest)) => Some(rest.len()),
+                Some(Given::Streamed(..)) => None,
+            }};
+            framed = respond_async && body_length.is_some();
             let credentials = serde_json::json!({{
                 "cookie": header("cookie"),
                 "csrf_header": header("x-csrf-token"),
                 "content_type": header("content-type"),
                 "bearer": grant_bearer(&request_headers),
                 "respond_async": respond_async,
+                "body_length": if framed {{ body_length }} else {{ None }},
                 // Its bytes as text, so a key that is not visible ASCII is
                 // refused by the one check, as `corvid serve` refuses it.
                 "idempotency_key": request_headers.get("idempotency-key").map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
@@ -1674,7 +1687,9 @@ async fn handle_app(
         let (admitted_tx, admitted_rx) = tokio::sync::oneshot::channel();
         let progress = runs::new_progress();
         let reported = progress.clone();
-        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported))));
+        let canceller = runs::Canceller::new(framed);
+        let held = canceller.clone();
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held))));
         let first = tokio::select! {{
             biased;
             admitted = admitted_rx => Ok(admitted.ok()),
@@ -1682,7 +1697,7 @@ async fn handle_app(
         }};
         let done = match first {{
             Ok(admitted) => match admitted.and_then(|(said, announced)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced))) {{
-                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, progress, finished, (method_text, path, request_id, started)),
+                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, (progress, canceller), finished, (method_text, path, request_id, started)),
                 None => finished.await,
             }},
             Err(done) => done,
@@ -2701,12 +2716,20 @@ impl Given {{
     /// Write it to the runner's input on a thread of its own, so a body
     /// larger than a pipe holds never stops the server. A runner that
     /// stops reading ends the writing.
-    fn feed(self, mut stdin: std::process::ChildStdin) {{
+    fn feed(self, stdin: std::process::ChildStdin) {{
+        self.feed_then(stdin, drop);
+    }}
+
+    /// [`Given::feed`], then hand the runner's input to `then`, which may
+    /// keep it open; an input that failed is let go.
+    fn feed_then(self, mut stdin: std::process::ChildStdin, then: impl FnOnce(std::process::ChildStdin) + Send + 'static) {{
         std::thread::spawn(move || {{
             use std::io::Write;
             match self {{
                 Given::Whole(body) => {{
-                    let _ = stdin.write_all(&body);
+                    if stdin.write_all(&body).is_err() {{
+                        return;
+                    }}
                 }}
                 Given::Streamed(start, mut chunks) => {{
                     if stdin.write_all(&start).is_err() {{
@@ -2719,6 +2742,8 @@ impl Given {{
                     }}
                 }}
             }}
+            let _ = stdin.flush();
+            then(stdin);
         }});
     }}
 }}
@@ -2829,10 +2854,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
 /// runner says it admitted the run, `admitted` is sent what it said and the
 /// run it announced, and the run then goes on past the handler's time, as
 /// a run with a receipt does under `corvid serve`.
-fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress)>) -> Result<HandlerOutput, HandlerError> {{
-    let (admitted, progress) = match admission {{
-        Some((admitted, progress)) => (Some(admitted), Some(progress)),
-        None => (None, None),
+fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress, Arc<runs::Canceller>)>) -> Result<HandlerOutput, HandlerError> {{
+    let (admitted, progress, canceller) = match admission {{
+        Some((admitted, progress, canceller)) => (Some(admitted), Some(progress), Some(canceller)),
+        None => (None, None, None),
     }};
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
@@ -2883,9 +2908,14 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
     }}
     let mut child = command.spawn().map_err(|err| HandlerError::Spawn(err.to_string()))?;
     // The body is written as the handler reads it, on a thread of its own,
-    // so a body larger than a pipe holds never stops the server.
+    // so a body larger than a pipe holds never stops the server. A runner
+    // told its body's length keeps its input after it, for the person's
+    // cancel.
     if let (Some(body), Some(stdin)) = (body, child.stdin.take()) {{
-        body.feed(stdin);
+        match canceller.filter(|canceller| canceller.listens()) {{
+            Some(canceller) => body.feed_then(stdin, move |stdin| canceller.hold(stdin)),
+            None => body.feed(stdin),
+        }}
     }}
     // Both pipes are read as the handler writes them, so an answer larger
     // than a pipe holds never stops the handler before it can finish.

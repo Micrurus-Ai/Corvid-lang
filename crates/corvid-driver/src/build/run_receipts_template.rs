@@ -11,7 +11,9 @@
 // `GET /runs/<run>` and the progress stream at `GET /runs/<run>/progress`
 // once a runner started in its check mode says the reader is the person
 // who started it, as `corvid serve` answers them
-// (`serve_cmd/action_runs.rs`).
+// (`serve_cmd/action_runs.rs`). The runner's standard input stays open
+// after the call's body, and `POST /runs/<run>/cancel` writes the cancel
+// line on it, so the run stops at its next call.
 #[allow(dead_code)]
 mod runs {
     use super::{
@@ -39,6 +41,9 @@ mod runs {
     const RECEIPT: &str = __RECEIPT__;
     const PROGRESS_EVENT: &str = __PROGRESS_EVENT__;
     const ACCESS_RECHECK_MS: u64 = __ACCESS_RECHECK_MS__;
+    const CANCEL_LINE: &str = __CANCEL_LINE__;
+    const CANCELLED_STATUS: u16 = __CANCELLED_STATUS__;
+    const CANCELLED_RESULT: &str = __CANCELLED_RESULT__;
     const RUN_HEADER: &str = "corvid-run";
 
     /// What the runner said when it admitted the run.
@@ -56,7 +61,60 @@ mod runs {
         actor: serde_json::Value,
         tenant: serde_json::Value,
         progress: Progress,
+        canceller: Arc<Canceller>,
         ended: Mutex<Option<Ended>>,
+    }
+
+    /// The way to a run's runner for its person's cancel: the runner's
+    /// standard input, held once the call's body is written, and whether
+    /// the person asked.
+    pub struct Canceller {
+        /// Whether the runner was told the body's length, so it reads past
+        /// the body for the cancel. Only then is the input held open.
+        listens: bool,
+        held: Mutex<(Option<std::process::ChildStdin>, bool)>,
+    }
+
+    impl Canceller {
+        pub fn new(listens: bool) -> Arc<Canceller> {
+            Arc::new(Canceller { listens, held: Mutex::new((None, false)) })
+        }
+
+        /// Whether the runner reads its input past the call's body.
+        pub fn listens(&self) -> bool {
+            self.listens
+        }
+
+        /// The runner's input, once the call's body is written: held, and
+        /// a cancel asked for meanwhile written at once.
+        pub fn hold(&self, mut input: std::process::ChildStdin) {
+            let mut held = self.held.lock().unwrap();
+            if held.1 {
+                let _ = writeln!(input, "{CANCEL_LINE}");
+                let _ = input.flush();
+            }
+            held.0 = Some(input);
+        }
+
+        /// Ask the run to stop: the cancel line, written now if the input
+        /// is held, or as soon as it is.
+        fn cancel(&self) {
+            let mut held = self.held.lock().unwrap();
+            held.1 = true;
+            if let Some(input) = held.0.as_mut() {
+                let _ = writeln!(input, "{CANCEL_LINE}");
+                let _ = input.flush();
+            }
+        }
+
+        fn asked(&self) -> bool {
+            self.held.lock().unwrap().1
+        }
+
+        /// The run ended: its input is let go.
+        fn release(&self) {
+            self.held.lock().unwrap().0 = None;
+        }
     }
 
     /// A run's latest snapshot, as its runner wrote it: its `id`, `state`
@@ -104,11 +162,11 @@ mod runs {
         route: usize,
         admitted: Admitted,
         announced: Option<String>,
-        progress: Progress,
+        (progress, canceller): (Progress, Arc<Canceller>),
         finished: tokio::task::JoinHandle<Result<HandlerOutput, HandlerError>>,
         (method_text, path, request_id, started): (String, String, String, Instant),
     ) -> Response {
-        let run = Arc::new(Run { route, actor: admitted.actor, tenant: admitted.tenant, progress, ended: Mutex::new(None) });
+        let run = Arc::new(Run { route, actor: admitted.actor, tenant: admitted.tenant, progress, canceller, ended: Mutex::new(None) });
         {
             let mut held = runs().lock().unwrap();
             let now = now_ms();
@@ -118,7 +176,17 @@ mod runs {
         tokio::spawn(async move {
             let output = finished.await.unwrap_or_else(|error| Err(HandlerError::Spawn(error.to_string())));
             let (status, body) = result(output);
-            let state = if status >= 400 { "failed" } else { "succeeded" };
+            run.canceller.release();
+            // A run its person asked to stop that did not finish first ends
+            // cancelled, by the rule `corvid serve` ends one by; one that
+            // finished first keeps its result.
+            let (state, status, body) = if status >= 400 && run.canceller.asked() {
+                ("cancelled", CANCELLED_STATUS, serde_json::from_str(CANCELLED_RESULT).unwrap_or_default())
+            } else if status >= 400 {
+                ("failed", status, body)
+            } else {
+                ("succeeded", status, body)
+            };
             *run.ended.lock().unwrap() = Some(Ended { state, status, body, at_ms: now_ms() });
             // The final snapshot goes out after the result is kept, so a
             // follower told the run ended reads its result at once. The
@@ -187,21 +255,25 @@ mod runs {
         let started = Instant::now();
         let request_id = super::request_id();
         let path = format!("/runs/{id}");
-        let run = match readable(&state, &id, &headers, &path, &request_id, started).await {
+        let run = match reachable(&state, &id, &headers, ("GET", &path, "read"), &request_id, started).await {
             Ok(run) => run,
             Err(refused) => return refused,
         };
+        let mut response = complete(state, "GET", &path, 200, "application/json", status_body(&id, &run), request_id, started);
+        private(response.headers_mut());
+        response
+    }
+
+    /// What a status read of run `id` answers: its snapshot, its action,
+    /// and its result once it ended.
+    fn status_body(id: &str, run: &Run) -> String {
         let action = ROUTES[run.route].1.strip_prefix("/actions/").unwrap_or(ROUTES[run.route].1);
-        let mut body = snapshot(&id, &run.progress.borrow());
-        let ended = run.ended.lock().unwrap();
-        if let Some(ended) = ended.as_ref() {
+        let mut body = snapshot(id, &run.progress.borrow());
+        if let Some(ended) = run.ended.lock().unwrap().as_ref() {
             body.insert("result".into(), serde_json::json!({ "status": ended.status, "body": ended.body }));
         }
         body.insert("action".into(), serde_json::Value::String(action.to_string()));
-        drop(ended);
-        let mut response = complete(state, "GET", &path, 200, "application/json", serde_json::Value::Object(body).to_string(), request_id, started);
-        private(response.headers_mut());
-        response
+        serde_json::Value::Object(body).to_string()
     }
 
     /// Whether the caller of `headers` may `check` (read or cancel) `run`:
@@ -261,20 +333,21 @@ mod runs {
         Refused(u16, String),
     }
 
-    /// Run `id`, when the caller of `headers` is the person who started it.
-    /// Anyone else is told there is no such run, and a caller the action's
-    /// policy refuses is told so, as `corvid serve` tells them.
-    async fn readable(state: &AppState, id: &str, headers: &HeaderMap, path: &str, request_id: &str, started: Instant) -> Result<Arc<Run>, Response> {
+    /// Run `id`, when the caller of `headers` is the person who started it
+    /// and may `check` it (read or cancel) by a request of `method` to
+    /// `path`. Anyone else is told there is no such run, and a caller the
+    /// action's policy refuses is told so, as `corvid serve` tells them.
+    async fn reachable(state: &AppState, id: &str, headers: &HeaderMap, (method, path, check): (&str, &str, &'static str), request_id: &str, started: Instant) -> Result<Arc<Run>, Response> {
         let run = runs().lock().unwrap().get(id).cloned();
         if let Some(run) = run {
-            match reader_is_starter(&run, headers, "read").await {
+            match reader_is_starter(&run, headers, check).await {
                 Checked::Starter => return Ok(run),
                 Checked::Other => {}
-                Checked::Refused(status, body) => return Err(complete(state.clone(), "GET", path, status, "application/json", body, request_id.to_string(), started)),
+                Checked::Refused(status, body) => return Err(complete(state.clone(), method, path, status, "application/json", body, request_id.to_string(), started)),
             }
         }
         let body = serde_json::json!({ "error": UNKNOWN_RUN, "detail": UNKNOWN_RUN_DETAIL }).to_string();
-        let mut response = complete(state.clone(), "GET", path, 404, "application/json", body, request_id.to_string(), started);
+        let mut response = complete(state.clone(), method, path, 404, "application/json", body, request_id.to_string(), started);
         private(response.headers_mut());
         Err(response)
     }
@@ -300,7 +373,7 @@ mod runs {
         let started = Instant::now();
         let request_id = super::request_id();
         let path = format!("/runs/{id}/progress");
-        let run = match readable(&state, &id, &headers, &path, &request_id, started).await {
+        let run = match reachable(&state, &id, &headers, ("GET", &path, "read"), &request_id, started).await {
             Ok(run) => run,
             Err(refused) => return refused,
         };
@@ -348,10 +421,33 @@ mod runs {
         response
     }
 
-    /// `POST /runs/<run>/cancel`, which a built server does not carry out
-    /// yet: refused by name.
-    pub async fn cancel_not_built(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-        not_built(state, "POST", format!("/runs/{id}/cancel"), "a built server gives run receipts and reads a run at `/runs/<run>`; cancelling a run is given under `corvid serve` only for now")
+    /// `POST /runs/<run>/cancel`: stop a run, allowed to exactly who may
+    /// read it, a session's request carrying its CSRF token. A run still
+    /// going answers `202` with its status while it stops at its next call;
+    /// one that already ended answers `200` with its final status,
+    /// unchanged, as `corvid serve` answers. Nothing that ran is undone.
+    pub async fn cancel(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+        let started = Instant::now();
+        let request_id = super::request_id();
+        let path = format!("/runs/{id}/cancel");
+        let run = match reachable(&state, &id, &headers, ("POST", &path, "cancel"), &request_id, started).await {
+            Ok(run) => run,
+            Err(refused) => return refused,
+        };
+        let ended = run.ended.lock().unwrap().is_some();
+        if !ended {
+            // A runner that reads its whole input as the call's body has no
+            // way to hear the cancel: refused by name, never answered as
+            // cancelled when it was not.
+            if !run.canceller.listens() {
+                return not_built(state, "POST", path, "a built server cancels a run whose call's body it sent whole; this call's body was streamed, and its run is cancelled under `corvid serve` only for now");
+            }
+            run.canceller.cancel();
+        }
+        let status = if ended { 200 } else { 202 };
+        let mut response = complete(state, "POST", &path, status, "application/json", status_body(&id, &run), request_id, started);
+        private(response.headers_mut());
+        response
     }
 
     fn not_built(state: AppState, method: &str, path: String, detail: &str) -> Response {

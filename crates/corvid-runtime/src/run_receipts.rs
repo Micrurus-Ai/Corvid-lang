@@ -81,6 +81,10 @@ pub const ACCESS_RECHECK_MS: u64 = 1000;
 /// server to keep and serve.
 pub const PROGRESS_LINE: &str = "corvid-progress: ";
 
+/// The line a built server writes on its route runner's standard input,
+/// after the call's body, when the person who started the run cancels it.
+pub const CANCEL_LINE: &str = "cancel";
+
 /// A snapshot as a runner sends it to its server: the snapshot a status
 /// read gives, with its `id`, which orders it and which an event carries
 /// as its own ID and a status read leaves out.

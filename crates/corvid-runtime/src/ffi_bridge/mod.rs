@@ -125,7 +125,7 @@ pub mod arm_scheduler;
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod parallel_run;
 mod waiting;
-pub use waiting::{before_tool_call, wait};
+pub use waiting::{before_model_call, before_tool_call, wait};
 mod secret_object;
 pub mod tensor_object;
 pub mod model_exports;

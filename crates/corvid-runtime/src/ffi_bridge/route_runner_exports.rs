@@ -1377,6 +1377,14 @@ static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// nothing.
 pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) -> Option<i32> {
     use std::sync::atomic::Ordering;
+    // A run its person cancelled that did not finish first ended cancelled,
+    // whatever stopped it, as under `corvid serve`: its record says the
+    // person stopped it, and it answers the cancelled result.
+    if super::run_progress_exports::cancel_requested() && !STREAMING.load(Ordering::Acquire) {
+        super::action_endpoint_exports::call_stopped_by_person();
+        write_envelope(crate::run_receipts::CANCELLED_STATUS, None, crate::run_receipts::cancelled_result());
+        return Some(ANSWER_EXIT);
+    }
     // An action's call that stops is ended on its person's record first: a
     // stream's by its `failed` event (`end_stream`), any other's here.
     if !STREAMING.load(Ordering::Acquire) {
