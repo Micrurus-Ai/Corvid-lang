@@ -62,11 +62,7 @@ impl<'a> Checker<'a> {
                 let got = self.check_expr_as(value, Some(&expected));
                 if expected != got {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&expected),
-                            got: self.type_name(&got),
-                            context: format!("live path parameter `{}`", param.name.name),
-                        },
+                        self.mismatch(&expected, &got, format!("live path parameter `{}`", param.name.name)),
                         value.span(),
                     ));
                 }

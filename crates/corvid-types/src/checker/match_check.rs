@@ -114,11 +114,7 @@ impl<'a> Checker<'a> {
                                     else_type: self.type_name(&body_ty),
                                 }
                             } else {
-                                TypeErrorKind::TypeMismatch {
-                                    expected: self.type_name(&prev),
-                                    got: self.type_name(&body_ty),
-                                    context: "match arm result".into(),
-                                }
+                                self.mismatch(&prev, &body_ty, "match arm result".into())
                             },
                             arm.body.span(),
                         ));
@@ -217,11 +213,7 @@ impl<'a> Checker<'a> {
                 let lit_ty = literal_type(value);
                 if !lit_ty.is_assignable_to(scrut_ty) && !scrut_ty.is_assignable_to(&lit_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&scrut_ty),
-                            got: self.type_name(&lit_ty),
-                            context: "literal pattern".into(),
-                        },
+                        self.mismatch(&scrut_ty, &lit_ty, "literal pattern".into()),
                         *span,
                     ));
                 }

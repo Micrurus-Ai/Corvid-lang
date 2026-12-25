@@ -464,10 +464,11 @@ impl<'a> Lowerer<'a> {
             Type::Weak(inner, effects) => Type::Weak(deep(inner), effects),
             Type::Map(key, item) => Type::Map(deep(key), deep(item)),
             Type::Result(ok, err) => Type::Result(deep(ok), deep(err)),
-            Type::Function { params, ret, effect } => Type::Function {
+            Type::Function { params, ret, effect, has_effects } => Type::Function {
                 params: params.into_iter().map(|p| self.remap_records_inside(p, keep_uncertain)).collect(),
                 ret: deep(ret),
                 effect,
+                has_effects,
             },
             Type::RouteParams(fields) => Type::RouteParams(
                 fields.into_iter().map(|(name, ty)| (name, self.remap_records_inside(ty, keep_uncertain))).collect(),

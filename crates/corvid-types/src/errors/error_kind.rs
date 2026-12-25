@@ -433,6 +433,11 @@ pub enum TypeErrorKind {
     /// `choose`, which ask the person at a terminal: where it runs, no one
     /// is at one.
     PersonQuestionWithNoOneToAnswer { entry: String, path: String, served: bool },
+    /// A function value that does something outside itself (calls a tool,
+    /// prompt or agent, asks a person, uses the database) where a function
+    /// type, which promises it does not, is required: passed to an agent or
+    /// `calc`, kept in a field, or returned.
+    FunctionValueHasEffects { expected: String, context: String, what: Option<String> },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -1060,6 +1065,7 @@ impl TypeErrorKind {
             Self::ShowEachNeedsCalc { .. } => "E0745",
             Self::ShowEachNeedsView { .. } => "E0746",
             Self::PersonQuestionWithNoOneToAnswer { .. } => "E0747",
+            Self::FunctionValueHasEffects { .. } => "E0748",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1544,6 +1550,15 @@ impl TypeErrorKind {
                     "a job has no person waiting on it"
                 };
                 format!("{entry} asks a person at the terminal ({path}), and no one can answer: {why}")
+            }
+            Self::FunctionValueHasEffects { expected, context, what } => {
+                let place = if context.is_empty() { String::new() } else { format!(" in {context}") };
+                let expected = if expected == "<unknown>" { "a value whose type is not known".to_string() } else { format!("`{expected}`") };
+                let does = match what {
+                    Some(what) => format!("this lambda contains {what}"),
+                    None => "this function value calls a tool, prompt or agent, asks a person, or uses the database".into(),
+                };
+                format!("a function that does things cannot go here{place}: {expected} takes only a function that computes its result, and {does}")
             }
             Self::ActorFromInput { place, at } => {
                 format!("a `Caller` cannot be part of {place}{at}: the sender could name any caller")
@@ -2568,6 +2583,9 @@ impl TypeErrorKind {
             ),
             Self::PersonQuestionWithNoOneToAnswer { served: false, .. } => Some(
                 "give the job the answer as an argument in its `schedule` line, or let a person give it through an action that takes it as an input. `ask` and `choose` are for a program run at a terminal with `corvid run`".into(),
+            ),
+            Self::FunctionValueHasEffects { .. } => Some(
+                "make the call where the function would be passed and pass its result, or make it in the agent that receives the function, where its effects count toward that agent's limits. A lambda given to a built-in method such as `map` or `filter` may make calls, since they count where the lambda is written. A function type cannot yet say what its value may do".into(),
             ),
             Self::ActorFromInput { .. } => Some(
                 "a `Caller` comes only from the verified session: give an action a `Caller` parameter of its own, or read `actor` in a route that requires a sign-in".into(),

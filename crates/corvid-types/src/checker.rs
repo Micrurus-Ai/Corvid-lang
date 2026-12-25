@@ -694,6 +694,9 @@ struct Checker<'a> {
     /// [`Checked::test_caller_calls`].
     test_caller_calls: HashSet<Span>,
     saw_stream_output: bool,
+    /// Whether the lambda being checked calls a function value that has
+    /// effects (`lambda_check.rs`). Set by `check_function_value_call`.
+    calls_value_with_effects: bool,
 
     /// Approvals visible at the current point. Represented as a flat
     /// stack that is truncated back to its parent's length when a block
@@ -1224,6 +1227,7 @@ impl<'a> Checker<'a> {
             test_has_caller: None,
             test_caller_calls: HashSet::new(),
             saw_stream_output: false,
+            calls_value_with_effects: false,
             approvals: Vec::new(),
             approvals_seen_in_agent: Vec::new(),
             effect_frontier: EffectFrontier::default(),
@@ -1693,6 +1697,7 @@ mod decl_grounded_pure;
 mod decl_replayability;
 mod effect_decl;
 mod lambda_check;
+mod function_effects;
 mod fn_check;
 mod struct_literal_check;
 mod match_check;
