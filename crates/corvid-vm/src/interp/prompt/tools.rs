@@ -8,7 +8,7 @@ use crate::value::{ClosureValue, Value};
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
 use corvid_runtime::llm::{LlmRequest, LlmResponse};
-use corvid_runtime::prompt_functions::{self, ConversationStop, PromptFunctions, MUST_RETURN_STRING};
+use corvid_runtime::prompt_functions::{self, ConversationStop, PromptFunctions, RunsAwaiting, MUST_RETURN_STRING};
 use corvid_types::Type;
 use serde_json::{json, Map};
 
@@ -114,6 +114,21 @@ impl PromptFunctions for InterpreterFunctions<'_, '_> {
         super::from_model_json(raw.clone(), ty, &self.interp.types_by_id)
     }
 
+    fn charge_turn(&mut self, response: &LlmResponse) -> Result<(), InterpError> {
+        let interp = &mut *self.interp;
+        let cost = interp.prompt_call_cost(
+            self.prompt,
+            self.model,
+            &self.req.rendered,
+            response.usage,
+            super::cost::reply_text_bytes(&response.value),
+            self.span,
+        )?;
+        interp.charge_cost(cost, self.span)
+    }
+}
+
+impl RunsAwaiting for InterpreterFunctions<'_, '_> {
     async fn run(&mut self, function: &str, arguments: Vec<Value>) -> Result<String, ConversationStop<InterpError>> {
         let found = self
             .functions
@@ -127,18 +142,5 @@ impl PromptFunctions for InterpreterFunctions<'_, '_> {
             .await
             .map_err(ConversationStop::Engine)?;
         super::to_model_text(&value, ret, &self.interp.types_by_id).map_err(ConversationStop::Refused)
-    }
-
-    fn charge_turn(&mut self, response: &LlmResponse) -> Result<(), InterpError> {
-        let interp = &mut *self.interp;
-        let cost = interp.prompt_call_cost(
-            self.prompt,
-            self.model,
-            &self.req.rendered,
-            response.usage,
-            super::cost::reply_text_bytes(&response.value),
-            self.span,
-        )?;
-        interp.charge_cost(cost, self.span)
     }
 }

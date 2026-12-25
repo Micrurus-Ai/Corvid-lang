@@ -10,7 +10,7 @@
 //! Every rule of the conversation lives here: the ids, the limit, the turn
 //! that may only answer, the journal and each refusal's words. An engine
 //! says only how to read a function's arguments and run it
-//! ([`PromptFunctions`]). The interpreter reads them as values and applies
+//! ([`PromptFunctions`], with [`RunsAwaiting`] or [`RunsBlocking`]). The interpreter reads them as values and applies
 //! the closure; native code reads them with a typed reply's plan and calls
 //! the compiled function value.
 
@@ -18,7 +18,7 @@ mod journal;
 
 use crate::errors::RuntimeError;
 use crate::llm::{LlmRequest, LlmResponse, ToolTurn};
-use crate::runtime::{already_journaled, Runtime};
+use crate::runtime::{already_journaled, already_journaled_blocking, Runtime};
 use corvid_ast::MAX_PROMPT_TOOL_CALLS;
 use journal::ConversationJournal;
 use serde_json::{json, Map, Value};
@@ -47,8 +47,8 @@ impl<E> From<RuntimeError> for ConversationStop<E> {
     }
 }
 
-/// The functions one prompt lets its model call, as an engine runs them.
-#[allow(async_fn_in_trait)]
+/// The functions one prompt lets its model call, as an engine reads and
+/// charges them. How it runs one is [`RunsAwaiting`] or [`RunsBlocking`].
 pub trait PromptFunctions {
     /// One argument, read from the model's JSON.
     type Argument;
@@ -67,23 +67,31 @@ pub trait PromptFunctions {
     /// Read argument `index` of `function` from the model's `raw` JSON.
     fn read_argument(&self, function: &str, index: usize, raw: &Value) -> Result<Self::Argument, String>;
 
-    /// Run `function` with its arguments; the result is the text the model
-    /// reads.
-    async fn run(
-        &mut self,
-        function: &str,
-        arguments: Vec<Self::Argument>,
-    ) -> Result<String, ConversationStop<Self::Error>>;
-
     /// Charge a turn that asked for calls; the turn that answers is
     /// charged by the caller, as any prompt call is.
     fn charge_turn(&mut self, response: &LlmResponse) -> Result<(), Self::Error>;
 }
 
+/// Functions an engine runs as futures: the interpreter's.
+#[allow(async_fn_in_trait)]
+pub trait RunsAwaiting: PromptFunctions {
+    /// Run `function` with its arguments; the result is the text the model
+    /// reads.
+    async fn run(&mut self, function: &str, arguments: Vec<Self::Argument>) -> Result<String, ConversationStop<Self::Error>>;
+}
+
+/// Functions an engine runs on this thread, blocking on each call they
+/// make: native code's. A function may itself call a model or a tool, so it
+/// never runs inside the future that asks the model.
+pub trait RunsBlocking: PromptFunctions {
+    /// As [`RunsAwaiting::run`].
+    fn run(&mut self, function: &str, arguments: Vec<Self::Argument>) -> Result<String, ConversationStop<Self::Error>>;
+}
+
 /// Run the conversation for `request` on `model` until the model answers
 /// in text, and return that answer. `batch` sends each turn through the
 /// provider's batch API, which only a durable job may do.
-pub async fn converse<F: PromptFunctions>(
+pub async fn converse<F: RunsAwaiting>(
     runtime: &Runtime,
     request: &LlmRequest,
     model: &str,
@@ -91,88 +99,190 @@ pub async fn converse<F: PromptFunctions>(
     span: (usize, usize),
     functions: &mut F,
 ) -> Result<LlmResponse, ConversationStop<F::Error>> {
-    let refused = ConversationStop::Refused;
-    let mut turn = ToolTurn {
-        definitions: functions.definitions().to_vec(),
-        ..ToolTurn::default()
-    };
-    let mut journal = match runtime.durable_job() {
-        Some(job) => {
-            let callbacks = functions.journal_names().map_err(refused)?;
-            let identity = json!([
-                request.prompt,
-                span.0,
-                span.1,
-                model,
-                request.rendered,
-                request.args,
-                request.sampling.to_trace_json(),
-                turn.definitions,
-                callbacks
-            ]);
-            let key = format!("{:x}", Sha256::digest(identity.to_string().as_bytes()));
-            Some(ConversationJournal::open(job, key).map_err(refused)?)
-        }
-        None => None,
-    };
-    let mut ids = HashSet::new();
-    let mut turns = 0usize;
+    let mut conversation = Conversation::open(runtime, request, model, batch, span, functions)?;
     loop {
-        turns += 1;
-        turn.final_answer_only = ids.len() == MAX_PROMPT_TOOL_CALLS
-            || journal.as_ref().is_some_and(ConversationJournal::final_answer_only);
-        let mut sent = request.as_ref().with_model(model);
-        sent.tool_turn = Some(&turn);
-        let mut args = request.args.clone();
-        args.push(json!({"tools": turn.definitions, "history": turn.history}));
-        sent.args = &args;
-        let saved = match journal.as_mut() {
-            Some(j) => j.response().map_err(refused)?,
+        let response = match conversation.saved()? {
+            Some(saved) => saved,
+            None => conversation.ask().await?,
+        };
+        let calls = match conversation.received(response, functions)? {
+            Received::Answer(answer) => return Ok(answer),
+            Received::Calls(calls) => calls,
+        };
+        for (id, name, arguments) in calls.pending {
+            if conversation.saved_result(&calls.response, &id)? {
+                continue;
+            }
+            // This conversation journals each function's result itself, so
+            // the calls inside the function are left out of the job's call
+            // journal: one layer records each call.
+            let content = already_journaled(functions.run(&name, arguments)).await?;
+            conversation.ran(&calls.response, &id, content)?;
+        }
+    }
+}
+
+/// [`converse`] for an engine that blocks on each call: `ask` waits for one
+/// model turn, and each function runs on this thread between turns.
+pub fn converse_blocking<F: RunsBlocking>(
+    runtime: &Runtime,
+    request: &LlmRequest,
+    model: &str,
+    batch: bool,
+    span: (usize, usize),
+    functions: &mut F,
+    mut ask: impl FnMut(&Conversation<'_>) -> Result<LlmResponse, RuntimeError>,
+) -> Result<LlmResponse, ConversationStop<F::Error>> {
+    let mut conversation = Conversation::open(runtime, request, model, batch, span, functions)?;
+    loop {
+        let response = match conversation.saved()? {
+            Some(saved) => saved,
+            None => ask(&conversation)?,
+        };
+        let calls = match conversation.received(response, functions)? {
+            Received::Answer(answer) => return Ok(answer),
+            Received::Calls(calls) => calls,
+        };
+        for (id, name, arguments) in calls.pending {
+            if conversation.saved_result(&calls.response, &id)? {
+                continue;
+            }
+            let content = already_journaled_blocking(|| functions.run(&name, arguments))?;
+            conversation.ran(&calls.response, &id, content)?;
+        }
+    }
+}
+
+/// What a turn's reply asks for.
+enum Received<A> {
+    /// The model answered in text.
+    Answer(LlmResponse),
+    /// The model asked for calls, each read and checked.
+    Calls(Calls<A>),
+}
+
+/// A turn's calls, each `(id, function, arguments)`, and the reply that
+/// asked for them.
+struct Calls<A> {
+    response: LlmResponse,
+    pending: Vec<(String, String, Vec<A>)>,
+}
+
+/// One conversation as it goes: every rule both drivers follow.
+pub struct Conversation<'r> {
+    runtime: &'r Runtime,
+    request: &'r LlmRequest,
+    model: &'r str,
+    batch: bool,
+    turn: ToolTurn,
+    journal: Option<ConversationJournal>,
+    ids: HashSet<String>,
+    turns: usize,
+    /// Whether this turn's reply came from the job's journal.
+    from_journal: bool,
+}
+
+impl<'r> Conversation<'r> {
+    fn open<F: PromptFunctions>(
+        runtime: &'r Runtime,
+        request: &'r LlmRequest,
+        model: &'r str,
+        batch: bool,
+        span: (usize, usize),
+        functions: &F,
+    ) -> Result<Self, ConversationStop<F::Error>> {
+        let refused = ConversationStop::Refused;
+        let turn = ToolTurn {
+            definitions: functions.definitions().to_vec(),
+            ..ToolTurn::default()
+        };
+        let journal = match runtime.durable_job() {
+            Some(job) => {
+                let callbacks = functions.journal_names().map_err(refused)?;
+                let identity = json!([
+                    request.prompt,
+                    span.0,
+                    span.1,
+                    model,
+                    request.rendered,
+                    request.args,
+                    request.sampling.to_trace_json(),
+                    turn.definitions,
+                    callbacks
+                ]);
+                let key = format!("{:x}", Sha256::digest(identity.to_string().as_bytes()));
+                Some(ConversationJournal::open(job, key).map_err(refused)?)
+            }
             None => None,
         };
-        let response = if let Some(saved) = saved {
-            saved
-        } else {
-            let response = match (batch, journal.as_ref()) {
-                // `with batch`: each turn is its own batch, labelled by its
-                // place in the conversation.
-                (true, Some(j)) => runtime.call_llm_batch_turn(sent, &format!("{}/turn{turns}", j.label())).await?,
-                (true, None) => {
-                    return Err(RuntimeError::BatchOutsideDurableJob { prompt: request.prompt.clone() }.into())
-                }
-                (false, _) => runtime.call_llm_ref(sent).await?,
-            };
-            if response.value.is_string() {
-                if let Some(j) = journal.as_mut() {
+        Ok(Self { runtime, request, model, batch, turn, journal, ids: HashSet::new(), turns: 0, from_journal: false })
+    }
+
+    /// Begin a turn: its reply, when the job's journal already holds it.
+    fn saved<E>(&mut self) -> Result<Option<LlmResponse>, ConversationStop<E>> {
+        self.turns += 1;
+        self.turn.final_answer_only = self.ids.len() == MAX_PROMPT_TOOL_CALLS
+            || self.journal.as_ref().is_some_and(ConversationJournal::final_answer_only);
+        let saved = match self.journal.as_mut() {
+            Some(j) => j.response().map_err(ConversationStop::Refused)?,
+            None => None,
+        };
+        self.from_journal = saved.is_some();
+        Ok(saved)
+    }
+
+    /// Ask the model for this turn's reply.
+    pub async fn ask(&self) -> Result<LlmResponse, RuntimeError> {
+        let mut sent = self.request.as_ref().with_model(self.model);
+        sent.tool_turn = Some(&self.turn);
+        let mut args = self.request.args.clone();
+        args.push(json!({"tools": self.turn.definitions, "history": self.turn.history}));
+        sent.args = &args;
+        match (self.batch, self.journal.as_ref()) {
+            // `with batch`: each turn is its own batch, labelled by its
+            // place in the conversation.
+            (true, Some(j)) => self.runtime.call_llm_batch_turn(sent, &format!("{}/turn{}", j.label(), self.turns)).await,
+            (true, None) => Err(RuntimeError::BatchOutsideDurableJob { prompt: self.request.prompt.clone() }),
+            (false, _) => self.runtime.call_llm_ref(sent).await,
+        }
+    }
+
+    /// Read a turn's reply: its answer, or its calls, each checked and its
+    /// arguments read before any runs, so a bad one runs none.
+    fn received<F: PromptFunctions>(
+        &mut self,
+        response: LlmResponse,
+        functions: &mut F,
+    ) -> Result<Received<F::Argument>, ConversationStop<F::Error>> {
+        let refused = ConversationStop::Refused;
+        if response.value.is_string() {
+            // An answer is journalled once, when the model gave it.
+            if !self.from_journal {
+                if let Some(j) = self.journal.as_mut() {
                     j.commit(&response, None).map_err(refused)?;
                 }
             }
-            response
-        };
-        if response.value.is_string() {
-            return Ok(response);
+            return Ok(Received::Answer(response));
         }
         functions.charge_turn(&response).map_err(ConversationStop::Engine)?;
         let calls = response.value["tool_calls"]
             .as_array()
             .filter(|c| !c.is_empty())
             .ok_or_else(|| refused("expected a text answer or function calls".into()))?;
-        if calls.len() > MAX_PROMPT_TOOL_CALLS - ids.len() {
+        if calls.len() > MAX_PROMPT_TOOL_CALLS - self.ids.len() {
             return Err(refused(format!("function-call limit of {MAX_PROMPT_TOOL_CALLS} exceeded")));
         }
-        if let Some(j) = &journal {
+        if let Some(j) = &self.journal {
             j.check_batch(&response, calls.len()).map_err(refused)?;
         }
-        turn.history.push(response.value.clone());
-        // Every call of the turn is read before any runs, so a bad one
-        // runs none.
+        self.turn.history.push(response.value.clone());
         let mut pending = Vec::with_capacity(calls.len());
         for call in calls {
             let id = call["id"]
                 .as_str()
                 .filter(|v| !v.is_empty())
                 .ok_or_else(|| refused("missing function call id".into()))?;
-            if !ids.insert(id.to_owned()) || call["type"] != "function" {
+            if !self.ids.insert(id.to_owned()) || call["type"] != "function" {
                 return Err(refused(format!("invalid or repeated function call {id}")));
             }
             let name = call["function"]["name"].as_str().unwrap_or("");
@@ -195,25 +305,35 @@ pub async fn converse<F: PromptFunctions>(
                         .map_err(|e| refused(format!("invalid argument {name}.{key}: {e}")))?,
                 );
             }
-            pending.push((id, name.to_owned(), arguments));
+            pending.push((id.to_owned(), name.to_owned(), arguments));
         }
-        for (id, name, arguments) in pending {
-            if let Some(j) = journal.as_mut() {
-                if let Some(saved) = j.tool_result(&response, id).map_err(refused)? {
-                    turn.history.push(saved);
-                    continue;
-                }
+        Ok(Received::Calls(Calls { response, pending }))
+    }
+
+    /// Whether the job's journal already holds call `id`'s result, which
+    /// then goes back to the model in its place.
+    fn saved_result<E>(&mut self, response: &LlmResponse, id: &str) -> Result<bool, ConversationStop<E>> {
+        let Some(j) = self.journal.as_mut() else {
+            return Ok(false);
+        };
+        match j.tool_result(response, id).map_err(ConversationStop::Refused)? {
+            Some(saved) => {
+                self.turn.history.push(saved);
+                Ok(true)
             }
-            // This conversation journals each function's result itself, so
-            // the calls inside the function are left out of the job's call
-            // journal: one layer records each call.
-            let content = already_journaled(functions.run(&name, arguments)).await?;
-            let result = json!({"role": "tool", "tool_call_id": id, "content": content});
-            if let Some(j) = journal.as_mut() {
-                j.commit(&response, Some(&result)).map_err(refused)?;
-            }
-            turn.history.push(result);
+            None => Ok(false),
         }
+    }
+
+    /// Call `id` ran and said `content`: it goes back to the model, and
+    /// into the job's journal.
+    fn ran<E>(&mut self, response: &LlmResponse, id: &str, content: String) -> Result<(), ConversationStop<E>> {
+        let result = json!({"role": "tool", "tool_call_id": id, "content": content});
+        if let Some(j) = self.journal.as_mut() {
+            j.commit(response, Some(&result)).map_err(ConversationStop::Refused)?;
+        }
+        self.turn.history.push(result);
+        Ok(())
     }
 }
 

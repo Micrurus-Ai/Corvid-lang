@@ -40,7 +40,7 @@ use std::sync::Arc;
 pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use image_generation::{ImageModel, OpenAiPainter, Painter};
-pub use job_journal::already_journaled;
+pub use job_journal::{already_journaled, already_journaled_blocking};
 pub(crate) use job_journal::{call_label, CallLabel};
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type, media_answer_mismatch, MEDIA_RESPONSE_FORMAT};
