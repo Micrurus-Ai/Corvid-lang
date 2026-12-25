@@ -124,16 +124,19 @@ impl JsonDecodeError {
     }
 
     /// A one-line message for people: ``at `tag`: expected String, found number``.
-    /// A value a built-in rule refused is told in its author's words, when
-    /// the rule has them: ``at `quantity`: Order between 1 and 99 (found 100)``.
+    /// A value a built-in rule refused is told in the sentence a run, a
+    /// built program and the compiler stop with ([`corvid_ast::rule_refusal`]),
+    /// the place being where the value sits in the JSON:
+    /// ``` `quantity`: Write a number between 1 and 99 (this value is 100, which `between(1, 99)` refuses) ```,
+    /// or in the author's words when the rule has them. It is what `with
+    /// repair N` tells a model about its reply, on both engines, and what
+    /// a refused `from_json` and a tool's refused answer say.
     pub fn message(&self) -> String {
-        // The words are the one sentence [`Why::message`] writes.
-        if let Why::Rule { words: Some(_), .. } = &self.why {
-            let words = self.why.message();
-            return match self.path.is_empty() {
-                true => format!("{words} (found {})", self.found),
-                false => format!("at `{}`: {words} (found {})", self.path, self.found),
-            };
+        if let (Some(told), Some(spelled)) = (self.why.rule_told(), &self.rule) {
+            // `rule_refusal`'s own writer, given what it would give it:
+            // the rule as the source spells it and what a person is told.
+            let (before, after) = corvid_ast::calc_rule_refusal(&self.path, spelled, Some(&told));
+            return format!("{before}{}{after}", self.found);
         }
         if self.path.is_empty() {
             format!("expected {}, found {}", self.expected, self.found)
@@ -155,6 +158,32 @@ impl std::fmt::Display for JsonDecodeError {
 }
 
 impl std::error::Error for JsonDecodeError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use corvid_ast::{Measured, Refinement};
+
+    fn refused(path: &str, rule: &Refinement, found: &str) -> JsonDecodeError {
+        JsonDecodeError::new(path, "", found).by_rule(rule.describe()).because(Why::rule(rule, Measured::Number))
+    }
+
+    /// A value a built-in rule refuses is told in the sentence a run stops
+    /// with (`corvid_ast::rule_refusal`), placed by its path; a value that
+    /// is the whole of what was read names no place.
+    #[test]
+    fn a_broken_rule_is_told_the_sentence_a_run_stops_with() {
+        let plain = Refinement::Between { min: 0, max: 150, message: None };
+        let worded = Refinement::Between { min: 1, max: 99, message: Some("Order between 1 and 99".into()) };
+        let (before, after) = corvid_ast::rule_refusal("people[0].age", &plain, Measured::Number);
+        assert_eq!(refused("people[0].age", &plain, "969").message(), format!("{before}969{after}"));
+        assert_eq!(refused("age", &plain, "969").message(), "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)");
+        assert_eq!(refused("quantity", &worded, "100").message(), "`quantity`: Order between 1 and 99 (this value is 100, which `between(1, 99)` refuses)");
+        assert_eq!(refused("", &plain, "969").message(), "Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)");
+        // Any other refusal keeps its words for the program's author.
+        assert_eq!(JsonDecodeError::new("tag", "String", "a number").message(), "at `tag`: expected String, found a number");
+    }
+}
 
 /// The record declaration of the compiler-known `JsonError`: the
 /// reserved [`corvid_types::JSON_ERROR_TYPE_ID`] and the String fields

@@ -104,16 +104,23 @@ async fn from_json_refuses_with_the_authors_words_on_both_engines() {
     let read = both_engines(&program(&body(r#"{"quantity":5,"name":"Ana","total":"12.50","tags":[],"plain":3}"#))).await;
     assert_eq!(read, Ok("read Ana".to_string()));
     let cases = [
-        (r#"{"quantity":100,"name":"Ana","total":"12.50","tags":[],"plain":3}"#, "at `quantity`: Order between 1 and 99 (found 100) | a number between 1 and 99"),
+        (
+            r#"{"quantity":100,"name":"Ana","total":"12.50","tags":[],"plain":3}"#,
+            "`quantity`: Order between 1 and 99 (this value is 100, which `between(1, 99)` refuses) | a number between 1 and 99",
+        ),
         (
             r#"{"quantity":5,"name":"","total":"12.50","tags":[],"plain":3}"#,
-            "at `name`: Give a name of up to 10 letters (found \"\") | text of 1 to 10 characters that is not blank",
+            "`name`: Give a name of up to 10 letters (this value is \"\", which `len_between(1, 10) and not_blank` refuses) | text of 1 to 10 characters that is not blank",
         ),
         (
             r#"{"quantity":5,"name":"Ana","total":"1.500","tags":[],"plain":3}"#,
-            "at `total`: Write a total up to 1000, to the cent (found \"1.500\") | a number between 0.01 and 1000 with at most 2 decimal places",
+            "`total`: Write a total up to 1000, to the cent (this value is \"1.500\", which `between(0.01, 1000) and at_most_places(2)` refuses) | a number between 0.01 and 1000 with at most 2 decimal places",
         ),
-        (r#"{"quantity":5,"name":"Ana","total":"12.50","tags":[],"plain":30}"#, "at `plain`: expected a number between 1 and 9, found 30 | a number between 1 and 9"),
+        // A rule with no words says its own sentence, the one a run stops with.
+        (
+            r#"{"quantity":5,"name":"Ana","total":"12.50","tags":[],"plain":30}"#,
+            "`plain`: Write a number between 1 and 9 (this value is 30, which `between(1, 9)` refuses) | a number between 1 and 9",
+        ),
     ];
     for (json, said) in cases {
         let answer = both_engines(&program(&body(json))).await.expect("a refusal is an answer, not a stop");

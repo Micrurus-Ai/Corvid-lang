@@ -531,11 +531,11 @@ it left empty as `None`.
 Refinements are enforced where structured data enters the program —
 typed prompt-output decode, `T.from_json(text)` and HTTP request
 bodies. A structurally valid but out-of-range value refuses to decode,
-naming the field and the refinement. For prompt output the message
-names the value too:
+naming the field, what to write, the value and the rule. A model's
+reply whose `age` is 969 is told the sentence a run stops with:
 
 ```text
-field `age` on `Person` must be a number between 0 and 150, and 969 is not
+`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)
 ```
 
 That exact message is what `with repair N` (see the prompts chapter)
