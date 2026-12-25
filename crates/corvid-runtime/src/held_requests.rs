@@ -341,39 +341,36 @@ fn delete_kept(dir: &Path, names: &[String]) {
 
 fn open_store(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|error| format!("open `{}`: {error}", path.display()))?;
-    conn.execute_batch(
-        "create table if not exists held_requests (
-                 approval_id text primary key,
-                 agent text not null,
-                 args_json text not null,
-                 last_handler_error text,
-                 created_ms integer not null
-             );
-             create table if not exists kept_uploads (
-                 approval_id text not null,
-                 name text not null
-             );
-             create index if not exists kept_uploads_by_request on kept_uploads (approval_id);
-             create index if not exists kept_uploads_by_name on kept_uploads (name);
-             create table if not exists held_calls (
-                 record_key text not null,
-                 label text not null,
-                 result_json text not null,
-                 recorded_ms integer not null,
-                 primary key (record_key, label)
-             );",
-    )
+    // Two runners serving the same request open the store at once: one of
+    // them at a time makes it and brings it up to date.
+    crate::sqlite_schema::prepare(&conn, |conn| {
+        conn.execute_batch(
+            "create table if not exists held_requests (
+                     approval_id text primary key,
+                     agent text not null,
+                     args_json text not null,
+                     last_handler_error text,
+                     created_ms integer not null
+                 );
+                 create table if not exists kept_uploads (
+                     approval_id text not null,
+                     name text not null
+                 );
+                 create index if not exists kept_uploads_by_request on kept_uploads (approval_id);
+                 create index if not exists kept_uploads_by_name on kept_uploads (name);
+                 create table if not exists held_calls (
+                     record_key text not null,
+                     label text not null,
+                     result_json text not null,
+                     recorded_ms integer not null,
+                     primary key (record_key, label)
+                 );",
+        )?;
+        // A store written by a release that kept no record: its held
+        // requests read with none, and run from their start as they did then.
+        crate::sqlite_schema::add_column_if_missing(conn, "held_requests", "record_key", "text")
+    })
     .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
-    // A store written by a release that kept no record: its held requests
-    // read with none, and run from their start as they did then.
-    let has_record_key = conn
-        .prepare("select 1 from pragma_table_info('held_requests') where name = 'record_key'")
-        .and_then(|mut query| query.exists([]))
-        .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
-    if !has_record_key {
-        conn.execute_batch("alter table held_requests add column record_key text")
-            .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
-    }
     Ok(conn)
 }
 
@@ -442,6 +439,19 @@ pub fn unholdable_entry_points(ir: &corvid_ir::IrFile) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Two processes that open a new store at the same moment, as two
+    /// runners serving the same request do, both open it: the one that
+    /// comes second finds the store made, never a half-made one.
+    #[test]
+    fn the_store_opened_at_once_from_many_places_opens_in_every_one() {
+        let earlier = |path: &Path| {
+            crate::sqlite_schema::as_before(path, |path| open_store(path).map(|_| ()), &[], &[("held_requests", "record_key")])
+        };
+        let failed = crate::sqlite_schema::opened_at_once_from_many_places(earlier, |path| open_store(path).map(|_| ()));
+        assert_eq!(failed, Vec::<String>::new());
+    }
+
     use super::*;
 
     #[test]
