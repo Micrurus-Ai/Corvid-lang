@@ -89,7 +89,7 @@ fn a_tool_and_a_prompt_are_still_mocked() {
 const AI: &str = "public tool lookup(id: String) -> String\n\npublic prompt summarize(text: String) -> String:\n    \"\"\"Summarize {text}\"\"\"\n\ntool hidden(id: String) -> String\n\npublic agent describe(id: String) -> String:\n    return lookup(id)\n";
 
 fn check_against_ai(src: &str) -> crate::Checked {
-    let modules = super::module_resolution_from_source("./ai", "ai", AI, Default::default(), &[]);
+    let modules = super::module_resolution_from_source("./ai", "ai", AI, &[]);
     super::check_with_modules(src, &modules)
 }
 

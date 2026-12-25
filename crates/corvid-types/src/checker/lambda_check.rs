@@ -10,16 +10,21 @@
 //! A lambda bound to a name, `f = fn (n) -> n * 2`, has no context where
 //! it is written, so its parameters take their types from how the same
 //! body calls it: `f(2)` makes `n` an `Int`. The types are read from what
-//! is known before the call is checked (a literal, or a local already
-//! bound), and only when every call agrees. With neither, unannotated
-//! parameters are `Unknown` (lenient) — annotate to opt into strict
-//! checking.
+//! is known before the call is checked (a literal, or a local with the
+//! type the checker gives it at the call), and only when every call
+//! agrees. A local bound after the lambda and before its first use,
+//! `word = "b"` between `f = fn (s) -> s` and `f(word)`, counts: the
+//! lambda is checked just before that first use. A local bound again
+//! between where the types are read and the call counts for nothing,
+//! never its earlier type. With none of these, unannotated parameters are
+//! `Unknown` (lenient) — annotate to opt into strict checking.
 
 use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind};
 use crate::types::Type;
-use corvid_ast::{Effect, Expr, LambdaParam, Literal, Span, Stmt, UnaryOp};
-use corvid_resolve::Binding;
+use corvid_ast::{Effect, Expr, Ident, LambdaParam, Literal, Span, Stmt, UnaryOp};
+use corvid_resolve::{Binding, LocalId};
+use std::collections::HashSet;
 
 impl<'a> Checker<'a> {
     pub(super) fn check_lambda(
@@ -121,32 +126,19 @@ impl<'a> Checker<'a> {
     /// gives it the same one, from what is known before the call is
     /// checked: a literal or a local already bound.
     pub(super) fn note_bound_lambda_params(&mut self, stmt: &Stmt, rest: &[Stmt]) {
-        let Stmt::Let { name, ty: None, value, .. } = stmt else { return };
-        let Expr::Lambda { params, span, .. } = value else { return };
-        if params.iter().all(|p| p.ty.is_some()) {
-            return;
-        }
-        let Some(Binding::Local(bound)) = self.bindings.get(&name.span).cloned() else { return };
-        let mut calls: Vec<&[Expr]> = Vec::new();
-        for later in rest {
-            corvid_ast::visit::walk_stmt(later, &mut |_| {}, &mut |expr| {
-                if let Expr::Call { callee, args, .. } = expr {
-                    if let Expr::Ident { name, .. } = callee.as_ref() {
-                        if matches!(self.bindings.get(&name.span), Some(Binding::Local(id)) if *id == bound) {
-                            calls.push(args);
-                        }
-                    }
-                }
-            });
-        }
+        let Some((bound, params, _, span)) = self.unwritten_bound_lambda(stmt) else { return };
+        let calls = self.calls_of(bound, rest);
+        let Some(first) = rest.first() else { return };
         if calls.is_empty() {
             return;
         }
+        let from = first.span().start;
+        let uses = names_used(rest);
         let inferred: Vec<Option<Type>> = (0..params.len())
             .map(|i| {
                 let mut agreed: Option<Type> = None;
-                for args in &calls {
-                    let ty = args.get(i).and_then(|arg| self.type_known_before_checking(arg))?;
+                for (args, at) in &calls {
+                    let ty = args.get(i).and_then(|arg| self.type_known_before_checking(arg, from, *at, &uses))?;
                     match &agreed {
                         Some(seen) if *seen != ty => return None,
                         _ => agreed = Some(ty),
@@ -156,14 +148,106 @@ impl<'a> Checker<'a> {
             })
             .collect();
         if inferred.iter().any(Option::is_some) {
-            self.bound_lambda_params.insert(*span, inferred);
+            self.bound_lambda_params.insert(span, inferred);
         }
     }
 
-    /// The type of `arg`, when it is known before `arg` is checked: a
-    /// literal, a negated number, or a local already bound with a known
-    /// type. `None` otherwise.
-    fn type_known_before_checking(&self, arg: &Expr) -> Option<Type> {
+    /// When `stmt` binds a lambda whose parameter types a local bound in
+    /// the statements after it gives, `loud = fn (text) -> text + mark`,
+    /// `word = "b"`, `loud(word)`: how many of `rest` are checked before
+    /// it, so its calls are read with those locals' types as the checker
+    /// has them there. `None` checks it where it is written.
+    ///
+    /// It waits only past plain bindings, `name = value`, that rebind
+    /// nothing its body names, and only when its body names no `Weak`
+    /// value, so its body means the same where it is checked as where it
+    /// is written. It is checked before the first statement that names it.
+    pub(super) fn bound_lambda_waits(&self, stmt: &Stmt, rest: &[Stmt]) -> Option<usize> {
+        let (bound, _, body, _) = self.unwritten_bound_lambda(stmt)?;
+        let wait = rest.iter().position(|later| self.names_local(later, bound))?;
+        if wait == 0 || !rest[..wait].iter().all(|later| matches!(later, Stmt::Let { .. })) {
+            return None;
+        }
+        let (from, to) = (rest[0].span().start, rest[wait].span().start);
+        let uses = names_used(rest);
+        let bound_meanwhile = |id: LocalId| self.bound_between(id, from, to, &uses);
+        let helps = self.calls_of(bound, &rest[wait..]).iter().any(|(args, _)| {
+            args.iter().any(|arg| local_of(arg).and_then(|n| self.local_id(n)).is_some_and(bound_meanwhile))
+        });
+        if !helps {
+            return None;
+        }
+        let mut same_meaning = true;
+        corvid_ast::visit::walk_expr(body, &mut |expr| {
+            if let Some(id) = local_of(expr).and_then(|n| self.local_id(n)) {
+                if bound_meanwhile(id) || matches!(self.local_types.get(&id), Some(Type::Weak(..))) {
+                    same_meaning = false;
+                }
+            }
+        });
+        same_meaning.then_some(wait)
+    }
+
+    /// The local `stmt` binds a lambda to, the lambda's parameters, body
+    /// and span, when the lambda has a parameter written without its type
+    /// and the binding has no type written.
+    fn unwritten_bound_lambda<'s>(&self, stmt: &'s Stmt) -> Option<(LocalId, &'s [LambdaParam], &'s Expr, Span)> {
+        let Stmt::Let { name, ty: None, value, .. } = stmt else { return None };
+        let Expr::Lambda { params, body, span, .. } = value else { return None };
+        if params.iter().all(|p| p.ty.is_some()) {
+            return None;
+        }
+        let bound = self.local_id(name)?;
+        Some((bound, params, body, *span))
+    }
+
+    /// Every call of the local `bound` in `stmts`: its arguments and where
+    /// it starts.
+    fn calls_of<'s>(&self, bound: LocalId, stmts: &'s [Stmt]) -> Vec<(&'s [Expr], usize)> {
+        let mut calls = Vec::new();
+        for stmt in stmts {
+            corvid_ast::visit::walk_stmt(stmt, &mut |_| {}, &mut |expr| {
+                if let Expr::Call { callee, args, span } = expr {
+                    if local_of(callee).and_then(|n| self.local_id(n)) == Some(bound) {
+                        calls.push((args.as_slice(), span.start));
+                    }
+                }
+            });
+        }
+        calls
+    }
+
+    /// Whether `stmt` names the local `id`, binding or reading it.
+    fn names_local(&self, stmt: &Stmt, id: LocalId) -> bool {
+        let range = stmt.span();
+        self.bindings.iter().any(|(at, binding)| {
+            matches!(binding, Binding::Local(named) if *named == id) && at.start >= range.start && at.start < range.end
+        })
+    }
+
+    /// Whether the local `id` is bound, by `name = value`, a loop or any
+    /// other binding, between the offsets `from` and `to`. `uses` holds
+    /// where names are read, so what is left of the resolver's names there
+    /// is where they are bound.
+    fn bound_between(&self, id: LocalId, from: usize, to: usize, uses: &HashSet<Span>) -> bool {
+        self.bindings.iter().any(|(at, binding)| {
+            matches!(binding, Binding::Local(named) if *named == id) && at.start >= from && at.start < to && !uses.contains(at)
+        })
+    }
+
+    fn local_id(&self, name: &Ident) -> Option<LocalId> {
+        match self.bindings.get(&name.span) {
+            Some(Binding::Local(id)) => Some(*id),
+            _ => None,
+        }
+    }
+
+    /// The type of `arg`, a call's argument starting before the offset
+    /// `at`, when it is known before `arg` is checked: a literal, a
+    /// negated number, or a local the checker has typed and that nothing
+    /// binds again between `from` and the call, so its type at the call
+    /// is the one it has now. `None` otherwise.
+    fn type_known_before_checking(&self, arg: &Expr, from: usize, at: usize, uses: &HashSet<Span>) -> Option<Type> {
         let ty = match arg {
             Expr::Literal { value, .. } => match value {
                 Literal::Int(_) => Type::Int,
@@ -172,16 +256,40 @@ impl<'a> Checker<'a> {
                 Literal::Bool(_) => Type::Bool,
                 Literal::Nothing | Literal::Duration { .. } => return None,
             },
-            Expr::UnOp { op: UnaryOp::Neg, operand, .. } => match self.type_known_before_checking(operand)? {
+            Expr::UnOp { op: UnaryOp::Neg, operand, .. } => match self.type_known_before_checking(operand, from, at, uses)? {
                 number @ (Type::Int | Type::Float) => number,
                 _ => return None,
             },
-            Expr::Ident { name, .. } => match self.bindings.get(&name.span) {
-                Some(Binding::Local(id)) => self.local_types.get(id)?.clone(),
-                _ => return None,
-            },
+            Expr::Ident { name, .. } => {
+                let id = self.local_id(name)?;
+                if self.bound_between(id, from, at, uses) {
+                    return None;
+                }
+                self.local_types.get(&id)?.clone()
+            }
             _ => return None,
         };
         (!ty.did_not_resolve()).then_some(ty)
     }
+}
+
+fn local_of(expr: &Expr) -> Option<&Ident> {
+    match expr {
+        Expr::Ident { name, .. } => Some(name),
+        Expr::UnOp { op: UnaryOp::Neg, operand, .. } => local_of(operand),
+        _ => None,
+    }
+}
+
+/// Where `stmts` read a name, keyed as the resolver keys it.
+fn names_used(stmts: &[Stmt]) -> HashSet<Span> {
+    let mut uses = HashSet::new();
+    for stmt in stmts {
+        corvid_ast::visit::walk_stmt(stmt, &mut |_| {}, &mut |expr| {
+            if let Expr::Ident { name, .. } = expr {
+                uses.insert(name.span);
+            }
+        });
+    }
+    uses
 }

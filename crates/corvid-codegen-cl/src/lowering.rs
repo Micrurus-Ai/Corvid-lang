@@ -52,6 +52,7 @@ mod entry;
 use entry::*;
 mod library_declare;
 pub(crate) use entry::check_entry_boundary;
+pub(crate) use agent::cl_type_for;
 mod public_json;
 mod runtime_call;
 mod rule_rounds;

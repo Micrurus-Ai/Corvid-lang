@@ -193,6 +193,11 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     if super::outage::library_stop_held() {
         return std::ptr::null_mut();
     }
+    // A run its person cancelled, or an arm its group cancelled, asks the
+    // model nothing more, as on the interpreter.
+    if !super::before_model_call(unsafe { borrow_corvid_string(&prompt_name) }) {
+        return std::ptr::null_mut();
+    }
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
         top_p: (!top_p.is_nan()).then_some(top_p),

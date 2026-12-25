@@ -853,6 +853,14 @@ pass_stmt         ::= 'pass' NEWLINE
 # deliberately NO `let` keyword: one binding form, coherent with the
 # Python-flavored surface.
 #
+# A name lives for the whole body, so `x = expr` on a name already bound
+# binds it again. Outside every block it may take another type. Inside an
+# `if`, an `else`, a loop body or a match arm it keeps the type it holds
+# (E0271): when the block is skipped, left part way or run again, the
+# name still holds its earlier value. A name a match pattern binds that
+# held nothing before the match is each arm's own; read after the match
+# where the arms gave it different types, it is refused (E0272).
+#
 # Place assignment writes through a path rooted at a local:
 # `w.balance = v`, `xs[i] = v`, nested `acct.wallet.scores[0] = v`,
 # and compound `+= -= *= /= %=`. Reference semantics: structs and

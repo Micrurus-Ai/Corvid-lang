@@ -48,7 +48,11 @@ impl<'a> Checker<'a> {
 
         let mut result_ty: Option<Type> = None;
         let mut arm_types: Vec<(Span, Type)> = Vec::with_capacity(arms.len());
+        self.enter_match();
         for arm in arms {
+            // An arm may not run: a name from before the `match` keeps its
+            // type, and a name new to the arms is each arm's own (`branch_bindings.rs`).
+            self.enter_arm();
             self.check_pattern(&arm.pattern, &scrut_ty);
             if let Some(guard) = &arm.guard {
                 let g_ty = self.check_expr(guard);
@@ -76,6 +80,7 @@ impl<'a> Checker<'a> {
                 }
             }
             let body_ty = self.check_expr_as(&arm.body, expected.or(result_ty.as_ref()));
+            self.leave_arm();
             arm_types.push((arm.body.span(), body_ty.clone()));
             result_ty = Some(match result_ty {
                 None => body_ty,
@@ -124,6 +129,7 @@ impl<'a> Checker<'a> {
             });
         }
 
+        self.leave_match();
         self.pattern_untrusted = outer_pattern;
         self.note_amount_patterns(scrutinee, arms);
         // An arm that propagates a failure with `?` leaves the agent, so
@@ -286,14 +292,14 @@ impl<'a> Checker<'a> {
                     }
                     // Binding: the name takes the scrutinee's type.
                     Some(Binding::Local(local_id)) => {
-                        self.local_types.insert(*local_id, bound(scrut_ty));
+                        self.bind_local(*local_id, &name.name, bound(scrut_ty), name.span);
                     }
                     _ => {}
                 }
             }
             Pattern::At { name, inner, .. } => {
                 if let Some(Binding::Local(local_id)) = self.bindings.get(&name.span) {
-                    self.local_types.insert(*local_id, bound(scrut_ty));
+                    self.bind_local(*local_id, &name.name, bound(scrut_ty), name.span);
                 }
                 self.check_pattern_in(inner, scrut_ty, grounded);
             }
@@ -425,7 +431,7 @@ impl<'a> Checker<'a> {
                             if let Some(Binding::Local(local_id)) =
                                 self.bindings.get(&fp.name.span)
                             {
-                                self.local_types.insert(*local_id, bound(&fty));
+                                self.bind_local(*local_id, &fp.name.name, bound(&fty), fp.name.span);
                             }
                         }
                     }
