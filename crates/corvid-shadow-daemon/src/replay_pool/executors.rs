@@ -40,8 +40,9 @@ impl InterpreterShadowExecutor {
         let emit_dir =
             std::env::temp_dir().join(format!("corvid-shadow-{}", corvid_runtime::fresh_run_id()));
         let _ = std::fs::create_dir_all(&emit_dir);
-        let tracer = Tracer::open(&emit_dir, corvid_runtime::fresh_run_id())
-            .with_redaction(RedactionSet::empty());
+        // The shadow trace replaces the environment's secrets as every
+        // trace does (`Tracer::open`), so a replay writes none of them.
+        let tracer = Tracer::open(&emit_dir, corvid_runtime::fresh_run_id());
 
         // Model calls are answered as every replay command answers them,
         // and as `corvid run` does: the test stand-in only when

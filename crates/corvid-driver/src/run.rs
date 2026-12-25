@@ -16,7 +16,7 @@ use super::{
 use corvid_ir::IrFile;
 use corvid_runtime::{
     load_dotenv_walking, HttpEgressPolicy, IoToolPolicy,
-    RedactionSet, Runtime, StdinApprover, Tracer,
+    Runtime, StdinApprover, Tracer,
 };
 use corvid_vm::{InterpError, Value};
 use std::fmt;
@@ -481,8 +481,7 @@ pub fn interpreter_runtime(
     connector_mode: Option<corvid_ast::ConnectorMode>,
 ) -> Result<Option<Runtime>, anyhow::Error> {
     let trace_dir = trace_dir_for(path);
-    let tracer = Tracer::open(&trace_dir, corvid_runtime::fresh_run_id())
-        .with_redaction(RedactionSet::from_env());
+    let tracer = Tracer::open(&trace_dir, corvid_runtime::fresh_run_id());
 
     let mut builder = Runtime::builder()
         .approver(std::sync::Arc::new(StdinApprover::new()))
