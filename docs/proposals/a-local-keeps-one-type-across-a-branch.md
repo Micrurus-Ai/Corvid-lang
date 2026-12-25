@@ -38,10 +38,25 @@ engines disagreed about the same program.
 ## The rule
 
 **Inside an `if`, an `else`, a `for` or `while` body, or a match arm, a name
-that already holds a value can only be given a value of the same type.**
-Outside every such block, binding a name again to another type stays
-allowed, as it always was: nothing can skip that line, so everything after it
-sees the new value.
+that held a value before the block was entered can only be given a value of
+the same type.** Outside every such block, binding a name again to another
+type stays allowed, as it always was: nothing can skip that line, so
+everything after it sees the new value. **A name first bound inside a block
+may take another type in that block's own straight-line code**, for the same
+reason (amended 2026-12-25, see below). An `else` counts the names its `if`
+bound as held before it.
+
+**A `break` or `continue` between a name's two bindings in a loop body leaves
+the earlier value after the loop.** A read of that name after the loop is
+refused, with `E0273`, until the name is bound again:
+
+```text
+[E0273] error: a `break` or `continue` in the loop above leaves `word` with the types `Int` and `String`, so here it could hold either
+  help: give the value bound after the `break` or `continue` its own name, or bind `word` again after the loop before reading it
+```
+
+On the next pass the body binds the name first, so nothing inside the loop is
+refused.
 
 **A name a match pattern binds that held nothing before the `match` belongs
 to the arms.** Each arm that binds it has its own, of its own type, and the
@@ -146,8 +161,10 @@ does not.
    name would stop overwriting it. A change of meaning for correct programs
    is the rarest kind under the stability page and was not needed.
 3. **Refuse only a name bound before the block** (the first form of option
-   (a)). It misses the loop with `break`, where the name is first bound inside
-   the block.
+   (a)). On its own it misses the loop with `break`, where the name is first
+   bound inside the block. The amendment below takes this rule and adds the
+   one read it missed: after a loop whose `break` or `continue` left the
+   earlier value.
 
 The chosen rule is checked where the checker already records a name's type
 (`local_types`), through one function, `bind_local`, that every `=` binding
@@ -163,7 +180,9 @@ name calls. The blocks around the code are a stack the
 | `else` (and `elif`, which is an `if` in an `else`) | wrong type after it | refused |
 | nested `if` | wrong type after it | refused |
 | `for`, `while`, name bound before the loop | wrong type on the next pass | refused |
-| `for`, `while`, name first bound in the body, retyped before a `break` or `continue` | wrong type after the loop | refused |
+| a name first bound inside the block, retyped in its straight-line code | correct | allowed |
+| `for`, `while`, name first bound in the body, retyped after a `break` or `continue`, read after the loop | wrong type after the loop | read refused, `E0273` |
+| the same, not read after the loop (the next pass binds it first) | correct | allowed |
 | a match arm's pattern rebinding a name from before the `match` | wrong type after the `match` | refused |
 | two arms binding one new name to two types, read only in the arms | correct | allowed: each arm has its own |
 | the same name read after that `match` | wrong type | refused, `E0272` |
@@ -195,6 +214,34 @@ programs were correct as run: a branch that gives a name a new type and
 returns at once. The checker cannot tell those from the wrong ones
 without the flow analysis set aside above; the fix is to rename, which the
 error says. They are listed in the release note.
+
+## Amendment, 2026-12-25: a name first bound inside a block
+
+The first version refused a name first bound inside a block too, whenever it
+took another type there, to catch the `break` case. That refused correct
+programs the native side's parity tests run
+(`crates/corvid-codegen-cl/tests/parity/rebinding.rs`):
+
+```corvid
+agent f() -> Int:
+    total = 0
+    for n in [1, 22, 333]:
+        piece = n
+        piece = piece.to_string() + "!"
+        total = total + piece.length()
+    return total
+```
+
+`piece` is bound afresh at the top of each pass, and every path that reaches
+its second binding ran the first. So the rule now applies only to a name that
+held a value before the block was entered. Each block notes which names held
+a value when it was entered (no second record of their types); `bind_local`
+compares only those. Each `break` and `continue` notes what the names first
+bound in its loop hold there, and when the loop ends, a name whose types
+there differ from the body's end cannot be read until it is bound again
+(`read_local`, as for a `match` whose arms gave a name two types). Bound
+again in straight-line code of a block it was first bound in, or outside
+every block, such a name holds one type from there.
 
 ## Out of scope
 

@@ -1701,29 +1701,40 @@ agent main(flag: Bool) -> Int:
         native_ability(&ir).expect("filling in a `None` is not another type");
     }
 
-    /// A local given another type inside a branch and read after it is
-    /// refused by name: which binding the read sees depends on the branch.
+    /// The checker's error for `source`: its code and sentence.
+    fn checker_refusal(source: &str) -> (&'static str, String) {
+        let refused = crate::compile_to_ir(source).expect_err("the checker refuses it");
+        let first = refused.first().expect("one error");
+        (first.code, first.message.clone())
+    }
+
+    /// A local bound before a branch and given another type inside it is
+    /// refused by the checker, before native code is asked: which binding
+    /// the read after the branch sees depends on the path.
     #[test]
-    fn a_local_retyped_in_a_branch_and_read_after_it_is_refused_by_name() {
-        let ir = crate::compile_to_ir(r#"
+    fn a_local_retyped_in_a_branch_and_read_after_it_is_refused_by_the_checker() {
+        assert_eq!(
+            checker_refusal(
+                r#"
 agent main(flag: Bool) -> String:
     word = 1
     if flag:
         word = "a" + "b"
     return word
-"#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("the read after the branch depends on the path").to_string();
-        assert_eq!(
-            refused,
-            "program gives `word` a value of another type inside a branch and reads it after the branch, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
+"#
+            ),
+            ("E0271", "`word` holds `Int`, and inside this `if` it would hold `String`".to_string())
         );
     }
 
     /// A local bound before a loop and given another type inside it is
-    /// refused by name: the loop's next pass would read the other type.
+    /// refused by the checker: the loop's next pass would read the other
+    /// type.
     #[test]
-    fn a_local_retyped_inside_a_loop_is_refused_by_name() {
-        let ir = crate::compile_to_ir(r#"
+    fn a_local_retyped_inside_a_loop_is_refused_by_the_checker() {
+        assert_eq!(
+            checker_refusal(
+                r#"
 agent main() -> Int:
     total = 0
     word = 1
@@ -1731,11 +1742,31 @@ agent main() -> Int:
         total = total + n
         word = "x"
     return total
+"#
+            ),
+            ("E0271", "`word` holds `Int`, and inside this `for` loop it would hold `String`".to_string())
+        );
+    }
+
+    /// A local first bound inside a branch, given another type there and
+    /// read after the branch, checks: on every path it holds the `String`
+    /// or nothing. Native code names the new binding only inside the
+    /// branch, so it refuses the read after it by name.
+    #[test]
+    fn a_local_first_bound_and_retyped_in_a_branch_then_read_after_it_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> Int:
+    if flag:
+        word = 1
+        word = "ab"
+    else:
+        word = "c"
+    return word.length()
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("the loop's next pass reads the other type").to_string();
+        let refused = native_ability(&ir).expect_err("the read after the branch names the first binding").to_string();
         assert_eq!(
             refused,
-            "program gives `word` a value of another type inside a loop, though it was bound before the loop, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
+            "program gives `word` a value of another type inside a branch and reads it after the branch, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
         );
     }
 
