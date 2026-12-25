@@ -14,7 +14,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::approvals::{ProgrammaticApprover, StdinApprover};
-use crate::redact::RedactionSet;
 use crate::runtime::{Runtime, RuntimeBuilder};
 use crate::tracing::{fresh_run_id, Tracer};
 use corvid_trace_schema::WRITER_NATIVE;
@@ -361,7 +360,7 @@ pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
         // The run's id is the one its file is named for, when the caller
         // gave it (`corvid run`); otherwise a fresh one.
         let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
-        return Ok(Tracer::open_path(trace_path, run_id).with_redaction(RedactionSet::from_env()));
+        return Ok(Tracer::open_path(trace_path, run_id));
     }
     let declared = REGISTERED_TRACES.get().map(|text| {
         serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
@@ -378,7 +377,6 @@ pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
         }
     }
     crate::trace_directory::declared_tracer(declared.as_ref())
-        .map(|tracer| tracer.with_redaction(RedactionSet::from_env()))
         .map_err(|reason| format!("corvid: {reason}"))
 }
 

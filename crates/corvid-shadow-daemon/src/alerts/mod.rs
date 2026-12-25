@@ -37,6 +37,20 @@ pub struct Alert {
     pub payload: serde_json::Value,
 }
 
+impl Alert {
+    /// The alert with every secret in `secrets` replaced in its summary
+    /// and payload. An alert quotes outputs and error messages, which can
+    /// carry a secret the program was given, and it is written to the
+    /// alert log and sent to every sink.
+    pub fn redacted(self, secrets: &corvid_runtime::RedactionSet) -> Self {
+        Self {
+            summary: secrets.redact_within(&self.summary),
+            payload: secrets.redact_within_value(self.payload),
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ShadowAlertContext {
     pub trace_path: PathBuf,

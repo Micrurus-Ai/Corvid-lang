@@ -58,6 +58,13 @@ impl Tracer {
 
     /// Open a trace file at an exact path. Used by the differential
     /// verifier to force native-tier runs to write a known trace file.
+    ///
+    /// Every tracer starts out replacing the values of the process's
+    /// `*_KEY`, `*_TOKEN`, `*_SECRET` and `*_PASSWORD` variables
+    /// ([`RedactionSet::from_env`]), so no way of opening a trace (`corvid
+    /// run`, `corvid serve`, a job, a test run, a shadow replay) can write
+    /// one of them. Before, each caller had to remember to ask, and most
+    /// did not.
     pub fn open_path(path: impl Into<PathBuf>, run_id: impl Into<String>) -> Self {
         let run_id = run_id.into();
         let path = path.into();
@@ -65,20 +72,22 @@ impl Tracer {
             inner: std::sync::Arc::new(TracerInner {
                 run_id,
                 writer: JsonlTraceWriter::open(path),
-                redaction: RedactionSet::empty(),
+                redaction: RedactionSet::from_env(),
                 buffer: None,
             }),
         }
     }
 
     /// Tracer that writes nowhere — useful for tests and embedding
-    /// scenarios where the host owns observability.
+    /// scenarios where the host owns observability. It still redacts
+    /// [`Tracer::redact_text`] from the environment, because a fallback's
+    /// `failure.message` reads that form whether or not a trace is kept.
     pub fn null() -> Self {
         Self {
             inner: std::sync::Arc::new(TracerInner {
                 run_id: "null".into(),
                 writer: JsonlTraceWriter::open(PathBuf::new()),
-                redaction: RedactionSet::empty(),
+                redaction: RedactionSet::from_env(),
                 buffer: None,
             }),
         }
@@ -253,7 +262,8 @@ impl Tracer {
                 run_id,
                 ok,
                 result: result.map(|value| r.redact(value)),
-                error,
+                // An error message can quote what the run was given.
+                error: error.map(|message| r.redact_within(&message)),
             },
             TraceEvent::ToolResult {
                 ts_ms,
@@ -302,7 +312,9 @@ impl Tracer {
                 prompt,
                 model,
                 model_version,
-                rendered: rendered.map(|s| redact_string(&r.redact(serde_json::Value::String(s)))),
+                // A rendered prompt is text that embeds its arguments, so a
+                // secret is replaced within it, as in a URL.
+                rendered: rendered.map(|s| r.redact_within(&s)),
                 args: r.redact_args(args),
                 sampling,
             },
@@ -405,12 +417,6 @@ impl Tracer {
     }
 }
 
-fn redact_string(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
 
 /// Wall-clock millisecond timestamp. Used by event constructors.
 pub fn now_ms() -> u64 {
@@ -528,6 +534,55 @@ mod tests {
         assert!(!body.contains("tok-in-url"), "{body}");
         assert!(body.contains("\"kind\":\"http_exchange\""), "{body}");
         assert!(body.contains("/files/<redacted>"), "{body}");
+    }
+
+    /// A rendered prompt embeds its arguments and a run's error can quote
+    /// them, so a secret is replaced within both texts.
+    #[test]
+    fn a_rendered_prompt_and_a_run_error_are_redacted_within_the_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut redaction = crate::redact::RedactionSet::empty();
+        redaction.add("tok-in-prompt");
+        let tracer = Tracer::open(dir.path(), "run-prompt").with_redaction(redaction);
+        tracer.emit(TraceEvent::LlmCall {
+            ts_ms: 1,
+            run_id: "run-prompt".into(),
+            prompt: "deliver".into(),
+            model: None,
+            model_version: None,
+            rendered: Some("Send the request with tok-in-prompt".into()),
+            args: vec![json!("tok-in-prompt")],
+            sampling: None,
+        });
+        tracer.emit(TraceEvent::RunCompleted {
+            ts_ms: 2,
+            run_id: "run-prompt".into(),
+            ok: false,
+            result: None,
+            error: Some("refused tok-in-prompt".into()),
+        });
+        let body = std::fs::read_to_string(tracer.path()).unwrap();
+        assert!(!body.contains("tok-in-prompt"), "{body}");
+        assert!(body.contains("Send the request with <redacted>"), "{body}");
+        assert!(body.contains("refused <redacted>"), "{body}");
+    }
+
+    /// A tracer opened with no redaction named still replaces the
+    /// environment's secrets.
+    #[test]
+    fn an_opened_tracer_redacts_the_environments_secrets() {
+        std::env::set_var("CORVID_TRACER_DEFAULT_TEST_TOKEN", "fake-tracer-token-77");
+        let dir = tempfile::tempdir().unwrap();
+        let tracer = Tracer::open(dir.path(), "run-default");
+        tracer.emit(TraceEvent::RunStarted {
+            ts_ms: 1,
+            run_id: "run-default".into(),
+            agent: "demo".into(),
+            args: vec![json!("fake-tracer-token-77")],
+        });
+        let body = std::fs::read_to_string(tracer.path()).unwrap();
+        assert!(!body.contains("fake-tracer-token-77"), "{body}");
+        assert_eq!(Tracer::null().redact_text("x fake-tracer-token-77"), "x <redacted>");
     }
 
     #[test]
