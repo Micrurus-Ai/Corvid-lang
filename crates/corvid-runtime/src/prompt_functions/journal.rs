@@ -1,6 +1,9 @@
-use corvid_runtime::llm::LlmResponse;
-use corvid_runtime::queue::{JobCheckpoint, JobCheckpointKind};
-use corvid_runtime::runtime::DurableJobContext;
+//! A function-calling prompt's own journal in a durable job: each turn and
+//! each function's result, replayed in order when the job resumes.
+
+use crate::llm::LlmResponse;
+use crate::queue::{JobCheckpoint, JobCheckpointKind};
+use crate::runtime::DurableJobContext;
 use serde_json::{json, Value};
 use std::collections::VecDeque;
 
@@ -12,12 +15,12 @@ use std::collections::VecDeque;
 /// `with repair N` retry of a function-calling prompt never comes here: it
 /// is sent without the functions, as an ordinary model call, and the job's
 /// call journal names it by what it answers (`call_label` in
-/// `corvid-runtime/src/runtime/job_journal.rs`), not by the words saying why
+/// `crate::runtime::job_journal`), not by the words saying why
 /// the reply was refused. The test
 /// `a_function_calling_prompts_retry_is_journalled_by_what_it_answers` holds
 /// that. A change that sends a retry through this journal must name it the
 /// same way, through `RepairRetry::answers`.
-pub(super) struct ConversationJournal {
+pub(crate) struct ConversationJournal {
     job: DurableJobContext,
     label: String,
     saved: VecDeque<JobCheckpoint>,
@@ -27,7 +30,7 @@ pub(super) struct ConversationJournal {
 }
 
 impl ConversationJournal {
-    pub(super) fn open(job: &DurableJobContext, fingerprint: String) -> Result<Self, String> {
+    pub(crate) fn open(job: &DurableJobContext, fingerprint: String) -> Result<Self, String> {
         let label = job.conversation_label(fingerprint);
         let snapshot = job
             .queue
@@ -49,7 +52,7 @@ impl ConversationJournal {
         })
     }
 
-    pub(super) fn response(&mut self) -> Result<Option<LlmResponse>, String> {
+    pub(crate) fn response(&mut self) -> Result<Option<LlmResponse>, String> {
         let Some(step) = self.saved.front() else {
             self.check_allowance(false)?;
             return Ok(None);
@@ -70,7 +73,7 @@ impl ConversationJournal {
         Ok(Some(LlmResponse::new(value, usage)))
     }
 
-    pub(super) fn tool_result(
+    pub(crate) fn tool_result(
         &mut self,
         response: &LlmResponse,
         id: &str,
@@ -91,7 +94,7 @@ impl ConversationJournal {
     }
 
     /// Check the whole outstanding batch before applying any of its functions.
-    pub(super) fn check_batch(&self, response: &LlmResponse, count: usize) -> Result<(), String> {
+    pub(crate) fn check_batch(&self, response: &LlmResponse, count: usize) -> Result<(), String> {
         let committed = self
             .saved
             .iter()
@@ -116,11 +119,11 @@ impl ConversationJournal {
 
     /// Where the conversation's turns are journaled in the job, the base of
     /// each `with batch` turn's own label (batch requests BR-6).
-    pub(super) fn label(&self) -> &str {
+    pub(crate) fn label(&self) -> &str {
         &self.label
     }
 
-    pub(super) fn final_answer_only(&self) -> bool {
+    pub(crate) fn final_answer_only(&self) -> bool {
         self.calls == Some(0) || self.steps == Some(1)
     }
 
@@ -137,7 +140,7 @@ impl ConversationJournal {
         Ok(())
     }
 
-    pub(super) fn commit(
+    pub(crate) fn commit(
         &mut self,
         response: &LlmResponse,
         result: Option<&Value>,
