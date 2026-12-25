@@ -10,7 +10,10 @@
 //! the model (or its messages, for a multi-message prompt). That is what a
 //! model's answer depends on, so any program asking the same question
 //! gets the same answer however the code around it changes. A replay
-//! answers only the exact run it recorded.
+//! answers only the exact run it recorded. A `with repair N` retry is
+//! matched as replay matches it, by the prompt's text and the refused
+//! reply, so an answer recorded before the words saying why a reply was
+//! refused changed still answers it.
 //!
 //! A question with no recorded answer is refused by name, never guessed.
 //! The reply goes back through the normal path, so the prompt's declared
@@ -41,7 +44,7 @@ pub struct RecordedAnswers {
 /// One prompt's answers and the state of the file they were read from.
 struct LoadedAnswers {
     file: FileState,
-    answers: HashMap<String, serde_json::Value>,
+    answers: HashMap<String, (usize, serde_json::Value)>,
 }
 
 /// What tells a changed answers file from the one already read: when it
@@ -141,13 +144,31 @@ impl RecordedAnswers {
             loaded.remove(prompt);
             loaded.insert(prompt.to_string(), LoadedAnswers { file, answers: read_answers(&path)? });
         }
-        Ok(loaded.get(prompt).and_then(|held| held.answers.get(asked)).cloned())
+        let Some(held) = loaded.get(prompt) else { return Ok(None) };
+        if let Some((_, answer)) = held.answers.get(asked) {
+            return Ok(Some(answer.clone()));
+        }
+        // A `with repair N` retry is answered by what it answers: the
+        // prompt's text and the refused reply, as replay matches it, not
+        // the words saying why the reply was refused, which another
+        // release may have written differently. Of several such answers
+        // the file's last wins, as it does for the same question twice.
+        if crate::prompt_repair::RepairRetry::read(asked).is_none() {
+            return Ok(None);
+        }
+        Ok(held
+            .answers
+            .iter()
+            .filter(|(recorded, _)| crate::prompt_repair::RepairRetry::ask_the_same(recorded, asked, |a, b| a == b, |a, b| a == b))
+            .max_by_key(|(_, (line, _))| *line)
+            .map(|(_, (_, answer))| answer.clone()))
     }
 }
 
-/// A prompt's recorded answers, by what was asked. A missing file holds
-/// none; a line that is not an answer is refused with its line number.
-fn read_answers(path: &Path) -> Result<HashMap<String, serde_json::Value>, RuntimeError> {
+/// A prompt's recorded answers, by what was asked, each with the line it
+/// is on. A missing file holds none; a line that is not an answer is
+/// refused with its line number.
+fn read_answers(path: &Path) -> Result<HashMap<String, (usize, serde_json::Value)>, RuntimeError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
@@ -163,7 +184,7 @@ fn read_answers(path: &Path) -> Result<HashMap<String, serde_json::Value>, Runti
         let entry: serde_json::Value = serde_json::from_str(line).map_err(|_| refused())?;
         let asked = entry.get("asked").and_then(|v| v.as_str()).ok_or_else(refused)?;
         let answer = entry.get("answer").cloned().ok_or_else(refused)?;
-        answers.insert(asked.to_string(), answer);
+        answers.insert(asked.to_string(), (index, answer));
     }
     Ok(answers)
 }
@@ -551,6 +572,41 @@ mod tests {
                 "next": { "tag": "variant", "type": "Step", "variant": "Wait", "fields": [] }
             })
         );
+    }
+
+    /// An answer recorded for a `with repair N` retry before the words
+    /// saying why a reply was refused changed (readiness item 421) still
+    /// answers the retry a later release sends: the same prompt text and
+    /// the same refused reply. Another prompt text or another refused
+    /// reply is still a new question, and a plain prompt matches only its
+    /// own text.
+    #[tokio::test]
+    async fn an_answer_recorded_for_a_retry_answers_it_after_its_refusal_is_reworded() {
+        let dir = tempfile::tempdir().unwrap();
+        let reply = serde_json::json!({ "name": "Ana", "age": 969 });
+        let before = crate::prompt_repair_rendered("Who is the oldest?", &reply, "at `age`: expected a number between 0 and 150, found 969");
+        let now = crate::prompt_repair_rendered(
+            "Who is the oldest?",
+            &reply,
+            "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)",
+        );
+        let line = |asked: &str, answer: serde_json::Value| format!("{}\n", serde_json::json!({ "asked": RecordedAnswers::normalized(asked), "answer": answer }));
+        std::fs::write(
+            dir.path().join("guess.jsonl"),
+            format!("{}{}", line("Who is the oldest?", reply.clone()), line(&before, serde_json::json!({ "name": "Ana", "age": 96 }))),
+        )
+        .unwrap();
+        let answers = RecordedAnswers::new(dir.path());
+
+        let answered = answers.call(&request("guess", &now)).await.expect("the recorded retry answers the reworded one");
+        assert_eq!(answered.value, serde_json::json!({ "name": "Ana", "age": 96 }));
+
+        let other_reply = crate::prompt_repair_rendered("Who is the oldest?", &serde_json::json!({ "name": "Ana", "age": 970 }), "x");
+        assert!(matches!(answers.call(&request("guess", &other_reply)).await, Err(RuntimeError::NoRecordedAnswer { .. })));
+        let other_prompt = crate::prompt_repair_rendered("Who is the youngest?", &reply, "x");
+        assert!(matches!(answers.call(&request("guess", &other_prompt)).await, Err(RuntimeError::NoRecordedAnswer { .. })));
+        assert!(matches!(answers.call(&request("guess", "Who is the oldest?!")).await, Err(RuntimeError::NoRecordedAnswer { .. })));
+        assert_eq!(answers.call(&request("guess", "Who is the oldest?")).await.unwrap().value, reply);
     }
 
     #[tokio::test]

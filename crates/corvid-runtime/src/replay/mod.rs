@@ -772,19 +772,14 @@ impl ReplaySource {
     /// words belong to the release that wrote them, so a trace recorded
     /// before a rewording still replays.
     fn rendered_matches(expected: Option<&str>, actual: &str) -> bool {
-        Self::rendered_matches_grounded_timestamp(expected, actual)
-            || expected.is_some_and(|expected| {
-                match (crate::prompt_repair::RepairRetry::read(expected), crate::prompt_repair::RepairRetry::read(actual)) {
-                    (Some(recorded), Some(live)) => {
-                        Self::rendered_matches_grounded_timestamp(Some(recorded.prompt), live.prompt)
-                            && Self::args_match_grounded_timestamp(
-                                std::slice::from_ref(&recorded.refused_reply),
-                                std::slice::from_ref(&live.refused_reply),
-                            )
-                    }
-                    _ => false,
-                }
-            })
+        expected.is_some_and(|expected| {
+            crate::prompt_repair::RepairRetry::ask_the_same(
+                expected,
+                actual,
+                |recorded, live| Self::rendered_matches_grounded_timestamp(Some(recorded), live),
+                |recorded, live| Self::args_match_grounded_timestamp(std::slice::from_ref(recorded), std::slice::from_ref(live)),
+            )
+        })
     }
 
     fn rendered_matches_grounded_timestamp(expected: Option<&str>, actual: &str) -> bool {

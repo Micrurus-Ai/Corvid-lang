@@ -1,11 +1,14 @@
 //! The text a `with repair N` retry sends, written and read back.
 //!
 //! Both engines write a retry with [`prompt_repair_rendered`], so a
-//! recording of a repaired call replays on either. Replay reads a retry
-//! back with [`RepairRetry::read`] to match it by what it answers (the
-//! prompt's text and the reply that was refused), not by the words that
-//! say why the reply was refused, which belong to the release that wrote
-//! them ([proposal](../../../docs/proposals/replay-matches-a-repair-retry-by-what-it-answers.md)).
+//! recording of a repaired call replays on either. Every record of a call
+//! reads a retry back with [`RepairRetry::read`] to match it by what it
+//! answers (the prompt's text and the reply that was refused), not by the
+//! words that say why the reply was refused, which belong to the release
+//! that wrote them: replay and recorded answers through
+//! [`RepairRetry::ask_the_same`], a job's journal and a held request's
+//! record through [`RepairRetry::answers`]
+//! ([proposal](../../../docs/proposals/replay-matches-a-repair-retry-by-what-it-answers.md)).
 //!
 //! The fixed text below is in every trace of a repaired call. If it ever
 //! changes, `read` must keep reading the text earlier releases wrote, or
@@ -54,6 +57,37 @@ impl<'a> RepairRetry<'a> {
             Some(Self { prompt, refused_reply, refusal })
         })
     }
+
+    /// Whether a recorded call text and a live one ask the same thing: the
+    /// same text, or, when both are retries, retries of the same prompt
+    /// text for the same refused reply. Why the reply was refused is not
+    /// compared: it follows from the reply and the prompt's type, and its
+    /// words belong to the release that wrote them. Every record that
+    /// matches a call by its text matches it with this (replay, recorded
+    /// answers), each saying what "the same text" and "the same reply"
+    /// mean for it; a record that fingerprints a call uses
+    /// [`Self::answers`], the same rule in a form that can be hashed.
+    pub(crate) fn ask_the_same(
+        recorded: &str,
+        live: &str,
+        same_text: impl Fn(&str, &str) -> bool,
+        same_reply: impl Fn(&serde_json::Value, &serde_json::Value) -> bool,
+    ) -> bool {
+        same_text(recorded, live)
+            || match (RepairRetry::read(recorded), RepairRetry::read(live)) {
+                (Some(recorded), Some(live)) => same_text(recorded.prompt, live.prompt) && same_reply(&recorded.refused_reply, &live.refused_reply),
+                _ => false,
+            }
+    }
+
+    /// What a retry answers, as a value a record can fingerprint: the
+    /// prompt's text and the refused reply, without the words that say why.
+    /// `None` for a text that is not a retry, which is fingerprinted as it
+    /// is. Two texts [`Self::ask_the_same`] matches with exact comparisons
+    /// give the same value.
+    pub(crate) fn answers(text: &str) -> Option<serde_json::Value> {
+        RepairRetry::read(text).map(|retry| serde_json::json!({ "prompt": retry.prompt, "refused_reply": retry.refused_reply }))
+    }
 }
 
 #[cfg(test)]
@@ -93,6 +127,31 @@ mod tests {
         let read = RepairRetry::read(&text).expect("reads");
         assert_eq!(read.prompt, prompt);
         assert_eq!(read.refused_reply, serde_json::json!(7));
+    }
+
+    #[test]
+    fn a_retry_is_the_same_question_whatever_its_refusal_says() {
+        let exact = |a: &str, b: &str| a == b;
+        let equal = |a: &serde_json::Value, b: &serde_json::Value| a == b;
+        let reply = serde_json::json!({ "age": 969 });
+        let old = prompt_repair_rendered("Guess", &reply, "at `age`: expected a number between 0 and 150, found 969");
+        let new = prompt_repair_rendered("Guess", &reply, "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)");
+        assert!(RepairRetry::ask_the_same(&old, &new, exact, equal));
+        assert_eq!(RepairRetry::answers(&old), RepairRetry::answers(&new));
+        assert!(RepairRetry::answers(&old).is_some());
+
+        let other_prompt = prompt_repair_rendered("Guess again", &reply, "x");
+        let other_reply = prompt_repair_rendered("Guess", &serde_json::json!({ "age": 970 }), "x");
+        assert!(!RepairRetry::ask_the_same(&old, &other_prompt, exact, equal));
+        assert!(!RepairRetry::ask_the_same(&old, &other_reply, exact, equal));
+        assert_ne!(RepairRetry::answers(&old), RepairRetry::answers(&other_prompt));
+        assert_ne!(RepairRetry::answers(&old), RepairRetry::answers(&other_reply));
+
+        // A plain prompt is the same question only as the same text.
+        assert!(RepairRetry::ask_the_same("Guess", "Guess", exact, equal));
+        assert!(!RepairRetry::ask_the_same("Guess", "Guess!", exact, equal));
+        assert!(!RepairRetry::ask_the_same("Guess", &old, exact, equal));
+        assert_eq!(RepairRetry::answers("Guess"), None);
     }
 
     #[test]

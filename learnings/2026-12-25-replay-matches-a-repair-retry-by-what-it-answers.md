@@ -6,6 +6,6 @@ A prompt with `with repair N` asks the model again when its reply does not fit t
 
 Every other change still stops the replay with a divergence: a different prompt text, on the first call or a retry, a different refused reply, different arguments, another model.
 
-Two records still match a retry by its exact text: recorded answers in `answers/`, and a durable job's record of a call. A recorded answer for a retry made before a rewording is not found and is refused by name; record it again.
+Recorded answers in `answers/`, and a durable job's record of a call, match a retry the same way; see [recorded answers match a repair retry by what it answers](2026-12-25-recorded-answers-match-a-repair-retry-by-what-it-answers.md).
 
 See the [proposal](../docs/proposals/replay-matches-a-repair-retry-by-what-it-answers.md).
