@@ -1,8 +1,2 @@
 # Builtin methods native code refuses, one `Type.method` a line.
 # Held by `native_builtin_inventory.rs`: remove a line when its method runs natively.
-# `show_each` (docs/proposals/one-row-that-cannot-be-shown.md): its native half is open, on the backend and AI roadmap.
-List<Int>.show_each
-List<Float>.show_each
-List<String>.show_each
-List<Bool>.show_each
-List<List<Int>>.show_each

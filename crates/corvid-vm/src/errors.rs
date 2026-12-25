@@ -296,7 +296,7 @@ impl fmt::Display for InterpErrorKind {
             Self::UnknownField { struct_name, field } => {
                 write!(f, "no field `{field}` on type `{struct_name}`")
             }
-            Self::Arithmetic(msg) | Self::FloatArithmetic(msg) => write!(f, "arithmetic error: {msg}"),
+            Self::Arithmetic(msg) | Self::FloatArithmetic(msg) => f.write_str(&corvid_runtime::arithmetic_error::reason(msg)),
             Self::MissingMapKey { key } => f.write_str(&corvid_runtime::missing_map_key::sentence(key)),
             Self::IndexOutOfBounds { len, index } => {
                 write!(f, "index {index} out of bounds for list of length {len}")

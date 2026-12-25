@@ -59,6 +59,10 @@ fn leave_agent_frame(builder: &mut FunctionBuilder, module: &mut ObjectModule, r
         let leave = module.declare_func_in_func(runtime.agent_leave, builder.func);
         builder.ins().call(leave, &[]);
     }
+    if runtime.in_row_scope.get() {
+        let end = module.declare_func_in_func(runtime.row_scope_end, builder.func);
+        builder.ins().call(end, &[]);
+    }
 }
 
 pub(super) fn emit_function_return_void(
@@ -619,7 +623,7 @@ fn lower_stmt(
             // expansion put after this statement unwinds to the host, which
             // reads it as the call's status (library failures LF-1). A
             // binary stops here, as it always has.
-            if !runtime.outage_plan.library {
+            if !runtime.outage_plan.holds() {
                 let denied = builder.ins().icmp_imm(IntCC::Equal, results[0], 0);
                 let deny_block = builder.create_block();
                 let continue_block = builder.create_block();

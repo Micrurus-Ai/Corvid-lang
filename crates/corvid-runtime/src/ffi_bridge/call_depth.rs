@@ -11,7 +11,7 @@
 
 use std::cell::Cell;
 
-use super::outage::{fail_stop, LibraryStop};
+use super::outage::fail_limit;
 
 pub use crate::call_depth::{calls_nested_too_deep, NESTED_CALL_LIMIT};
 
@@ -23,9 +23,11 @@ thread_local! {
 /// route's handler, a job's agent, a library's exported agent) is the first,
 /// which the interpreter counts as no call at all, so the program stops
 /// when more than [`NESTED_CALL_LIMIT`] calls nest beneath it. Inside a
-/// library's host call the failure is held instead, and the agent's body
-/// tests for it before anything else, so it unwinds to the host; the agent
-/// still leaves through [`leave`], so the count stays paired.
+/// library's host call, or in a row `show_each` draws, the failure is held
+/// instead, and the agent's body tests for it before anything else, so it
+/// unwinds; the agent still leaves through [`leave`], so the count stays
+/// paired. The limit is never the row's own fault: the row's end stops the
+/// program with it, as the interpreter fails the whole page.
 pub(super) fn enter() {
     let depth = DEPTH.with(|count| {
         let depth = count.get().saturating_add(1);
@@ -33,7 +35,7 @@ pub(super) fn enter() {
         depth
     });
     if depth > NESTED_CALL_LIMIT + 1 {
-        fail_stop(format!("corvid: runtime error: {}", calls_nested_too_deep(NESTED_CALL_LIMIT)), LibraryStop::Error);
+        fail_limit(format!("corvid: runtime error: {}", calls_nested_too_deep(NESTED_CALL_LIMIT)));
     }
 }
 

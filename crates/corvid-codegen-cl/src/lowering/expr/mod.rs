@@ -602,7 +602,7 @@ pub(super) fn lower_expr(
             let input = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
             // A conversion the expansion hoisted in a library holds a Float
             // outside Int range instead of trapping (LF-3c).
-            if runtime.outage_plan.library && expr.ty == Type::Int {
+            if runtime.outage_plan.holds() && expr.ty == Type::Int {
                 runtime.arith_held.set(runtime.outage_checked.replace(false));
             }
             let result = overflow::convert_number(builder, module, runtime, *kind, input, expr.span);
@@ -1456,7 +1456,7 @@ pub(super) fn lower_expr(
             // its root, not after each operation (float arithmetic stops
             // on NaN or an infinity). Not in a library, where each
             // operation is hoisted and held on its own.
-            let root = !runtime.outage_plan.library
+            let root = !runtime.outage_plan.holds()
                 && runtime.float_tree_sum.borrow().is_none()
                 && pure_float_tree(expr);
             if root {
@@ -1468,7 +1468,7 @@ pub(super) fn lower_expr(
                 // An `Int` or `Float` operation the expansion hoisted in a
                 // library holds its failure instead of trapping (library
                 // failures LF-3).
-                if runtime.outage_plan.library && matches!(expr.ty, Type::Int | Type::Float) {
+                if runtime.outage_plan.holds() && matches!(expr.ty, Type::Int | Type::Float) {
                     runtime.arith_held.set(runtime.outage_checked.replace(false));
                 }
                 let result = lower_binop_strict(builder, *op, l, r, expr.span, module, runtime)?;
@@ -1511,7 +1511,7 @@ pub(super) fn lower_expr(
         }
         IrExprKind::UnOp { op, operand } => {
             let v = lower_expr(builder, operand, current_return_ty, env, func_ids_by_def, module, runtime)?;
-            if runtime.outage_plan.library && expr.ty == Type::Int {
+            if runtime.outage_plan.holds() && expr.ty == Type::Int {
                 runtime.arith_held.set(runtime.outage_checked.replace(false));
             }
             let result = lower_unop(builder, *op, v, expr.span, module, runtime);
@@ -1559,7 +1559,7 @@ pub(super) fn lower_expr(
                     || matches!(expr.ty, Type::Struct(id) if crate::model_outputs_record::is_model_outputs_record(id)) =>
             {
                 // In a library a hoisted call's failure is held (NL-5).
-                let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
+                let holds = runtime.outage_plan.holds() && runtime.outage_checked.replace(false);
                 let outer_temporaries = runtime.return_temporaries.borrow().len();
                 let mut inputs = Vec::with_capacity(args.len());
                 for arg in args {
@@ -1613,7 +1613,7 @@ pub(super) fn lower_expr(
             // `tok.count(text)` on a tokenizer the program's own file
             // imports, through the runtime's tokenizer path.
             IrCallKind::Tokenizer { name, operation, declared_in } => {
-                let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
+                let holds = runtime.outage_plan.holds() && runtime.outage_checked.replace(false);
                 let (input, borrowed) = lower_container_maybe_borrowed(
                     builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
@@ -1644,7 +1644,7 @@ pub(super) fn lower_expr(
             // NL-3c: hosted `speak` and `draw` take the same shape, a model
             // name and one text, and answer `Bytes`.
             IrCallKind::Embed { model } | IrCallKind::Speak { model } | IrCallKind::Draw { model } => {
-                let holds = runtime.outage_plan.library && runtime.outage_checked.replace(false);
+                let holds = runtime.outage_plan.holds() && runtime.outage_checked.replace(false);
                 let (text, borrowed) = lower_container_maybe_borrowed(
                     builder, &args[0], current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
@@ -1896,7 +1896,7 @@ pub(super) fn lower_expr(
                 }
                 let value = super::runtime_call::lower_runtime_call(
                     builder, &plain, args, expr, current_return_ty, env,
-                    func_ids_by_def, module, runtime, runtime.outage_plan.library && checked,
+                    func_ids_by_def, module, runtime, runtime.outage_plan.holds() && checked,
                 )?;
                 emit_outage_stop_unless_checked(builder, module, runtime, checked);
                 if grounded {
@@ -2096,7 +2096,7 @@ pub(super) fn lower_expr(
 
             // A read the expansion hoisted in a library holds a bad index
             // instead of trapping (library failures LF-3b).
-            if runtime.outage_plan.library && matches!(target.ty, Type::List(_)) {
+            if runtime.outage_plan.holds() && matches!(target.ty, Type::List(_)) {
                 runtime.arith_held.set(runtime.outage_checked.replace(false));
             }
             let elem_addr = checked_list_slot(builder, module, runtime, list_ptr, idx_val);
@@ -2447,7 +2447,7 @@ fn lower_outage(
             // A hoisted operation that is not a call (Decimal or time
             // arithmetic in a library) runs with the runtime allowed to
             // hold its failure, since the test follows (LF-3c).
-            let holds = runtime.outage_plan.library && !matches!(inner.kind, IrExprKind::Call { .. });
+            let holds = runtime.outage_plan.holds() && !matches!(inner.kind, IrExprKind::Call { .. });
             if holds {
                 set_runtime_may_hold(builder, module, runtime, true);
             }

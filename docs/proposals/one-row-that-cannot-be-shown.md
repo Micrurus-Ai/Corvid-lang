@@ -87,7 +87,7 @@ A new method; no existing program changes meaning. A page that does not call `sh
 ## Slices
 
 1. `show_each` in the checker (a calc giving `View` or `List<View>`, errors `E0745` and `E0746`), the interpreter, the mark, the trace event and the log line, and `ui.table`'s spanning cell; the expense tracker draws its rows with it; a test that runs a page with three rows, one of which cannot be formatted, on `corvid serve` (answered `200`, two rows and the mark, the trace event with its place and reason, the log line) and that holds the built server's refusal by name. *Built; runs on the interpreter, native is open.*
-2. The native half, as above, by the session that owns native code; the test's built-server case then compares the page and the log with `corvid serve`.
+2. The native half, as above, by the session that owns native code; the test's built-server case then compares the page and the log with `corvid serve`. *Built 2026-12-25. As built: the row's function opens and closes the scope and gives the mark itself, and closing the scope records the stop, so no `corvid_row_not_shown` entry was needed (see the dev-log entry `2026-12-25-a-built-server-marks-a-row-it-cannot-show.md`).*
 3. The row's key in the record, when the item is a table's row: the compiled program carries each table's key columns where both engines can read them, and `RowNotShown::key` is filled.
 4. Widen `show_each` to a lambda that only computes (`items.show_each(i -> invoice_row(i, locale))`), so a row can be drawn with values from around it. Needs the checker to tell a lambda that only computes, which it does not yet.
 

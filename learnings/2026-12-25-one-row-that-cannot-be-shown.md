@@ -28,4 +28,4 @@ What to know:
 - **Only drawn rows.** The calc gives a `View`, or a table's row (`List<View>`); anything else is refused (`E0746`). Use `map` for values that are not drawn, so a fault in data is never hidden.
 - **What is caught**: a fault in the row's own computation, such as arithmetic, an amount that does not fit, an index or a map key that is not there, or a value its rule refuses. A step or cost limit, a person's stop, or an outage still stops the page.
 - **An assistant** reads your actions' typed values, not the page, so it is given every row, including the one the page could not draw.
-- **Where it runs**: `corvid serve` and `corvid run`. A built server refuses the program by naming `show_each` until native code runs it.
+- **Where it runs**: `corvid serve`, `corvid run` and a built server (`corvid build`), alike.

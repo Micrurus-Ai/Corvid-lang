@@ -28,6 +28,7 @@
 // alongside a written rationale.
 #![deny(unsafe_code)]
 
+pub mod arithmetic_error;
 pub mod abi;
 pub mod action_status;
 pub mod activity;

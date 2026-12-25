@@ -33,6 +33,14 @@ struct Held {
     /// The declared limit it is, when it is one, which a served stream
     /// answers with its own code.
     typed: Option<crate::public_failure_text::TypedStop>,
+    /// What stopped it in the interpreter's words, when those are not the
+    /// message without its opening: what a row `show_each` could not draw
+    /// records ([`take_row_stop`]).
+    reason: Option<String>,
+    /// Whether a row `show_each` draws may take it in its place: a fault
+    /// of the row's own. A limit (calls nested too deep) is not the row's
+    /// and still stops the page, as on the interpreter.
+    rows_own: bool,
 }
 
 impl Held {
@@ -151,8 +159,28 @@ pub(crate) fn held_or_trap<T: Placeholder>(error: &dyn std::fmt::Display) -> T {
 /// whether it was held; the caller then returns a value nobody reads.
 /// When it returns false the caller stops the program as it always has.
 pub(crate) fn hold_runtime_error(error: &dyn std::fmt::Display) -> bool {
-    if corvid_runtime_may_hold.load(Ordering::Acquire) == 1 && super::library_lock::in_catalog_call() {
-        fail_stop(format!("corvid: runtime error: {error}"), LibraryStop::Error);
+    hold_runtime_error_because(error, None)
+}
+
+/// [`held_or_trap`] for a failure the interpreter counts as arithmetic (a
+/// `Decimal`, currency, time or number method's), so a row `show_each`
+/// could not draw records it in the interpreter's words.
+pub(crate) fn held_or_trap_arithmetic<T: Placeholder>(error: &dyn std::fmt::Display) -> T {
+    if hold_arithmetic_error(error, &error.to_string()) {
+        return T::placeholder();
+    }
+    super::native_scalar::runtime_trap(&error)
+}
+
+/// [`hold_runtime_error`] for a failure the interpreter counts as
+/// arithmetic, `sentence` in its words, printed as `error` says it.
+pub(crate) fn hold_arithmetic_error(error: &dyn std::fmt::Display, sentence: &str) -> bool {
+    hold_runtime_error_because(error, Some(crate::arithmetic_error::reason(sentence)))
+}
+
+fn hold_runtime_error_because(error: &dyn std::fmt::Display, reason: Option<String>) -> bool {
+    if corvid_runtime_may_hold.load(Ordering::Acquire) == 1 && super::library_lock::holds_stops() {
+        fail_stop_because(format!("corvid: runtime error: {error}"), LibraryStop::Error, None, reason);
         return true;
     }
     false
@@ -249,10 +277,33 @@ pub(crate) fn fail_stop(message: String, stop: LibraryStop) {
 
 /// [`fail_stop`] for a declared limit, `typed`, the program reached.
 pub(crate) fn fail_stop_typed(message: String, stop: LibraryStop, typed: Option<crate::public_failure_text::TypedStop>) {
-    if super::library_lock::in_catalog_call() {
+    fail_stop_because(message, stop, typed, None)
+}
+
+/// A limit the program reached in held code, such as calls nested too
+/// deep: held, so the code unwinds exactly, but never taken by a row
+/// `show_each` draws, since a limit is not a fault of the row's own.
+pub(crate) fn fail_limit(message: String) {
+    fail_stop_held(message, LibraryStop::Error, None, None, false)
+}
+
+/// [`fail_stop_typed`], with what stopped it in the interpreter's words,
+/// `reason`, when those are not `message` without its opening.
+fn fail_stop_because(message: String, stop: LibraryStop, typed: Option<crate::public_failure_text::TypedStop>, reason: Option<String>) {
+    fail_stop_held(message, stop, typed, reason, true)
+}
+
+fn fail_stop_held(
+    message: String,
+    stop: LibraryStop,
+    typed: Option<crate::public_failure_text::TypedStop>,
+    reason: Option<String>,
+    rows_own: bool,
+) {
+    if super::library_lock::holds_stops() {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline: None, caught: None, stop: Some(stop), typed });
+            *slot = Some(Held { message, deadline: None, caught: None, stop: Some(stop), typed, reason, rows_own });
         }
         return;
     }
@@ -277,23 +328,32 @@ pub extern "C" fn corvid_list_bounds_error(index: i64, length: i64) {
     stop_program(&format!("corvid: runtime error: index {index} out of bounds for list of length {length}"), None)
 }
 
-/// Integer arithmetic failed inside a library call (library failures LF-3):
-/// `kind` 1 is an overflow (the smallest Int divided by -1 included), 2 a
-/// division by zero, 3 a modulo by zero, 4 a Float that cannot become an
-/// Int. The words are the interpreter's. Inside a call a host made through the
-/// catalog the failure is held, and the test the expansion placed after
-/// the operation unwinds before its result is used; anywhere else the
-/// program stops, as `corvid_runtime_overflow` stops it.
+/// Integer arithmetic failed in code compiled to hold its stops (library
+/// failures LF-3, and a calc a `show_each` row reaches): `kind` 1 is an
+/// overflow (the smallest Int divided by -1 included), 2 a division by
+/// zero, 3 a modulo by zero, 4 a Float that cannot become an Int; `line`
+/// is the source line, or 0. The words are the interpreter's. Inside a
+/// library's call or a row the failure is held, and the test the expansion
+/// placed after the operation unwinds before its result is used; anywhere
+/// else the program stops with the line, as `corvid_runtime_fail` stops it.
 #[no_mangle]
-pub extern "C" fn corvid_library_arithmetic_failed(kind: i64) {
-    hold_arithmetic_failure(arithmetic_failure(kind));
+pub extern "C" fn corvid_library_arithmetic_failed(kind: i64, line: i64) {
+    hold_arithmetic_failure(arithmetic_failure(kind), line);
 }
 
-/// Hold an arithmetic failure an operation hoisted in a library had, in
+/// Hold an arithmetic failure an operation hoisted in held code had, in
 /// `sentence`'s words, as [`corvid_library_arithmetic_failed`] holds one:
-/// inside a catalog call it is held, anywhere else the program stops.
-pub(crate) fn hold_arithmetic_failure(sentence: &str) {
-    fail_stop(format!("corvid: runtime error: {sentence}"), LibraryStop::Error);
+/// inside a library's call or a row it is held without the line, as a
+/// library's host has always read it; anywhere else the program stops
+/// with the line, as code that does not hold stops.
+pub(crate) fn hold_arithmetic_failure(sentence: &str, line: i64) {
+    if super::library_lock::holds_stops() {
+        let reason = crate::arithmetic_error::reason(sentence);
+        fail_stop_because(format!("corvid: runtime error: {sentence}"), LibraryStop::Error, None, Some(reason));
+        return;
+    }
+    let message = if line > 0 { format!("corvid: runtime error: {sentence}, at line {line}") } else { format!("corvid: runtime error: {sentence}") };
+    stop_program(&message, None)
 }
 
 /// What an arithmetic failure of `kind` is, in words. The one table for
@@ -333,6 +393,25 @@ fn arithmetic_failure_message(kind: i64, line: i64) -> String {
 #[no_mangle]
 pub extern "C" fn corvid_library_index_failed(index: i64, length: i64) {
     fail_stop(format!("corvid: runtime error: index {index} out of bounds for list of length {length}"), LibraryStop::Error);
+}
+
+/// The stop a row `show_each` drew was held with, cleared from the slot:
+/// the line a stopped program prints, and what stopped it in the
+/// interpreter's words when those differ from that line.
+pub(crate) fn take_row_stop() -> Option<(String, Option<String>)> {
+    let mut slot = pending();
+    if slot.as_ref().is_some_and(|held| !held.rows_own) {
+        // Not the row's to take. Inside a library's call it stays held and
+        // unwinds to the host as the call's failure; anywhere else the
+        // program stops with it, as the interpreter stops the page.
+        if super::library_lock::in_catalog_call() {
+            return None;
+        }
+        let held = slot.take().expect("checked above");
+        drop(slot);
+        stop_program(&held.message, held.typed);
+    }
+    slot.take().map(|held| (held.message, held.reason))
 }
 
 /// The failure that ended a library call, if one did, cleared from the
@@ -405,7 +484,7 @@ fn fail_held(message: String, caught: Option<Caught>, deadline: Option<usize>, t
     if caught.is_some() && (CATCHING.load(Ordering::Relaxed) || super::library_lock::in_catalog_call()) {
         let mut slot = pending();
         if slot.is_none() {
-            *slot = Some(Held { message, deadline, caught, stop: None, typed });
+            *slot = Some(Held { message, deadline, caught, stop: None, typed, reason: None, rows_own: false });
         }
         return;
     }
@@ -491,7 +570,7 @@ pub(crate) fn raise_outage(outage: HeldOutage) {
 pub(crate) fn hold_cancellation(message: String) {
     let mut slot = pending();
     if slot.is_none() {
-        *slot = Some(Held { message, deadline: None, caught: None, stop: None, typed: None });
+        *slot = Some(Held { message, deadline: None, caught: None, stop: None, typed: None, reason: None, rows_own: false });
     }
 }
 
