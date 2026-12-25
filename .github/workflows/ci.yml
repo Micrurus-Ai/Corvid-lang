@@ -779,6 +779,12 @@ jobs:
       - name: The book's programs run offline
         run: python3 scripts/launch_check.py --book-programs-with target/debug/corvid
 
+      # The examples directory can contain programs not covered by the
+      # book or by named gallery tests. Check all entry files with the
+      # same compiler, reporting any example that needs extra setup.
+      - name: Every example project compiles or names its setup
+        run: python3 scripts/launch_check.py --example-programs-with target/debug/corvid
+
       # The measure of an assistant using the board's actions against one
       # using screenshots, with a fixed script in the model's place: the
       # board is served, its tools are listed and called, a browser is
