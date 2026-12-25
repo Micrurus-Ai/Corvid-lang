@@ -311,57 +311,46 @@ impl ActivityStore {
     }
 
     fn with(conn: Connection) -> Result<Self, RuntimeError> {
-        conn.execute_batch(
-            "create table if not exists action_activity (
-                seq integer primary key autoincrement,
-                tenant_id text not null,
-                actor_id text not null,
-                action text not null,
-                requested_by text not null,
-                inputs text not null,
-                requested_ms integer not null,
-                confirmation text,
-                approval text,
-                execution text not null,
-                undo text
-             );
-             create index if not exists action_activity_person on action_activity (tenant_id, actor_id, seq);",
-        )
-        .map_err(store_error)?;
-        conn.execute_batch(
-            "create table if not exists waiting_confirmation (
-                id text primary key,
-                action text not null,
-                tenant_id text not null,
-                actor_id text not null,
-                inputs text not null,
-                expires_ms integer not null,
-                activity text,
-                delegation text
-             );
-             create index if not exists waiting_confirmation_delegation on waiting_confirmation (delegation);",
-        )
-        .map_err(store_error)?;
-        // The rows a reversible change wrote (AA-2), kept apart from what a
-        // person reads. A store made before AA-2 gains the column here.
-        let has_changes: bool = conn
-            .prepare("select 1 from pragma_table_info('action_activity') where name = 'changes'")
-            .and_then(|mut statement| statement.exists([]))
-            .map_err(store_error)?;
-        if !has_changes {
-            conn.execute_batch("alter table action_activity add column changes text").map_err(store_error)?;
-        }
-        // What a call's runs cost and what its assistant said; a store
-        // made before either gains the column here.
-        for column in ["cost", "assistant_said"] {
-            let has: bool = conn
-                .prepare("select 1 from pragma_table_info('action_activity') where name = ?1")
-                .and_then(|mut statement| statement.exists(params![column]))
-                .map_err(store_error)?;
-            if !has {
-                conn.execute_batch(&format!("alter table action_activity add column {column} text")).map_err(store_error)?;
+        crate::sqlite_schema::prepare(&conn, |conn| {
+            conn.execute_batch(
+                "create table if not exists action_activity (
+                    seq integer primary key autoincrement,
+                    tenant_id text not null,
+                    actor_id text not null,
+                    action text not null,
+                    requested_by text not null,
+                    inputs text not null,
+                    requested_ms integer not null,
+                    confirmation text,
+                    approval text,
+                    execution text not null,
+                    undo text
+                 );
+                 create index if not exists action_activity_person on action_activity (tenant_id, actor_id, seq);",
+            )?;
+            conn.execute_batch(
+                "create table if not exists waiting_confirmation (
+                    id text primary key,
+                    action text not null,
+                    tenant_id text not null,
+                    actor_id text not null,
+                    inputs text not null,
+                    expires_ms integer not null,
+                    activity text,
+                    delegation text
+                 );
+                 create index if not exists waiting_confirmation_delegation on waiting_confirmation (delegation);",
+            )?;
+            // The rows a reversible change wrote (AA-2), kept apart from
+            // what a person reads, what a call's runs cost, and what its
+            // assistant said: a store made before any of them gains the
+            // column here.
+            for column in ["changes", "cost", "assistant_said"] {
+                crate::sqlite_schema::add_column_if_missing(conn, "action_activity", column, "text")?;
             }
-        }
+            Ok(())
+        })
+        .map_err(store_error)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 

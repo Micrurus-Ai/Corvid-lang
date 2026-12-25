@@ -227,24 +227,20 @@ pub struct KeptTokenStore {
 impl KeptTokenStore {
     pub fn open(path: impl AsRef<std::path::Path>, keyring: corvid_crypto::Keyring) -> Result<Self, RuntimeError> {
         let conn = rusqlite::Connection::open(path.as_ref()).map_err(store_error)?;
-        conn.execute_batch(
-            "create table if not exists kept_tokens (
-                actor_id text not null,
-                provider text not null,
-                sealed text not null,
-                expires_ms integer,
-                primary key (actor_id, provider)
-             );",
-        )
+        crate::sqlite_schema::prepare(&conn, |conn| {
+            conn.execute_batch(
+                "create table if not exists kept_tokens (
+                    actor_id text not null,
+                    provider text not null,
+                    sealed text not null,
+                    expires_ms integer,
+                    primary key (actor_id, provider)
+                 );",
+            )?;
+            // C3b: the refresh token, in a column a C3a store gains on open.
+            crate::sqlite_schema::add_column_if_missing(conn, "kept_tokens", "refresh_sealed", "text")
+        })
         .map_err(store_error)?;
-        // C3b: the refresh token, in a column a C3a store gains on open.
-        let has_refresh: bool = conn
-            .prepare("select 1 from pragma_table_info('kept_tokens') where name = 'refresh_sealed'")
-            .and_then(|mut statement| statement.exists([]))
-            .map_err(store_error)?;
-        if !has_refresh {
-            conn.execute_batch("alter table kept_tokens add column refresh_sealed text;").map_err(store_error)?;
-        }
         Ok(Self { conn: Mutex::new(conn), keyring })
     }
 
