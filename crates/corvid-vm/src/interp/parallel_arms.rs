@@ -103,6 +103,7 @@ impl<'ir> Interpreter<'ir> {
             for (i, (arm, arm_rt)) in arms.iter().zip(arm_runtimes.iter()).enumerate() {
                 let mut sub = Interpreter::new(ir, arm_rt);
                 sub.env = arm.env.clone();
+                sub.call_depth = self.call_depth;
                 sub.mock_tools = mocks.clone();
                 sub.waiting_on = std::sync::Arc::clone(&self.waiting_on);
                 sub.enclosing_budgets = budgets.clone();
@@ -127,10 +128,12 @@ impl<'ir> Interpreter<'ir> {
                 let budgets = self.budgets_for_callee();
                 let gate = group.gate(i);
                 let expr = arm.expr;
+                let call_depth = self.call_depth;
                 let group = &group;
                 waiting.push_back(async move {
                     let mut sub = Interpreter::new(ir, arm_rt);
                     sub.env = env;
+                    sub.call_depth = call_depth;
                     sub.mock_tools = mocks;
                     sub.waiting_on = waiting_on;
                     sub.enclosing_budgets = budgets.clone();

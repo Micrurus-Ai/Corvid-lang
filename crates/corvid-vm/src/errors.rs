@@ -80,6 +80,7 @@ impl InterpErrorKind {
             Self::Runtime(error) => error.outage_kind(),
             // A spent step budget is never an outage: `try` must not catch it.
             Self::StepLimit
+            | Self::CallsNestTooDeep { .. }
             | Self::UndefinedLocal(_)
             | Self::TypeMismatch { .. }
             | Self::UnknownField { .. }
@@ -125,6 +126,10 @@ pub enum InterpErrorKind {
     /// compiler sets one, to evaluate a constant expression; it reads this
     /// as "not known while compiling", never as a failure of the program.
     StepLimit,
+    /// A program's calls nested deeper than `limit`, counted, which is what
+    /// a recursion that never reaches its base case does. It stops the
+    /// same call on every machine, before it uses the machine's memory.
+    CallsNestTooDeep { limit: u32 },
     /// A local was referenced that has no binding in the current env.
     /// Reaching this typically means the resolver / IR lowering are out
     /// of sync with the interpreter.
@@ -300,6 +305,10 @@ impl fmt::Display for InterpErrorKind {
             }
             Self::Timeout { milliseconds } => write!(f, "timed out after {milliseconds}ms"),
             Self::StepLimit => write!(f, "the evaluation used its whole step budget"),
+            Self::CallsNestTooDeep { limit } => write!(
+                f,
+                "calls nested more than {limit} deep, so the run stopped; a recursion that never reaches its base case does this"
+            ),
             Self::CallerLacksAuthority { action, caller, missing } => {
                 f.write_str(&corvid_runtime::route_policy::lacks_authority(action, caller, missing))
             }

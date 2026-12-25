@@ -26,6 +26,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = "0.12"
 async-recursion = "1"
+# Polls a deep program's blocks on a fresh stack when the thread's runs low
+# (interp/stack_room.rs).
+stacker = "0.1"
 futures = "0.3"
 async-trait = "0.1"
 sha2 = "0.10"
