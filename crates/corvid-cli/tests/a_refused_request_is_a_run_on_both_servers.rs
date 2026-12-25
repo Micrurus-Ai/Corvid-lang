@@ -169,6 +169,120 @@ fn a_refused_request_is_a_run_on_both_servers() {
     assert_eq!(runs(built_traces.path()), from_serve_runs, "the built server records every request as corvid serve does");
 }
 
+const NOTE_FORMS: &str = r#"type Note:
+    title: String
+    pages: Int
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+
+server notes:
+    route POST "/notes" body Note -> json String:
+        return body.title
+
+    route POST "/notes/form" form Note -> json String:
+        return body.title
+"#;
+
+/// The requests to [`NOTE_FORMS`], by name: what each sends (method,
+/// path, media type, body).
+fn route_refusals() -> Vec<(&'static str, &'static str, &'static str, &'static str, String)> {
+    let too_large = format!(r#"{{"title":"{}","pages":3}}"#, "x".repeat(corvid_driver::request_limits::REQUEST_BODY_LIMIT_BYTES));
+    vec![
+        ("a body too large", "POST", "/notes", "application/json", too_large),
+        ("a form in another media type", "POST", "/notes/form", "application/json", r#"{"title":"Secret plan","pages":3}"#.to_string()),
+        ("a form", "POST", "/notes/form", "application/x-www-form-urlencoded", "title=Draft&pages=3".to_string()),
+    ]
+}
+
+/// What each of `requests` was answered: its status, its body, and
+/// whether the answer named a run.
+fn route_refusal_answers(port: u16, requests: &[(&'static str, &str, &str, &str, String)]) -> Vec<(&'static str, u16, serde_json::Value, bool)> {
+    requests
+        .iter()
+        .map(|(name, method, path, media_type, body)| {
+            let (status, headers, value) = serve_support::request_as(port, method, path, media_type, body, &[]).expect("the server answers");
+            let names_its_run = headers.iter().any(|(header, value)| header == "corvid-run" && !value.is_empty());
+            (*name, status, value, names_its_run)
+        })
+        .collect()
+}
+
+/// The route refusals a built server answers before its run opens, so it
+/// names no run and records none (readiness item 429, built half open): its
+/// server checks a form's media type before it starts the route's runner
+/// (`build/server_render.rs`, `handle_app`). When the runner answers them
+/// inside the run, this list empties and both servers are compared whole.
+const BUILT_ANSWERS_BEFORE_ITS_RUN: [&str; 1] = ["a form in another media type"];
+
+/// Every refusal a route answers inside the request's run says why in that
+/// run, whatever its status (readiness item 429): a form sent in another
+/// media type (415) is recorded as `request.refused` as a refused value
+/// (400) is, and nothing it sent. A body over the server's limit (413) is
+/// answered before the request reaches its route, on both servers, so it
+/// is no run on either.
+#[test]
+fn a_routes_every_refusal_says_why_in_its_run() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), NOTE_FORMS).unwrap();
+    let (serve_traces, built_traces) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let requests = route_refusals();
+
+    let serve = served(dir.path(), serve_traces.path());
+    let from_serve = route_refusal_answers(serve.1, &requests);
+    drop(serve);
+    let server = built(dir.path(), built_traces.path());
+    let from_built = route_refusal_answers(server.1, &requests);
+    drop(server);
+
+    // Each refusal is answered in the public failure body, with a code a
+    // caller can match on: a body too large was answered in axum's own
+    // plain-text words on serve, and in `body_too_large` on a built server.
+    let said: Vec<(&str, u16, serde_json::Value, bool)> =
+        from_serve.iter().map(|(name, status, body, run)| (*name, *status, body.get("error").cloned().unwrap_or(body.clone()), *run)).collect();
+    assert_eq!(
+        said,
+        vec![
+            ("a body too large", 413, serde_json::json!("body_too_large"), false),
+            ("a form in another media type", 415, serde_json::json!("unsupported_media_type"), true),
+            ("a form", 200, serde_json::json!("Draft"), true),
+        ],
+        "corvid serve: {from_serve:#?}"
+    );
+    let from_serve_as_built: Vec<_> = from_serve
+        .iter()
+        .map(|(name, status, said, names_its_run)| (*name, *status, said.clone(), *names_its_run && !BUILT_ANSWERS_BEFORE_ITS_RUN.contains(name)))
+        .collect();
+    assert_eq!(
+        from_built, from_serve_as_built,
+        "the built server answers every request as corvid serve does, but for the refusals it answers before its run opens; \
+         if it now names a run for one, take it off BUILT_ANSWERS_BEFORE_ITS_RUN"
+    );
+
+    let request = || ("route.request".to_string(), serde_json::json!({ "method": "POST", "route": "/notes/form" }));
+    let refused = vec![request(), ("request.refused".to_string(), serde_json::json!({ "status": 415, "error": "unsupported_media_type" }))];
+    let from_serve_runs = runs(serve_traces.path());
+    let mut expected = vec![(refused, false), (vec![request()], true)];
+    expected.sort_by_key(|run| format!("{run:?}"));
+    assert_eq!(from_serve_runs, expected, "corvid serve records the form refused for its media type as a run that says why, and the body too large as none");
+    assert!(!format!("{from_serve_runs:?}").contains("Secret plan"), "a run holds something a request sent: {from_serve_runs:?}");
+
+    // The only refused run here is the form's in another media type.
+    let built_has_no_run_for_it = BUILT_ANSWERS_BEFORE_ITS_RUN.contains(&"a form in another media type");
+    let expected_built: Vec<_> = from_serve_runs
+        .iter()
+        .filter(|(events, _)| !(built_has_no_run_for_it && events.iter().any(|(name, _)| name == "request.refused")))
+        .cloned()
+        .collect();
+    assert_eq!(
+        runs(built_traces.path()),
+        expected_built,
+        "the built server records every request as corvid serve does, but for the refusals it answers before its run opens; \
+         if it now records one, take it off BUILT_ANSWERS_BEFORE_ITS_RUN"
+    );
+}
+
 const NOTE_ACTION: &str = r#"type Note:
     title: String
     pages: Int

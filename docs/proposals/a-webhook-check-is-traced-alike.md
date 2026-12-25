@@ -200,11 +200,36 @@ stream; 422 a key reused for another input; 409 a retry while the first
 still runs). A kept answer given again is not a refusal, whatever its
 status, and a store that failed (500) is not one either. Serve records
 them all through the one `refused_in_run`, which records any 4xx answer.
-A route still records only its 400s on both servers; its 413 and 415
-are filed. A built server records the 400s its runner answers through
+A built server records the 400s its runner answers through
 `answer_refused_text` (retries not declared, a key on a stream, a
 refused input); the refusals it answers through `answer_envelope` (415,
 and the store's refusals of a keyed call) are its open half.
+
+**Every refusal of a route says why** (readiness item 429, decided
+2026-12-25). The same rule holds for a declared route: every refusal it
+answers inside the request's run, before the handler starts, ends the
+run with `request.refused`, whatever its status. On serve the route's
+call site in `run_route` now sends every answer given before the handler
+started through the same `refused_in_run`, which records only a 4xx. What
+that adds today is a form sent in another media type (415); a route's
+other refusals in the run (path, query, form, body, upload) are 400s and
+were recorded already. Where each server answers them:
+
+- A body over the server's limit (413) is answered before the request
+  reaches its route, on both servers: serve's body reader refuses it
+  before `run_route` is called, and a built server's front checks the
+  declared length before it matches a route. It is no run on either
+  server, and stays so: the limit is the server's, not the route's, and a
+  built server answers it the same way for a path no route declares.
+- A form sent in another media type (415) is answered inside the run on
+  serve (`answer_in_run`), so it is recorded there. A built server's
+  front answers it before it starts the route's runner
+  (`build/server_render.rs`, `handle_app`), so there it names no run and
+  records none. Its half is to let the runner answer it inside the run,
+  as an action's 415 is answered in `action_endpoint_exports::input`.
+- An upload's refusals (too large, a media type the format does not
+  accept) are 400s answered by the shared `upload_reading` reader inside
+  the run on both servers, and were recorded already.
 
 **Stability.** A program's answers do not change. What changes is that
 `corvid serve` writes a trace for a request refused before its handler,
@@ -226,3 +251,7 @@ does."
   `answer_envelope`. Serve records them (item 411); held by
   `every_refused_action_call_says_why_in_its_run`, which marks them
   open on the built side.
+- [ ] A built server answers a form route's 415 inside the request's run
+  and records it. Serve records it (item 429); held by
+  `a_routes_every_refusal_says_why_in_its_run`, which marks it open on
+  the built side in `BUILT_ANSWERS_BEFORE_ITS_RUN`.
