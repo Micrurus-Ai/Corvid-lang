@@ -795,6 +795,26 @@ impl Type {
         ty
     }
 
+    /// This type with every function value it holds read as admitting
+    /// effects: the type of a slot that may hold a function that does
+    /// things, such as a parameter of an agent that declares no limits.
+    /// A function's parameters keep what they were written as: a function
+    /// that takes a function promises what it will call that function
+    /// with, and admitting effects there would ask more of a value, not
+    /// less.
+    pub fn admitting_function_effects(&self) -> Type {
+        let mut ty = self.clone();
+        ty.replace_within(&mut |part| {
+            if let Type::Function { has_effects, ret, .. } = part {
+                *has_effects = true;
+                **ret = ret.admitting_function_effects();
+                return true;
+            }
+            false
+        });
+        ty
+    }
+
     /// Whether this type, or any type inside it, satisfies `found`. The
     /// one walk over a type's parts; it does not enter a declared
     /// record's fields, which live in its declaration.

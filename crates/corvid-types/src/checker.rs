@@ -202,6 +202,24 @@ fn typecheck_with_everything(
     // analysis below follows a call into the module.
     let recorded = modules.and_then(|modules| imported_methods::with_imported_method_calls(modules, config));
     let modules = recorded.as_ref().or(modules);
+    typecheck_knowing_quiet_agents(file, resolved, config, modules, models, None)
+}
+
+/// One check of `file`. `quiet_agents` is `None` on the first: a call of
+/// any agent counts as doing something. When that check refuses a function
+/// value for its effects, which agents really do nothing can only be told
+/// once every body is checked (a method call's target is known only then),
+/// so the file is checked once more with them, and that check's answer is
+/// the answer. A program with no such refusal is checked once.
+fn typecheck_knowing_quiet_agents(
+    file: &File,
+    resolved: &Resolved,
+    config: Option<&crate::config::CorvidConfig>,
+    modules: Option<&corvid_resolve::ModuleResolution>,
+    models: Option<&crate::model_table::ModelTable>,
+    quiet_agents: Option<HashSet<DefId>>,
+) -> Checked {
+    let second_check = quiet_agents.is_some();
     // Self-trial round 4 gap (Gap A — schedule decls silently dropped):
     // emit a warning for every `schedule` declaration so reviewers
     // know the cron won't fire on v1.0. The IR lowering at
@@ -264,11 +282,19 @@ fn typecheck_with_everything(
     c.root_imports = root_imports.as_ref();
     c.mcp = config.map(|config| &config.mcp);
     c.models = models;
+    c.quiet_agents = std::cell::RefCell::new(quiet_agents.unwrap_or_default());
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
     c.validate_python_import_effects(file);
     c.validate_model_output_names(file);
     c.check_file(file);
+    if !second_check && c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::FunctionValueHasEffects { .. })) {
+        let quiet = c.agents_that_do_nothing(file);
+        if !quiet.is_empty() {
+            drop(c);
+            return typecheck_knowing_quiet_agents(file, resolved, config, modules, models, Some(quiet));
+        }
+    }
     c.errors
         .extend(crate::approval_reachability::check_approval_reachability(
             file, resolved, &c.method_calls, root_imports.as_ref(),
@@ -701,6 +727,20 @@ struct Checker<'a> {
     /// Whether the lambda being checked calls a function value that has
     /// effects (`lambda_check.rs`). Set by `check_function_value_call`.
     calls_value_with_effects: bool,
+    /// The agents of this file that do nothing outside themselves: no
+    /// call of a tool, prompt or agent that does something, no question
+    /// to a person, no database. A lambda that calls one does nothing by
+    /// that call (`function_effects.rs`). Empty on the first check; filled
+    /// for a second only when the first refused a function value.
+    quiet_agents: std::cell::RefCell<HashSet<DefId>>,
+    /// Whether the purity walk is deciding a lambda (or an agent for
+    /// `quiet_agents`), where a call of a quiet agent does nothing, and
+    /// not a `calc`, which calls no agent at all.
+    walking_for_lambda: std::cell::Cell<bool>,
+    /// For a lambda bound to a name without its parameters' types, the
+    /// types the calls of that name in the same body give them
+    /// (`lambda_check.rs`), by the lambda's span.
+    bound_lambda_params: HashMap<Span, Vec<Option<Type>>>,
 
     /// Approvals visible at the current point. Represented as a flat
     /// stack that is truncated back to its parent's length when a block
@@ -1232,6 +1272,9 @@ impl<'a> Checker<'a> {
             test_caller_calls: HashSet::new(),
             saw_stream_output: false,
             calls_value_with_effects: false,
+            quiet_agents: std::cell::RefCell::new(HashSet::new()),
+            walking_for_lambda: std::cell::Cell::new(false),
+            bound_lambda_params: HashMap::new(),
             approvals: Vec::new(),
             approvals_seen_in_agent: Vec::new(),
             effect_frontier: EffectFrontier::default(),

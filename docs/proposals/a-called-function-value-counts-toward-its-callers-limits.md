@@ -86,3 +86,50 @@ The refusal is in the checker, before code generation: `corvid check`, `corvid r
 
 - [x] A written function type takes only a function with no effects; the refusal `E0748`; a method call counts as a call with effects, for a lambda and a `calc` (this pull request).
 - [ ] A function type may say what its value may do, `(String) -> Int uses transfer_money`, and the receiving agent's limits count it at each call of the value (grammar proposal first).
+
+## Refined: a function value goes wherever nothing is bypassed
+
+Readiness item 459. The first slice was stricter than soundness needs, and three programs showed it. Each is now allowed, and each bypass above is still refused.
+
+**1. An agent that does nothing is not an effect.** `agent count(id: String) -> Int: return id.length() + 1` only computes, so a lambda that calls it, `fn (id) -> count(id)`, does nothing outside itself and goes anywhere, a `calc` included. "Does nothing" is decided by the same walk that decides a lambda or a `calc` is pure, run over each agent's body and, through it, every agent it calls. Two choices, and why:
+
+- *Not the effect analysis's effect names.* A tool or a prompt declared with no `uses` adds no effect name, yet it acts and costs: a lambda that calls `agent ask_model(id) -> Int: return shout(id)`, where `shout` is a prompt with no `uses`, would have passed as pure into a `@budget` agent. The walk counts the prompt call itself.
+- *Checked twice only when needed.* A method call's target (`account.settle()`) is known only after the body that makes it is checked, so which agents do nothing is known only after the whole file is. When the first check refuses a function value, the file is checked once more knowing them, and that answer stands; a program with no such refusal is checked once, as before. The answer does not depend on the order agents are declared in.
+
+**2. An agent with no limits takes a function that does things.** `agent apply(f: (String) -> Int, id: String) -> Int: return f(id)` promises nothing about what it runs, and the lambda's calls count toward the agent that wrote it, as a lambda given to `map` does. So it may be given `fn (id) -> move_money(id)`. An agent is *limited*, and keeps the first slice's rule, when it carries an effect constraint (`@trust`, `@budget`, any dimension), an attribute about how it runs (`@replayable`, `@deterministic`, `@retry`; `@wrapping` is about arithmetic and does not count), a `uses` row, or when something outside the file runs it: an action, a scheduled agent, an exported or `extern "c"` agent. A `calc` stays pure: it never takes one.
+
+The parameter keeps the effects in its type, `f` inside `apply`, so `apply` cannot hand it on to a limited agent, directly, through another unlimited agent, or wrapped in a lambda of its own (`guarded(fn (x) -> f(x), id)`). A program that did this with a pure lambda, which passed under the first slice, is now refused at the line that hands `f` on, since `apply` no longer promises its parameter is pure.
+
+**3. A typed local holds a lambda with effects in the body that wrote it.** `drain: (String) -> Int = fn (id) -> move_money(id)` and then `drain("acct")` was refused, though the same lambda with no written type was not. The local is in the writer's body, where its calls count. When it holds a function that does things, its type says so from that line on, so `guarded(drain, "acct")` is still refused; a pure lambda in a typed local goes anywhere, as before.
+
+**4. A bound lambda takes its parameter types from its calls.** `double = fn (n) -> n * 2` then `double(2)` gave `n` no type, so a built program met `parameter n: <unknown>`. The checker now reads the calls of `double` that follow in the same block: when every call gives a parameter the same type, from a literal or a local already bound, that is its type, and the lambda is checked with it (`label = fn (n) -> n + "!"` then `label(2)` is now a compile error, not a failure at run time). Calls that disagree, or give a type that is known only once they are checked (`size(make_name())`), leave it unknown, as before; requiring an annotation there would refuse programs that run today. Native code lowering these lambdas is the native side's work, now given known types where the calls fix them.
+
+**A hole the first slice left, closed here.** A lambda that *handed on* a function value with effects, without calling it, was read as pure: `guarded(fn (id) -> [id].map(drain)[0], "acct")` passed `drain` to `map` inside the lambda, and `guarded` ran it. A lambda that uses a function value with effects in any way, to call it, give it to an agent or a built-in method, or return it, now has them.
+
+### Why it stays sound
+
+Every place a lambda's calls can run unseen still takes only a function that computes:
+
+```corvid
+@trust(autonomous)
+@budget($0.10)
+agent guarded(f: (String) -> Int, id: String) -> Int:
+    return f(id)
+
+agent apply(f: (String) -> Int, id: String) -> Int:
+    return guarded(f, id)                            # refused: E0748, `f` may do things
+
+agent main() -> Int:
+    approve MoveMoney("acct")
+    a = guarded(fn (id) -> move_money(id), "acct")   # refused: E0748, as before
+    return apply(fn (id) -> move_money(id), "acct")  # allowed: counts toward `main`
+```
+
+- Written outside limits and passed into a limited agent: refused, unchanged (`a_lambda_that_drains_an_account_cannot_be_passed_to_an_autonomous_agent`, `a_lambda_that_calls_a_costly_prompt_cannot_be_passed_to_a_budgeted_agent`).
+- Passed through an unlimited agent into a limited one: refused where it is handed on, directly or through a chain (`an_agent_with_no_limits_cannot_hand_its_function_on_to_one_with_limits`).
+- A lambda's calls still count toward the agent that wrote it: its `@trust` sees their effects, and a `@budget` writer is refused as unbounded for a costly lambda however often the receiver calls it (the cost analysis already treats a lambda with a costly body as called an unknown number of times).
+- "Does nothing" follows calls through agents, and counts a tool or prompt with no `uses` (`an_agent_that_does_something_through_another_still_counts`).
+
+### Slices
+
+- [x] An agent that does nothing is not an effect; an agent with no limits takes a function that does things; a typed local holds one in the body that wrote it; a bound lambda's parameter types come from its calls; handing on a function value with effects counts (item 459).
