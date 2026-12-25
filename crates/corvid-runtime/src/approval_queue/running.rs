@@ -11,6 +11,12 @@
 //! told the request is running, waits, and then joins the approval the
 //! first one reached.
 //!
+//! A run that holds the request is waited for even once the approval it
+//! reached waits: the run is answered, and its request held with its
+//! record, only after that, and the row is removed only then. A request
+//! that joined before would be held in its place, with no record, and
+//! approving it would do the work before the `approve` again.
+//!
 //! A row is removed when its run ends, however it ends
 //! (`crate::request_run::StartedRun`). A row whose runner is gone, a
 //! process that stopped without removing it, is taken over by the next
@@ -47,10 +53,10 @@ pub enum RunStartFound {
 impl ApprovalQueueRuntime {
     /// Start the run `run`, by the process `runner`, of the request named
     /// `request` in `tenant_id`, asked by `requester`. In one transaction:
-    /// join the approval the same request waits for, if any; otherwise
-    /// reserve the request for this run, unless another run of it holds it
-    /// and its runner is alive (`runner_alive`). A row held by a runner that
-    /// is gone is taken over.
+    /// if another run of it holds it and its runner is alive
+    /// (`runner_alive`), say so; otherwise join the approval the same
+    /// request waits for, if any; otherwise reserve the request for this
+    /// run. A row held by a runner that is gone is taken over.
     #[allow(clippy::too_many_arguments)]
     pub fn start_run(
         &self,
@@ -66,12 +72,10 @@ impl ApprovalQueueRuntime {
         let now = now_ms();
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
-        if let Some(id) = join_tx(&tx, tenant_id, requester, request, trace_id, now)? {
-            tx.commit().map_err(sqlite_error)?;
-            drop(conn);
-            let record = self.get(&id)?.ok_or_else(|| RuntimeError::Other(format!("approval `{id}` not found")))?;
-            return Ok(RunStartFound::Joined(record));
-        }
+        // A run that holds the request is waited for first, even when the
+        // approval it reached already waits: until that run is answered,
+        // its request is not held with its record, and a request that
+        // joined now would be held in its place, with none.
         let held: Option<(String, i64)> = tx
             .query_row(
                 "select runner, since_ms from approval_requests_running where tenant_id = ?1 and request = ?2",
@@ -84,6 +88,14 @@ impl ApprovalQueueRuntime {
             if runner_alive(&holder) {
                 return Ok(RunStartFound::Running { runner: holder, since_ms: since_ms.max(0) as u64 });
             }
+        }
+        if let Some(id) = join_tx(&tx, tenant_id, requester, request, trace_id, now)? {
+            // A row left by a runner that is gone goes with the join.
+            tx.execute("delete from approval_requests_running where tenant_id = ?1 and request = ?2", params![tenant_id, request]).map_err(sqlite_error)?;
+            tx.commit().map_err(sqlite_error)?;
+            drop(conn);
+            let record = self.get(&id)?.ok_or_else(|| RuntimeError::Other(format!("approval `{id}` not found")))?;
+            return Ok(RunStartFound::Joined(record));
         }
         tx.execute(
             "insert or replace into approval_requests_running (tenant_id, request, runner, run, since_ms) values (?1, ?2, ?3, ?4, ?5)",

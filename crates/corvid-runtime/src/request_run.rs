@@ -143,6 +143,11 @@ mod tests {
         assert!(matches!(start(&second, &runner, None), RunStart::Wait), "the second waits while the first runs");
         let req = ApprovalRequest { label: "CheckAccount".into(), args: vec![] };
         let Err(RuntimeError::ApprovalQueued { approval_id }) = first.approve(&req).await else { panic!("queued") };
+        // The first has queued its approval but is not answered yet: its
+        // request is not held, so the second must not join yet, or it
+        // would be held in the first's place, without the first's record.
+        assert!(matches!(start(&second, &runner, None), RunStart::Wait), "the second waits until the first is answered");
+        assert_eq!(queue.asked_again(&approval_id).unwrap(), 0, "waiting is not asking again");
         drop(running);
         match start(&second, &runner, None) {
             RunStart::Stop(RuntimeError::ApprovalQueued { approval_id: joined }) => assert_eq!(joined, approval_id),
