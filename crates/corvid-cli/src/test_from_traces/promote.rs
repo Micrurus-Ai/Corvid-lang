@@ -1,12 +1,9 @@
 use corvid_driver::{
-    run_fresh_from_source_async, run_replay_from_source_with_builder_async, ReplayMode,
+    replay_runtime_builder, run_fresh_from_source_async, run_replay_from_source_with_builder_async,
+    ReplayMode,
 };
-use corvid_runtime::{
-    AnthropicAdapter, OpenAiAdapter, Runtime, StdinApprover, TraceHarnessMode, TraceHarnessRequest,
-    TraceHarnessRun,
-};
+use corvid_runtime::{TraceHarnessMode, TraceHarnessRequest, TraceHarnessRun};
 use std::path::Path;
-use std::sync::Arc;
 
 pub(super) async fn dispatch_harness_request(
     source_path: &Path,
@@ -42,7 +39,7 @@ async fn dispatch_record_current(
     trace_path: &Path,
     emit_dir: &Path,
 ) -> Result<TraceHarnessRun, corvid_runtime::RuntimeError> {
-    let base_builder = default_runtime_builder();
+    let base_builder = runtime_builder_for(source_path, trace_path)?;
     let emitted = run_fresh_from_source_async(trace_path, source_path, emit_dir, base_builder)
         .await
         .map_err(|err| corvid_runtime::RuntimeError::ReplayTraceLoad {
@@ -64,7 +61,7 @@ async fn dispatch_replay(
     trace_path: &Path,
     mode: ReplayMode,
 ) -> Result<TraceHarnessRun, corvid_runtime::RuntimeError> {
-    let base_builder = default_runtime_builder();
+    let base_builder = runtime_builder_for(source_path, trace_path)?;
     let outcome =
         run_replay_from_source_with_builder_async(trace_path, source_path, mode, base_builder)
             .await
@@ -99,16 +96,16 @@ async fn dispatch_replay(
     })
 }
 
-fn default_runtime_builder() -> corvid_runtime::RuntimeBuilder {
-    let mut builder = Runtime::builder().approver(Arc::new(StdinApprover::new()));
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        builder = builder.default_model(&model);
-    }
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-        builder = builder.llm(Arc::new(AnthropicAdapter::new(key)));
-    }
-    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-        builder = builder.llm(Arc::new(OpenAiAdapter::new(key)));
-    }
-    builder
+/// The runtime every replay starts from ([`replay_runtime_builder`]), so
+/// a promoted or replayed trace reaches the models and recorded answers
+/// `corvid run` reaches. A project whose `answers` line cannot be read is
+/// reported against the trace being run.
+fn runtime_builder_for(
+    source_path: &Path,
+    trace_path: &Path,
+) -> Result<corvid_runtime::RuntimeBuilder, corvid_runtime::RuntimeError> {
+    replay_runtime_builder(source_path).map_err(|err| corvid_runtime::RuntimeError::ReplayTraceLoad {
+        path: trace_path.to_path_buf(),
+        message: format!("{err:#}"),
+    })
 }

@@ -38,7 +38,7 @@ use anyhow::{anyhow, Context, Result};
 use corvid_ir::{IrAgent, IrFile, IrType};
 use corvid_resolve::DefId;
 use corvid_runtime::{
-    load_dotenv_walking, AnthropicAdapter, OpenAiAdapter, ReplayDifferentialReport,
+    load_dotenv_walking, ReplayDifferentialReport,
     ReplayMutationReport, Runtime, RuntimeBuilder, StdinApprover,
 };
 use corvid_trace_schema::{read_events_from_path, validate_supported_schema, TraceEvent};
@@ -102,27 +102,45 @@ impl ReplayOutcome {
     }
 }
 
-/// Run `<trace>` against `<source>` in `<mode>`, using the default
-/// CLI-style runtime scaffolding: env-driven LLM adapters
-/// (`ANTHROPIC_API_KEY` / `OPENAI_API_KEY`), optional
-/// `CORVID_MODEL` default, and `StdinApprover`. For callers that
-/// need to inject mock adapters or other test-mode state, use
+/// The runtime every replay command starts from: a person at the
+/// terminal answers approvals, and model calls are answered the way
+/// `corvid run` answers them, by [`crate::apply_model_wiring`] with the
+/// project's recorded answers. So a replay reaches every provider and
+/// the recorded answers the run it replays could reach, and a provider
+/// added to `corvid run` reaches replay with it.
+///
+/// The `.env` files `corvid run` reads are read first, so the keys they
+/// hold are set before the providers are chosen. A project whose
+/// `answers` line cannot be read is refused by name, as `corvid run`
+/// refuses it.
+pub fn replay_runtime_builder(source_path: &Path) -> Result<RuntimeBuilder> {
+    load_replay_dotenv(source_path);
+    let answers = crate::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
+    let base = Runtime::builder().approver(Arc::new(StdinApprover::new()));
+    Ok(crate::apply_model_wiring(base, answers))
+}
+
+/// The `.env` walk `corvid run` makes: up from the source file, then up
+/// from the working directory.
+fn load_replay_dotenv(source_path: &Path) {
+    if let Some(parent) = source_path.parent() {
+        let _ = load_dotenv_walking(parent);
+    }
+    let _ = load_dotenv_walking(
+        &std::env::current_dir().unwrap_or_else(|_| Path::new(".").into()),
+    );
+}
+
+/// Run `<trace>` against `<source>` in `<mode>` on the runtime
+/// [`replay_runtime_builder`] makes. For callers that need to inject
+/// mock adapters or other test-mode state, use
 /// [`run_replay_from_source_with_builder`] directly.
 pub fn run_replay_from_source(
     trace_path: &Path,
     source_path: &Path,
     mode: ReplayMode,
 ) -> Result<ReplayOutcome> {
-    let mut base = Runtime::builder().approver(Arc::new(StdinApprover::new()));
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        base = base.default_model(&model);
-    }
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-        base = base.llm(Arc::new(AnthropicAdapter::new(key)));
-    }
-    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-        base = base.llm(Arc::new(OpenAiAdapter::new(key)));
-    }
+    let base = replay_runtime_builder(source_path)?;
     run_replay_from_source_with_builder(trace_path, source_path, mode, base)
 }
 
@@ -169,15 +187,10 @@ pub async fn run_replay_from_source_with_builder_async(
     mode: ReplayMode,
     base_builder: RuntimeBuilder,
 ) -> Result<ReplayOutcome> {
-    // Env discovery for API keys. Same walk-upward behavior as
-    // `corvid run` — honors `.env` files next to the source and at
-    // the cwd.
-    if let Some(parent) = source_path.parent() {
-        let _ = load_dotenv_walking(parent);
-    }
-    let _ = load_dotenv_walking(
-        &std::env::current_dir().unwrap_or_else(|_| Path::new(".").into()),
-    );
+    // The variables a run reads while it runs come from the same `.env`
+    // files as `corvid run`'s. A caller's builder may not have come from
+    // `replay_runtime_builder`, which reads them too.
+    load_replay_dotenv(source_path);
 
     // Load + schema-validate trace.
     let events = read_events_from_path(trace_path)
