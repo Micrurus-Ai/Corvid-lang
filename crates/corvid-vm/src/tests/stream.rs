@@ -244,6 +244,39 @@ agent fanout() -> Stream<Event>:
     assert_eq!(bodies, vec!["two", "one", "three"]);
 }
 
+/// `split_by` on a `Float` field groups by the value under `==`, not by a
+/// text of it: `0.0` and `-0.0` are equal, so they share one group, the
+/// same way a map holds them as one key.
+#[tokio::test]
+async fn split_by_a_float_field_groups_values_that_are_equal() {
+    let src = "\
+type Reading:
+    level: Float
+    label: String
+
+agent source() -> Stream<Reading>:
+    yield Reading(2.0, \"a\")
+    yield Reading(0.0, \"b\")
+    yield Reading(2.5, \"c\")
+    yield Reading(0.0 * -1.0, \"d\")
+    yield Reading(2.0, \"e\")
+
+agent fanout() -> Stream<Reading>:
+    groups = source().split_by(\"level\")
+    for reading in merge(groups).ordered_by(\"fifo\"):
+        yield reading
+";
+    let ir = ir_of(src);
+    let rt = empty_runtime();
+    let stream = run_agent(&ir, "fanout", vec![], &rt).await.expect("run");
+    let items = collect_stream(stream).await.expect("collect");
+    let labels = items
+        .iter()
+        .map(|item| struct_string_field(item, "label"))
+        .collect::<Vec<_>>();
+    assert_eq!(labels, vec!["a", "e", "b", "d", "c"], "three groups: 2.0, then 0.0 with -0.0, then 2.5");
+}
+
 #[tokio::test]
 async fn stream_prompt_confidence_floor_breaches_mid_stream() {
     let src = "\
