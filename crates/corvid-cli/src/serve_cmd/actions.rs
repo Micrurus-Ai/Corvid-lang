@@ -128,11 +128,11 @@ pub(super) async fn answer_action(
         let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
         let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
             Ok(inputs) => inputs,
-            Err(refused) => return with_run_header(state, &opened, super::run_route::refused_in_run(&opened, refused).await),
+            Err(refused) => return refused_call(state, &opened, refused).await,
         };
         let surface = serde_json::json!({ "surface": "assistant", "mode": "allow", "delegation": grant.id, "label": grant.label });
         if endpoint.durable && !super::action_runs::prefers_async(headers) {
-            return with_run_header(state, &opened, super::action_runs::respond_async_required(endpoint));
+            return refused_call(state, &opened, super::action_runs::respond_async_required(endpoint)).await;
         }
         let actor = enforced.actor.id.clone();
         return answered_once(state, endpoint, Some(&actor), headers, body, opened, |opened| async move {
@@ -162,12 +162,12 @@ pub(super) async fn answer_action(
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
     let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
-        Err(refused) => return with_run_header(state, &opened, super::run_route::refused_in_run(&opened, refused).await),
+        Err(refused) => return refused_call(state, &opened, refused).await,
     };
     // A durable action can wait hours, so it is called only for a run
     // receipt (durable action runs DR-1).
     if endpoint.durable && !super::action_runs::prefers_async(headers) {
-        return with_run_header(state, &opened, super::action_runs::respond_async_required(endpoint));
+        return refused_call(state, &opened, super::action_runs::respond_async_required(endpoint)).await;
     }
     let actor = enforced.as_ref().map(|enforced| enforced.actor.id.clone());
     answered_once(state, endpoint, actor.as_deref(), headers, body, opened, |opened| async move {
@@ -185,6 +185,13 @@ pub(super) async fn answer_action(
 /// server's route table names it: `POST /actions/<name>`.
 fn action_label(endpoint: &ActionEndpoint) -> String {
     format!("POST {}", endpoint.path)
+}
+
+/// A call refused in its run `opened` before the action ran: the run ends
+/// with its status and public error code, and nothing the call sent
+/// (`run_route::refused_in_run`), and the answer names the run.
+async fn refused_call(state: &Arc<ServeState>, opened: &corvid_driver::Runtime, refusal: Response) -> Response {
+    with_run_header(state, opened, super::run_route::refused_in_run(opened, refusal).await)
 }
 
 use corvid_public_json::action_input_refusals::{self as refusals, IDEMPOTENCY_KEY};
@@ -222,19 +229,22 @@ where
         (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response()
     };
     let Some(calls) = &state.answered_calls else {
-        return with_run_header(state, &opened, refuse(StatusCode::BAD_REQUEST, refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1.into()));
+        return refused_call(state, &opened, refuse(StatusCode::BAD_REQUEST, refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1.into())).await;
     };
     // A stream is sent as it is made, and is not kept to be sent again, so
     // a keyed call to an action that answers one is refused before it runs
     // or is admitted, in the words a built server refuses it with.
     if endpoint.streams {
-        return with_run_header(state, &opened, refused(RetryRefusal::KeyOnAStream));
+        return refused_call(state, &opened, refused(RetryRefusal::KeyOnAStream)).await;
     }
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let call = match calls.admit(actor, &endpoint.name, key.as_bytes(), content_type, body, corvid_runtime::tracing::now_ms()) {
         Ok(corvid_runtime::answered_calls::Admitted::First(call)) => call,
+        // A kept answer is given again, not refused, whatever it says.
         Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return with_run_header(state, &opened, replayed(kept)),
-        Err(refusal) => return with_run_header(state, &opened, refused(refusal)),
+        // A store that failed answers 500, which is not a refusal and is
+        // recorded as none.
+        Err(refusal) => return refused_call(state, &opened, refused(refusal)).await,
     };
     let answer = run(opened).await;
     let (parts, response_body) = answer.into_parts();
