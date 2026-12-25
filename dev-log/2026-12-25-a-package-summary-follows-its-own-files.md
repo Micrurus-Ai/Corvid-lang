@@ -41,8 +41,11 @@ The registry also could not carry a second file: `corvid package publish` wrote 
 In WSL, sharing a cargo target directory with other sessions.
 
 - `cargo test -p corvid-driver --test package_summary_follows_its_own_files`: 6 passed. All 6 failed with the source changes reversed (`git apply -R`): the published and added summaries did not say `clerk` needs a person or costs $0.50, the policy did not refuse, and the escaping, unpinned and `corvid://` imports were not refused.
+  One of them also loads the installed package from a program in the project through its lock: the entry and its second file both load.
 - `cargo test -p corvid-driver --test module_summary_follows_calls`: 5 passed.
-- `cargo test -p corvid-driver --lib package`: 33 passed.
+- `cargo test -p corvid-driver --lib -- package modules summary`: 50 passed.
+- `cargo check --workspace --tests`: no errors or warnings.
+- Not run locally: the full test suite; CI runs it (`full-ci`).
 
 ## Not tested
 
