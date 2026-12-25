@@ -1565,7 +1565,7 @@ mod tests {
                 replay.replay_tool_call("fetch", &[serde_json::json!(bearer)]).unwrap();
                 replay.secret_scrub_warnings()
             });
-            assert_eq!(warnings.len(), 1, "one warning for the one served result: {warnings:?}");
+            assert_eq!(warnings.len(), 1, "one warning for the one served result");
             assert!(warnings[0].contains("tool `fetch`"), "the warning names the tool");
             assert!(warnings[0].contains("can differ"), "the warning says the replay can differ");
             assert!(
@@ -1599,7 +1599,7 @@ mod tests {
             assert_eq!(served, serde_json::json!({ "echo": "you sent nothing" }));
             replay.secret_scrub_warnings()
         });
-        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(warnings.is_empty(), "a result without a secret gives no warning");
     }
 
     /// Redacting the record does not loosen the comparison: a recorded

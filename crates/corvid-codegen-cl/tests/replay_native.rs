@@ -670,8 +670,8 @@ async fn a_replayed_result_whose_secret_was_replaced_warns_on_both_engines() {
         matches!(&replayed, Ok(Value::String(text)) if &**text == "hi <redacted>"),
         "the interpreter's replay is served the recorded text"
     );
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    assert!(warnings[0].contains("tool `greet_string`"), "{}", warnings[0]);
+    assert_eq!(warnings.len(), 1, "one warning for the one served result");
+    assert!(warnings[0].contains("tool `greet_string`"), "the warning names the tool");
     assert!(warnings.iter().all(|warning| !warning.contains(SERVED_SECRET)), "a warning printed the secret");
 
     let tmp = tempfile::tempdir().unwrap();
