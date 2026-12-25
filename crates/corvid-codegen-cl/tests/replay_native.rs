@@ -629,3 +629,67 @@ fn a_native_parallel_block_records_and_replays() {
     assert_eq!(recorded.stdout, replayed.stdout);
     assert_eq!(shape, normalize_trace(&replay_trace));
 }
+
+/// A made-up secret for the test below, set in the environment under a
+/// name no other test reads.
+const SERVED_SECRET_VAR: &str = "CORVID_REPLAY_NATIVE_SERVED_API_KEY";
+const SERVED_SECRET: &str = "fake-served-secret-456";
+
+/// A tool result that held an environment secret is recorded with
+/// `<redacted>` in its place. Replay serves that recorded text, which
+/// differs from what the live run received, so the interpreter and a
+/// built binary each warn once, naming the tool, and neither prints the
+/// secret.
+#[tokio::test]
+async fn a_replayed_result_whose_secret_was_replaced_warns_on_both_engines() {
+    let ir = ir_of(REPLAYED_FAILURE_SRC);
+    let trace_dir = tempfile::tempdir().unwrap();
+    std::env::set_var(SERVED_SECRET_VAR, SERVED_SECRET);
+    let record = Runtime::builder()
+        .tool("greet_string", |_args| async move { Ok(json!(format!("hi {SERVED_SECRET}"))) })
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .trace_to(trace_dir.path())
+        .build();
+    let recorded = run_agent(&ir, entry_name(&ir), vec![], &record).await.expect("interpreter run");
+    assert!(
+        matches!(&recorded, Value::String(text) if text.contains(SERVED_SECRET)),
+        "the live run receives the real result"
+    );
+    let trace_path = record.tracer().path().to_path_buf();
+    drop(record);
+    assert!(!std::fs::read_to_string(&trace_path).unwrap().contains(SERVED_SECRET), "the trace holds the secret");
+
+    let replay = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .replay_from(&trace_path)
+        .build();
+    let replayed = run_agent(&ir, entry_name(&ir), vec![], &replay).await;
+    let warnings = replay.replay_secret_scrub_warnings();
+    std::env::remove_var(SERVED_SECRET_VAR);
+    assert!(
+        matches!(&replayed, Ok(Value::String(text)) if &**text == "hi <redacted>"),
+        "the interpreter's replay is served the recorded text"
+    );
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("tool `greet_string`"), "{}", warnings[0]);
+    assert!(warnings.iter().all(|warning| !warning.contains(SERVED_SECRET)), "a warning printed the secret");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let produced = build_native_to_disk(&ir, "corvid_replay_native", &tmp.path().join("served"), &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let native_trace = tmp.path().join("native-replay.jsonl");
+    let native = Command::new(&produced)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_REPLAY_TRACE_PATH", &trace_path)
+        .env(SERVED_SECRET_VAR, SERVED_SECRET)
+        .output()
+        .expect("run native binary");
+    let stdout = String::from_utf8_lossy(&native.stdout);
+    let stderr = String::from_utf8_lossy(&native.stderr);
+    let native_wrote = std::fs::read_to_string(&native_trace).unwrap_or_default();
+    let leaked = [&*stdout, &*stderr, &native_wrote].iter().any(|text| text.contains(SERVED_SECRET));
+    assert!(!leaked, "the built program's replay printed or recorded the secret");
+    assert!(native.status.success(), "native replay failed");
+    assert_eq!(stdout.trim(), "hi <redacted>", "the built program is served the recorded text");
+    assert_eq!(stderr.matches("warning: replaying tool `greet_string`").count(), 1, "the built program warns once");
+}

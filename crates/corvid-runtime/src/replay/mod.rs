@@ -138,8 +138,8 @@ pub struct ReplaySource {
     /// B06 — the recording's tz database, for warnings at zone-dependent
     /// operations whose rules may have changed since.
     zone_rules: ReplayZoneRules,
-    /// Warnings for substituted tool results whose record had a
-    /// secret's text scrubbed.
+    /// Warnings for substituted tool and prompt results whose record had
+    /// a secret's text scrubbed or replaced by `<redacted>`.
     scrubbed_results: ReplayScrubbedResults,
     /// Warnings for `random_token` calls replay re-drew, because the
     /// trace never holds a token.
@@ -1058,6 +1058,7 @@ impl ReplaySource {
 
         match &self.mode {
             ReplayMode::Substitute => {
+                self.scrubbed_results.warn_if_redacted("prompt", prompt, &recorded_result);
                 let mut resp = LlmResponse::new(recorded_result, TokenUsage::default());
                 resp.chunk_boundaries = replayed_chunk_boundaries;
                 Ok(resp)
@@ -1074,7 +1075,10 @@ impl ReplaySource {
                 }
                 Ok(live)
             }
-            ReplayMode::Mutation(_) => Ok(LlmResponse::new(recorded_result, TokenUsage::default())),
+            ReplayMode::Mutation(_) => {
+                self.scrubbed_results.warn_if_redacted("prompt", prompt, &recorded_result);
+                Ok(LlmResponse::new(recorded_result, TokenUsage::default()))
+            }
         }
     }
 
@@ -1532,6 +1536,70 @@ mod tests {
                 .complete_run(true, Some(&serde_json::json!(format!("done with {OLD_TRACE_SECRET}"))), None)
                 .unwrap();
         });
+    }
+
+    /// A served tool result whose secret the trace replaced differs from
+    /// what the live run received, so replay says so once, naming the
+    /// tool, and the warning never holds the secret. Both a trace written
+    /// today (the secret already `<redacted>` on disk) and one written by
+    /// an earlier release (the secret replaced when it is loaded) warn.
+    #[test]
+    fn a_served_result_whose_secret_was_replaced_warns_naming_the_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.jsonl");
+        let bearer = format!("Bearer {OLD_TRACE_SECRET}");
+        write_trace_with_raw_secret(&old, &bearer);
+        let today = dir.path().join("today.jsonl");
+        let mut redaction = crate::redact::RedactionSet::empty();
+        redaction.add(OLD_TRACE_SECRET);
+        let events = corvid_trace_schema::read_events_from_path(&old).unwrap();
+        let events: Vec<TraceEvent> = events.into_iter().map(|event| redaction.redact_event(event)).collect();
+        write_events_to_path(&today, &events).unwrap();
+        let on_disk = std::fs::read_to_string(&today).unwrap();
+        assert!(!on_disk.contains(OLD_TRACE_SECRET), "the trace written today holds the secret");
+
+        for path in [&old, &today] {
+            let warnings = with_old_trace_secret_set(|| {
+                let replay = ReplaySource::from_path(path).unwrap();
+                replay.prepare_run("main", &[serde_json::json!(OLD_TRACE_SECRET)]).unwrap();
+                replay.replay_tool_call("fetch", &[serde_json::json!(bearer)]).unwrap();
+                replay.secret_scrub_warnings()
+            });
+            assert_eq!(warnings.len(), 1, "one warning for the one served result: {warnings:?}");
+            assert!(warnings[0].contains("tool `fetch`"), "the warning names the tool");
+            assert!(warnings[0].contains("can differ"), "the warning says the replay can differ");
+            assert!(
+                warnings.iter().all(|warning| !warning.contains(OLD_TRACE_SECRET)),
+                "a warning printed the secret"
+            );
+        }
+    }
+
+    /// A served result that held no secret gives no warning.
+    #[test]
+    fn a_served_result_without_a_secret_does_not_warn() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plain.jsonl");
+        write_trace_with_raw_secret(&path, "Bearer public-value");
+        let events: Vec<TraceEvent> = corvid_trace_schema::read_events_from_path(&path)
+            .unwrap()
+            .into_iter()
+            .map(|event| match event {
+                TraceEvent::ToolResult { ts_ms, run_id, tool, .. } => {
+                    TraceEvent::ToolResult { ts_ms, run_id, tool, result: serde_json::json!({ "echo": "you sent nothing" }) }
+                }
+                other => other,
+            })
+            .collect();
+        write_events_to_path(&path, &events).unwrap();
+        let warnings = with_old_trace_secret_set(|| {
+            let replay = ReplaySource::from_path(&path).unwrap();
+            replay.prepare_run("main", &[serde_json::json!(OLD_TRACE_SECRET)]).unwrap();
+            let served = replay.replay_tool_call("fetch", &[serde_json::json!("Bearer public-value")]).unwrap();
+            assert_eq!(served, serde_json::json!({ "echo": "you sent nothing" }));
+            replay.secret_scrub_warnings()
+        });
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     /// Redacting the record does not loosen the comparison: a recorded
