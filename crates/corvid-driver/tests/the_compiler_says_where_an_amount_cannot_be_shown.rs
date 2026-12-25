@@ -64,6 +64,18 @@ async fn the_fixes_the_messages_name_run_on_both_engines() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_amount_chosen_or_opened_from_ruled_amounts_has_no_warning_and_runs_on_both_engines() {
+    // Chosen by an `if`, and opened from an `Option` by a pattern: the
+    // compiler follows the places through both, so nothing is said.
+    let chosen = program(
+        "agent shown(i: Invoice) -> String:\n    fee: Decimal = i.amount if i.amount > 10.00 else 0.00\n    maybe = Some(i.amount)\n    opened = match maybe:\n        Some(amount) -> amount\n        None -> 0.00\n    return fee.format_currency(\"USD\", \"en-US\") + \" \" + opened.format_currency(\"USD\", \"en-US\")\n",
+        "1.50",
+    );
+    assert_eq!(codes(&chosen), (true, vec![]));
+    assert_eq!(both_engines(&chosen).await, Ok("$12.50 $12.50".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_amount_nothing_bounds_is_a_warning_and_still_runs() {
     let body = "agent shown(i: Invoice) -> String:\n    return i.loose.format_currency(\"USD\", \"en-US\")\n";
     assert_eq!(codes(&program(body, "1.50")), (true, vec!["W0501"]));

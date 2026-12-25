@@ -183,6 +183,79 @@ fn a_currency_chosen_at_run_time_fits_an_amount_rounded_to_its_own_places() {
     );
 }
 
+/// A table whose amounts are ruled, for the totals a query gives.
+const SPENDING: &str = "
+database money:
+    engine: sqlite
+    location: \"money.sqlite\"
+
+table Expense in money:
+    key id: Int numbered
+    category: String
+    amount: Decimal where at_most_places(2)
+    rate: Decimal where at_most_places(4)
+";
+
+#[test]
+fn a_total_of_a_ruled_column_has_at_most_the_columns_places() {
+    // The sum of amounts of at most two places has at most two; no rows
+    // give zero, which has none.
+    fits(&format!(
+        "{SPENDING}\nagent main() -> String:\n    return Expense.all().sum(e -> e.amount).format_currency(\"USD\", \"en-US\")\n"
+    ));
+    fits(&format!(
+        "{SPENDING}\nagent main() -> String:\n    total = Expense.where(e -> e.category == \"food\").sum(e -> e.amount)\n    return total.format_currency(\"USD\", \"en-US\")\n"
+    ));
+    // Each group's total, read from the map and opened.
+    fits(&format!(
+        "{SPENDING}\nagent main() -> String:\n    return match Expense.all().sum_by(e -> e.category, e -> e.amount)[\"food\"]:\n        Some(total) -> total.format_currency(\"USD\", \"en-US\")\n        None -> \"none\"\n"
+    ));
+    // A column of four places is still not known to fit two.
+    not_known(&format!(
+        "{SPENDING}\nagent main() -> String:\n    return Expense.all().sum(e -> e.rate).format_currency(\"USD\", \"en-US\")\n"
+    ));
+}
+
+#[test]
+fn the_least_or_greatest_of_a_ruled_column_has_its_places() {
+    fits(&format!(
+        "{SPENDING}\nagent main() -> String:\n    return match Expense.all().max(e -> e.amount):\n        Some(most) -> most.format_currency(\"USD\", \"en-US\")\n        None -> \"none\"\n"
+    ));
+    fits(&format!(
+        "{SPENDING}\nagent main() -> String:\n    least = Expense.all().min(e -> e.amount)\n    return match least:\n        Some(amount) -> amount.format_currency(\"USD\", \"en-US\")\n        None -> \"none\"\n"
+    ));
+}
+
+#[test]
+fn a_choice_between_amounts_has_the_places_of_either() {
+    // Two places or three: not known, and never an error.
+    assert_eq!(
+        not_known("agent main(urgent: Bool) -> String:\n    fee: Decimal = 1.25 if urgent else 0.125\n    return fee.format_currency(\"USD\", \"en-US\")\n"),
+        [(Some("fee".to_string()), "USD".to_string())]
+    );
+    // Four places either way: always too many.
+    assert_eq!(
+        never_fits("agent main(urgent: Bool) -> String:\n    fee: Decimal = 1.2500 if urgent else 0.1250\n    return fee.format_currency(\"USD\", \"en-US\")\n"),
+        (4, "USD".to_string(), 2)
+    );
+    // Two ruled amounts, or a whole number.
+    fits("agent main(a: Invoice, b: Invoice, pick: Int) -> String:\n    chosen = match pick:\n        1 -> a.amount\n        2 -> b.amount\n        _ -> 0\n    return chosen.format_currency(\"USD\", \"en-US\")\n");
+}
+
+#[test]
+fn an_amount_opened_from_an_option_has_the_places_of_the_amount_inside() {
+    fits("agent main(i: Invoice) -> String:\n    maybe = Some(i.amount)\n    return match maybe:\n        Some(amount) -> amount.format_currency(\"USD\", \"en-US\")\n        None -> \"none\"\n");
+    // With a default of its own.
+    fits("agent main(i: Invoice, has: Bool) -> String:\n    maybe = Some(i.amount) if has else None\n    shown = match maybe:\n        Some(amount) -> amount\n        None -> 0.00\n    return shown.format_currency(\"USD\", \"en-US\")\n");
+    // Opened with `?`.
+    fits("agent shown(i: Invoice) -> Option<String>:\n    maybe = Some(i.amount)\n    amount = maybe?\n    return Some(amount.format_currency(\"USD\", \"en-US\"))\n");
+    // An option of an unruled amount stays not known.
+    not_known("agent main(i: Invoice) -> String:\n    return match Some(i.loose):\n        Some(amount) -> amount.format_currency(\"USD\", \"en-US\")\n        None -> \"none\"\n");
+    // A list is a shared cell that can change in place, so a read from a
+    // list held in a local is not followed.
+    not_known("agent main(i: Invoice) -> String:\n    amounts = [i.amount]\n    return match amounts.first():\n        Some(amount) -> amount.format_currency(\"USD\", \"en-US\")\n        None -> \"none\"\n");
+}
+
 #[test]
 fn the_messages_say_what_is_wrong_and_the_line_that_fixes_it() {
     let checked = check(&format!(
