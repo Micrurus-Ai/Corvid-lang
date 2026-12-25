@@ -123,10 +123,11 @@ fn held_alike(old: &Type, new: &Type) -> bool {
 }
 
 /// Rename in `block`, where `known` holds what is bound on entry. Returns
-/// the locals bound outside `block` that it gave another type, with their
-/// names, so the block around it can refuse a read of one after it.
+/// the locals it gave another type, with their names, so the block around
+/// it can refuse a read of one after it: a name lives for the whole body,
+/// so one first bound in `block` can be read after it too.
 fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &mut u32) -> Result<Vec<(LocalId, String)>, RetypedLocal> {
-    let mut retyped_outer = Vec::new();
+    let mut retyped = Vec::new();
     for at in 0..block.stmts.len() {
         let (before, after) = block.stmts.split_at_mut(at + 1);
         let stmt = &mut before[at];
@@ -144,9 +145,11 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                         if old.across_a_loop {
                             return Err(RetypedLocal { agent: String::new(), name: name.clone(), span: *span, inside_a_loop: true });
                         }
-                        if old.outer {
-                            retyped_outer.push((*local_id, name.clone()));
-                        }
+                        // The new local is named only later in this block.
+                        // A read after the block, whether the name was
+                        // bound before it or first bound in it, still names
+                        // the old one.
+                        retyped.push((*local_id, name.clone()));
                         let (from, to) = (*local_id, LocalId(*next));
                         *next += 1;
                         *local_id = to;
@@ -203,10 +206,12 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
             if read_after {
                 return Err(RetypedLocal { agent: String::new(), name, span: block.stmts[at].span(), inside_a_loop: false });
             }
-            if known.get(&local).is_some_and(|k| k.outer) {
-                retyped_outer.push((local, name));
+            // Bound before this block, or first bound in the nested one: a
+            // read after this block too would name the old local.
+            if known.get(&local).is_none_or(|k| k.outer) {
+                retyped.push((local, name));
             }
         }
     }
-    Ok(retyped_outer)
+    Ok(retyped)
 }
