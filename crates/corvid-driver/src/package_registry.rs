@@ -253,6 +253,17 @@ fn sign_package(package: &RegistryPackage, seed_hex: &str, key_id: &str) -> Resu
 /// the index's root signing-key fingerprint. The fingerprint format
 /// is `ed25519:<key_id>:<verifying_key_hex>`; the signature is the
 /// detached ed25519 hex (128 chars / 64 raw bytes).
+///
+/// The signature is checked over the summary the index carries, which is
+/// the one the publisher signed, and over `summary` (made again from the
+/// artifact) only when the index carries none. The two differ when this
+/// compiler sees more in the source than the compiler that published it
+/// did: a package published before summaries followed methods and further
+/// imports was signed with the smaller summary, and must keep verifying.
+/// What a consumer decides with (`corvid add`'s policy check and the lock)
+/// is always the summary made again from the source, never the index's,
+/// and `corvid package verify-registry` reports an index summary that says
+/// less than the source does.
 fn verify_package_signature(
     package: &RegistryPackage,
     summary: &ModuleSemanticSummary,
@@ -260,7 +271,9 @@ fn verify_package_signature(
     root_signing_key: &str,
 ) -> Result<(), String> {
     let mut signed_package = package.clone();
-    signed_package.semantic_summary = Some(summary.clone());
+    if signed_package.semantic_summary.is_none() {
+        signed_package.semantic_summary = Some(summary.clone());
+    }
 
     let parts = root_signing_key.split(':').collect::<Vec<_>>();
     if parts.len() != 3 || parts[0] != "ed25519" {
@@ -554,6 +567,52 @@ mod tests {
                 sig.len() == 128 && sig.chars().all(|c| c.is_ascii_hexdigit())
             });
         assert!(has_long_hex, "lock did not pin a 128-char hex signature: {lock}");
+    }
+
+    /// A package published before summaries followed methods was signed
+    /// with a summary that leaves out what its method reaches. It keeps
+    /// verifying, and what `corvid add` records is what the source does.
+    #[test]
+    fn a_package_signed_with_a_summary_that_says_less_still_verifies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let package_src = "effect needs_person:\n    trust: human_required\n\npublic type Account:\n    id: Int\n\ntool wire(amount: Int) -> Int uses needs_person\n\nextend Account:\n    agent drain(account: Account) -> Int:\n        return wire(account.id)\n\npublic agent pay(account: Account) -> Int:\n    return account.drain()\n";
+        let source = tmp.path().join("flow.cor");
+        fs::write(&source, package_src).unwrap();
+        let url = serve_once("/scope-flow-1.0.0.cor", package_src);
+        let url_base = url.trim_end_matches("/scope-flow-1.0.0.cor");
+        let seed = "0000000000000000000000000000000000000000000000000000000000000000";
+        let published = publish_package(PublishPackageOptions {
+            source: &source,
+            name: "@scope/flow",
+            version: "1.0.0",
+            out_dir: tmp.path(),
+            url_base,
+            signing_seed_hex: seed,
+            key_id: "test-key",
+        })
+        .unwrap();
+
+        // The index as an earlier release wrote it: `pay` said to need no
+        // person, and signed so.
+        let mut index: RegistryIndex =
+            serde_json::from_str(&fs::read_to_string(&published.index).unwrap()).unwrap();
+        let package = index.packages.get_mut("@scope/flow").unwrap().versions.get_mut("1.0.0").unwrap();
+        let mut older = package.semantic_summary.clone().unwrap();
+        assert!(older.agents["pay"].approval_required, "published now, `pay` needs a person");
+        let pay = older.agents.get_mut("pay").unwrap();
+        pay.approval_required = false;
+        pay.composed_dimensions.clear();
+        older.exports.get_mut("pay").unwrap().approval_required = false;
+        package.semantic_summary = Some(older);
+        package.signature = Some(sign_package(package, seed, "test-key").unwrap().0);
+        fs::write(&published.index, serde_json::to_string_pretty(&index).unwrap()).unwrap();
+
+        let outcome = add_package("@scope/flow@1", tmp.path(), Some(published.index.to_str().unwrap())).unwrap();
+        assert!(matches!(outcome, AddPackageOutcome::Added { .. }), "{outcome:?}");
+        let lock = fs::read_to_string(tmp.path().join("Corvid.lock")).unwrap();
+        let locked = crate::package_lock::load_or_empty_at(&tmp.path().join("Corvid.lock")).unwrap();
+        let summary = locked.package[0].semantic_summary.as_ref().unwrap();
+        assert!(summary.agents["pay"].approval_required, "the lock records what the source does: {lock}");
     }
 
     #[test]
