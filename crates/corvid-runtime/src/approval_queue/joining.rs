@@ -7,16 +7,15 @@
 //! approval is marked asked again, with an audit event of its own.
 //!
 //! A server asks before it runs the request's handler
-//! ([`ApprovalQueueRuntime::join_waiting`]), so a request asked again does
-//! none of the work before its `approve` a second time. The `approve`
-//! itself joins the same way (`create_or_join`), for two of the same
-//! request that both started before either was waiting. Both go through
-//! [`join_tx`], so the two cannot drift.
+//! (`crate::request_run::start`, through `ApprovalQueueRuntime::start_run`),
+//! so a request asked again does none of the work before its `approve` a
+//! second time. The `approve` itself joins the same way (`create_or_join`),
+//! for two of the same request that both started before either was waiting.
+//! Both go through [`join_tx`], so the two cannot drift.
 
 use super::audit::insert_audit_tx;
-use super::{sqlite_error, ApprovalQueueRecord, ApprovalQueueRuntime};
+use super::sqlite_error;
 use crate::errors::RuntimeError;
-use crate::tracing::now_ms;
 use rusqlite::{params, OptionalExtension};
 
 /// Join the approval that the request `request` waits for, in `tenant_id`
@@ -56,28 +55,4 @@ pub(super) fn join_tx(
     .map_err(sqlite_error)?;
     insert_audit_tx(tx, &id, tenant_id, requester, "asked_again", "pending", "pending", Some("the same request was asked again while it waited"), trace_id, at)?;
     Ok(Some(id))
-}
-
-impl ApprovalQueueRuntime {
-    /// If the request named `request` waits for approval in `tenant_id`,
-    /// join it as `requester` asking again, and return that approval;
-    /// otherwise change nothing and return `None`. A server calls this
-    /// before it runs the request, so a request asked again while it
-    /// waits runs nothing.
-    pub fn join_waiting(
-        &self,
-        tenant_id: &str,
-        requester: &str,
-        request: &str,
-        trace_id: &str,
-    ) -> Result<Option<ApprovalQueueRecord>, RuntimeError> {
-        let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
-        let Some(id) = join_tx(&tx, tenant_id, requester, request, trace_id, now_ms())? else {
-            return Ok(None);
-        };
-        tx.commit().map_err(sqlite_error)?;
-        drop(conn);
-        self.get(&id)?.map(Some).ok_or_else(|| RuntimeError::Other(format!("approval `{id}` not found")))
-    }
 }
