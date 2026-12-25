@@ -128,6 +128,7 @@ pub mod lineage_incidents;
 pub mod lineage_redact;
 pub mod lineage_render;
 pub mod lineage_trace;
+pub mod refused_request;
 pub mod budget;
 pub mod parallel_events;
 pub mod parallel_group;
@@ -345,6 +346,7 @@ pub use lineage_redact::{
 };
 pub use lineage_render::render_lineage_tree;
 pub use lineage_trace::{lineage_from_trace, ROUTE_REQUEST_EVENT};
+pub use refused_request::{record_refused_request, REQUEST_REFUSED_EVENT};
 pub use parallel_events::{PARALLEL_BRANCH_FINISHED, PARALLEL_BRANCH_STARTED, PARALLEL_OUTCOMES, PARALLEL_SCHEDULED};
 pub use llm::{
     anthropic::AnthropicAdapter,

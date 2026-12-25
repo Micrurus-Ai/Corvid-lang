@@ -105,8 +105,28 @@ pub(super) async fn run_route(
     if let Some(verified) = &verified_delivery {
         verified.record(&opened);
     }
-    let response = answer_in_run(&state, &meta, &opened, &named, &raw_query, &headers, body, enforced_actor, fetched_by_a_script).await;
+    let handler_started = std::sync::atomic::AtomicBool::new(false);
+    let response = answer_in_run(&state, &meta, &opened, &named, &raw_query, &headers, body, enforced_actor, fetched_by_a_script, &handler_started).await;
+    // A value refused before the handler started ends the run with what
+    // was refused and how, as on a built server.
+    let response = if !handler_started.load(std::sync::atomic::Ordering::Acquire) && response.status() == StatusCode::BAD_REQUEST {
+        record_refusal(&opened, response).await
+    } else {
+        response
+    };
     with_run_header(&state, &opened, response)
+}
+
+/// Record `response`, a refusal answered in the request's run `opened`, as
+/// the run's last event (`corvid_runtime::record_refused_request`), from
+/// the body it sends; the response goes out unchanged.
+async fn record_refusal(opened: &Runtime, response: Response) -> Response {
+    let (parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        return Response::from_parts(parts, axum::body::Body::empty());
+    };
+    corvid_runtime::record_refused_request(opened, parts.status.as_u16(), &bytes);
+    Response::from_parts(parts, axum::body::Body::from(bytes))
 }
 
 /// Read the request's path, query and body, and run the handler, in the
@@ -123,6 +143,7 @@ async fn answer_in_run(
     body: RouteRequestBody,
     enforced_actor: Option<EnforcedRouteActor>,
     fetched_by_a_script: bool,
+    handler_started: &std::sync::atomic::AtomicBool,
 ) -> Response {
     let lets_anyone_in = meta.policy.as_ref().is_some_and(|policy| !policy.requires_auth());
 
@@ -271,6 +292,7 @@ async fn answer_in_run(
         }
     }
 
+    handler_started.store(true, std::sync::atomic::Ordering::Release);
     let label = format!("{} {}", meta.method.as_str(), meta.route_path);
     let joined = joined_before_it_runs(state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args);
     let request_runtime = runtime_in_run(state, opened, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);

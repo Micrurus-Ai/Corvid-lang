@@ -298,12 +298,14 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
         "corvid serve records each verified check in the run that handles it, a body it then refuses included"
     );
     // The signed delivery whose body did not decode is a run of its own:
-    // its request and its check, and the handler never started.
+    // its request, its check, and its refusal by status and code (item
+    // 399), and the handler never started.
     assert_eq!(
         serve_not_handled,
         vec![vec![
             ("route.request".to_string(), serde_json::json!({ "method": "POST", "route": "/webhooks/stripe" })),
             ("webhook.verified".to_string(), verified("/webhooks/stripe", "stripe", None)),
+            ("request.refused".to_string(), serde_json::json!({ "status": 400, "error": "invalid_body" })),
         ]],
         "corvid serve records the signed delivery it refused for its body as a run"
     );
