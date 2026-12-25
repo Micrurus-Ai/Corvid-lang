@@ -141,30 +141,37 @@ pub(super) fn respond_async_required(endpoint: &ActionEndpoint) -> Response {
 /// inputs decoded, and answer `202` with its receipt. A run is bound to the
 /// person who starts it, so an action that runs without a sign-in has no one
 /// to bind it to, and is refused.
+///
+/// `opened` is the call's run, in which its input was read. A transient
+/// run goes on in it, and it ends with that run. A refusal, and a durable
+/// job's receipt, name it and end it; each run of a durable job is a run
+/// of its own.
 pub(super) fn start(
     state: &Arc<ServeState>,
     endpoint: &ActionEndpoint,
     enforced: Option<&EnforcedRouteActor>,
     inputs: Vec<Value>,
     trace: serde_json::Value,
+    opened: corvid_driver::Runtime,
 ) -> Response {
     let Some(enforced) = enforced else {
-        return refusal(
+        return super::with_run_header(state, &opened, refusal(
             StatusCode::BAD_REQUEST,
             "respond_async_needs_sign_in",
             format!("`{}` runs without a sign-in, so a run receipt would have no one to bind it to; call it without `Prefer: respond-async`", endpoint.name),
-        );
+        ));
     };
     let Some(action) = state.action_catalog.iter().find(|candidate| candidate.name == endpoint.name).cloned() else {
-        return refusal(StatusCode::NOT_FOUND, "unknown_action", format!("no action `{}`", endpoint.name));
+        return super::with_run_header(state, &opened, refusal(StatusCode::NOT_FOUND, "unknown_action", format!("no action `{}`", endpoint.name)));
     };
     // A durable action's run is a durable job (durable action runs DR-2);
     // startup guaranteed the queue exists for it.
     if action.durable {
-        return match &state.durable_runs {
+        let answer = match &state.durable_runs {
             Some(runs) => super::durable_runs::start(state, runs, &action, enforced, inputs, &trace),
             None => refusal(StatusCode::SERVICE_UNAVAILABLE, "durable_queue_unavailable", "this server keeps no durable runs".into()),
         };
+        return super::with_run_header(state, &opened, answer);
     }
     let id = format!("r{}", crate::serve_auth::pkce::random_token());
     let progress = RunProgress::new(id.clone());
@@ -186,7 +193,7 @@ pub(super) fn start(
     let enforced = enforced.clone();
     tokio::spawn(async move {
         let (response, ended) =
-            super::actions::run_admitted(&task_state, &action, Some(&enforced), inputs, trace, Some(progress.clone())).await;
+            super::actions::run_admitted(&task_state, &action, Some(&enforced), inputs, trace, Some(progress.clone()), opened).await;
         let (status, body) = reply_result(response).await;
         // A run asked to stop that did not finish first ends cancelled (cancel
         // a run CR-1); one that finished first keeps its result. The run's

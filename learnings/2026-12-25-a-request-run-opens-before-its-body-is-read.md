@@ -10,5 +10,5 @@ Unchanged:
 
 - A webhook delivery whose signature fails is not a run. It is one line in the day's record of refused deliveries.
 - A request refused by its route's `requires` policy is not a run on `corvid serve`.
-- An action call (`POST /actions/<name>`) whose input is refused is not yet a run on `corvid serve`. That is still to come.
+- An action call (`POST /actions/<name>`) whose input is refused is a run too, since the next change (see "A refused action input is a run on `corvid serve` too").
 - Neither server yet records an event saying why a refused run ended. A refused run is the one with no `RunStarted` event.

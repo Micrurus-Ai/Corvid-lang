@@ -9,7 +9,8 @@
 //! The same requests go to both servers. Each is answered alike, each
 //! answer names its run in `Corvid-Run`, and each server's traces hold
 //! the same runs: a refused request's run is its `route.request` and
-//! nothing the handler did.
+//! nothing the handler did. An action's call is held to the same rule:
+//! its run opens before its input is read.
 
 mod serve_support;
 
@@ -78,10 +79,10 @@ const REQUESTS: [(&str, &str, &str, &str); 5] = [
     ("a note", "POST", "/notes", r#"{"title":"Draft","pages":3}"#),
 ];
 
-/// What each request was answered: its status, its body, and whether the
-/// answer named a run.
-fn answers(port: u16) -> Vec<(&'static str, u16, serde_json::Value, bool)> {
-    REQUESTS
+/// What each of `requests` was answered: its status, its body, and
+/// whether the answer named a run.
+fn answers(port: u16, requests: &[(&'static str, &str, &str, &str)]) -> Vec<(&'static str, u16, serde_json::Value, bool)> {
+    requests
         .iter()
         .map(|(name, method, path, body)| {
             let (status, headers, value) = serve_support::request(port, method, path, body, &[]).expect("the server answers");
@@ -124,10 +125,10 @@ fn a_refused_request_is_a_run_on_both_servers() {
     let (serve_traces, built_traces) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
 
     let serve = served(dir.path(), serve_traces.path());
-    let from_serve = answers(serve.1);
+    let from_serve = answers(serve.1, &REQUESTS);
     drop(serve);
     let server = built(dir.path(), built_traces.path());
-    let from_built = answers(server.1);
+    let from_built = answers(server.1, &REQUESTS);
     drop(server);
 
     let expected = [
@@ -157,4 +158,60 @@ fn a_refused_request_is_a_run_on_both_servers() {
     expected_runs.sort_by_key(|run| format!("{run:?}"));
     assert_eq!(from_serve_runs, expected_runs, "corvid serve records each request as a run, a refused one too");
     assert_eq!(runs(built_traces.path()), from_serve_runs, "the built server records every request as corvid serve does");
+}
+
+const NOTE_ACTION: &str = r#"type Note:
+    title: String
+    pages: Int
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+
+action add_note(note: Note) -> String requires anyone:
+    return note.title
+"#;
+
+/// The calls to the action, by name: an input its types refuse, a body
+/// that is not JSON, and one that runs.
+const ACTION_CALLS: [(&str, &str, &str, &str); 3] = [
+    ("an input refused", "POST", "/actions/add_note", r#"{"title":"Draft","pages":"many"}"#),
+    ("an input not JSON", "POST", "/actions/add_note", "{not json"),
+    ("a note", "POST", "/actions/add_note", r#"{"title":"Draft","pages":3}"#),
+];
+
+/// An action's call is a run from the moment its caller is let in, so an
+/// input refused before the action runs is a run too, on both servers. A
+/// built server reads the input inside its run (`corvid_action_input`);
+/// `corvid serve` used to read it before opening the run, so a refused
+/// input left no run there and its answer named none.
+#[test]
+fn a_refused_action_input_is_a_run_on_both_servers() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), NOTE_ACTION).unwrap();
+    let (serve_traces, built_traces) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+
+    let serve = served(dir.path(), serve_traces.path());
+    let from_serve = answers(serve.1, &ACTION_CALLS);
+    drop(serve);
+    let server = built(dir.path(), built_traces.path());
+    let from_built = answers(server.1, &ACTION_CALLS);
+    drop(server);
+
+    let refused = &from_serve[0];
+    assert_eq!(refused.1, 400, "corvid serve, an input refused: {:?}", refused.2);
+    let not_json = &from_serve[1];
+    assert_eq!((not_json.1, not_json.2["error"].as_str()), (400, Some("invalid_json")), "corvid serve, an input not JSON: {:?}", not_json.2);
+    assert_eq!((from_serve[2].1, &from_serve[2].2), (200, &serde_json::json!("Draft")), "corvid serve runs a good call");
+    for (name, _, _, names_its_run) in &from_serve {
+        assert!(names_its_run, "corvid serve answered {name} without naming its run");
+    }
+    assert_eq!(from_built, from_serve, "the built server answers every call as corvid serve does");
+
+    let from_serve_runs = runs(serve_traces.path());
+    let request = vec![("route.request".to_string(), serde_json::json!({ "method": "POST", "route": "/actions/add_note" }))];
+    let refused_runs: Vec<_> = from_serve_runs.iter().filter(|(_, handled)| !handled).collect();
+    assert_eq!(refused_runs, [&(request.clone(), false), &(request.clone(), false)], "corvid serve records each refused call as a run holding its request: {from_serve_runs:?}");
+    assert_eq!(from_serve_runs.len(), 3, "corvid serve records each call as one run: {from_serve_runs:?}");
+    assert_eq!(runs(built_traces.path()), from_serve_runs, "the built server records every call as corvid serve does");
 }
