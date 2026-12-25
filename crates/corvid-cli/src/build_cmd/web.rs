@@ -97,6 +97,9 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
             }
         }
     }
+    // The author's handler file, before the generated component handlers are
+    // appended: what its warnings are shown against.
+    let authored_events = if events.is_file() { Some(fs::read_to_string(&events)?) } else { None };
     let mut first_component_line = 0;
     if !handlers.is_empty() {
         use std::io::Write;
@@ -141,6 +144,10 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
     }
     if events.is_file() {
         let build = corvid_driver::build_wasm_with_component_locations(&events, first_component_line, &component_locations)?;
+        if let Some(authored) = &authored_events {
+            let own = authored_warnings(&build.warnings, authored.len());
+            corvid_driver::show_warnings(&own, &root.join("src/events.cor"), authored);
+        }
         let (Some(js), Some(wasm)) = (build.js_loader_path, build.wasm_path) else {
             eprint!(
                 "{}",
@@ -199,6 +206,20 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
         .context("publish completed local web archive")?;
     println!("built: {} -> {}", entry.display(), output.display());
     Ok(0)
+}
+
+/// The warnings that point into the author's own `src/events.cor`. The
+/// generated component handlers are appended after the author's text, so a
+/// warning inside the first `authored_len` bytes reads the same against the
+/// author's file, and one past it points at code the author never wrote and
+/// is left out. A warning about a module the file imports carries its own
+/// source and is kept.
+fn authored_warnings(warnings: &[corvid_driver::Diagnostic], authored_len: usize) -> Vec<corvid_driver::Diagnostic> {
+    warnings
+        .iter()
+        .filter(|warning| warning.origin.is_some() || warning.span.end <= authored_len)
+        .cloned()
+        .collect()
 }
 
 pub(crate) fn collect(root: &Path, dir: &Path, extensions: &[&str], files: &mut Vec<PathBuf>) -> Result<()> {
