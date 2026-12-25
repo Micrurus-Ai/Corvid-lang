@@ -49,6 +49,7 @@ mod decimal;
 mod time;
 #[path = "interp/currency.rs"]
 mod currency;
+mod shown_rows;
 #[path = "interp/crypto.rs"]
 mod crypto;
 mod tensor;
@@ -937,6 +938,15 @@ impl<'ir> Interpreter<'ir> {
                 // sync helper.
                 {
                     use corvid_types::BuiltinMethodKind as Bmk;
+                    // A list drawn one row at a time: a row whose drawing
+                    // stops is given Corvid's mark in its place.
+                    if *kind == Bmk::ListShowEach {
+                        let calc = match args.first().map(|arg| &arg.kind) {
+                            Some(IrExprKind::Decl { name, .. }) => name.clone(),
+                            _ => "the row's calc".to_string(),
+                        };
+                        return self.eval_show_each(recv, arg_vals, &expr.ty, &calc, expr.span).await.map(ExprFlow::Value);
+                    }
                     if matches!(
                         kind,
                         Bmk::ListMap

@@ -72,6 +72,15 @@ fn value_of(ty: &Type, captured: &mut Vec<(String, Type)>) -> String {
 /// The program that calls `receiver.name(...)`, or why none can be
 /// written for it.
 fn probe(receiver: &Type, name: &str, params: &[Type], ret: &Type) -> Result<String, String> {
+    // `show_each` draws each item with a calc, named, that gives a view.
+    if name == "show_each" {
+        let Some(Type::Function { params: inputs, .. }) = params.first() else { return Err("`show_each` takes a function".into()) };
+        return Ok(format!(
+            "import \"std:ui\" use View\n\ntraces: none\n\ncalc draw(x: {}) -> View:\n    return View(\"a\")\n\nagent probe(r: {}) -> Int:\n    v = r.show_each(draw)\n    return 0\n\nagent main() -> Int:\n    return 0\n",
+            inputs[0].display_name(),
+            receiver.display_name()
+        ));
+    }
     let mut agent_params = vec![("r".to_string(), receiver.clone())];
     let mut captured = Vec::new();
     let mut args = Vec::new();

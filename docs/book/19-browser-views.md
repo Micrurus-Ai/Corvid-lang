@@ -396,6 +396,23 @@ calc reading_table(topic: String) -> View:
     return ui.table("Reading queue", ["Title", "Status"], [guide, notes])
 ```
 
+### Keep the page when one row cannot be drawn
+
+A row's drawing can stop: an amount with more places than its currency shows cannot be formatted, because formatting never rounds. In a list drawn with `map` or a `for` loop, that one row stops the whole page, for everyone who opens it. Draw the rows with `show_each` and a calc to keep the page:
+
+```corvid-fragment
+calc expense_row(e: Expense) -> List<View>:
+    return [ui.inline_text(e.what), ui.inline_text(e.amount.format_currency("USD", "en-US"))]
+
+agent expenses_page() -> String:
+    rows = Expense.all().take(200).show_each(expense_row)
+    return ui.page("Expenses", [ui.table("Expenses", ["What", "Amount"], rows)])
+```
+
+A row whose drawing stops is replaced, where it stands, by "This row could not be shown.", which `ui.table` draws as one cell across the table and a screen reader reads in the row's place. The rest of the page is drawn. The run's trace records a `row_not_shown` event with the row's place and why it stopped, and the server's log has one line; the person is shown neither the value nor the reason.
+
+The row is drawn by a calc, named, because a calc only computes: a row that stopped changed nothing. The calc gives a `View` or a table's row (`List<View>`). Showing part of a list is your decision, so a list drawn any other way still fails whole. `show_each` runs on `corvid serve` and `corvid run`; a built server refuses it by name until native code runs it.
+
 ### Arrange views
 
 Use layout functions to arrange any list of views. `ui.stack(content)` places children vertically. `ui.row(content)` places children horizontally and wraps to another line when needed. `ui.grid(content)` fits as many equal-width columns as the container allows, aiming for a minimum of 16rem per column. A narrower container gets a single column. All three preserve the order of their children and use a 1rem gap.

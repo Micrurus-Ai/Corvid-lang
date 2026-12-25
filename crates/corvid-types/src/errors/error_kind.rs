@@ -423,6 +423,12 @@ pub enum TypeErrorKind {
     /// `return status N <page>` whose page is a call of `std:ui`'s
     /// `redirect_page`: a refusal page stays where it is.
     RefusalPageMovesOn { code: i64, callee: String },
+    /// `items.show_each(draw)` whose `draw` is not the name of a `calc`:
+    /// a stop is caught only in code that changes nothing.
+    ShowEachNeedsCalc { given: &'static str },
+    /// `items.show_each(draw)` whose calc gives something that is not
+    /// drawn, a `View` or a table's row (`List<View>`).
+    ShowEachNeedsView { calc: String, gives: String },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -1047,6 +1053,8 @@ impl TypeErrorKind {
             Self::RefusalOutsidePage => "E0741",
             Self::RefusalPageNotText { .. } => "E0742",
             Self::RefusalPageMovesOn { .. } => "E0744",
+            Self::ShowEachNeedsCalc { .. } => "E0745",
+            Self::ShowEachNeedsView { .. } => "E0746",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1517,6 +1525,12 @@ impl TypeErrorKind {
             }
             Self::RefusalPageMovesOn { code, callee } => {
                 format!("this page refuses the request with status {code} and also moves the browser on with `{callee}`; a refusal page stays where it is")
+            }
+            Self::ShowEachNeedsCalc { given } => {
+                format!("`show_each` draws each row with a calc, named here, and this is {given}")
+            }
+            Self::ShowEachNeedsView { calc, gives } => {
+                format!("`show_each` draws each row as a `View` or a table's row (`List<View>`), and `{calc}` gives `{gives}`")
             }
             Self::ActorFromInput { place, at } => {
                 format!("a `Caller` cannot be part of {place}{at}: the sender could name any caller")
@@ -2530,6 +2544,12 @@ impl TypeErrorKind {
             Self::RefusalPageMovesOn { code, .. } => Some(format!(
                 "return the refusal without the move, or the move without a status: `return status {code} \"<h1>...</h1>\"` stays, and a page from `redirect_page` returned with no status moves the browser on"
             )),
+            Self::ShowEachNeedsCalc { .. } => Some(
+                "a row that stops is shown as \"This row could not be shown.\" only when drawing it changes nothing, so draw it with a calc and pass its name: `calc expense_row(e: Expense) -> List<View>` and `Expense.all().show_each(expense_row)`".into(),
+            ),
+            Self::ShowEachNeedsView { .. } => Some(
+                "`show_each` is for rows a page draws, so a missing one is marked where it stands; give `View` or `List<View>`, or use `map` for values that are not drawn".into(),
+            ),
             Self::ActorFromInput { .. } => Some(
                 "a `Caller` comes only from the verified session: give an action a `Caller` parameter of its own, or read `actor` in a route that requires a sign-in".into(),
             ),
