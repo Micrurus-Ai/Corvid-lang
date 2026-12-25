@@ -50,6 +50,6 @@ A built program stops through `corvid_runtime_fail(kind, line)` with no value an
 
 - `cargo test -p corvid-ast --lib float_arith`: the writing rule, its thresholds and the round trip.
 - `cargo test -p corvid-runtime --lib number_`: `float_to_int`, the sentence, `sqrt`'s sentence, and `to_string(1e300)` reading back through `parse_float`.
-- `corvid-codegen-cl --test parity`: `a_float_past_the_int_range_stops_every_conversion_with_one_sentence` (each of the four conversions, an arithmetic error with the same sentence on both engines), `a_large_or_small_float_is_written_short_and_reads_back_on_both_tiers`, `a_printed_float_keeps_its_point_and_a_large_one_is_short_on_both_tiers`, and the existing `float_stops` and `number_methods` tests with their sentences updated. The two new tests failed before the change.
+- **Not run here, run on CI:** `corvid-codegen-cl --test parity` `a_float_past_the_int_range_stops_every_conversion_with_one_sentence` (each of the four conversions, an arithmetic error with the same sentence on both engines), `a_large_or_small_float_is_written_short_and_reads_back_on_both_tiers`, `a_printed_float_keeps_its_point_and_a_large_one_is_short_on_both_tiers`, and the existing `float_stops` and `number_methods` tests with their sentences updated. Every native run in that suite refused to link locally (the shared target held a test-tools library built from another worktree, and the disk had no room for a separate target), so these were not seen to pass, or to fail before the change, on this machine.
 
-See the pull request for exactly which suites ran and which did not.
+Ran and passed locally: `corvid-ast --lib float_arith` (4), `corvid-runtime --lib number_` (11), `corvid-vm --lib` (345).
