@@ -129,6 +129,7 @@ impl<'a> Checker<'a> {
         }
 
         self.pattern_untrusted = outer_pattern;
+        self.note_amount_patterns(scrutinee, arms);
         // An arm that propagates a failure with `?` leaves the agent, so
         // what follows the `match` runs only because of what the value
         // said; otherwise the influence ends with the arms.

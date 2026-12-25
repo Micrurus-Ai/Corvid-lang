@@ -12,6 +12,16 @@
 //! - `a + b` and `a - b` have the larger of the two, `a * b` the two added,
 //!   which is what `corvid_decimal` gives, on both engines;
 //! - a local has what every value written to it can have;
+//! - a table's `sum` or `sum_by` of a column has at most what the column
+//!   allows (no rows give zero, which has none), and its `min` or `max`
+//!   what the column allows;
+//! - a choice between amounts, an `if ... else` or a `match`, has what any
+//!   of its arms can have;
+//! - `Some(x)` and `Ok(x)` hold what `x` has, and a name a pattern opens
+//!   one into, `Some(amount) -> ...`, or `x?`, has what is inside;
+//! - an item read from a list or map has what the list or map was made
+//!   from, when it is made where it is read: a list held in a local is a
+//!   shared cell that can change in place, so it is not followed;
 //! - anything else is not known.
 //!
 //! With a currency written in the source, an amount that always has more
@@ -30,8 +40,8 @@ use super::Checker;
 use crate::builtin_methods::{decimal_rounding_mode, number_literal_text};
 use crate::errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
 use crate::types::Type;
-use corvid_ast::{BinaryOp, Expr, Literal, Span, UnaryOp};
-use corvid_resolve::{Binding, LocalId};
+use corvid_ast::{BinaryOp, Expr, Literal, Pattern, Span, UnaryOp};
+use corvid_resolve::{Binding, BuiltIn, LocalId};
 use std::collections::{HashMap, HashSet};
 
 /// What the checker gathers on the way through a file.
@@ -52,6 +62,9 @@ pub(super) struct AmountFacts {
     /// The places a `Decimal` parameter's rule allows, `None` when it has
     /// no `at_most_places`.
     params: HashMap<LocalId, Option<u8>>,
+    /// The `Decimal` locals a `match` pattern opens out of its scrutinee,
+    /// `Some(amount) -> ...`, each with the scrutinee it opens.
+    opened: HashMap<LocalId, Expr>,
     /// Each `amount.format_currency(currency, locale)`.
     calls: Vec<FormatCall>,
 }
@@ -109,6 +122,21 @@ impl Places {
         Places { least: MAX_SCALE, most: Most::Known(0) }
     }
 
+    /// "Nothing yet" still, with no value to say anything from, is not
+    /// known.
+    fn settled(self) -> Places {
+        match self.most {
+            Most::Known(most) if self.least > most => Places::unknown(),
+            _ => self,
+        }
+    }
+
+    /// A total of any number of such amounts: at most the most of them,
+    /// and no rows give zero, which has no places.
+    fn total(self) -> Places {
+        Places { least: 0, most: self.most }
+    }
+
     /// One of the two: a local written twice has either value.
     fn either(self, other: Places) -> Places {
         Places { least: self.least.min(other.least), most: larger(self.most, other.most) }
@@ -162,6 +190,27 @@ fn is_decimal(ty: &Type) -> bool {
     }
 }
 
+/// A `Decimal`, or an `Option` or `Result` that holds one: values that
+/// never change once made, so a local of one has what was written to it.
+fn holds_decimal(ty: &Type) -> bool {
+    match without_wrappers(ty) {
+        Type::Decimal => true,
+        Type::Option(inner) | Type::Result(inner, _) => holds_decimal(inner),
+        _ => false,
+    }
+}
+
+/// The places a record's field allows, by its `at_most_places` rule.
+fn field_places(record: &corvid_ast::TypeDecl, field: &str) -> Places {
+    record
+        .fields
+        .iter()
+        .find(|f| f.name.name == field)
+        .and_then(|f| f.refinement.as_ref())
+        .and_then(corvid_ast::Refinement::decimal_places)
+        .map_or_else(Places::unknown, Places::at_most)
+}
+
 fn without_wrappers(ty: &Type) -> &Type {
     match ty {
         Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) => without_wrappers(inner),
@@ -177,6 +226,31 @@ fn literal_int(e: &Expr) -> Option<i64> {
         Expr::UnOp { op: UnaryOp::Neg, operand, .. } => literal_int(operand).map(|n| -n),
         Expr::UnOp { op: UnaryOp::Pos, operand, .. } => literal_int(operand),
         _ => None,
+    }
+}
+
+/// What a table's total, least or greatest of a column has: `sum` and
+/// `sum_by` add the column's values exactly, as `+` does, so a total has
+/// at most the column's places; `min` and `max` give one of its values.
+/// The column is found as the checker finds it, through
+/// [`crate::table_ops::query_column`].
+fn places_of_aggregate(query: &crate::table_ops::TableQuery<'_, '_>) -> Places {
+    use crate::table_ops::QueryAggregate;
+    let Some((aggregate, args)) = query.aggregate else { return Places::unknown() };
+    let column = match (aggregate, args) {
+        (QueryAggregate::Sum | QueryAggregate::Min | QueryAggregate::Max, [column])
+        | (QueryAggregate::SumBy, [_, column]) => column,
+        _ => return Places::unknown(),
+    };
+    let Expr::Lambda { params, body, .. } = column else { return Places::unknown() };
+    let Some(row) = params.first() else { return Places::unknown() };
+    let Some(name) = crate::table_ops::query_column(query.table, &row.name.name, body) else {
+        return Places::unknown();
+    };
+    let places = field_places(&query.table.record, &name);
+    match aggregate {
+        QueryAggregate::Min | QueryAggregate::Max => places,
+        _ => places.total(),
     }
 }
 
@@ -205,12 +279,12 @@ impl<'a> Checker<'a> {
     pub(super) fn note_amount_binding(&mut self, local: LocalId, value: &Expr, ty: &Type) {
         *self.amounts.writes.entry(local).or_default() += 1;
         self.amounts.named.insert(local);
-        if is_decimal(ty) {
+        if holds_decimal(ty) {
             self.amounts.bound.insert(local);
         }
         // A whole number or a currency named once is read through its
         // name: `places = euro.minor_digits()`, `euro: Currency = "EUR"`.
-        if is_decimal(ty) || matches!(without_wrappers(ty), Type::Int | Type::Currency) {
+        if holds_decimal(ty) || matches!(without_wrappers(ty), Type::Int | Type::Currency) {
             self.amounts.written.entry(local).or_default().push(value.clone());
         }
     }
@@ -226,7 +300,7 @@ impl<'a> Checker<'a> {
             return;
         }
         let ty = self.local_types.get(&local).cloned().unwrap_or(Type::Unknown);
-        if !is_decimal(&ty) {
+        if !holds_decimal(&ty) {
             return;
         }
         let written = match op {
@@ -234,6 +308,46 @@ impl<'a> Checker<'a> {
             Some(op) => Expr::BinOp { op, left: Box::new(target.clone()), right: Box::new(value.clone()), span },
         };
         self.amounts.written.entry(local).or_default().push(written);
+    }
+
+    /// A `match` has typed its arms: each `Decimal` name a pattern opens
+    /// out of the scrutinee has what is inside it. `Some(amount)` and
+    /// `Ok(amount)` open an `Option` or a `Result`; a bare name or `x @ ...`
+    /// binds the scrutinee itself. An `Err` holds something else, and is
+    /// not followed.
+    pub(super) fn note_amount_patterns(&mut self, scrutinee: &Expr, arms: &[corvid_ast::MatchArm]) {
+        for arm in arms {
+            self.note_amount_pattern(&arm.pattern, scrutinee, false);
+        }
+    }
+
+    fn note_amount_pattern(&mut self, pattern: &Pattern, scrutinee: &Expr, inside: bool) {
+        match pattern {
+            Pattern::Name { name, module: None, .. } => self.note_amount_opened(name, scrutinee),
+            Pattern::At { name, inner, .. } => {
+                if !inside {
+                    self.note_amount_opened(name, scrutinee);
+                }
+                self.note_amount_pattern(inner, scrutinee, inside);
+            }
+            Pattern::Variant { name, module: None, args, .. } if !inside && matches!(name.name.as_str(), "Some" | "Ok") => {
+                let opens = matches!(
+                    self.types.get(&scrutinee.span()).map(without_wrappers),
+                    Some(Type::Option(_) | Type::Result(_, _))
+                );
+                if let ([inner], true) = (args.as_slice(), opens) {
+                    self.note_amount_pattern(inner, scrutinee, true);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn note_amount_opened(&mut self, name: &corvid_ast::Ident, scrutinee: &Expr) {
+        let Some(Binding::Local(local)) = self.bindings.get(&name.span).cloned() else { return };
+        if self.local_types.get(&local).is_some_and(is_decimal) {
+            self.amounts.opened.insert(local, scrutinee.clone());
+        }
     }
 
     /// `amount.format_currency(currency, locale)`, judged once the whole
@@ -246,7 +360,7 @@ impl<'a> Checker<'a> {
     pub(super) fn check_amounts_fit_their_currency(&mut self) {
         let calls = std::mem::take(&mut self.amounts.calls);
         for call in &calls {
-            let places = self.places_of(&call.amount, &mut Walk::default());
+            let places = self.places_of(&call.amount, &mut Walk::default()).settled();
             let amount = written_path(&call.amount);
             match self.written_currency(&call.currency) {
                 Some(currency) => {
@@ -302,6 +416,12 @@ impl<'a> Checker<'a> {
                 .and_then(|text| corvid_decimal::Decimal::parse(&text).ok())
                 .map_or_else(Places::unknown, |value| Places::exactly(value.scale())),
             Expr::UnOp { op: UnaryOp::Neg | UnaryOp::Pos, operand, .. } => self.places_of(operand, walk),
+            // Lists joined: an item of either, not a sum of the two.
+            Expr::BinOp { op: BinaryOp::Add, left, right, .. }
+                if matches!(self.types.get(&left.span()).map(without_wrappers), Some(Type::List(_))) =>
+            {
+                self.places_of(left, walk).either(self.places_of(right, walk))
+            }
             Expr::BinOp { op: BinaryOp::Add | BinaryOp::Sub, left, right, .. } => {
                 self.places_of(left, walk).sum(self.places_of(right, walk))
             }
@@ -310,26 +430,63 @@ impl<'a> Checker<'a> {
             }
             Expr::Ident { name, .. } => match self.bindings.get(&name.span) {
                 Some(Binding::Local(local)) => self.places_of_local(*local, walk),
+                // `None` holds no amount: what it is chosen beside decides.
+                Some(Binding::BuiltIn(BuiltIn::None)) => Places::nothing_yet(),
                 _ => Places::unknown(),
             },
             Expr::FieldAccess { target, field, .. } => {
                 let Some(ty) = self.types.get(&target.span()) else { return Places::unknown() };
                 self.record_decl(without_wrappers(ty))
-                    .and_then(|record| record.fields.iter().find(|f| f.name.name == field.name))
-                    .and_then(|f| f.refinement.as_ref())
-                    .and_then(corvid_ast::Refinement::decimal_places)
-                    .map_or_else(Places::unknown, Places::at_most)
+                    .map_or_else(Places::unknown, |record| field_places(record, &field.name))
             }
-            Expr::Call { callee, args, .. } => match (callee.as_ref(), args.as_slice()) {
-                (Expr::FieldAccess { target, field, .. }, [places])
-                    if decimal_rounding_mode(&field.name).is_some()
-                        && (self.types.get(&target.span()).is_some_and(is_decimal)
-                            || matches!(target.as_ref(), Expr::BinOp { op: BinaryOp::Div, .. })) =>
-                {
-                    self.places_rounded_to(places)
-                }
+            // An `if ... else` is a `match` on the condition.
+            Expr::Match { arms, .. } => arms
+                .iter()
+                .map(|arm| self.places_of(&arm.body, walk))
+                .reduce(Places::either)
+                .unwrap_or_else(Places::unknown),
+            Expr::TryPropagate { inner, .. } => self.places_of(inner, walk),
+            // A list or map made where it is read; a local one is a shared
+            // cell that may have changed in place since it was made.
+            Expr::Index { target, .. } => match target.as_ref() {
+                target @ (Expr::List { .. } | Expr::MapLiteral { .. } | Expr::Call { .. }) => self.places_of(target, walk),
                 _ => Places::unknown(),
             },
+            Expr::List { items, .. } => {
+                items.iter().map(|item| self.places_of(item, walk)).reduce(Places::either).unwrap_or_else(Places::nothing_yet)
+            }
+            Expr::MapLiteral { entries, .. } => entries
+                .iter()
+                .map(|(_, value)| self.places_of(value, walk))
+                .reduce(Places::either)
+                .unwrap_or_else(Places::nothing_yet),
+            Expr::Call { callee, args, .. } => {
+                if let Expr::Ident { name, .. } = callee.as_ref() {
+                    match (self.bindings.get(&name.span), args.as_slice()) {
+                        (Some(Binding::BuiltIn(BuiltIn::Some | BuiltIn::Ok)), [value]) => {
+                            return self.places_of(value, walk)
+                        }
+                        // An `Err` holds no amount a pattern here opens.
+                        (Some(Binding::BuiltIn(BuiltIn::Err)), _) => return Places::nothing_yet(),
+                        _ => {}
+                    }
+                }
+                if let Some(query) =
+                    crate::table_ops::table_query_call(callee, args, self.file, self.symbols, self.bindings)
+                {
+                    return places_of_aggregate(&query);
+                }
+                match (callee.as_ref(), args.as_slice()) {
+                    (Expr::FieldAccess { target, field, .. }, [places])
+                        if decimal_rounding_mode(&field.name).is_some()
+                            && (self.types.get(&target.span()).is_some_and(is_decimal)
+                                || matches!(target.as_ref(), Expr::BinOp { op: BinaryOp::Div, .. })) =>
+                    {
+                        self.places_rounded_to(places)
+                    }
+                    _ => Places::unknown(),
+                }
+            }
             _ => Places::unknown(),
         }
     }
@@ -351,7 +508,9 @@ impl<'a> Checker<'a> {
         if let Some(done) = walk.done.get(&local) {
             return done.clone();
         }
-        let followed = self.amounts.params.contains_key(&local) || self.amounts.bound.contains(&local);
+        let followed = self.amounts.params.contains_key(&local)
+            || self.amounts.bound.contains(&local)
+            || self.amounts.opened.contains_key(&local);
         if !followed {
             return Places::unknown();
         }
@@ -363,6 +522,9 @@ impl<'a> Checker<'a> {
             let mut each = Vec::new();
             if let Some(rule) = self.amounts.params.get(&local) {
                 each.push(rule.map_or_else(Places::unknown, Places::at_most));
+            }
+            if let Some(scrutinee) = self.amounts.opened.get(&local) {
+                each.push(self.places_of(scrutinee, walk));
             }
             if let Some(values) = self.amounts.written.get(&local) {
                 for value in values {
