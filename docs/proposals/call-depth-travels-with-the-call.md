@@ -50,6 +50,16 @@ agent walk(n: Int) -> Int:        compiled:  walk(depth, n):
 
 Nothing a program or its data can depend on changes (`docs/stability.md`). The added argument is internal to a built program. A library's C ABI is unchanged, because the depth is added inside its wrapper.
 
+## Before building: what the measurement does not yet say
+
+The measurement was taken on macOS only. There, a Rust `thread_local!` is reached through the Mach-O thread-local lookup call on every access. A static Linux executable reads one at a fixed offset from the thread pointer, at almost no cost. So the 2.5 ns per call may be mostly a macOS cost. The design above touches every agent call and every runtime function that can call back into compiled code:
+
+- prompts with tools;
+- rule entries called while decoding;
+- a library's host calls, where the depth must be republished before the call or recursion through the host goes deeper than today.
+
+It is worth that reach only if the cost holds where most built servers run. **The first step is the same `fib(37)` measurement on x86_64 and aarch64 Linux.** If Linux shows no cost, the cheaper fix is on macOS alone: keep the count where one lookup per call serves both enter and leave. Readiness 322 stays open until that measurement is in.
+
 ## Slices
 
 1. Agents and direct calls, lifted arms, entry points, plus the per-thread value for library wrappers. Measure `fib(37)` again.
