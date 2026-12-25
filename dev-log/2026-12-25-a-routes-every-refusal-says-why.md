@@ -78,9 +78,10 @@ Run in WSL (Linux).
   then passing:
   - With neither fix, it failed on serve's 413 body (axum's plain text, not `body_too_large`).
   - With only the 413 fix, it failed on serve's runs: the 415's run held only `route.request`.
-- Passing with both fixes: all five tests of `a_refused_request_is_a_run_on_both_servers` and
+- Passing with both fixes, after merging `main`: all five tests of
+  `a_refused_request_is_a_run_on_both_servers`, `native_routes` (30) and
   `a_body_too_large_is_answered_not_cut_off` (1).
-- Not run: the rest of the `corvid-cli` suite (`native_routes` and `serve_smoke` among them),
+- Not run: the rest of the `corvid-cli` suite (`serve_smoke` among them),
   `cargo check --workspace`, the corpus gate, macOS and Windows. CI runs them.
 - The built half is not built here. It is the Mac session's, and the test marks it open.
 
