@@ -475,11 +475,16 @@ impl ActivityStore {
 
     /// A reversible action's run ended in success: keep the rows it
     /// changed on entry `id` and offer undo, unless it changed nothing or
-    /// wrote something undo cannot restore. Both servers call this once the
-    /// action answers.
+    /// wrote something undo cannot restore. A change undo cannot restore
+    /// says why on the entry, `{"available": false, "detail": ...}`, so the
+    /// person reads it there. Both servers call this once the action
+    /// answers.
     pub fn offer_undo(&self, id: &str, log: &crate::change_log::ChangeLog) -> Result<(), RuntimeError> {
+        if let Some(reason) = log.unrestorable() {
+            return self.set_undo(id, &serde_json::json!({ "available": false, "detail": reason }));
+        }
         let changes = log.net_changes();
-        if changes.is_empty() || log.unrestorable().is_some() {
+        if changes.is_empty() {
             return Ok(());
         }
         self.set_changes(id, &changes)?;

@@ -94,6 +94,36 @@ pub(super) async fn run_route(
         }
         None => None,
     };
+
+    // The request reached its handler's stage, so it is a run from here,
+    // as on a built server, whose runner opens the run before it reads the
+    // request's path, query or body: a value refused from here on is
+    // answered in that run, and its answer names the run in `Corvid-Run`.
+    // The check is the run's first event after its request.
+    let label = format!("{} {}", meta.method.as_str(), meta.route_path);
+    let opened = open_request_run(&state, &label);
+    if let Some(verified) = &verified_delivery {
+        verified.record(&opened);
+    }
+    let response = answer_in_run(&state, &meta, &opened, &named, &raw_query, &headers, body, enforced_actor, fetched_by_a_script).await;
+    with_run_header(&state, &opened, response)
+}
+
+/// Read the request's path, query and body, and run the handler, in the
+/// request's run `opened`. A refused value is answered here, as the
+/// handler's answer is; the caller names the run on either.
+#[allow(clippy::too_many_arguments)]
+async fn answer_in_run(
+    state: &Arc<ServeState>,
+    meta: &RouteMeta,
+    opened: &Runtime,
+    named: &[(String, String)],
+    raw_query: &str,
+    headers: &axum::http::HeaderMap,
+    body: RouteRequestBody,
+    enforced_actor: Option<EnforcedRouteActor>,
+    fetched_by_a_script: bool,
+) -> Response {
     let lets_anyone_in = meta.policy.as_ref().is_some_and(|policy| !policy.requires_auth());
 
     let types_by_id: HashMap<DefId, &IrType> =
@@ -242,13 +272,8 @@ pub(super) async fn run_route(
     }
 
     let label = format!("{} {}", meta.method.as_str(), meta.route_path);
-    let joined = joined_before_it_runs(&state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args);
-    let request_runtime = request_runtime(&state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);
-    // The check is the run's first event after its request, before
-    // anything the handler does, as on a built server.
-    if let Some(verified) = &verified_delivery {
-        verified.record(&request_runtime);
-    }
+    let joined = joined_before_it_runs(state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args);
+    let request_runtime = runtime_in_run(state, opened, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);
     // The page's refusal, when it was returned with one, comes back with
     // this request's own result, never through anything another request
     // could see. The same request already waiting is joined, and nothing
@@ -275,7 +300,7 @@ pub(super) async fn run_route(
     if let Some(posted) = posted_form {
         response.extensions_mut().insert(posted);
     }
-    with_run_header(&state, &request_runtime, response)
+    response
 }
 
 /// The runtime one request runs on. A signed-in request to a route or an
@@ -295,16 +320,26 @@ pub(super) fn request_runtime(
     label: String,
     args: &[Value],
 ) -> Runtime {
-    let runtime = approval_runtime(state, enforced, policy, label.clone(), args);
-    let Some(traces) = &state.request_traces else { return runtime };
-    let runtime = traces.record_run(&runtime);
-    let (method, route) = label.split_once(' ').unwrap_or(("", label.as_str()));
+    let opened = open_request_run(state, &label);
+    runtime_in_run(state, &opened, enforced, policy, label, args)
+}
+
+/// The request's run, opened as soon as the request reaches its handler's
+/// stage and before anything reads its path, query or body: the process
+/// runtime recording to a run of its own whose first event names the
+/// route, when the program records its requests, and the process runtime
+/// itself when it does not.
+pub(super) fn open_request_run(state: &ServeState, label: &str) -> Runtime {
+    let Some(traces) = &state.request_traces else { return state.runtime.clone() };
+    let runtime = traces.record_run(&state.runtime);
+    let (method, route) = label.split_once(' ').unwrap_or(("", label));
     runtime.emit_host_event(
         corvid_runtime::ROUTE_REQUEST_EVENT,
         serde_json::json!({ "method": method, "route": route }),
     );
     runtime
 }
+
 
 /// The response to a request, with its run id in `Corvid-Run` when the
 /// program records its requests.
@@ -377,8 +412,11 @@ pub(super) fn joined_before_it_runs(
     )))
 }
 
-fn approval_runtime(
+/// The runtime the handler runs on, recording to the request's run
+/// `opened` (see [`request_runtime`]).
+fn runtime_in_run(
     state: &ServeState,
+    opened: &Runtime,
     enforced: Option<&EnforcedRouteActor>,
     policy: Option<&corvid_ast::ApprovalSpec>,
     label: String,
@@ -388,12 +426,12 @@ fn approval_runtime(
         // What the request does before its first `approve` is recorded as
         // it goes, so each approval's run is served it and does none of it
         // again (`corvid_runtime::held_record`).
-        Some(approver) => state.runtime.with_approver(Arc::new(approver)).with_held_record(Arc::new(
+        Some(approver) => opened.with_approver(Arc::new(approver)).with_held_record(Arc::new(
             corvid_runtime::held_record::HeldRecord::first_run(
                 state.held_requests.call_records(),
                 corvid_runtime::held_record::fresh_key(),
             ),
         )),
-        None => state.runtime.clone(),
+        None => opened.clone(),
     }
 }

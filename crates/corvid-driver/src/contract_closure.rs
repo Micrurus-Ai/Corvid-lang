@@ -303,6 +303,7 @@ mod tests {
     fn ir_with(route: IrRoute, agents: Vec<IrAgent>) -> IrFile {
         IrFile {
             root_dir: None,
+            source_path: None,
             agent_sources: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),

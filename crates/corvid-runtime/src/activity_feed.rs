@@ -101,7 +101,9 @@ pub fn undo_requested(store: &ActivityStore, tenant_id: &str, actor_id: &str, id
         Err(error) => return Err(store_failure(error)),
     };
     if entry.undo != Some(json!({ "available": true })) {
-        return Err(not_undoable("this change cannot be undone, or already was"));
+        // The entry's own reason, when undo never could restore it.
+        let why = entry.undo.as_ref().filter(|undo| undo["available"] == json!(false)).and_then(|undo| undo["detail"].as_str());
+        return Err(not_undoable(why.unwrap_or("this change cannot be undone, or already was")));
     }
     Ok(entry.action)
 }

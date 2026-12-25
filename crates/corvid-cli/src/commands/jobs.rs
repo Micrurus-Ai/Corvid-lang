@@ -169,9 +169,12 @@ pub(crate) async fn job_worker(
     // never waits on the worker's terminal: an untrusted MCP server's call
     // answers the refusal that names the server and `trust = "autonomous"`,
     // and an `approve` is denied. Work that needs a person's yes is an
-    // action behind `@approval`, called by that person.
+    // action behind `@approval`, called by that person. For the same reason
+    // an `ask` or a `choose` in a job is refused by name, saying to ask in
+    // an action or give the job its answer when it is enqueued.
     let builder = corvid_runtime::Runtime::builder()
         .approver(Arc::new(corvid_runtime::approvals::ProgrammaticApprover::always_no()))
+        .human_interactor(Arc::new(corvid_runtime::human::NoOneToAsk::Job))
         .tool_registry(tools);
     // What the project's `corvid.toml` says the program may reach (the model
     // catalog, file root, HTTP allowlist, embedder and MCP servers), read by

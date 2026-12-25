@@ -114,6 +114,49 @@ impl HumanInteractor for StdinHumanInteractor {
     }
 }
 
+/// Where a run has no person to ask. Who would answer an `ask` or a
+/// `choose` is not there, so each is refused with
+/// [`RuntimeError::NoPersonToAsk`], naming why and what to do, and nothing
+/// reads a terminal nobody is at
+/// (`docs/proposals/a-job-runs-with-its-projects-settings.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoOneToAsk {
+    /// A durable job, run by `corvid jobs run` or `corvid schedule run`:
+    /// no one waits on it, and the worker's terminal belongs to whoever
+    /// started the worker.
+    Job,
+    /// A request `corvid serve` answers, or a durable run it started: the
+    /// caller is at a page or a client, not at the server's terminal.
+    ServedRequest,
+}
+
+impl NoOneToAsk {
+    /// Why no one can answer here, and what to do instead.
+    pub fn reason(self) -> &'static str {
+        match self {
+            NoOneToAsk::Job => "a job has no person waiting on it. Ask in an action a person calls, or give the job the answer as its input when it is enqueued",
+            NoOneToAsk::ServedRequest => "a served request's caller is not at the server's terminal. Take the answer as the action's input, so the page or client asks for it",
+        }
+    }
+
+    fn refused(self, call: String) -> RuntimeError {
+        RuntimeError::NoPersonToAsk { call, reason: self.reason().to_string() }
+    }
+}
+
+impl HumanInteractor for NoOneToAsk {
+    fn ask<'a>(&'a self, req: &'a HumanInputRequest) -> BoxFuture<'a, Result<Value, RuntimeError>> {
+        Box::pin(async move { Err(self.refused(format!("ask(\"{}\", {})", req.prompt, req.expected_type))) })
+    }
+
+    fn choose<'a>(
+        &'a self,
+        req: &'a HumanChoiceRequest,
+    ) -> BoxFuture<'a, Result<usize, RuntimeError>> {
+        Box::pin(async move { Err(self.refused(format!("choose(one of {})", req.options.len()))) })
+    }
+}
+
 pub struct ProgrammaticHumanInteractor {
     answers: Mutex<VecDeque<Value>>,
     choices: Mutex<VecDeque<usize>>,

@@ -60,7 +60,7 @@ Lists the signed-in person's own activity in their tenant, newest first, up to `
   - `{"status": "cancelled", "at_ms", "reason": "the caller left before the stream ended", "items_sent"}` when the caller went away first.
 
   Both servers write it with `corvid_runtime::activity::Execution::streamed`. Under `corvid serve` it is built; a built server's half is the built server's work on the stream path.
-- **`undo`:** `null` when the change cannot be undone. Otherwise `{"available": true}` while it can be, or `{"status": "undone", "by", "at_ms"}`, or `{"status": "conflict", "at_ms", "current": [rows]}` after an undo that found a newer edit.
+- **`undo`:** `null` when the action cannot be undone or changed nothing. `{"available": false, "detail"}` when it wrote a row undo cannot put back, with the reason in plain words (a row holding a secret, or, for now, an embedding: see [undo of a row with an embedding](undo-of-a-row-with-an-embedding.md)); asking to undo it answers `422` with the same reason. Otherwise `{"available": true}` while it can be, or `{"status": "undone", "by", "at_ms"}`, or `{"status": "conflict", "at_ms", "current": [rows]}` after an undo that found a newer edit.
 
 ### `GET /__activity/<id>`
 

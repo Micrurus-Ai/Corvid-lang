@@ -320,6 +320,11 @@ pub(crate) fn cmd_serve(
             // QueueApprover below; any accidental non-request path fails
             // closed rather than minting an anonymous approval.
             .approver(Arc::new(ProgrammaticApprover::always_no()))
+            // A request's caller is at a page or a client, not at the
+            // server's terminal, so an `ask` or a `choose` is refused by
+            // name, in a request and in a durable run alike, and never
+            // waits on the terminal.
+            .human_interactor(Arc::new(corvid_runtime::human::NoOneToAsk::ServedRequest))
             .tool_registry(host_tools.clone())
             // A served route that calls a connector operation must be able
             // to EXECUTE it. Without these two, the contract could

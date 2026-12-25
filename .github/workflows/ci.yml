@@ -393,6 +393,11 @@ jobs:
         # store, read and search them on their own database.
         run: cargo test --locked -p corvid-driver --features local-models --test native_embedding_columns
 
+      - name: cargo test -p corvid-cli --features local-models (a reversible action writing an embedding row, on both servers)
+        # corvid serve and a built server run the same action with a local
+        # model, and say alike that undo cannot put the row back yet.
+        run: cargo test --locked -p corvid-cli --features local-models --test a_reversible_action_with_an_embedding_row_runs
+
       - name: cargo test -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers (migrations, the start check and a numbered key on PostgreSQL)
         run: cargo test --locked -p corvid-cli --test tables_migrate --test built_server_tables --test a_key_the_table_numbers
 
@@ -521,6 +526,11 @@ jobs:
       # closes it first. Only Windows can show the difference.
       - name: cargo test -p corvid-runtime --lib a_closed_trace
         run: cargo test -p corvid-runtime --lib a_closed_trace
+
+      # A native refusal names a module's file with `/` on every system;
+      # Windows writes `\` in a path, so only Windows shows a difference.
+      - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
+        run: cargo test -p corvid-driver --lib in_a_program_of_several_files
 
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine

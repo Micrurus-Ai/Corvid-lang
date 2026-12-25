@@ -394,8 +394,11 @@ impl NativeRefusal {
                     // A bare file name's folder is the one it was named from.
                     let dir = root.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(std::path::Path::new("."));
                     let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-                    let near = module.strip_prefix(&dir).unwrap_or(module);
-                    format!("{} line {line}", near.display())
+                    // Written with `/` on every system, as a module is keyed
+                    // (`corvid_ir::module_key`), so a refusal reads alike on
+                    // Windows; a module outside the folder keeps its full path.
+                    let near = corvid_ir::module_key(&dir, module).unwrap_or_else(|| module.display().to_string());
+                    format!("{near} line {line}")
                 }
                 None => format!("line {line}"),
             }
@@ -2123,6 +2126,7 @@ agent main() -> Int:
         let span = Span::new(0, 0);
         let ir = IrFile {
             root_dir: None,
+            source_path: None,
             agent_sources: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),

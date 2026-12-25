@@ -698,6 +698,16 @@ fn run_via_native_tier(
             connector_env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
         }
     }
+    // The project's `corvid.toml`, the one the interpreter reads for this
+    // source: a built binary otherwise reads the file beside itself, and
+    // this one sits in the build cache, so it would run without the
+    // project's MCP servers, model catalog and the rest. A file the person
+    // named with `CORVID_CONFIG` is theirs and is passed on as it is.
+    if std::env::var_os("CORVID_CONFIG").is_none_or(|named| named.is_empty()) {
+        if let Some((config, _)) = crate::config_loader::load_corvid_config_with_path_for(path) {
+            connector_env.push(("CORVID_CONFIG", config.display().to_string()));
+        }
+    }
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
     // compiled binary run on its own follows the program's `traces:`
@@ -796,27 +806,9 @@ pub fn build_or_get_cached_native(
     Ok(CachedNativeBinary { path: cached, from_cache })
 }
 
-/// Pick a trace directory next to the source file's project root.
-/// How a trace kept in `trace_dir` names the program it is a run of: the
-/// way from that directory to the file (`../../src/main.cor`), so the
-/// project can be moved or sent to someone and its traces still replay,
-/// and a trace holds no path of the machine it was made on. When there is
-/// no such way (another drive, a path that cannot be resolved) it is the
-/// file's full path. `corvid replay` reads either.
-pub fn source_for_trace(source_path: &Path, trace_dir: &Path) -> String {
-    let full = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let (source, dir) = (full(source_path), full(trace_dir));
-    let (source_parts, dir_parts): (Vec<_>, Vec<_>) = (source.components().collect(), dir.components().collect());
-    let shared = source_parts.iter().zip(&dir_parts).take_while(|(a, b)| a == b).count();
-    // Nothing shared (another drive): there is no way from one to the other.
-    if shared == 0 {
-        return source.to_string_lossy().into_owned();
-    }
-    let mut way: Vec<String> = dir_parts[shared..].iter().map(|_| "..".to_string()).collect();
-    way.extend(source_parts[shared..].iter().map(|part| part.as_os_str().to_string_lossy().into_owned()));
-    way.join("/")
-}
+pub use corvid_runtime::trace_directory::source_for_trace;
 
+/// Pick a trace directory next to the source file's project root.
 pub fn trace_dir_for(source_path: &Path) -> PathBuf {
     let mut ancestor: Option<&Path> = source_path.parent();
     while let Some(dir) = ancestor {
