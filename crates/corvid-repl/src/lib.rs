@@ -2574,7 +2574,7 @@ p.x\n",
     /// later turn builds it again, so that turn's checks see every call.
     #[test]
     fn functions_in_a_list_an_option_or_a_record_built_at_the_prompt_are_carried() {
-        let greet = "agent greet(name: String) -> String:
+        let greet = "fn greet(name: String) -> String:
     return \"hello \" + name
 ";
         let (repl, text) = turns(&[greet, "both = [fn (name: String) -> greet(name), fn (name: String) -> greet(name) + \"!\"]", "fn call_at(fs: List<(String) -> String>, i: Int, name: String) -> String:
@@ -2611,7 +2611,7 @@ p.x\n",
     #[test]
     fn functions_in_a_carried_list_keep_the_values_they_captured() {
         let (_, text) = turns(&[
-            "agent greet(name: String) -> String:
+            "fn greet(name: String) -> String:
     return \"hello \" + name
 ",
             "mark = \"!\"",
@@ -2631,7 +2631,7 @@ p.x\n",
     #[test]
     fn a_list_of_functions_made_by_a_call_is_not_kept() {
         let (repl, text) = turns(&[
-            "agent greet(name: String) -> String:
+            "fn greet(name: String) -> String:
     return \"hello \" + name
 ",
             "wrap = fn (f: (String) -> String) -> [f]",

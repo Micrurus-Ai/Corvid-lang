@@ -147,13 +147,14 @@ fn a_lambda_takes_records_and_lists() {
     );
 }
 
-/// A lambda whose body calls an agent, with text held and text given.
+/// A lambda whose body calls an agent, with text held and text given. A
+/// function value that does things may be given to a built-in method such
+/// as `map`, never to a function of the program's.
 #[test]
 fn a_lambda_calls_an_agent_with_what_it_holds() {
     assert_parity(
         "agent hello(who: String, mark: String) -> String:\n    return \"hi \" + who + mark\n\n\
-         calc size(f: (String) -> String) -> Int:\n    return f(\"ab\").length() + f(\"c\").length()\n\n\
-         agent main() -> Int:\n    mark = \"!\" + \"?\"\n    return size(who -> hello(who, mark)) + mark.length()\n",
+         agent main() -> Int:\n    mark = \"!\" + \"?\"\n    said = [\"ab\", \"c\"].map(who -> hello(who, mark))\n    return said[0].length() + said[1].length() + mark.length()\n",
         15,
     );
 }
@@ -162,7 +163,7 @@ fn a_lambda_calls_an_agent_with_what_it_holds() {
 #[test]
 fn a_lambda_that_gives_nothing_back_is_called() {
     assert_parity(
-        "agent note(text: String, mark: String) -> Nothing:\n    kept = text + mark\n\n\
+        "calc note(text: String, mark: String) -> Nothing:\n    kept = text + mark\n\n\
          calc twice(f: (String) -> Nothing) -> Int:\n    f(\"a\")\n    f(\"b\")\n    return 2\n\n\
          agent main() -> Int:\n    mark = \"!\"\n    return twice(text -> note(text, mark)) + mark.length()\n",
         3,
