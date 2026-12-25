@@ -166,10 +166,28 @@ for that.
 **Actions.** An action's call (`POST /actions/<name>`) is a route too.
 A built server opens its run before it decodes the action's input
 (`corvid_action_input` runs after the runner announces its run); serve
-decodes the input before the run, in `answer_action`, so a refused
-action input is still a run on a built server only. Serve's action path
-also opens its runs from durable jobs and assistant proposals, so it is
-filed as its own slice rather than folded into this one.
+decoded the input before the run, in `answer_action`, so a refused
+action input was a run on a built server only. Serve's action path
+also opens its runs from durable jobs and assistant proposals, so it was
+its own slice (market-readiness item 401, decided 2026-12-25):
+
+- `answer_action` opens the call's run with the same `open_request_run`
+  once the grant or the `requires` policy lets the caller in, the point a
+  built server announces its run, and decodes the input after it. Every
+  answer from there on names the run, a refusal or a kept answer given
+  again included.
+- The run is handed to where the action runs (`run_with`, which builds
+  the handler's runtime on it with `runtime_in_run`), so one call is one
+  run. The call's `action` event is recorded in that run, after
+  `route.request`, where a built server records it; serve used to record
+  it outside the run.
+- A `Prefer: respond-async` call's transient run is the call's one run.
+  A durable action's receipt request is a run of its own (it read the
+  input) and each run of its job is another, as before. Run receipts are
+  serve's only, so no second server constrains this.
+- Calls with no request of their own before the run (an assistant's
+  call through `/mcp`, its confirmed call, a durable job's run) open it
+  where they did.
 
 **Stability.** A program's answers do not change. What changes is that
 `corvid serve` writes a trace for a request refused before its handler,

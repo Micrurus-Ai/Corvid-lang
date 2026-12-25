@@ -325,32 +325,12 @@ async fn answer_in_run(
     response
 }
 
-/// The runtime one request runs on. A signed-in request to a route or an
-/// action with an `@approval(...)` policy queues each `approve` it
-/// reaches under that policy, with the verified caller as requester; any
-/// other request keeps the process runtime, whose approver says no. When
-/// the program records its requests (`traces:`, lineage L3b), the request
-/// gets a run of its own, whose first event names the route.
-///
-/// `args` are what the request passes its handler: with the route and
-/// the person, they are the request an approval holds, so the same request
-/// asked again while its approval waits joins it.
-pub(super) fn request_runtime(
-    state: &ServeState,
-    enforced: Option<&EnforcedRouteActor>,
-    policy: Option<&corvid_ast::ApprovalSpec>,
-    label: String,
-    args: &[Value],
-) -> Runtime {
-    let opened = open_request_run(state, &label);
-    runtime_in_run(state, &opened, enforced, policy, label, args)
-}
-
 /// The request's run, opened as soon as the request reaches its handler's
-/// stage and before anything reads its path, query or body: the process
-/// runtime recording to a run of its own whose first event names the
-/// route, when the program records its requests, and the process runtime
-/// itself when it does not.
+/// stage and before anything reads its path, query or body (an action's
+/// input included): the process runtime recording to a run of its own
+/// whose first event names the route, when the program records its
+/// requests (`traces:`, lineage L3b), and the process runtime itself when
+/// it does not.
 pub(super) fn open_request_run(state: &ServeState, label: &str) -> Runtime {
     let Some(traces) = &state.request_traces else { return state.runtime.clone() };
     let runtime = traces.record_run(&state.runtime);
@@ -434,9 +414,16 @@ pub(super) fn joined_before_it_runs(
     )))
 }
 
-/// The runtime the handler runs on, recording to the request's run
-/// `opened` (see [`request_runtime`]).
-fn runtime_in_run(
+/// The runtime one request's handler runs on, recording to the request's
+/// run `opened` ([`open_request_run`]). A signed-in request to a route or
+/// an action with an `@approval(...)` policy queues each `approve` it
+/// reaches under that policy, with the verified caller as requester; any
+/// other request keeps the opened runtime, whose approver says no.
+///
+/// `args` are what the request passes its handler: with the route and
+/// the person, they are the request an approval holds, so the same request
+/// asked again while its approval waits joins it.
+pub(super) fn runtime_in_run(
     state: &ServeState,
     opened: &Runtime,
     enforced: Option<&EnforcedRouteActor>,
