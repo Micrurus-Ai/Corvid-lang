@@ -144,6 +144,12 @@ pub struct ReplaySource {
     /// Warnings for `random_token` calls replay re-drew, because the
     /// trace never holds a token.
     redrawn_tokens: ReplayRedrawnTokens,
+    /// The environment's secrets, as the replaying run's own trace
+    /// replaces them. A live call is compared with its record in the
+    /// form the record holds, so a call that passed a secret (whole, or
+    /// inside a longer value) matches the record that holds `<redacted>`
+    /// there, and a divergence message never prints the secret.
+    redaction: crate::redact::RedactionSet,
 }
 
 /// One recorded `parallel` arm's terminal state (slice 52d-3).
@@ -358,6 +364,7 @@ impl ReplaySource {
             zone_rules: ReplayZoneRules::new(recorded_tzdb),
             scrubbed_results: ReplayScrubbedResults::default(),
             redrawn_tokens: ReplayRedrawnTokens::default(),
+            redaction: crate::redact::RedactionSet::from_env(),
         })
     }
 
@@ -431,6 +438,8 @@ impl ReplaySource {
     }
 
     pub fn prepare_run(&self, agent: &str, args: &[serde_json::Value]) -> Result<(), RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         cursor
             .expect_next(
@@ -461,6 +470,11 @@ impl ReplaySource {
         result: Option<&serde_json::Value>,
         error: Option<&str>,
     ) -> Result<(), RuntimeError> {
+        // Compared in the form the trace holds them, secrets replaced.
+        let result = result.map(|result| self.redaction.redact_within_value(result.clone()));
+        let result = result.as_ref();
+        let error = error.map(|error| self.redaction.recorded_text(error));
+        let error = error.as_deref();
         let mut cursor = self.cursor.lock().unwrap();
         match &self.mode {
             ReplayMode::Substitute => {
@@ -579,6 +593,8 @@ impl ReplaySource {
     /// the trace. A trace that does not hold them at this point is
     /// accepted unchanged: the call itself is re-executed either way.
     pub fn step_past_reexecuted_tool_call(&self, tool: &str, args: &[serde_json::Value]) {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         let stepped = cursor.advance_if(&self.events, |event| {
             matches!(
@@ -622,6 +638,8 @@ impl ReplaySource {
     }
 
     fn replay_tool(&self, tool: &str, args: &[serde_json::Value], streamed: bool) -> Result<serde_json::Value, RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         match &self.mode {
             ReplayMode::Substitute => {
@@ -883,6 +901,10 @@ impl ReplaySource {
         llms: &LlmRegistry,
         streamed: bool,
     ) -> Result<LlmResponse, RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
+        let rendered = self.redaction.recorded_text(rendered);
+        let rendered: &str = &rendered;
         let mut replayed_chunk_boundaries: Option<Vec<u64>> = None;
         // A streamed prompt's result is recorded when its stream ends,
         // after the events of the loop that read it, so it is read from
@@ -1048,6 +1070,8 @@ impl ReplaySource {
         label: &str,
         args: &[serde_json::Value],
     ) -> Result<ReplayApprovalOutcome, RuntimeError> {
+        let args = self.redaction.recorded_args(args);
+        let args: &[serde_json::Value] = &args;
         let mut cursor = self.cursor.lock().unwrap();
         match &self.mode {
             ReplayMode::Substitute => {

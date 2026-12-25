@@ -1,4 +1,4 @@
-use corvid_trace_schema::{append_event_beside, TraceEvent};
+use corvid_trace_schema::{append_event_line_beside, append_event_value_beside, serialize_event_line, TraceEvent};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -61,10 +61,18 @@ impl JsonlTraceWriter {
         }
     }
 
-    pub(crate) fn append(&self, event: &TraceEvent) {
+    /// Append `event` with every secret in `redaction` replaced inside
+    /// every string it holds, whatever kind of event it is: the one way
+    /// an event reaches a trace file. The event is serialized once; only
+    /// a line that holds a secret is rewritten.
+    pub(crate) fn append(&self, event: &TraceEvent, redaction: &crate::redact::RedactionSet) {
         if let Ok(mut guard) = self.inner.file.lock() {
             if let Some(file) = guard.as_mut() {
-                let _ = append_event_beside(file, event, &self.inner.values);
+                let Ok(line) = serialize_event_line(event) else { return };
+                let _ = match redaction.redact_event_line(event, &line) {
+                    Some(redacted) => append_event_value_beside(file, redacted, &self.inner.values),
+                    None => append_event_line_beside(file, event, line, &self.inner.values),
+                };
                 let _ = file.flush();
             }
         }
