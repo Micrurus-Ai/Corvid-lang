@@ -341,9 +341,6 @@ pub(crate) fn cmd_jobs_replay(
     state: Option<&Path>,
 ) -> Result<u8> {
     use corvid_driver::replay_job_from_source;
-    use corvid_runtime::approvals::StdinApprover;
-    use corvid_runtime::Runtime;
-    use std::sync::Arc;
 
     if let Some(state_path) = state {
         let queue = DurableQueueRuntime::open(state_path).with_context(|| {
@@ -362,7 +359,9 @@ pub(crate) fn cmd_jobs_replay(
         }
     }
 
-    let base_builder = Runtime::builder().approver(Arc::new(StdinApprover::new()));
+    // The runtime every replay starts from: the models and recorded
+    // answers the job's run could reach.
+    let base_builder = corvid_driver::replay_runtime_builder(source)?;
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()
         .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()

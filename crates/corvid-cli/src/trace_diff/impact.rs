@@ -14,15 +14,12 @@
 //! to bucketing + path-list emission.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use corvid_driver::{
-    run_replay_from_source_with_builder_async, ReplayMode, Runtime, RuntimeBuilder,
-};
+use corvid_driver::{replay_runtime_builder, run_replay_from_source_with_builder_async, ReplayMode};
 use corvid_runtime::{
-    AnthropicAdapter, OpenAiAdapter, PromotePromptMode, StdinApprover, TestFromTracesOptions,
-    TraceHarnessMode, TraceHarnessRequest, TraceHarnessRun, Verdict,
+    PromotePromptMode, TestFromTracesOptions, TraceHarnessMode, TraceHarnessRequest, TraceHarnessRun,
+    Verdict,
 };
 use serde::Serialize;
 
@@ -192,7 +189,14 @@ async fn dispatch_replay_for_trace_diff(
 ) -> std::result::Result<TraceHarnessRun, corvid_runtime::RuntimeError> {
     match request.mode {
         TraceHarnessMode::Replay => {
-            let base_builder = default_runtime_builder();
+            // The runtime every replay starts from, so a counterfactual
+            // replay reaches what `corvid run` reaches.
+            let base_builder = replay_runtime_builder(source_path).map_err(|err| {
+                corvid_runtime::RuntimeError::ReplayTraceLoad {
+                    path: request.trace_path.clone(),
+                    message: format!("{err:#}"),
+                }
+            })?;
             let outcome = run_replay_from_source_with_builder_async(
                 &request.trace_path,
                 source_path,
@@ -222,20 +226,6 @@ async fn dispatch_replay_for_trace_diff(
             })
         }
     }
-}
-
-fn default_runtime_builder() -> RuntimeBuilder {
-    let mut builder = Runtime::builder().approver(Arc::new(StdinApprover::new()));
-    if let Ok(model) = std::env::var("CORVID_MODEL") {
-        builder = builder.default_model(&model);
-    }
-    if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-        builder = builder.llm(Arc::new(AnthropicAdapter::new(key)));
-    }
-    if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-        builder = builder.llm(Arc::new(OpenAiAdapter::new(key)));
-    }
-    builder
 }
 
 /// Categorise per-trace verdicts into the five buckets the reviewer

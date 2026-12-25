@@ -38,20 +38,15 @@ impl InterpreterShadowExecutor {
         let tracer = Tracer::open(&emit_dir, corvid_runtime::fresh_run_id())
             .with_redaction(RedactionSet::empty());
 
-        let mut builder = Runtime::builder()
+        let builder = Runtime::builder()
             .tracer(tracer)
             .approver(Arc::new(ProgrammaticApprover::always_yes()))
             .llm(Arc::new(EnvVarMockAdapter::from_env()));
-
-        if let Ok(model) = std::env::var("CORVID_MODEL") {
-            builder = builder.default_model(&model);
-        }
-        if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
-            builder = builder.llm(Arc::new(AnthropicAdapter::new(key)));
-        }
-        if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-            builder = builder.llm(Arc::new(OpenAiAdapter::new(key)));
-        }
+        // The providers come from the one wiring every command uses. The
+        // test stand-in registered above answers every model first, so
+        // as the daemon stands no call reaches them and no recorded
+        // answers are passed; that is filed to be made a choice.
+        let builder = corvid_driver::apply_model_wiring(builder, None);
 
         match mode {
             ShadowExecutionMode::Replay => builder.replay_from(trace_path).build(),
