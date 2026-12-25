@@ -216,11 +216,7 @@ impl<'a> Checker<'a> {
             };
             if !got.is_assignable_to(&field_ty) {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::TypeMismatch {
-                        expected: self.type_name(&field_ty),
-                        got: self.type_name(&got),
-                        context: format!("field `{}` of `{}`", f.name.name, name.name),
-                    },
+                    self.mismatch(&field_ty, &got, format!("field `{}` of `{}`", f.name.name, name.name)),
                     f.span,
                 ));
             }

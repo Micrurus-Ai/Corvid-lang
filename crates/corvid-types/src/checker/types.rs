@@ -58,6 +58,7 @@ impl<'a> Checker<'a> {
                 params: params.iter().map(|p| self.type_ref_to_type(p)).collect(),
                 ret: Box::new(self.type_ref_to_type(ret)),
                 effect: corvid_ast::Effect::Safe,
+                has_effects: false,
             },
             TypeRef::Tensor { element, shape, .. } => self.tensor_type(element, shape),
         }
@@ -129,6 +130,7 @@ impl<'a> Checker<'a> {
                     .collect(),
                 ret: Box::new(self.imported_type_ref_to_type(ret, module)),
                 effect: corvid_ast::Effect::Safe,
+                has_effects: false,
             },
             TypeRef::Tensor { element, shape, .. } => self.tensor_type(element, shape),
         }

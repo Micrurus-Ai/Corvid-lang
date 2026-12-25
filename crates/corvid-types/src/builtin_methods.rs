@@ -1502,6 +1502,7 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
         params,
         ret: Box::new(ret),
         effect: Effect::Safe,
+        has_effects: true,
     };
     match (receiver, name) {
         (Type::Tensor { .. }, "shape") => sig(TensorShape, vec![], Type::List(Box::new(Type::Int))),

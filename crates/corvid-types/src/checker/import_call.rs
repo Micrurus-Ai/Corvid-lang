@@ -283,6 +283,7 @@ impl<'a> Checker<'a> {
             params: f.params.iter().map(|p| self.imported_type_ref_to_type(&p.ty, module)).collect(),
             ret: Box::new(self.imported_type_ref_to_type(&f.return_ty, module)),
             effect: Effect::Safe,
+            has_effects: false,
         })
     }
 
@@ -605,11 +606,7 @@ impl<'a> Checker<'a> {
                         let arg_ty = self.check_expr_as(arg, Some(&field_ty));
                         if !arg_ty.is_assignable_to(&field_ty) {
                             self.errors.push(TypeError::new(
-                                TypeErrorKind::TypeMismatch {
-                                    expected: self.type_name(&field_ty),
-                                    got: self.type_name(&arg_ty),
-                                    context: format!("field `{}` of `{name}`", field.name.name),
-                                },
+                                self.mismatch(&field_ty, &arg_ty, format!("field `{}` of `{name}`", field.name.name)),
                                 arg.span(),
                             ));
                         }
@@ -658,11 +655,7 @@ impl<'a> Checker<'a> {
                 let arg_ty = self.check_expr_as(arg, Some(&param_ty));
                 if !arg_ty.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&param_ty),
-                            got: self.type_name(&arg_ty),
-                            context: format!("argument {} to `{callee_name}`", i + 1),
-                        },
+                        self.mismatch(&param_ty, &arg_ty, format!("argument {} to `{callee_name}`", i + 1)),
                         arg.span(),
                     ));
                 }

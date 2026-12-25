@@ -130,7 +130,9 @@ impl<'a> Checker<'a> {
     /// `described` names the callee in a message.
     fn check_function_value_call(&mut self, callee_ty: Type, described: &str, callee_span: Span, args: &[Expr], span: Span) -> Type {
         match callee_ty {
-            Type::Function { params, ret, .. } => {
+            Type::Function { params, ret, has_effects, .. } => {
+                // A lambda that calls this value does what the value does.
+                self.calls_value_with_effects |= has_effects;
                 if args.len() != params.len() {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::ArityMismatch {
@@ -149,11 +151,7 @@ impl<'a> Checker<'a> {
                     let got = self.check_expr_as(arg, Some(pty));
                     if !got.is_assignable_to(pty) {
                         self.errors.push(TypeError::new(
-                            TypeErrorKind::TypeMismatch {
-                                expected: self.type_name(&pty),
-                                got: self.type_name(&got),
-                                context: format!("argument to {described}"),
-                            },
+                            self.mismatch(&pty, &got, format!("argument to {described}")),
                             arg.span(),
                         ));
                     }
@@ -162,7 +160,15 @@ impl<'a> Checker<'a> {
             }
             Type::Unknown => {
                 for a in args {
-                    let _ = self.check_expr(a);
+                    let got = self.check_expr(a);
+                    // What a value of unknown type does with a function
+                    // value is not known, so it is given none with effects.
+                    if got.holds_function_with_effects() {
+                        self.errors.push(TypeError::new(
+                            self.mismatch(&Type::Unknown, &got, format!("argument to {described}")),
+                            a.span(),
+                        ));
+                    }
                 }
                 Type::Unknown
             }
@@ -1309,11 +1315,7 @@ impl<'a> Checker<'a> {
                 }
                 if !got.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&param_ty),
-                            got: self.type_name(&got),
-                            context: format!("argument to `{}`", method_name.name),
-                        },
+                        self.mismatch(&param_ty, &got, format!("argument to `{}`", method_name.name)),
                         arg.span(),
                     ));
                 }
@@ -1501,11 +1503,7 @@ impl<'a> Checker<'a> {
                 let arg_ty = self.check_expr_as(arg, Some(&field_ty));
                 if !arg_ty.is_assignable_to(&field_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&field_ty),
-                            got: self.type_name(&arg_ty),
-                            context: format!("field `{}` of `{name}`", field.name.name),
-                        },
+                        self.mismatch(&field_ty, &arg_ty, format!("field `{}` of `{name}`", field.name.name)),
                         arg.span(),
                     ));
                 }
@@ -1565,11 +1563,7 @@ impl<'a> Checker<'a> {
                 let arg_ty = self.check_expr_as(arg, Some(&field_ty));
                 if !arg_ty.is_assignable_to(&field_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&field_ty),
-                            got: self.type_name(&arg_ty),
-                            context: format!("field `{}` of `{name}`", field.name.name),
-                        },
+                        self.mismatch(&field_ty, &arg_ty, format!("field `{}` of `{name}`", field.name.name)),
                         arg.span(),
                     ));
                 }
@@ -1630,11 +1624,7 @@ impl<'a> Checker<'a> {
                 );
                 if !tainted_of_assignable && !arg_ty.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&param_ty),
-                            got: self.type_name(&arg_ty),
-                            context: format!("argument {} to `{callee_name}`", i + 1),
-                        },
+                        self.mismatch(&param_ty, &arg_ty, format!("argument {} to `{callee_name}`", i + 1)),
                         arg.span(),
                     ));
                 }

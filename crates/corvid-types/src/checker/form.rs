@@ -487,11 +487,7 @@ impl<'a> Checker<'a> {
             let got = self.check_expr_as(value, Some(expected));
             if got != *expected {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::TypeMismatch {
-                        expected: self.type_name(expected),
-                        got: self.type_name(&got),
-                        context: format!("`{part}` in the path of `{route_name}`"),
-                    },
+                    self.mismatch(&expected, &got, format!("`{part}` in the path of `{route_name}`")),
                     value.span(),
                 ));
             }

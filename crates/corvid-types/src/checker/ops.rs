@@ -239,11 +239,7 @@ impl<'a> Checker<'a> {
             Eq | NotEq | Lt | LtEq | Gt | GtEq => {
                 if !lt.is_assignable_to(&rt) && !rt.is_assignable_to(&lt) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&lt),
-                            got: self.type_name(&rt),
-                            context: "comparison".into(),
-                        },
+                        self.mismatch(&lt, &rt, "comparison".into()),
                         l.span().merge(r.span()),
                     ));
                 }
