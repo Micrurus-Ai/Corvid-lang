@@ -26,9 +26,21 @@ impl<'a> Checker<'a> {
     fn check_statements(&mut self, b: &Block, single: Option<&std::collections::HashSet<corvid_resolve::LocalId>>) {
         // Save approval-stack depth so approvals don't leak out of this block.
         let saved_depth = self.approvals.len();
+        // Bound lambdas put off until a statement, `(lambda, statement)`:
+        // their calls read locals bound after them (`lambda_check.rs`).
+        let mut waiting: Vec<(usize, usize)> = Vec::new();
         for (i, stmt) in b.stmts.iter().enumerate() {
+            while let Some(at) = waiting.iter().position(|(_, until)| *until == i) {
+                let (lambda, _) = waiting.remove(at);
+                self.note_bound_lambda_params(&b.stmts[lambda], &b.stmts[i..]);
+                self.check_stmt(&b.stmts[lambda]);
+            }
             if let Some(single) = single {
                 self.record_constant(stmt, single);
+            }
+            if let Some(wait) = self.bound_lambda_waits(stmt, &b.stmts[i + 1..]) {
+                waiting.push((i, i + 1 + wait));
+                continue;
             }
             self.note_bound_lambda_params(stmt, &b.stmts[i + 1..]);
             self.check_stmt(stmt);
@@ -93,7 +105,7 @@ impl<'a> Checker<'a> {
                     self.update_weak_local_on_assignment(*local_id, value, &local_ty);
                     self.track_browser_model(*local_id, value);
                     self.note_amount_binding(*local_id, value, &local_ty);
-                    self.local_types.insert(*local_id, local_ty);
+                    self.bind_local(*local_id, &name.name, local_ty, name.span);
                 }
             }
             Stmt::Return { value, status: Some(status), span } => {
@@ -182,14 +194,14 @@ impl<'a> Checker<'a> {
 
                 self.effect_frontier = entry_frontier;
                 self.weak_refresh = entry_weak_refresh.clone();
-                self.check_nested_block(then_block);
+                self.check_block_inside(super::branch_bindings::BlockKind::If, then_block);
                 let then_frontier = self.effect_frontier;
                 let then_refresh = self.weak_refresh.clone();
 
                 let (else_frontier, else_refresh) = if let Some(b) = else_block {
                     self.effect_frontier = entry_frontier;
                     self.weak_refresh = entry_weak_refresh.clone();
-                    self.check_nested_block(b);
+                    self.check_block_inside(super::branch_bindings::BlockKind::Else, b);
                     (self.effect_frontier, self.weak_refresh.clone())
                 } else {
                     (entry_frontier, entry_weak_refresh.clone())
@@ -293,7 +305,7 @@ impl<'a> Checker<'a> {
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
-                self.check_nested_block(body);
+                self.check_block_inside(super::branch_bindings::BlockKind::For, body);
                 self.loop_depth -= 1;
                 // The influence of anything in the body ends with the loop,
                 // unless the body can `return`: a `break` or `continue`
@@ -398,7 +410,7 @@ impl<'a> Checker<'a> {
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
                 self.loop_depth += 1;
-                self.check_nested_block(body);
+                self.check_block_inside(super::branch_bindings::BlockKind::While, body);
                 self.loop_depth -= 1;
                 // As for `for`: only a `return` in the body reaches past
                 // the loop.
@@ -415,6 +427,7 @@ impl<'a> Checker<'a> {
                 );
             }
             Stmt::Break { span } => {
+                self.note_loop_exit();
                 if self.loop_depth == 0 {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::LoopFlowOutsideLoop {
@@ -425,6 +438,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Stmt::Continue { span } => {
+                self.note_loop_exit();
                 if self.loop_depth == 0 {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::LoopFlowOutsideLoop {

@@ -2,7 +2,6 @@ use super::{ExprFlow, Interpreter};
 
 mod adversarial;
 mod cost;
-mod journal;
 mod model_json;
 mod tools;
 mod route_dispatch;

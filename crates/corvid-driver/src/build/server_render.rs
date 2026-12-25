@@ -2294,6 +2294,9 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
     let response = handle_app(State(state.clone()), Method::POST, call).await;
     let caller_refused = response.extensions().get::<CallerRefused>().is_some();
     let status = response.status().as_u16();
+    // The run the action's call was, which the tool result names in
+    // `Corvid-Run` as `corvid serve` names it.
+    let action_run = response.headers().get("corvid-run").cloned();
     // A confirmed call is answered as the action's route answers it, but
     // for a refusal, whose reason its history entry records.
     if confirmed.is_some() && !caller_refused && status != 400 {{
@@ -2315,7 +2318,11 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
             "caller_refused": caller_refused,
         }},
     }});
-    runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await
+    let mut response = runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await;
+    if let Some(run) = action_run {{
+        response.headers_mut().insert("corvid-run", run);
+    }}
+    response
     }})
 }}
 
