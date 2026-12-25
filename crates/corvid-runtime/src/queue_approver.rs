@@ -148,6 +148,14 @@ impl QueueApprover {
         }
     }
 
+    /// The queue, the requester and the request this approver is for, to
+    /// reserve the request's run (`crate::request_run`); `None` when it
+    /// names no request.
+    pub(crate) fn for_run(&self) -> Option<(&Arc<ApprovalQueueRuntime>, &ApprovalRequester, &str, String)> {
+        let request = self.request.as_deref()?;
+        Some((&self.queue, &self.requester, request, format!("serve-trace-{}", self.mint_approval_id())))
+    }
+
     fn mint_approval_id(&self) -> String {
         let now_ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)

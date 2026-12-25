@@ -148,7 +148,7 @@ pub use pipeline::{
 };
 pub(crate) use pipeline::{lower_driver_file, typecheck_driver_file};
 pub use replay::{
-    configure_replay_mode, run_replay_from_source, run_replay_from_source_with_builder,
+    configure_replay_mode, replay_runtime_builder, run_replay_from_source, run_replay_from_source_with_builder,
     run_replay_from_source_with_builder_async, ReplayMode, ReplayOutcome,
 };
 pub use replay_job::replay_job_from_source;
@@ -166,7 +166,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, run_native, run_with_target, source_for_trace, trace_dir_for,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, project_env_for_built_program, run_native, run_with_target, source_for_trace, trace_dir_for,
     CachedNativeBinary, RunError, RunTarget,
 };
 pub use scaffold::{

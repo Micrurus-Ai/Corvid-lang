@@ -22,9 +22,10 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-/// The deepest a program's calls may nest. Counted, like a calc's step
-/// budget, so the same program stops at the same call everywhere.
-pub(crate) const NESTED_CALL_LIMIT: u32 = 10_000;
+/// The deepest a program's calls may nest: the one limit both engines
+/// count against (`corvid_runtime::call_depth`), so a built program stops
+/// at the same call.
+pub(crate) use corvid_runtime::call_depth::NESTED_CALL_LIMIT;
 
 /// What one level of a program's nesting may need: the frames from one
 /// block to the next an unoptimized build polls (about 110 KB, measured

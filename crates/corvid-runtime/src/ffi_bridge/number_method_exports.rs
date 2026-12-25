@@ -32,7 +32,7 @@ pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, line
     };
     let sentence = corvid_ast::FloatArithFault::of(op, left, right).sentence(op, left, right);
     if held == 1 {
-        super::outage::hold_arithmetic_failure(&sentence);
+        super::outage::hold_arithmetic_failure(&sentence, line);
         return;
     }
     failed(sentence, line)
@@ -117,7 +117,7 @@ fn failed(sentence: String, line: i64) -> ! {
 
 fn held(sentence: &str, line: i64) -> bool {
     let message = if line > 0 { format!("{sentence}, at line {line}") } else { sentence.to_owned() };
-    super::outage::hold_runtime_error(&message)
+    super::outage::hold_arithmetic_error(&message, sentence)
 }
 
 /// `range(start, end)`'s count, before the list is built: a range more

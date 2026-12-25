@@ -28,6 +28,7 @@
 // alongside a written rationale.
 #![deny(unsafe_code)]
 
+pub mod arithmetic_error;
 pub mod abi;
 pub mod action_status;
 pub mod activity;
@@ -115,6 +116,7 @@ pub mod env;
 pub mod errors {
     pub use corvid_runtime_core::errors::*;
 }
+pub mod call_depth;
 pub mod ffi_bridge;
 pub mod grounded_handles;
 pub mod human;
@@ -148,6 +150,7 @@ pub mod upload_reading;
 pub mod process_lock;
 pub mod approval_decider;
 pub mod approval_decision;
+pub mod request_run;
 pub mod approval_decisions;
 pub mod approval_activity;
 pub mod granted_approval;

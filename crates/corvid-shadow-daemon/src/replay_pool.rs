@@ -6,7 +6,7 @@ use corvid_driver::{
 };
 use corvid_ir::IrFile;
 use corvid_runtime::{
-    AnthropicAdapter, EnvVarMockAdapter, OpenAiAdapter, ProgrammaticApprover, RedactionSet,
+    ProgrammaticApprover, RedactionSet,
     ReplayDifferentialReport, ReplayDivergence, ReplayMutationReport, Runtime, RuntimeError,
     TraceEvent, Tracer,
 };

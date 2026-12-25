@@ -147,6 +147,10 @@ pub enum ShadowExecutorError {
     Runtime(RuntimeError),
     Interp(String),
     UnsupportedProgramPath(PathBuf),
+    /// The project's model answers cannot be used: its `answers` line
+    /// names no source Corvid knows, or names a model it refuses. The
+    /// message names the line and what to write.
+    ModelAnswers(String),
 }
 
 impl std::fmt::Display for ShadowExecutorError {
@@ -157,6 +161,7 @@ impl std::fmt::Display for ShadowExecutorError {
             Self::TraceLoad(msg) => f.write_str(msg),
             Self::Runtime(err) => err.fmt(f),
             Self::Interp(msg) => f.write_str(msg),
+            Self::ModelAnswers(msg) => f.write_str(msg),
             Self::UnsupportedProgramPath(path) => write!(
                 f,
                 "shadow daemon v1 requires `daemon.ir_path` to point at a `.cor` source file; `{}` is not supported yet",

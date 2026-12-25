@@ -599,6 +599,18 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let agent_leave_id = module
         .declare_function("corvid_agent_leave", Linkage::Import, &module.make_signature())
         .map_err(|e| CodegenError::cranelift(format!("declare agent_leave: {e}"), Span::new(0, 0)))?;
+    // A row `show_each` draws (`shown_rows`): opened with its place, the
+    // list's length and the calc's name, closed as its function returns.
+    let mut row_scope_begin_sig = module.make_signature();
+    for _ in 0..3 {
+        row_scope_begin_sig.params.push(AbiParam::new(I64));
+    }
+    let row_scope_begin_id = module
+        .declare_function("corvid_row_scope_begin", Linkage::Import, &row_scope_begin_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare row_scope_begin: {e}"), Span::new(0, 0)))?;
+    let row_scope_end_id = module
+        .declare_function("corvid_row_scope_end", Linkage::Import, &module.make_signature())
+        .map_err(|e| CodegenError::cranelift(format!("declare row_scope_end: {e}"), Span::new(0, 0)))?;
     let declared_risk_enter_id = module
         .declare_function("corvid_declared_risk_enter", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare declared_risk_enter: {e}"), Span::new(0, 0)))?;
@@ -801,6 +813,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .map_err(|e| CodegenError::cranelift(format!("declare library_failed: {e}"), Span::new(0, 0)))?;
 
     let mut library_arithmetic_failed_sig = module.make_signature();
+    library_arithmetic_failed_sig.params.push(AbiParam::new(I64));
     library_arithmetic_failed_sig.params.push(AbiParam::new(I64));
     let library_arithmetic_failed_id = module
         .declare_function(LIBRARY_ARITHMETIC_FAILED_SYMBOL, Linkage::Import, &library_arithmetic_failed_sig)
@@ -1451,6 +1464,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         next_variable: Default::default(),
         agent_enter: agent_enter_id,
         agent_leave: agent_leave_id,
+        row_scope_begin: row_scope_begin_id,
+        row_scope_end: row_scope_end_id,
+        in_row_scope: Default::default(),
         declared_risk_enter: declared_risk_enter_id,
         declared_risk_leave: declared_risk_leave_id,
         declared_risks: Default::default(),

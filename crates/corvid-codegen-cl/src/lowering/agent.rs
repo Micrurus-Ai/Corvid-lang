@@ -603,6 +603,8 @@ pub(super) fn define_agent(
     // offsets into the root file: not an imported module's agent, and
     // not one the compiler lifted out of another.
     runtime.line_known.set(!runtime.module_agents.contains(&agent.name) && !agent.name.starts_with("__corvid_"));
+    // Whether a stop in this agent is held is answered for it alone.
+    let _within = runtime.outage_plan.within(agent.id);
     let mut ctx = Context::new();
     ctx.func = Function::with_name_signature(
         UserFuncName::user(0, func_id.as_u32()),
@@ -642,6 +644,18 @@ pub(super) fn define_agent(
             builder.ins().call(enter, &[text]);
             emit_release(&mut builder, module, runtime, text);
         }
+        // A row `show_each` draws opens its scope before its calc is
+        // called, and each return closes it (`shown_rows`).
+        let row_calc = runtime.outage_plan.row_draws.get(&agent.id).cloned();
+        if let Some(calc) = &row_calc {
+            let position = builder.block_params(entry)[1];
+            let of = builder.block_params(entry)[2];
+            let calc = super::prompt::emit_string_const(&mut builder, module, runtime, calc, agent.span)?;
+            let begin = module.declare_func_in_func(runtime.row_scope_begin, builder.func);
+            builder.ins().call(begin, &[position, of, calc]);
+            emit_release(&mut builder, module, runtime, calc);
+        }
+        let outer_row = runtime.in_row_scope.replace(row_calc.is_some());
         let outer_risk = runtime.holds_declared_risk.replace(risk.is_some());
         let outer_body = runtime.in_agent_body.replace(framed);
         let outer_page = runtime.returns_page_status.replace(runtime.page_handlers.contains(&agent.id));
@@ -750,6 +764,7 @@ pub(super) fn define_agent(
         }
         runtime.in_agent_body.set(outer_body);
         runtime.holds_declared_risk.set(outer_risk);
+        runtime.in_row_scope.set(outer_row);
         runtime.returns_page_status.set(outer_page);
 
         builder.finalize();
