@@ -24,6 +24,7 @@ mod claim_coverage;
 mod browser_imports;
 mod server_render;
 mod live_socket_render;
+mod run_receipts_render;
 pub use catalog_descriptor::build_catalog_descriptor_for_source;
 use catalog_descriptor::emit_catalog_descriptor;
 use claim_coverage::validate_signed_claim_coverage;
@@ -520,6 +521,19 @@ pub fn build_wasm_to_disk(source_path: &Path) -> anyhow::Result<WasmBuildOutput>
     build_wasm_with_component_locations(source_path, 0, &[])
 }
 
+/// The author's `path:line:column` for a 1-based `line` of a staged
+/// `src/events.cor`, when that line is one of the component handlers the web
+/// build appended starting at `first_component_line`. The one reading of the
+/// mapping: a running handler's location and a compile error in a generated
+/// handler both go through it.
+pub fn component_location<'a>(
+    line: usize,
+    first_component_line: usize,
+    component_locations: &'a [String],
+) -> Option<&'a String> {
+    line.checked_sub(first_component_line).and_then(|index| component_locations.get(index))
+}
+
 /// Compile a staged browser entry, mapping its appended component handler lines
 /// back to the author's project-relative file, line and column.
 pub fn build_wasm_with_component_locations(
@@ -574,7 +588,7 @@ pub fn build_wasm_with_component_locations(
                 // character of a non-ASCII line no longer loses the location.
                 let (line, column) = corvid_ast::line_column(text, span.start);
                 if !imported.contains_key(&id) {
-                    if let Some(location) = line.checked_sub(first_component_line).and_then(|i| component_locations.get(i)) {
+                    if let Some(location) = component_location(line, first_component_line, component_locations) {
                         return Some(location.clone());
                     }
                 }

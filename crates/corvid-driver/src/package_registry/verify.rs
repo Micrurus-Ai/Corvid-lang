@@ -6,7 +6,7 @@ use anyhow::{anyhow, Context, Result};
 use semver::Version;
 
 use crate::import_integrity::sha256_hex;
-use crate::modules::summarize_module_source;
+use crate::modules::summarize_package_source;
 use crate::package_version::{normalize_version, validate_package_name};
 
 use super::{
@@ -72,7 +72,7 @@ pub fn verify_registry_contract(location: &str) -> Result<RegistryVerificationRe
                     continue;
                 }
             };
-            let summary = match summarize_module_source(&source) {
+            let summary = match summarize_package_source(&source) {
                 Ok(summary) => summary,
                 Err(err) => {
                     report

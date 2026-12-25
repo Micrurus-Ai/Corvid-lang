@@ -1703,43 +1703,6 @@ fn a_refused_route_form_comes_back_alike_from_both_servers() {
     assert!(same_body(&served, &built), "corvid serve gave {served:?}, the built server {built:?}");
 }
 
-/// What `corvid serve` does for an action and a built server does not yet
-/// is refused by name before the action runs, never answered as something
-/// else.
-#[test]
-fn a_built_server_refuses_by_name_what_it_does_not_do_for_an_action_yet() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let source = write_program(dir.path(), BOARD);
-    let data = dir.path().join("state");
-    std::fs::create_dir_all(&data).unwrap();
-    let ana = serve_support::seed_actor(&data, "ana", "editor");
-    let built = build_server(dir.path(), &source);
-    assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
-    let (_built, addr) = start_built_with(
-        dir.path(),
-        &[
-            ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
-            ("CORVID_CSRF_SECRET", std::ffi::OsStr::new(serve_support::CSRF_SECRET)),
-            ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
-            ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
-        ],
-    );
-    let with = |name: &str, value: &str| {
-        let mut headers = ana.clone();
-        headers.push((name.to_string(), value.to_string()));
-        headers
-    };
-    let body = r#"{"card":3,"title":"Ship it"}"#;
-    for (headers, content_type, body, error) in [(with("Prefer", "respond-async"), "application/json", body, "run_receipts_not_built")] {
-        let answer = send_typed_as(&addr, "POST", "/actions/rename", content_type, body, &headers);
-        let said: serde_json::Value = serde_json::from_str(&answer.body).unwrap_or_else(|_| panic!("{answer:?}"));
-        assert_eq!((answer.status, said["error"].as_str()), (501, Some(error)), "{answer:?}");
-        assert!(said["detail"].as_str().is_some_and(|detail| detail.contains("corvid serve")), "{answer:?}");
-    }
-    let feed = send_as(&addr, "GET", "/__activity", "", &ana);
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&feed.body).unwrap(), serde_json::json!({ "activity": [] }), "a refused call ran nothing: {feed:?}");
-}
-
 #[test]
 fn an_action_a_built_server_cannot_serve_yet_is_refused_at_build_by_name() {
     let source = r#"identity users:

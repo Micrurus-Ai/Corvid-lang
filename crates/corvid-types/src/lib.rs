@@ -35,7 +35,8 @@ pub mod types;
 
 pub use checker::{
     FAN_OUT_MAX_LIMIT,
-    approve_label_for, approver_agent_for_label, effect_registry_for, effect_registry_from, typecheck_with_models,
+    approve_label_for, approver_agent_for_label, effect_registry_for, effect_registry_from, module_effect_registry,
+    record_imported_method_calls, typecheck_with_models,
     typecheck, typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_modules,
     Checked, ImportedCallKind, ImportedCallTarget, LocalPrompt,
 };
@@ -48,7 +49,7 @@ pub use determinism::{
     KNOWN_NONDETERMINISTIC_BUILTINS,
 };
 pub use effects::{
-    analyze_effects, check_grounded_returns, compose_dimension_public, compute_route_cost_with_types, compute_worst_case_cost, compute_worst_case_cost_with_types,
+    analyze_effects, module_agent_effects, check_grounded_returns, compose_dimension_public, compute_route_cost_with_types, compute_worst_case_cost, compute_worst_case_cost_with_types,
     format_numeric_dimension, render_cost_tree, AgentEffectSummary, ComposedProfile, ConstraintViolation, CostEstimate, CostImports,
     CostNodeKind, CostTreeNode, CostWarning, CostWarningKind, EffectProfile, EffectRegistry, MethodCalls,
     ProvenanceViolation,

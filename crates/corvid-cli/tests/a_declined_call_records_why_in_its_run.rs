@@ -158,13 +158,6 @@ fn sorted(mut runs: Vec<Vec<(String, Value)>>) -> Vec<Vec<(String, Value)>> {
     runs
 }
 
-/// The routes whose runs a built server records without their
-/// `route.request`, and whose answers do not name their run yet: its runner
-/// for a decision or a grant records the event, but not the request it
-/// answers (built half open). Remove a route once a built server records it.
-const BUILT_RUNS_WITHOUT_THEIR_REQUEST: [&str; 4] =
-    ["/__confirmations/{id}/decline", "/__confirmations/{id}/confirm", "/__delegations", "/__delegations/{id}"];
-
 #[test]
 fn a_call_ended_without_running_records_why_in_its_run_on_both_servers() {
     let dir = tempfile::tempdir().unwrap();
@@ -195,14 +188,7 @@ fn a_call_ended_without_running_records_why_in_its_run_on_both_servers() {
         vec![(200, json!({ "status": "declined" }), true), (410, json!({ "error": "confirmation_expired" }), true), (204, json!(""), true)],
         "corvid serve ends each call and names the run that records it"
     );
-    let mut from_serve_as_built_names_runs = from_serve.clone();
-    for answer in &mut from_serve_as_built_names_runs {
-        answer.2 = false;
-    }
-    assert_eq!(
-        from_built, from_serve_as_built_names_runs,
-        "the built server answers as corvid serve does; if its answers now name their runs, compare them whole"
-    );
+    assert_eq!(from_built, from_serve, "the built server answers as corvid serve does, and names the same runs");
 
     // Each held call is a run (#1339), and each request that ended one, or
     // made or revoked the grant, is a run of its own holding why.
@@ -240,23 +226,5 @@ fn a_call_ended_without_running_records_why_in_its_run_on_both_servers() {
     let from_serve_runs = runs(serve_traces.path(), &serve_ids);
     assert_eq!(from_serve_runs, expected, "corvid serve records each ending in a run of the request that ended it");
 
-    let as_built_records_them = sorted(
-        from_serve_runs
-            .into_iter()
-            .map(|run| match run.first() {
-                Some((name, payload))
-                    if name == "route.request" && BUILT_RUNS_WITHOUT_THEIR_REQUEST.iter().any(|route| payload["route"] == json!(route)) =>
-                {
-                    run[1..].to_vec()
-                }
-                _ => run,
-            })
-            .collect(),
-    );
-    assert_eq!(
-        runs(built_traces.path(), &built_ids),
-        as_built_records_them,
-        "the built server records every run as corvid serve does, but for the runs listed in BUILT_RUNS_WITHOUT_THEIR_REQUEST; \
-         if it now records a route's request, take that route off the list"
-    );
+    assert_eq!(runs(built_traces.path(), &built_ids), from_serve_runs, "the built server records every run as corvid serve does");
 }
