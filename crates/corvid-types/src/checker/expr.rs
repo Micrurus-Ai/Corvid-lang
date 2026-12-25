@@ -344,7 +344,7 @@ impl<'a> Checker<'a> {
             return Type::Unknown;
         };
         match binding {
-            Binding::Local(lid) => self.local_types.get(lid).cloned().unwrap_or(Type::Unknown),
+            Binding::Local(lid) => self.read_local(*lid, &id.name, id.span),
             Binding::Decl(def_id) => self.type_of_decl(*def_id, id),
             Binding::BuiltIn(b) => match b {
                 BuiltIn::Int

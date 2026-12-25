@@ -54,10 +54,12 @@ pub struct BridgeState {
     /// tracer. Shared behind `Arc` for downstream futures to clone
     /// freely without contending on the bridge pointer.
     corvid: Arc<Runtime>,
-    /// The runtime once a served request's held record is bound to it
-    /// (`super::held_record_exports`), set once, after the route is
-    /// chosen and before the handler runs.
-    bound: std::sync::OnceLock<Arc<Runtime>>,
+    /// The runtime once what a served request runs with is bound to it:
+    /// its held record (`super::held_record_exports`), after the route is
+    /// chosen and before the handler runs, and its run's live progress
+    /// (`super::run_progress_exports`), when the run is admitted for a
+    /// receipt. Each binding builds on the one before.
+    bound: std::sync::RwLock<Option<Arc<Runtime>>>,
 }
 
 impl BridgeState {
@@ -78,13 +80,43 @@ impl BridgeState {
             .try_with(|arm| arm.borrow().clone())
             .ok()
             .flatten()
-            .unwrap_or_else(|| Arc::clone(self.bound.get().unwrap_or(&self.corvid)))
+            .unwrap_or_else(|| {
+                let bound = self.bound.read().unwrap_or_else(std::sync::PoisonError::into_inner);
+                Arc::clone(bound.as_ref().unwrap_or(&self.corvid))
+            })
+    }
+
+    /// `read` of the runtime [`Self::corvid_runtime`] hands out, without
+    /// cloning it: a compiled agent asks on every call whether its run is
+    /// traced, and two counted clones a call were most of that call's cost.
+    pub(crate) fn with_corvid_runtime<R>(&self, read: impl FnOnce(&Runtime) -> R) -> R {
+        let mut read = Some(read);
+        if let Ok(Some(answer)) = ARM_RUNTIME.try_with(|arm| {
+            arm.borrow().as_deref().map(|runtime| (read.take().expect("read once"))(runtime))
+        }) {
+            return answer;
+        }
+        (read.take().expect("read once"))(self.bound.get().unwrap_or(&self.corvid))
     }
 
     /// Run every later call of this process bound to `record`, what the
-    /// request did (`crate::held_record`). Set once.
+    /// request did (`crate::held_record`).
     pub(crate) fn bind_held_record(&self, record: Arc<crate::held_record::HeldRecord>) {
-        let _ = self.bound.set(Arc::new(self.corvid.with_held_record(record)));
+        self.bind(|runtime| runtime.with_held_record(record));
+    }
+
+    /// Run every later call of this process reporting its fan-out to
+    /// `progress`, the live progress of the run it was admitted as.
+    pub(crate) fn bind_run_progress(&self, progress: Arc<crate::run_progress::RunProgress>) {
+        self.bind(|runtime| runtime.with_run_progress(progress));
+    }
+
+    /// Bind every later call of this process to `change` of the runtime it
+    /// runs with now, keeping what an earlier binding gave it.
+    fn bind(&self, change: impl FnOnce(&Runtime) -> Runtime) {
+        let mut bound = self.bound.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = bound.clone().unwrap_or_else(|| Arc::clone(&self.corvid));
+        *bound = Some(Arc::new(change(&now)));
     }
 }
 
@@ -191,7 +223,7 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
         corvid: Arc::new(corvid),
-        bound: std::sync::OnceLock::new(),
+        bound: std::sync::RwLock::new(None),
     }));
 
     BRIDGE.store(ptr, Ordering::Release);
@@ -257,7 +289,7 @@ pub(crate) fn embedded_start() -> Result<(), String> {
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
         corvid: Arc::new(corvid),
-        bound: std::sync::OnceLock::new(),
+        bound: std::sync::RwLock::new(None),
     }));
     match BRIDGE.compare_exchange(
         std::ptr::null_mut(),

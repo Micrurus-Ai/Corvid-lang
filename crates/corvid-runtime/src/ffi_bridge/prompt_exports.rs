@@ -404,6 +404,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         unsafe { payload.write(0) };
         return 0;
     }
+    let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
+    // A run its person cancelled, or an arm its group cancelled, asks the
+    // model nothing more, as on the interpreter.
+    if !super::before_model_call(&prompt_name) {
+        unsafe { payload.write(0) };
+        return 0;
+    }
     let sampling = crate::llm::SamplingParams {
         temperature: (!temperature.is_nan()).then_some(temperature),
         top_p: (!top_p.is_nan()).then_some(top_p),
@@ -412,7 +419,6 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let bridge_start = Instant::now();
     let prompt_wait_before = bench_prompt_wait_ns();
     let mock_dispatch_before = bench_mock_dispatch_ns();
-    let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
     let rendered = unsafe { read_corvid_string(rendered) };
     let model = unsafe { read_corvid_string(model) };
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };

@@ -56,6 +56,17 @@ fn fn_is_accepted_with_a_warning_that_says_what_to_write() {
     assert_eq!(at, ["fn", "fn"]);
 }
 
+/// A declaration the compiler writes for a `component` or a `browser
+/// callback` is a `calc`: the author wrote no `fn`, so no `W0211` asks them
+/// to rewrite one. Each gave the warning at the author's line.
+#[test]
+fn a_component_and_a_browser_callback_give_no_fn_warning() {
+    let component = "component ReadingCounter:\n    state pages_read = 0\n\n    text(\"Pages read: {pages_read}\")\n\n    button(\"Read one page\") on click:\n        pages_read += 1\n";
+    assert_eq!(warnings(component), Vec::<String>::new());
+    let callback = "browser callback add_pages(current: Int) -> Int:\n    return current + 1\n";
+    assert_eq!(warnings(callback), Vec::<String>::new());
+}
+
 /// `calc` is a keyword only where a declaration starts: it is still a
 /// name for a local, a parameter, a field and a function.
 #[tokio::test]
