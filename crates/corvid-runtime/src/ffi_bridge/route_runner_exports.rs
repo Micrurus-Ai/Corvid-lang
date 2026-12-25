@@ -956,6 +956,25 @@ fn announce_run(label: &str) {
     eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
 }
 
+/// Record what a request that is not a route's run did, `traces`, in a run
+/// of the request, as `corvid serve` records it: the request first
+/// (`method` and the declared `route`), then each event, and tell the
+/// server the run's id so its answer names it. A request that did nothing
+/// to record leaves no run.
+pub(super) fn record_in_its_run(method: &str, route: &str, traces: Vec<(&'static str, serde_json::Value)>) {
+    if traces.is_empty() {
+        return;
+    }
+    let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) else { return };
+    runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
+    for (event, trace) in traces {
+        runtime.emit_host_event(event, trace);
+    }
+    if runtime.tracer().is_enabled() {
+        eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
+    }
+}
+
 /// Every value under each name of form-encoded `text` (a query or a form
 /// body), in order, as `corvid serve` collects them; a bad escape is a 400
 /// of `kind`.
