@@ -5,10 +5,13 @@
 // runtime's own constants and appends it to the generated server.
 //
 // The route runner checks the call, says it is admitted with the run's ID
-// and who it is bound to, and goes on to run the action. This module keeps
-// the run, answers the receipt, and answers `GET /runs/<run>` once a runner
-// started in its check mode says the reader is the person who started it,
-// as `corvid serve` answers it (`serve_cmd/action_runs.rs`).
+// and who it is bound to, and goes on to run the action, writing each
+// snapshot of its fan-out's progress as it changes. This module keeps the
+// run and its latest snapshot, answers the receipt, and answers
+// `GET /runs/<run>` and the progress stream at `GET /runs/<run>/progress`
+// once a runner started in its check mode says the reader is the person
+// who started it, as `corvid serve` answers them
+// (`serve_cmd/action_runs.rs`).
 #[allow(dead_code)]
 mod runs {
     use super::{
@@ -34,6 +37,8 @@ mod runs {
     const ANSWER_KEPT_LIMIT_BYTES: usize = __ANSWER_KEPT_LIMIT_BYTES__;
     const ANSWER_NOT_KEPT: [&str; 2] = [__ANSWER_NOT_KEPT_BEFORE__, __ANSWER_NOT_KEPT_AFTER__];
     const RECEIPT: &str = __RECEIPT__;
+    const PROGRESS_EVENT: &str = __PROGRESS_EVENT__;
+    const ACCESS_RECHECK_MS: u64 = __ACCESS_RECHECK_MS__;
     const RUN_HEADER: &str = "corvid-run";
 
     /// What the runner said when it admitted the run.
@@ -44,13 +49,36 @@ mod runs {
         tenant: serde_json::Value,
     }
 
-    /// One admitted run: the route of its action, who started it, and its
-    /// result once it ended.
+    /// One admitted run: the route of its action, who started it, its
+    /// latest snapshot, and its result once it ended.
     struct Run {
         route: usize,
         actor: serde_json::Value,
         tenant: serde_json::Value,
+        progress: Progress,
         ended: Mutex<Option<Ended>>,
+    }
+
+    /// A run's latest snapshot, as its runner wrote it: its `id`, `state`
+    /// and `groups`.
+    pub type Progress = Arc<tokio::sync::watch::Sender<serde_json::Value>>;
+
+    /// A run's progress before its runner reports any: running, with no
+    /// group yet, as a run under `corvid serve` starts.
+    pub fn new_progress() -> Progress {
+        Arc::new(tokio::sync::watch::Sender::new(serde_json::json!({ "id": 0, "state": "running", "groups": [] })))
+    }
+
+    /// The runner reported `snapshot`: kept when it is newer than the one
+    /// held.
+    pub fn progressed(progress: &Progress, snapshot: serde_json::Value) {
+        progress.send_if_modified(|held| {
+            let newer = snapshot["id"].as_u64() > held["id"].as_u64();
+            if newer {
+                *held = snapshot;
+            }
+            newer
+        });
     }
 
     struct Ended {
@@ -76,10 +104,11 @@ mod runs {
         route: usize,
         admitted: Admitted,
         announced: Option<String>,
+        progress: Progress,
         finished: tokio::task::JoinHandle<Result<HandlerOutput, HandlerError>>,
         (method_text, path, request_id, started): (String, String, String, Instant),
     ) -> Response {
-        let run = Arc::new(Run { route, actor: admitted.actor, tenant: admitted.tenant, ended: Mutex::new(None) });
+        let run = Arc::new(Run { route, actor: admitted.actor, tenant: admitted.tenant, progress, ended: Mutex::new(None) });
         {
             let mut held = runs().lock().unwrap();
             let now = now_ms();
@@ -91,6 +120,14 @@ mod runs {
             let (status, body) = result(output);
             let state = if status >= 400 { "failed" } else { "succeeded" };
             *run.ended.lock().unwrap() = Some(Ended { state, status, body, at_ms: now_ms() });
+            // The final snapshot goes out after the result is kept, so a
+            // follower told the run ended reads its result at once. The
+            // runner wrote every change before it ended.
+            run.progress.send_modify(|held| {
+                let next = held["id"].as_u64().unwrap_or(0) + 1;
+                held["id"] = serde_json::json!(next);
+                held["state"] = serde_json::json!(state);
+            });
         });
         let id = &admitted.run;
         let mut response = complete(state, &method_text, &path, 202, "application/json", RECEIPT.replace("__RUN__", id), request_id, started);
@@ -150,29 +187,13 @@ mod runs {
         let started = Instant::now();
         let request_id = super::request_id();
         let path = format!("/runs/{id}");
-        let run = runs().lock().unwrap().get(&id).cloned();
-        let readable = match run {
-            Some(run) => match reader_is_starter(&run, &headers, "read").await {
-                Checked::Starter => Some(run),
-                Checked::Other => None,
-                // A caller the action's policy refuses is told so, as
-                // `corvid serve` tells them.
-                Checked::Refused(status, body) => return complete(state, "GET", &path, status, "application/json", body, request_id, started),
-            },
-            None => None,
-        };
-        let Some(run) = readable else {
-            let body = serde_json::json!({ "error": UNKNOWN_RUN, "detail": UNKNOWN_RUN_DETAIL }).to_string();
-            let mut response = complete(state, "GET", &path, 404, "application/json", body, request_id, started);
-            private(response.headers_mut());
-            return response;
+        let run = match readable(&state, &id, &headers, &path, &request_id, started).await {
+            Ok(run) => run,
+            Err(refused) => return refused,
         };
         let action = ROUTES[run.route].1.strip_prefix("/actions/").unwrap_or(ROUTES[run.route].1);
-        let mut body = serde_json::Map::new();
-        body.insert("run".into(), serde_json::Value::String(id.clone()));
+        let mut body = snapshot(&id, &run.progress.borrow());
         let ended = run.ended.lock().unwrap();
-        body.insert("state".into(), serde_json::Value::String(ended.as_ref().map_or("running", |ended| ended.state).to_string()));
-        body.insert("groups".into(), serde_json::Value::Array(Vec::new()));
         if let Some(ended) = ended.as_ref() {
             body.insert("result".into(), serde_json::json!({ "status": ended.status, "body": ended.body }));
         }
@@ -240,10 +261,91 @@ mod runs {
         Refused(u16, String),
     }
 
-    /// `GET /runs/<run>/progress`, which a built server does not follow
-    /// yet: refused by name, never answered as something else.
-    pub async fn progress_not_built(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-        not_built(state, "GET", format!("/runs/{id}/progress"), "a built server gives run receipts and reads a run at `/runs/<run>`; following its progress at `/runs/<run>/progress` is given under `corvid serve` only for now")
+    /// Run `id`, when the caller of `headers` is the person who started it.
+    /// Anyone else is told there is no such run, and a caller the action's
+    /// policy refuses is told so, as `corvid serve` tells them.
+    async fn readable(state: &AppState, id: &str, headers: &HeaderMap, path: &str, request_id: &str, started: Instant) -> Result<Arc<Run>, Response> {
+        let run = runs().lock().unwrap().get(id).cloned();
+        if let Some(run) = run {
+            match reader_is_starter(&run, headers, "read").await {
+                Checked::Starter => return Ok(run),
+                Checked::Other => {}
+                Checked::Refused(status, body) => return Err(complete(state.clone(), "GET", path, status, "application/json", body, request_id.to_string(), started)),
+            }
+        }
+        let body = serde_json::json!({ "error": UNKNOWN_RUN, "detail": UNKNOWN_RUN_DETAIL }).to_string();
+        let mut response = complete(state.clone(), "GET", path, 404, "application/json", body, request_id.to_string(), started);
+        private(response.headers_mut());
+        Err(response)
+    }
+
+    /// A snapshot as a status read and the progress stream give it: the
+    /// run, its state and its groups.
+    fn snapshot(run: &str, held: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        let mut body = serde_json::Map::new();
+        body.insert("run".into(), serde_json::Value::String(run.to_string()));
+        body.insert("state".into(), held["state"].clone());
+        body.insert("groups".into(), held["groups"].clone());
+        body
+    }
+
+    /// `GET /runs/<run>/progress`: the run's snapshots as Server-Sent
+    /// Events, the current one first and the final one last, to the person
+    /// who started it. They are checked again before every delivery and
+    /// once a second while nothing changes, so a revoked session or role
+    /// ends the stream.
+    pub async fn progress(State(state): State<AppState>, Path(id): Path<String>, headers: HeaderMap) -> Response {
+        use axum::response::sse::{Event, Sse};
+        use axum::response::IntoResponse;
+        let started = Instant::now();
+        let request_id = super::request_id();
+        let path = format!("/runs/{id}/progress");
+        let run = match readable(&state, &id, &headers, &path, &request_id, started).await {
+            Ok(run) => run,
+            Err(refused) => return refused,
+        };
+        // Subscribing takes the current snapshot with it, so nothing falls
+        // between reading the run and following it.
+        let mut updates = run.progress.subscribe();
+        let (events, delivered) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(16);
+        tokio::spawn(async move {
+            let mut sent: Option<u64> = None;
+            loop {
+                if !matches!(reader_is_starter(&run, &headers, "read").await, Checked::Starter) {
+                    return;
+                }
+                let held = updates.borrow_and_update().clone();
+                let held_id = held["id"].as_u64().unwrap_or(0);
+                if sent.map_or(true, |sent| held_id > sent) {
+                    sent = Some(held_id);
+                    let data = serde_json::Value::Object(snapshot(&id, &held)).to_string();
+                    let event = Event::default().id(held_id.to_string()).event(PROGRESS_EVENT).data(data);
+                    if events.send(Ok(event)).await.is_err() || held["state"] != "running" {
+                        return;
+                    }
+                    continue;
+                }
+                tokio::select! {
+                    changed = updates.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(ACCESS_RECHECK_MS)) => {}
+                    _ = events.closed() => return,
+                }
+            }
+        });
+        super::REQUEST_TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        super::trace_response(&request_id, "GET", &path, 200, started);
+        super::maybe_shutdown(&state);
+        let mut response = Sse::new(tokio_stream::wrappers::ReceiverStream::new(delivered)).into_response();
+        let headers = response.headers_mut();
+        if let Ok(value) = HeaderValue::from_str(&request_id) {
+            headers.insert("x-corvid-request-id", value);
+        }
+        private(headers);
+        response
     }
 
     /// `POST /runs/<run>/cancel`, which a built server does not carry out

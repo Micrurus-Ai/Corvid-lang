@@ -587,7 +587,9 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         if call.head.idempotency_key.is_some() {
             not_built("run_receipts_not_built", "a built server gives a run receipt (`Prefer: respond-async`), but not yet for a call that carries an `Idempotency-Key`, which is given under `corvid serve` only for now");
         }
-        eprintln!("{ADMITTED_LINE}{}", json!({ "run": crate::run_receipts::new_run_id(), "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
+        let run = crate::run_receipts::new_run_id();
+        eprintln!("{ADMITTED_LINE}{}", json!({ "run": run, "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
+        super::run_progress_exports::follow(&run);
     }
     // A stream is sent as it is made, and is not kept to be sent again.
     if call.head.idempotency_key.is_some() && entry.stream {

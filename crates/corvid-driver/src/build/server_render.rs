@@ -215,6 +215,7 @@ pub(super) fn render_axum_server_source(
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
     let admitted_line = format!("{:?}", corvid_runtime::ffi_bridge::ADMITTED_LINE);
+    let progress_line = format!("{:?}", corvid_runtime::run_receipts::PROGRESS_LINE);
     let private_dir_env = format!("{:?}", corvid_runtime::ffi_bridge::PRIVATE_DIR_ENV);
     let activity_end_items_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_ITEMS_ENV);
     let activity_end_caller_left_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_CALLER_LEFT_ENV);
@@ -414,6 +415,9 @@ const ACTIVITY_LINE: &str = {activity_line};
 // The line a route runner writes when it admits a run that answers with a
 // receipt (`corvid_runtime::ffi_bridge::ADMITTED_LINE`).
 const ADMITTED_LINE: &str = {admitted_line};
+// The line before each snapshot of an admitted run's live progress
+// (`corvid_runtime::run_receipts::PROGRESS_LINE`).
+const PROGRESS_LINE: &str = {progress_line};
 const PRIVATE_DIR_ENV: &str = {private_dir_env};
 const ACTIVITY_END_ITEMS_ENV: &str = {activity_end_items_env};
 const ACTIVITY_END_CALLER_LEFT_ENV: &str = {activity_end_caller_left_env};
@@ -1668,7 +1672,9 @@ async fn handle_app(
     let receipt_route = matched.as_ref().map(|(index, _)| *index).filter(|index| ROUTES[*index].3 == "action" && asks_receipt);
     let output = if let Some(index) = receipt_route {{
         let (admitted_tx, admitted_rx) = tokio::sync::oneshot::channel();
-        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some(admitted_tx)));
+        let progress = runs::new_progress();
+        let reported = progress.clone();
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported))));
         let first = tokio::select! {{
             biased;
             admitted = admitted_rx => Ok(admitted.ok()),
@@ -1676,7 +1682,7 @@ async fn handle_app(
         }};
         let done = match first {{
             Ok(admitted) => match admitted.and_then(|(said, announced)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced))) {{
-                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, finished, (method_text, path, request_id, started)),
+                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, progress, finished, (method_text, path, request_id, started)),
                 None => finished.await,
             }},
             Err(done) => done,
@@ -2816,7 +2822,11 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
 /// runner says it admitted the run, `admitted` is sent what it said and the
 /// run it announced, and the run then goes on past the handler's time, as
 /// a run with a receipt does under `corvid serve`.
-fn run_handler_admitting(timeout: Duration, run: Run, admitted: Option<tokio::sync::oneshot::Sender<(String, Option<String>)>>) -> Result<HandlerOutput, HandlerError> {{
+fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress)>) -> Result<HandlerOutput, HandlerError> {{
+    let (admitted, progress) = match admission {{
+        Some((admitted, progress)) => (Some(admitted), Some(progress)),
+        None => (None, None),
+    }};
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
     }}
@@ -2912,6 +2922,12 @@ fn run_handler_admitting(timeout: Duration, run: Run, admitted: Option<tokio::sy
             for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {{
                 {live_heard}if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
                     *activity.lock().unwrap() = Some(id.trim().to_string());
+                    continue;
+                }}
+                if let Some(snapshot) = line.strip_prefix(PROGRESS_LINE) {{
+                    if let (Some(progress), Ok(snapshot)) = (&progress, serde_json::from_str(snapshot.trim())) {{
+                        runs::progressed(progress, snapshot);
+                    }}
                     continue;
                 }}
                 if let Some(said) = line.strip_prefix(ADMITTED_LINE) {{

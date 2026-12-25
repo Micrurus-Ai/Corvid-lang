@@ -202,12 +202,12 @@ fn a_run_receipt_is_given_alike_on_both_servers() {
         assert!(built.body["detail"].as_str().is_some_and(|detail| detail.contains("stream")), "{action}: {built:?}");
     }
 
-    // Following a run's progress and cancelling it are refused by name on a
-    // built server until their slices, never answered as something else.
+    // Cancelling a run is refused by name on a built server until its
+    // slice, never answered as something else. Following its progress is
+    // held alike in `a_runs_progress_is_followed_alike_on_both_servers`.
     let (run, _) = call(server.1, "move_card", json!({"card": 5, "to": "Done"}), &ana);
     let run = run.expect("a run");
-    for (method, path) in [("GET", format!("/runs/{run}/progress")), ("POST", format!("/runs/{run}/cancel"))] {
-        let answer = answered(server.1, method, &path, "", &ana, Some(&run));
-        assert_eq!((answer.status, answer.body["error"].as_str()), (501, Some("run_receipts_not_built")), "{method} {path}: {answer:?}");
-    }
+    let path = format!("/runs/{run}/cancel");
+    let answer = answered(server.1, "POST", &path, "", &ana, Some(&run));
+    assert_eq!((answer.status, answer.body["error"].as_str()), (501, Some("run_receipts_not_built")), "POST {path}: {answer:?}");
 }

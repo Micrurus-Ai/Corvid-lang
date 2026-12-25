@@ -90,7 +90,7 @@ pub(super) fn stream_stopped_by_person(progress: Option<&RunProgress>, ended: &c
 pub(super) use corvid_runtime::run_receipts::{CANCELLED_STATUS, FINISHED_RUN_RETENTION_MS};
 
 /// How often a live subscription rechecks access while nothing changes.
-const ACCESS_RECHECK: Duration = Duration::from_secs(1);
+const ACCESS_RECHECK: Duration = Duration::from_millis(corvid_runtime::run_receipts::ACCESS_RECHECK_MS);
 
 /// One admitted run: who started it, what it is doing, and how it ended.
 pub(super) struct ActionRun {
@@ -336,7 +336,7 @@ pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Pa
             if feed.sent.map_or(true, |sent| snapshot.id > sent) {
                 feed.sent = Some(snapshot.id);
                 feed.done = snapshot.state.is_terminal();
-                let event = Event::default().id(snapshot.id.to_string()).event("progress").json_data(&snapshot);
+                let event = Event::default().id(snapshot.id.to_string()).event(corvid_runtime::run_receipts::PROGRESS_EVENT).json_data(&snapshot);
                 return Some((event, feed));
             }
             tokio::select! {

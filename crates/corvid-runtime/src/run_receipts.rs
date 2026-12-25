@@ -68,6 +68,30 @@ pub fn status_body(snapshot: &ProgressSnapshot, result: Option<(u16, &Value)>, a
     body
 }
 
+/// The event type of each snapshot on a run's progress stream.
+pub const PROGRESS_EVENT: &str = "progress";
+
+/// How often a progress stream with nothing new checks again that its
+/// reader may still read the run, so a revoked session or role ends
+/// delivery while the run is idle.
+pub const ACCESS_RECHECK_MS: u64 = 1000;
+
+/// What a built program's route runner writes on standard error before
+/// each snapshot of its run's progress (see [`progress_line`]), for its
+/// server to keep and serve.
+pub const PROGRESS_LINE: &str = "corvid-progress: ";
+
+/// A snapshot as a runner sends it to its server: the snapshot a status
+/// read gives, with its `id`, which orders it and which an event carries
+/// as its own ID and a status read leaves out.
+pub fn progress_line(snapshot: &ProgressSnapshot) -> String {
+    let mut line = serde_json::to_value(snapshot).unwrap_or_default();
+    if let Some(object) = line.as_object_mut() {
+        object.insert("id".into(), json!(snapshot.id));
+    }
+    line.to_string()
+}
+
 /// Whether the `Prefer` header values ask for a run receipt: one of their
 /// preferences is `respond-async`, whatever its parameters.
 pub fn prefers_async<'a>(values: impl IntoIterator<Item = &'a str>) -> bool {
@@ -78,6 +102,18 @@ pub fn prefers_async<'a>(values: impl IntoIterator<Item = &'a str>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_progress_line_is_the_snapshot_with_its_id() {
+        let progress = crate::run_progress::RunProgress::new("r1");
+        progress.open_group(None, "parallel".into(), 2);
+        let snapshot = progress.snapshot();
+        let line: Value = serde_json::from_str(&progress_line(&snapshot)).unwrap();
+        let mut expected = serde_json::to_value(&snapshot).unwrap();
+        expected["id"] = json!(1);
+        assert_eq!(line, expected);
+        assert_eq!(line["groups"][0]["total"], 2);
+    }
+
     use super::*;
     use crate::run_progress::RunProgress;
 
