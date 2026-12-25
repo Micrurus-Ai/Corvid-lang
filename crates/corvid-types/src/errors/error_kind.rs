@@ -2585,7 +2585,7 @@ impl TypeErrorKind {
                 "give the job the answer as an argument in its `schedule` line, or let a person give it through an action that takes it as an input. `ask` and `choose` are for a program run at a terminal with `corvid run`".into(),
             ),
             Self::FunctionValueHasEffects { .. } => Some(
-                "make the call where the function would be passed and pass its result, or make it in the agent that receives the function, where its effects count toward that agent's limits. A lambda given to a built-in method such as `map` or `filter` may make calls, since they count where the lambda is written. A function type cannot yet say what its value may do".into(),
+                "make the call where the function would be passed and pass its result, or make it in the agent that receives the function, where its effects count toward that agent's limits. A lambda that makes calls may be given to a built-in method such as `map`, or to an agent with no limits of its own, or kept in a local in the body that wrote it, since its calls count where it is written. A function type cannot yet say what its value may do".into(),
             ),
             Self::ActorFromInput { .. } => Some(
                 "a `Caller` comes only from the verified session: give an action a `Caller` parameter of its own, or read `actor` in a route that requires a sign-in".into(),

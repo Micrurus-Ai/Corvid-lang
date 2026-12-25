@@ -265,3 +265,44 @@ action sort_ticket(text: String) -> String requires anyone:
     assert_eq!(messages.len(), 1, "got {:?}", checked.errors);
     assert!(messages[0].contains("(`sort_ticket` → `Ticket.pick_team` → `choose`)"), "{messages:?}");
 }
+
+/// A method called inside an imported module counts too, when the caller
+/// hands the checker a module graph whose modules nobody has checked yet
+/// (the playground and the ABI verifier do): the checker checks each one
+/// itself before following a call into it.
+#[test]
+fn a_method_called_inside_an_imported_module_counts_toward_the_callers_trust() {
+    let flow = "effect needs_person:
+    trust: human_required
+
+public type Account:
+    id: String
+
+tool wire(id: String) -> Nothing uses needs_person
+
+extend Account:
+    agent drain(account: Account) -> Nothing:
+        return wire(account.id)
+
+public agent pay(account: Account) -> Nothing:
+    return account.drain()
+";
+    let modules = super::module_resolution_from_source(
+        "./flow",
+        "flow",
+        flow,
+        corvid_resolve::ModuleSemanticSummary::default(),
+        &[("pay", "pay")],
+    );
+    let checked = super::check_with_modules(
+        "import \"./flow\" use pay
+import \"./flow\" as flow
+
+@trust(autonomous)
+agent bot(account: flow.Account) -> Nothing:
+    return pay(account)
+",
+        &modules,
+    );
+    assert!(has_effect_violation(&checked, "trust"), "got: {:?}", checked.errors);
+}

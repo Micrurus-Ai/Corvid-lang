@@ -58,6 +58,92 @@ fn an_imported_agent_that_calls_the_tool_breaks_it_too() {
     assert!(found.iter().any(|m| m.contains("trust")), "{found:#?}");
 }
 
+/// A module whose public agent reaches the tool through a method,
+/// `account.drain()`, not by name.
+const FLOW_WITH_A_METHOD: &str = "effect needs_person:
+    trust: human_required
+
+effect costly:
+    cost: $0.50
+
+public type Account:
+    id: Int
+
+tool wire(amount: Int) -> Int uses needs_person, costly
+
+extend Account:
+    agent drain(account: Account) -> Int:
+        return wire(account.id)
+
+public agent pay(account: Account) -> Int:
+    return account.drain()
+";
+
+/// A method called inside an imported module counts toward the caller's
+/// trust, as the same call by name does. Before, the module was not
+/// type-checked when its calls were followed, so the method was walked
+/// past and the agent compiled.
+#[test]
+fn a_method_called_inside_an_imported_module_breaks_the_trust_constraint() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("flow.cor"), FLOW_WITH_A_METHOD).unwrap();
+    let main = "import \"./flow\" use pay, Account\n\n@trust(autonomous)\nagent bot(account: Account) -> Int:\n    return pay(account)\n";
+    let found = errors(dir.path(), main);
+    assert!(found.iter().any(|m| m.contains("`bot`") && m.contains("trust")), "{found:#?}");
+}
+
+/// The same method's cost counts toward the caller's budget.
+#[test]
+fn a_method_called_inside_an_imported_module_counts_toward_the_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("flow.cor"), FLOW_WITH_A_METHOD).unwrap();
+    let main = "import \"./flow\" as flow\n\n@budget($0.10)\nagent bot(account: flow.Account) -> Int:\n    return flow.pay(account)\n";
+    let found = errors(dir.path(), main);
+    assert!(found.iter().any(|m| m.contains("`bot`") && m.contains("cost")), "{found:#?}");
+}
+
+/// A module that imports another is checked knowing what the other's
+/// methods reach: the constraint in the middle module holds too.
+#[test]
+fn a_method_two_modules_away_breaks_a_constraint_in_the_middle_module() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("flow.cor"), FLOW_WITH_A_METHOD).unwrap();
+    std::fs::write(
+        dir.path().join("desk.cor"),
+        "import \"./flow\" use pay, Account\n\n@trust(autonomous)\npublic agent clerk(account: Account) -> Int:\n    return pay(account)\n",
+    )
+    .unwrap();
+    let main = "import \"./desk\" use clerk\nimport \"./flow\" use Account\n\nagent main(account: Account) -> Int:\n    return clerk(account)\n";
+    let found = errors(dir.path(), main);
+    assert!(found.iter().any(|m| m.contains("`clerk`") && m.contains("trust")), "{found:#?}");
+}
+
+/// What an import requires of a module's exported agents is held through
+/// the methods they call too. Before, it was checked against a summary
+/// made when the module was loaded, which did not follow a method.
+#[test]
+fn an_import_that_requires_a_trust_level_sees_through_a_method() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("flow.cor"), FLOW_WITH_A_METHOD).unwrap();
+    let main = "import \"./flow\" requires @trust(autonomous) as flow\n\nagent main(account: flow.Account) -> Int:\n    return flow.pay(account)\n";
+    let found = errors(dir.path(), main);
+    assert!(found.iter().any(|m| m.contains("exported agent `pay`") && m.contains("trust")), "{found:#?}");
+}
+
+/// A method inside an imported module that does nothing outside itself
+/// adds no refusal.
+#[test]
+fn a_method_inside_an_imported_module_within_the_constraint_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("names.cor"),
+        "public type Account:\n    id: Int\n\nextend Account:\n    agent label(account: Account) -> Int:\n        return account.id\n\npublic agent show(account: Account) -> Int:\n    return account.label()\n",
+    )
+    .unwrap();
+    let main = "import \"./names\" use show, Account\n\n@budget($0.10)\n@trust(autonomous)\nagent bot(account: Account) -> Int:\n    return show(account)\n";
+    assert_eq!(errors(dir.path(), main), Vec::<String>::new());
+}
+
 /// An imported tool within the constraint still compiles: following
 /// imports adds no false refusals.
 #[test]

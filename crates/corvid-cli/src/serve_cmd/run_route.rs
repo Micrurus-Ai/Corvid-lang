@@ -357,6 +357,25 @@ pub(super) fn open_request_run(state: &ServeState, label: &str) -> Runtime {
     runtime
 }
 
+/// The answer to a request that runs no handler of its own and only records
+/// what it decided (a person declining a held call, a call found past its
+/// time or under an ended grant, a grant made or revoked), recorded as a run
+/// of that request: its `route.request` under `label`, then each of
+/// `traces`, and the answer names the run in `Corvid-Run`. A request that
+/// recorded nothing is no run. A decision is recorded where it was made, as
+/// a confirmed call's confirmation is recorded in the run of the request
+/// that confirmed it; the held call's own run ended when its answer named it.
+pub(super) fn answer_in_its_run(state: &ServeState, label: &str, traces: Vec<(&'static str, serde_json::Value)>, response: Response) -> Response {
+    if traces.is_empty() {
+        return response;
+    }
+    let opened = open_request_run(state, label);
+    for (event, trace) in traces {
+        opened.emit_host_event(event, trace);
+    }
+    with_run_header(state, &opened, response)
+}
+
 
 /// The response to a request, with its run id in `Corvid-Run` when the
 /// program records its requests.

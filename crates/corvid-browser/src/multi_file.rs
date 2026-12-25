@@ -369,6 +369,7 @@ pub(crate) fn build_resolution(
             // cost analysis treats a call one module makes into another as
             // one it cannot follow (unbounded, with a warning), never free.
             imports: Default::default(),
+            method_calls: None,
         };
         all_modules.insert(path.clone(), resolved_module);
     }

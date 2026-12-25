@@ -90,6 +90,14 @@ pub struct ResolvedModule {
     /// module can be followed (the cost analysis behind `@budget` follows
     /// it). Built by the function that builds the root file's maps.
     pub imports: ModuleImports,
+    /// The declared method each `value.name(...)` call in this module
+    /// reaches, keyed by where `name` is written: the module's own type
+    /// check's answer (`Checked::method_calls`), so the effect, cost and
+    /// approval analyses follow a method called inside the module as they
+    /// follow one in the root file. `None` until the module is checked;
+    /// the checker checks each module still `None` before it follows a
+    /// call into it, so an analysis never walks past a method.
+    pub method_calls: Option<Arc<HashMap<corvid_ast::Span, DefId>>>,
 }
 
 /// One file's Corvid imports: each `import ... as alias` to the module's
@@ -217,6 +225,89 @@ impl ModuleResolution {
 
     pub fn lookup_root_import(&self, module: &str) -> Option<&ResolvedModule> {
         self.root_imports.get(module)
+    }
+
+    /// Every loaded module's path, each after the modules it imports, so
+    /// checking them in this order checks a module's imports before it.
+    /// Ties are broken by path, so the order is the same on every run. A
+    /// cycle (already an error) is broken where the walk meets it.
+    pub fn modules_in_import_order(&self) -> Vec<PathBuf> {
+        fn visit(
+            path: &Path,
+            all: &HashMap<PathBuf, ResolvedModule>,
+            seen: &mut std::collections::HashSet<PathBuf>,
+            order: &mut Vec<PathBuf>,
+        ) {
+            let Some(module) = all.get(path) else { return };
+            if !seen.insert(path.to_path_buf()) {
+                return;
+            }
+            let mut imported: Vec<&PathBuf> = module
+                .imports
+                .aliases
+                .values()
+                .chain(module.imports.uses.values().map(|used| &used.module_path))
+                .collect();
+            imported.sort();
+            imported.dedup();
+            for child in imported {
+                visit(child, all, seen, order);
+            }
+            order.push(path.to_path_buf());
+        }
+        let mut paths: Vec<&PathBuf> = self.all_modules.keys().collect();
+        paths.sort();
+        let mut seen = std::collections::HashSet::new();
+        let mut order = Vec::new();
+        for path in paths {
+            visit(path, &self.all_modules, &mut seen, &mut order);
+        }
+        order
+    }
+
+    /// Record what the method calls of each module in `tables`, by path,
+    /// reach, in every map of this resolution that holds the module. A
+    /// module not in `tables` is left as it was.
+    pub fn record_method_calls(&mut self, tables: &HashMap<PathBuf, Arc<HashMap<corvid_ast::Span, DefId>>>) {
+        let maps = self
+            .all_modules
+            .values_mut()
+            .chain(self.modules.values_mut())
+            .chain(self.root_imports.values_mut());
+        for module in maps {
+            if let Some(calls) = tables.get(&module.path) {
+                module.method_calls = Some(calls.clone());
+            }
+        }
+    }
+
+    /// The resolution the module at `path` is checked with, built from
+    /// the modules already loaded here: its own aliases and `use` names,
+    /// and every loaded module. Its `root_imports` holds the modules it
+    /// names, keyed by path, since the text of its imports is not kept
+    /// (the checker reads only that map's modules). A module whose method
+    /// calls are not recorded yet is given none, so checking this one
+    /// never starts checking those again.
+    pub fn for_module(&self, path: &Path) -> Option<ModuleResolution> {
+        let module = self.all_modules.get(path)?;
+        let mut all_modules = self.all_modules.clone();
+        for other in all_modules.values_mut() {
+            other.method_calls.get_or_insert_with(Default::default);
+        }
+        let modules: HashMap<String, ResolvedModule> = module
+            .imports
+            .aliases
+            .iter()
+            .filter_map(|(alias, path)| Some((alias.clone(), all_modules.get(path)?.clone())))
+            .collect();
+        let root_imports = module
+            .imports
+            .aliases
+            .values()
+            .chain(module.imports.uses.values().map(|used| &used.module_path))
+            .filter_map(|path| Some((path.display().to_string(), all_modules.get(path)?.clone())))
+            .collect();
+        Some(ModuleResolution { modules, imported_uses: module.imports.uses.clone(), root_imports, all_modules })
     }
 }
 
