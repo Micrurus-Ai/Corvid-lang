@@ -108,6 +108,7 @@ pub(super) fn render_axum_server_source(
     assistants: bool,
     checks_tables: bool,
     forms_script: &str,
+    openapi: &str,
     events: &ServedEventScripts,
     live: Option<&super::live_socket_render::LiveSocket>,
 ) -> String {
@@ -142,6 +143,7 @@ pub(super) fn render_axum_server_source(
     let forms_script_tag_env = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_TAG_ENV);
     let forms_script_tag = format!("{:?}", corvid_runtime::page_forms::script_tag(corvid_runtime::page_forms::FORMS_SCRIPT_NAME, forms_script.as_bytes()));
     let forms_script = format!("{forms_script:?}");
+    let openapi = format!("{openapi:?}");
     // The modules the forms script imports, served beside it: a browser
     // fails the whole script when one is missing.
     let forms_imports_routes: String = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS
@@ -443,6 +445,9 @@ const ICON_TYPE: &str = {icon_type};
 // the variable it reads.
 const FORMS_SCRIPT_PATH: &str = {forms_script_path};
 const FORMS_SCRIPT: &str = {forms_script};
+/// The program's OpenAPI 3.1 document, made by `corvid_abi::openapi::emit_openapi`
+/// from its contract, the document `corvid serve` serves.
+const OPENAPI_JSON: &str = {openapi};
 const FORMS_SCRIPT_TAG_ENV: &str = {forms_script_tag_env};
 const FORMS_SCRIPT_TAG: &str = {forms_script_tag};
 // The form-controls script's tag, passed to the route runner in the
@@ -758,7 +763,8 @@ async fn serve() -> std::io::Result<()> {{
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}{runs_routes}
+        .route(FORMS_SCRIPT_PATH, get(forms_script))
+        .route("/openapi.json", get(openapi_document)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}{runs_routes}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -823,6 +829,12 @@ async fn page_icon() -> Response {{
 /// The script that sends a page's forms, which a page with a form loads.
 async fn forms_script() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FORMS_SCRIPT).into_response()
+}}
+
+/// `GET /openapi.json`: the program's API, described as `corvid serve`
+/// describes it.
+async fn openapi_document() -> Response {{
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], OPENAPI_JSON).into_response()
 }}
 
 /// The route that read a request's form, by its position in `ROUTES`,
