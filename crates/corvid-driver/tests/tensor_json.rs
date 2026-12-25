@@ -51,7 +51,7 @@ async fn a_decoded_tensor_is_held_to_its_declared_type() {
         (r#"{"element": "Float32", "shape": [3], "data": [1, 2, 3]}"#, "expected Tensor<Float32, [2]>, found Tensor<Float32, [3]>"),
         (r#"{"element": "Float64", "shape": [2], "data": [1, 2]}"#, "expected Tensor<Float32, [2]>, found Tensor<Float64, [2]>"),
         (r#"{"element": "Float32", "shape": [2], "data": [1]}"#, "holds 2 elements, but 1 were given"),
-        (r#"{"element": "Float32", "shape": [2], "data": [1, 1e300]}"#, "holds a value of another type"),
+        (r#"{"element": "Float32", "shape": [2], "data": [1, 1e300]}"#, "Float overflow: `1e300` does not fit in a Float32"),
     ];
     for (values, expected) in cases {
         let found = run(&decode(&format!(r#"{{"values": {values}, {ids}}}"#))).await;

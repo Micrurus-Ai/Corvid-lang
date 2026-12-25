@@ -89,11 +89,78 @@ fn a_name_given_another_type_inside_a_loop_is_refused() {
     );
 }
 
-/// A `break` or `continue` part way through the body leaves the earlier
-/// value behind, even for a name first bound inside the loop.
+/// The errors of the kind a read after a loop gets.
+fn exit_refusals(src: &str) -> Vec<(String, String)> {
+    check(src)
+        .errors
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            TypeErrorKind::LocalTypeDependsOnLoopExit { name, types } => Some((name, types)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A `break` or `continue` between a name's two bindings in a loop body
+/// leaves the earlier value after the loop: with an empty item, `return
+/// word` returned the `Int` 0 from an agent declared to return a `String`.
 #[test]
-fn a_name_retyped_part_way_through_a_loop_with_break_is_refused() {
-    refused_once(
+fn a_name_a_break_left_with_another_type_is_refused_after_the_loop() {
+    let src = "agent last(items: List<String>) -> String:
+    for item in items:
+        word = 0
+        if item == \"\":
+            break
+        word = item
+    return word
+";
+    assert_eq!(exit_refusals(src), vec![("word".to_string(), "`Int` and `String`".to_string())]);
+    assert!(refusals(src).is_empty(), "the bindings in the body are not refused");
+    let src = "agent last(items: List<String>) -> String:
+    for item in items:
+        word = 0
+        if item == \"\":
+            continue
+        word = item
+    return word
+";
+    assert_eq!(exit_refusals(src).len(), 1, "a `continue` on the last pass leaves the `Int` too");
+    // A break inside an inner loop leaves only that loop.
+    let src = "agent last(rows: List<List<String>>) -> Int:
+    total = 0
+    for row in rows:
+        for cell in row:
+            word = 0
+            if cell == \"\":
+                break
+            word = cell
+        total = total + word.length()
+    return total
+";
+    assert_eq!(exit_refusals(src).len(), 1, "read after the inner loop");
+    // A name the inner loop left with two types, rebound after an outer
+    // `break`, still holds the `Int` on the path that broke out.
+    let src = "agent last(rows: List<List<String>>) -> String:
+    for row in rows:
+        for cell in row:
+            word = 0
+            if cell == \"\":
+                break
+            word = cell
+        if row.length() > 3:
+            break
+        word = \"row\"
+    return word
+";
+    assert_eq!(exit_refusals(src).len(), 1, "for:\n{src}");
+}
+
+/// What the `break` leaves matters only to a read after the loop: the
+/// next pass binds the name first, and a name bound again after the loop
+/// holds one type.
+#[test]
+fn a_name_retyped_around_a_break_checks_when_no_read_sees_the_other_type() {
+    checks(
         "agent last(items: List<String>) -> String:
     for item in items:
         word = 0
@@ -102,7 +169,75 @@ fn a_name_retyped_part_way_through_a_loop_with_break_is_refused() {
         word = item
     return \"done\"
 ",
-        "`for` loop",
+    );
+    checks(
+        "agent count(items: List<String>) -> Int:
+    total = 0
+    for item in items:
+        word = 0
+        if item == \"\":
+            continue
+        word = item
+        total = total + word.length()
+    return total
+",
+    );
+    checks(
+        "agent last(items: List<String>) -> String:
+    for item in items:
+        word = 0
+        if item == \"\":
+            break
+        word = item
+    word = \"after\"
+    return word
+",
+    );
+    // A `break` before the name is retyped leaves the type the end gives.
+    checks(
+        "agent last(items: List<String>) -> String:
+    for item in items:
+        word = 0
+        word = item
+        if item == \"\":
+            break
+    return word
+",
+    );
+}
+
+/// Mac's native parity programs (`codegen-cl/tests/parity/rebinding.rs`):
+/// a name first bound inside the block takes another type in the block's
+/// own straight-line code, as at the top level.
+#[test]
+fn a_name_first_bound_inside_a_block_may_change_type_there() {
+    checks(
+        "agent f() -> Int:\n    total = 5\n    if total > 1:\n        label = 1\n        label = \"n\" + total.to_string()\n        total = total + label.length()\n    return total\n",
+    );
+    checks(
+        "agent f() -> Int:\n    total = 0\n    for n in [1, 22, 333]:\n        piece = n\n        piece = piece.to_string() + \"!\"\n        total = total + piece.length()\n    return total\n",
+    );
+    // Read after the `if`, it holds the one type the block's end gives,
+    // or nothing when the block was skipped.
+    checks(
+        "agent f(flag: Bool) -> Int:\n    if flag:\n        label = 1\n        label = \"one\"\n    else:\n        label = \"none\"\n    return label.length()\n",
+    );
+    // A nested block it was bound before still keeps its type.
+    let src = "agent f(flag: Bool) -> Int:\n    if flag:\n        word = 1\n        if flag:\n            word = \"deep\"\n    return 0\n";
+    assert_eq!(
+        refusals(src),
+        vec![("word".to_string(), "Int".to_string(), "String".to_string(), "`if`".to_string())]
+    );
+    // An `else` keeps the type its `if` gave a name both bind.
+    let src = "agent f(flag: Bool) -> Int:\n    if flag:\n        word = 1\n        word = \"one\"\n    else:\n        word = 2\n    return 0\n";
+    assert_eq!(
+        refusals(src),
+        vec![("word".to_string(), "String".to_string(), "Int".to_string(), "`else`".to_string())]
+    );
+    // Arms a `match` gave two types, bound again in the same block,
+    // hold one type from there.
+    checks(
+        "agent f(flag: Bool, r: Result<Int, String>) -> Int:\n    if flag:\n        n = match r:\n            Ok(v) -> 1\n            Err(v) -> 2\n        v = 5\n        return v\n    return 0\n",
     );
 }
 

@@ -427,6 +427,7 @@ impl<'a> Checker<'a> {
                 );
             }
             Stmt::Break { span } => {
+                self.note_loop_exit();
                 if self.loop_depth == 0 {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::LoopFlowOutsideLoop {
@@ -437,6 +438,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Stmt::Continue { span } => {
+                self.note_loop_exit();
                 if self.loop_depth == 0 {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::LoopFlowOutsideLoop {

@@ -45,13 +45,15 @@ pub enum TypeErrorKind {
     /// The two values of `a if condition else b` do not agree.
     ConditionalSides { then_type: String, else_type: String },
 
-    /// A name that already holds a value is given a value of another type
-    /// inside an `if`, an `else`, a loop or a match arm. When that block
-    /// does not run, or stops part way, or on the loop's next pass, the
-    /// name still holds the first value, so code reading it as the new
-    /// type would get the old one. Inside such a block a name keeps its
-    /// type; the new value takes a new name. Outside every block, binding
-    /// a name again to another type is allowed, since nothing can skip it.
+    /// A name that held a value before an `if`, an `else`, a loop or a
+    /// match arm is given a value of another type inside it. When that
+    /// block does not run, or stops part way, or on the loop's next pass,
+    /// the name still holds the first value, so code reading it as the new
+    /// type would get the old one. Inside such a block such a name keeps
+    /// its type; the new value takes a new name. Outside every block, and
+    /// for a name first bound inside the block in that block's own
+    /// straight-line code, binding a name again to another type is
+    /// allowed, since nothing can skip the first binding.
     LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
 
     /// A name that the arms of a `match` bind with different types
@@ -60,6 +62,12 @@ pub enum TypeErrorKind {
     /// failed. There it could hold either value. Inside each arm that
     /// binds it, the name is that arm's own and has that arm's type.
     LocalTypeDependsOnArm { name: String, types: String },
+
+    /// A name first bound in a loop body is read after the loop, and a
+    /// `break` or `continue` in the body left it holding a value of
+    /// another type than the body's end gives it. After the loop it could
+    /// hold either. Bound again after the loop, it holds one type.
+    LocalTypeDependsOnLoopExit { name: String, types: String },
 
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
@@ -987,6 +995,7 @@ impl TypeErrorKind {
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnArm { .. } => "E0272",
+            Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1227,6 +1236,9 @@ impl TypeErrorKind {
             }
             Self::LocalTypeDependsOnArm { name, types } => {
                 format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
+            }
+            Self::LocalTypeDependsOnLoopExit { name, types } => {
+                format!("a `break` or `continue` in the loop above leaves `{name}` with the types {types}, so here it could hold either")
             }
             Self::TypeMismatch {
                 expected,
@@ -1996,6 +2008,9 @@ impl TypeErrorKind {
             )),
             Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
                 "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
+            )),
+            Self::LocalTypeDependsOnLoopExit { name, .. } => Some(format!(
+                "give the value bound after the `break` or `continue` its own name, or bind `{name}` again after the loop before reading it"
             )),
             Self::TypeMismatch { expected, got, .. } => Some(match (expected.as_str(), got.as_str()) {
                 ("Decimal", "Int") => "convert with `.to_decimal()`, which is exact".into(),

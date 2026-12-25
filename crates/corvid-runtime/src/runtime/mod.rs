@@ -64,6 +64,7 @@ mod batch_calls;
 mod llm_dispatch;
 mod embedding_calls;
 mod model_calls;
+mod local_model_errors;
 mod model_catalog;
 mod speech_calls;
 mod image_generation;
