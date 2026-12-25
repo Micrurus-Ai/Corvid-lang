@@ -190,6 +190,30 @@ impl RedactionSet {
         let value = serde_json::to_value(event).ok()?;
         Some(self.redact_within_value(value))
     }
+
+    /// The event as a trace written today holds it: each secret replaced
+    /// inside every string, by the same rewrite the trace writer applies
+    /// ([`RedactionSet::redact_event_line`]). An event that holds no
+    /// secret, or one already redacted, comes back unchanged.
+    ///
+    /// Replay applies this to every recorded event, so a trace an earlier
+    /// release wrote with a secret left in it is compared with a live
+    /// call, and shown in a divergence message, in the same form as a
+    /// trace written today.
+    pub fn redact_event(&self, event: TraceEvent) -> TraceEvent {
+        if self.is_empty() {
+            return event;
+        }
+        let Ok(line) = serde_json::to_string(&event) else { return event };
+        match self.redact_event_line(&event, &line) {
+            // An event whose redacted form no longer reads as an event
+            // (a secret in a field the schema fixes, such as a kind) is
+            // kept as recorded; a live call then differs from it loudly,
+            // never silently.
+            Some(redacted) => serde_json::from_value(redacted).unwrap_or(event),
+            None => event,
+        }
+    }
 }
 
 /// `value` with `replace` applied to every string inside it, map keys
@@ -340,6 +364,27 @@ mod tests {
         assert_eq!(value["args"][0], "user:<redacted>@host");
         let plain = TraceEvent::ToolCall { ts_ms: 1, run_id: "r".into(), tool: "t".into(), args: vec![json!("x")] };
         assert!(s.redact_event_line(&plain, &serde_json::to_string(&plain).unwrap()).is_none());
+    }
+
+    /// A recorded event comes back as a trace written today would hold
+    /// it, and redacting it again changes nothing, so an already redacted
+    /// record is read as it is.
+    #[test]
+    fn a_recorded_event_is_redacted_as_the_writer_redacts_it_and_only_once() {
+        let mut s = RedactionSet::empty();
+        s.add("fake-secret-value-123");
+        let event = TraceEvent::ToolResult {
+            ts_ms: 1,
+            run_id: "r".into(),
+            tool: "t".into(),
+            result: json!({"fake-secret-value-123": ["Bearer fake-secret-value-123"]}),
+        };
+        let line = serde_json::to_string(&event).unwrap();
+        let written = s.redact_event_line(&event, &line).expect("the line holds the secret");
+        let redacted = s.redact_event(event);
+        assert_eq!(serde_json::to_value(&redacted).unwrap(), written);
+        let again = s.redact_event(redacted.clone());
+        assert_eq!(serde_json::to_value(&again).unwrap(), serde_json::to_value(&redacted).unwrap());
     }
 
     #[test]
