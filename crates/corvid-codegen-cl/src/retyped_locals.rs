@@ -1,0 +1,201 @@
+//! A local bound again with a value native code holds differently.
+//!
+//! `word = 1` then `word = "a" + "b"` is one name with two types, and the
+//! interpreter has always run it. Native code keeps one slot per local and
+//! assumes the slot keeps one type: lowering, the ownership analysis and
+//! the loop analysis all read a local's type from its bindings. An `Int`
+//! and a `String` are both one machine word, so the second binding reused
+//! the slot, released the number as if it were text, and the built program
+//! was killed by a signal.
+//!
+//! So before ownership analysis each binding of another type becomes a
+//! local of its own: the binding gets a fresh local, and every later
+//! mention of the name in the same block names the fresh one. Every later
+//! pass then sees one type per local, which is what each of them assumes.
+//! A function made before the rebinding keeps the value it captured.
+//!
+//! Two places cannot be renamed this way, because which binding a later
+//! read sees depends on the path the run took:
+//!
+//! - a local given another type inside a branch and read after the branch,
+//!   where the run may or may not have taken the branch;
+//! - a local bound outside a loop and given another type inside it, where a
+//!   read earlier in the loop sees the other type on the next pass.
+//!
+//! Native code refuses both by name ([`refusal`]), and the compiler's
+//! answer for them is filed for the checker. A rebinding whose two types
+//! native code holds alike (two records, `Option<Int>` and its `None`) is
+//! left as it is: the slot holds either, as it always has.
+
+use corvid_ast::Span;
+use corvid_ir::{for_each_local_mut, IrBlock, IrFile, IrStmt};
+use corvid_resolve::LocalId;
+use corvid_types::Type;
+use std::collections::HashMap;
+
+/// A rebinding native code does not run, with why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetypedLocal {
+    /// The agent the rebinding is written in.
+    pub agent: String,
+    pub name: String,
+    pub span: Span,
+    pub inside_a_loop: bool,
+}
+
+impl RetypedLocal {
+    /// The refusal's words: what native code does not run, and what to
+    /// write instead.
+    pub fn message(&self) -> String {
+        let place = if self.inside_a_loop {
+            "inside a loop, though it was bound before the loop"
+        } else {
+            "inside a branch and reads it after the branch"
+        };
+        format!(
+            "program gives `{name}` a value of another type {place}, which native code does not run yet; give the new value its own name (`{name}_text = ...`), or run on the interpreter (`corvid run --target interp`)",
+            name = self.name
+        )
+    }
+}
+
+/// The first rebinding in `ir` that native code does not run, if any.
+pub fn refusal(ir: &IrFile) -> Option<RetypedLocal> {
+    let mut ir = ir.clone();
+    rename(&mut ir).err()
+}
+
+/// Give each rebinding of another type a local of its own, in every agent
+/// of `ir`; or the first one that cannot be.
+pub(crate) fn rename(ir: &mut IrFile) -> Result<(), RetypedLocal> {
+    let mut next = first_unused_local(ir);
+    for agent in &mut ir.agents {
+        let mut known = HashMap::new();
+        for param in &agent.params {
+            known.insert(param.local_id, Known { ty: param.ty.clone(), outer: false, across_a_loop: false });
+        }
+        rename_block(&mut agent.body, known, &mut next).map_err(|refused| RetypedLocal { agent: agent.name.clone(), ..refused })?;
+    }
+    Ok(())
+}
+
+/// What the renaming knows of a local where it is: its type now, whether
+/// it was bound outside the block being walked, and whether a loop lies
+/// between that binding and here.
+#[derive(Clone)]
+struct Known {
+    ty: Type,
+    outer: bool,
+    across_a_loop: bool,
+}
+
+/// One past the highest local any agent names, so a fresh local is new.
+fn first_unused_local(ir: &mut IrFile) -> u32 {
+    let mut highest = 0;
+    for agent in &mut ir.agents {
+        for param in &agent.params {
+            highest = highest.max(param.local_id.0 + 1);
+        }
+        for stmt in &mut agent.body.stmts {
+            for_each_local_mut(stmt, &mut |local| highest = highest.max(local.0 + 1));
+        }
+    }
+    highest
+}
+
+/// Whether native code holds a value of `old` and one of `new` alike, in
+/// one slot with one ownership rule.
+fn held_alike(old: &Type, new: &Type) -> bool {
+    if old == new {
+        return true;
+    }
+    let span = Span::new(0, 0);
+    let slot = |ty: &Type| crate::lowering::cl_type_for(ty, span).ok();
+    slot(old) == slot(new) && crate::ownership::is_refcounted(old) == crate::ownership::is_refcounted(new)
+}
+
+/// Rename in `block`, where `known` holds what is bound on entry. Returns
+/// the locals bound outside `block` that it gave another type, with their
+/// names, so the block around it can refuse a read of one after it.
+fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &mut u32) -> Result<Vec<(LocalId, String)>, RetypedLocal> {
+    let mut retyped_outer = Vec::new();
+    for at in 0..block.stmts.len() {
+        let (before, after) = block.stmts.split_at_mut(at + 1);
+        let stmt = &mut before[at];
+        let inside = |known: &HashMap<LocalId, Known>, loop_body: bool| -> HashMap<LocalId, Known> {
+            known
+                .iter()
+                .map(|(local, k)| (*local, Known { ty: k.ty.clone(), outer: true, across_a_loop: k.across_a_loop || loop_body }))
+                .collect()
+        };
+        let mut nested = Vec::new();
+        match stmt {
+            IrStmt::Let { local_id, name, ty, span, .. } => {
+                match known.get(local_id) {
+                    Some(old) if !held_alike(&old.ty, ty) => {
+                        if old.across_a_loop {
+                            return Err(RetypedLocal { agent: String::new(), name: name.clone(), span: *span, inside_a_loop: true });
+                        }
+                        if old.outer {
+                            retyped_outer.push((*local_id, name.clone()));
+                        }
+                        let (from, to) = (*local_id, LocalId(*next));
+                        *next += 1;
+                        *local_id = to;
+                        for later in after.iter_mut() {
+                            for_each_local_mut(later, &mut |local| {
+                                if *local == from {
+                                    *local = to;
+                                }
+                            });
+                        }
+                        known.insert(to, Known { ty: ty.clone(), outer: false, across_a_loop: false });
+                    }
+                    Some(old) => {
+                        let old = Known { ty: ty.clone(), ..old.clone() };
+                        known.insert(*local_id, old);
+                    }
+                    None => {
+                        known.insert(*local_id, Known { ty: ty.clone(), outer: false, across_a_loop: false });
+                    }
+                }
+            }
+            IrStmt::If { then_block, else_block, .. } => {
+                nested.extend(rename_block(then_block, inside(&known, false), next)?);
+                if let Some(else_block) = else_block {
+                    nested.extend(rename_block(else_block, inside(&known, false), next)?);
+                }
+            }
+            IrStmt::For { var_local, iter, body, .. } => {
+                let mut entry = inside(&known, true);
+                if let Type::List(item) = &iter.ty {
+                    entry.insert(*var_local, Known { ty: (**item).clone(), outer: false, across_a_loop: false });
+                }
+                nested.extend(rename_block(body, entry, next)?);
+            }
+            IrStmt::While { body, .. } => nested.extend(rename_block(body, inside(&known, true), next)?),
+            IrStmt::Atomic { body, .. } => nested.extend(rename_block(body, inside(&known, false), next)?),
+            IrStmt::Parallel { arms, .. } => {
+                for arm in arms.iter() {
+                    known.insert(arm.local_id, Known { ty: arm.call.ty.clone(), outer: false, across_a_loop: false });
+                }
+            }
+            _ => {}
+        }
+        // A local a nested block gave another type, read after that block
+        // here: which binding the read sees depends on the path taken.
+        for (local, name) in nested {
+            let mut read_after = false;
+            for later in after.iter_mut() {
+                for_each_local_mut(later, &mut |seen| read_after |= *seen == local);
+            }
+            if read_after {
+                return Err(RetypedLocal { agent: String::new(), name, span: block.stmts[at].span(), inside_a_loop: false });
+            }
+            if known.get(&local).is_some_and(|k| k.outer) {
+                retyped_outer.push((local, name));
+            }
+        }
+    }
+    Ok(retyped_outer)
+}
