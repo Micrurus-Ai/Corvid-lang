@@ -346,15 +346,34 @@ impl ShadowReplayExecutor for NativeShadowExecutor {
             ))
         })?;
         let ok = output.status.success();
-        let error = if ok {
-            None
-        } else {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-            let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            Some(if stderr.is_empty() { stdout } else { stderr })
-        };
+        // What a failed program said, from its error output (or its
+        // standard output when it wrote nothing there): the end, where the
+        // reason is, every secret the environment names replaced.
+        let said = (!ok).then(|| {
+            let stream = if String::from_utf8_lossy(&output.stderr).trim().is_empty() { &output.stdout } else { &output.stderr };
+            corvid_runtime::stopped_program_output(stream, PROGRAM_OUTPUT_KEPT, &RedactionSet::from_env())
+        });
 
-        let shadow_events = read_events_from_path(&shadow_trace_path).map_err(|err| {
+        let shadow_trace = read_events_from_path(&shadow_trace_path);
+        let run_began = shadow_trace
+            .as_ref()
+            .is_ok_and(|events| events.iter().any(|event| matches!(event, TraceEvent::RunStarted { .. })));
+        let error = match said {
+            // A program that stopped before its run began wrote no trace,
+            // or only an empty one. Its own message is the reason, not the
+            // missing trace.
+            Some(said) if !run_began => {
+                return Err(ShadowExecutorError::ProgramStopped {
+                    status: corvid_runtime::exit_status_text(&output.status),
+                    said: said.said,
+                    cut: said.cut,
+                });
+            }
+            Some(said) if said.cut => Some(format!("...{}", said.said)),
+            Some(said) => Some(said.said),
+            None => None,
+        };
+        let shadow_events = shadow_trace.map_err(|err| {
             ShadowExecutorError::TraceLoad(format!(
                 "failed to load native shadow trace `{}`: {err}",
                 shadow_trace_path.display()
