@@ -1406,7 +1406,10 @@ impl<'a> Checker<'a> {
             .get(&recv_def_id)
             .and_then(|m| m.get(&method_name.name))
         {
-            Some(m) => m.clone(),
+            Some(m) => {
+                self.method_calls.insert(method_name.span, m.def_id);
+                m.clone()
+            }
             None => {
                 let type_name = self.symbols.get(recv_def_id).name.clone();
                 // A field that holds a function is called as a value, so

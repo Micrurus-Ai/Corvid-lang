@@ -36,6 +36,7 @@ mod page_language;
 mod exported_agent_names;
 mod approval_step_rules;
 mod runtime_approval_steps;
+mod method_call_effects;
 mod served_questions;
 
 fn check(src: &str) -> Checked {
@@ -4903,7 +4904,7 @@ agent chain(id: String) -> String:
         registry.dimensions.contains_key("freshness"),
         "registry should include the user-declared freshness dimension"
     );
-    let summaries = crate::effects::analyze_effects(&file, &resolved, &registry);
+    let summaries = crate::effects::analyze_effects(&file, &resolved, &registry, &_checked.method_calls);
     let chain = summaries
         .iter()
         .find(|s| s.agent_name == "chain")
@@ -5010,7 +5011,8 @@ fn compose_capability_of(src: &str, agent: &str) -> Option<String> {
         })
         .collect();
     let registry = crate::effects::EffectRegistry::from_decls(&effect_decls);
-    let summaries = crate::effects::analyze_effects(&file, &resolved, &registry);
+    let checked = typecheck(&file, &resolved);
+    let summaries = crate::effects::analyze_effects(&file, &resolved, &registry, &checked.method_calls);
     summaries
         .into_iter()
         .find(|s| s.agent_name == agent)?
@@ -7810,7 +7812,7 @@ agent local(catalog: String) -> Int:
         TypeErrorKind::FnBodyNotPure { name, what } if name == "bad" && what.contains("catalog.lookup")
     )));
     let registry = crate::effects::EffectRegistry::from_decls(&[]);
-    for summary in crate::effects::analyze_effects(&file, &resolved, &registry) {
+    for summary in crate::effects::analyze_effects(&file, &resolved, &registry, &checked.method_calls) {
         if summary.agent_name == "local" {
             assert!(summary.inferred_effects.is_empty());
         } else {

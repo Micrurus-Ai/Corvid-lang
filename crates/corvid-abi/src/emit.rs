@@ -38,7 +38,7 @@ pub fn emit_abi(
     registry: &EffectRegistry,
     opts: &EmitOptions<'_>,
 ) -> CorvidAbi {
-    let summaries = analyze_effects(file, resolved, registry)
+    let summaries = analyze_effects(file, resolved, registry, &checked.method_calls)
         .into_iter()
         .map(|summary| (summary.agent_def_id, summary))
         .collect::<HashMap<_, _>>();

@@ -682,6 +682,7 @@ mod analyze;
 mod compose;
 mod cost;
 mod grounded;
+mod method_calls;
 mod person_question;
 mod trust;
 
@@ -706,6 +707,8 @@ pub use grounded::{
     ProvenanceViolation,
 };
 pub use trust::{effect_requires_approval, effect_row_trust_requires_approval};
+pub use method_calls::MethodCalls;
+pub(crate) use method_calls::{method_agents, method_call_target, method_decl, MethodDecl};
 
 #[cfg(test)]
 mod tests {

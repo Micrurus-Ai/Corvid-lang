@@ -475,7 +475,9 @@ fn build_semantic_summary(
         .collect();
     let registry = EffectRegistry::from_decls(&effect_decls);
     let mut agent_summaries = std::collections::BTreeMap::new();
-    for summary in analyze_effects(file, resolved, &registry) {
+    // The module is not type-checked here, so a call it writes as a method
+    // is not followed yet (filed on the market-readiness list).
+    for summary in analyze_effects(file, resolved, &registry, &corvid_types::MethodCalls::new()) {
         if !exports.contains_key(&summary.agent_name) {
             continue;
         }
