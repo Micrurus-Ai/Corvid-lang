@@ -23,6 +23,7 @@ mod unused_parameters;
 mod text_methods;
 mod function_value_calls;
 mod function_value_effects;
+mod bound_lambda_types;
 mod bytes;
 mod hmac;
 mod secrets;
@@ -7685,6 +7686,7 @@ fn fake_module_resolution(
         exports,
         semantic_summary: corvid_resolve::ModuleSemanticSummary::default(),
         imports: Default::default(),
+        method_calls: None,
     };
     let mut modules = HashMap::new();
     modules.insert(alias.to_string(), module.clone());
@@ -8275,6 +8277,7 @@ fn module_resolution_from_source(
         exports: exports.clone(),
         semantic_summary,
         imports: Default::default(),
+        method_calls: None,
     };
 
     let mut imported_use_map = HashMap::new();

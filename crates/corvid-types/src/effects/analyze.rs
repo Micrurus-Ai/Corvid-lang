@@ -60,9 +60,9 @@ pub fn analyze_effects(
 /// needs a person by importing it. A module that did not load leaves no
 /// effects to add; the cost analysis already reports it as unbounded.
 ///
-/// A method called inside an imported module is not followed yet: the
-/// module is not type-checked here, so what its method calls reach is not
-/// known (filed on the market-readiness list).
+/// A method called inside an imported module is followed by the module's
+/// own record of its method calls ([`corvid_resolve::ResolvedModule::method_calls`]),
+/// which the checker fills before it runs this.
 pub fn analyze_effects_with_imports(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
@@ -284,22 +284,21 @@ fn module_callee_effects(
             }
         }
         corvid_resolve::DeclKind::Agent => {
-            // The agent and every agent of its module it reaches.
-            let mut pending = vec![name.clone()];
+            // The agent and every agent of its module it reaches, by name or
+            // as a method, by the module's own record of its method calls.
+            let methods = super::module_method_calls(module);
+            let mut pending: Vec<DefId> = module.resolved.symbols.lookup_def(&name).into_iter().collect();
             let mut seen = HashSet::new();
-            while let Some(agent_name) = pending.pop() {
-                if !seen.insert(agent_name.clone()) {
+            while let Some(id) = pending.pop() {
+                if !seen.insert(id) {
                     continue;
                 }
-                let Some(agent) = find_agent(file, &agent_name) else { continue };
+                let Some((agent, _)) = super::agent_decl(file, &module.resolved, id) else { continue };
                 let mut body = BodyEffects::default();
-                // No method calls: the module is not type-checked here, so
-                // what one reaches is not known (see
-                // `analyze_effects_with_imports`).
-                collect_body_effects(&agent.body, file, &module.resolved, &super::MethodCalls::new(), &mut body);
+                collect_body_effects(&agent.body, file, &module.resolved, methods, &mut body);
                 names.extend(agent.effect_row.effects.iter().map(|e| e.name.name.clone()));
                 names.extend(body.names);
-                pending.extend(body.agents.iter().map(|id| module.resolved.symbols.get(*id).name.clone()));
+                pending.extend(body.agents.iter().copied());
                 nested.extend(body.imported);
             }
         }

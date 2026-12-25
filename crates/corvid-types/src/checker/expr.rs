@@ -79,6 +79,11 @@ impl<'a> Checker<'a> {
             },
             Expr::Ident { name, .. } => {
                 let ty = self.type_of_ident(name);
+                // A lambda that uses a function value with effects, to
+                // hand it to an agent or a built-in method or to return
+                // it, does what that value does: handed on, it may be
+                // called by whoever receives the lambda.
+                self.calls_value_with_effects |= ty.holds_function_with_effects();
                 // A bare `None` or `Deleted` takes its payload type from
                 // where it goes.
                 match (&ty, expected, self.bindings.get(&name.span)) {
