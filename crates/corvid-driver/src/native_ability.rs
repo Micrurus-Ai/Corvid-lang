@@ -2237,6 +2237,20 @@ agent main() -> Int:
         }
     }
 
+    /// A lambda bound to a name with no type written is native when a
+    /// name bound after it, before its call, fixes its parameter's type.
+    #[test]
+    fn a_lambda_bound_without_a_type_is_native_when_a_later_name_fixes_it() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    loud = text -> text + mark
+    word = "b"
+    return loud(word)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
     /// An agent returning a stream native code does not hold (here, a
     /// stream of streams) stays on the interpreter.
     #[test]
