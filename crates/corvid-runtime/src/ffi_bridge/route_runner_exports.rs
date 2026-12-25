@@ -416,6 +416,19 @@ fn record_refusal(status: u16, body: &[u8]) {
     }
 }
 
+/// Read the line with a form route's media type, and answer `415` when it
+/// is not a form's, recorded in the run.
+fn refuse_a_form_of_another_media_type() {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's media type could not be read: {error}")));
+    let media_type = line.split(';').next().unwrap_or("").trim();
+    if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        use corvid_public_json::action_input_refusals::{unsupported_media_type, EXPECTED_FORM_MEDIA_TYPE};
+        answer_refused_envelope(415, unsupported_media_type(EXPECTED_FORM_MEDIA_TYPE));
+    }
+}
+
 pub(super) fn request() -> &'static Request {
     REQUEST.get().unwrap_or_else(|| stop("internal compiler error: a route runner read its request before selecting its route".into()))
 }
@@ -1169,6 +1182,12 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     if let Some(upload) = &entry.upload {
         let record = super::upload_route_exports::upload_json(upload);
         return unsafe { super::typed_json::native_value_from_json(&record, plan, plan_len, typeinfos) };
+    }
+    // A form arrives after a line with its media type; any other type is
+    // refused here, inside the run, which records why, as `corvid serve`
+    // refuses it.
+    if entry.form.is_some() {
+        refuse_a_form_of_another_media_type();
     }
     // A verified delivery's body was read, and checked, when the route
     // was selected.
