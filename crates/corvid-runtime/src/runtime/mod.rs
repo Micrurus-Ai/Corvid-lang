@@ -41,7 +41,7 @@ pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use image_generation::{ImageModel, OpenAiPainter, Painter};
 pub use job_journal::already_journaled;
-pub(crate) use job_journal::call_label;
+pub(crate) use job_journal::{call_label, CallLabel};
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type, media_answer_mismatch, MEDIA_RESPONSE_FORMAT};
 pub use transcription_calls::{OpenAiTranscriber, Transcriber, TranscriptionModel};

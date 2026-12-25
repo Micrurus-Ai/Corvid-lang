@@ -18,17 +18,40 @@ const MODEL_SETTINGS: &[&str] = &["CORVID_ANSWERS", "CORVID_MODEL", "CORVID_TEST
 
 const NOTES: &str = r#"traces: none
 
+type Person:
+    name: String
+    age: Int where between(0, 150)
+
 prompt summarize(notes: String) -> String:
     """
     Summarize: {notes}
     """
 
+prompt guess(text: String) -> Person:
+    with repair 1
+    """Who is {text}"""
+
 server notes:
     route GET "/summary" -> json String:
         return summarize("Buy milk.")
+
+    route GET "/oldest" -> json Int:
+        return guess("the oldest").age
 "#;
 
 const ANSWER: &str = r#"{"asked": "Summarize: \"Buy milk.\"", "answer": "Milk is on the list."}"#;
+
+/// The answers to `guess`: a reply its rule refuses, then, for the retry,
+/// one it keeps. The retry is recorded in the words releases before #1311
+/// told a model why its reply was refused; it still answers the retry a
+/// built server sends today, which says it in other words (readiness
+/// item 421).
+fn guess_answers() -> String {
+    let refused = serde_json::json!({ "name": "Ana", "age": 969 });
+    let retry = corvid_runtime::prompt_repair_rendered("Who is \"the oldest\"", &refused, "at `age`: expected a number between 0 and 150, found 969");
+    let line = |asked: &str, answer: serde_json::Value| format!("{}\n", serde_json::json!({ "asked": asked, "answer": answer }));
+    format!("{}{}", line("Who is \"the oldest\"", refused), line(&corvid_runtime::llm::recorded::RecordedAnswers::normalized(&retry), serde_json::json!({ "name": "Ana", "age": 96 })))
+}
 
 struct ChildGuard(Child);
 
@@ -80,6 +103,7 @@ fn a_built_server_answers_from_its_projects_recorded_answers() {
     let answers = dir.path().join("answers");
     std::fs::create_dir_all(&answers).unwrap();
     std::fs::write(answers.join("summarize.jsonl"), format!("{ANSWER}\n")).unwrap();
+    std::fs::write(answers.join("guess.jsonl"), guess_answers()).unwrap();
 
     let built = Command::new(env!("CARGO_BIN_EXE_corvid"))
         .arg("build")
@@ -95,6 +119,8 @@ fn a_built_server_answers_from_its_projects_recorded_answers() {
     let _served = ChildGuard(served);
     let served = get(&format!("127.0.0.1:{port}"), "/summary");
     assert_eq!(served.0, 200, "`corvid serve` answers from the recordings: {served:?}");
+    let served_retry = get(&format!("127.0.0.1:{port}"), "/oldest");
+    assert!(served_retry.0 == 200 && served_retry.1.trim() == "96", "`corvid serve` answers the retry recorded in earlier words: {served_retry:?}");
 
     // Started with the directory, the built server answers as serve does.
     let log = dir.path().join("with-answers.log");
@@ -102,6 +128,7 @@ fn a_built_server_answers_from_its_projects_recorded_answers() {
     let answered = get(&addr, "/summary");
     assert_eq!(answered, served, "the built server answers from the recordings as `corvid serve` does");
     assert!(answered.1.contains("Milk is on the list."), "{answered:?}");
+    assert_eq!(get(&addr, "/oldest"), served_retry, "the built server answers the retry recorded in earlier words, as `corvid serve` does");
 
     // Started with no directory, it answers from the recordings its build
     // placed beside it, as its project says

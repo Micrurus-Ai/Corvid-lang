@@ -30,11 +30,47 @@ pub async fn already_journaled<F: std::future::Future>(future: F) -> F::Output {
     ALREADY_JOURNALED.scope((), future).await
 }
 
-/// The name of one call, in a job's journal and in a held request's record
-/// (`crate::held_record`) alike: its kind, a fingerprint of what it is,
-/// and its occurrence among identical calls in this run, counted in
-/// `counts`.
-pub(crate) fn call_label(counts: &std::sync::Mutex<std::collections::HashMap<String, u64>>, kind: &str, identity: &Value) -> String {
+/// The names one call goes by in a job's journal and in a held request's
+/// record (`crate::held_record`) alike.
+#[derive(Debug, PartialEq)]
+pub(crate) struct CallLabel {
+    /// The name the call is recorded under.
+    pub label: String,
+    /// For a `with repair N` retry, the name earlier releases gave it, from
+    /// its exact text. A record they wrote is still read under it, so
+    /// a job they started resumes where the words of its retry are
+    /// unchanged. `None` for every other call, whose name never changed.
+    pub earlier: Option<String>,
+}
+
+/// The name of one call: its kind, a fingerprint of what it is, and its
+/// occurrence among identical calls in this run, counted in `counts`. A
+/// model call that is a `with repair N` retry is fingerprinted by what it
+/// answers (the prompt's text and the refused reply,
+/// `RepairRetry::answers`), as replay matches it, not by the words saying
+/// why the reply was refused; a job resumed by a release that words a
+/// refusal differently is served its retry instead of asking again.
+pub(crate) fn call_label(counts: &std::sync::Mutex<std::collections::HashMap<String, u64>>, kind: &str, identity: &Value) -> CallLabel {
+    match retry_identity(kind, identity) {
+        Some(answers) => CallLabel { label: one_label(counts, kind, &answers), earlier: Some(one_label(counts, kind, identity)) },
+        None => CallLabel { label: one_label(counts, kind, identity), earlier: None },
+    }
+}
+
+/// A model call's identity with its text, when that is a retry, put as
+/// what the retry answers. The text becomes an object, so it never names
+/// the same call as a prompt whose text is a string.
+fn retry_identity(kind: &str, identity: &Value) -> Option<Value> {
+    if kind != "model" {
+        return None;
+    }
+    let answers = crate::prompt_repair::RepairRetry::answers(identity.get("rendered")?.as_str()?)?;
+    let mut by_what_it_answers = identity.clone();
+    by_what_it_answers["rendered"] = json!({ "repair_retry": answers });
+    Some(by_what_it_answers)
+}
+
+fn one_label(counts: &std::sync::Mutex<std::collections::HashMap<String, u64>>, kind: &str, identity: &Value) -> String {
     let fingerprint = corvid_models::sha256_hex(json!({ "kind": kind, "identity": identity }).to_string().as_bytes());
     let mut counts = counts.lock().unwrap();
     let occurrence = counts.entry(format!("call:{fingerprint}")).or_default();
@@ -44,7 +80,7 @@ pub(crate) fn call_label(counts: &std::sync::Mutex<std::collections::HashMap<Str
 
 impl DurableJobContext {
     /// The journal's name for this call.
-    fn call_label(&self, kind: &str, identity: &Value) -> String {
+    fn call_label(&self, kind: &str, identity: &Value) -> CallLabel {
         call_label(&self.conversation_counts, kind, identity)
     }
 
@@ -101,8 +137,15 @@ impl Runtime {
             if ALREADY_JOURNALED.try_with(|_| ()).is_ok() {
                 return Ok(Journaled::Off);
             }
-            let label = job.call_label(kind, &identity);
-            return Ok(match job.recorded(&label)? {
+            let CallLabel { label, earlier } = job.call_label(kind, &identity);
+            let recorded = match job.recorded(&label)? {
+                Some(result) => Some(result),
+                None => match earlier {
+                    Some(earlier) => job.recorded(&earlier)?,
+                    None => None,
+                },
+            };
+            return Ok(match recorded {
                 Some(result) => Journaled::Served(result),
                 None => Journaled::Record(label),
             });
@@ -152,5 +195,56 @@ fn call_named(kind: &str, identity: &Value) -> String {
         ("model", Some(prompt)) => format!("the prompt `{prompt}`"),
         (_, Some(name)) => format!("`{}`", name.strip_prefix("table:").unwrap_or(name)),
         _ => format!("a {kind} call"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counts() -> std::sync::Mutex<std::collections::HashMap<String, u64>> {
+        std::sync::Mutex::default()
+    }
+
+    /// How every release so far named a call, kept here so a change to
+    /// how a call is named cannot pass unnoticed: a journal written then
+    /// must still be read.
+    fn named_as_before(kind: &str, identity: &Value, occurrence: u64) -> String {
+        let fingerprint = corvid_models::sha256_hex(json!({ "kind": kind, "identity": identity }).to_string().as_bytes());
+        format!("call/{kind}/{fingerprint}/{occurrence}")
+    }
+
+    /// A plain model call and a tool call keep the name they always had;
+    /// a retry is named by what it answers, so its name is the same
+    /// whatever its refusal says, and still carries the name earlier
+    /// releases gave it (readiness item 421).
+    #[test]
+    fn a_retry_is_named_by_what_it_answers_and_every_other_call_as_before() {
+        let plain = json!({ "prompt": "guess", "model": "gpt", "rendered": "Who is the oldest?", "args": [] });
+        let tool = json!({ "tool": "lookup", "args": ["Ana"] });
+        let counted = counts();
+        assert_eq!(call_label(&counted, "model", &plain), CallLabel { label: named_as_before("model", &plain, 1), earlier: None });
+        assert_eq!(call_label(&counted, "model", &plain), CallLabel { label: named_as_before("model", &plain, 2), earlier: None });
+        assert_eq!(call_label(&counted, "tool", &tool), CallLabel { label: named_as_before("tool", &tool, 1), earlier: None });
+
+        let reply = json!({ "age": 969 });
+        let retry = |prompt: &str, reply: &Value, refusal: &str| {
+            json!({ "prompt": "guess", "model": "gpt", "rendered": crate::prompt_repair_rendered(prompt, reply, refusal), "args": [] })
+        };
+        let before = retry("Who is the oldest?", &reply, "at `age`: expected a number between 0 and 150, found 969");
+        let now = retry("Who is the oldest?", &reply, "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)");
+        let first = call_label(&counts(), "model", &before);
+        let second = call_label(&counts(), "model", &now);
+        assert_eq!(first.label, second.label, "the same retry, worded two ways");
+        assert_eq!(first.earlier, Some(named_as_before("model", &before, 1)));
+        assert_eq!(second.earlier, Some(named_as_before("model", &now, 1)));
+        assert_ne!(first.label, named_as_before("model", &before, 1));
+
+        // Another prompt text or another refused reply is another call.
+        assert_ne!(call_label(&counts(), "model", &retry("Who is the youngest?", &reply, "x")).label, first.label);
+        assert_ne!(call_label(&counts(), "model", &retry("Who is the oldest?", &json!({ "age": 970 }), "x")).label, first.label);
+        // A tool whose argument reads as a retry is still named as before.
+        let tool_with_text = json!({ "tool": "lookup", "rendered": crate::prompt_repair_rendered("a", &reply, "b") });
+        assert_eq!(call_label(&counts(), "tool", &tool_with_text).earlier, None);
     }
 }

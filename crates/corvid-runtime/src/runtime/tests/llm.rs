@@ -501,3 +501,87 @@ fn bounded_usage_keeps_reported_tokens_and_bounds_the_rest() {
     let (_, bounded) = crate::runtime::bounded_usage(crate::llm::TokenUsage::default(), 0, 0);
     assert!(!bounded, "nothing sent and nothing received bounds nothing");
 }
+
+/// A model that answers every question with the same name and counts how
+/// often it was asked.
+struct CountedModel {
+    asked: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl crate::llm::LlmAdapter for CountedModel {
+    fn name(&self) -> &str {
+        "counted"
+    }
+    fn handles(&self, _model: &str) -> bool {
+        true
+    }
+    fn call<'a>(&'a self, _req: &'a crate::llm::LlmRequestRef<'a>) -> futures::future::BoxFuture<'a, Result<crate::llm::LlmResponse, RuntimeError>> {
+        self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move { Ok(crate::llm::LlmResponse::new(json!({ "name": "Ana", "age": 96 }), crate::llm::TokenUsage::default())) })
+    }
+}
+
+/// A durable job that resumes on a release that words a refusal
+/// differently is served its `with repair N` retry from the journal, not
+/// asked again (readiness item 421): the retry is named by the prompt's
+/// text and the refused reply, as replay matches it. A journal written
+/// under the name earlier releases gave a retry, its exact text, is still
+/// read. Another refused reply is another call, and is asked.
+#[tokio::test]
+async fn a_job_resumed_across_a_reworded_refusal_is_served_its_retry() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = Arc::new(crate::queue::DurableQueueRuntime::open_in_memory().unwrap());
+    let attempt = |job: &str| {
+        Runtime::builder()
+            .llm(Arc::new(CountedModel { asked: asked.clone() }))
+            .default_model("gpt")
+            .model(RegisteredModel::new("gpt").provider("openai").cost_per_token_in(0.01).cost_per_token_out(0.02))
+            .build()
+            .with_durable_job(queue.clone(), job.to_string())
+    };
+    let reply = json!({ "name": "Ana", "age": 969 });
+    let retry = |refused: &serde_json::Value, refusal: &str| LlmRequest {
+        cache_point: None,
+        declared_in: None,
+        prompt: "guess".into(),
+        model: "gpt".into(),
+        rendered: crate::prompt_repair_rendered("Who is the oldest?", refused, refusal),
+        args: vec![],
+        output_schema: None,
+        sampling: Default::default(),
+        messages: Vec::new(),
+    };
+    let before = "at `age`: expected a number between 0 and 150, found 969";
+    let now = "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)";
+    let count = || asked.load(std::sync::atomic::Ordering::SeqCst);
+
+    // Asked once, worded one way; resumed, worded another: served.
+    let job = queue.enqueue("guess", json!([]), 0, 0.0, None, None).unwrap();
+    attempt(&job.id).call_llm(retry(&reply, before)).await.unwrap();
+    assert_eq!(count(), 1);
+    let served = attempt(&job.id).call_llm(retry(&reply, now)).await.unwrap();
+    assert_eq!(served.value, json!({ "name": "Ana", "age": 96 }));
+    assert_eq!(count(), 1, "the resumed job does not ask the model again");
+
+    // Another refused reply is another call.
+    attempt(&job.id).call_llm(retry(&json!({ "name": "Ana", "age": 970 }), now)).await.unwrap();
+    assert_eq!(count(), 2);
+
+    // A journal an earlier release wrote names the retry by its exact
+    // text; a job it started resumes where those words are unchanged.
+    let earlier_job = queue.enqueue("guess", json!([]), 0, 0.0, None, None).unwrap();
+    let identity = json!({ "prompt": "guess", "model": "gpt", "rendered": crate::prompt_repair_rendered("Who is the oldest?", &reply, now), "args": [] });
+    let fingerprint = corvid_models::sha256_hex(json!({ "kind": "model", "identity": identity }).to_string().as_bytes());
+    queue
+        .record_checkpoint(
+            &earlier_job.id,
+            crate::queue::JobCheckpointKind::CallResult,
+            format!("call/model/{fingerprint}/1"),
+            json!({ "result": { "response": "from the earlier release", "usage": crate::llm::TokenUsage::default() } }),
+            None,
+        )
+        .unwrap();
+    let served = attempt(&earlier_job.id).call_llm(retry(&reply, now)).await.unwrap();
+    assert_eq!(served.value, json!("from the earlier release"));
+    assert_eq!(count(), 2);
+}
