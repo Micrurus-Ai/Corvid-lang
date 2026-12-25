@@ -760,9 +760,31 @@ impl ReplaySource {
             } if expected_prompt == prompt
                 && expected_model.as_deref() == recorded_model
                 && expected_model_version.as_deref() == recorded_model_version
-                && Self::rendered_matches_grounded_timestamp(expected_rendered.as_deref(), rendered)
+                && Self::rendered_matches(expected_rendered.as_deref(), rendered)
                 && Self::args_match_grounded_timestamp(expected_args, args)
         )
+    }
+
+    /// A call's text matches the recording's: the same text, or, for a
+    /// `with repair N` retry on both sides, a retry of the same prompt text
+    /// for the same refused reply. Why the reply was refused is not
+    /// compared: it follows from the reply and the prompt's type, and its
+    /// words belong to the release that wrote them, so a trace recorded
+    /// before a rewording still replays.
+    fn rendered_matches(expected: Option<&str>, actual: &str) -> bool {
+        Self::rendered_matches_grounded_timestamp(expected, actual)
+            || expected.is_some_and(|expected| {
+                match (crate::prompt_repair::RepairRetry::read(expected), crate::prompt_repair::RepairRetry::read(actual)) {
+                    (Some(recorded), Some(live)) => {
+                        Self::rendered_matches_grounded_timestamp(Some(recorded.prompt), live.prompt)
+                            && Self::args_match_grounded_timestamp(
+                                std::slice::from_ref(&recorded.refused_reply),
+                                std::slice::from_ref(&live.refused_reply),
+                            )
+                    }
+                    _ => false,
+                }
+            })
     }
 
     fn rendered_matches_grounded_timestamp(expected: Option<&str>, actual: &str) -> bool {
@@ -1337,6 +1359,59 @@ mod tests {
             "Context: {\"timestamp_ms\":99}",
             &actual_args
         ));
+    }
+
+    fn recorded_call(rendered: &str) -> TraceEvent {
+        TraceEvent::LlmCall {
+            ts_ms: 1,
+            run_id: "run".into(),
+            prompt: "guess".into(),
+            model: None,
+            model_version: None,
+            rendered: Some(rendered.into()),
+            args: vec![serde_json::json!("the oldest")],
+            sampling: None,
+        }
+    }
+
+    fn matches_recorded(recorded: &str, live: &str) -> bool {
+        ReplaySource::llm_call_matches(&recorded_call(recorded), "guess", None, None, live, &[serde_json::json!("the oldest")])
+    }
+
+    /// A retry recorded with an earlier release's words for the refusal
+    /// matches the same retry told in today's words.
+    #[test]
+    fn a_repair_retry_matches_by_its_prompt_and_refused_reply_not_its_words() {
+        let reply = serde_json::json!({ "name": "Ana", "age": 969 });
+        let old = crate::prompt_repair_rendered("Who is \"the oldest\"", &reply, "prompt `guess`: at `age`: expected a number between 0 and 150, found 969");
+        let new = crate::prompt_repair_rendered(
+            "Who is \"the oldest\"",
+            &reply,
+            "prompt `guess`: `age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)",
+        );
+        assert!(matches_recorded(&old, &new));
+        // A prompt's own line endings are allowed for as on any call: a
+        // source checked out with CRLF renders its prompt with them, while
+        // the retry's fixed text is always written with LF.
+        let old_crlf = crate::prompt_repair_rendered("Who is\r\n\"the oldest\"", &reply, "old words");
+        let new_lf = crate::prompt_repair_rendered("Who is\n\"the oldest\"", &reply, "new words");
+        assert!(matches_recorded(&old_crlf, &new_lf));
+    }
+
+    /// A retry of another prompt text, or of another refused reply, still
+    /// stops the replay, and so does any change to a call that is not a
+    /// retry.
+    #[test]
+    fn a_repair_retry_of_another_prompt_or_reply_and_a_changed_prompt_still_diverge() {
+        let reply = serde_json::json!({ "name": "Ana", "age": 969 });
+        let recorded = crate::prompt_repair_rendered("Who is \"the oldest\"", &reply, "old words");
+        let other_prompt = crate::prompt_repair_rendered("Who is \"the youngest\"", &reply, "old words");
+        let other_reply = crate::prompt_repair_rendered("Who is \"the oldest\"", &serde_json::json!({ "name": "Ana", "age": 970 }), "old words");
+        assert!(!matches_recorded(&recorded, &other_prompt));
+        assert!(!matches_recorded(&recorded, &other_reply));
+        assert!(!matches_recorded(&recorded, "Who is \"the oldest\""));
+        assert!(!matches_recorded("Who is \"the oldest\"", "Who is \"the youngest\""));
+        assert!(matches_recorded("Who is \"the oldest\"", "Who is \"the oldest\""));
     }
 }
 
