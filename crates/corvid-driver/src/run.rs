@@ -685,10 +685,9 @@ fn run_via_native_tier(
         }
     }
     let binary = when_slow(QUIET_BUILD, || eprintln!("{FIRST_BUILD_NOTE}"), || build_or_get_cached_native(path, source, ir, tools_lib))?.path;
-    // Before every run, cached or not: the cache directory is shared, so
-    // the binary's models are placed beside it again (NL-2b).
-    crate::build::place_models_beside(path, ir, &binary)?;
-    connector_env.extend(project_env_for_built_program(path).map_err(anyhow::Error::msg)?);
+    // Before every run, cached or not: the binary's models are placed
+    // beside it again and the project's variables are added.
+    connector_env.extend(prepare_built_program(path, ir, &binary)?);
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
     // compiled binary run on its own follows the program's `traces:`
@@ -957,10 +956,34 @@ pub fn load_recorded_answers(
     corvid_runtime::llm::answer_source::recorded_answers_for(declared, answers_dir_for(source_path))
 }
 
-/// The variables a built program started for the project at `source_path`
-/// needs to answer as the interpreter does: `corvid run` and the shadow
-/// daemon's native tier both start a cached binary with them.
+/// Why a built program could not be made ready to start.
+#[derive(Debug)]
+pub enum PrepareBuiltProgramError {
+    /// A model the program imports could not be placed beside the binary,
+    /// or changed after the program was checked.
+    Models(String),
+    /// The project's `answers` line cannot be read; the message names it.
+    Answers(String),
+}
+
+impl std::fmt::Display for PrepareBuiltProgramError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Models(message) | Self::Answers(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for PrepareBuiltProgramError {}
+
+/// Make the built program at `binary`, for the project at `source_path`,
+/// ready to start as the interpreter would run it, and return the
+/// variables to start it with. `corvid run` and the shadow daemon's native
+/// tier both call this before every start, so the two cannot drift.
 ///
+/// - Each model the program imports is placed beside the binary (NL-2b).
+///   The build cache is shared, so this is done again before every start,
+///   cached binary or not.
 /// - The project's recorded answers, when it chose them (first run offline
 ///   F3b), and the model on this computer it names for what nobody
 ///   recorded.
@@ -970,8 +993,21 @@ pub fn load_recorded_answers(
 ///   project's MCP servers, model catalog and the rest. A file the person
 ///   named with `CORVID_CONFIG` is theirs and is passed on as it is.
 ///
-/// A project whose `answers` line cannot be read is refused by name.
-pub fn project_env_for_built_program(source_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
+/// A model that cannot be placed, or a project whose `answers` line cannot
+/// be read, is refused by name.
+pub fn prepare_built_program(
+    source_path: &Path,
+    ir: &IrFile,
+    binary: &Path,
+) -> Result<Vec<(&'static str, String)>, PrepareBuiltProgramError> {
+    crate::build::place_models_beside(source_path, ir, binary)
+        .map_err(|error| PrepareBuiltProgramError::Models(error.to_string()))?;
+    project_env_for_built_program(source_path).map_err(PrepareBuiltProgramError::Answers)
+}
+
+/// The variables of `prepare_built_program`: recorded answers and the
+/// project's `corvid.toml`.
+fn project_env_for_built_program(source_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
     let mut env = Vec::new();
     if let Some(answers) = load_recorded_answers(source_path)? {
         env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(source_path).display().to_string()));

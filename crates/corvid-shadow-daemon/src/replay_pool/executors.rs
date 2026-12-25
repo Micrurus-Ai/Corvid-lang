@@ -308,12 +308,16 @@ impl ShadowReplayExecutor for NativeShadowExecutor {
             corvid_runtime::fresh_run_id()
         ));
 
-        // The built program answers models as `corvid run` starts it: from
-        // the project's recorded answers when its `answers` line chose
-        // them, with the project's `corvid.toml`. It sits in the build
-        // cache, so without these it would read neither.
-        let project_env = corvid_driver::project_env_for_built_program(&self.source_path)
-            .map_err(ShadowExecutorError::ModelAnswers)?;
+        // The built program is made ready as `corvid run` makes it ready:
+        // its local models placed beside it again (the build cache is
+        // shared), and started with the project's recorded answers and
+        // `corvid.toml`. It sits in the build cache, so without these it
+        // would find none of them.
+        let project_env = corvid_driver::prepare_built_program(&self.source_path, &self.ir, &self.binary_path)
+            .map_err(|error| match error {
+                corvid_driver::PrepareBuiltProgramError::Answers(message) => ShadowExecutorError::ModelAnswers(message),
+                corvid_driver::PrepareBuiltProgramError::Models(message) => ShadowExecutorError::Io(message),
+            })?;
         let mut cmd = std::process::Command::new(&self.binary_path);
         cmd.args(&argv)
             .envs(project_env)
