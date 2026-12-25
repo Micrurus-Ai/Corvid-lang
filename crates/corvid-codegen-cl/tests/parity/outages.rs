@@ -556,20 +556,17 @@ agent main() -> Int:
     assert_eq!(out, "99");
 }
 
-/// The same for a lambda an agent calls by name: the call through the
-/// closure is tested, and the outage reaches the `try` (TE-3f).
+/// The same for a lambda `map` calls: the call through the closure is
+/// tested, and the outage reaches the `try` around it.
 #[test]
-fn an_outage_inside_a_lambda_called_by_name_is_caught_by_the_try_around_it() {
+fn an_outage_inside_a_lambda_map_calls_is_caught_by_the_try_around_it() {
     let out = assert_parity(
         r#"
 agent lookup(n: Int) -> Int:
     return echo_string("item") + n
 
-agent apply(f: (Int) -> Int, x: Int) -> Int:
-    return f(x) + 1
-
 agent main() -> Int:
-    return try apply(fn (n) -> lookup(n), 2) else 7
+    return try [2].map(fn (n) -> lookup(n))[0] else 7
 "#,
     );
     assert_eq!(out, "7");
