@@ -78,6 +78,11 @@ pub enum NotNativeReason {
     },
     /// A tool the runtime implements whose declared types have no
     /// native JSON form.
+    /// A tool of `std:json`'s JSON value and builder surface, which runs
+    /// on the interpreter only.
+    JsonSurfaceNotNative {
+        name: String,
+    },
     RuntimeToolNotNative {
         name: String,
     },
@@ -173,6 +178,14 @@ impl std::fmt::Display for NotNativeReason {
             Self::ConnectorMockMode => write!(
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
+            ),
+            Self::JsonSurfaceNotNative { name } if name.starts_with("json_object_") => write!(
+                f,
+                "program calls `{name}` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds"
+            ),
+            Self::JsonSurfaceNotNative { name } => write!(
+                f,
+                "program calls `{name}` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively"
             ),
             Self::RuntimeToolNotNative { name } => write!(
                 f,
@@ -1110,6 +1123,11 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                         scan_expr(a, current_return_ty, context)?;
                     }
                     return Ok(());
+                }
+                // `std:json`'s JSON values and builder are the runtime's
+                // own, not a tools library's, and run on the interpreter.
+                IrCallKind::Tool { .. } if corvid_vm::interp::is_stdlib_json_tool(callee_name) => {
+                    return Err(NotNativeReason::JsonSurfaceNotNative { name: callee_name.clone() });
                 }
                 IrCallKind::Tool { .. } if !context.has_tools_lib => {
                     return Err(NotNativeReason::ToolCall {
