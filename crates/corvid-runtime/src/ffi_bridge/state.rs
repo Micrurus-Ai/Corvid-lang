@@ -81,6 +81,19 @@ impl BridgeState {
             .unwrap_or_else(|| Arc::clone(self.bound.get().unwrap_or(&self.corvid)))
     }
 
+    /// `read` of the runtime [`Self::corvid_runtime`] hands out, without
+    /// cloning it: a compiled agent asks on every call whether its run is
+    /// traced, and two counted clones a call were most of that call's cost.
+    pub(crate) fn with_corvid_runtime<R>(&self, read: impl FnOnce(&Runtime) -> R) -> R {
+        let mut read = Some(read);
+        if let Ok(Some(answer)) = ARM_RUNTIME.try_with(|arm| {
+            arm.borrow().as_deref().map(|runtime| (read.take().expect("read once"))(runtime))
+        }) {
+            return answer;
+        }
+        (read.take().expect("read once"))(self.bound.get().unwrap_or(&self.corvid))
+    }
+
     /// Run every later call of this process bound to `record`, what the
     /// request did (`crate::held_record`). Set once.
     pub(crate) fn bind_held_record(&self, record: Arc<crate::held_record::HeldRecord>) {
