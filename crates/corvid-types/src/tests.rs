@@ -7685,6 +7685,7 @@ fn fake_module_resolution(
         exports,
         semantic_summary: corvid_resolve::ModuleSemanticSummary::default(),
         imports: Default::default(),
+        method_calls: None,
     };
     let mut modules = HashMap::new();
     modules.insert(alias.to_string(), module.clone());
@@ -8275,6 +8276,7 @@ fn module_resolution_from_source(
         exports: exports.clone(),
         semantic_summary,
         imports: Default::default(),
+        method_calls: None,
     };
 
     let mut imported_use_map = HashMap::new();

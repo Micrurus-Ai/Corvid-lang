@@ -1289,6 +1289,8 @@ impl<'a> CostAnalyzer<'a> {
             CostImports { all_modules: imports.all_modules, here: module.imports.clone(), config: imports.config };
         let mut there = CostAnalyzer::new(&module.file, &module.resolved, &registry);
         there.imports = Some(&module_imports);
+        // Its method calls, as the module's own check resolved them.
+        there.methods = Some(super::module_method_calls(module));
         let (mut node, bounded) = there.decl_cost_tree(&name, kind, span)?;
         // The call is in this file; the steps under it are in the module.
         let path = module.path.to_string_lossy().into_owned();
