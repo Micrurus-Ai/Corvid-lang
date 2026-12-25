@@ -77,8 +77,11 @@ impl ReplaySource {
     }
 
     /// Differential replay: keep a divergence when the model's outputs now
-    /// differ from the recording's, as a prompt's answer does.
+    /// differ from the recording's, as a prompt's answer does. The live
+    /// outputs are compared, and kept, with the environment's secrets
+    /// replaced: the form the record holds them in.
     pub fn compare_model_outputs(&self, step: usize, model: &str, recorded: Vec<serde_json::Value>, live: Vec<serde_json::Value>) {
+        let live = self.redaction.redact_args(live);
         if recorded != live {
             if let ReplayMode::Differential { report, .. } = &self.mode {
                 report.lock().unwrap().model_divergences.push(super::differential::ModelDivergence {

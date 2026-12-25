@@ -395,3 +395,84 @@ async fn native_differential_replays_an_interpreter_trace() {
     assert_eq!(report.llm_divergences[0].recorded, json!(true));
     assert_eq!(report.llm_divergences[0].live, json!(false));
 }
+
+const SECRET_SRC: &str = r#"
+prompt describe_access(service: String) -> String:
+    """Describe the access to {service}."""
+
+agent access_bot() -> String:
+    return describe_access("billing")
+"#;
+
+/// A made-up secret, set in the environment of this test's runs only.
+const SECRET_VAR: &str = "CORVID_NATIVE_DIFFERENTIAL_TEST_API_KEY";
+const SECRET: &str = "fake-native-differential-secret-456";
+
+fn run_native_with_secret(bin: &Path, trace_path: &Path, replay: Option<(&Path, &Path)>, answer: &str) -> std::process::Output {
+    let mut cmd = Command::new(bin);
+    cmd.env("CORVID_TRACE_PATH", trace_path)
+        .env("CORVID_MODEL", "mock-1")
+        .env("CORVID_TEST_MOCK_LLM", "1")
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", json!({ "describe_access": answer }).to_string())
+        .env(SECRET_VAR, SECRET);
+    if let Some((recorded, report)) = replay {
+        cmd.env("CORVID_REPLAY_TRACE_PATH", recorded)
+            .env("CORVID_REPLAY_MODEL", "mock-2")
+            .env("CORVID_REPLAY_DIFFERENTIAL_REPORT_PATH", report);
+    }
+    cmd.output().expect("run native binary")
+}
+
+/// A live answer that quotes an environment secret is compared with the
+/// record, which holds `<redacted>` there, in that same redacted form, and
+/// a divergence keeps only the redacted live answer: on the interpreter
+/// and in a built binary alike, over the same recording.
+#[tokio::test]
+async fn a_live_answer_with_a_secret_is_compared_redacted_on_both_engines() {
+    let ir = ir_of(SECRET_SRC);
+    let tmp = tempfile::tempdir().unwrap();
+    let produced = build_native(&ir, &tmp.path().join("access_native"));
+
+    let recorded_trace = tmp.path().join("recorded.jsonl");
+    let recorded = run_native_with_secret(&produced, &recorded_trace, None, &format!("use token {SECRET}"));
+    assert!(recorded.status.success(), "the recorded run failed");
+    let on_disk = std::fs::read_to_string(&recorded_trace).unwrap();
+    assert!(on_disk.contains("use token <redacted>"), "the recording holds the answer with the secret replaced");
+
+    for (n, answer, diverges) in [(0, "use token", false), (1, "revoke token", true)] {
+        let live = format!("{answer} {SECRET}");
+        let report_path = tmp.path().join(format!("report-{n}.json"));
+        let replayed =
+            run_native_with_secret(&produced, &tmp.path().join(format!("replayed-{n}.jsonl")), Some((&recorded_trace, &report_path)), &live);
+        assert!(replayed.status.success(), "the native differential replay failed");
+        let written = std::fs::read_to_string(&report_path).unwrap();
+        assert!(!written.contains(SECRET), "the native report holds the secret");
+        let native = read_report(&report_path);
+
+        std::env::set_var(SECRET_VAR, SECRET);
+        let runtime = Runtime::builder()
+            .approver(Arc::new(ProgrammaticApprover::always_yes()))
+            .llm(Arc::new(MockAdapter::new("mock-1").reply("describe_access", json!("unused"))))
+            .llm(Arc::new(MockAdapter::new("mock-2").reply("describe_access", json!(live))))
+            .default_model("mock-1")
+            .differential_replay_from(&recorded_trace, "mock-2")
+            .trace_to(&tmp.path().join(format!("interp-{n}")))
+            .build();
+        let output = run_agent(&ir, entry_name(&ir), vec![], &runtime).await;
+        let interpreter = runtime.replay_differential_report().expect("a differential report");
+        drop(runtime);
+        std::env::remove_var(SECRET_VAR);
+        assert!(output.is_ok(), "the interpreter's differential replay failed");
+        assert!(!format!("{interpreter:?}").contains(SECRET), "the interpreter's report holds the secret");
+
+        if diverges {
+            assert_eq!(native.llm_divergences.len(), 1, "the different answer is reported");
+            assert_eq!(native.llm_divergences[0].recorded, json!("use token <redacted>"));
+            assert_eq!(native.llm_divergences[0].live, json!("revoke token <redacted>"));
+        } else {
+            assert!(native.is_empty(), "the same answer, quoting the secret, was reported as diverging");
+        }
+        assert_eq!(interpreter.llm_divergences, native.llm_divergences, "the two engines report differently");
+        assert_eq!(interpreter.is_empty(), native.is_empty(), "the two engines report differently");
+    }
+}
