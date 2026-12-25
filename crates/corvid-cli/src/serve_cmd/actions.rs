@@ -2,7 +2,8 @@
 //!
 //! The order is the same for every caller: the action's `requires`
 //! policy first (a missing or invalid session is `401`, too little
-//! authority or a failed CSRF check `403`), then the input decoded
+//! authority or a failed CSRF check `403`), then the call's run opened
+//! (when the program records its requests), then the input decoded
 //! through the action's types (a refused input is `400` naming the
 //! field), then the `action` trace event, then the body. The body
 //! never sees an unauthorized caller or an input its types refuse.
@@ -33,7 +34,7 @@ use crate::action_calls::{decode_text_input, TextInputRefusal};
 use crate::request_text::urlencoded_values;
 
 use super::{
-    bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish, joined_before_it_runs, request_runtime, with_run_header,
+    bad_request, capture_pending_invocation_if_queued, enforce_route_policy, finish, joined_before_it_runs, open_request_run, runtime_in_run, with_run_header,
     reply_encoding, EnforcedRouteActor, ServeState,
 };
 
@@ -121,21 +122,24 @@ pub(super) async fn answer_action(
                     .into_response();
             }
         }
+        // The call is a run from here, as on a built server, whose runner
+        // opens it before the action's input is read.
+        let opened = open_request_run(state, &action_label(endpoint));
         let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
         let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
             Ok(inputs) => inputs,
-            Err(refused) => return refused,
+            Err(refused) => return with_run_header(state, &opened, refused),
         };
         let surface = serde_json::json!({ "surface": "assistant", "mode": "allow", "delegation": grant.id, "label": grant.label });
         if endpoint.durable && !super::action_runs::prefers_async(headers) {
-            return super::action_runs::respond_async_required(endpoint);
+            return with_run_header(state, &opened, super::action_runs::respond_async_required(endpoint));
         }
         let actor = enforced.actor.id.clone();
-        return answered_once(state, endpoint, Some(&actor), headers, body, async move {
+        return answered_once(state, endpoint, Some(&actor), headers, body, opened, |opened| async move {
             if super::action_runs::prefers_async(headers) {
-                return super::action_runs::start(state, endpoint, Some(&enforced), inputs, surface);
+                return super::action_runs::start(state, endpoint, Some(&enforced), inputs, surface, opened);
             }
-            execute(state, endpoint, Some(&enforced), inputs, surface).await
+            execute_in_run(state, endpoint, Some(&enforced), inputs, surface, opened).await
         })
         .await;
     }
@@ -150,26 +154,37 @@ pub(super) async fn answer_action(
     } else {
         None
     };
+    // The call is a run from here, as on a built server, whose runner opens
+    // it before the action's input is read (`corvid_action_input`): an
+    // input refused from here on is answered in that run, and its answer
+    // names the run in `Corvid-Run`.
+    let opened = open_request_run(state, &action_label(endpoint));
     let types_by_id: HashMap<DefId, &IrType> = state.ir.types.iter().map(|t| (t.id, t)).collect();
     let inputs = match decode_input(endpoint, headers, body, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
-        Err(refused) => return refused,
+        Err(refused) => return with_run_header(state, &opened, refused),
     };
     // A durable action can wait hours, so it is called only for a run
     // receipt (durable action runs DR-1).
     if endpoint.durable && !super::action_runs::prefers_async(headers) {
-        return super::action_runs::respond_async_required(endpoint);
+        return with_run_header(state, &opened, super::action_runs::respond_async_required(endpoint));
     }
     let actor = enforced.as_ref().map(|enforced| enforced.actor.id.clone());
-    answered_once(state, endpoint, actor.as_deref(), headers, body, async move {
+    answered_once(state, endpoint, actor.as_deref(), headers, body, opened, |opened| async move {
         // A caller who asked for a run receipt gets it once the run is
         // admitted; the action then runs as it would have (FP-2).
         if super::action_runs::prefers_async(headers) {
-            return super::action_runs::start(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface }));
+            return super::action_runs::start(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface }), opened);
         }
-        execute(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface })).await
+        execute_in_run(state, endpoint, enforced.as_ref(), inputs, serde_json::json!({ "surface": surface }), opened).await
     })
     .await
+}
+
+/// The label an action's call is recorded and answered under, as a built
+/// server's route table names it: `POST /actions/<name>`.
+fn action_label(endpoint: &ActionEndpoint) -> String {
+    format!("POST {}", endpoint.path)
 }
 
 use corvid_public_json::action_input_refusals::{self as refusals, IDEMPOTENCY_KEY};
@@ -185,34 +200,43 @@ use corvid_runtime::answered_calls::RetryRefusal;
 /// stream (sent as it is made, never kept), or on an action that needs no
 /// sign-in (whose callers cannot be told apart), is `400`, so a client is
 /// never told it is protected when it is not.
-async fn answered_once(
+///
+/// `opened` is the call's run: `run` is handed it, and an answer given
+/// without running (a refusal or a kept answer) names it, as a built
+/// server's answer names its run whatever it answers.
+async fn answered_once<Run, Ran>(
     state: &Arc<ServeState>,
     endpoint: &ActionEndpoint,
     actor: Option<&str>,
     headers: &axum::http::HeaderMap,
     body: &Bytes,
-    run: impl std::future::Future<Output = Response>,
-) -> Response {
-    let Some(key) = headers.get(IDEMPOTENCY_KEY) else { return run.await };
+    opened: corvid_driver::Runtime,
+    run: Run,
+) -> Response
+where
+    Run: FnOnce(corvid_driver::Runtime) -> Ran,
+    Ran: std::future::Future<Output = Response>,
+{
+    let Some(key) = headers.get(IDEMPOTENCY_KEY) else { return run(opened).await };
     let refuse = |status: StatusCode, error: &str, detail: String| {
         (status, Json(serde_json::json!({ "error": error, "detail": detail }))).into_response()
     };
     let Some(calls) = &state.answered_calls else {
-        return refuse(StatusCode::BAD_REQUEST, refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1.into());
+        return with_run_header(state, &opened, refuse(StatusCode::BAD_REQUEST, refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1.into()));
     };
     // A stream is sent as it is made, and is not kept to be sent again, so
     // a keyed call to an action that answers one is refused before it runs
     // or is admitted, in the words a built server refuses it with.
     if endpoint.streams {
-        return refused(RetryRefusal::KeyOnAStream);
+        return with_run_header(state, &opened, refused(RetryRefusal::KeyOnAStream));
     }
     let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("");
     let call = match calls.admit(actor, &endpoint.name, key.as_bytes(), content_type, body, corvid_runtime::tracing::now_ms()) {
         Ok(corvid_runtime::answered_calls::Admitted::First(call)) => call,
-        Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return replayed(kept),
-        Err(refusal) => return refused(refusal),
+        Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return with_run_header(state, &opened, replayed(kept)),
+        Err(refusal) => return with_run_header(state, &opened, refused(refusal)),
     };
-    let answer = run.await;
+    let answer = run(opened).await;
     let (parts, response_body) = answer.into_parts();
     let bytes = match axum::body::to_bytes(response_body, usize::MAX).await {
         Ok(bytes) => bytes,
@@ -264,17 +288,30 @@ pub(super) async fn execute(
     inputs: Vec<Value>,
     trace: serde_json::Value,
 ) -> Response {
+    execute_in_run(state, endpoint, enforced, inputs, trace, open_request_run(state, &action_label(endpoint))).await
+}
+
+/// [`execute`], in the call's run `opened`, opened before its input was
+/// read ([`open_request_run`]).
+async fn execute_in_run(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    enforced: Option<&EnforcedRouteActor>,
+    inputs: Vec<Value>,
+    trace: serde_json::Value,
+    opened: corvid_driver::Runtime,
+) -> Response {
     // The caller reads the reply as it comes, a stream item by item.
-    match run_with(state, endpoint, enforced, inputs, trace, None, None).await {
+    match run_with(state, endpoint, enforced, inputs, trace, None, None, opened).await {
         Ran::Ended { response, .. } => response,
         Ran::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
     }
 }
 
-/// [`execute`], with the run's fan-out reporting live to `progress` when a
-/// caller follows it (live fan-out progress FP-2), and how the run ended.
-/// The reply is read to its end first, so an action that answered a stream
-/// has ended with its stream.
+/// [`execute`], in the call's run `opened`, with the run's fan-out
+/// reporting live to `progress` when a caller follows it (live fan-out
+/// progress FP-2), and how the run ended. The reply is read to its end
+/// first, so an action that answered a stream has ended with its stream.
 pub(super) async fn run_admitted(
     state: &Arc<ServeState>,
     endpoint: &ActionEndpoint,
@@ -282,8 +319,9 @@ pub(super) async fn run_admitted(
     inputs: Vec<Value>,
     trace: serde_json::Value,
     progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
+    opened: corvid_driver::Runtime,
 ) -> (Response, corvid_runtime::run_progress::RunState) {
-    match settled(run_with(state, endpoint, enforced, inputs, trace, progress, None).await).await {
+    match settled(run_with(state, endpoint, enforced, inputs, trace, progress, None, opened).await).await {
         JobRun::Ended { response, ended, .. } => (response, ended),
         // Only a run in a durable job waits; `run_with` reports none here.
         JobRun::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
@@ -372,9 +410,13 @@ pub(super) async fn run_admitted_in_job(
     job_id: String,
     progress: Arc<corvid_runtime::run_progress::RunProgress>,
 ) -> JobRun {
-    settled(run_with(state, endpoint, Some(enforced), inputs, trace, Some(progress), Some((queue, job_id))).await).await
+    // Each run of a job is a run of its own.
+    let opened = open_request_run(state, &action_label(endpoint));
+    settled(run_with(state, endpoint, Some(enforced), inputs, trace, Some(progress), Some((queue, job_id)), opened).await).await
 }
 
+/// Run the action in its run `opened`, which every answer from here names.
+#[allow(clippy::too_many_arguments)]
 async fn run_with(
     state: &Arc<ServeState>,
     endpoint: &ActionEndpoint,
@@ -383,6 +425,7 @@ async fn run_with(
     trace: serde_json::Value,
     progress: Option<Arc<corvid_runtime::run_progress::RunProgress>>,
     job: Option<(Arc<corvid_runtime::queue::DurableQueueRuntime>, String)>,
+    opened: corvid_driver::Runtime,
 ) -> Ran {
     // The call's record (agent activity AA-1): a confirmed assistant call
     // already has one, made when it was proposed; any other call for a
@@ -409,9 +452,9 @@ async fn run_with(
         event.extend(extra.clone());
     }
     state.runtime.emit_host_event("action", event);
-    let route = format!("POST {}", endpoint.path);
+    let route = action_label(endpoint);
     let joined = joined_before_it_runs(state, enforced, endpoint.approval.as_ref(), &route, &args);
-    let runtime = request_runtime(state, enforced, endpoint.approval.as_ref(), route.clone(), &args);
+    let runtime = runtime_in_run(state, &opened, enforced, endpoint.approval.as_ref(), route.clone(), &args);
     let cancel_asked = progress.clone();
     // A run, one followed through `progress`, keeps a stream's items for
     // its result; a plain call's caller reads them from the stream.
