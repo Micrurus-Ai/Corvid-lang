@@ -1,4 +1,3 @@
-use crate::conv::value_to_json;
 use crate::errors::{InterpError, InterpErrorKind};
 use crate::value::{ListValue, MapKey, StreamChunk, StreamValue, Value};
 use corvid_ast::{BackpressurePolicy, Span};
@@ -189,12 +188,10 @@ fn group_key(value: &Value, key: &str, span: Span) -> Result<Value, InterpError>
     Ok(field)
 }
 
+/// Sorts by the order `list.sort()` uses, never by a text of the values
+/// (which put `10` before `9`). A stable sort, as a list's is.
 fn sort_chunks(chunks: &mut [StreamChunk]) {
-    chunks.sort_by(|left, right| {
-        value_to_json(&left.value)
-            .to_string()
-            .cmp(&value_to_json(&right.value).to_string())
-    });
+    chunks.sort_by(|left, right| super::expr::sort_order(&left.value, &right.value));
 }
 
 fn type_mismatch(expected: impl Into<String>, got: impl Into<String>, span: Span) -> InterpError {

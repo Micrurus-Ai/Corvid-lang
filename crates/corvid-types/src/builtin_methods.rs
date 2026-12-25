@@ -774,6 +774,13 @@ pub fn is_hmac_key_type(ty: &Type) -> bool {
     ty.is_assignable_to(&Type::Bytes) || ty.is_assignable_to(&Type::Secret)
 }
 
+/// Whether values of a type can be put in order: the types `list.sort()`
+/// takes, and the elements `ordered_by("sorted")` takes on a stream. One
+/// rule for both, so a stream sorts exactly what a list can.
+pub fn has_an_order(ty: &Type) -> bool {
+    matches!(ty, Type::Int | Type::Float | Type::String)
+}
+
 /// The rounding mode a `Decimal` rounding method names:
 /// `round_half_even` names `HalfEven`. The checker, the method table
 /// and IR lowering all read method names through this one function.
@@ -1700,9 +1707,7 @@ pub fn builtin_method(receiver: &Type, name: &str) -> Option<BuiltinMethodSig> {
             Type::List(elem.clone()),
         ),
         (Type::List(_), "reverse") => sig(ListReverse, vec![], Type::Nothing),
-        (Type::List(elem), "sort")
-            if matches!(**elem, Type::Int | Type::Float | Type::String) =>
-        {
+        (Type::List(elem), "sort") if has_an_order(elem) => {
             sig(ListSort, vec![], Type::Nothing)
         }
         (Type::List(elem), "join") if matches!(**elem, Type::String) => {

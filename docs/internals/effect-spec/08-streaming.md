@@ -97,6 +97,8 @@ Cancellation produces a typed `resume_token`. A future `resume(prompt, token)` c
 
 Today `split_by("field")` takes a field name. Two elements share a group when their fields are equal under `==`, the same rule a map uses for its keys, so `0.0` and `-0.0` share one group and so do the `Decimal`s `1.0` and `1.00`. Groups come in the order their first element arrived. It runs on the interpreter; a built program refuses it by name, and the native half is open.
 
+`ordered_by("sorted")`, on one stream or on `merge(...)`, sorts what `list.sort()` can sort, in the same order: an `Int` or a `Float` by its value (so `9` comes before `10`, and `-0.0` before `0.0`), and text by its bytes. Elements that sort equal keep the order they arrived in. A stream of any other type, a record among them, has no order and is refused before the program runs; use `"fifo"` or `"fair_round_robin"` for it. This runs on the interpreter; a built program refuses `merge` and `ordered_by` by name, and the native half is open.
+
 ## 9. Implementation references
 
 - AST: `Type::Stream`, `Stmt::Yield`, `BackpressurePolicy` in [../../crates/corvid-ast/](../../crates/corvid-ast/).

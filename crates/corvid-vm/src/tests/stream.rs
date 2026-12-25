@@ -277,6 +277,81 @@ agent fanout() -> Stream<Reading>:
     assert_eq!(labels, vec!["a", "e", "b", "d", "c"], "three groups: 2.0, then 0.0 with -0.0, then 2.5");
 }
 
+/// `merge(...).ordered_by("sorted")` sorts numbers by value, in the order
+/// `list.sort()` gives: `2.5`, `9.0`, `10.0`, never the text order that
+/// put `10.0` first.
+#[tokio::test]
+async fn a_sorted_merge_orders_numbers_by_value() {
+    let src = "\
+agent low() -> Stream<Float>:
+    yield 9.0
+    yield 2.5
+
+agent high() -> Stream<Float>:
+    yield 10.0
+    yield 0.0 - 1.5
+
+agent merged() -> Stream<Float>:
+    for level in merge([low(), high()]).ordered_by(\"sorted\"):
+        yield level
+
+agent as_a_list() -> List<Float>:
+    levels = [9.0, 2.5, 10.0, 0.0 - 1.5]
+    levels.sort()
+    return levels
+
+agent counts() -> Stream<Int>:
+    for count in merge([whole(9, 100), whole(10, 2)]).ordered_by(\"sorted\"):
+        yield count
+
+agent whole(a: Int, b: Int) -> Stream<Int>:
+    yield a
+    yield b
+";
+    let ir = ir_of(src);
+    let rt = empty_runtime();
+    let stream = run_agent(&ir, "merged", vec![], &rt).await.expect("run");
+    let items = collect_stream(stream).await.expect("collect");
+    assert_eq!(
+        items,
+        vec![Value::Float(-1.5), Value::Float(2.5), Value::Float(9.0), Value::Float(10.0)]
+    );
+    let sorted_list = run_agent(&ir, "as_a_list", vec![], &rt).await.expect("run");
+    let Value::List(list) = sorted_list else { panic!("a list, got {sorted_list:?}") };
+    assert_eq!(items, list.iter_cloned(), "the stream sorts as a list does");
+
+    let stream = run_agent(&ir, "counts", vec![], &rt).await.expect("run");
+    let items = collect_stream(stream).await.expect("collect");
+    assert_eq!(items, vec![Value::Int(2), Value::Int(9), Value::Int(10), Value::Int(100)]);
+}
+
+/// A sorted stream of text sorts it as text, the way `list.sort()` does.
+#[tokio::test]
+async fn a_sorted_stream_orders_text_as_text() {
+    let src = "\
+agent names() -> Stream<String>:
+    yield \"pear\"
+    yield \"Apple\"
+    yield \"apple\"
+
+agent sorted_names() -> Stream<String>:
+    for name in names().ordered_by(\"sorted\"):
+        yield name
+";
+    let ir = ir_of(src);
+    let rt = empty_runtime();
+    let stream = run_agent(&ir, "sorted_names", vec![], &rt).await.expect("run");
+    let items = collect_stream(stream).await.expect("collect");
+    let texts = items
+        .iter()
+        .map(|item| match item {
+            Value::String(text) => text.to_string(),
+            other => panic!("text, got {other:?}"),
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(texts, vec!["Apple", "apple", "pear"]);
+}
+
 #[tokio::test]
 async fn stream_prompt_confidence_floor_breaches_mid_stream() {
     let src = "\
