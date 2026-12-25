@@ -20,8 +20,14 @@ Readiness item 425, found with 421 (#1321).
 
 ## Tested
 
-See the PR.
+On Linux (WSL):
+
+- `cargo test -p corvid-driver --test a_function_calling_prompts_retry_resumes_from_the_job_journal`: 1 passed.
+- With `call_label` naming a retry by its exact text again (the behaviour before #1321, by making `retry_identity` return `None`), the same test failed: the retry was not under the name built from what it answers. Restored afterwards.
 
 ## Not tested
 
-See the PR.
+- The full corvid-driver, corvid-vm and corvid-runtime suites, parity and `verify --corpus`: left to CI.
+- A journal written by a published release's binary.
+- Native code: by reading only (above); no build was run.
+- Windows and macOS.
