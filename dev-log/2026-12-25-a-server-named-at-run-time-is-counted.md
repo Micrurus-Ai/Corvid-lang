@@ -22,4 +22,12 @@ Readiness item 383 (found with 343/367, #1274). Design: point 5 and point 6 of [
 
 **Found.** `corvid build` prints no warnings at all (`build_cmd.rs` renders only `out.diagnostics`, the errors), so W0103, W0102 and every other warning are shown by `corvid check`, `run` and `serve` but not by `build`. Filed in the pull request for the readiness list.
 
-**Tested.** See the pull request; the same list is kept here once it is final.
+**Tested.**
+
+- `runtime_approval_steps` (checker, 7 new tests, 12 in all): a run-time-named server satisfies `@approval` (no E0108); without `@approval` it is W0103 with the exact message and a hint naming `[mcp.servers.search]`; with every server trusted it asks nothing (E0108 with a policy, no W0103 without); with an `approve` it is W0102 naming `LookUp, mcp:...:lookup`; an imported `approve` satisfies `@approval` and is E0108 without one; it counts in W0102 (`mcp:search:lookup, Refund`); a role it names with `by` that is not declared is refused. With the checker change reversed (`git apply -R`), 6 of the 7 failed; the seventh (all servers trusted) holds behaviour that did not change.
+- `an_approval_step_found_anywhere_is_counted` (CLI, 3 tests): `corvid check` and `corvid build` both refuse an action with no `@approval` reaching an imported `approve` with E0108; with `@approval` it checks; a run-time-named server through `std:mcp` is one W0103 naming `search` under `corvid check`, and nothing with `@approval`. Not run against the old code.
+- Also passing: all of `corvid-types --lib` (681); `error_reference` (errors.md regenerated); `upgrade_preview`; `messages_name_no_internal_tasks`; `a_served_action_reaches_its_mcp_servers` (real stdio MCP server); `corvid-driver` `approval_policy_error_says_why` and `shared_actions`.
+- Corpus gate: only `tests/corpus/should_fail/tier_disagree.cor` diverges. The command exited 0 in this run, not 1; the divergence printed is the deliberate fixture's.
+- Grep for non-literal `mcp_call` names: two tests (`a_route_calls_mcp_servers_alike_on_both_servers`, `corvid-driver/tests/native_mcp_calls`). The route test's `/search` route now gets W0103 for its run-time name; it asserts answers, not warnings. The native test's caller is a plain agent, not an entry point, so nothing changes for it. No example or corpus file names a server at run time.
+
+**Not tested.** `a_route_calls_mcp_servers_alike_on_both_servers` and the `corvid-driver/tests/native_*` tests (they build native servers; left to CI). A built program whose only step is a run-time-named call was not built and run: the checker rule is shared, and the run-time approval at the call is unchanged. `cargo check --workspace` was not run separately; every crate touched was compiled by the tests above.
