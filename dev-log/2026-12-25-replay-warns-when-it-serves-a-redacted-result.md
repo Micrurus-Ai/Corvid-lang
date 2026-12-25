@@ -15,9 +15,11 @@ Market-readiness item 467, found with 461 (#1352). Since #1348 and #1352, every 
 
 ## Tested
 
-- `cargo test -p corvid-runtime --lib -- replay redact scrubbed`: see the PR body for the counts of the final run. New tests: `a_served_result_whose_secret_was_replaced_warns_naming_the_tool` (a trace written today and one from an earlier release, each replayed with the variable set: one warning naming `fetch`, no warning holds the secret), `a_served_result_without_a_secret_does_not_warn`, and `a_result_with_a_replaced_environment_secret_warns_once` (tool result, tool error, prompt result, and a scrubbed result not warned twice).
-- `cargo test -p corvid-codegen-cl --test replay_native -- a_replayed_result_whose_secret`: one test that records on the interpreter with a fake secret set, then replays on the interpreter and as a built binary with the variable set. Both are served `hi <redacted>` and warn once naming `greet_string`; the secret is in none of the binary's stdout, stderr or the trace its replay wrote, nor in the interpreter's warnings.
-- Seen failing before the fix: with the runtime change taken out, the two warning tests failed (no warning) and the control passed.
+- `cargo test -p corvid-runtime --lib -- replay redact scrubbed secret`: 70 passed. New tests: `a_served_result_whose_secret_was_replaced_warns_naming_the_tool` (a trace written today and one from an earlier release, each replayed with the variable set: one warning naming `fetch`, no warning holds the secret), `a_served_result_without_a_secret_does_not_warn`, and `a_result_with_a_replaced_environment_secret_warns_once` (tool result, tool error, prompt result, and a scrubbed result not warned twice).
+- `cargo test -p corvid-codegen-cl --test replay_native`: 10 passed, including the new `a_replayed_result_whose_secret_was_replaced_warns_on_both_engines`, which records on the interpreter with a fake secret set, then replays on the interpreter and as a built binary with the variable set. Both are served `hi <redacted>` and warn once naming `greet_string`; the secret is in none of the binary's stdout, stderr or the trace its replay wrote, nor in the interpreter's warnings.
+- `cargo test -p corvid-driver --test secret_values`: 3 passed (the `Secret`-argument warning is unchanged).
+- Seen failing before the fix: with the runtime change taken out, `a_served_result_whose_secret_was_replaced_warns_naming_the_tool` and the both-engines test failed (no warning was given) and `a_served_result_without_a_secret_does_not_warn` passed. The unit test on `warn_if_redacted` calls the new method, so it was not run before the fix.
+- Not run: the whole workspace suite; CI runs it.
 
 ## Not tested
 
