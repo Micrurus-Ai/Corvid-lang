@@ -15,8 +15,7 @@
 use anyhow::{Context, Result};
 use corvid_driver::{
     diff_snapshots, load_corvid_config_for, render_all_pretty,
-    render_all_pretty_warnings,
-    render_effect_diff, scaffold_new, snapshot_revision,
+    render_effect_diff, scaffold_new, show_warnings, snapshot_revision,
 };
 use std::path::{Path, PathBuf};
 
@@ -124,17 +123,9 @@ pub(crate) fn cmd_check(file: &Path) -> Result<u8> {
     }
     let config = load_corvid_config_for(file);
     let result = corvid_driver::analyze_with_config_at_path(&source, file, config.as_ref());
-    // Self-trial round 4 Gap A — surface warnings BEFORE the
-    // success/error branch so a reviewer sees them even when the
-    // source compiles cleanly. Pre-fix these were silently dropped
-    // and reviewers had no signal that e.g. `schedule "0 9 * * *"
-    // -> daily_summary()` parses but won't fire on v1.0.
-    if !result.warnings.is_empty() {
-        eprint!(
-            "{}",
-            render_all_pretty_warnings(&result.warnings, file, &source)
-        );
-    }
+    // Warnings come before the success or error line, so they are seen
+    // even when the source compiles cleanly.
+    show_warnings(&result.warnings, file, &source);
     if result.ok() {
         if result.warnings.is_empty() {
             println!("ok: {} — no errors", file.display());

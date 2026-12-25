@@ -79,6 +79,11 @@ impl<'a> Checker<'a> {
             },
             Expr::Ident { name, .. } => {
                 let ty = self.type_of_ident(name);
+                // A lambda that uses a function value with effects, to
+                // hand it to an agent or a built-in method or to return
+                // it, does what that value does: handed on, it may be
+                // called by whoever receives the lambda.
+                self.calls_value_with_effects |= ty.holds_function_with_effects();
                 // A bare `None` or `Deleted` takes its payload type from
                 // where it goes.
                 match (&ty, expected, self.bindings.get(&name.span)) {
@@ -128,11 +133,7 @@ impl<'a> Checker<'a> {
                     let kt = kt.bare().clone();
                     if !kt.is_assignable_to(key_ty) {
                         self.errors.push(TypeError::new(
-                            TypeErrorKind::TypeMismatch {
-                                expected: self.type_name(&key_ty),
-                                got: self.type_name(&kt),
-                                context: "map key".into(),
-                            },
+                            self.mismatch(&key_ty, &kt, "map key".into()),
                             index.span(),
                         ));
                     }
@@ -242,11 +243,7 @@ impl<'a> Checker<'a> {
                         && !matches!(kt, Type::Unknown)
                     {
                         self.errors.push(TypeError::new(
-                            TypeErrorKind::TypeMismatch {
-                                expected: self.type_name(&key_ty),
-                                got: self.type_name(&kt),
-                                context: format!("map key {}", i + 1),
-                            },
+                            self.mismatch(&key_ty, &kt, format!("map key {}", i + 1)),
                             k.span(),
                         ));
                     }
@@ -258,11 +255,7 @@ impl<'a> Checker<'a> {
                             val_ty = Type::Float;
                         } else if !(matches!(val_ty, Type::Float) && matches!(vt, Type::Int)) {
                             self.errors.push(TypeError::new(
-                                TypeErrorKind::TypeMismatch {
-                                    expected: self.type_name(&val_ty),
-                                    got: self.type_name(&vt),
-                                    context: format!("map value {}", i + 1),
-                                },
+                                self.mismatch(&val_ty, &vt, format!("map value {}", i + 1)),
                                 v.span(),
                             ));
                         }
@@ -296,11 +289,7 @@ impl<'a> Checker<'a> {
                             || matches!(elem_ty, Type::Float) && matches!(item_ty, Type::Int))
                         {
                             self.errors.push(TypeError::new(
-                                TypeErrorKind::TypeMismatch {
-                                    expected: self.type_name(&elem_ty),
-                                    got: self.type_name(&item_ty),
-                                    context: format!("list element {}", i + 1),
-                                },
+                                self.mismatch(&elem_ty, &item_ty, format!("list element {}", i + 1)),
                                 item.span(),
                             ));
                         } else if matches!(elem_ty, Type::Int) && matches!(item_ty, Type::Float) {
@@ -496,6 +485,7 @@ impl<'a> Checker<'a> {
                     params: function.params.iter().map(|p| self.type_ref_to_type(&p.ty)).collect(),
                     ret: Box::new(self.type_ref_to_type(&function.return_ty)),
                     effect: corvid_ast::Effect::Safe,
+                    has_effects: false,
                 }
             }
             DeclKind::Tool

@@ -194,11 +194,23 @@ pub enum Type {
     /// A public `type` imported through `alias.Name`.
     ImportedStruct(ImportedStructType),
 
-    /// A tool/prompt/agent, considered as a first-class value.
+    /// A function value: a lambda or a `calc` (a tool, prompt or agent
+    /// is not a value).
     Function {
         params: Vec<Type>,
         ret: Box<Type>,
         effect: Effect,
+        /// Whether calling the value may do something outside itself: call
+        /// a tool, prompt or agent, ask a person, or use the database. Only
+        /// a lambda that does so has it. A function type the source writes,
+        /// `(Int) -> Int`, never does, so a value that has effects cannot be
+        /// passed, stored or returned through one: where the value is called
+        /// the effect analysis could not see what it does, and an
+        /// `@trust` or `@budget` agent could be made to run a tool it may
+        /// not. A built-in method's function parameter (`map`, `filter`)
+        /// admits effects, because the method calls the value right where
+        /// the call is written, and the value's effects already count there.
+        has_effects: bool,
     },
 
     /// A tensor of `element`s with a shape (B51): `Tensor<Float32, [batch,
@@ -763,6 +775,46 @@ impl Type {
         self.mentions(&|ty| matches!(ty, Type::Unknown))
     }
 
+    /// Whether this type is, or holds, a function value that has effects
+    /// (see `Type::Function::has_effects`).
+    pub fn holds_function_with_effects(&self) -> bool {
+        self.mentions(&|ty| matches!(ty, Type::Function { has_effects: true, .. }))
+    }
+
+    /// This type with every function value in it read as having no
+    /// effects: what a value would be if only its effects kept it from
+    /// fitting a type.
+    pub fn without_function_effects(&self) -> Type {
+        let mut ty = self.clone();
+        ty.replace_within(&mut |part| {
+            if let Type::Function { has_effects, .. } = part {
+                *has_effects = false;
+            }
+            false
+        });
+        ty
+    }
+
+    /// This type with every function value it holds read as admitting
+    /// effects: the type of a slot that may hold a function that does
+    /// things, such as a parameter of an agent that declares no limits.
+    /// A function's parameters keep what they were written as: a function
+    /// that takes a function promises what it will call that function
+    /// with, and admitting effects there would ask more of a value, not
+    /// less.
+    pub fn admitting_function_effects(&self) -> Type {
+        let mut ty = self.clone();
+        ty.replace_within(&mut |part| {
+            if let Type::Function { has_effects, ret, .. } = part {
+                *has_effects = true;
+                **ret = ret.admitting_function_effects();
+                return true;
+            }
+            false
+        });
+        ty
+    }
+
     /// Whether this type, or any type inside it, satisfies `found`. The
     /// one walk over a type's parts; it does not enter a declared
     /// record's fields, which live in its declaration.
@@ -864,6 +916,10 @@ impl Type {
     /// the checker, and a value converts with `.to_float()`.
     pub fn is_assignable_to(&self, other: &Type) -> bool {
         match (self, other) {
+            // A function value with effects is never laundered through a
+            // slot of unknown type: from there it could reach a function
+            // type that promises none.
+            (value, Type::Unknown) if value.holds_function_with_effects() => false,
             (Type::Unknown, _) | (_, Type::Unknown) => true,
             (Type::List(a), Type::List(b)) => a.is_assignable_to(b),
             (Type::Map(ka, va), Type::Map(kb, vb)) => {
@@ -892,20 +948,24 @@ impl Type {
             (Type::RouteParams(a), Type::RouteParams(b)) => a == b,
             // Function types (45j): parameters are contravariant,
             // the return type covariant. The legacy binary effect is
-            // ignored for assignability — lambdas are always Safe.
+            // ignored for assignability — lambdas are always Safe. A value
+            // with effects fits only a function type that admits them.
             (
                 Type::Function {
                     params: pa,
                     ret: ra,
+                    has_effects: effects_a,
                     ..
                 },
                 Type::Function {
                     params: pb,
                     ret: rb,
+                    has_effects: effects_b,
                     ..
                 },
             ) => {
-                pa.len() == pb.len()
+                (!effects_a || *effects_b)
+                    && pa.len() == pb.len()
                     && pb.iter().zip(pa.iter()).all(|(b, a)| b.is_assignable_to(a))
                     && ra.is_assignable_to(rb)
             }

@@ -29,7 +29,7 @@ use corvid_runtime::delegation_grants::{self as grants, Answer, Done, Granter, O
 use serde_json::json;
 
 use super::actions::ActionEndpoint;
-use super::{enforce_route_policy, epoch_ms, ServeState};
+use super::{answer_in_its_run, enforce_route_policy, epoch_ms, ServeState};
 
 /// The three grant routes, or none when the source declares no cap.
 pub(super) fn routes(catalog: &[Arc<ActionEndpoint>], cap_secs: Option<u64>) -> Vec<(String, MethodRouter<Arc<ServeState>>)> {
@@ -71,20 +71,20 @@ fn refused(status: StatusCode, error: &str, detail: &str) -> Response {
     (status, Json(json!({ "error": error, "detail": detail }))).into_response()
 }
 
-/// Trace what the route did, report a record that could not be written,
-/// and answer.
-fn answered(state: &ServeState, answer: Answer, done: Done) -> Response {
-    for (event, trace) in done.traces {
-        state.runtime.emit_host_event(event, trace);
-    }
+/// Report a record that could not be written, and answer, with what the
+/// route did traced in the request's run under `label`: a grant made, or
+/// revoked with every call still waiting under it, as a built server's
+/// grant runner records it.
+fn answered(state: &ServeState, label: &str, answer: Answer, done: Done) -> Response {
     for failure in done.store_failures {
         eprintln!("corvid serve: the activity store failed: {failure}");
     }
     let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    match answer.body {
+    let response = match answer.body {
         Some(body) => (status, Json(body)).into_response(),
         None => status.into_response(),
-    }
+    };
+    answer_in_its_run(state, label, done.traces, response)
 }
 
 /// `POST /__delegations`.
@@ -96,7 +96,7 @@ fn create(state: &ServeState, offered: &[OfferedAction], cap_secs: u64, headers:
     let Some(ctx) = &state.auth_context else { return refused(StatusCode::UNAUTHORIZED, "authentication_required", "") };
     let granter = Granter { actor_id: &enforced.actor.id, tenant_id: &enforced.actor.tenant_id };
     let (answer, done) = grants::create(&ctx.auth, &ctx.role_permissions, offered, cap_secs, granter, body, epoch_ms());
-    answered(state, answer, done)
+    answered(state, &format!("POST {DELEGATIONS_PATH}"), answer, done)
 }
 
 /// `GET /__delegations`: the person's grants, without their tokens.
@@ -106,7 +106,7 @@ fn list(state: &ServeState, headers: &axum::http::HeaderMap) -> Response {
         Err(refused) => return refused,
     };
     let Some(ctx) = &state.auth_context else { return refused(StatusCode::UNAUTHORIZED, "authentication_required", "") };
-    answered(state, grants::list(&ctx.auth, &enforced.actor.id, epoch_ms()), Done::default())
+    answered(state, &format!("GET {DELEGATIONS_PATH}"), grants::list(&ctx.auth, &enforced.actor.id, epoch_ms()), Done::default())
 }
 
 /// `DELETE /__delegations/:id`: the person revokes one of their grants.
@@ -118,5 +118,5 @@ fn revoke(state: &ServeState, id: &str, headers: &axum::http::HeaderMap) -> Resp
     };
     let Some(ctx) = &state.auth_context else { return refused(StatusCode::UNAUTHORIZED, "authentication_required", "") };
     let (answer, done) = grants::revoke(&ctx.auth, &state.activity, id, &enforced.actor.id, epoch_ms());
-    answered(state, answer, done)
+    answered(state, &format!("DELETE {DELEGATIONS_PATH}/{{id}}"), answer, done)
 }

@@ -42,7 +42,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::route_runner_exports::{
-    answer_envelope, answer_policy_refusal, answer_refused, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
+    answer_envelope, answer_policy_refusal, answer_refused, answer_refused_envelope, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
     session_store, stop, field_json, text_record_leaving_rules, text_refused, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
@@ -365,12 +365,12 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
             corvid_types::action_input::leave_out_form_own_fields(&mut given);
             if !entry.whole {
                 if let Some(param) = entry.params.iter().find(|param| param.shape.is_none()) {
-                    answer_envelope(415, refusals::unsupported_media_type(&refusals::parameter_needs_json(&entry.name, &param.name, "form")));
+                    answer_refused_envelope(415, refusals::unsupported_media_type(&refusals::parameter_needs_json(&entry.name, &param.name, "form")));
                 }
             }
             Input::Form(given)
         }
-        Media::Other => answer_envelope(415, refusals::unsupported_media_type(refusals::EXPECTED_MEDIA_TYPES)),
+        Media::Other => answer_refused_envelope(415, refusals::unsupported_media_type(refusals::EXPECTED_MEDIA_TYPES)),
     }
 }
 

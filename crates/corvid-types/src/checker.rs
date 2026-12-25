@@ -8,6 +8,7 @@
 //! See `ARCHITECTURE.md` §6.
 
 use crate::errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
+use crate::effects::MethodCalls;
 use crate::types::Type;
 use corvid_ast::{
     AgentDecl, Decl, Effect, ExtendMethodKind, File, FixtureDecl, ModelDecl, Param, PromptDecl,
@@ -44,6 +45,11 @@ pub struct Checked {
     /// The calc each `where <calc>` refinement runs, keyed by where the
     /// calc's name is written: resolved once, here, and read by lowering.
     pub calc_rules: HashMap<Span, DefId>,
+    /// The declared method each `value.name(...)` call reaches, keyed by
+    /// where `name` is written: resolved once, here, from the receiver's
+    /// type. The effect, cost and approval analyses read it to follow a
+    /// method as they follow a call by name.
+    pub method_calls: MethodCalls,
     /// Qualified calls that resolved across a `.cor` import boundary,
     /// keyed by the `alias.member` callee expression span. IR lowering
     /// consumes this to emit a direct call to the imported declaration
@@ -192,6 +198,28 @@ fn typecheck_with_everything(
     modules: Option<&corvid_resolve::ModuleResolution>,
     models: Option<&crate::model_table::ModelTable>,
 ) -> Checked {
+    // What each imported module's method calls reach, known before any
+    // analysis below follows a call into the module.
+    let recorded = modules.and_then(|modules| imported_methods::with_imported_method_calls(modules, config));
+    let modules = recorded.as_ref().or(modules);
+    typecheck_knowing_quiet_agents(file, resolved, config, modules, models, None)
+}
+
+/// One check of `file`. `quiet_agents` is `None` on the first: a call of
+/// any agent counts as doing something. When that check refuses a function
+/// value for its effects, which agents really do nothing can only be told
+/// once every body is checked (a method call's target is known only then),
+/// so the file is checked once more with them, and that check's answer is
+/// the answer. A program with no such refusal is checked once.
+fn typecheck_knowing_quiet_agents(
+    file: &File,
+    resolved: &Resolved,
+    config: Option<&crate::config::CorvidConfig>,
+    modules: Option<&corvid_resolve::ModuleResolution>,
+    models: Option<&crate::model_table::ModelTable>,
+    quiet_agents: Option<HashSet<DefId>>,
+) -> Checked {
+    let second_check = quiet_agents.is_some();
     // Self-trial round 4 gap (Gap A — schedule decls silently dropped):
     // emit a warning for every `schedule` declaration so reviewers
     // know the cron won't fire on v1.0. The IR lowering at
@@ -254,16 +282,24 @@ fn typecheck_with_everything(
     c.root_imports = root_imports.as_ref();
     c.mcp = config.map(|config| &config.mcp);
     c.models = models;
+    c.quiet_agents = std::cell::RefCell::new(quiet_agents.unwrap_or_default());
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
     c.validate_python_import_effects(file);
     c.validate_model_output_names(file);
     c.check_file(file);
+    if !second_check && c.errors.iter().any(|e| matches!(e.kind, TypeErrorKind::FunctionValueHasEffects { .. })) {
+        let quiet = c.agents_that_do_nothing(file);
+        if !quiet.is_empty() {
+            drop(c);
+            return typecheck_knowing_quiet_agents(file, resolved, config, modules, models, Some(quiet));
+        }
+    }
     c.errors
         .extend(crate::approval_reachability::check_approval_reachability(
-            file, resolved,
+            file, resolved, &c.method_calls,
         ));
-    c.errors.extend(crate::served_questions::check_served_person_questions(file, resolved, root_imports.as_ref()));
+    c.errors.extend(crate::served_questions::check_served_person_questions(file, resolved, root_imports.as_ref(), &c.method_calls));
 
     for effect in &effect_decls {
         c.check_effect_decl_confidence(effect);
@@ -305,7 +341,7 @@ fn typecheck_with_everything(
         // Through the program's imports, so a tool called in another module
         // counts toward this agent's constraints.
         let imports = modules.map(|modules| crate::effects::CostImports::for_root(modules, config));
-        let summaries = crate::effects::analyze_effects_with_imports(file, resolved, &registry, imports.as_ref());
+        let summaries = crate::effects::analyze_effects_with_imports(file, resolved, &registry, imports.as_ref(), &c.method_calls);
         for summary in &summaries {
             for violation in &summary.violations {
                 if matches!(
@@ -380,6 +416,7 @@ fn typecheck_with_everything(
                 &registry,
                 &agent.name.name,
                 &c.types,
+                &c.method_calls,
                 cost_imports.as_ref(),
             )
         {
@@ -468,7 +505,7 @@ fn typecheck_with_everything(
     // refused. The value would go on as a sure one, and the gate, on this
     // tier and in a compiled binary alike, would not ask a person.
     if !c.confidence_lost_sites.is_empty() {
-        let gate = crate::effects::analyze_effects_with_imports(file, resolved, &registry, root_imports.as_ref())
+        let gate = crate::effects::analyze_effects_with_imports(file, resolved, &registry, root_imports.as_ref(), &c.method_calls)
             .into_iter()
             .find_map(|summary| summary.confidence_gate);
         if let Some(effect) = gate {
@@ -514,6 +551,7 @@ fn typecheck_with_everything(
         stream_views: c.stream_views,
         blank_forms: c.blank_forms,
         calc_rules: c.calc_rules,
+        method_calls: c.method_calls,
         imported_calls: c.imported_calls,
         grounded_coercion_sites: c.grounded_coercion_sites,
         confidence_conversion_sites: c.confidence_conversion_sites,
@@ -542,6 +580,7 @@ struct Checker<'a> {
     stream_views: HashMap<Span, String>,
     blank_forms: HashMap<Span, Type>,
     calc_rules: HashMap<Span, DefId>,
+    method_calls: MethodCalls,
     imported_calls: HashMap<Span, ImportedCallTarget>,
     /// Provenance Propagation D5 (slice 7): every value-expression
     /// span where the legacy `Grounded<T> -> T` rule fired during
@@ -685,6 +724,23 @@ struct Checker<'a> {
     /// [`Checked::test_caller_calls`].
     test_caller_calls: HashSet<Span>,
     saw_stream_output: bool,
+    /// Whether the lambda being checked calls a function value that has
+    /// effects (`lambda_check.rs`). Set by `check_function_value_call`.
+    calls_value_with_effects: bool,
+    /// The agents of this file that do nothing outside themselves: no
+    /// call of a tool, prompt or agent that does something, no question
+    /// to a person, no database. A lambda that calls one does nothing by
+    /// that call (`function_effects.rs`). Empty on the first check; filled
+    /// for a second only when the first refused a function value.
+    quiet_agents: std::cell::RefCell<HashSet<DefId>>,
+    /// Whether the purity walk is deciding a lambda (or an agent for
+    /// `quiet_agents`), where a call of a quiet agent does nothing, and
+    /// not a `calc`, which calls no agent at all.
+    walking_for_lambda: std::cell::Cell<bool>,
+    /// For a lambda bound to a name without its parameters' types, the
+    /// types the calls of that name in the same body give them
+    /// (`lambda_check.rs`), by the lambda's span.
+    bound_lambda_params: HashMap<Span, Vec<Option<Type>>>,
 
     /// Approvals visible at the current point. Represented as a flat
     /// stack that is truncated back to its parent's length when a block
@@ -1166,6 +1222,7 @@ impl<'a> Checker<'a> {
             stream_views: HashMap::new(),
             blank_forms: HashMap::new(),
             calc_rules: HashMap::new(),
+            method_calls: MethodCalls::new(),
             imported_calls: HashMap::new(),
             grounded_coercion_sites: HashSet::new(),
             unsourced_operands: HashMap::new(),
@@ -1214,6 +1271,10 @@ impl<'a> Checker<'a> {
             test_has_caller: None,
             test_caller_calls: HashSet::new(),
             saw_stream_output: false,
+            calls_value_with_effects: false,
+            quiet_agents: std::cell::RefCell::new(HashSet::new()),
+            walking_for_lambda: std::cell::Cell::new(false),
+            bound_lambda_params: HashMap::new(),
             approvals: Vec::new(),
             approvals_seen_in_agent: Vec::new(),
             effect_frontier: EffectFrontier::default(),
@@ -1683,6 +1744,7 @@ mod decl_grounded_pure;
 mod decl_replayability;
 mod effect_decl;
 mod lambda_check;
+mod function_effects;
 mod fn_check;
 mod struct_literal_check;
 mod match_check;
@@ -1692,6 +1754,7 @@ mod expr;
 mod fan_out;
 pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
+mod imported_methods;
 mod stream_view;
 mod shown_rows;
 mod json_methods;

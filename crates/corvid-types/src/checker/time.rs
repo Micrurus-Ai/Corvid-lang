@@ -139,11 +139,7 @@ impl<'a> Checker<'a> {
             let got = self.check_expr_as(arg, Some(param));
             if !got.is_assignable_to(param) {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::TypeMismatch {
-                        expected: self.type_name(&param),
-                        got: self.type_name(&got),
-                        context: format!("argument to `{}`", method.name),
-                    },
+                    self.mismatch(&param, &got, format!("argument to `{}`", method.name)),
                     arg.span(),
                 ));
             }

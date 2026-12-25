@@ -72,6 +72,8 @@ corvid test <file> --live               # ask a model for each prompt instead (c
 corvid test <file> --update-baseline    # record the evals' scores in .corvid-evals/ (docs/reference/evals.md)
 ```
 
+`corvid build`, `corvid run` and `corvid serve` show the warnings `corvid check` shows, in the same words, on stderr, once: a build before it says what it wrote, a run before the program starts, a serve before it listens, and each beside the errors when it stops. A warning never stops any of them. `corvid run` prints the program's own output on stdout and nothing else there, on the interpreter and in native code alike. `corvid serve` compiles the program once, when it starts, so it shows them once, before it listens.
+
 ### Built servers
 
 `corvid build src/shop.cor --target=server` writes `target/server/shop_server`, an HTTP server, and `target/bin/shop`, the program's compiled route runner (each ends in `.exe` on Windows). This build needs Rust: it compiles a small Rust program around your handlers with cargo, and the first build downloads Rust libraries from crates.io. Without Rust it refuses before any work and gives the line that installs it. A plain `corvid build`, and the built server once made, need no Rust. The server listens on `CORVID_HOST` and `CORVID_PORT` (`127.0.0.1` and `8080` when not set) and answers `/healthz`, `/readyz` and `/metrics` itself. It runs the program's routes as `corvid serve` does:

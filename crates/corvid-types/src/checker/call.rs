@@ -130,7 +130,9 @@ impl<'a> Checker<'a> {
     /// `described` names the callee in a message.
     fn check_function_value_call(&mut self, callee_ty: Type, described: &str, callee_span: Span, args: &[Expr], span: Span) -> Type {
         match callee_ty {
-            Type::Function { params, ret, .. } => {
+            Type::Function { params, ret, has_effects, .. } => {
+                // A lambda that calls this value does what the value does.
+                self.calls_value_with_effects |= has_effects;
                 if args.len() != params.len() {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::ArityMismatch {
@@ -149,11 +151,7 @@ impl<'a> Checker<'a> {
                     let got = self.check_expr_as(arg, Some(pty));
                     if !got.is_assignable_to(pty) {
                         self.errors.push(TypeError::new(
-                            TypeErrorKind::TypeMismatch {
-                                expected: self.type_name(&pty),
-                                got: self.type_name(&got),
-                                context: format!("argument to {described}"),
-                            },
+                            self.mismatch(&pty, &got, format!("argument to {described}")),
                             arg.span(),
                         ));
                     }
@@ -162,7 +160,15 @@ impl<'a> Checker<'a> {
             }
             Type::Unknown => {
                 for a in args {
-                    let _ = self.check_expr(a);
+                    let got = self.check_expr(a);
+                    // What a value of unknown type does with a function
+                    // value is not known, so it is given none with effects.
+                    if got.holds_function_with_effects() {
+                        self.errors.push(TypeError::new(
+                            self.mismatch(&Type::Unknown, &got, format!("argument to {described}")),
+                            a.span(),
+                        ));
+                    }
                 }
                 Type::Unknown
             }
@@ -470,7 +476,8 @@ impl<'a> Checker<'a> {
         // A test's direct call to an action is checked against the inputs
         // a server reads, without the `Caller` it fills in.
         if !self.check_test_action_call(agent, name, args, span) {
-            self.check_args_against_params(name, &agent.params, args);
+            let admit_effects = self.agent_takes_functions_that_do_things(agent);
+            self.check_args_typed(name, &agent.params, args, None, admit_effects);
         }
         // Tainted methods TM-1: a branch an untrusted value chose may not
         // reach an approval-requiring call through an agent it calls.
@@ -1309,11 +1316,7 @@ impl<'a> Checker<'a> {
                 }
                 if !got.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&param_ty),
-                            got: self.type_name(&got),
-                            context: format!("argument to `{}`", method_name.name),
-                        },
+                        self.mismatch(&param_ty, &got, format!("argument to `{}`", method_name.name)),
                         arg.span(),
                     ));
                 }
@@ -1406,7 +1409,10 @@ impl<'a> Checker<'a> {
             .get(&recv_def_id)
             .and_then(|m| m.get(&method_name.name))
         {
-            Some(m) => m.clone(),
+            Some(m) => {
+                self.method_calls.insert(method_name.span, m.def_id);
+                m.clone()
+            }
             None => {
                 let type_name = self.symbols.get(recv_def_id).name.clone();
                 // A field that holds a function is called as a value, so
@@ -1501,11 +1507,7 @@ impl<'a> Checker<'a> {
                 let arg_ty = self.check_expr_as(arg, Some(&field_ty));
                 if !arg_ty.is_assignable_to(&field_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&field_ty),
-                            got: self.type_name(&arg_ty),
-                            context: format!("field `{}` of `{name}`", field.name.name),
-                        },
+                        self.mismatch(&field_ty, &arg_ty, format!("field `{}` of `{name}`", field.name.name)),
                         arg.span(),
                     ));
                 }
@@ -1565,11 +1567,7 @@ impl<'a> Checker<'a> {
                 let arg_ty = self.check_expr_as(arg, Some(&field_ty));
                 if !arg_ty.is_assignable_to(&field_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&field_ty),
-                            got: self.type_name(&arg_ty),
-                            context: format!("field `{}` of `{name}`", field.name.name),
-                        },
+                        self.mismatch(&field_ty, &arg_ty, format!("field `{}` of `{name}`", field.name.name)),
                         arg.span(),
                     ));
                 }
@@ -1600,6 +1598,20 @@ impl<'a> Checker<'a> {
         _accepts_tainted: bool,
         declared_in: Option<&corvid_resolve::ResolvedModule>,
     ) -> Vec<Type> {
+        self.check_args_typed(callee_name, params, args, declared_in, false)
+    }
+
+    /// [`Self::check_args_collecting_types`], where `admit_effects` reads
+    /// each parameter as taking a function value with effects: the
+    /// parameters of an agent that declares no limits of its own.
+    pub(super) fn check_args_typed(
+        &mut self,
+        callee_name: &str,
+        params: &[Param],
+        args: &[Expr],
+        declared_in: Option<&corvid_resolve::ResolvedModule>,
+        admit_effects: bool,
+    ) -> Vec<Type> {
         if params.len() != args.len() {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ArityMismatch {
@@ -1616,7 +1628,10 @@ impl<'a> Checker<'a> {
                 if declared_in.is_none() {
                     self.check_constant_argument(callee_name, param, arg);
                 }
-                let param_ty = self.signature_type(&param.ty, declared_in);
+                let mut param_ty = self.signature_type(&param.ty, declared_in);
+                if admit_effects {
+                    param_ty = param_ty.admitting_function_effects();
+                }
                 let arg_ty = self.check_expr_as(arg, Some(&param_ty));
                 // `Tainted<T>` where `T` is expected is type-compatible
                 // for arg-checking purposes: the taint SINK rule (in
@@ -1630,11 +1645,7 @@ impl<'a> Checker<'a> {
                 );
                 if !tainted_of_assignable && !arg_ty.is_assignable_to(&param_ty) {
                     self.errors.push(TypeError::new(
-                        TypeErrorKind::TypeMismatch {
-                            expected: self.type_name(&param_ty),
-                            got: self.type_name(&arg_ty),
-                            context: format!("argument {} to `{callee_name}`", i + 1),
-                        },
+                        self.mismatch(&param_ty, &arg_ty, format!("argument {} to `{callee_name}`", i + 1)),
                         arg.span(),
                     ));
                 }

@@ -128,8 +128,13 @@ pub(crate) fn unpriced_billed_models<'f>(
     collect_prompts(tree, &mut prompt_names);
     let mut found: Vec<(&corvid_ast::PromptDecl, &corvid_ast::Ident)> = Vec::new();
     for name in prompt_names {
+        // A prompt declared as a method is in the tree as `Type.method`.
         let Some(prompt) = file.decls.iter().find_map(|decl| match decl {
             corvid_ast::Decl::Prompt(prompt) if prompt.name.name == name => Some(prompt),
+            corvid_ast::Decl::Extend(ext) => ext.methods.iter().find_map(|method| {
+                let method = crate::effects::MethodDecl { type_name: ext.type_name.name.as_str(), kind: &method.kind };
+                method.prompt().filter(|_| method.label() == name)
+            }),
             _ => None,
         }) else {
             continue;

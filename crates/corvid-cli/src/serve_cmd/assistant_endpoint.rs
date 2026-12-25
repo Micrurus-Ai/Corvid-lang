@@ -32,8 +32,8 @@ use corvid_runtime::assistant_confirmations::{self as confirmations, Asked, Deci
 use corvid_runtime::delegation_grants::Done;
 use serde_json::{json, Value as Json_};
 
-use super::actions::{decode_json_input, execute, ActionEndpoint};
-use super::{enforce_route_policy, epoch_ms, EnforcedRouteActor, ServeState};
+use super::actions::{action_label, decode_json_input, execute, execute_confirmed, ActionEndpoint};
+use super::{answer_in_its_run, enforce_route_policy, epoch_ms, open_request_run, with_run_header, EnforcedRouteActor, ServeState};
 
 /// Where the assistant endpoint is served.
 pub(super) const MCP_PATH: &str = answers::MCP_PATH;
@@ -180,7 +180,8 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
                 .as_ref()
                 .is_none_or(|g| g.mode_for(&tool.endpoint.name) == Some(corvid_runtime::DelegationMode::Allow));
             if !(source_allows && grant_allows) {
-                return rpc_result(id, propose(state, tool, &enforced, inputs, grant.as_ref(), said.as_deref()));
+                let (answer, opened) = propose(state, tool, &enforced, inputs, grant.as_ref(), said.as_deref());
+                return with_run_header(state, &opened, rpc_result(id, answer));
             }
             // The action's own `requires`, checked fresh as the call runs.
             let checked = match &grant {
@@ -227,7 +228,7 @@ fn propose(
     inputs: Vec<Value>,
     grant: Option<&corvid_runtime::DelegationRecord>,
     said: Option<&str>,
-) -> Json_ {
+) -> (Json_, corvid_driver::Runtime) {
     let asked = Asked {
         id: crate::serve_auth::pkce::random_token(),
         action: &tool.endpoint.name,
@@ -242,8 +243,11 @@ fn propose(
         now_ms: epoch_ms(),
     };
     let (answer, done) = confirmations::hold_saying(&state.activity, asked, said);
-    report(state, done);
-    answer
+    // The held call is a run of its own, holding its request and that it
+    // was proposed, where a built server records it.
+    let opened = open_request_run(state, &action_label(&tool.endpoint));
+    report(&opened, done);
+    (answer, opened)
 }
 
 /// The person confirms or declines their assistant's call. Only the same
@@ -264,17 +268,24 @@ async fn decide(
     // Deciding needs the session store, which signing in above has.
     let Some(ctx) = &state.auth_context else { return unknown() };
     let (decided, done) = confirmations::decide(&state.activity, &ctx.auth, id, &enforced.actor.id, &enforced.actor.tenant_id, confirm, epoch_ms());
-    report(state, done);
+    let traces = reported_failures(done);
     let pending = match decided {
         Decided::Answered(answer) => {
             let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-            return match answer.body {
+            let response = match answer.body {
                 Some(body) => (status, Json(body)).into_response(),
                 None => status.into_response(),
             };
+            // A call declined, past its time or under an ended grant is
+            // ended by this request, so this request's run records why, as
+            // a built server's deciding runner records it.
+            return answer_in_its_run(state, decision_label(confirm), traces, response);
         }
         Decided::Run(pending) => pending,
     };
+    // A confirmed call's confirmation is traced in the call's own run,
+    // below; the shared deciding traces nothing else for it.
+    debug_assert!(traces.is_empty(), "a confirmed call is traced in its run");
     let did_not_run = |reason: &str| {
         if let Some(error) = confirmations::did_not_run(&state.activity, pending.activity.as_deref(), reason, epoch_ms()) {
             eprintln!("corvid serve: the activity store failed: {error}");
@@ -304,13 +315,12 @@ async fn decide(
     } else {
         enforced
     };
-    let (event, trace) = confirmations::trace(id, &pending.action, &pending.actor_id, "confirmed");
-    state.runtime.emit_host_event(event, trace);
+    let confirmation = confirmations::trace(id, &pending.action, &pending.actor_id, "confirmed");
     let mut trace = json!({ "surface": "assistant", "confirmation": id });
     if let Some(entry) = &pending.activity {
         trace["activity"] = json!(entry);
     }
-    execute(state, &tool.endpoint, Some(&enforced), inputs, trace).await
+    execute_confirmed(state, &tool.endpoint, &enforced, inputs, trace, confirmation).await
 }
 
 /// The action's inputs as its own input decoder reads them: the whole-input
@@ -328,13 +338,29 @@ fn stored_inputs(state: &ServeState, endpoint: &ActionEndpoint, inputs: &[Value]
 }
 
 /// Trace what the shared holding or deciding did, and report a record that
-/// could not be written.
-fn report(state: &ServeState, done: Done) {
-    for (event, trace) in done.traces {
-        state.runtime.emit_host_event(event, trace);
+/// could not be written, on `runtime`.
+fn report(runtime: &corvid_driver::Runtime, done: Done) {
+    for (event, trace) in reported_failures(done) {
+        runtime.emit_host_event(event, trace);
     }
+}
+
+/// Report each record the shared holding or deciding could not write, and
+/// hand back what it traced, to record in the request's run.
+fn reported_failures(done: Done) -> Vec<(&'static str, Json_)> {
     for failure in done.store_failures {
         eprintln!("corvid serve: the activity store failed: {failure}");
+    }
+    done.traces
+}
+
+/// The run a person's decision on a held call is recorded under: the
+/// decision's own route, with the held call named in its events.
+fn decision_label(confirm: bool) -> &'static str {
+    if confirm {
+        "POST /__confirmations/{id}/confirm"
+    } else {
+        "POST /__confirmations/{id}/decline"
     }
 }
 

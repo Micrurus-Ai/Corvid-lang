@@ -39,12 +39,17 @@ pub struct AgentEffectSummary {
 /// A call into another `.cor` module is not followed: use
 /// [`analyze_effects_with_imports`] for a program with imports, as the
 /// checker does, so an imported tool's effects count.
+///
+/// `methods` is the checker's [`Checked::method_calls`](crate::Checked):
+/// what each call written as a method reaches, so a tool, prompt or agent
+/// called as `value.name(...)` counts as it does called by name.
 pub fn analyze_effects(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
     registry: &EffectRegistry,
+    methods: &super::MethodCalls,
 ) -> Vec<AgentEffectSummary> {
-    analyze_effects_with_imports(file, resolved, registry, None)
+    analyze_effects_with_imports(file, resolved, registry, None, methods)
 }
 
 /// [`analyze_effects`], following each call into an imported module, through
@@ -54,11 +59,16 @@ pub fn analyze_effects(
 /// project. Without it an `@trust(autonomous)` agent could reach a tool that
 /// needs a person by importing it. A module that did not load leaves no
 /// effects to add; the cost analysis already reports it as unbounded.
+///
+/// A method called inside an imported module is followed by the module's
+/// own record of its method calls ([`corvid_resolve::ResolvedModule::method_calls`]),
+/// which the checker fills before it runs this.
 pub fn analyze_effects_with_imports(
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
     registry: &EffectRegistry,
     imports: Option<&super::cost::CostImports<'_>>,
+    methods: &super::MethodCalls,
 ) -> Vec<AgentEffectSummary> {
     let mut direct = HashMap::new();
     let mut agents = Vec::new();
@@ -66,9 +76,15 @@ pub fn analyze_effects_with_imports(
         let corvid_ast::Decl::Agent(agent) = decl else { continue };
         let Some(id) = resolved.symbols.lookup_def(&agent.name.name) else { continue };
         let mut effects = BodyEffects::default();
-        collect_body_effects(&agent.body, file, resolved, &mut effects);
+        collect_body_effects(&agent.body, file, resolved, methods, &mut effects);
         direct.insert(id, effects);
         agents.push((id, agent));
+    }
+    // An agent declared as a method is reached through a call of it.
+    for (id, agent) in super::method_agents(file, resolved) {
+        let mut effects = BodyEffects::default();
+        collect_body_effects(&agent.body, file, resolved, methods, &mut effects);
+        direct.insert(id, effects);
     }
 
     let mut summaries = Vec::new();
@@ -120,7 +136,7 @@ pub fn analyze_effects_with_imports(
         // the strictest capability any call needs.
         let mut capabilities = Capabilities::default();
         capabilities.visited.insert(def_id);
-        collect_body_capabilities(&agent.body, file, resolved, &mut capabilities);
+        collect_body_capabilities(&agent.body, file, resolved, methods, &mut capabilities);
         if !capabilities.names.is_empty() {
             let mut iter = capabilities.names.into_iter();
             let mut acc = iter.next().unwrap();
@@ -268,19 +284,21 @@ fn module_callee_effects(
             }
         }
         corvid_resolve::DeclKind::Agent => {
-            // The agent and every agent of its module it reaches.
-            let mut pending = vec![name.clone()];
+            // The agent and every agent of its module it reaches, by name or
+            // as a method, by the module's own record of its method calls.
+            let methods = super::module_method_calls(module);
+            let mut pending: Vec<DefId> = module.resolved.symbols.lookup_def(&name).into_iter().collect();
             let mut seen = HashSet::new();
-            while let Some(agent_name) = pending.pop() {
-                if !seen.insert(agent_name.clone()) {
+            while let Some(id) = pending.pop() {
+                if !seen.insert(id) {
                     continue;
                 }
-                let Some(agent) = find_agent(file, &agent_name) else { continue };
+                let Some((agent, _)) = super::agent_decl(file, &module.resolved, id) else { continue };
                 let mut body = BodyEffects::default();
-                collect_body_effects(&agent.body, file, &module.resolved, &mut body);
+                collect_body_effects(&agent.body, file, &module.resolved, methods, &mut body);
                 names.extend(agent.effect_row.effects.iter().map(|e| e.name.name.clone()));
                 names.extend(body.names);
-                pending.extend(body.agents.iter().map(|id| module.resolved.symbols.get(*id).name.clone()));
+                pending.extend(body.agents.iter().copied());
                 nested.extend(body.imported);
             }
         }
@@ -363,14 +381,50 @@ fn imported_call(callee: &corvid_ast::Expr, file: &corvid_ast::File, resolved: &
     }
 }
 
+/// A tool, prompt or agent of this file that a call reaches.
+enum CalleeDecl<'a> {
+    Tool(&'a corvid_ast::ToolDecl),
+    Prompt(&'a corvid_ast::PromptDecl),
+    Agent(DefId, &'a corvid_ast::AgentDecl),
+}
+
+/// The declaration of this file a call of `callee` reaches: by its name,
+/// `drain(account)`, or as a method the checker resolved,
+/// `account.drain()`. Both are the same call to the analyses.
+fn callee_decl<'a>(
+    callee: &corvid_ast::Expr,
+    file: &'a corvid_ast::File,
+    resolved: &corvid_resolve::Resolved,
+    methods: &super::MethodCalls,
+) -> Option<CalleeDecl<'a>> {
+    if let Some(def_id) = super::method_call_target(callee, methods) {
+        let method = super::method_decl(file, resolved, def_id)?;
+        return match method.kind {
+            corvid_ast::ExtendMethodKind::Tool(tool) => Some(CalleeDecl::Tool(tool)),
+            corvid_ast::ExtendMethodKind::Prompt(prompt) => Some(CalleeDecl::Prompt(prompt)),
+            corvid_ast::ExtendMethodKind::Agent(agent) => Some(CalleeDecl::Agent(def_id, agent)),
+        };
+    }
+    let corvid_ast::Expr::Ident { name, .. } = callee else { return None };
+    let Some(corvid_resolve::Binding::Decl(def_id)) = resolved.bindings.get(&name.span) else { return None };
+    let entry = resolved.symbols.get(*def_id);
+    match entry.kind {
+        corvid_resolve::DeclKind::Tool => find_tool(file, &entry.name).map(CalleeDecl::Tool),
+        corvid_resolve::DeclKind::Prompt => find_prompt(file, &entry.name).map(CalleeDecl::Prompt),
+        corvid_resolve::DeclKind::Agent => find_agent(file, &entry.name).map(|agent| CalleeDecl::Agent(*def_id, agent)),
+        _ => None,
+    }
+}
+
 pub(super) fn collect_body_effects(
     block: &corvid_ast::Block,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
+    methods: &super::MethodCalls,
     effects: &mut BodyEffects,
 ) {
     for stmt in &block.stmts {
-        collect_stmt_effects(stmt, file, resolved, effects);
+        collect_stmt_effects(stmt, file, resolved, methods, effects);
     }
 }
 
@@ -390,10 +444,11 @@ fn collect_body_capabilities(
     block: &corvid_ast::Block,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
+    methods: &super::MethodCalls,
     caps: &mut Capabilities,
 ) {
     for stmt in &block.stmts {
-        collect_stmt_capabilities(stmt, file, resolved, caps);
+        collect_stmt_capabilities(stmt, file, resolved, methods, caps);
     }
 }
 
@@ -401,18 +456,19 @@ fn collect_stmt_capabilities(
     stmt: &corvid_ast::Stmt,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
+    methods: &super::MethodCalls,
     caps: &mut Capabilities,
 ) {
     match stmt {
         corvid_ast::Stmt::Let { value, .. } => {
-            collect_expr_capabilities(value, file, resolved, caps);
+            collect_expr_capabilities(value, file, resolved, methods, caps);
         }
         corvid_ast::Stmt::Return { value: Some(v), .. } => {
-            collect_expr_capabilities(v, file, resolved, caps);
+            collect_expr_capabilities(v, file, resolved, methods, caps);
         }
         corvid_ast::Stmt::Return { value: None, .. } => {}
         corvid_ast::Stmt::Yield { value, .. } => {
-            collect_expr_capabilities(value, file, resolved, caps);
+            collect_expr_capabilities(value, file, resolved, methods, caps);
         }
         corvid_ast::Stmt::If {
             cond,
@@ -420,36 +476,36 @@ fn collect_stmt_capabilities(
             else_block,
             ..
         } => {
-            collect_expr_capabilities(cond, file, resolved, caps);
-            collect_body_capabilities(then_block, file, resolved, caps);
+            collect_expr_capabilities(cond, file, resolved, methods, caps);
+            collect_body_capabilities(then_block, file, resolved, methods, caps);
             if let Some(eb) = else_block {
-                collect_body_capabilities(eb, file, resolved, caps);
+                collect_body_capabilities(eb, file, resolved, methods, caps);
             }
         }
         corvid_ast::Stmt::For { iter, body, .. } => {
-            collect_expr_capabilities(iter, file, resolved, caps);
-            collect_body_capabilities(body, file, resolved, caps);
+            collect_expr_capabilities(iter, file, resolved, methods, caps);
+            collect_body_capabilities(body, file, resolved, methods, caps);
         }
         corvid_ast::Stmt::Atomic { body, .. } => {
-            collect_body_capabilities(body, file, resolved, caps);
+            collect_body_capabilities(body, file, resolved, methods, caps);
         }
         corvid_ast::Stmt::While { cond, body, .. } => {
-            collect_expr_capabilities(cond, file, resolved, caps);
-            collect_body_capabilities(body, file, resolved, caps);
+            collect_expr_capabilities(cond, file, resolved, methods, caps);
+            collect_body_capabilities(body, file, resolved, methods, caps);
         }
         corvid_ast::Stmt::Destructure { value, .. } => {
-            collect_expr_capabilities(value, file, resolved, caps);
+            collect_expr_capabilities(value, file, resolved, methods, caps);
         }
         corvid_ast::Stmt::Parallel { arms, .. } => {
             for arm in arms {
-                collect_expr_capabilities(&arm.call, file, resolved, caps);
+                collect_expr_capabilities(&arm.call, file, resolved, methods, caps);
             }
         }
         corvid_ast::Stmt::Break { .. }
         | corvid_ast::Stmt::Continue { .. }
         | corvid_ast::Stmt::Pass { .. } => {}
         corvid_ast::Stmt::Expr { expr, .. } => {
-            collect_expr_capabilities(expr, file, resolved, caps);
+            collect_expr_capabilities(expr, file, resolved, methods, caps);
         }
         _ => {}
     }
@@ -459,46 +515,39 @@ fn collect_expr_capabilities(
     expr: &corvid_ast::Expr,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
+    methods: &super::MethodCalls,
     caps: &mut Capabilities,
 ) {
     match expr {
         corvid_ast::Expr::Call { callee, args, .. } => {
-            if let corvid_ast::Expr::Ident { name: ident, .. } = callee.as_ref() {
-                if let Some(corvid_resolve::Binding::Decl(def_id)) =
-                    resolved.bindings.get(&ident.span)
-                {
-                    let entry = resolved.symbols.get(*def_id);
-                    if matches!(entry.kind, corvid_resolve::DeclKind::Prompt) {
-                        if let Some(prompt) = find_prompt(file, &entry.name) {
-                            if let Some(req) = &prompt.capability_required {
-                                caps.names.push(req.name.clone());
-                            }
-                        }
-                    }
-                    // Each agent's body is walked once: a recursive agent
-                    // (or two calling each other) used to recurse here
-                    // until the compiler overflowed its stack.
-                    if matches!(entry.kind, corvid_resolve::DeclKind::Agent) && caps.visited.insert(*def_id) {
-                        if let Some(agent) = find_agent(file, &entry.name) {
-                            collect_body_capabilities(&agent.body, file, resolved, caps);
-                        }
+            match callee_decl(callee, file, resolved, methods) {
+                Some(CalleeDecl::Prompt(prompt)) => {
+                    if let Some(req) = &prompt.capability_required {
+                        caps.names.push(req.name.clone());
                     }
                 }
+                // Each agent's body is walked once: a recursive agent
+                // (or two calling each other) used to recurse here
+                // until the compiler overflowed its stack.
+                Some(CalleeDecl::Agent(def_id, agent)) if caps.visited.insert(def_id) => {
+                    collect_body_capabilities(&agent.body, file, resolved, methods, caps);
+                }
+                _ => {}
             }
-            collect_expr_capabilities(callee, file, resolved, caps);
+            collect_expr_capabilities(callee, file, resolved, methods, caps);
             for arg in args {
-                collect_expr_capabilities(arg, file, resolved, caps);
+                collect_expr_capabilities(arg, file, resolved, methods, caps);
             }
         }
         corvid_ast::Expr::FieldAccess { target, .. } => {
-            collect_expr_capabilities(target, file, resolved, caps);
+            collect_expr_capabilities(target, file, resolved, methods, caps);
         }
         corvid_ast::Expr::BinOp { left, right, .. } => {
-            collect_expr_capabilities(left, file, resolved, caps);
-            collect_expr_capabilities(right, file, resolved, caps);
+            collect_expr_capabilities(left, file, resolved, methods, caps);
+            collect_expr_capabilities(right, file, resolved, methods, caps);
         }
         corvid_ast::Expr::UnOp { operand, .. } => {
-            collect_expr_capabilities(operand, file, resolved, caps);
+            collect_expr_capabilities(operand, file, resolved, methods, caps);
         }
         _ => {}
     }
@@ -508,18 +557,19 @@ fn collect_stmt_effects(
     stmt: &corvid_ast::Stmt,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
+    methods: &super::MethodCalls,
     effects: &mut BodyEffects,
 ) {
     match stmt {
         corvid_ast::Stmt::Let { value, .. } => {
-            collect_expr_effects(value, file, resolved, effects);
+            collect_expr_effects(value, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::Return { value: Some(v), .. } => {
-            collect_expr_effects(v, file, resolved, effects);
+            collect_expr_effects(v, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::Return { value: None, .. } => {}
         corvid_ast::Stmt::Yield { value, .. } => {
-            collect_expr_effects(value, file, resolved, effects);
+            collect_expr_effects(value, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::If {
             cond,
@@ -527,29 +577,29 @@ fn collect_stmt_effects(
             else_block,
             ..
         } => {
-            collect_expr_effects(cond, file, resolved, effects);
-            collect_body_effects(then_block, file, resolved, effects);
+            collect_expr_effects(cond, file, resolved, methods, effects);
+            collect_body_effects(then_block, file, resolved, methods, effects);
             if let Some(eb) = else_block {
-                collect_body_effects(eb, file, resolved, effects);
+                collect_body_effects(eb, file, resolved, methods, effects);
             }
         }
         corvid_ast::Stmt::For { iter, body, .. } => {
-            collect_expr_effects(iter, file, resolved, effects);
-            collect_body_effects(body, file, resolved, effects);
+            collect_expr_effects(iter, file, resolved, methods, effects);
+            collect_body_effects(body, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::Atomic { body, .. } => {
-            collect_body_effects(body, file, resolved, effects);
+            collect_body_effects(body, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::While { cond, body, .. } => {
-            collect_expr_effects(cond, file, resolved, effects);
-            collect_body_effects(body, file, resolved, effects);
+            collect_expr_effects(cond, file, resolved, methods, effects);
+            collect_body_effects(body, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::Destructure { value, .. } => {
-            collect_expr_effects(value, file, resolved, effects);
+            collect_expr_effects(value, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::Parallel { arms, .. } => {
             for arm in arms {
-                collect_expr_effects(&arm.call, file, resolved, effects);
+                collect_expr_effects(&arm.call, file, resolved, methods, effects);
             }
         }
         corvid_ast::Stmt::Break { .. }
@@ -559,18 +609,18 @@ fn collect_stmt_effects(
             effects.names.push("approve".into());
             if let corvid_ast::Expr::Call { args, .. } = action {
                 for arg in args {
-                    collect_expr_effects(arg, file, resolved, effects);
+                    collect_expr_effects(arg, file, resolved, methods, effects);
                 }
             } else {
-                collect_expr_effects(action, file, resolved, effects);
+                collect_expr_effects(action, file, resolved, methods, effects);
             }
         }
         corvid_ast::Stmt::Expr { expr, .. } => {
-            collect_expr_effects(expr, file, resolved, effects);
+            collect_expr_effects(expr, file, resolved, methods, effects);
         }
         corvid_ast::Stmt::Assign { target, value, .. } => {
-            collect_expr_effects(target, file, resolved, effects);
-            collect_expr_effects(value, file, resolved, effects);
+            collect_expr_effects(target, file, resolved, methods, effects);
+            collect_expr_effects(value, file, resolved, methods, effects);
         }
     }
 }
@@ -579,6 +629,7 @@ fn collect_expr_effects(
     expr: &corvid_ast::Expr,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,
+    methods: &super::MethodCalls,
     effects: &mut BodyEffects,
 ) {
     match expr {
@@ -596,41 +647,26 @@ fn collect_expr_effects(
             if let Some(call) = imported_call(callee, file, resolved) {
                 effects.imported.push(call);
             }
-            // Check if callee resolves to a tool/prompt/agent with effects.
-            if let corvid_ast::Expr::Ident { span, .. } = &**callee {
-                if let Some(corvid_resolve::Binding::Decl(def_id)) = resolved.bindings.get(span) {
-                    let entry = resolved.symbols.get(*def_id);
-                    match entry.kind {
-                        corvid_resolve::DeclKind::Tool => {
-                            // Find the tool declaration and collect its effect row.
-                            if let Some(tool) = find_tool(file, &entry.name) {
-                                for eff in &tool.effect_row.effects {
-                                    effects.names.push(eff.name.name.clone());
-                                }
-                                // Legacy: dangerous → implicit "dangerous" effect
-                                if matches!(tool.effect, corvid_ast::Effect::Dangerous) {
-                                    effects.names.push("dangerous".into());
-                                }
-                            }
-                        }
-                        corvid_resolve::DeclKind::Prompt => {
-                            if let Some(prompt) = find_prompt(file, &entry.name) {
-                                for eff in &prompt.effect_row.effects {
-                                    effects.names.push(eff.name.name.clone());
-                                }
-                            }
-                        }
-                        corvid_resolve::DeclKind::Agent => {
-                            if let Some(agent) = find_agent(file, &entry.name) {
-                                effects.agents.push(*def_id);
-                                for eff in &agent.effect_row.effects {
-                                    effects.names.push(eff.name.name.clone());
-                                }
-                            }
-                        }
-                        _ => {}
+            // The tool, prompt or agent the call reaches, by name or as a
+            // method, and the effects it declares.
+            match callee_decl(callee, file, resolved, methods) {
+                Some(CalleeDecl::Tool(tool)) => {
+                    effects.names.extend(tool.effect_row.effects.iter().map(|e| e.name.name.clone()));
+                    // Legacy: dangerous → implicit "dangerous" effect
+                    if matches!(tool.effect, corvid_ast::Effect::Dangerous) {
+                        effects.names.push("dangerous".into());
                     }
                 }
+                Some(CalleeDecl::Prompt(prompt)) => {
+                    effects.names.extend(prompt.effect_row.effects.iter().map(|e| e.name.name.clone()));
+                }
+                Some(CalleeDecl::Agent(def_id, agent)) => {
+                    effects.agents.push(def_id);
+                    effects.names.extend(agent.effect_row.effects.iter().map(|e| e.name.name.clone()));
+                }
+                None => {}
+            }
+            if let corvid_ast::Expr::Ident { span, .. } = &**callee {
                 if let Some(corvid_resolve::Binding::BuiltIn(
                     builtin @ (corvid_resolve::BuiltIn::Ask | corvid_resolve::BuiltIn::Choose),
                 )) = resolved.bindings.get(span)
@@ -640,78 +676,78 @@ fn collect_expr_effects(
                     effects.asks.get_or_insert(written);
                 }
             }
-            collect_expr_effects(callee, file, resolved, effects);
+            collect_expr_effects(callee, file, resolved, methods, effects);
             for arg in args {
-                collect_expr_effects(arg, file, resolved, effects);
+                collect_expr_effects(arg, file, resolved, methods, effects);
             }
         }
         corvid_ast::Expr::FieldAccess { target, .. } => {
-            collect_expr_effects(target, file, resolved, effects);
+            collect_expr_effects(target, file, resolved, methods, effects);
         }
         corvid_ast::Expr::Index { target, index, .. } => {
-            collect_expr_effects(target, file, resolved, effects);
-            collect_expr_effects(index, file, resolved, effects);
+            collect_expr_effects(target, file, resolved, methods, effects);
+            collect_expr_effects(index, file, resolved, methods, effects);
         }
         corvid_ast::Expr::BinOp { left, right, .. } => {
-            collect_expr_effects(left, file, resolved, effects);
-            collect_expr_effects(right, file, resolved, effects);
+            collect_expr_effects(left, file, resolved, methods, effects);
+            collect_expr_effects(right, file, resolved, methods, effects);
         }
         corvid_ast::Expr::UnOp { operand, .. } => {
-            collect_expr_effects(operand, file, resolved, effects);
+            collect_expr_effects(operand, file, resolved, methods, effects);
         }
         corvid_ast::Expr::List { items, .. } => {
             for item in items {
-                collect_expr_effects(item, file, resolved, effects);
+                collect_expr_effects(item, file, resolved, methods, effects);
             }
         }
         corvid_ast::Expr::TryPropagate { inner, .. } => {
-            collect_expr_effects(inner, file, resolved, effects);
+            collect_expr_effects(inner, file, resolved, methods, effects);
         }
         corvid_ast::Expr::TryRetry { body, fallback, .. } => {
-            collect_expr_effects(body, file, resolved, effects);
+            collect_expr_effects(body, file, resolved, methods, effects);
             if let Some(fallback) = fallback {
-                collect_expr_effects(fallback, file, resolved, effects);
+                collect_expr_effects(fallback, file, resolved, methods, effects);
             }
         }
         corvid_ast::Expr::MapLiteral { entries, .. } => {
             for (key, value) in entries {
-                collect_expr_effects(key, file, resolved, effects);
-                collect_expr_effects(value, file, resolved, effects);
+                collect_expr_effects(key, file, resolved, methods, effects);
+                collect_expr_effects(value, file, resolved, methods, effects);
             }
         }
         corvid_ast::Expr::Match { scrutinee, arms, .. } => {
-            collect_expr_effects(scrutinee, file, resolved, effects);
+            collect_expr_effects(scrutinee, file, resolved, methods, effects);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
-                    collect_expr_effects(guard, file, resolved, effects);
+                    collect_expr_effects(guard, file, resolved, methods, effects);
                 }
-                collect_expr_effects(&arm.body, file, resolved, effects);
+                collect_expr_effects(&arm.body, file, resolved, methods, effects);
             }
         }
         corvid_ast::Expr::StructLiteral { fields, spread, .. } => {
             for field in fields {
                 if let Some(value) = &field.value {
-                    collect_expr_effects(value, file, resolved, effects);
+                    collect_expr_effects(value, file, resolved, methods, effects);
                 }
             }
             if let Some(base) = spread {
-                collect_expr_effects(base, file, resolved, effects);
+                collect_expr_effects(base, file, resolved, methods, effects);
             }
         }
         corvid_ast::Expr::TrustBoundary { inner, .. } | corvid_ast::Expr::Lambda { body: inner, .. } => {
-            collect_expr_effects(inner, file, resolved, effects);
+            collect_expr_effects(inner, file, resolved, methods, effects);
         }
         corvid_ast::Expr::ParallelFor { iterable, limit, body, .. } => {
-            collect_expr_effects(iterable, file, resolved, effects);
-            collect_expr_effects(limit, file, resolved, effects);
-            collect_expr_effects(body, file, resolved, effects);
+            collect_expr_effects(iterable, file, resolved, methods, effects);
+            collect_expr_effects(limit, file, resolved, methods, effects);
+            collect_expr_effects(body, file, resolved, methods, effects);
         }
         corvid_ast::Expr::Replay { trace, arms, else_body, .. } => {
-            collect_expr_effects(trace, file, resolved, effects);
+            collect_expr_effects(trace, file, resolved, methods, effects);
             for arm in arms {
-                collect_expr_effects(&arm.body, file, resolved, effects);
+                collect_expr_effects(&arm.body, file, resolved, methods, effects);
             }
-            collect_expr_effects(else_body, file, resolved, effects);
+            collect_expr_effects(else_body, file, resolved, methods, effects);
         }
         corvid_ast::Expr::Ident { .. } | corvid_ast::Expr::Literal { .. } => {}
     }

@@ -19,6 +19,8 @@ use corvid_driver::{
 };
 use std::path::Path;
 
+use corvid_driver::show_warnings;
+
 pub(crate) mod web;
 
 pub(crate) fn cmd_build(
@@ -63,6 +65,7 @@ pub(crate) fn cmd_build(
             }
             let out = build_native_to_disk(file, &extra_libs_owned)
                 .with_context(|| format!("failed to build `{}` (native)", file.display()))?;
+            show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
                 println!("built: {} -> {}", file.display(), path.display());
                 Ok(0)
@@ -81,6 +84,7 @@ pub(crate) fn cmd_build(
             }
             let out = build_job_runner_to_disk(file, &extra_libs_owned)
                 .with_context(|| format!("failed to build `{}` (jobs)", file.display()))?;
+            show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
                 println!("built: {} -> {}", file.display(), path.display());
                 println!("run a job with: CORVID_JOB_QUEUE=<queue database> CORVID_JOB_ID=<job id> {}", path.display());
@@ -98,6 +102,7 @@ pub(crate) fn cmd_build(
             }
             let out = build_server_to_disk(file, &extra_libs_owned)
                 .with_context(|| format!("failed to build `{}` (server)", file.display()))?;
+            show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
                 println!("built: {} -> {}", file.display(), path.display());
                 if let Some(handler) = out.handler_path {
@@ -128,6 +133,7 @@ pub(crate) fn cmd_build(
             }
             let out = build_wasm_to_disk(file)
                 .with_context(|| format!("failed to build `{}` (wasm)", file.display()))?;
+            show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.wasm_path {
                 println!("built: {} -> {}", file.display(), path.display());
                 if let Some(js) = out.js_loader_path {
@@ -224,6 +230,7 @@ fn cmd_build_library(
                 }
             )
         })?;
+    show_warnings(&out.warnings, file, &out.source);
     if let Some(path) = out.output_path {
         println!("built: {} -> {}", file.display(), path.display());
         if let Some(header_path) = out.header_path {

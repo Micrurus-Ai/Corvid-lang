@@ -518,11 +518,7 @@ impl<'a> Checker<'a> {
             let got = self.check_expr_as(arg, Some(param));
             if !got.is_assignable_to(param) {
                 self.errors.push(TypeError::new(
-                    TypeErrorKind::TypeMismatch {
-                        expected: self.type_name(&param),
-                        got: self.type_name(&got),
-                        context: format!("argument to `{label}`"),
-                    },
+                    self.mismatch(&param, &got, format!("argument to `{label}`")),
                     arg.span(),
                 ));
             }
@@ -549,6 +545,7 @@ impl<'a> Checker<'a> {
             params: vec![row.clone()],
             ret: Box::new(ret),
             effect: corvid_ast::Effect::Safe,
+            has_effects: true,
         };
         if let Some(filter) = query.filter {
             let ty = self.check_expr_as(filter, Some(&function(Type::Bool)));
@@ -615,7 +612,7 @@ impl<'a> Checker<'a> {
     fn check_nearest(&mut self, query: &crate::table_ops::TableQuery<'_, '_>, row: &Type, column: &Expr, vector: &Expr) {
         let ty = self.check_expr_as(
             column,
-            Some(&Type::Function { params: vec![row.clone()], ret: Box::new(Type::Unknown), effect: corvid_ast::Effect::Safe }),
+            Some(&Type::Function { params: vec![row.clone()], ret: Box::new(Type::Unknown), effect: corvid_ast::Effect::Safe, has_effects: true }),
         );
         self.require_function_of_row(column, &ty, row, "nearest");
         let read = match column {
@@ -644,11 +641,7 @@ impl<'a> Checker<'a> {
         let expected = Type::Embedding(of.clone());
         if !vector_ty.untainted().is_assignable_to(&expected) {
             self.errors.push(TypeError::new(
-                TypeErrorKind::TypeMismatch {
-                    expected: self.type_name(&expected),
-                    got: self.type_name(&vector_ty),
-                    context: format!("the vector `nearest` ranks `{read}` against, which must come from the same model"),
-                },
+                self.mismatch(&expected, &vector_ty, format!("the vector `nearest` ranks `{read}` against, which must come from the same model")),
                 vector.span(),
             ));
         }
@@ -743,7 +736,7 @@ impl<'a> Checker<'a> {
     ) -> Option<(String, Type, Span)> {
         let ty = self.check_expr_as(
             of,
-            Some(&Type::Function { params: vec![row.clone()], ret: Box::new(Type::Unknown), effect: corvid_ast::Effect::Safe }),
+            Some(&Type::Function { params: vec![row.clone()], ret: Box::new(Type::Unknown), effect: corvid_ast::Effect::Safe, has_effects: true }),
         );
         self.require_function_of_row(of, &ty, row, name);
         let column = match of {

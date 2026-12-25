@@ -40,7 +40,7 @@ impl PersonQuestion {
 /// imports.
 enum Callee<'m> {
     Here(DefId),
-    There { module: &'m ResolvedModule, name: String },
+    There { module: &'m ResolvedModule, id: DefId },
 }
 
 /// The question to a person `block` can reach, through the agents it
@@ -51,10 +51,11 @@ pub fn person_question_in_block(
     file: &corvid_ast::File,
     resolved: &Resolved,
     imports: Option<&CostImports<'_>>,
+    methods: &super::MethodCalls,
 ) -> Option<PersonQuestion> {
     let mut body = BodyEffects::default();
-    collect_body_effects(block, file, resolved, &mut body);
-    reach(body, Vec::new(), file, resolved, imports)
+    collect_body_effects(block, file, resolved, methods, &mut body);
+    reach(body, Vec::new(), file, resolved, imports, methods)
 }
 
 /// The question to a person the agent `name` of `file` can reach, its own
@@ -64,9 +65,10 @@ pub fn person_question_in_agent(
     file: &corvid_ast::File,
     resolved: &Resolved,
     imports: Option<&CostImports<'_>>,
+    methods: &super::MethodCalls,
 ) -> Option<PersonQuestion> {
     let agent = find_agent(file, name)?;
-    person_question_in_block(&agent.body, file, resolved, imports).map(|mut question| {
+    person_question_in_block(&agent.body, file, resolved, imports, methods).map(|mut question| {
         question.calls.insert(0, name.to_string());
         question
     })
@@ -80,9 +82,10 @@ fn reach<'m>(
     file: &corvid_ast::File,
     resolved: &Resolved,
     imports: Option<&CostImports<'m>>,
+    methods: &super::MethodCalls,
 ) -> Option<PersonQuestion> {
     let mut seen_here: HashSet<DefId> = HashSet::new();
-    let mut seen_there: HashSet<(PathBuf, String)> = HashSet::new();
+    let mut seen_there: HashSet<(PathBuf, DefId)> = HashSet::new();
     let mut pending: VecDeque<(Callee<'m>, Vec<String>)> = VecDeque::new();
 
     // What a body asks, or else the agents it calls, queued with the way.
@@ -94,17 +97,18 @@ fn reach<'m>(
         if let Some(asks) = body.asks {
             return Some(PersonQuestion { asks, calls: way });
         }
+        // An agent declared as a method is named `Type.method`.
         let names_of = |id: DefId| match place {
-            None => resolved.symbols.get(id).name.clone(),
-            Some(module) => module.resolved.symbols.get(id).name.clone(),
-        };
+            None => super::agent_decl(file, resolved, id).map(|(_, name)| name),
+            Some(module) => super::agent_decl(module.file.as_ref(), &module.resolved, id).map(|(_, name)| name),
+        }
+        .unwrap_or_else(|| place.map_or(resolved, |module| module.resolved.as_ref()).symbols.get(id).name.clone());
         for id in &body.agents {
-            let name = names_of(*id);
             let mut next = way.clone();
-            next.push(name.clone());
+            next.push(names_of(*id));
             let callee = match place {
                 None => Callee::Here(*id),
-                Some(module) => Callee::There { module, name },
+                Some(module) => Callee::There { module, id: *id },
             };
             pending.push_back((callee, next));
         }
@@ -128,7 +132,8 @@ fn reach<'m>(
                 ImportedCall::Use(written) => written.clone(),
                 ImportedCall::Alias { alias, name } => format!("{alias}.{name}"),
             });
-            pending.push_back((Callee::There { module, name }, next));
+            let Some(id) = module.resolved.symbols.lookup_def(&name) else { continue };
+            pending.push_back((Callee::There { module, id }, next));
         }
         None
     };
@@ -143,16 +148,17 @@ fn reach<'m>(
                 if !seen_here.insert(id) {
                     continue;
                 }
-                let Some(agent) = find_agent(file, &resolved.symbols.get(id).name) else { continue };
-                collect_body_effects(&agent.body, file, resolved, &mut body);
+                let Some((agent, _)) = super::agent_decl(file, resolved, id) else { continue };
+                collect_body_effects(&agent.body, file, resolved, methods, &mut body);
                 None
             }
-            Callee::There { module, name } => {
-                if !seen_there.insert((module.path.clone(), name.clone())) {
+            Callee::There { module, id } => {
+                if !seen_there.insert((module.path.clone(), id)) {
                     continue;
                 }
-                let Some(agent) = find_agent(module.file.as_ref(), &name) else { continue };
-                collect_body_effects(&agent.body, module.file.as_ref(), &module.resolved, &mut body);
+                let Some((agent, _)) = super::agent_decl(module.file.as_ref(), &module.resolved, id) else { continue };
+                // Its method calls, as the module's own check resolved them.
+                collect_body_effects(&agent.body, module.file.as_ref(), &module.resolved, super::module_method_calls(module), &mut body);
                 Some(module)
             }
         };
