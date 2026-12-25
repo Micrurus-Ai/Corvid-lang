@@ -151,7 +151,23 @@ pub enum ShadowExecutorError {
     /// names no source Corvid knows, or names a model it refuses. The
     /// message names the line and what to write.
     ModelAnswers(String),
+    /// The built program stopped before its run began, so it wrote no
+    /// trace to compare: a refused configuration, a model it could not
+    /// open. The report says how it ended and what it said, as a failed
+    /// interpreter run reports its error.
+    ProgramStopped {
+        /// How the process ended: "exit status 1", or "a signal".
+        status: String,
+        /// The end of its error output, every secret replaced.
+        said: String,
+        /// Whether the start of that output was left out.
+        cut: bool,
+    },
 }
+
+/// How many characters of a stopped built program's error output a shadow
+/// report keeps: its end, where the reason is.
+pub const PROGRAM_OUTPUT_KEPT: usize = 16_000;
 
 impl std::fmt::Display for ShadowExecutorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -162,6 +178,17 @@ impl std::fmt::Display for ShadowExecutorError {
             Self::Runtime(err) => err.fmt(f),
             Self::Interp(msg) => f.write_str(msg),
             Self::ModelAnswers(msg) => f.write_str(msg),
+            Self::ProgramStopped { status, said, cut } => {
+                write!(f, "the built program stopped before its run began ({status}), so there is no shadow trace to compare. ")?;
+                if said.is_empty() {
+                    return f.write_str("It wrote nothing to its error output.");
+                }
+                write!(f, "It said:\n{said}")?;
+                if *cut {
+                    write!(f, "\n(only the last {PROGRAM_OUTPUT_KEPT} characters of what it said are kept)")?;
+                }
+                Ok(())
+            }
             Self::UnsupportedProgramPath(path) => write!(
                 f,
                 "shadow daemon v1 requires `daemon.ir_path` to point at a `.cor` source file; `{}` is not supported yet",

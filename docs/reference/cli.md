@@ -72,7 +72,7 @@ corvid test <file> --live               # ask a model for each prompt instead (c
 corvid test <file> --update-baseline    # record the evals' scores in .corvid-evals/ (docs/reference/evals.md)
 ```
 
-`corvid build` shows the warnings `corvid check` shows, in the same words, on stderr, for every target and whether the build succeeds or stops. A warning never stops a build. `corvid run` and `corvid serve` do not show them yet; run `corvid check` to see them.
+`corvid build`, `corvid run` and `corvid serve` show the warnings `corvid check` shows, in the same words, on stderr, once: a build before it says what it wrote, a run before the program starts, a serve before it listens, and each beside the errors when it stops. A warning never stops any of them. `corvid run` prints the program's own output on stdout and nothing else there, on the interpreter and in native code alike. `corvid serve` compiles the program once, when it starts, so it shows them once, before it listens.
 
 ### Built servers
 

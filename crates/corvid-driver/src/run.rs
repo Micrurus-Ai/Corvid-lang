@@ -10,8 +10,8 @@
 
 use super::native_cache;
 use super::{
-    compile_to_ir_with_config_at_path, load_corvid_config_for, load_corvid_config_with_path_for,
-    render_all_pretty, run_ir_with_runtime, Diagnostic,
+    compile_checked_at_path, load_corvid_config_for, load_corvid_config_with_path_for,
+    render_all_pretty, run_ir_with_runtime, show_warnings, Diagnostic,
 };
 use corvid_ir::IrFile;
 use corvid_runtime::{
@@ -163,17 +163,19 @@ pub fn run_with_target(
         }
     };
     let config = load_corvid_config_for(path);
-    let compile = || compile_to_ir_with_config_at_path(&source, path, config.as_ref());
+    // Compiled as `corvid check` checks it, so the run shows the same
+    // warnings on stderr, once, before the program starts or beside the
+    // errors that stop it. A warning never stops a run.
+    let compile = || compile_checked_at_path(&source, path, config.as_ref());
     let mut compiled = compile();
-    if compiled.is_err() && crate::package_registry::resolve_missing_for_run(path, &source)? {
+    if compiled.1.is_none() && crate::package_registry::resolve_missing_for_run(path, &source)? {
         compiled = compile();
     }
-    let ir = match compiled {
-        Ok(ir) => ir,
-        Err(diags) => {
-            eprint!("{}", render_all_pretty(&diags, path, &source));
-            return Ok(1);
-        }
+    let (checked, ir) = compiled;
+    show_warnings(&checked.warnings, path, &source);
+    let Some(ir) = ir else {
+        eprint!("{}", render_all_pretty(&checked.diagnostics, path, &source));
+        return Ok(1);
     };
 
     // The reason in words, with the agent and line it was found at.

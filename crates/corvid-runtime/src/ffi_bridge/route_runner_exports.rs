@@ -384,18 +384,36 @@ pub(super) fn answer_refused_input(refused: &corvid_public_json::refused_input::
 }
 
 fn answer_refused_text(body: &str) -> ! {
-    // The run ends with what was refused and how, never what was sent, as
-    // `corvid serve` records it (`corvid_runtime::refused_request`). A
-    // request refused before its run began has no run to record it in.
-    if RUN_ANNOUNCED.load(std::sync::atomic::Ordering::Acquire) {
-        if let Some(bridge) = super::state::bridge_if_initialized() {
-            crate::record_refused_request(&bridge.corvid_runtime(), 400, body.as_bytes());
-        }
-    }
+    record_refusal(400, body.as_bytes());
     println!("{body}");
     use std::io::Write;
     let _ = std::io::stdout().flush();
     super::process_end::end_process(BAD_REQUEST_EXIT)
+}
+
+/// Answer a refusal with `status` and `body` in the envelope, recorded in
+/// the run first when `status` is a refusal (4xx), as
+/// [`answer_refused_text`] records a refused input's 400: an action call
+/// refused for its media type or its `Idempotency-Key`. Any other status,
+/// such as a store that failed, is answered without a record, as
+/// `corvid serve` answers it.
+pub(super) fn answer_refused_envelope(status: u16, body: Value) -> ! {
+    if (400..500).contains(&status) {
+        record_refusal(status, body.to_string().as_bytes());
+    }
+    answer_envelope(status, body)
+}
+
+/// Record in the run that the request was refused with `status`, by the
+/// error code `body` names, never what was sent, as `corvid serve` records
+/// it (`corvid_runtime::refused_request`). A request refused before its
+/// run began has no run to record it in.
+fn record_refusal(status: u16, body: &[u8]) {
+    if RUN_ANNOUNCED.load(std::sync::atomic::Ordering::Acquire) {
+        if let Some(bridge) = super::state::bridge_if_initialized() {
+            crate::record_refused_request(&bridge.corvid_runtime(), status, body);
+        }
+    }
 }
 
 pub(super) fn request() -> &'static Request {

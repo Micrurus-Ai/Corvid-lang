@@ -18,7 +18,7 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::route_runner_exports::{answer_envelope, bad_request, now_ms, stop};
+use super::route_runner_exports::{answer_refused_envelope, bad_request, now_ms, stop};
 use crate::answered_calls::{Admitted, AnsweredCalls, KeptAnswer, KeptCall, REPLAYED_HEADER};
 
 /// The start of the line on standard error that names the call whose
@@ -56,7 +56,9 @@ pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw
     match admitted {
         Ok(Admitted::First(call)) => eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default()),
         Ok(Admitted::Answered(kept)) => replay(kept),
-        Err(refusal) => answer_envelope(refusal.status(), refusal.body()),
+        // A store that failed answers 500, which is not a refusal and is
+        // recorded as none.
+        Err(refusal) => answer_refused_envelope(refusal.status(), refusal.body()),
     }
 }
 

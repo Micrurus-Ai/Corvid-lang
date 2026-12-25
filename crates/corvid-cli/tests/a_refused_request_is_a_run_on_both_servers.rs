@@ -420,12 +420,11 @@ fn refused_call_answers(port: u16, editor: &[(String, String)]) -> Vec<(&'static
 /// (readiness item 411, built half open): its route runner answers them
 /// through `answer_envelope`, which records nothing. When it records them,
 /// this list empties and both servers' runs are compared whole.
-const NOT_YET_RECORDED_BY_A_BUILT_SERVER: [&str; 4] =
-    ["unsupported_media_type", "retries_need_sign_in", "invalid_idempotency_key", "idempotency_key_reused"];
+const NOT_YET_RECORDED_BY_A_BUILT_SERVER: [&str; 0] = [];
 
 /// The calls a built server answers without naming their run in
 /// `Corvid-Run`, where `corvid serve` names it (built half open).
-const BUILT_ANSWER_NAMES_NO_RUN: [&str; 1] = ["a key on an action that answers a stream"];
+const BUILT_ANSWER_NAMES_NO_RUN: [&str; 0] = [];
 
 /// Every refusal of an action call is recorded in the call's run as
 /// `request.refused`, with its status and public error code and nothing
