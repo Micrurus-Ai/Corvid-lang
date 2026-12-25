@@ -76,6 +76,26 @@ pub(crate) fn row_draws(ir: &IrFile) -> HashMap<DefId, String> {
 /// every function those reach, through a call or a function named as a
 /// value.
 pub(crate) fn held_functions(ir: &IrFile) -> HashSet<DefId> {
+    held_and_values(ir).0
+}
+
+/// Whether a function a row reaches calls a function value: then every
+/// function that can be such a value is held too ([`held_functions`]),
+/// and a lambda whose body can stop is compiled into one that holds it
+/// (`outage_lift`), since which one runs is not known where it is called.
+pub(crate) fn function_values_held(ir: &IrFile) -> bool {
+    held_and_values(ir).1
+}
+
+/// The functions compiled to hold their stops, and whether function
+/// values are among them. The roots are each calc a `show_each` draws
+/// with and what each row function calls; then every function those
+/// reach by a call or by naming it. When one of them calls a function
+/// value (an item's field, a parameter, a list's element), the value may
+/// have been made anywhere in the program, so every function named as a
+/// value anywhere, and every lambda's lifted body, is held too, and so is
+/// what they reach.
+fn held_and_values(ir: &IrFile) -> (HashSet<DefId>, bool) {
     let agents: HashMap<DefId, &corvid_ir::IrAgent> = ir.agents.iter().map(|agent| (agent.id, agent)).collect();
     let mut roots = Vec::new();
     corvid_ir::for_each_expr(ir, &mut |_, e| {
@@ -89,16 +109,53 @@ pub(crate) fn held_functions(ir: &IrFile) -> HashSet<DefId> {
         }
     }
     let mut held = HashSet::new();
-    while let Some(id) = roots.pop() {
-        if !held.insert(id) {
-            continue;
+    let mut values = false;
+    loop {
+        while let Some(id) = roots.pop() {
+            if !held.insert(id) {
+                continue;
+            }
+            if let Some(agent) = agents.get(&id) {
+                roots.extend(reached_from(agent).into_iter().filter(|reached| agents.contains_key(reached)));
+            }
         }
-        if let Some(agent) = agents.get(&id) {
-            roots.extend(reached_from(agent).into_iter().filter(|reached| agents.contains_key(reached)));
+        if values || !held.iter().filter_map(|id| agents.get(id)).any(|agent| calls_a_function_value(agent)) {
+            break;
         }
+        values = true;
+        roots.extend(function_values(ir).into_iter().filter(|id| agents.contains_key(id)));
     }
     held.retain(|id| agents.contains_key(id));
-    held
+    (held, values)
+}
+
+/// Whether `agent`'s body calls a function value, not a name.
+fn calls_a_function_value(agent: &corvid_ir::IrAgent) -> bool {
+    let mut found = false;
+    corvid_ir::for_each_agent_expr(agent, &mut |e| {
+        found |= matches!(&e.kind, IrExprKind::Call { kind: IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. }, .. });
+    });
+    found
+}
+
+/// Every function the program can hold as a value: each one named as a
+/// value, and the agent each lambda's body was lifted into.
+fn function_values(ir: &IrFile) -> Vec<DefId> {
+    let mut found = Vec::new();
+    corvid_ir::for_each_expr(ir, &mut |_, e| match &e.kind {
+        IrExprKind::Decl { def_id, .. } => found.push(*def_id),
+        IrExprKind::Lambda { body, .. } => {
+            let call = match &body.kind {
+                IrExprKind::Outage(corvid_ir::IrOutage::Checked(call)) => call.as_ref(),
+                _ => body.as_ref(),
+            };
+            if let IrExprKind::Call { kind: IrCallKind::Agent { def_id }, .. } = &call.kind {
+                found.push(*def_id);
+            }
+        }
+        _ => {}
+    });
+    found
 }
 
 /// The functions `agent`'s body calls or names as a value.
