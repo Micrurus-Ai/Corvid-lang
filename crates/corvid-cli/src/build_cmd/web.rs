@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod generated_text;
+
 /// Pack source-backed HTTP routes and ahead-of-time compiled browser handlers.
 pub(super) fn build(entry: &Path) -> Result<u8> {
     let entry = entry.canonicalize()?;
@@ -93,7 +95,7 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
                 component_locations.push(format!("{path}:{line}:{column}"));
             }
             if relative == Path::new("src/main.cor") {
-                entry_components.push(component.name);
+                entry_components.push((component.name, component.span));
             }
         }
     }
@@ -127,15 +129,18 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
     })?;
     if ir.servers.is_empty() && entry_components.len() == 1 {
         use std::io::Write;
-        let component = &entry_components[0];
+        let (component, component_span) = &entry_components[0];
         writeln!(fs::OpenOptions::new().append(true).open(&main)?,
             "\nserver component_page:\n    route GET \"/\" -> html:\n        return __ui_{component}.interactive_page(\"{component}\", [{component}()])")?;
         let page = fs::read_to_string(&main)?;
         corvid_driver::compile_to_ir_with_config_at_path(&page, &main, config.as_ref()).map_err(
             |errors| {
+                // Shown against the author's text: no error points at the
+                // generated server, whose lines the author's file lacks.
+                let errors = generated_text::page_server_errors(errors, source.len(), component, *component_span);
                 anyhow::anyhow!(
                     "{}",
-                    corvid_driver::render_all_pretty(&errors, &entry, &page)
+                    corvid_driver::render_all_pretty(&errors, &entry, &source)
                 )
             },
         )?;
@@ -149,10 +154,18 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
             corvid_driver::show_warnings(&own, &root.join("src/events.cor"), authored);
         }
         let (Some(js), Some(wasm)) = (build.js_loader_path, build.wasm_path) else {
+            let errors = generated_text::handler_errors(
+                build.diagnostics,
+                &build.source,
+                authored_events.as_ref().map_or(0, String::len),
+                first_component_line,
+                &component_locations,
+                root,
+            );
             eprint!(
                 "{}",
                 corvid_driver::render_all_pretty(
-                    &build.diagnostics,
+                    &errors,
                     &root.join("src/events.cor"),
                     &build.source
                 )
