@@ -77,6 +77,7 @@ impl InterpErrorKind {
             | Self::Other(_) => true,
             Self::Timeout { .. }
             | Self::StepLimit
+            | Self::CallsNestTooDeep { .. }
             | Self::UndefinedLocal(_)
             | Self::BudgetExceeded { .. }
             | Self::FanOutOverBudget { .. }
