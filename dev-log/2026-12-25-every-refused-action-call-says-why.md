@@ -66,3 +66,19 @@ looking up that run could not tell why it ended.
   `Corvid-Run`, though it records the run (serve names it).
 - Filed: a built server's 501 `run_receipts_not_built` for `Prefer: respond-async` is given inside
   the run and records nothing; serve gives a receipt there, so there is nothing to match yet.
+
+## Tested and not tested
+
+Run in WSL (Linux).
+
+- Both new tests were seen failing without the fix and passing with it. The keyed test failed
+  because serve's refused runs had no `request.refused`; the durable test failed the same way.
+- Passing with the fix: all four tests of `a_refused_request_is_a_run_on_both_servers`,
+  `serve_actions` (25), `serve_request_traces` (7), `serve_retried_calls` (2), `serve_durable_runs`
+  (15), `serve_action_runs` (11), `a_retried_call_is_answered_once_on_both_servers` (2),
+  `serve_refusals_in_words` (3) and `an_actions_stream_is_sent_alike_on_both_servers` (1).
+- Not sent by any test: a retry while the first call still runs (409). It takes the same path as
+  the 422, but needs two calls to overlap. A durable call through an assistant's grant is not sent
+  either.
+- Not run: the rest of the `corvid-cli` suite, `cargo check --workspace`, the corpus gate, macOS
+  and Windows. CI runs them.
