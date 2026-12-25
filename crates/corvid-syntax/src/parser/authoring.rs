@@ -92,7 +92,7 @@ impl Parser<'_> {
         ident.name = format!("__browser_callback_{name}");
         self.generated.push(implementation);
         let ui = format!("__callback_ui_{name}");
-        let factory = format!("import \"std:ui\" as {ui}\npublic fn {name}() -> {ui}.{binding_type}:\n    return {ui}.{binding_type}(\"{name}\")\n");
+        let factory = format!("import \"std:ui\" as {ui}\npublic calc {name}() -> {ui}.{binding_type}:\n    return {ui}.{binding_type}(\"{name}\")\n");
         let mut tokens = lex(&factory).expect("valid callback factory");
         for (index, token) in tokens.iter_mut().enumerate() {
             token.span = start.expanded(index);
@@ -208,7 +208,7 @@ impl Parser<'_> {
             )
         });
         let source = format!(
-            "import \"std:ui\" as {ui}\npublic fn {name}() -> {ui}.View:\n    return {view}\n"
+            "import \"std:ui\" as {ui}\npublic calc {name}() -> {ui}.View:\n    return {view}\n"
         );
         let mut tokens = lex(&source).expect("valid component lowering");
         for (index, token) in tokens.iter_mut().enumerate() {
