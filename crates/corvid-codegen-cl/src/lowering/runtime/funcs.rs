@@ -75,12 +75,6 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub range_length: FuncId,
     pub list_new: FuncId,
     pub list_bounds_error: FuncId,
-    /// `corvid_call_enter()`, before every agent call: one deeper, and
-    /// past the limit both engines share the program stops, or in a
-    /// library's host call answers 0 so the call is skipped and unwinds.
-    pub call_enter: FuncId,
-    /// `corvid_call_leave()`, after an agent call that went ahead.
-    pub call_leave: FuncId,
     pub list_append: FuncId,
     pub return_temporaries: std::cell::RefCell<Vec<ClValue>>,
     pub map_new: FuncId,

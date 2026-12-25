@@ -88,9 +88,10 @@ pub(crate) fn expand_propagation(agent: &IrAgent, outages: &crate::outage_plan::
     let mut next = next_local_id(agent);
     let cx = propagation::Cx { return_ty: &agent.return_ty, outages, unwind: outage::Unwind::Return, open_deadlines: 0 };
     propagation::expand_block(&mut expanded.body, &cx, &mut next);
-    // A refined parameter's held failure unwinds before the body runs
-    // (library failures LF-3c).
-    if outages.checks_parameters_on_entry(agent) {
+    // A failure held as the agent began, a refined parameter's (library
+    // failures LF-3c) or calls nested too deep, unwinds before the body
+    // runs.
+    if outages.tests_on_entry(agent) {
         expanded.body.stmts.insert(0, outage::test_after(&cx, agent.span));
     }
     (expanded, next)

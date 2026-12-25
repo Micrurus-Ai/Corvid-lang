@@ -112,6 +112,7 @@ pub mod env;
 pub mod errors {
     pub use corvid_runtime_core::errors::*;
 }
+pub mod call_depth;
 pub mod ffi_bridge;
 pub mod grounded_handles;
 pub mod human;

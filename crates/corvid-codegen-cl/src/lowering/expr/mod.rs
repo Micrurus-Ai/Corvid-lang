@@ -1810,13 +1810,14 @@ pub(super) fn lower_expr(
                 if nests {
                     super::rule_rounds::emit_call_enter(builder, module, runtime);
                 }
-                let results = emit_counted_agent_call(builder, module, runtime, callee_ref, &arg_vals);
+                let call = builder.ins().call(callee_ref, &arg_vals);
                 if nests {
                     super::rule_rounds::emit_call_leave(builder, module, runtime);
                 }
                 if budget.is_some() {
                     emit_budget_scope_end(builder, module, runtime);
                 }
+                let results = builder.inst_results(call);
                 if matches!(expr.ty, Type::Nothing) {
                     if !results.is_empty() {
                         return Err(CodegenError::cranelift(
@@ -2531,62 +2532,4 @@ pub(super) fn emit_outage_stop_unless_checked(
         let stop = module.declare_func_in_func(runtime.outage_stop_if_pending, builder.func);
         builder.ins().call(stop, &[]);
     }
-}
-
-/// Call an agent, counted as one call deeper, as the interpreter counts it
-/// (`ffi_bridge::call_depth`): past the limit both engines share the program
-/// stops with the interpreter's sentence. In a library a host's call holds
-/// that failure instead, the call is skipped, and its answer is a zero the
-/// test placed after the call unwinds past before anything reads it.
-fn emit_counted_agent_call(
-    builder: &mut FunctionBuilder,
-    module: &mut ObjectModule,
-    runtime: &RuntimeFuncs,
-    callee_ref: cranelift_codegen::ir::FuncRef,
-    args: &[ClValue],
-) -> Vec<ClValue> {
-    let enter = module.declare_func_in_func(runtime.call_enter, builder.func);
-    let leave = module.declare_func_in_func(runtime.call_leave, builder.func);
-    let entered = builder.ins().call(enter, &[]);
-    if !runtime.outage_plan.library {
-        let call = builder.ins().call(callee_ref, args);
-        let results = builder.inst_results(call).to_vec();
-        builder.ins().call(leave, &[]);
-        return results;
-    }
-    let entered = builder.inst_results(entered)[0];
-    let signature = builder.func.dfg.ext_funcs[callee_ref].signature;
-    let returns: Vec<_> = builder.func.dfg.signatures[signature].returns.iter().map(|ret| ret.value_type).collect();
-    let calls = builder.create_block();
-    let skips = builder.create_block();
-    let after = builder.create_block();
-    for &ty in &returns {
-        builder.append_block_param(after, ty);
-    }
-    builder.ins().brif(entered, calls, &[], skips, &[]);
-    builder.switch_to_block(calls);
-    builder.seal_block(calls);
-    let call = builder.ins().call(callee_ref, args);
-    let results: Vec<_> = builder.inst_results(call).to_vec();
-    builder.ins().call(leave, &[]);
-    builder.ins().jump(after, &results);
-    builder.switch_to_block(skips);
-    builder.seal_block(skips);
-    let zeros: Vec<_> = returns
-        .iter()
-        .map(|&ty| {
-            let zero = if ty == cranelift_codegen::ir::types::F64 {
-                builder.ins().f64const(0.0)
-            } else if ty == cranelift_codegen::ir::types::F32 {
-                builder.ins().f32const(0.0)
-            } else {
-                builder.ins().iconst(ty, 0)
-            };
-            zero
-        })
-        .collect();
-    builder.ins().jump(after, &zeros);
-    builder.switch_to_block(after);
-    builder.seal_block(after);
-    builder.block_params(after).to_vec()
 }

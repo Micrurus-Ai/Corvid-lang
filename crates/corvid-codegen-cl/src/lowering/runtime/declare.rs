@@ -61,10 +61,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let list_sort = declare("corvid_list_sort", 2, false)?;
     let list_new = declare("corvid_list_new", 2, true)?;
     let list_bounds_error = declare("corvid_list_bounds_error", 2, false)?;
-    // Around every agent call: one deeper, stopping past the limit both
-    // engines share, and one back (`ffi_bridge::call_depth`).
-    let call_enter = declare("corvid_call_enter", 0, true)?;
-    let call_leave = declare("corvid_call_leave", 0, false)?;
     let list_append = declare("corvid_list_append", 2, false)?;
     let map_new = declare("corvid_ordered_map_new_keyed", 3, true)?;
     let map_set = declare("corvid_ordered_map_set", 3, false)?;
@@ -1258,7 +1254,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         retain: retain_id,
         release: release_id,
         structural_eq, list_contains, equality_layouts: Default::default(), json_decode_plans: Default::default(),
-        list_snapshot, list_concat, list_slice, list_range, range_length, list_truncate, list_reverse, list_sort, list_new, list_append, list_bounds_error, call_enter, call_leave, return_temporaries: Default::default(),
+        list_snapshot, list_concat, list_slice, list_range, range_length, list_truncate, list_reverse, list_sort, list_new, list_append, list_bounds_error, return_temporaries: Default::default(),
         map_new, map_set, map_find, map_remove_at, map_require_int, map_snapshot,
         string_concat: concat_id,
         grounded_string_concat,
