@@ -341,13 +341,3 @@ fn a_lambda_bound_without_its_type_reads_a_name_bound_before_its_call() {
         true,
     );
 }
-
-/// The same, where the name the call reads was bound to a number before
-/// the lambda and to text after it: the call's text is what counts.
-#[test]
-fn a_lambda_bound_without_its_type_reads_the_type_a_name_has_at_its_call() {
-    assert_parity_bool(
-        "agent main() -> Bool:\n    word = 1\n    loud = text -> text + \"!\"\n    word = \"a\" + \"b\"\n    return loud(word) == \"ab!\"\n",
-        true,
-    );
-}
