@@ -20,6 +20,11 @@ pub enum ModelError {
     InputMismatch { input: String, expected: String, got: String },
     /// The model failed while running.
     RunFailed { path: String, reason: String },
+    /// The model ran, but its answer holds a NaN or an infinity, which no
+    /// `Float` holds. The reply is unusable, not the model broken: a caller
+    /// may ask again, so the runtime makes it an outage `try` catches, as
+    /// it does an ONNX model's non-finite output.
+    NotFinite { path: String, what: String },
 }
 
 impl fmt::Display for ModelError {
@@ -39,6 +44,9 @@ impl fmt::Display for ModelError {
                 write!(f, "the model's input `{input}` takes {expected}, but was given {got}")
             }
             ModelError::RunFailed { path, reason } => write!(f, "the model `{path}` failed: {reason}"),
+            ModelError::NotFinite { path, what } => {
+                write!(f, "the model `{path}` gave {what} that is not a finite number, which no Float can hold")
+            }
         }
     }
 }

@@ -189,3 +189,41 @@ async fn a_native_build_embeds_with_a_local_model() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), &*interpreted);
     assert!(interpreted.ends_with("|true|false"), "{interpreted}");
 }
+
+/// An embedding model whose vector is not finite gave an unusable reply, as
+/// a local ONNX model's non-finite answer is: `try ... else` runs the
+/// fallback, and a finite vector is unchanged. Native builds refuse
+/// `try ... else` by name for now; a built program that embeds the same
+/// text stops with the interpreter's sentence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_vector_that_is_not_finite_is_caught_by_try() {
+    let header = "import model \"models/minilm\" as minilm effects: local_inference\n\n\
+                  effect local_inference:\n    cost: $0.001\n\n\
+                  agent embeds(text: String) -> String:\n    v = minilm.embed(text)\n    return \"embedded\"\n\n";
+    let caught = format!("{header}agent main() -> String:\n    return try embeds(\"the sea\") else \"fallback\"\n");
+    let dir = tempfile::tempdir().unwrap();
+    TinySentenceEncoder { infinite_word: Some("sea"), ..TinySentenceEncoder::default() }.write(&dir.path().join("models/minilm"));
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, &caught).unwrap();
+    let ir = compile_to_ir_with_config_at_path(&caught, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let answer = run_ir_with_runtime(&ir, None, vec![], &corvid_runtime::Runtime::builder().build()).await.expect("the fallback runs");
+    assert_eq!(answer, Value::String("fallback".into()));
+    let finite = format!("{header}agent main() -> String:\n    return try embeds(\"the river\") else \"fallback\"\n");
+    std::fs::write(&path, &finite).unwrap();
+    let ir = compile_to_ir_with_config_at_path(&finite, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let answer = run_ir_with_runtime(&ir, None, vec![], &corvid_runtime::Runtime::builder().build()).await.expect("embeds");
+    assert_eq!(answer, Value::String("embedded".into()), "a finite vector is unchanged");
+
+    // Without `try`, both engines stop with the same sentence.
+    let bare = format!("{header}agent main() -> String:\n    return embeds(\"the sea\")\n");
+    std::fs::write(&path, &bare).unwrap();
+    let ir = compile_to_ir_with_config_at_path(&bare, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let stopped = run_ir_with_runtime(&ir, None, vec![], &corvid_runtime::Runtime::builder().build()).await.expect_err("stops");
+    let sentence = "a vector for text 1 with a value that is not a finite number, which no Float can hold";
+    assert!(stopped.to_string().contains(sentence), "{stopped}");
+    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
+    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
+    let output = std::process::Command::new(built.output_path.expect("a binary")).output().expect("runs");
+    assert!(!output.status.success(), "the built program stops");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(sentence), "stderr={}", String::from_utf8_lossy(&output.stderr));
+}
