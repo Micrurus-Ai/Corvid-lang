@@ -1,16 +1,14 @@
 //! SQLite schema initialisation for the durable queue runtime —
 //! slice 38 / persistent jobs surface, decomposed in Phase 20j-A2.
 //!
-//! Three private methods on [`DurableQueueRuntime`]:
+//! Two private methods on [`DurableQueueRuntime`]:
 //!
 //! - `init` runs once on `open` / `open_in_memory`. Creates
 //!   every table the queue needs (jobs, schedules, checkpoints,
 //!   approvals, loop limits, stall policies, concurrency limits,
-//!   audit events, etc.) idempotently — `CREATE TABLE IF NOT
-//!   EXISTS` plus `ensure_column` for additive migrations.
-//! - `ensure_column` is the additive-only schema migrator.
-//!   PRAGMA table_info → ALTER TABLE ADD COLUMN if missing.
-//!   Existing rows keep their data.
+//!   audit events, etc.) idempotently, and adds the columns a queue
+//!   written before them lacks, one opener at a time
+//!   (`crate::sqlite_schema::prepare`).
 //! - `seed_next_id` rehydrates the in-memory `next_id` counter
 //!   from `MAX(id)` after `open` so a restart picks up where
 //!   the previous instance left off.
@@ -22,10 +20,9 @@ use crate::errors::RuntimeError;
 
 impl DurableQueueRuntime {
     pub(super) fn init(&self) -> Result<(), RuntimeError> {
-        self.conn
-            .lock()
-            .unwrap()
-            .execute_batch(
+        let conn = self.conn.lock().unwrap();
+        crate::sqlite_schema::prepare(&conn, |conn| {
+            conn.execute_batch(
                 "create table if not exists queue_jobs (
                     id text primary key,
                     task text not null,
@@ -53,18 +50,6 @@ impl DurableQueueRuntime {
                 );
                 create index if not exists queue_jobs_status on queue_jobs(status);
                 create index if not exists queue_jobs_replay_key on queue_jobs(replay_key);
-                /* Enforce that no two pending/active jobs share an
-                 * idempotency_key. The partial-unique-index form (WHERE
-                 * idempotency_key IS NOT NULL) is supported since SQLite
-                 * 3.8.0 and lets jobs without an idempotency key coexist
-                 * (the column is NULL by default for non-idempotent jobs).
-                 * Combined with the existing on-collision fallback to
-                 * get_by_idempotency_key in enqueue_typed_idempotent, the
-                 * four-worker test in tests/durability_corpus.rs shows
-                 * duplicates collapse to one. */
-                create unique index if not exists queue_jobs_idempotency_key
-                    on queue_jobs(idempotency_key)
-                    where idempotency_key is not null;
                 create table if not exists queue_schedules (
                     id text primary key,
                     cron text not null,
@@ -153,70 +138,39 @@ impl DurableQueueRuntime {
                     reason text,
                     updated_ms integer not null
                 );",
-            )
-            .map_err(|err| {
-                RuntimeError::Other(format!("failed to initialize durable queue: {err}"))
-            })?;
-        self.ensure_column("input_schema", "text")?;
-        self.ensure_column("idempotency_key", "text")?;
-        self.ensure_column("output_kind", "text")?;
-        self.ensure_column("output_fingerprint", "text")?;
-        self.ensure_column("failure_kind", "text")?;
-        self.ensure_column("failure_fingerprint", "text")?;
-        self.ensure_column("next_run_ms", "integer")?;
-        self.ensure_column("lease_owner", "text")?;
-        self.ensure_column("lease_expires_ms", "integer")?;
-        self.ensure_column("approval_id", "text")?;
-        self.ensure_column("approval_expires_ms", "integer")?;
-        self.ensure_column("approval_reason", "text")?;
-        self.ensure_table_column("queue_schedules", "max_missed", "integer")?;
-        self.conn
-            .lock()
-            .unwrap()
-            .execute(
+            )?;
+            // Columns a queue written before them gains here; existing
+            // rows keep their data.
+            for (table, column, declaration) in [
+                ("queue_jobs", "input_schema", "text"),
+                ("queue_jobs", "idempotency_key", "text"),
+                ("queue_jobs", "output_kind", "text"),
+                ("queue_jobs", "output_fingerprint", "text"),
+                ("queue_jobs", "failure_kind", "text"),
+                ("queue_jobs", "failure_fingerprint", "text"),
+                ("queue_jobs", "next_run_ms", "integer"),
+                ("queue_jobs", "lease_owner", "text"),
+                ("queue_jobs", "lease_expires_ms", "integer"),
+                ("queue_jobs", "approval_id", "text"),
+                ("queue_jobs", "approval_expires_ms", "integer"),
+                ("queue_jobs", "approval_reason", "text"),
+                ("queue_schedules", "max_missed", "integer"),
+            ] {
+                crate::sqlite_schema::add_column_if_missing(conn, table, column, declaration)?;
+            }
+            // No two pending or active jobs share an idempotency key; jobs
+            // without one (the column is null) coexist. Made after the
+            // columns, so a queue written before the key had a column opens.
+            // With the on-collision fallback to get_by_idempotency_key in
+            // enqueue_typed_idempotent, the four-worker test in
+            // tests/durability_corpus.rs shows duplicates collapse to one.
+            conn.execute(
                 "create unique index if not exists queue_jobs_idempotency_key on queue_jobs(idempotency_key) where idempotency_key is not null",
                 [],
-            )
-            .map_err(|err| RuntimeError::Other(format!("failed to initialize idempotency index: {err}")))?;
-        Ok(())
-    }
-
-    pub(super) fn ensure_column(&self, name: &str, ty: &str) -> Result<(), RuntimeError> {
-        self.ensure_table_column("queue_jobs", name, ty)
-    }
-
-    /// Add `name` to `table` in a queue written before the column existed.
-    pub(super) fn ensure_table_column(&self, table: &str, name: &str, ty: &str) -> Result<(), RuntimeError> {
-        let conn = self.conn.lock().unwrap();
-        let mut stmt = conn
-            .prepare(&format!("pragma table_info({table})"))
-            .map_err(|err| {
-                RuntimeError::Other(format!("failed to inspect durable queue schema: {err}"))
-            })?;
-        let columns = stmt
-            .query_map([], |row| row.get::<_, String>(1))
-            .map_err(|err| {
-                RuntimeError::Other(format!("failed to inspect durable queue columns: {err}"))
-            })?;
-        for column in columns {
-            if column.map_err(|err| {
-                RuntimeError::Other(format!("failed to read durable queue column: {err}"))
-            })? == name
-            {
-                return Ok(());
-            }
-        }
-        drop(stmt);
-        conn.execute(
-            &format!("alter table {table} add column {name} {ty}"),
-            [],
-        )
-        .map_err(|err| {
-            RuntimeError::Other(format!(
-                "failed to migrate durable queue column `{name}`: {err}"
-            ))
-        })?;
-        Ok(())
+            )?;
+            Ok(())
+        })
+        .map_err(|err| RuntimeError::Other(format!("failed to initialize durable queue: {err}")))
     }
 
     pub(super) fn seed_next_id(&self) -> Result<(), RuntimeError> {
