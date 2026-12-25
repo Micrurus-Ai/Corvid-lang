@@ -1,6 +1,6 @@
 # The same request sent at the same moment runs once
 
-On `corvid serve`, two of the same request sent at the same moment to an entry point behind `@approval` now run once. The same request means the same route or action, the same input and the same person, in the same tenant.
+On `corvid serve` and on a server built with `corvid build --target=server`, two of the same request sent at the same moment to an entry point behind `@approval` now run once. The same request means the same route or action, the same input and the same person, in the same tenant.
 
 ```corvid
 agent pay_out(id: Int) -> String:
@@ -20,5 +20,4 @@ If the first request ends without reaching an `approve`, the second then runs, a
 
 Not covered yet:
 
-- A server built with `corvid build --target=server` still lets both run up to the `approve`. Its half is being built.
 - Only requests that can wait for approval are reserved: a signed-in caller of an entry point behind `@approval`.
