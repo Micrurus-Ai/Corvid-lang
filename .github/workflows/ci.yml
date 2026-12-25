@@ -473,6 +473,9 @@ jobs:
       - name: cargo test -p corvid-driver --features local-models (model, tokenizer, language, speech and reranker model imports)
         run: cargo test --locked -p corvid-driver --features local-models --test model_imports --test tokenizer_imports --test language_model_imports --test output_constraints --test speech_model_imports --test reranker_imports --test local_embeddings --test native_embedding_columns --test model_backends
 
+      - name: cargo test -p corvid-shadow-daemon --features local-models (a native shadow replay finds a local model)
+        run: cargo test --locked -p corvid-shadow-daemon --features local-models --test native_replay_local_models
+
       # The Python tests load the `corvid_python` plugin beside the test
       # binary, so it is built first.
       - name: Build the Python plugin

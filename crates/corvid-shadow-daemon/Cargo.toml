@@ -13,6 +13,11 @@ path = "src/lib.rs"
 name = "corvid-shadow"
 path = "src/bin/corvid-shadow.rs"
 
+[features]
+# Local model files (B51) in the programs the daemon replays, on both
+# tiers. Off by default as in corvid-driver.
+local-models = ["corvid-driver/local-models"]
+
 [dependencies]
 anyhow = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
@@ -39,4 +44,5 @@ corvid-vm = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+corvid-models = { workspace = true }
 wiremock = "0.6"

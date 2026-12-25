@@ -1559,6 +1559,7 @@ dependencies = [
  "corvid-decimal",
  "corvid-driver",
  "corvid-ir",
+ "corvid-models",
  "corvid-resolve",
  "corvid-runtime",
  "corvid-syntax",
