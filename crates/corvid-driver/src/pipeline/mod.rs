@@ -566,7 +566,7 @@ fn check_imports(
     checked
 }
 
-fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
+pub(crate) fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
     let top = Span::new(0, 0);
     match error {
         ModuleLoadError::FileNotFound {

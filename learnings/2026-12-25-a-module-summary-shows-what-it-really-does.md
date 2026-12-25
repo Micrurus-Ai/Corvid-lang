@@ -33,6 +33,4 @@ For packages:
 - A package published by an earlier release keeps verifying. Its signature is checked over the description its index carries, the one that was signed.
 - `corvid package verify-registry` reports a package whose index description says less than its source does. Publishing it again writes the full description.
 
-Not covered yet:
-
-- A package's description comes from its source alone. A relative import inside a package, or a `corvid://` import of another package, is not followed there, because nothing in the source says where to find it. A pinned `https://` import is followed. `corvid import-summary` and `corvid audit` follow all of them, because they read the project's files.
+A package's description also follows the package's own other files, and refuses an import it cannot follow: see [a package's summary follows its own files](2026-12-25-a-package-summary-follows-its-own-files.md).
