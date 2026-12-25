@@ -688,26 +688,7 @@ fn run_via_native_tier(
     // Before every run, cached or not: the cache directory is shared, so
     // the binary's models are placed beside it again (NL-2b).
     crate::build::place_models_beside(path, ir, &binary)?;
-    // The project's recorded answers, when it chose them (first run offline
-    // F3b): the binary answers from them as the interpreter does.
-    if let Some(answers) = load_recorded_answers(path).map_err(anyhow::Error::msg)? {
-        connector_env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(path).display().to_string()));
-        // And the model on this computer it names for what nobody
-        // recorded, so the binary asks it as the interpreter does.
-        if let Some(model) = answers.unrecorded_model() {
-            connector_env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
-        }
-    }
-    // The project's `corvid.toml`, the one the interpreter reads for this
-    // source: a built binary otherwise reads the file beside itself, and
-    // this one sits in the build cache, so it would run without the
-    // project's MCP servers, model catalog and the rest. A file the person
-    // named with `CORVID_CONFIG` is theirs and is passed on as it is.
-    if std::env::var_os("CORVID_CONFIG").is_none_or(|named| named.is_empty()) {
-        if let Some((config, _)) = crate::config_loader::load_corvid_config_with_path_for(path) {
-            connector_env.push(("CORVID_CONFIG", config.display().to_string()));
-        }
-    }
+    connector_env.extend(project_env_for_built_program(path).map_err(anyhow::Error::msg)?);
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
     // compiled binary run on its own follows the program's `traces:`
@@ -974,6 +955,36 @@ pub fn load_recorded_answers(
 ) -> Result<Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>, String> {
     let declared = load_corvid_config_with_path_for(source_path).map(|(_, config)| config.models).unwrap_or_default();
     corvid_runtime::llm::answer_source::recorded_answers_for(declared, answers_dir_for(source_path))
+}
+
+/// The variables a built program started for the project at `source_path`
+/// needs to answer as the interpreter does: `corvid run` and the shadow
+/// daemon's native tier both start a cached binary with them.
+///
+/// - The project's recorded answers, when it chose them (first run offline
+///   F3b), and the model on this computer it names for what nobody
+///   recorded.
+/// - The project's `corvid.toml`, the one the interpreter reads for this
+///   source: a built binary otherwise reads the file beside itself, and a
+///   cached one sits in the build cache, so it would run without the
+///   project's MCP servers, model catalog and the rest. A file the person
+///   named with `CORVID_CONFIG` is theirs and is passed on as it is.
+///
+/// A project whose `answers` line cannot be read is refused by name.
+pub fn project_env_for_built_program(source_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
+    let mut env = Vec::new();
+    if let Some(answers) = load_recorded_answers(source_path)? {
+        env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(source_path).display().to_string()));
+        if let Some(model) = answers.unrecorded_model() {
+            env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
+        }
+    }
+    if std::env::var_os("CORVID_CONFIG").is_none_or(|named| named.is_empty()) {
+        if let Some((config, _)) = crate::config_loader::load_corvid_config_with_path_for(source_path) {
+            env.push(("CORVID_CONFIG", config.display().to_string()));
+        }
+    }
+    Ok(env)
 }
 
 /// B21: where a project's recorded answers live: `answers/` beside
