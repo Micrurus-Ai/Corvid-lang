@@ -6,7 +6,7 @@ use corvid_driver::{
 };
 use corvid_ir::IrFile;
 use corvid_runtime::{
-    ProgrammaticApprover,
+    ProgrammaticApprover, RedactionSet,
     ReplayDifferentialReport, ReplayDivergence, ReplayMutationReport, Runtime, RuntimeError,
     TraceEvent, Tracer,
 };
