@@ -1550,9 +1550,9 @@ mod tests {
                 .expect_err("a different argument diverges")
                 .to_string()
         });
-        assert!(message.contains("Bearer <redacted>"), "the record is shown redacted: {message}");
-        assert!(message.contains("Basic <redacted>"), "the live call is shown redacted: {message}");
-        assert!(!message.contains(OLD_TRACE_SECRET), "a divergence message printed the secret: {message}");
+        assert!(message.contains("Bearer <redacted>"), "the record is shown redacted");
+        assert!(message.contains("Basic <redacted>"), "the live call is shown redacted");
+        assert!(!message.contains(OLD_TRACE_SECRET), "a divergence message printed the secret");
     }
 }
 
