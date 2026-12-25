@@ -15,6 +15,9 @@
 //! `REFUSED_BODY_DRAIN_MILLIS`, and the route's answer is sent after,
 //! unchanged. A body declared larger than that is answered at once, as the
 //! built server answers one.
+//!
+//! Whichever way, the `413` is given in the public failure body a built
+//! server gives, not in axum's own plain-text words.
 
 use std::time::Duration;
 
@@ -22,7 +25,9 @@ use axum::body::{Body, Bytes};
 use axum::extract::Request;
 use axum::middleware::Next;
 use axum::response::Response;
-use corvid_driver::request_limits::{REFUSED_BODY_DRAIN_BYTES, REFUSED_BODY_DRAIN_MILLIS, REQUEST_BODY_LIMIT_BYTES};
+use corvid_driver::request_limits::{
+    BODY_TOO_LARGE_DETAIL, BODY_TOO_LARGE_ERROR, REFUSED_BODY_DRAIN_BYTES, REFUSED_BODY_DRAIN_MILLIS, REQUEST_BODY_LIMIT_BYTES,
+};
 use tokio_stream::StreamExt;
 
 /// The layer: see the module's account.
@@ -34,7 +39,7 @@ pub(super) async fn take_before_refusing(request: Request, next: Next) -> Respon
         .and_then(|header| header.parse::<usize>().ok())
         .unwrap_or(0);
     if declared <= REQUEST_BODY_LIMIT_BYTES || declared > REFUSED_BODY_DRAIN_BYTES {
-        return next.run(request).await;
+        return in_public_words(next.run(request).await);
     }
     let (parts, body) = request.into_parts();
     let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, axum::Error>>(4);
@@ -65,5 +70,26 @@ pub(super) async fn take_before_refusing(request: Request, next: Next) -> Respon
             abort.abort();
         }
     }
-    answer
+    in_public_words(answer)
+}
+
+/// `answer`, with a `413` from axum's body reader given in the public
+/// failure body a built server gives it (`{"error": "body_too_large",
+/// "detail": ...}`). The reader answers in its own words, as plain text
+/// ("Failed to buffer the request body: length limit exceeded"), which
+/// names nothing a caller can match on. A `413` a part of the server
+/// answers itself in JSON, or a browser's page, is left as it is.
+fn in_public_words(answer: Response) -> Response {
+    if answer.status() != axum::http::StatusCode::PAYLOAD_TOO_LARGE {
+        return answer;
+    }
+    let plain_text = answer
+        .headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/plain"));
+    if !plain_text {
+        return answer;
+    }
+    super::plain_answers::no_route(axum::http::StatusCode::PAYLOAD_TOO_LARGE, BODY_TOO_LARGE_ERROR, BODY_TOO_LARGE_DETAIL)
 }

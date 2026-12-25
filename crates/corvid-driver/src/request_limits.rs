@@ -19,6 +19,17 @@ pub const REQUEST_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 /// larger than this is answered at once.
 pub const REFUSED_BODY_DRAIN_BYTES: usize = 4 * REQUEST_BODY_LIMIT_BYTES;
 
+/// The public error code a Corvid server answers a body too large to read
+/// with (`413`), and the sentence that goes with it. `corvid serve`
+/// answers in these (`serve_cmd/refused_body.rs`); the server `corvid
+/// build --target=server` generates writes the same words into its source
+/// (`build/server_render.rs`), and
+/// `crates/corvid-cli/tests/a_refused_request_is_a_run_on_both_servers.rs`
+/// holds the two answers alike.
+pub const BODY_TOO_LARGE_ERROR: &str = "body_too_large";
+/// The sentence that goes with [`BODY_TOO_LARGE_ERROR`].
+pub const BODY_TOO_LARGE_DETAIL: &str = "request exceeds server body limit";
+
 /// How long a Corvid server waits for the rest of a body too large to read
 /// before it answers `413` anyway.
 pub const REFUSED_BODY_DRAIN_MILLIS: u64 = 2_000;
