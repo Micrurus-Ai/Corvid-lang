@@ -220,3 +220,39 @@ agent main() -> List<String>:
         over.errors
     );
 }
+
+#[test]
+fn a_tool_called_as_a_method_is_a_call_that_has_effects() {
+    let account = "type Account:
+    id: String
+
+extend Account:
+    tool settle(account: Account) -> Int dangerous
+";
+    // In a lambda passed to an autonomous agent.
+    let lambda = check(&format!(
+        "{account}
+@trust(autonomous)
+agent guarded(f: (Account) -> Int, account: Account) -> Int:
+    return f(account)
+
+agent main() -> Int:
+    approve Settle(\"acct\")
+    return guarded(fn (a) -> a.settle(), Account(\"acct\"))
+"
+    ));
+    assert!(has_effects_error(&lambda), "got {:?}", lambda.errors);
+
+    // In a `calc`, which must be pure.
+    let calc = check(&format!(
+        "{account}
+calc total(account: Account) -> Int:
+    return account.settle()
+"
+    ));
+    assert!(
+        calc.errors.iter().any(|e| matches!(&e.kind, TypeErrorKind::FnBodyNotPure { what, .. } if what.contains("`settle` as a method"))),
+        "got {:?}",
+        calc.errors
+    );
+}

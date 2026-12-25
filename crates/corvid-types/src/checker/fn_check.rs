@@ -139,6 +139,18 @@ impl<'a> Checker<'a> {
                         _ => {}
                     }
                 } else {
+                    // A tool, prompt or agent declared in an `extend` block
+                    // and called as a method, `account.drain()`: the
+                    // checker resolved it while checking the body.
+                    if let Some(def_id) = crate::effects::method_call_target(callee, &self.method_calls) {
+                        let entry = self.symbols.get(def_id);
+                        let kind = match entry.kind {
+                            DeclKind::Tool => "tool",
+                            DeclKind::Prompt => "prompt",
+                            _ => "agent",
+                        };
+                        found.push((format!("a call to {kind} `{}` as a method", entry.name), *span));
+                    }
                     if let Expr::FieldAccess { target, field, .. } = callee.as_ref() {
                         if let Expr::Ident { name, .. } = target.as_ref() {
                             let module_alias = matches!(self.bindings.get(&name.span),
