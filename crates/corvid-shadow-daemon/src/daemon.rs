@@ -8,7 +8,7 @@ use crate::replay_pool::{
 };
 use crate::subscribe::{FileWatchSubscription, TraceSubscription};
 use anyhow::{Context, Result};
-use corvid_runtime::now_ms;
+use corvid_runtime::{now_ms, RedactionSet};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -117,7 +117,9 @@ impl ShadowDaemon {
         let base = match self.pool.execute(&trace_path, ShadowExecutionMode::Replay).await {
             Ok(outcome) => outcome,
             Err(err) => {
-                let alert = error_alert(&trace_path, err.to_string());
+                // The error can quote what the program was given, so the
+                // environment's secrets are replaced as a trace replaces them.
+                let alert = error_alert(&trace_path, err.to_string()).redacted(&RedactionSet::from_env());
                 let _ = self.alert_sink.emit(alert.clone()).await;
                 let _ = self.write_alert_log(&alert);
                 let mut status = self.status.lock().await;
@@ -179,6 +181,11 @@ impl ShadowDaemon {
                 alerts.push(alert);
             }
         }
+
+        // An alert quotes outputs, which can carry a secret the program was
+        // given; none leaves the daemon with one in it.
+        let secrets = RedactionSet::from_env();
+        let alerts: Vec<Alert> = alerts.into_iter().map(|alert| alert.redacted(&secrets)).collect();
 
         for alert in &alerts {
             let _ = self.alert_sink.emit(alert.clone()).await;

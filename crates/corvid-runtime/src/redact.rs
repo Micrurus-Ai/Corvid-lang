@@ -73,6 +73,31 @@ impl RedactionSet {
         out
     }
 
+    /// Walk a JSON value and replace every known secret inside each of its
+    /// strings and keys, as [`RedactionSet::redact_within`] does for one
+    /// text. For a report that quotes values and error messages, where a
+    /// secret may be part of a longer string.
+    pub fn redact_within_value(&self, value: Value) -> Value {
+        if self.secrets.is_empty() {
+            return value;
+        }
+        match value {
+            Value::String(s) => Value::String(self.redact_within(&s)),
+            Value::Array(items) => Value::Array(
+                items
+                    .into_iter()
+                    .map(|v| self.redact_within_value(v))
+                    .collect(),
+            ),
+            Value::Object(map) => Value::Object(
+                map.into_iter()
+                    .map(|(k, v)| (self.redact_within(&k), self.redact_within_value(v)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
     /// Walk a JSON value and redact any string equal to a known secret.
     /// Returns a new `Value`; the original is not mutated.
     pub fn redact(&self, value: Value) -> Value {
@@ -147,6 +172,21 @@ mod tests {
         assert!(!name_looks_secret("CORVID_MODEL"));
         assert!(!name_looks_secret("PATH"));
         assert!(!name_looks_secret("HOME"));
+    }
+
+    #[test]
+    fn redact_within_value_removes_a_secret_inside_any_string_or_key() {
+        let mut s = RedactionSet::empty();
+        s.add("tok-9");
+        let out = s.redact_within_value(json!({
+            "error": "request to /a?k=tok-9 failed",
+            "list": ["tok-9", 3],
+            "tok-9": true,
+        }));
+        let text = out.to_string();
+        assert!(!text.contains("tok-9"), "{text}");
+        assert_eq!(out["error"], format!("request to /a?k={} failed", crate::secret_arguments::REDACTED_SECRET));
+        assert_eq!(out["list"][1], 3);
     }
 
     #[test]
