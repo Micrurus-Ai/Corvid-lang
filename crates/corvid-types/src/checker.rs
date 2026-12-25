@@ -269,6 +269,7 @@ fn typecheck_with_everything(
         .extend(crate::approval_reachability::check_approval_reachability(
             file, resolved, &c.method_calls,
         ));
+    c.errors.extend(crate::served_questions::check_served_person_questions(file, resolved, root_imports.as_ref(), &c.method_calls));
 
     for effect in &effect_decls {
         c.check_effect_decl_confidence(effect);

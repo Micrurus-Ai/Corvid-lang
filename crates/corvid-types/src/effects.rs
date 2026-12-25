@@ -683,9 +683,11 @@ mod compose;
 mod cost;
 mod grounded;
 mod method_calls;
+mod person_question;
 mod trust;
 
 pub(crate) use analyze::{confidence_gated_effect, find_agent, find_tool, imported_callee, python_call_target};
+pub use person_question::{person_question_in_agent, person_question_in_block, PersonQuestion};
 pub use analyze::{
     analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_callee_needs_approval,
     AgentEffectSummary,

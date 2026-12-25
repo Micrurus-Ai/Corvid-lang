@@ -18,7 +18,7 @@ use corvid_ast::{
     FirstLoginPolicy, HttpMethod, HttpRouteDecl, IdentityDecl, ProviderKind, ProvisioningPolicy,
     ProtocolPollInterval, ProviderProtocolDecl, SameSite, ServerDecl, Span, Stmt, TenantAssignment,
 };
-use corvid_resolve::{Binding, DefId};
+use corvid_resolve::Binding;
 use std::collections::HashSet;
 
 impl<'a> Checker<'a> {
@@ -31,17 +31,8 @@ impl<'a> Checker<'a> {
         }
         if let Some(spec) = &a.action {
             self.check_action_policy(a, spec);
-            let reaches_approval = block_reaches_approval(
-                &a.body,
-                self.bindings,
-                &self.agents_by_id,
-                self.methods,
-                &self.types,
-                &mut HashSet::new(),
-            );
             self.check_approval_clause(
                 &format!("action `{}`", a.name.name),
-                reaches_approval,
                 &self.approval_steps(&a.body),
                 spec.policy.requires_auth(),
                 spec.approval.as_ref(),
@@ -1068,14 +1059,6 @@ impl<'a> Checker<'a> {
         let prev_answers_page = std::mem::replace(&mut self.answers_page, route.response.kind == corvid_ast::RouteResponseKind::Html);
         self.check_block(&route.body);
         self.answers_page = prev_answers_page;
-        let reaches_approval = block_reaches_approval(
-            &route.body,
-            self.bindings,
-            &self.agents_by_id,
-            self.methods,
-            &self.types,
-            &mut HashSet::new(),
-        );
 
         self.current_return = prev_ret;
         self.in_agent_body = prev_in_agent;
@@ -1083,7 +1066,6 @@ impl<'a> Checker<'a> {
 
         self.check_approval_clause(
             &format!("route `{}`", route.path),
-            reaches_approval,
             &self.approval_steps(&route.body),
             route.policy.as_ref().is_some_and(corvid_ast::RoutePolicy::requires_auth),
             route.approval.as_ref(),
@@ -1105,7 +1087,6 @@ impl<'a> Checker<'a> {
     pub(super) fn check_approval_clause(
         &mut self,
         subject: &str,
-        reaches_approve: bool,
         steps: &super::approval_steps::ApprovalSteps,
         signed_in: bool,
         approval: Option<&corvid_ast::ApprovalSpec>,
@@ -1116,6 +1097,7 @@ impl<'a> Checker<'a> {
         // line of the report; the help is the fix for that reason.
         let invalid = |message: String, help: String| TypeErrorKind::ApprovalPolicyInvalid { subject: subject.to_string(), message, help };
         let complete_policy = "add a complete `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before the declaration; the role must be declared and able to decide approvals";
+        let reaches_approve = steps.approves;
         let asked_by_runtime = !steps.asked_by_runtime.is_empty();
         // A step the runtime asks for makes a declared `@approval` valid,
         // and makes it ask for a signed-in caller as an `approve` does.
@@ -1129,10 +1111,15 @@ impl<'a> Checker<'a> {
         if approval.is_none() && !reaches_approve {
             for asked in &steps.asked_by_runtime {
                 if let super::runtime_approvals::AskedByRuntime::UntrustedMcp { server, tool } = asked {
+                    let servers = match server {
+                        Some(server) => vec![server.clone()],
+                        None => self.mcp.map(crate::config::McpConfig::untrusted_servers).unwrap_or_default(),
+                    };
                     self.warnings.push(TypeWarning::new(
                         TypeWarningKind::UntrustedMcpCallWithoutApproval {
                             subject: subject.to_string(),
-                            server: server.clone(),
+                            servers,
+                            named_at_run_time: server.is_none(),
                             tool: tool.clone(),
                         },
                         span,
@@ -1162,8 +1149,14 @@ impl<'a> Checker<'a> {
                 // reach names with `by`: every one decides a step, so
                 // every one must be declared and able to decide.
                 let mut deciders = vec![(spec.role.clone(), spec.span, format!("the approval policy on {subject}"))];
-                for (role, span) in &steps.by {
-                    deciders.push((role.clone(), *span, format!("an `approve` that {subject} can reach")));
+                for (role, at) in &steps.by {
+                    // One in an imported module is reported at the entry
+                    // point, whose span is in this file.
+                    let (span, named_by) = match at {
+                        Some(at) => (*at, format!("an `approve` that {subject} can reach")),
+                        None => (spec.span, format!("an `approve` in an imported module that {subject} can reach")),
+                    };
+                    deciders.push((role.clone(), span, named_by));
                 }
                 for (role, span, named_by) in deciders {
                     let roles_line = format!("under `roles:` in the identity block, write `{role}: \"approvals.decide\"`");
@@ -1216,324 +1209,6 @@ impl<'a> Checker<'a> {
                 self.local_types.insert(local_id, ty.clone());
             }
         }
-    }
-}
-
-fn block_reaches_approval(
-    block: &Block,
-    bindings: &std::collections::HashMap<Span, Binding>,
-    agents: &std::collections::HashMap<DefId, &AgentDecl>,
-    methods: &std::collections::HashMap<
-        DefId,
-        std::collections::HashMap<String, corvid_resolve::resolver::MethodEntry>,
-    >,
-    types: &std::collections::HashMap<Span, Type>,
-    visited_agents: &mut HashSet<DefId>,
-) -> bool {
-    block.stmts.iter().any(|stmt| {
-        stmt_reaches_approval(stmt, bindings, agents, methods, types, visited_agents)
-    })
-}
-
-fn stmt_reaches_approval(
-    stmt: &Stmt,
-    bindings: &std::collections::HashMap<Span, Binding>,
-    agents: &std::collections::HashMap<DefId, &AgentDecl>,
-    methods: &std::collections::HashMap<
-        DefId,
-        std::collections::HashMap<String, corvid_resolve::resolver::MethodEntry>,
-    >,
-    types: &std::collections::HashMap<Span, Type>,
-    visited_agents: &mut HashSet<DefId>,
-) -> bool {
-    match stmt {
-        Stmt::Approve { .. } => true,
-        Stmt::Let { value, .. }
-        | Stmt::Yield { value, .. }
-        | Stmt::Destructure { value, .. } => {
-            expr_reaches_approval(value, bindings, agents, methods, types, visited_agents)
-        }
-        Stmt::Return { value, .. } => value.as_ref().is_some_and(|value| {
-            expr_reaches_approval(value, bindings, agents, methods, types, visited_agents)
-        }),
-        Stmt::If {
-            cond,
-            then_block,
-            else_block,
-            ..
-        } => {
-            expr_reaches_approval(cond, bindings, agents, methods, types, visited_agents)
-                || block_reaches_approval(
-                    then_block,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-                || else_block.as_ref().is_some_and(|block| {
-                    block_reaches_approval(
-                        block,
-                        bindings,
-                        agents,
-                        methods,
-                        types,
-                        visited_agents,
-                    )
-                })
-        }
-        Stmt::For { iter, body, .. } => {
-            expr_reaches_approval(iter, bindings, agents, methods, types, visited_agents)
-                || block_reaches_approval(
-                    body,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-        }
-        Stmt::Atomic { body, .. } => block_reaches_approval(body, bindings, agents, methods, types, visited_agents),
-        Stmt::While { cond, body, .. } => {
-            expr_reaches_approval(cond, bindings, agents, methods, types, visited_agents)
-                || block_reaches_approval(
-                    body,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-        }
-        Stmt::Parallel { arms, .. } => arms.iter().any(|arm| {
-            expr_reaches_approval(
-                &arm.call,
-                bindings,
-                agents,
-                methods,
-                types,
-                visited_agents,
-            )
-        }),
-        Stmt::Expr { expr, .. } => {
-            expr_reaches_approval(expr, bindings, agents, methods, types, visited_agents)
-        }
-        Stmt::Assign { target, value, .. } => {
-            expr_reaches_approval(target, bindings, agents, methods, types, visited_agents)
-                || expr_reaches_approval(
-                    value,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-        }
-        Stmt::Break { .. } | Stmt::Continue { .. } | Stmt::Pass { .. } => false,
-    }
-}
-
-fn expr_reaches_approval(
-    expr: &Expr,
-    bindings: &std::collections::HashMap<Span, Binding>,
-    agents: &std::collections::HashMap<DefId, &AgentDecl>,
-    methods: &std::collections::HashMap<
-        DefId,
-        std::collections::HashMap<String, corvid_resolve::resolver::MethodEntry>,
-    >,
-    types: &std::collections::HashMap<Span, Type>,
-    visited_agents: &mut HashSet<DefId>,
-) -> bool {
-    match expr {
-        Expr::Call { callee, args, .. } => {
-            let called_agent_reaches_approval = match callee.as_ref() {
-                Expr::Ident { name, .. } => match bindings.get(&name.span) {
-                    Some(Binding::Decl(def_id)) if visited_agents.insert(*def_id) => agents
-                        .get(def_id)
-                        .is_some_and(|agent| {
-                            block_reaches_approval(
-                                &agent.body,
-                                bindings,
-                                agents,
-                                methods,
-                                types,
-                                visited_agents,
-                            )
-                        }),
-                    _ => false,
-                },
-                Expr::FieldAccess { target, field, .. } => match types.get(&target.span()) {
-                    Some(Type::Struct(type_id)) => methods
-                        .get(type_id)
-                        .and_then(|entries| entries.get(&field.name))
-                        .filter(|entry| {
-                            entry.kind == corvid_resolve::resolver::MethodKind::Agent
-                        })
-                        .filter(|entry| visited_agents.insert(entry.def_id))
-                        .and_then(|entry| agents.get(&entry.def_id))
-                        .is_some_and(|agent| {
-                            block_reaches_approval(
-                                &agent.body,
-                                bindings,
-                                agents,
-                                methods,
-                                types,
-                                visited_agents,
-                            )
-                        }),
-                    _ => false,
-                },
-                _ => false,
-            };
-
-            called_agent_reaches_approval
-                || expr_reaches_approval(
-                    callee,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-                || args.iter().any(|arg| {
-                    expr_reaches_approval(
-                        arg,
-                        bindings,
-                        agents,
-                        methods,
-                        types,
-                        visited_agents,
-                    )
-                })
-        }
-        Expr::FieldAccess { target, .. }
-        | Expr::UnOp {
-            operand: target, ..
-        }
-        | Expr::Lambda { body: target, .. }
-        | Expr::TryPropagate { inner: target, .. }
-        | Expr::TrustBoundary { inner: target, .. } => {
-            expr_reaches_approval(target, bindings, agents, methods, types, visited_agents)
-        }
-        Expr::ParallelFor { iterable, limit, body, .. } => [iterable, limit, body]
-            .into_iter()
-            .any(|part| expr_reaches_approval(part, bindings, agents, methods, types, visited_agents)),
-        Expr::TryRetry { body, fallback, .. } => {
-            expr_reaches_approval(body, bindings, agents, methods, types, visited_agents)
-                || fallback.as_ref().is_some_and(|fallback| {
-                    expr_reaches_approval(
-                        fallback,
-                        bindings,
-                        agents,
-                        methods,
-                        types,
-                        visited_agents,
-                    )
-                })
-        }
-        Expr::Index { target, index, .. } | Expr::BinOp {
-            left: target,
-            right: index,
-            ..
-        } => {
-            expr_reaches_approval(target, bindings, agents, methods, types, visited_agents)
-                || expr_reaches_approval(
-                    index,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-        }
-        Expr::List { items, .. } => items.iter().any(|item| {
-            expr_reaches_approval(item, bindings, agents, methods, types, visited_agents)
-        }),
-        Expr::Match {
-            scrutinee, arms, ..
-        } => {
-            expr_reaches_approval(scrutinee, bindings, agents, methods, types, visited_agents)
-                || arms.iter().any(|arm| {
-                    arm.guard.as_ref().is_some_and(|guard| {
-                        expr_reaches_approval(
-                            guard,
-                            bindings,
-                            agents,
-                            methods,
-                            types,
-                            visited_agents,
-                        )
-                    }) || expr_reaches_approval(
-                        &arm.body,
-                        bindings,
-                        agents,
-                        methods,
-                        types,
-                        visited_agents,
-                    )
-                })
-        }
-        Expr::StructLiteral { fields, spread, .. } => {
-            fields.iter().any(|field| {
-                field.value.as_ref().is_some_and(|value| {
-                    expr_reaches_approval(
-                        value,
-                        bindings,
-                        agents,
-                        methods,
-                        types,
-                        visited_agents,
-                    )
-                })
-            }) || spread.as_ref().is_some_and(|spread| {
-                expr_reaches_approval(
-                    spread,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-            })
-        }
-        Expr::MapLiteral { entries, .. } => entries.iter().any(|(key, value)| {
-            expr_reaches_approval(key, bindings, agents, methods, types, visited_agents)
-                || expr_reaches_approval(
-                    value,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-        }),
-        Expr::Replay {
-            trace,
-            arms,
-            else_body,
-            ..
-        } => {
-            expr_reaches_approval(trace, bindings, agents, methods, types, visited_agents)
-                || arms.iter().any(|arm| {
-                    expr_reaches_approval(
-                        &arm.body,
-                        bindings,
-                        agents,
-                        methods,
-                        types,
-                        visited_agents,
-                    )
-                })
-                || expr_reaches_approval(
-                    else_body,
-                    bindings,
-                    agents,
-                    methods,
-                    types,
-                    visited_agents,
-                )
-        }
-        Expr::Literal { .. } | Expr::Ident { .. } => false,
     }
 }
 

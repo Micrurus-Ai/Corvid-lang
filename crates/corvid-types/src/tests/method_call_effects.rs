@@ -241,3 +241,27 @@ agent main(q: Question) -> String:
         checked.errors
     );
 }
+
+#[test]
+fn an_action_that_asks_a_person_through_a_method_is_refused() {
+    let checked = check(
+        "type Ticket:
+    text: String
+
+extend Ticket:
+    agent pick_team(ticket: Ticket) -> String:
+        return choose([\"north\", \"south\"])
+
+action sort_ticket(text: String) -> String requires anyone:
+    return Ticket(text).pick_team()
+",
+    );
+    let messages: Vec<String> = checked
+        .errors
+        .iter()
+        .filter(|e| matches!(e.kind, TypeErrorKind::PersonQuestionWithNoOneToAnswer { .. }))
+        .map(|e| e.kind.message())
+        .collect();
+    assert_eq!(messages.len(), 1, "got {:?}", checked.errors);
+    assert!(messages[0].contains("(`sort_ticket` → `Ticket.pick_team` → `choose`)"), "{messages:?}");
+}

@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**233 of 267** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**234 of 268** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -276,6 +276,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0744` | `TypeErrorKind::RefusalPageMovesOn` | `return status N <page>` whose page is a call of `std:ui`'s `redirect_page`: a refusal page stays where it is. | Yes |
 | `E0745` | `TypeErrorKind::ShowEachNeedsCalc` | `items.show_each(draw)` whose `draw` is not the name of a `calc`: a stop is caught only in code that changes nothing. | Yes |
 | `E0746` | `TypeErrorKind::ShowEachNeedsView` | `items.show_each(draw)` whose calc gives something that is not drawn, a `View` or a table's row (`List<View>`). | Yes |
+| `E0747` | `TypeErrorKind::PersonQuestionWithNoOneToAnswer` | An action, a route or a scheduled job that can reach `ask` or `choose`, which ask the person at a terminal: where it runs, no one is at one. | Yes |
 
 ## E08xx: Connectors
 
@@ -325,7 +326,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0101` | `TypeWarningKind::ReplayUnreachableArm` | A replay arm duplicates an earlier arm's pattern; the later arm can never match. | Yes |
 | `W0102` | `TypeWarningKind::ReviewerRuleMissing` | An entry point behind `@approval` that can reach more than one approval step (an `approve`, or a call the runtime asks a person about: an untrusted MCP server, a confidence-gated tool) and does not say whether one person may approve every step (`reviewers:`). A warning for the period `docs/stability.md` gives, then an error: who may decide is an access decision, so it is declared, never assumed. | Yes |
-| `W0103` | `TypeWarningKind::UntrustedMcpCallWithoutApproval` | An entry point with no `@approval` that can reach a call to an MCP server `corvid.toml` does not trust. The runtime asks a person to approve each such call, and with no approval policy nobody can, so every call is refused when it runs. A warning for the period `docs/stability.md` gives, since such a program compiled before, then an error. | Yes |
+| `W0103` | `TypeWarningKind::UntrustedMcpCallWithoutApproval` | An entry point with no `@approval` that can reach a call to an MCP server `corvid.toml` does not trust. The runtime asks a person to approve each such call, and with no approval policy nobody can, so every call is refused when it runs. A warning for the period `docs/stability.md` gives, since such a program compiled before, then an error. `servers` are the untrusted servers the call can reach: the one it names, or, when it names its server only when it runs (`named_at_run_time`), every server corvid.toml does not trust. | Yes |
 
 ## W02xx: Warnings: types
 

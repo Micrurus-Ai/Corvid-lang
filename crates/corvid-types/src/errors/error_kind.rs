@@ -429,6 +429,10 @@ pub enum TypeErrorKind {
     /// `items.show_each(draw)` whose calc gives something that is not
     /// drawn, a `View` or a table's row (`List<View>`).
     ShowEachNeedsView { calc: String, gives: String },
+    /// An action, a route or a scheduled job that can reach `ask` or
+    /// `choose`, which ask the person at a terminal: where it runs, no one
+    /// is at one.
+    PersonQuestionWithNoOneToAnswer { entry: String, path: String, served: bool },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -1055,6 +1059,7 @@ impl TypeErrorKind {
             Self::RefusalPageMovesOn { .. } => "E0744",
             Self::ShowEachNeedsCalc { .. } => "E0745",
             Self::ShowEachNeedsView { .. } => "E0746",
+            Self::PersonQuestionWithNoOneToAnswer { .. } => "E0747",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1531,6 +1536,14 @@ impl TypeErrorKind {
             }
             Self::ShowEachNeedsView { calc, gives } => {
                 format!("`show_each` draws each row as a `View` or a table's row (`List<View>`), and `{calc}` gives `{gives}`")
+            }
+            Self::PersonQuestionWithNoOneToAnswer { entry, path, served } => {
+                let why = if *served {
+                    "a request's caller is at a page or a client, not at the server's terminal"
+                } else {
+                    "a job has no person waiting on it"
+                };
+                format!("{entry} asks a person at the terminal ({path}), and no one can answer: {why}")
             }
             Self::ActorFromInput { place, at } => {
                 format!("a `Caller` cannot be part of {place}{at}: the sender could name any caller")
@@ -2549,6 +2562,12 @@ impl TypeErrorKind {
             ),
             Self::ShowEachNeedsView { .. } => Some(
                 "`show_each` is for rows a page draws, so a missing one is marked where it stands; give `View` or `List<View>`, or use `map` for values that are not drawn".into(),
+            ),
+            Self::PersonQuestionWithNoOneToAnswer { served: true, .. } => Some(
+                "take the answer as an input, so the page or client asks the person for it: a parameter of the action, or a path, query or body field of the route; for a person's yes or no on a step, use `approve` with an `@approval(...)` policy. `ask` and `choose` are for a program run at a terminal with `corvid run`".into(),
+            ),
+            Self::PersonQuestionWithNoOneToAnswer { served: false, .. } => Some(
+                "give the job the answer as an argument in its `schedule` line, or let a person give it through an action that takes it as an input. `ask` and `choose` are for a program run at a terminal with `corvid run`".into(),
             ),
             Self::ActorFromInput { .. } => Some(
                 "a `Caller` comes only from the verified session: give an action a `Caller` parameter of its own, or read `actor` in a route that requires a sign-in".into(),

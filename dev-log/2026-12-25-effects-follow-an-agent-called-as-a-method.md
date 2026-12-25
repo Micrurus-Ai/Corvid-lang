@@ -39,7 +39,8 @@ Agents declared as methods were also not in the analysis's call graph at all, so
 
 ## Tested
 
-- `cargo test -p corvid-types --lib`: see the pull request for the count. New `tests/method_call_effects.rs` (9): an agent method under `@trust` (with the same agent called by name as the control) and under `@budget`, a tool method under both, a prompt method under `@budget`, a method reached through another method, a method with nothing costly, two types with a method of the same name told apart, a route reaching a dangerous tool through a method, and a prompt method routed to an unpriced billed model under `@budget`. Before the fix 6 of the first 8 failed (the two that passed are the ones that must compile); the ninth was added with its fix.
+- `cargo test -p corvid-types --lib`: 699 passed, after merging `main` with #1332. New `tests/method_call_effects.rs` (10): an agent method under `@trust` (with the same agent called by name as the control) and under `@budget`, a tool method under both, a prompt method under `@budget`, a method reached through another method, a method with nothing costly, two types with a method of the same name told apart, a route reaching a dangerous tool through a method, a prompt method routed to an unpriced billed model under `@budget`, and an action that reaches `choose` through a method (E0747, path `` `sort_ticket` → `Ticket.pick_team` → `choose` ``). Before the fix 6 of the first 8 failed (the two that passed are the ones that must compile); the last two were added with their fixes and not run against the code before them.
+- No `.cor` program in the repository declares an `extend` block together with `@trust`, `@budget`, an action, a route or a schedule, so none gets a new refusal.
 - `cargo check --workspace --tests`: no errors or warnings.
 - Corpus gate: see the pull request.
 
