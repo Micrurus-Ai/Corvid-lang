@@ -39,6 +39,7 @@ A receipt run is the same runner process, admitted and then left running while t
 6. **Cancel.** `POST /runs/<run>/cancel`, after the check, writes `cancel` on the run's standard input, which stays open after the body has been fed.
    - The runner's reader calls `RunProgress::request_cancel`, so the run's gate stops it at its next point of waiting with `StopCause` "the person who started the run stopped it".
    - The run ends `cancelled` with the result `corvid serve` gives (`cancelled_result`, status 499).
+   - *As built (slice 3):* the server sends the body's length (`body_length`) on the call's first line, so the runner reads the body by it and goes on reading lines; the input is held open only then, and a call whose body streamed is refused by name. The run's gate is the gate of the program's own code too, so its next tool or model call stops; outside a parallel arm the program stops there, and `answer_stop` answers the cancelled result and records the person's stop. Native model calls did not ask any gate before this, even inside an arm whose sibling failed; they now ask it, as the interpreter's do.
    - Cancelling a finished run changes nothing.
 7. **One copy of each shape.** The receipt's body, the status read's body, the snapshot event, the cancelled result, the retention, and the refusal codes and words move to `corvid_runtime`, where both servers call them. Today they are in `serve_cmd/action_runs.rs`. Their answers do not change, and a test holds them byte for byte.
 
@@ -78,7 +79,7 @@ The runner already links all of these. The server gains a run table and four rou
 
 1. **Receipt and status read.** Admission line, run table, `202` receipt, and `GET /runs/<run>` with the result. Progress and cancel are refused by name until slices 2 and 3. Test: one program on both servers, comparing the receipt's shape, the status read while running and after the end, and a refused reader's `404`.
 2. **Progress.** `PROGRESS_LINE`, the SSE route, the per-second re-check, and the measurement above. Test: one fan-out program on both servers, comparing the sequence of snapshots and the final state.
-3. **Cancel.** The stdin `cancel` line and the cancelled result. Test: cancelling a waiting run on both servers gives the same `cancelled` result, the same record at `/__activity`, and the same log line.
+3. **Cancel.** The stdin `cancel` line and the cancelled result. Test: cancelling a waiting run on both servers gives the same `cancelled` result, the same record at `/__activity`, and the same log line. *Built 2026-12-25 (`a_run_is_cancelled_alike_on_both_servers`). The log line is not compared: the built server logs the runner's stop line, which says the person stopped the run in the interpreter's words, and `corvid serve` logs its own line.*
 4. **A streamed action's run.** It ends with its stream, through `streamed_result`. Test: the three ends (completed, failed and cancelled), on both servers.
 
 Out of scope: durable runs on a built server (filed), and following items live (299).

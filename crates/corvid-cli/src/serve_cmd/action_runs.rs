@@ -46,8 +46,6 @@ use corvid_vm::Value;
 use super::actions::ActionEndpoint;
 use super::{EnforcedRouteActor, HttpMethod, ServeState};
 
-/// How long a finished run stays readable, so a page that reconnects late
-/// still reads its outcome.
 /// The routes the reads are served at, which the contract advertises
 /// (`ContractActionProgress::served`); a test holds the two together.
 pub(super) const STATUS_ROUTE: &str = "/runs/:run";
@@ -55,9 +53,7 @@ pub(super) const PROGRESS_ROUTE: &str = "/runs/:run/progress";
 pub(super) const CANCEL_ROUTE: &str = "/runs/:run/cancel";
 
 /// What a cancelled run answers in its status read (cancel a run CR-1).
-pub(super) fn cancelled_result() -> serde_json::Value {
-    serde_json::json!({ "error": "cancelled", "detail": "the person who started this run cancelled it" })
-}
+pub(super) use corvid_runtime::run_receipts::cancelled_result;
 
 /// Whether a run ended because the person who started it cancelled it
 /// (cancel a run CR-1): they asked, through `progress`, and it did not
@@ -91,12 +87,10 @@ pub(super) fn stream_stopped_by_person(progress: Option<&RunProgress>, ended: &c
 }
 
 /// The HTTP status a cancelled run's result carries.
-pub(super) const CANCELLED_STATUS: u16 = 499;
-
-pub(super) const FINISHED_RUN_RETENTION_MS: u64 = 15 * 60 * 1000;
+pub(super) use corvid_runtime::run_receipts::{CANCELLED_STATUS, FINISHED_RUN_RETENTION_MS};
 
 /// How often a live subscription rechecks access while nothing changes.
-const ACCESS_RECHECK: Duration = Duration::from_secs(1);
+const ACCESS_RECHECK: Duration = Duration::from_millis(corvid_runtime::run_receipts::ACCESS_RECHECK_MS);
 
 /// One admitted run: who started it, what it is doing, and how it ended.
 pub(super) struct ActionRun {
@@ -122,9 +116,7 @@ pub(super) type Runs = Arc<Mutex<HashMap<String, Arc<ActionRun>>>>;
 /// Whether the caller asked for a run receipt instead of waiting for the
 /// result: a `Prefer` header carrying `respond-async`.
 pub(super) fn prefers_async(headers: &HeaderMap) -> bool {
-    headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {
-        value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
-    })
+    corvid_runtime::run_receipts::prefers_async(headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()))
 }
 
 /// The refusal of a plain POST to a durable action (durable action runs
@@ -157,8 +149,8 @@ pub(super) fn start(
     let Some(enforced) = enforced else {
         return super::with_run_header(state, &opened, refusal(
             StatusCode::BAD_REQUEST,
-            "respond_async_needs_sign_in",
-            format!("`{}` runs without a sign-in, so a run receipt would have no one to bind it to; call it without `Prefer: respond-async`", endpoint.name),
+            corvid_runtime::run_receipts::NEEDS_SIGN_IN,
+            corvid_runtime::run_receipts::needs_sign_in_detail(&endpoint.name),
         ));
     };
     let Some(action) = state.action_catalog.iter().find(|candidate| candidate.name == endpoint.name).cloned() else {
@@ -173,7 +165,7 @@ pub(super) fn start(
         };
         return super::with_run_header(state, &opened, answer);
     }
-    let id = format!("r{}", crate::serve_auth::pkce::random_token());
+    let id = corvid_runtime::run_receipts::new_run_id();
     let progress = RunProgress::new(id.clone());
     let run = Arc::new(ActionRun {
         id: id.clone(),
@@ -238,12 +230,8 @@ pub(super) async fn reply_result(response: Response) -> (u16, serde_json::Value)
 /// The `202` run receipt for run `id`, the same for every run: its progress
 /// URL, and its status URL in `Location`.
 pub(super) fn receipt(id: &str) -> Response {
-    let status_url = format!("/runs/{id}");
-    let mut response = (
-        StatusCode::ACCEPTED,
-        Json(serde_json::json!({ "kind": "action_run", "run": id, "progress": format!("{status_url}/progress") })),
-    )
-        .into_response();
+    let status_url = corvid_runtime::run_receipts::status_url(id);
+    let mut response = (StatusCode::ACCEPTED, Json(corvid_runtime::run_receipts::receipt(id))).into_response();
     let headers = response.headers_mut();
     if let Ok(location) = status_url.parse() {
         headers.insert(header::LOCATION, location);
@@ -275,16 +263,8 @@ pub(super) async fn status(State(state): State<Arc<ServeState>>, Path(run): Path
 /// What a status read answers for `run`: its snapshot, its action, and its
 /// result once it ended.
 fn run_status(run: &ActionRun) -> serde_json::Value {
-    let snapshot = run.progress.snapshot();
     let result = run.result.lock().unwrap().clone();
-    let mut body = serde_json::to_value(&snapshot).unwrap_or_default();
-    if let (Some(object), Some(result)) = (body.as_object_mut(), result) {
-        object.insert("result".into(), serde_json::json!({ "status": result.status, "body": result.body }));
-    }
-    if let Some(object) = body.as_object_mut() {
-        object.insert("action".into(), serde_json::Value::String(run.action.name.clone()));
-    }
-    body
+    corvid_runtime::run_receipts::status_body(&run.progress.snapshot(), result.as_ref().map(|ended| (ended.status, &ended.body)), &run.action.name)
 }
 
 /// `POST /runs/<run>/cancel` (cancel a run CR-1): stop a run, allowed to
@@ -356,7 +336,7 @@ pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Pa
             if feed.sent.map_or(true, |sent| snapshot.id > sent) {
                 feed.sent = Some(snapshot.id);
                 feed.done = snapshot.state.is_terminal();
-                let event = Event::default().id(snapshot.id.to_string()).event("progress").json_data(&snapshot);
+                let event = Event::default().id(snapshot.id.to_string()).event(corvid_runtime::run_receipts::PROGRESS_EVENT).json_data(&snapshot);
                 return Some((event, feed));
             }
             tokio::select! {
@@ -379,7 +359,7 @@ pub(super) async fn progress(State(state): State<Arc<ServeState>>, Path(run): Pa
 /// grant, and they are the person in the tenant who started it. Every other
 /// case answers `404`, so a run's existence is not revealed to anyone else.
 fn authorized_run(state: &Arc<ServeState>, id: &str, headers: &HeaderMap, method: HttpMethod) -> Result<Arc<ActionRun>, Response> {
-    let not_found = || refusal(StatusCode::NOT_FOUND, "unknown_run", "no run with this ID is readable by this caller".to_string());
+    let not_found = || refusal(StatusCode::NOT_FOUND, corvid_runtime::run_receipts::UNKNOWN_RUN, corvid_runtime::run_receipts::UNKNOWN_RUN_DETAIL.to_string());
     let run = state.action_runs.lock().unwrap().get(id).cloned().ok_or_else(not_found)?;
     caller_is_starter(state, &run.action, &run.actor_id, &run.tenant_id, headers, method)?;
     Ok(run)
@@ -400,7 +380,7 @@ pub(super) fn caller_is_starter(
     headers: &HeaderMap,
     method: HttpMethod,
 ) -> Result<(), Response> {
-    let not_found = || refusal(StatusCode::NOT_FOUND, "unknown_run", "no run with this ID is readable by this caller".to_string());
+    let not_found = || refusal(StatusCode::NOT_FOUND, corvid_runtime::run_receipts::UNKNOWN_RUN, corvid_runtime::run_receipts::UNKNOWN_RUN_DETAIL.to_string());
     let enforced = match super::enforce_grant(state, &action.policy, &action.path, headers) {
         Some(Ok((enforced, grant))) if grant.mode_for(&action.name).is_some() => enforced,
         Some(Ok(_)) => return Err(not_found()),
