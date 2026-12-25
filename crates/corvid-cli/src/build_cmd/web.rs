@@ -115,7 +115,7 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
     // Compiled as `corvid check` checks it, so the bundle shows the same
     // warnings for the application.
     let (checked, ir) = corvid_driver::compile_checked_at_path(&source, &main, config.as_ref());
-    crate::commands::misc::show_warnings(&checked.warnings, &entry, &source);
+    corvid_driver::show_warnings(&checked.warnings, &entry, &source);
     let ir = ir.ok_or_else(|| {
         anyhow::anyhow!(
             "{}",

@@ -19,7 +19,7 @@ use corvid_driver::{
 };
 use std::path::Path;
 
-use crate::commands::misc::show_warnings;
+use corvid_driver::show_warnings;
 
 pub(crate) mod web;
 

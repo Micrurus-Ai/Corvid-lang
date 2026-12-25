@@ -46,8 +46,8 @@ use axum::routing::{on, MethodFilter};
 use axum::{Json, Router};
 use corvid_ast::HttpMethod;
 use corvid_driver::{
-    compile_to_ir_with_config_at_path,
-    load_corvid_config_for, render_all_pretty,
+    compile_checked_at_path,
+    load_corvid_config_for, render_all_pretty, show_warnings,
     Runtime,
 };
 use corvid_runtime::approval_queue::ApprovalQueueRuntime;
@@ -120,12 +120,15 @@ pub(crate) fn cmd_serve(
     let source =
         std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
     let config = load_corvid_config_for(file);
-    let ir = match compile_to_ir_with_config_at_path(&source, file, config.as_ref()) {
-        Ok(ir) => ir,
-        Err(diags) => {
-            eprint!("{}", render_all_pretty(&diags, file, &source));
-            return Ok(1);
-        }
+    // Compiled as `corvid check` checks it, so the server shows the same
+    // warnings on stderr, once, before it listens or beside the errors that
+    // stop it. A warning never stops a serve. The program is compiled once,
+    // at start, so they are shown once.
+    let (checked, ir) = compile_checked_at_path(&source, file, config.as_ref());
+    show_warnings(&checked.warnings, file, &source);
+    let Some(ir) = ir else {
+        eprint!("{}", render_all_pretty(&checked.diagnostics, file, &source));
+        return Ok(1);
     };
     if ir.servers.is_empty() && ir.actions.is_empty() {
         eprintln!("error: no `server` block or `action` found in {}", file.display());
