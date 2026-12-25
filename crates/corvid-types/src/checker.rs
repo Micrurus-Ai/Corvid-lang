@@ -297,7 +297,7 @@ fn typecheck_knowing_quiet_agents(
     }
     c.errors
         .extend(crate::approval_reachability::check_approval_reachability(
-            file, resolved, &c.method_calls,
+            file, resolved, &c.method_calls, root_imports.as_ref(),
         ));
     c.errors.extend(crate::served_questions::check_served_person_questions(file, resolved, root_imports.as_ref(), &c.method_calls));
 
@@ -1764,6 +1764,7 @@ mod fan_out;
 pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
 mod imported_methods;
+pub use imported_methods::record_imported_method_calls;
 mod stream_view;
 mod shown_rows;
 mod json_methods;

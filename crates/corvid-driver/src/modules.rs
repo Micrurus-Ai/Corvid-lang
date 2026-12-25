@@ -51,7 +51,10 @@ use corvid_resolve::{
     ModuleSemanticSummary, Resolved, ResolvedModule,
 };
 use corvid_syntax::{lex, parse_file, LexError, ParseError};
-use corvid_types::{analyze_effects, EffectRegistry};
+use corvid_types::{
+    module_agent_effects, module_effect_registry, record_imported_method_calls, typecheck_with_config,
+    typecheck_with_config_and_modules,
+};
 use url::Url;
 
 /// Error surfaced while loading / parsing / resolving a module
@@ -203,10 +206,14 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
     if !parse_errors.is_empty() {
         return Err(anyhow!("parse errors: {parse_errors:?}"));
     }
-    let (resolution, errors) = build_module_resolution(&root_file, root_path);
+    let (mut resolution, errors) = build_module_resolution(&root_file, root_path);
     if !errors.is_empty() {
         return Err(anyhow!("module load errors: {errors:?}"));
     }
+    // What each module's method calls reach, as the checker records it
+    // before it checks the root file, with the same configuration.
+    let config = crate::load_corvid_config_for(root_path);
+    record_imported_method_calls(&mut resolution, config.as_ref());
     let mut out = corvid_imports(&root_file)
         .filter_map(|import| {
             resolution
@@ -216,7 +223,7 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
                     import: import.module.clone(),
                     path: module.path.clone(),
                     content_hash: import.content_hash.clone(),
-                    summary: module.semantic_summary.clone(),
+                    summary: build_semantic_summary(module, &resolution.all_modules, config.as_ref()),
                 })
         })
         .collect::<Vec<_>>();
@@ -224,11 +231,24 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
     Ok(out)
 }
 
+/// The summary of the file at `path` as a module someone imports: what
+/// `corvid audit` reports for a project's root file. Its imports are
+/// found from its folder, with the `corvid.toml` found there.
 pub fn summarize_module_file(path: &Path) -> Result<ModuleSemanticSummary> {
     let source = std::fs::read_to_string(path)
         .with_context(|| format!("cannot read `{}`", path.display()))?;
-    summarize_module_source(&source)
+    let config = crate::load_corvid_config_for(path);
+    summarize_module_source(&source, path, config.as_ref())
         .map_err(|message| anyhow!("semantic summary failed for `{}`: {message}", path.display()))
+}
+
+/// The summary of a package's source, as the registry publishes it and
+/// as `corvid add` and `corvid package verify-registry` make it again from
+/// the artifact to compare. All three read the source alone, with no file
+/// and no `corvid.toml`, so a publisher's machine cannot make a summary the
+/// registry's own check would not make again.
+pub(crate) fn summarize_package_source(source: &str) -> Result<ModuleSemanticSummary, String> {
+    summarize_module_source(source, no_file(), None)
 }
 
 pub fn render_import_semantic_summaries(summaries: &[NamedModuleSemanticSummary]) -> String {
@@ -415,7 +435,6 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
             continue;
         };
         let exports = collect_public_exports(file, resolved);
-        let semantic_summary = build_semantic_summary(file, resolved, &exports);
         all_modules.insert(
             path.clone(),
             ResolvedModule {
@@ -424,7 +443,6 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
                 resolved: resolved.clone(),
                 file: Arc::new(file.clone()),
                 exports,
-                semantic_summary,
                 imports: Default::default(),
                 method_calls: None,
             },
@@ -461,27 +479,26 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
     )
 }
 
+/// What `module` says it does at its public boundary: each export's
+/// declared effects and flags, and what each exported agent reaches.
+///
+/// The agents' part is the checker's own analysis
+/// ([`corvid_types::module_agent_effects`], the one `import ... requires`
+/// is checked against), so it follows a call written as a method and a
+/// call into a module this one imports. `all_modules` must have every
+/// module's method calls recorded
+/// ([`corvid_types::record_imported_method_calls`]); a module without them
+/// would be summarised as doing less than it does.
 fn build_semantic_summary(
-    file: &File,
-    resolved: &Resolved,
-    exports: &HashMap<String, corvid_resolve::DeclExport>,
+    module: &ResolvedModule,
+    all_modules: &HashMap<PathBuf, ResolvedModule>,
+    config: Option<&corvid_types::CorvidConfig>,
 ) -> ModuleSemanticSummary {
-    let effect_decls: Vec<_> = file
-        .decls
-        .iter()
-        .filter_map(|decl| match decl {
-            Decl::Effect(effect) => Some(effect.clone()),
-            _ => None,
-        })
-        .collect();
-    let registry = EffectRegistry::from_decls(&effect_decls);
+    let file = module.file.as_ref();
+    let exports = &module.exports;
+    let registry = module_effect_registry(module, all_modules, config);
     let mut agent_summaries = std::collections::BTreeMap::new();
-    // The summary is built when the module is loaded, before it is
-    // type-checked, so a call it writes as a method is not followed here
-    // yet, nor a call into a module it imports. What `import ... requires`
-    // checks against it misses both; the checker's own analyses follow
-    // both (`ResolvedModule::method_calls`).
-    for summary in analyze_effects(file, resolved, &registry, &corvid_types::MethodCalls::new()) {
+    for summary in module_agent_effects(module, all_modules, config) {
         if !exports.contains_key(&summary.agent_name) {
             continue;
         }
@@ -576,18 +593,48 @@ fn build_semantic_summary(
     }
 }
 
-pub(crate) fn summarize_module_source(source: &str) -> Result<ModuleSemanticSummary, String> {
+/// The summary of `source`, found at `path`, as a module someone imports.
+///
+/// The source is checked once, as the checker checks an imported module,
+/// to learn what its method calls reach, and the modules it imports are
+/// loaded and checked as well, so the summary follows a method and a call
+/// into another module. A type error does not stop the summary (it never
+/// did); a lex, parse or resolve error does. An import that cannot be
+/// loaded from `path` (a relative or `corvid://` import of a source read
+/// with no file) leaves nothing to follow, as the checker's analysis does
+/// for a module that did not load.
+fn summarize_module_source(
+    source: &str,
+    path: &Path,
+    config: Option<&corvid_types::CorvidConfig>,
+) -> Result<ModuleSemanticSummary, String> {
     let tokens = lex(source).map_err(|errors| format!("lex errors: {errors:?}"))?;
     let (file, parse_errors) = parse_file(&tokens);
     if !parse_errors.is_empty() {
         return Err(format!("parse errors: {parse_errors:?}"));
     }
-    let resolved = resolve(&file);
+    let resolved = resolve_at_path(&file, path, &|_| None);
     if !resolved.errors.is_empty() {
         return Err(format!("resolve errors: {:?}", resolved.errors));
     }
+    let (mut modules, _load_errors) = build_module_resolution(&file, path);
+    record_imported_method_calls(&mut modules, config);
+    let checked = if corvid_imports(&file).next().is_some() {
+        typecheck_with_config_and_modules(&file, &resolved, config, &modules)
+    } else {
+        typecheck_with_config(&file, &resolved, config)
+    };
     let exports = collect_public_exports(&file, &resolved);
-    Ok(build_semantic_summary(&file, &resolved, &exports))
+    let module = ResolvedModule {
+        source: Arc::new(source.to_string()),
+        path: path.to_path_buf(),
+        resolved: Arc::new(resolved),
+        file: Arc::new(file),
+        exports,
+        imports: modules.root_import_map(),
+        method_calls: Some(Arc::new(checked.method_calls)),
+    };
+    Ok(build_semantic_summary(&module, &modules.all_modules, config))
 }
 
 fn public_decl<'a>(file: &'a File, name: &str) -> Option<&'a Decl> {

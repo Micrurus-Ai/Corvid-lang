@@ -59,7 +59,55 @@ pub struct BridgeState {
     /// chosen and before the handler runs, and its run's live progress
     /// (`super::run_progress_exports`), when the run is admitted for a
     /// receipt. Each binding builds on the one before.
-    bound: std::sync::RwLock<Option<Arc<Runtime>>>,
+    bound: Bound,
+}
+
+/// The bound runtime, read on every call without a lock.
+///
+/// A compiled agent reads the runtime on each call, so a lock here costs
+/// most of a call (#1369 measured it). A binding is written at most twice
+/// in a process, once per kind, at a request's start: the pointer holds
+/// the newest, and each runtime it held stays alive for the process,
+/// because a call may still be reading the one it replaced.
+struct Bound {
+    newest: std::sync::atomic::AtomicPtr<Runtime>,
+    /// Writers take turns, so each binding builds on the one before.
+    writing: std::sync::Mutex<()>,
+}
+
+impl Bound {
+    fn new() -> Self {
+        Self {
+            newest: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            writing: std::sync::Mutex::new(()),
+        }
+    }
+
+    fn get(&self) -> Option<&Runtime> {
+        let newest = self.newest.load(std::sync::atomic::Ordering::Acquire);
+        // SAFETY: a non-null pointer came from `Arc::into_raw` in `bind`
+        // and is never released, so it is valid for as long as `self`.
+        unsafe { newest.as_ref() }
+    }
+
+    fn get_arc(&self) -> Option<Arc<Runtime>> {
+        let newest = self.newest.load(std::sync::atomic::Ordering::Acquire);
+        if newest.is_null() {
+            return None;
+        }
+        // SAFETY: as in `get`; the count `bind` gave up is never taken
+        // back, so adding one for this clone keeps it balanced.
+        unsafe {
+            Arc::increment_strong_count(newest);
+            Some(Arc::from_raw(newest))
+        }
+    }
+
+    fn bind(&self, base: &Runtime, change: impl FnOnce(&Runtime) -> Runtime) {
+        let _turn = self.writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let next = Arc::new(change(self.get().unwrap_or(base)));
+        self.newest.store(Arc::into_raw(next).cast_mut(), std::sync::atomic::Ordering::Release);
+    }
 }
 
 impl BridgeState {
@@ -80,10 +128,20 @@ impl BridgeState {
             .try_with(|arm| arm.borrow().clone())
             .ok()
             .flatten()
-            .unwrap_or_else(|| {
-                let bound = self.bound.read().unwrap_or_else(std::sync::PoisonError::into_inner);
-                Arc::clone(bound.as_ref().unwrap_or(&self.corvid))
-            })
+            .unwrap_or_else(|| self.bound.get_arc().unwrap_or_else(|| Arc::clone(&self.corvid)))
+    }
+
+    /// `read` of the runtime [`Self::corvid_runtime`] hands out, without
+    /// cloning it: a compiled agent asks on every call whether its run is
+    /// traced, and two counted clones a call were most of that call's cost.
+    pub(crate) fn with_corvid_runtime<R>(&self, read: impl FnOnce(&Runtime) -> R) -> R {
+        let mut read = Some(read);
+        if let Ok(Some(answer)) = ARM_RUNTIME.try_with(|arm| {
+            arm.borrow().as_deref().map(|runtime| (read.take().expect("read once"))(runtime))
+        }) {
+            return answer;
+        }
+        (read.take().expect("read once"))(self.bound.get().unwrap_or(&self.corvid))
     }
 
     /// Run every later call of this process bound to `record`, what the
@@ -101,9 +159,7 @@ impl BridgeState {
     /// Bind every later call of this process to `change` of the runtime it
     /// runs with now, keeping what an earlier binding gave it.
     fn bind(&self, change: impl FnOnce(&Runtime) -> Runtime) {
-        let mut bound = self.bound.write().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let now = bound.clone().unwrap_or_else(|| Arc::clone(&self.corvid));
-        *bound = Some(Arc::new(change(&now)));
+        self.bound.bind(&self.corvid, change);
     }
 }
 
@@ -210,7 +266,7 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
         corvid: Arc::new(corvid),
-        bound: std::sync::RwLock::new(None),
+        bound: Bound::new(),
     }));
 
     BRIDGE.store(ptr, Ordering::Release);
@@ -276,7 +332,7 @@ pub(crate) fn embedded_start() -> Result<(), String> {
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
         corvid: Arc::new(corvid),
-        bound: std::sync::RwLock::new(None),
+        bound: Bound::new(),
     }));
     match BRIDGE.compare_exchange(
         std::ptr::null_mut(),
@@ -413,6 +469,26 @@ pub fn runtime() -> Arc<Runtime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bound_runtime_is_read_without_a_lock_and_outlives_its_replacement() {
+        let base = Runtime::builder().build();
+        let bound = Bound::new();
+        assert!(bound.get().is_none() && bound.get_arc().is_none());
+
+        bound.bind(&base, |now| now.with_run_progress(crate::run_progress::RunProgress::new("first")));
+        let first = bound.get().unwrap();
+        assert_eq!(first.run_progress().unwrap().run(), "first");
+
+        bound.bind(&base, |now| {
+            assert_eq!(now.run_progress().unwrap().run(), "first", "a binding builds on the one before");
+            now.with_run_progress(crate::run_progress::RunProgress::new("second"))
+        });
+        assert_eq!(bound.get().unwrap().run_progress().unwrap().run(), "second");
+        assert_eq!(bound.get_arc().unwrap().run_progress().unwrap().run(), "second");
+        // A call still reading the runtime it started with reads it whole.
+        assert_eq!(first.run_progress().unwrap().run(), "first");
+    }
 
     #[test]
     fn probe_returns_42() {

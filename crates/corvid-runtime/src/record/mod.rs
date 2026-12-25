@@ -25,6 +25,9 @@ pub struct Recorder {
     /// The program the run is of, as the trace's header names it.
     source_path: Option<String>,
     writer: JsonlTraceWriter,
+    /// The secrets every event it writes has replaced: its tracer's, or
+    /// the environment's for a recorder opened on its own.
+    redaction: crate::redact::RedactionSet,
 }
 
 impl Recorder {
@@ -32,7 +35,7 @@ impl Recorder {
         if !tracer.is_enabled() {
             return None;
         }
-        Some(Self::from_writer(tracer.writer(), tracer.run_id(), schema_writer))
+        Some(Self::from_writer(tracer.writer(), tracer.run_id(), schema_writer, tracer.redaction().clone()))
     }
 
     pub fn open(path: &Path, run_id: impl Into<String>) -> Self {
@@ -44,19 +47,21 @@ impl Recorder {
         run_id: impl Into<String>,
         schema_writer: &'static str,
     ) -> Self {
-        Self::from_writer(writer::JsonlTraceWriter::open(path), run_id, schema_writer)
+        Self::from_writer(writer::JsonlTraceWriter::open(path), run_id, schema_writer, crate::redact::RedactionSet::from_env())
     }
 
     fn from_writer(
         writer: JsonlTraceWriter,
         run_id: impl Into<String>,
         schema_writer: &'static str,
+        redaction: crate::redact::RedactionSet,
     ) -> Self {
         Self {
             run_id: run_id.into(),
             schema_writer,
             source_path: None,
             writer,
+            redaction,
         }
     }
 
@@ -83,22 +88,22 @@ impl Recorder {
             build_commit_sha(),
             self.source_path.clone(),
         );
-        self.writer.append(&event);
+        self.writer.append(&event, &self.redaction);
     }
 
     pub fn emit_seed_read(&self, purpose: &str, value: u64) {
         let event = interception::seed_read(&self.run_id, purpose, value);
-        self.writer.append(&event);
+        self.writer.append(&event, &self.redaction);
     }
 
     pub fn emit_clock_read(&self, source: &str, value: i64) {
         let event = interception::clock_read(&self.run_id, source, value);
-        self.writer.append(&event);
+        self.writer.append(&event, &self.redaction);
     }
 
     pub fn emit_host_event(&self, name: &str, payload: serde_json::Value) {
         let event = interception::host_event(&self.run_id, name, payload);
-        self.writer.append(&event);
+        self.writer.append(&event, &self.redaction);
     }
 }
 
