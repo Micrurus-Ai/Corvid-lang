@@ -129,7 +129,9 @@ pub enum NotNativeReason {
     /// A lambda whose parameter or result types the program does not say:
     /// one bound to a name with no type written.
     LambdaTypeNotWritten,
-    PromptToolsRequireInterpreter,
+    /// A function-calling prompt native code does not run yet, and why
+    /// (`corvid_codegen_cl::prompt_functions_support`).
+    PromptFunctionNotNative { why: String },
     /// A map native code does not hold; `why` names its type and the part
     /// not held (`corvid_codegen_cl::native_map_refusal`).
     UnsupportedMap { why: String },
@@ -267,7 +269,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::UnsupportedMatch { why } => write!(f, "program has {why}; it runs on the interpreter (`corvid run --target interp`)"),
             Self::UnsupportedEquality => write!(f, "comparison of these value types requires the interpreter"),
-            Self::PromptToolsRequireInterpreter => write!(f, "prompt function arguments require the interpreter"),
+            Self::PromptFunctionNotNative { why } => write!(f, "{why}; the auto-dispatcher runs the interpreter tier"),
             Self::PromptTypeNotNative { name, type_name } => write!(
                 f,
                 "prompt `{name}` sends or reads a `{type_name}`, which has no native JSON form; the auto-dispatcher runs the interpreter tier"
@@ -1142,8 +1144,14 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 IrCallKind::Tool { def_id, .. } if !user_tool_is_native(*def_id, context) => {
                     return Err(NotNativeReason::ToolTypeNotNative { name: callee_name.clone() })
                 }
-                IrCallKind::Prompt { .. } if args.iter().any(|arg| matches!(arg.ty, Type::Function { .. })) => {
-                    return Err(NotNativeReason::PromptToolsRequireInterpreter);
+                // A prompt the model may call functions through runs the
+                // runtime's one conversation on both engines; native code
+                // asks codegen's own rule which calls it builds.
+                IrCallKind::Prompt { def_id, .. }
+                    if prompt_function_refusal(*def_id, args, context).is_some() =>
+                {
+                    let why = prompt_function_refusal(*def_id, args, context).expect("checked above");
+                    return Err(NotNativeReason::PromptFunctionNotNative { why });
                 }
                 // A prompt clause native code does not honour sends the
                 // program to the interpreter, by name, never degraded.
@@ -1181,7 +1189,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     // A stream of text is read piece by piece, as text.
                     let reply = corvid_codegen_cl::native_stream_item(&expr.ty).cloned().unwrap_or_else(|| shown(&expr.ty));
                     let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
-                        args.iter().map(|arg| shown(&arg.ty)).find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
+                        // A function is given to the model as a definition,
+                        // not as data; the rule above decided it.
+                        args.iter()
+                            .filter(|arg| !matches!(arg.ty, Type::Function { .. }))
+                            .map(|arg| shown(&arg.ty))
+                            .find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
                     });
                     if let Some(ty) = refused {
                         return Err(NotNativeReason::PromptTypeNotNative {
@@ -1353,6 +1366,13 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             Err(NotNativeReason::HumanBoundaryNotNative)
         }
     }
+}
+
+/// Why native code does not run this function-calling prompt call, if it
+/// does not.
+fn prompt_function_refusal(def_id: corvid_resolve::DefId, args: &[IrExpr], context: ScanContext<'_>) -> Option<String> {
+    let prompt = context.prompts.iter().find(|prompt| prompt.id == def_id)?;
+    corvid_codegen_cl::prompt_functions_support::prompt_functions_refusal(prompt, args, context.types)
 }
 
 #[cfg(test)]
@@ -1662,6 +1682,39 @@ agent main() -> String:
     /// A lambda bound to a name with no type written is native when the
     /// checker fixes its parameter's type from its calls: each argument is
     /// a literal or a name already bound.
+    #[test]
+    fn a_lambda_given_to_a_prompt_in_a_return_is_native() {
+        // The call stands under the `UnwrapGrounded` a returned prompt
+        // answer is read through; the lambda is still lifted.
+        let ir = crate::compile_to_ir(r#"
+prompt adder(question: String, add: (Int, Int) -> Int) -> String:
+    """Answer {question}."""
+
+agent main() -> String:
+    return adder("What is 3 and 3?", (a, b) -> a + b)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A function-calling prompt native code cannot run yet is refused by
+    /// name, saying why.
+    #[test]
+    fn a_function_calling_prompt_native_code_cannot_run_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+calc twice(n: Int) -> Int:
+    return n * 2
+
+prompt helper(question: String, f: (Int) -> Int) -> String:
+    """Answer {question}."""
+
+agent main() -> String:
+    g = twice
+    return helper("Double 2?", g)
+"#).expect("a valid program");
+        let refused = native_ability(&ir).map_err(|refused| refused.to_string()).unwrap_err();
+        assert!(refused.contains("native code passes a prompt its function by name or as a lambda for now"), "{refused}");
+    }
+
     #[test]
     fn a_lambda_bound_without_a_type_is_native_when_its_calls_fix_it() {
         let ir = crate::compile_to_ir(r#"

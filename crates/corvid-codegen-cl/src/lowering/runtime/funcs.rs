@@ -608,6 +608,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// skip the pre-call retain (via `lower_expr`) AND the post-call
     /// release.
     pub agent_borrow_sigs: HashMap<DefId, Vec<corvid_ir::ParamBorrow>>,
+    /// Each agent's parameter names: a function passed to a prompt is
+    /// described to the model by them, as the interpreter describes it.
+    pub agent_param_names: HashMap<DefId, Vec<String>>,
     /// Per-function stack maps accumulated by
     /// `define_function_with_stack_maps` at each compile site.
     /// After `module.finish()` this is read by `emit_stack_map_table`

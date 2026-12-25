@@ -25,9 +25,9 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
-/// The words both engines refuse a function-calling prompt with when it
+/// The words every engine refuses a function-calling prompt with when it
 /// returns anything but `String`.
-pub const MUST_RETURN_STRING: &str = "a function-calling prompt must return String";
+pub use corvid_ast::FUNCTION_PROMPT_MUST_RETURN_STRING as MUST_RETURN_STRING;
 
 /// What stopped a conversation.
 #[derive(Debug)]

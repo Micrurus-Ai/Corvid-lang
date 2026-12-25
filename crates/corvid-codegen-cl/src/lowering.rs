@@ -44,6 +44,7 @@ use expr::*;
 mod stmt;
 use stmt::*;
 mod prompt;
+mod prompt_functions;
 use prompt::*;
 mod agent;
 use agent::*;
@@ -205,6 +206,7 @@ pub(crate) fn lower_file(
         if let Some(sig) = &agent.borrow_sig {
             runtime.agent_borrow_sigs.insert(agent.id, sig.clone());
         }
+        runtime.agent_param_names.insert(agent.id, agent.params.iter().map(|param| param.name.clone()).collect());
     }
 
     // Emit per-type metadata in dependency order:

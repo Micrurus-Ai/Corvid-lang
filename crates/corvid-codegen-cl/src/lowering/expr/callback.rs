@@ -9,7 +9,7 @@ use super::*;
 /// (docs/proposals/function-values-in-native-code.md): each counted
 /// argument is given, so the code behind the value releases it or passes
 /// it on; a counted result is given back; the value itself is lent.
-pub(super) fn signature(module: &ObjectModule, ty: &Type, span: Span) -> Result<Signature, CodegenError> {
+pub(in crate::lowering) fn signature(module: &ObjectModule, ty: &Type, span: Span) -> Result<Signature, CodegenError> {
     let Type::Function { params, ret, .. } = ty else {
         return Err(CodegenError::cranelift("a function value's type is not a function type", span));
     };

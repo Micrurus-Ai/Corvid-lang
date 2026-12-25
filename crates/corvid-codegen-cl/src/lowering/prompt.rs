@@ -301,6 +301,11 @@ pub(super) fn lower_prompt_call(
             span,
         ));
     }
+    // A prompt the model may call functions through: which calls native
+    // code builds is decided once, with the driver's check.
+    if let Some(why) = crate::prompt_functions_support::prompt_functions_refusal(&prompt, args, &declared_types) {
+        return Err(CodegenError::not_supported(why, span));
+    }
     if prompt.params.len() != args.len() {
         return Err(CodegenError::cranelift(
             format!(
@@ -373,6 +378,13 @@ pub(super) fn lower_prompt_call(
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
     let mut arg_json: Vec<ClValue> = Vec::with_capacity(args.len());
     for (arg, value) in args.iter().zip(&arg_vals) {
+        // A function is given to the model as a definition, not as data:
+        // its trace argument is the interpreter's placeholder.
+        if matches!(arg.ty, Type::Function { .. }) {
+            let placeholder = super::prompt_functions::trace_placeholder(&arg.ty);
+            arg_json.push(emit_string_const(builder, module, runtime, &placeholder, arg.span)?);
+            continue;
+        }
         let shown = match &arg.ty {
             Type::Grounded(inner) => inner.as_ref(),
             other => other,
@@ -800,6 +812,8 @@ pub(super) fn lower_prompt_call(
         let stream = builder.inst_results(call)[0];
         builder.ins().stack_store(stream, payload_slot, 0);
     } else {
+    let (function_table, function_count) =
+        super::prompt_functions::lower_table(builder, module, runtime, &prompt, args, &arg_vals, span)?;
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -842,6 +856,8 @@ pub(super) fn lower_prompt_call(
             escalate,
             min_confidence,
             items_answer,
+            function_table,
+            function_count,
         ],
     );
     }
