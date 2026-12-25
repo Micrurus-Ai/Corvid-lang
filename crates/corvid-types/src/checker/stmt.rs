@@ -26,10 +26,11 @@ impl<'a> Checker<'a> {
     fn check_statements(&mut self, b: &Block, single: Option<&std::collections::HashSet<corvid_resolve::LocalId>>) {
         // Save approval-stack depth so approvals don't leak out of this block.
         let saved_depth = self.approvals.len();
-        for stmt in &b.stmts {
+        for (i, stmt) in b.stmts.iter().enumerate() {
             if let Some(single) = single {
                 self.record_constant(stmt, single);
             }
+            self.note_bound_lambda_params(stmt, &b.stmts[i + 1..]);
             self.check_stmt(stmt);
         }
         self.approvals.truncate(saved_depth);
@@ -68,8 +69,16 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let explicit_ty = ty.as_ref().map(|t| self.type_ref_to_type(t));
-                let value_ty = self.check_expr_as(value, explicit_ty.as_ref());
+                // A local with a written function type, `f: (Int) -> Int =
+                // fn (n) -> lookup(n)`, may hold a function that does
+                // things: it is in the body that wrote the lambda, where
+                // its calls count, as an unwritten type would be. When it
+                // does, its type says so from here on, so it goes nowhere a
+                // function type promises none.
+                let admitting_ty = explicit_ty.as_ref().map(Type::admitting_function_effects);
+                let value_ty = self.check_expr_as(value, admitting_ty.as_ref());
                 let local_ty = match ty {
+                    Some(_) if value_ty.holds_function_with_effects() => admitting_ty.expect("explicit let type already computed"),
                     Some(_) => explicit_ty.expect("explicit let type already computed"),
                     None => value_ty.clone(),
                 };

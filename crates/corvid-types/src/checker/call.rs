@@ -476,7 +476,8 @@ impl<'a> Checker<'a> {
         // A test's direct call to an action is checked against the inputs
         // a server reads, without the `Caller` it fills in.
         if !self.check_test_action_call(agent, name, args, span) {
-            self.check_args_against_params(name, &agent.params, args);
+            let admit_effects = self.agent_takes_functions_that_do_things(agent);
+            self.check_args_typed(name, &agent.params, args, None, admit_effects);
         }
         // Tainted methods TM-1: a branch an untrusted value chose may not
         // reach an approval-requiring call through an agent it calls.
@@ -1597,6 +1598,20 @@ impl<'a> Checker<'a> {
         _accepts_tainted: bool,
         declared_in: Option<&corvid_resolve::ResolvedModule>,
     ) -> Vec<Type> {
+        self.check_args_typed(callee_name, params, args, declared_in, false)
+    }
+
+    /// [`Self::check_args_collecting_types`], where `admit_effects` reads
+    /// each parameter as taking a function value with effects: the
+    /// parameters of an agent that declares no limits of its own.
+    pub(super) fn check_args_typed(
+        &mut self,
+        callee_name: &str,
+        params: &[Param],
+        args: &[Expr],
+        declared_in: Option<&corvid_resolve::ResolvedModule>,
+        admit_effects: bool,
+    ) -> Vec<Type> {
         if params.len() != args.len() {
             self.errors.push(TypeError::new(
                 TypeErrorKind::ArityMismatch {
@@ -1613,7 +1628,10 @@ impl<'a> Checker<'a> {
                 if declared_in.is_none() {
                     self.check_constant_argument(callee_name, param, arg);
                 }
-                let param_ty = self.signature_type(&param.ty, declared_in);
+                let mut param_ty = self.signature_type(&param.ty, declared_in);
+                if admit_effects {
+                    param_ty = param_ty.admitting_function_effects();
+                }
                 let arg_ty = self.check_expr_as(arg, Some(&param_ty));
                 // `Tainted<T>` where `T` is expected is type-compatible
                 // for arg-checking purposes: the taint SINK rule (in

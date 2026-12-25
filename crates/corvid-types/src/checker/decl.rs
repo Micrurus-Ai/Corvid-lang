@@ -25,6 +25,19 @@ impl<'a> Checker<'a> {
     pub(super) fn check_agent(&mut self, a: &AgentDecl) {
         // Bind parameter types.
         self.bind_params(&a.params);
+        // An agent with no limits of its own takes a function that does
+        // things, and its parameter says so, so it is not handed on to one
+        // that is limited (`function_effects.rs`).
+        if self.agent_takes_functions_that_do_things(a) {
+            for p in &a.params {
+                if let Some(Binding::Local(local_id)) = self.bindings.get(&p.name.span) {
+                    if let Some(ty) = self.local_types.get(local_id) {
+                        let admitting = ty.admitting_function_effects();
+                        self.local_types.insert(*local_id, admitting);
+                    }
+                }
+            }
+        }
 
         if a.extern_abi.is_some() {
             self.check_extern_c_signature(a);
