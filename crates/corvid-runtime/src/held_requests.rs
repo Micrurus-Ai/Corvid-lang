@@ -341,6 +341,11 @@ fn delete_kept(dir: &Path, names: &[String]) {
 
 fn open_store(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path).map_err(|error| format!("open `{}`: {error}", path.display()))?;
+    // Two runners serving the same request open the store at once. The
+    // store is made, and brought up to date, by one of them at a time, in
+    // one transaction: the one that waits finds it made, never half made.
+    conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|error| format!("open `{}`: {error}", path.display()))?;
+    conn.execute_batch("begin immediate").map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
     conn.execute_batch(
         "create table if not exists held_requests (
                  approval_id text primary key,
@@ -374,6 +379,7 @@ fn open_store(path: &Path) -> Result<Connection, String> {
         conn.execute_batch("alter table held_requests add column record_key text")
             .map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
     }
+    conn.execute_batch("commit").map_err(|error| format!("prepare `{}`: {error}", path.display()))?;
     Ok(conn)
 }
 
@@ -442,6 +448,28 @@ pub fn unholdable_entry_points(ir: &corvid_ir::IrFile) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+
+    /// Two processes that open a new store at the same moment, as two
+    /// runners serving the same request do, both open it: the one that
+    /// comes second finds the store made, never a half-made one.
+    #[test]
+    fn a_new_store_opened_at_once_from_many_places_opens_in_every_one() {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("held_requests.sqlite");
+            let start = std::sync::Barrier::new(8);
+            std::thread::scope(|scope| {
+                let opened: Vec<_> = (0..8).map(|_| scope.spawn(|| {
+                    start.wait();
+                    open_store(&path).map(|_| ())
+                })).collect();
+                for opened in opened {
+                    assert_eq!(opened.join().unwrap(), Ok(()));
+                }
+            });
+        }
+    }
+
     use super::*;
 
     #[test]
