@@ -1567,6 +1567,7 @@ impl<'a> Checker<'a> {
                 Decl::Type(t) => {
                     self.check_field_refinements(t, |_, _| None);
                     self.check_field_names(t);
+                    self.check_variant_statuses(t);
                 }
                 Decl::Table(t) => {
                     self.check_table(t);
@@ -1743,6 +1744,8 @@ mod ranked_boundaries;
 mod response_boundaries;
 mod currency;
 mod page_language;
+mod variant_status;
+pub use variant_status::STATUS_OF_A_RETURNED_ERROR;
 mod time;
 mod form;
 mod live;

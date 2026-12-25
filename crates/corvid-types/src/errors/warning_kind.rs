@@ -63,6 +63,13 @@ pub enum TypeWarningKind {
     /// own leaves a screen reader to guess the voice. A warning, not an
     /// error, for the period `docs/stability.md` gives.
     PagesSayNoLanguage { server: String },
+    /// An error variant written with `@status(code)`. No server answers a
+    /// returned error with that status yet: both answer it with the status
+    /// every returned error gets, so an author who wrote `@status(404)`
+    /// would otherwise believe callers see a `404`. A warning, not an
+    /// error, for the period `docs/stability.md` gives; it goes away when
+    /// the servers answer `@status`.
+    VariantStatusNotAnswered { type_name: String, variant: String, status: u64, answered: u16 },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -114,6 +121,7 @@ impl TypeWarningKind {
             Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
+            Self::VariantStatusNotAnswered { .. } => "W0703",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
             Self::ReviewerRuleMissing { .. } => "W0102",
@@ -212,6 +220,9 @@ impl TypeWarningKind {
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
+            Self::VariantStatusNotAnswered { type_name, variant, status, answered } => format!(
+                "no server answers with `@status({status})` yet: a route or action that returns `{type_name}.{variant}` as its error is answered {answered}, not {status}"
+            ),
             Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
                 let amount = amount.as_ref().map_or_else(|| "this amount".to_string(), |amount| format!("`{amount}`"));
                 let shows = match digits {
@@ -283,6 +294,9 @@ impl TypeWarningKind {
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),
+            Self::VariantStatusNotAnswered { answered, .. } => Some(format!(
+                "a caller tells which error it was from the answer's body, `{{\"tag\": \"err\", \"err\": ...}}`, which is sent with {answered}. The application contract keeps the `@status`, so it takes effect when servers answer it; remove it if you do not want that"
+            )),
             Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
                 let amount = amount.clone().unwrap_or_else(|| "(...)".to_string());
                 Some(match digits {
