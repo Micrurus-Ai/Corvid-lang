@@ -115,9 +115,15 @@ mod tests {
     use crate::queue_approver::{request_identity, ApprovalQueuePolicy, ApprovalRequester};
 
     fn approver(queue: &Arc<ApprovalQueueRuntime>) -> QueueApprover {
+        approver_naming_none(queue, "hana", "tenant-blue")
+            .for_request(request_identity("POST /payouts", "hana", &[serde_json::json!({ "id": 1 })]))
+    }
+
+    /// An approver for `person` in `tenant` that names no request.
+    fn approver_naming_none(queue: &Arc<ApprovalQueueRuntime>, person: &str, tenant: &str) -> QueueApprover {
         QueueApprover::new(
             queue.clone(),
-            ApprovalRequester { actor_id: "hana".into(), tenant_id: "tenant-blue".into() },
+            ApprovalRequester { actor_id: person.into(), tenant_id: tenant.into() },
             ApprovalQueuePolicy {
                 route: "POST /payouts".into(),
                 required_role: "manager".into(),
@@ -128,7 +134,47 @@ mod tests {
                 irreversible: true,
             },
         )
-        .for_request(request_identity("POST /payouts", "hana", &[serde_json::json!({ "id": 1 })]))
+    }
+
+    /// A request joins only the approval that waits for the same request,
+    /// from the same person, in the same tenant. A different input, a
+    /// different person, another tenant, or no request named joins
+    /// nothing, runs, and leaves the waiting approval as it was.
+    #[tokio::test]
+    async fn only_the_same_request_from_the_same_person_and_tenant_joins() {
+        let queue = Arc::new(ApprovalQueueRuntime::open_in_memory().unwrap());
+        let runner = Arc::new(ApprovalDecider::alone().unwrap());
+        let approver_for = |person: &str, tenant: &str, input: serde_json::Value| {
+            approver_naming_none(&queue, person, tenant).for_request(request_identity("POST /payouts", person, &[input]))
+        };
+        let first = approver_for("hana", "tenant-blue", serde_json::json!({ "id": 7 }));
+        let RunStart::Run(Some(running)) = start(&first, &runner, None) else { panic!("nothing waits yet, so it runs") };
+        let req = ApprovalRequest { label: "CheckAccount".into(), args: vec![] };
+        let Err(RuntimeError::ApprovalQueued { approval_id }) = first.approve(&req).await else { panic!("queued") };
+        drop(running);
+
+        match start(&approver_for("hana", "tenant-blue", serde_json::json!({ "id": 7 })), &runner, None) {
+            RunStart::Stop(RuntimeError::ApprovalQueued { approval_id: joined }) => assert_eq!(joined, approval_id),
+            other => panic!("the same request joins the one that waits: {other:?}"),
+        }
+        assert_eq!(queue.asked_again(&approval_id).unwrap(), 1);
+
+        for (person, tenant, id, case) in [
+            ("hana", "tenant-blue", 8, "a different request"),
+            ("mo", "tenant-blue", 7, "a different person"),
+            ("hana", "tenant-green", 7, "another tenant"),
+        ] {
+            match start(&approver_for(person, tenant, serde_json::json!({ "id": id })), &runner, None) {
+                RunStart::Run(Some(running)) => drop(running),
+                other => panic!("{case} joins nothing and runs: {other:?}"),
+            }
+        }
+        assert!(
+            matches!(start(&approver_naming_none(&queue, "hana", "tenant-blue"), &runner, None), RunStart::Run(None)),
+            "no request named, nothing to join"
+        );
+        assert_eq!(queue.asked_again(&approval_id).unwrap(), 1, "a request that did not join changes nothing");
+        assert_eq!(queue.runs_in_progress().unwrap(), 0);
     }
 
     /// Two of the same request at once: the first runs, the second waits;

@@ -130,24 +130,6 @@ impl QueueApprover {
         self
     }
 
-    /// Before the run starts: if the request this approver is for already
-    /// waits for approval, join it as this requester asking again, and
-    /// return the `ApprovalQueued` its run would have stopped with, so the
-    /// server answers it without running anything. `None` when it does not
-    /// wait, or when this approver names no request. The identity is the
-    /// one the `approve` joins by: it names the request, never the
-    /// approval's label, so it is the same text before the run as at any
-    /// of its steps.
-    pub fn join_waiting(&self) -> Option<RuntimeError> {
-        let request = self.request.as_deref()?;
-        let trace_id = format!("serve-trace-{}", self.mint_approval_id());
-        match self.queue.join_waiting(&self.requester.tenant_id, &self.requester.actor_id, request, &trace_id) {
-            Ok(Some(record)) => Some(RuntimeError::ApprovalQueued { approval_id: record.id }),
-            Ok(None) => None,
-            Err(e) => Some(RuntimeError::ApprovalFailed(format!("approval queue join failed: {e}"))),
-        }
-    }
-
     /// The queue, the requester and the request this approver is for, to
     /// reserve the request's run (`crate::request_run`); `None` when it
     /// names no request.
@@ -355,39 +337,5 @@ mod tests {
             }
         }
         assert_eq!(ids.len(), 50);
-    }
-
-    /// Before its run, a request finds the approval of the same request
-    /// that waits, and joins it as asking again; a different input, a
-    /// different person or another tenant is not joined, and nothing
-    /// changes.
-    #[tokio::test]
-    async fn a_request_joins_the_same_request_that_waits_before_it_runs() {
-        let queue = fresh_queue();
-        let approver_for = |person: &str, tenant: &str, input: serde_json::Value| {
-            QueueApprover::new(
-                queue.clone(),
-                ApprovalRequester { actor_id: person.into(), tenant_id: tenant.into() },
-                policy(),
-            )
-            .for_request(request_identity("POST /messages", person, &[input]))
-        };
-        let first = approver_for("hana", "tenant-blue", serde_json::json!({ "id": 7 }));
-        assert!(first.join_waiting().is_none(), "nothing waits yet");
-        let req = ApprovalRequest { label: "Send".to_string(), args: vec![] };
-        let Err(RuntimeError::ApprovalQueued { approval_id }) = first.approve(&req).await else { panic!("queued") };
-
-        let again = approver_for("hana", "tenant-blue", serde_json::json!({ "id": 7 }));
-        match again.join_waiting() {
-            Some(RuntimeError::ApprovalQueued { approval_id: joined }) => assert_eq!(joined, approval_id),
-            other => panic!("the same request joins the one that waits: {other:?}"),
-        }
-        assert_eq!(queue.asked_again(&approval_id).unwrap(), 1);
-
-        assert!(approver_for("hana", "tenant-blue", serde_json::json!({ "id": 8 })).join_waiting().is_none());
-        assert!(approver_for("mo", "tenant-blue", serde_json::json!({ "id": 7 })).join_waiting().is_none());
-        assert!(approver_for("hana", "tenant-green", serde_json::json!({ "id": 7 })).join_waiting().is_none());
-        assert!(QueueApprover::new(queue.clone(), ApprovalRequester { actor_id: "hana".into(), tenant_id: "tenant-blue".into() }, policy()).join_waiting().is_none(), "no request named, nothing to join");
-        assert_eq!(queue.asked_again(&approval_id).unwrap(), 1, "a request that did not join changes nothing");
     }
 }
