@@ -89,8 +89,10 @@ pub enum TypeWarningKind {
     /// approve each such call, and with no approval policy nobody can, so
     /// every call is refused when it runs. A warning for the period
     /// `docs/stability.md` gives, since such a program compiled before,
-    /// then an error.
-    UntrustedMcpCallWithoutApproval { subject: String, server: String, tool: Option<String> },
+    /// then an error. `servers` are the untrusted servers the call can
+    /// reach: the one it names, or, when it names its server only when it
+    /// runs (`named_at_run_time`), every server corvid.toml does not trust.
+    UntrustedMcpCallWithoutApproval { subject: String, servers: Vec<String>, named_at_run_time: bool, tool: Option<String> },
 }
 
 impl TypeWarningKind {
@@ -190,14 +192,22 @@ impl TypeWarningKind {
                 };
                 format!("{subject} can ask for {named}, and does not say whether one person may approve every step")
             }
-            Self::UntrustedMcpCallWithoutApproval { subject, server, tool } => {
-                let call = match tool {
-                    Some(tool) => format!("the tool `{tool}` on MCP server `{server}`"),
-                    None => format!("a tool on MCP server `{server}`"),
+            Self::UntrustedMcpCallWithoutApproval { subject, servers, named_at_run_time, tool } => {
+                let tool = match tool {
+                    Some(tool) => format!("the tool `{tool}`"),
+                    None => "a tool".to_string(),
                 };
-                format!(
-                    "{subject} calls {call}, which corvid.toml does not trust, so each call needs a person's approval; {subject} has no `@approval(...)`, so nobody can give it and the call is refused every time"
-                )
+                if *named_at_run_time {
+                    let names = servers.iter().map(|server| format!("`{server}`")).collect::<Vec<_>>().join(", ");
+                    format!(
+                        "{subject} calls {tool} on an MCP server named when it runs, which may be one corvid.toml does not trust ({names}), so such a call needs a person's approval; {subject} has no `@approval(...)`, so nobody can give it and such a call is refused every time"
+                    )
+                } else {
+                    let server = servers.join(", ");
+                    format!(
+                        "{subject} calls {tool} on MCP server `{server}`, which corvid.toml does not trust, so each call needs a person's approval; {subject} has no `@approval(...)`, so nobody can give it and the call is refused every time"
+                    )
+                }
             }
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
@@ -259,9 +269,17 @@ impl TypeWarningKind {
             Self::ReviewerRuleMissing { .. } => Some(
                 "add `reviewers: different` (each step by a different person) or `reviewers: may_repeat` (one person may approve them all) to its `@approval`. Without it the program still compiles for now, as `may_repeat`; it will stop compiling in a later release. Where the steps are `approve` statements, `corvid fmt` adds `reviewers: may_repeat`".into(),
             ),
-            Self::UntrustedMcpCallWithoutApproval { server, .. } => Some(format!(
-                "add `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before it, so a reviewer can approve the call; or, if the server may be called with no person deciding, write `trust = \"autonomous\"` under `[mcp.servers.{server}]` in corvid.toml. This compiles for now and will stop compiling in a later release"
-            )),
+            Self::UntrustedMcpCallWithoutApproval { servers, named_at_run_time, .. } => {
+                let tables = servers.iter().map(|server| format!("`[mcp.servers.{server}]`")).collect::<Vec<_>>().join(", ");
+                let trust = if *named_at_run_time {
+                    format!("if every server it may name may be called with no person deciding, write `trust = \"autonomous\"` under each of {tables} in corvid.toml")
+                } else {
+                    format!("if the server may be called with no person deciding, write `trust = \"autonomous\"` under {tables} in corvid.toml")
+                };
+                Some(format!(
+                    "add `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before it, so a reviewer can approve the call; or, {trust}. This compiles for now and will stop compiling in a later release"
+                ))
+            }
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),

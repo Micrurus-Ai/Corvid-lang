@@ -12,11 +12,10 @@
 //! as two. It also gathers the roles the reachable statements name with
 //! `by`, for the checker to check as it checks the policy's role.
 //!
-//! An `approve` written in another module is not counted here yet, as
-//! `block_reaches_approval` (`decl.rs`) does not follow a call into one.
-//!
-//! `block_reaches_approval` answers only whether any `approve` is
-//! reachable; this answers how many steps, which ones, and which roles they
+//! An `approve` written in an imported module counts as one written in the
+//! entry point's own file: the request stops at it just the same. This is
+//! the one walk that answers whether an entry point can reach an `approve`
+//! at all (`approves`), how many steps, which ones, and which roles they
 //! name.
 
 use super::runtime_approvals::{AskedByRuntime, Place};
@@ -33,9 +32,13 @@ pub(super) struct ApprovalSteps {
     pub(super) count: usize,
     /// The label of each reachable step, in the order found, once.
     pub(super) labels: Vec<String>,
+    /// Whether it can reach an `approve` statement, in its own file or in
+    /// a module it imports.
+    pub(super) approves: bool,
     /// The roles reachable statements name with `by`, each with the span
-    /// of its statement.
-    pub(super) by: Vec<(String, Span)>,
+    /// of its statement, or `None` for a statement in an imported module,
+    /// whose span is not in the file being checked.
+    pub(super) by: Vec<(String, Option<Span>)>,
     /// The steps the runtime asks for itself, in the order found, once.
     pub(super) asked_by_runtime: Vec<AskedByRuntime>,
 }
@@ -43,6 +46,7 @@ pub(super) struct ApprovalSteps {
 impl ApprovalSteps {
     fn add(&mut self, other: ApprovalSteps) {
         self.count = (self.count + other.count).min(2);
+        self.approves |= other.approves;
         for label in other.labels {
             if !self.labels.contains(&label) {
                 self.labels.push(label);
@@ -105,13 +109,15 @@ impl<'a> Walk<'_, 'a> {
         let mut steps = ApprovalSteps::default();
         for stmt in statements {
             match stmt {
-                // An `approve` of the file being checked; see the module
-                // comment for one in another module.
-                Stmt::Approve { action, by, span } if matches!(place, Place::Root) => {
+                // An `approve` of the file being checked, or of a module
+                // it imports: the request stops at either.
+                Stmt::Approve { action, by, span } => {
+                    let at = matches!(place, Place::Root).then_some(*span);
                     steps.add(ApprovalSteps {
                         count: 1,
+                        approves: true,
                         labels: label_of(action).into_iter().collect(),
-                        by: by.iter().map(|role| (role.clone(), *span)).collect(),
+                        by: by.iter().map(|role| (role.clone(), at)).collect(),
                         asked_by_runtime: Vec::new(),
                     });
                 }
@@ -137,7 +143,13 @@ impl<'a> Walk<'_, 'a> {
             Expr::Call { callee, args, .. } => {
                 let mut steps = ApprovalSteps::default();
                 if let Some(asked) = self.checker.asked_by_runtime(callee, args, place) {
-                    steps.add(ApprovalSteps { count: 1, labels: vec![asked.label()], by: Vec::new(), asked_by_runtime: vec![asked] });
+                    steps.add(ApprovalSteps {
+                        count: 1,
+                        approves: false,
+                        labels: vec![asked.label()],
+                        by: Vec::new(),
+                        asked_by_runtime: vec![asked],
+                    });
                 }
                 if let Some(agent) = self.called_agent(callee, place) {
                     steps.add(self.agent(agent));

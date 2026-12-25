@@ -112,3 +112,117 @@ fn a_confidence_gated_tool_is_a_step_too() {
     let without = check_with_config(&program("", "    found = guess(q)"), &config());
     assert!(without.errors.is_empty() && without.warnings.iter().all(|warning| warning.kind.code() != "W0103"), "{:?}", without.warnings);
 }
+
+// A server named when the program runs (readiness 383). Which server the
+// name picks cannot be known when checking, and assuming a trusted one
+// would be trust nobody declared, so the call counts as one that may ask
+// whenever corvid.toml declares a server it does not trust.
+
+const PICKED_AT_RUN_TIME: &str = "    found = mcp_call(q, \"lookup\", \"{}\")";
+
+#[test]
+fn a_server_named_at_run_time_is_the_step_an_approval_policy_is_for() {
+    let checked = check_with_config(&program(POLICY, PICKED_AT_RUN_TIME), &config());
+    assert!(checked.errors.is_empty(), "no E0108: {:?}", codes(&checked));
+    assert!(warned(&checked, "W0103").is_empty(), "{:?}", checked.warnings);
+}
+
+#[test]
+fn a_server_named_at_run_time_with_no_approval_policy_is_warned_with_the_servers_it_may_reach() {
+    let checked = check_with_config(&program("", PICKED_AT_RUN_TIME), &config());
+    assert!(checked.errors.is_empty(), "it compiles, as it did: {:?}", codes(&checked));
+    assert_eq!(
+        warned(&checked, "W0103"),
+        ["action `look_up` calls the tool `lookup` on an MCP server named when it runs, which may be one corvid.toml does not trust (`search`), so such a call needs a person's approval; action `look_up` has no `@approval(...)`, so nobody can give it and such a call is refused every time"],
+    );
+    let warning = checked.warnings.iter().find(|warning| warning.kind.code() == "W0103").unwrap();
+    let hint = warning.kind.hint().unwrap();
+    assert!(hint.contains("every server it may name") && hint.contains("`[mcp.servers.search]`"), "{hint}");
+}
+
+#[test]
+fn a_server_named_at_run_time_asks_nothing_when_every_declared_server_is_trusted() {
+    let trusted: crate::config::CorvidConfig =
+        toml::from_str("[mcp.servers.notes]\ncommand = [\"notes-server\"]\ntrust = \"autonomous\"\n").unwrap();
+    let with_policy = check_with_config(&program(POLICY, PICKED_AT_RUN_TIME), &trusted);
+    assert!(codes(&with_policy).iter().any(|error| error.starts_with("[E0108]")), "{:?}", codes(&with_policy));
+    let without = check_with_config(&program("", PICKED_AT_RUN_TIME), &trusted);
+    assert!(without.errors.is_empty() && warned(&without, "W0103").is_empty(), "{:?} {:?}", codes(&without), without.warnings);
+}
+
+#[test]
+fn a_server_named_at_run_time_and_an_approve_are_two_steps() {
+    let checked = check_with_config(&program(POLICY, &format!("    approve LookUp(q)\n{PICKED_AT_RUN_TIME}")), &config());
+    assert!(checked.errors.is_empty(), "{:?}", codes(&checked));
+    let warnings = warned(&checked, "W0102");
+    assert!(warnings.len() == 1 && warnings[0].contains("LookUp, mcp:...:lookup"), "{:?}", checked.warnings);
+}
+
+// An `approve` written in an imported module (readiness 383) is a step of
+// the entry point that reaches it, as one written in its own file is.
+
+fn check_importing(review: &str, root: &str) -> Checked {
+    let modules = super::module_resolution_from_source("./review", "review", review, Default::default(), &[]);
+    let tokens = lex(root).expect("lex failed");
+    let (file, perr) = parse_file(&tokens);
+    assert!(perr.is_empty(), "parse errors: {perr:?}");
+    let resolved = resolve(&file);
+    assert!(resolved.errors.is_empty(), "resolve errors: {:?}", resolved.errors);
+    crate::typecheck_with_config_and_modules(&file, &resolved, Some(&config()), &modules)
+}
+
+fn importing_program(policy: &str, body: &str) -> String {
+    format!(
+        r#"import "./review" as review
+
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        editor: "board.edit"
+        reviewer: "approvals.decide"
+
+tool mcp_call(server_name: String, tool_name: String, args_json: String) -> Result<String, String>
+
+{policy}
+action refund(id: String) -> String requires permission("board.edit"):
+{body}
+    return review.sign_off(id)
+"#
+    )
+}
+
+const REVIEW: &str = "public agent sign_off(id: String) -> String:\n    approve Refund(id)\n    return id\n";
+
+#[test]
+fn an_approve_in_an_imported_module_is_the_step_an_approval_policy_is_for() {
+    let checked = check_importing(REVIEW, &importing_program(POLICY, "    pass"));
+    assert!(checked.errors.is_empty(), "no E0108: {:?}", codes(&checked));
+    let missing = check_importing(REVIEW, &importing_program("", "    pass"));
+    assert!(
+        codes(&missing).iter().any(|error| error.starts_with("[E0108]") && error.contains("can reach an `approve`")),
+        "an imported `approve` needs a policy as one written here does: {:?}",
+        codes(&missing)
+    );
+}
+
+#[test]
+fn an_approve_in_an_imported_module_counts_toward_the_reviewer_rule() {
+    let checked = check_importing(REVIEW, &importing_program(POLICY, "    found = mcp_call(\"search\", \"lookup\", id)"));
+    assert!(checked.errors.is_empty(), "{:?}", codes(&checked));
+    let warnings = warned(&checked, "W0102");
+    assert!(warnings.len() == 1 && warnings[0].contains("mcp:search:lookup, Refund"), "{:?}", checked.warnings);
+}
+
+#[test]
+fn a_role_an_imported_approve_names_must_be_declared() {
+    let review = "public agent sign_off(id: String) -> String:\n    approve Refund(id) by \"treasury\"\n    return id\n";
+    let checked = check_importing(review, &importing_program(POLICY, "    pass"));
+    assert!(
+        codes(&checked).iter().any(|error| error.contains("an `approve` in an imported module that action `refund` can reach names the reviewer role `treasury`")),
+        "{:?}",
+        codes(&checked)
+    );
+}

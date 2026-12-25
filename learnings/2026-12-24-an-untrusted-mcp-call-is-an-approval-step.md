@@ -13,4 +13,4 @@ action look_up(q: String) -> Result<String, String> requires permission("board.e
 - The action needs no `approve` of its own. Served, the request waits as `mcp:search:lookup`, and one reviewer's yes runs it.
 - An `approve` plus such a call are two steps, so `@approval` must say `reviewers:` (warning `W0102`). A confidence-gated tool counts as a step too.
 - An action or route with no `@approval` that can reach such a call is warned (`W0103`): nobody can approve it, so the call is refused every time. Add `@approval(...)`, or write `trust = "autonomous"` under the server. It becomes an error after the stability period.
-- A server named at run time, not with a literal, is not counted. A server `corvid.toml` does not declare asks nothing, so it is not a step.
+- A server named at run time, not with a literal, counts whenever `corvid.toml` declares a server it does not trust (see `2026-12-25-a-server-named-at-run-time-is-counted.md`). A server `corvid.toml` does not declare asks nothing, so it is not a step.
