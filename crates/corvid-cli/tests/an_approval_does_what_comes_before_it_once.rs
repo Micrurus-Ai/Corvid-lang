@@ -88,8 +88,13 @@ fn corvid(dir: &Path, args: &[&str]) {
 }
 
 fn desk(built: bool) -> Desk {
+    desk_of(built, LEDGER)
+}
+
+/// A desk running `program` in place of the ledger.
+fn desk_of(built: bool, program: &str) -> Desk {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("main.cor"), LEDGER).unwrap();
+    std::fs::write(dir.path().join("main.cor"), program).unwrap();
     corvid(dir.path(), &["migrate", "plan", "main.cor"]);
     corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
     let data = dir.path().join("state");
@@ -246,5 +251,52 @@ fn work_before_an_approved_step_that_would_now_differ_is_refused() {
         assert_eq!((status, &refused["error"], &refused["approval_status"]), (409, &json!("work_before_approval_changed"), &json!("pending")), "{refused}");
         assert!(refused["detail"].as_str().is_some_and(|detail| detail.contains("before `CheckAccount`") && detail.contains("`Ledger.add`")), "{refused}");
         assert_eq!(desk.rows(), json!(1), "nothing ran");
+    }
+}
+
+/// Whether a built server reserves a request's run when it starts, so the
+/// same request sent at the same moment waits and joins it. The built
+/// server's half is open (readiness item 371); until it lands, the test
+/// below runs on `corvid serve` only.
+const BUILT_SERVER_RESERVES_A_RUN: bool = false;
+
+/// The ledger, with work before its first `approve` that takes long enough
+/// for two requests sent together to both be doing it.
+fn slow_ledger() -> String {
+    let slow = "    turns = 0\n    while turns < 200000:\n        turns = turns + 1\n    seen = Ledger.all().count()\n";
+    let program = LEDGER.replace("\r\n", "\n");
+    assert!(program.contains("    seen = Ledger.all().count()\n"));
+    program.replace("    seen = Ledger.all().count()\n", slow)
+}
+
+/// Two of the same request sent at the same moment, before either waits
+/// for approval: one runs, the other waits for it and joins the approval it
+/// reaches. The row before the `approve` is written once, and both are
+/// answered with the same approval. Before, both passed the check for a
+/// waiting approval, both wrote the row, and only at the `approve` did the
+/// second join the first (readiness item 371).
+#[test]
+fn the_same_request_sent_at_once_does_its_work_before_the_approval_once() {
+    let program = slow_ledger();
+    for built in servers().into_iter().filter(|built| !built || BUILT_SERVER_RESERVES_A_RUN) {
+        let desk = desk_of(built, &program);
+        let start = std::sync::Barrier::new(2);
+        let (first, second) = std::thread::scope(|scope| {
+            let ask = || {
+                start.wait();
+                desk.send("POST", "/payouts", r#"{"id":1}"#, &desk.helper)
+            };
+            let first = scope.spawn(ask);
+            let second = scope.spawn(ask);
+            (first.join().unwrap(), second.join().unwrap())
+        });
+        assert_eq!((first.0, second.0), (202, 202), "{} / {}", first.1, second.1);
+        assert_eq!(first.1["approval_id"], second.1["approval_id"], "both are answered with one approval");
+        assert_eq!(desk.rows(), json!(1), "the work before the approval is done once");
+        assert_eq!(desk.records(), 1, "only the request that ran keeps a record");
+        let id = first.1["approval_id"].as_str().unwrap().to_string();
+        let (status, approved) = desk.approve(&id);
+        assert_eq!(status, 202, "{approved}");
+        assert_eq!(desk.rows(), json!(2), "approving runs from the one record");
     }
 }
