@@ -96,11 +96,7 @@ impl BridgeState {
         }) {
             return answer;
         }
-        // The bound runtime is cloned out of the lock, so `read` runs with
-        // no lock held; unbound, as in every program that serves nothing,
-        // nothing is cloned.
-        let bound = self.bound.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-        (read.take().expect("read once"))(bound.as_deref().unwrap_or(&self.corvid))
+        (read.take().expect("read once"))(self.bound.get().unwrap_or(&self.corvid))
     }
 
     /// Run every later call of this process bound to `record`, what the
