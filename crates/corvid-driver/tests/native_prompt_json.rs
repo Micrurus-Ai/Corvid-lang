@@ -206,6 +206,65 @@ async fn repairs_follow_with_repair_on_both_tiers() {
     assert_eq!(all_rendered(&once_trace).len(), 1);
 }
 
+/// A reply that breaks a field's built-in rule is told so, in the repair's
+/// retry and in the stop after it, in the one sentence a run, a built
+/// program and the compiler say for a broken rule
+/// (`corvid_ast::rule_refusal`), on both tiers. A rule with `else` words
+/// is told those words.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reply_that_breaks_a_rule_is_told_the_one_sentence_on_both_tiers() {
+    let program = "type Person:\n    name: String where len_between(1, 20) else \"Give a name of up to 20 letters\"\n    age: Int where between(0, 150)\n\n\
+                   prompt guess(text: String) -> Person:\n    with repair 1\n    \"\"\"Who is {text}\"\"\"\n\n\
+                   agent main() -> String:\n    return guess(\"the oldest\").name\n";
+    let cases = [
+        (
+            serde_json::json!({ "name": "Ana", "age": 969 }),
+            "`age`: Write a number between 0 and 150 (this value is 969, which `between(0, 150)` refuses)",
+        ),
+        (
+            serde_json::json!({ "name": "", "age": 40 }),
+            "`name`: Give a name of up to 20 letters (this value is \"\", which `len_between(1, 20)` refuses)",
+        ),
+    ];
+    corvid_test_paths::linked_test_tools_staticlib();
+    for (reply, sentence) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        let source = src.join("main.cor");
+        std::fs::write(&source, program).unwrap();
+        let ir = compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles");
+        assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "the program runs natively");
+
+        // The model gives the same broken answer every time it is asked.
+        let traces = tempfile::tempdir().unwrap();
+        let runtime = Runtime::builder()
+            .llm(Arc::new(MockAdapter::new("mock-1").reply("guess", reply.clone())))
+            .default_model("mock-1")
+            .trace_to(traces.path())
+            .build();
+        let error = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect_err("the reply never keeps the rule").to_string();
+        let interpreted_calls = all_rendered(runtime.tracer().path());
+        assert_eq!(interpreted_calls.len(), 2, "one call and one repair: {interpreted_calls:#?}");
+        assert!(interpreted_calls[1].contains(&format!("{sentence}\nRespond again")), "the retry: {}", interpreted_calls[1]);
+        assert!(error.contains(sentence), "the interpreter's stop: {error}");
+
+        let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+        let native_trace = traces.path().join("native.jsonl");
+        let output = Command::new(&binary)
+            .env("CORVID_TRACE_PATH", &native_trace)
+            .env("CORVID_MODEL", "mock-1")
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({ "guess": [reply.clone(), reply.clone()] }).to_string())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "the native run stops too");
+        assert_eq!(all_rendered(&native_trace), interpreted_calls, "both tiers send the model the same retry");
+        assert!(stderr.contains(sentence), "the built program's stop: {stderr}");
+    }
+}
+
 fn all_rendered(trace: &std::path::Path) -> Vec<String> {
     read_events_from_path(trace)
         .unwrap()
