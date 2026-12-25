@@ -30,4 +30,12 @@ A built program does not run stream fan-out: code generation refuses `StreamSpli
 
 ## Tested
 
-See the pull request; the numbers are recorded there once the runs finish.
+- With the fix taken out (`git apply -R`), in WSL: `cargo test -p corvid-vm --lib -- a_sorted_` failed `a_sorted_merge_orders_numbers_by_value` (got `[-1.5, 10.0, 2.5, 9.0]`); `a_sorted_stream_orders_text_as_text` passed, as expected, since byte order and JSON-text order agree on plain text. `cargo test -p corvid-types --lib -- a_sorted_stream` failed `a_sorted_stream_of_records_is_refused` and passed `a_sorted_stream_of_numbers_or_text_is_accepted`.
+- With the fix, in WSL: `cargo test -p corvid-vm --lib` 348 passed, 0 failed, 1 ignored; `cargo test -p corvid-types --lib` 724 passed, 0 failed; `cargo test -p corvid-ir --lib` 50 passed, 0 failed.
+- The number test also checks the stream's order equals `list.sort()` on the same values, and an `Int` merge (`2, 9, 10, 100`).
+
+## Not tested
+
+- No native run: a built program refuses `merge` and `ordered_by` by name, so there is no native side to compare.
+- The learnings example was not run on its own; it is the shape of the new `Float` test.
+- The whole workspace and the corpus were not run locally; CI runs them. A search found no other program or test that sorts a stream of records.
