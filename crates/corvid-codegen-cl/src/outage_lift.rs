@@ -36,9 +36,9 @@
 //! are an ordinary agent's.
 
 use crate::outage_plan::OutagePlan;
-use corvid_ir::{IrAgent, IrBlock, IrCallKind, IrExpr, IrExprKind, IrFile, IrParam, IrPattern, IrStmt};
+use corvid_ir::{free_locals, IrAgent, IrBlock, IrCallKind, IrExpr, IrExprKind, IrFile, IrParam, IrStmt};
 use corvid_resolve::{DefId, LocalId};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 /// `ir` with every liftable failing `match` arm lifted, or `None` when
 /// there is nothing to lift.
@@ -484,40 +484,6 @@ impl Lifter<'_> {
         });
         (id, name)
     }
-}
-
-/// The locals `expr` reads that it does not bind itself, with their
-/// names and types, in a stable order.
-fn free_locals(expr: &IrExpr) -> BTreeMap<LocalId, (String, corvid_types::Type)> {
-    let mut bound = HashSet::new();
-    corvid_ir::for_each_subexpr(expr, &mut |e| match &e.kind {
-        IrExprKind::Match { arms, .. } => {
-            for arm in arms {
-                pattern_binds(&arm.pattern, &mut bound);
-            }
-        }
-        IrExprKind::Lambda { params, .. } => {
-            for param in params {
-                bound.insert(param.local_id);
-            }
-        }
-        _ => {}
-    });
-    let mut free = BTreeMap::new();
-    corvid_ir::for_each_subexpr(expr, &mut |e| {
-        if let IrExprKind::Local { local_id, name } = &e.kind {
-            if !bound.contains(local_id) {
-                free.entry(*local_id).or_insert_with(|| (name.clone(), e.ty.clone()));
-            }
-        }
-    });
-    free
-}
-
-fn pattern_binds(pattern: &IrPattern, out: &mut HashSet<LocalId>) {
-    let mut ids = Vec::new();
-    pattern.bound_locals(&mut ids);
-    out.extend(ids);
 }
 
 /// The name of the agent an arm of `owner` is lifted into.
