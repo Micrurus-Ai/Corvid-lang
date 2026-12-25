@@ -451,7 +451,8 @@ async fn run_with(
     if let (Some(event), Some(extra)) = (event.as_object_mut(), trace.as_object()) {
         event.extend(extra.clone());
     }
-    state.runtime.emit_host_event("action", event);
+    // Recorded in the call's run, where a built server records it.
+    opened.emit_host_event("action", event);
     let route = action_label(endpoint);
     let joined = joined_before_it_runs(state, enforced, endpoint.approval.as_ref(), &route, &args);
     let runtime = runtime_in_run(state, &opened, enforced, endpoint.approval.as_ref(), route.clone(), &args);
