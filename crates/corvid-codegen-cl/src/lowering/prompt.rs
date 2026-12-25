@@ -303,7 +303,7 @@ pub(super) fn lower_prompt_call(
     }
     // A prompt the model may call functions through: which calls native
     // code builds is decided once, with the driver's check.
-    if let Some(why) = crate::prompt_functions_support::prompt_functions_refusal(&prompt, args, &declared_types) {
+    if let Some(why) = crate::prompt_functions_support::prompt_functions_refusal(&prompt, &declared_types) {
         return Err(CodegenError::not_supported(why, span));
     }
     if prompt.params.len() != args.len() {
@@ -813,7 +813,7 @@ pub(super) fn lower_prompt_call(
         builder.ins().stack_store(stream, payload_slot, 0);
     } else {
     let (function_table, function_count) =
-        super::prompt_functions::lower_table(builder, module, runtime, &prompt, args, &arg_vals, span)?;
+        super::prompt_functions::lower_table(builder, module, runtime, &prompt, &arg_vals, span)?;
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,

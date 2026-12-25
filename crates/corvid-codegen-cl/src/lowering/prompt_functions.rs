@@ -6,10 +6,10 @@
 
 use super::*;
 use corvid_ir::IrPrompt;
-use serde_json::{json, Map};
+use serde_json::json;
 
 /// Words in each function's row of the table.
-const ROW_WORDS: usize = 5;
+const ROW_WORDS: usize = 6;
 
 /// What a trace records for a function argument: the placeholder the
 /// interpreter records, which carries no code.
@@ -29,7 +29,6 @@ pub(super) fn lower_table(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     prompt: &IrPrompt,
-    args: &[IrExpr],
     values: &[ClValue],
     span: Span,
 ) -> Result<(ClValue, ClValue), CodegenError> {
@@ -55,17 +54,12 @@ pub(super) fn lower_table(
         let Type::Function { params: types, ret, .. } = &param.ty else {
             unreachable!("filtered above")
         };
-        let names = parameter_names(runtime, &args[*index], span)?;
-        // The definition the interpreter sends: each parameter by its own
-        // name, with its schema, all required.
-        let mut properties = Map::new();
-        for (name, ty) in names.iter().zip(types) {
-            properties.insert(name.clone(), corvid_prompt_format::schema_for(ty, &types_by_id));
-        }
-        let definition = json!({"type": "function", "function": {
-            "name": param.name, "parameters": {"type": "object", "properties": properties,
-            "required": names, "additionalProperties": false}
-        }});
+        // The definition is finished by the runtime once it reads the
+        // value's parameter names: here, the name the model calls it by and
+        // each parameter's schema, in order.
+        let schemas: Vec<serde_json::Value> =
+            types.iter().map(|ty| corvid_prompt_format::schema_for(ty, &types_by_id)).collect();
+        let definition = json!({"name": param.name, "schemas": schemas});
         let base = (row * ROW_WORDS * 8) as i32;
         let text = super::prompt::emit_string_const(builder, module, runtime, &definition.to_string(), span)?;
         builder.ins().stack_store(text, table, base);
@@ -95,27 +89,64 @@ pub(super) fn lower_table(
         let adapter = builder.ins().func_addr(I64, adapter);
         builder.ins().stack_store(adapter, table, base + 24);
         builder.ins().stack_store(values[*index], table, base + 32);
+        let names = names_table(module, runtime, span)?;
+        let names = module.declare_data_in_func(names, builder.func);
+        let names = builder.ins().symbol_value(I64, names);
+        builder.ins().stack_store(names, table, base + 40);
     }
     let table = builder.ins().stack_addr(I64, table, 0);
     let count = builder.ins().iconst(I64, functions.len() as i64);
     Ok((table, count))
 }
 
-/// The names the model is told a function's parameters by: its own, as the
-/// interpreter reads them from the function value.
-fn parameter_names(runtime: &RuntimeFuncs, arg: &IrExpr, span: Span) -> Result<Vec<String>, CodegenError> {
-    match &arg.kind {
-        IrExprKind::Lambda { params, .. } => Ok(params.iter().map(|param| param.name.clone()).collect()),
-        IrExprKind::Decl { def_id, .. } => runtime
-            .agent_param_names
-            .get(def_id)
-            .cloned()
-            .ok_or_else(|| CodegenError::cranelift("a function passed to a prompt has no recorded parameters", span)),
-        _ => Err(CodegenError::cranelift(
-            "a prompt's function argument reached lowering without a name; the native check should have refused it",
-            span,
-        )),
+/// The table of every function value's parameter names, by its code,
+/// declared the first time a prompt needs it.
+fn names_table(module: &mut ObjectModule, runtime: &RuntimeFuncs, span: Span) -> Result<cranelift_module::DataId, CodegenError> {
+    if let Some(table) = runtime.function_names_table.get() {
+        return Ok(table);
     }
+    let table = module
+        .declare_anonymous_data(false, false)
+        .map_err(|e| CodegenError::cranelift(e.to_string(), span))?;
+    runtime.function_names_table.set(Some(table));
+    Ok(table)
+}
+
+/// Defines the table of function value names, once every function is
+/// compiled, when a prompt used it. It is a count, then three words per
+/// function value: its code, and where and how long the JSON array of
+/// its parameter names is (`corvid_runtime::ffi_bridge::prompt_functions_native`
+/// reads it).
+pub(super) fn define_names_table(module: &mut ObjectModule, runtime: &RuntimeFuncs) -> Result<(), CodegenError> {
+    let Some(table) = runtime.function_names_table.get() else {
+        return Ok(());
+    };
+    let entries = runtime.function_value_names.borrow();
+    let header = 8;
+    let row = 24;
+    let pool_start = header + entries.len() * row;
+    let mut bytes = vec![0u8; pool_start];
+    bytes[..8].copy_from_slice(&(entries.len() as u64).to_le_bytes());
+    let mut places = Vec::with_capacity(entries.len());
+    for (index, (_, names)) in entries.iter().enumerate() {
+        let text = serde_json::to_string(names).expect("names are text");
+        let at = header + index * row;
+        places.push((at, bytes.len()));
+        bytes[at + 16..at + 24].copy_from_slice(&(text.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(text.as_bytes());
+    }
+    let mut description = cranelift_module::DataDescription::new();
+    description.set_align(8);
+    description.define(bytes.into_boxed_slice());
+    let this = module.declare_data_in_data(table, &mut description);
+    for ((func, _), (at, text)) in entries.iter().zip(places) {
+        let code = module.declare_func_in_data(*func, &mut description);
+        description.write_function_addr(at as u32, code);
+        description.write_data_addr(at as u32 + 8, this, text as i64);
+    }
+    module
+        .define_data(table, &description)
+        .map_err(|e| CodegenError::cranelift(e.to_string(), Span::new(0, 0)))
 }
 
 /// `adapter(function value, argument slots) -> text`: loads each argument

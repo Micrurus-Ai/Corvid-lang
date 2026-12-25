@@ -1,15 +1,23 @@
 //! The functions a native prompt lets its model call: the table the
 //! compiler passes with the call, read as `crate::prompt_functions` asks.
 //!
-//! Each function is five words:
+//! Each function is six words:
 //!
 //! | Word | Holds |
 //! | --- | --- |
-//! | 0 | its definition as JSON text, a Corvid string |
+//! | 0 | the name the model calls it by and each parameter's schema, as JSON text, a Corvid string |
 //! | 1 | how many parameters it takes |
 //! | 2 | each parameter's decode plan: three words each (plan, length, type table) |
 //! | 3 | its adapter |
 //! | 4 | the function value |
+//! | 5 | the program's table of function value names |
+//!
+//! A function's parameters are named as the interpreter names them, by the
+//! value itself: the table of names holds, for the code of every function
+//! value the program makes, its parameters' names (a count, then three
+//! words each: the code, and where and how long the JSON array of names
+//! is). The definition is finished from them with
+//! `crate::prompt_functions::definition`, as the interpreter's is.
 //!
 //! An argument is read with the decoder a typed reply uses, by the same
 //! rule the interpreter reads it (`corvid_public_json::model_reply`, then
@@ -28,7 +36,7 @@ use serde_json::Value;
 use std::ffi::c_void;
 
 /// Words in each function's row.
-pub(super) const ROW_WORDS: usize = 5;
+pub(super) const ROW_WORDS: usize = 6;
 
 /// `adapter(function value, argument slots)`: the function's result as
 /// the text the model reads, owned by the caller.
@@ -78,26 +86,30 @@ pub(super) enum NativeStop {
 }
 
 impl<'a> NativeFunctions<'a> {
-    /// The functions in the compiler's table of `count` rows at `table`.
+    /// The functions in the compiler's table of `count` rows at `table`, or
+    /// why one cannot be described to the model.
     ///
     /// # Safety
     /// `table` holds `count` rows laid out as this module says, each
-    /// string, plan and adapter alive for the call.
+    /// string, plan, adapter, function value and table of names alive for
+    /// the call.
     pub(super) unsafe fn read(
         state: &'a BridgeState,
         model: &'a str,
         declared: Option<corvid_decimal::Decimal>,
         table: *const i64,
         count: i64,
-    ) -> Self {
+    ) -> Result<Self, String> {
         let count = usize::try_from(count).unwrap_or(0);
         let mut definitions = Vec::with_capacity(count);
         let mut functions = Vec::with_capacity(count);
         for index in 0..count {
             let row = unsafe { std::slice::from_raw_parts(table.add(index * ROW_WORDS), ROW_WORDS) };
             let text: CorvidString = unsafe { std::mem::transmute::<i64, CorvidString>(row[0]) };
-            let definition: Value = serde_json::from_str(unsafe { borrow_corvid_string(&text) })
-                .unwrap_or_else(|err| panic!("internal compiler error: a prompt function's definition is not JSON: {err}"));
+            let described: Value = serde_json::from_str(unsafe { borrow_corvid_string(&text) })
+                .unwrap_or_else(|err| panic!("internal compiler error: a prompt function's description is not JSON: {err}"));
+            let name = described["name"].as_str().unwrap_or_default().to_owned();
+            let schemas = described["schemas"].as_array().cloned().unwrap_or_default();
             let arity = usize::try_from(row[1]).unwrap_or(0);
             let plans = row[2] as *const i64;
             let parameters = (0..arity)
@@ -110,11 +122,16 @@ impl<'a> NativeFunctions<'a> {
                 })
                 .collect();
             let adapter: Adapter = unsafe { std::mem::transmute::<i64, Adapter>(row[3]) };
-            let name = definition["function"]["name"].as_str().unwrap_or_default().to_owned();
-            functions.push(Function { name, parameters, adapter, value: row[4] });
-            definitions.push(definition);
+            let value = row[4];
+            // A function value's first word is its code.
+            let code = unsafe { *(value as *const i64) };
+            let names = unsafe { parameter_names(row[5] as *const i64, code) }
+                .filter(|names| names.len() == schemas.len())
+                .ok_or_else(|| format!("a function given for `{name}` has no parameter names to show the model"))?;
+            definitions.push(crate::prompt_functions::definition(&name, names.into_iter().zip(schemas)));
+            functions.push(Function { name, parameters, adapter, value });
         }
-        Self { state, model, declared, definitions, functions }
+        Ok(Self { state, model, declared, definitions, functions })
     }
 
     fn function(&self, name: &str) -> Result<&Function, String> {
@@ -169,6 +186,23 @@ impl RunsBlocking for NativeFunctions<'_> {
         }
         Ok(unsafe { read_corvid_string(text) })
     }
+}
+
+/// The names of the parameters of the function value whose code is `code`,
+/// from the program's table of them at `table`.
+///
+/// # Safety
+/// `table` is a table of function value names as this module lays it out.
+unsafe fn parameter_names(table: *const i64, code: i64) -> Option<Vec<String>> {
+    let count = usize::try_from(unsafe { *table }).ok()?;
+    (0..count).find_map(|index| unsafe {
+        let row = table.add(1 + index * 3);
+        if *row != code {
+            return None;
+        }
+        let text = std::slice::from_raw_parts(*row.add(1) as *const u8, usize::try_from(*row.add(2)).ok()?);
+        serde_json::from_slice(text).ok()
+    })
 }
 
 /// The refusal for a function-calling prompt in a durable job, until a

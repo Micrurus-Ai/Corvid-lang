@@ -623,8 +623,15 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 cache_point,
                 declared_in: None,
             };
-            let mut called = unsafe {
+            let read = unsafe {
                 super::prompt_functions_native::NativeFunctions::read(state, &model, declared, functions, function_count)
+            };
+            let mut called = match read {
+                Ok(called) => called,
+                Err(nameless) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    return fail(prompt_failure(&prompt_name, &nameless), None, payload);
+                }
             };
             let runtime = state.corvid_runtime();
             // The span names a conversation only in a durable job's journal,

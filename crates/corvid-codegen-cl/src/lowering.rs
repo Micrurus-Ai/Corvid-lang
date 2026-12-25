@@ -472,6 +472,9 @@ pub(crate) fn lower_file(
     // populated). Emit even when empty so downstream consumers
     // (`corvid_stack_maps_find` in the runtime) never hit unresolved-
     // symbol errors on programs with no refcounted values.
+    // Every function value is compiled, so the table a prompt reads their
+    // parameter names from is complete.
+    prompt_functions::define_names_table(module, &runtime)?;
     emit_stack_map_table(module, &runtime)?;
 
     Ok(func_ids)

@@ -10,7 +10,6 @@ use corvid_ir::IrPrompt;
 use corvid_runtime::llm::{LlmRequest, LlmResponse};
 use corvid_runtime::prompt_functions::{self, ConversationStop, PromptFunctions, RunsAwaiting, MUST_RETURN_STRING};
 use corvid_types::Type;
-use serde_json::{json, Map};
 
 impl<'ir> Interpreter<'ir> {
     pub(super) async fn call_with_functions(
@@ -36,16 +35,14 @@ impl<'ir> Interpreter<'ir> {
             let Value::Closure(function) = value else {
                 return Err(error(format!("expected a function for {}", param.name)));
             };
-            let mut properties = Map::new();
-            let mut required = Vec::new();
-            for ((_, name), ty) in function.params().iter().zip(params) {
-                properties.insert(name.clone(), crate::schema::schema_for(ty, &self.types_by_id));
-                required.push(name);
-            }
-            definitions.push(json!({"type":"function", "function":{
-                "name":param.name, "parameters":{"type":"object","properties":properties,
-                "required":required,"additionalProperties":false}
-            }}));
+            definitions.push(prompt_functions::definition(
+                &param.name,
+                function
+                    .params()
+                    .iter()
+                    .zip(params)
+                    .map(|((_, name), ty)| (name.clone(), crate::schema::schema_for(ty, &self.types_by_id))),
+            ));
             functions.push(Function {
                 name: param.name.as_str(),
                 closure: function,

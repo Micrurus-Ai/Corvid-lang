@@ -1163,9 +1163,9 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 // runtime's one conversation on both engines; native code
                 // asks codegen's own rule which calls it builds.
                 IrCallKind::Prompt { def_id, .. }
-                    if prompt_function_refusal(*def_id, args, context).is_some() =>
+                    if prompt_function_refusal(*def_id, context).is_some() =>
                 {
-                    let why = prompt_function_refusal(*def_id, args, context).expect("checked above");
+                    let why = prompt_function_refusal(*def_id, context).expect("checked above");
                     return Err(NotNativeReason::PromptFunctionNotNative { why });
                 }
                 // A prompt clause native code does not honour sends the
@@ -1385,9 +1385,9 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
 
 /// Why native code does not run this function-calling prompt call, if it
 /// does not.
-fn prompt_function_refusal(def_id: corvid_resolve::DefId, args: &[IrExpr], context: ScanContext<'_>) -> Option<String> {
+fn prompt_function_refusal(def_id: corvid_resolve::DefId, context: ScanContext<'_>) -> Option<String> {
     let prompt = context.prompts.iter().find(|prompt| prompt.id == def_id)?;
-    corvid_codegen_cl::prompt_functions_support::prompt_functions_refusal(prompt, args, context.types)
+    corvid_codegen_cl::prompt_functions_support::prompt_functions_refusal(prompt, context.types)
 }
 
 #[cfg(test)]
@@ -1776,10 +1776,10 @@ agent main() -> String:
         assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
     }
 
-    /// A function-calling prompt native code cannot run yet is refused by
-    /// name, saying why.
+    /// A function held in a local is given to a prompt in native code: its
+    /// parameters are named by the value, as on the interpreter.
     #[test]
-    fn a_function_calling_prompt_native_code_cannot_run_is_refused_by_name() {
+    fn a_function_held_in_a_local_given_to_a_prompt_is_native() {
         let ir = crate::compile_to_ir(r#"
 calc twice(n: Int) -> Int:
     return n * 2
@@ -1791,8 +1791,25 @@ agent main() -> String:
     g = twice
     return helper("Double 2?", g)
 "#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A function-calling prompt native code cannot run yet is refused by
+    /// name, saying why.
+    #[test]
+    fn a_function_calling_prompt_native_code_cannot_run_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+calc twice(n: Int) -> Int:
+    return n * 2
+
+prompt helper(question: String, f: (Int) -> Int) -> String:
+    """Answer {question} with {f}."""
+
+agent main() -> String:
+    return helper("Double 2?", twice)
+"#).expect("a valid program");
         let refused = native_ability(&ir).map_err(|refused| refused.to_string()).unwrap_err();
-        assert!(refused.contains("native code passes a prompt its function by name or as a lambda for now"), "{refused}");
+        assert!(refused.contains("shows its function `f` in its text"), "{refused}");
     }
 
     #[test]

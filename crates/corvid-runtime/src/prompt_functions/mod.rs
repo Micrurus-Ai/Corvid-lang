@@ -29,6 +29,23 @@ use std::collections::HashSet;
 /// returns anything but `String`.
 pub use corvid_ast::FUNCTION_PROMPT_MUST_RETURN_STRING as MUST_RETURN_STRING;
 
+/// How a function is described to the model: by the prompt parameter's
+/// name, with each of its parameters by its own name and schema, all
+/// required and nothing else allowed. Both engines describe a function
+/// with this, so the model reads the same definitions from either.
+pub fn definition(name: &str, parameters: impl IntoIterator<Item = (String, Value)>) -> Value {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for (parameter, schema) in parameters {
+        required.push(Value::String(parameter.clone()));
+        properties.insert(parameter, schema);
+    }
+    json!({"type": "function", "function": {
+        "name": name, "parameters": {"type": "object", "properties": properties,
+        "required": required, "additionalProperties": false}
+    }})
+}
+
 /// What stopped a conversation.
 #[derive(Debug)]
 pub enum ConversationStop<E> {
