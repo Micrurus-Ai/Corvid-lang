@@ -40,7 +40,7 @@ Market-readiness item 459, the refinement of #1340 (item 443). [Proposal, "Refin
 
 ## Tested
 
-- `cargo test -p corvid-types --lib`: 721 passed before merging `main`, 722 after merging it with #1347. Twelve new tests: nine in `tests/function_value_effects.rs` (an agent that does nothing, one that does something through another or through a prompt with no `uses`, an agent with no limits taking a lambda that makes calls, handing it on to a limited agent directly, through another agent and wrapped in a lambda, each kind of limit, handing on a value with effects to an agent or to `map`, a typed local, and the shapes #1350 changed), three in the new `tests/bound_lambda_types.rs` plus one where calls disagree.
+- `cargo test -p corvid-types --lib`: 721 passed before merging `main`, 722 after merging it with #1347. Twelve new tests: eight in `tests/function_value_effects.rs` (an agent that does nothing, one that does something through another or through a prompt with no `uses`, an agent with no limits taking a lambda that makes calls, handing it on to a limited agent directly, through another agent and wrapped in a lambda, each kind of limit, handing on a value with effects to an agent or to `map`, a typed local, and the shapes #1350 changed), four in the new `tests/bound_lambda_types.rs`, one of them calls that disagree.
 - Seen failing before the fix: with the checker changes reversed (`git apply -R`), 9 of the new tests failed; the 3 that passed are refusals or controls that hold either way. #1340's ten tests, the two bypasses among them, pass with the fix.
 - `cargo test -p corvid-repl --lib`: 38 passed, with the three tests #1350 changed back to `agent greet`.
 - `cargo check --workspace --tests`: no errors or warnings (before merging `main`).
