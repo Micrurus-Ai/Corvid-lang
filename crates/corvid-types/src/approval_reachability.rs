@@ -18,11 +18,13 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn check_approval_reachability(
     file: &corvid_ast::File,
     resolved: &Resolved,
+    methods: &crate::effects::MethodCalls,
 ) -> Vec<TypeError> {
     let index = ReachabilityIndex::new(file, resolved);
     let mut pass = ReachabilityPass {
         index,
         resolved,
+        methods,
         errors: Vec::new(),
     };
     pass.check_file(file);
@@ -95,6 +97,8 @@ struct ApprovalToken {
 struct ReachabilityPass<'a> {
     index: ReachabilityIndex<'a>,
     resolved: &'a Resolved,
+    /// What each call written as a method reaches, as the checker resolved it.
+    methods: &'a crate::effects::MethodCalls,
     errors: Vec<TypeError>,
 }
 
@@ -340,22 +344,26 @@ impl<'a> ReachabilityPass<'a> {
         approvals: &[ApprovalToken],
         visiting: &mut HashSet<DefId>,
     ) {
-        let Expr::Ident { name, .. } = callee else {
-            return;
+        // A call by name, or `value.name(...)` reaching a declared method,
+        // whose receiver is its first argument, as the checker counts it.
+        let (def_id, name, arity) = match callee {
+            Expr::Ident { name, .. } => {
+                let Some(Binding::Decl(def_id)) = self.resolved.bindings.get(&name.span) else {
+                    return;
+                };
+                (*def_id, name, args.len())
+            }
+            Expr::FieldAccess { field, .. } => {
+                let Some(def_id) = crate::effects::method_call_target(callee, self.methods) else {
+                    return;
+                };
+                (def_id, field, args.len() + 1)
+            }
+            _ => return,
         };
-        let Some(Binding::Decl(def_id)) = self.resolved.bindings.get(&name.span) else {
-            return;
-        };
-        match self.resolved.symbols.get(*def_id).kind {
-            DeclKind::Tool => self.check_tool_call(
-                entrypoint,
-                *def_id,
-                name.name.as_str(),
-                args,
-                span,
-                approvals,
-            ),
-            DeclKind::Agent => self.check_agent_body(entrypoint, *def_id, visiting),
+        match self.resolved.symbols.get(def_id).kind {
+            DeclKind::Tool => self.check_tool_call(entrypoint, def_id, name.name.as_str(), arity, span, approvals),
+            DeclKind::Agent => self.check_agent_body(entrypoint, def_id, visiting),
             _ => {}
         }
     }
@@ -365,7 +373,7 @@ impl<'a> ReachabilityPass<'a> {
         entrypoint: &str,
         def_id: DefId,
         tool_name: &str,
-        args: &'a [Expr],
+        arity: usize,
         span: Span,
         approvals: &[ApprovalToken],
     ) {
@@ -376,7 +384,7 @@ impl<'a> ReachabilityPass<'a> {
             return;
         }
         let approved = approvals.iter().any(|approval| {
-            snake_case(&approval.label) == tool_name && approval.arity == args.len()
+            snake_case(&approval.label) == tool_name && approval.arity == arity
         });
         if approved {
             return;
@@ -386,7 +394,7 @@ impl<'a> ReachabilityPass<'a> {
                 entrypoint: entrypoint.to_string(),
                 tool: tool_name.to_string(),
                 expected_approve_label: pascal_case(tool_name),
-                arity: args.len(),
+                arity,
             },
             span,
             "approval.reachable_entrypoints_require_contract",

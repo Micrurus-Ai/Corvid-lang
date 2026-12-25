@@ -21,6 +21,7 @@ pub(crate) fn check_served_person_questions(
     file: &corvid_ast::File,
     resolved: &Resolved,
     imports: Option<&CostImports<'_>>,
+    methods: &crate::effects::MethodCalls,
 ) -> Vec<TypeError> {
     let mut errors = Vec::new();
     let mut refuse = |entry: String, served: bool, question: crate::effects::PersonQuestion, span| {
@@ -42,19 +43,19 @@ pub(crate) fn check_served_person_questions(
     for decl in &file.decls {
         match decl {
             Decl::Agent(agent) if agent.action.is_some() => {
-                if let Some(question) = person_question_in_agent(&agent.name.name, file, resolved, imports) {
+                if let Some(question) = person_question_in_agent(&agent.name.name, file, resolved, imports, methods) {
                     refuse(format!("action `{}`", agent.name.name), true, question, agent.name.span);
                 }
             }
             Decl::Server(server) => {
                 for route in &server.routes {
-                    if let Some(question) = person_question_in_block(&route.body, file, resolved, imports) {
+                    if let Some(question) = person_question_in_block(&route.body, file, resolved, imports, methods) {
                         refuse(format!("route `{} {}`", route.method.as_str(), route.path), true, question, route.span);
                     }
                 }
             }
             Decl::Schedule(schedule) if named.insert(schedule.target.name.as_str()) => {
-                if let Some(question) = person_question_in_agent(&schedule.target.name, file, resolved, imports) {
+                if let Some(question) = person_question_in_agent(&schedule.target.name, file, resolved, imports, methods) {
                     refuse(format!("the scheduled job `{}`", schedule.target.name), false, question, schedule.target.span);
                 }
             }

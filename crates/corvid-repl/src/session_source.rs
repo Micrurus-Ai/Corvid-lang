@@ -256,7 +256,7 @@ pub(crate) fn agent_effects(session: &SessionSource, name: &str) -> Option<corvi
     let config = config();
     let registry = corvid_types::effect_registry_for(&program.file, program.modules.as_ref(), config.as_ref());
     let imports = program.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config.as_ref()));
-    corvid_types::effects::analyze_effects_with_imports(&program.file, &program.resolved, &registry, imports.as_ref())
+    corvid_types::effects::analyze_effects_with_imports(&program.file, &program.resolved, &registry, imports.as_ref(), &program.checked.method_calls)
         .into_iter()
         .find(|summary| summary.agent_name == name)
 }
@@ -271,7 +271,7 @@ pub(crate) fn cost_estimate(session: &SessionSource, name: &str) -> Option<corvi
     let config = config();
     let registry = corvid_types::effect_registry_for(&program.file, program.modules.as_ref(), config.as_ref());
     let imports = program.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config.as_ref()));
-    corvid_types::compute_worst_case_cost_with_types(&program.file, &program.resolved, &registry, name, &program.checked.types, imports.as_ref())
+    corvid_types::compute_worst_case_cost_with_types(&program.file, &program.resolved, &registry, name, &program.checked.types, &program.checked.method_calls, imports.as_ref())
 }
 
 /// The agent an expression or statement turn runs in, and which of its

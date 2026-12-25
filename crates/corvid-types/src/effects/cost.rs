@@ -82,10 +82,12 @@ pub fn compute_worst_case_cost_with_types(
     registry: &EffectRegistry,
     agent_name: &str,
     expr_types: &HashMap<corvid_ast::Span, crate::types::Type>,
+    methods: &super::MethodCalls,
     imports: Option<&CostImports<'_>>,
 ) -> Option<CostEstimate> {
     let mut analyzer = CostAnalyzer::new(file, resolved, registry);
     analyzer.expr_types = Some(expr_types);
+    analyzer.methods = Some(methods);
     analyzer.imports = imports;
     analyzer.analyze_agent(agent_name)
 }
@@ -122,10 +124,12 @@ pub fn compute_route_cost_with_types(
     route: &corvid_ast::HttpRouteDecl,
     name: &str,
     expr_types: &HashMap<corvid_ast::Span, crate::types::Type>,
+    methods: &super::MethodCalls,
     imports: Option<&CostImports<'_>>,
 ) -> CostEstimate {
     let mut analyzer = CostAnalyzer::new(file, resolved, registry);
     analyzer.expr_types = Some(expr_types);
+    analyzer.methods = Some(methods);
     analyzer.imports = imports;
     let body = analyzer.analyze_block(&route.body, name);
     CostEstimate {
@@ -152,6 +156,9 @@ struct CostAnalyzer<'a> {
     /// The checker's type of each expression, when the analysis runs
     /// after checking.
     expr_types: Option<&'a HashMap<corvid_ast::Span, crate::types::Type>>,
+    /// What each call written as a method reaches, as the checker resolved
+    /// it, when the analysis runs after checking.
+    methods: Option<&'a super::MethodCalls>,
     memo: HashMap<String, CostEstimate>,
     visiting: HashSet<String>,
     /// Each refined parameter's `between` bounds, by its local, so a loop
@@ -176,6 +183,7 @@ impl<'a> CostAnalyzer<'a> {
             resolved,
             registry,
             expr_types: None,
+            methods: None,
             memo: HashMap::new(),
             visiting: HashSet::new(),
             param_bounds: refined_param_bounds(file, resolved),
@@ -188,8 +196,16 @@ impl<'a> CostAnalyzer<'a> {
         if let Some(cached) = self.memo.get(agent_name) {
             return Some(cached.clone());
         }
-
         let agent = find_agent(self.file, agent_name)?;
+        Some(self.analyze_agent_decl(agent_name, agent))
+    }
+
+    /// [`Self::analyze_agent`] for an agent already found: one declared
+    /// as a method is named `Type.method`, which no agent by name can be.
+    fn analyze_agent_decl(&mut self, agent_name: &str, agent: &'a corvid_ast::AgentDecl) -> CostEstimate {
+        if let Some(cached) = self.memo.get(agent_name) {
+            return cached.clone();
+        }
         if !self.visiting.insert(agent_name.to_string()) {
             // A call back into an agent still being costed is recursion,
             // and nothing bounds how deep it goes, so the worst case has
@@ -202,7 +218,7 @@ impl<'a> CostAnalyzer<'a> {
                 agent_name,
                 format!("Agent {agent_name} calls itself, and nothing bounds how deep it goes."),
             ));
-            return Some(estimate);
+            return estimate;
         }
 
         let body_estimate = self.analyze_block(&agent.body, agent_name);
@@ -224,7 +240,7 @@ impl<'a> CostAnalyzer<'a> {
             bounded: body_estimate.bounded,
         };
         self.memo.insert(agent_name.to_string(), result.clone());
-        Some(result)
+        result
     }
 
     fn analyze_block(&mut self, block: &corvid_ast::Block, agent_name: &str) -> CostEstimate {
@@ -1004,6 +1020,11 @@ impl<'a> CostAnalyzer<'a> {
         if let Some(imported) = self.imported_call(callee, span) {
             return imported;
         }
+        // `account.drain()`: the method the checker resolved costs what
+        // the same declaration called by name does.
+        if let Some(def_id) = self.methods.and_then(|methods| super::method_call_target(callee, methods)) {
+            return self.method_cost_tree(def_id, span);
+        }
         let corvid_ast::Expr::Ident { name, .. } = callee else {
             return None;
         };
@@ -1015,6 +1036,32 @@ impl<'a> CostAnalyzer<'a> {
         let (entry_name, entry_kind) = (entry.name.clone(), entry.kind);
         let _ = agent_name;
         self.decl_cost_tree(&entry_name, entry_kind, span)
+    }
+
+    /// What calling the method `def_id` costs, and whether that worst case
+    /// is bounded: as [`Self::decl_cost_tree`] costs a declaration called by
+    /// name, with the method named `Type.method`.
+    fn method_cost_tree(&mut self, def_id: corvid_resolve::DefId, span: corvid_ast::Span) -> Option<(CostTreeNode, bool)> {
+        let method = super::method_decl(self.file, self.resolved, def_id)?;
+        let label = method.label();
+        if let Some(tool) = method.tool() {
+            return Some((
+                effect_node_for_decl(&label, CostNodeKind::Tool, &tool.effect_row, tool.effect, self.registry, span),
+                true,
+            ));
+        }
+        if let Some(prompt) = method.prompt() {
+            let local = |model: &str| self.local_model_costs(model);
+            let mut node = effect_node_for_prompt(prompt, self.registry, &local);
+            node.name = label;
+            node.span = span;
+            return Some((node, true));
+        }
+        let agent = method.agent()?;
+        let estimate = self.analyze_agent_decl(&label, agent);
+        let mut node = rename_tree(estimate.tree, &label);
+        node.span = span;
+        Some((node, estimate.bounded))
     }
 
     /// What calling the declaration `name` of this file costs, and whether

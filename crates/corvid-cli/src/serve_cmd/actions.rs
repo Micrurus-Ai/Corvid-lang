@@ -183,7 +183,7 @@ pub(super) async fn answer_action(
 
 /// The label an action's call is recorded and answered under, as a built
 /// server's route table names it: `POST /actions/<name>`.
-fn action_label(endpoint: &ActionEndpoint) -> String {
+pub(super) fn action_label(endpoint: &ActionEndpoint) -> String {
     format!("POST {}", endpoint.path)
 }
 
@@ -299,6 +299,23 @@ pub(super) async fn execute(
     trace: serde_json::Value,
 ) -> Response {
     execute_in_run(state, endpoint, enforced, inputs, trace, open_request_run(state, &action_label(endpoint))).await
+}
+
+/// [`execute`], for a call the person confirmed for their assistant. The
+/// confirmation belongs to the call it confirmed, so it is recorded in the
+/// call's run, before the call itself, where a built server records it
+/// (`corvid_action_begin`).
+pub(super) async fn execute_confirmed(
+    state: &Arc<ServeState>,
+    endpoint: &ActionEndpoint,
+    enforced: &EnforcedRouteActor,
+    inputs: Vec<Value>,
+    trace: serde_json::Value,
+    (event, confirmation): (&str, serde_json::Value),
+) -> Response {
+    let opened = open_request_run(state, &action_label(endpoint));
+    opened.emit_host_event(event, confirmation);
+    execute_in_run(state, endpoint, Some(enforced), inputs, trace, opened).await
 }
 
 /// [`execute`], in the call's run `opened`, opened before its input was

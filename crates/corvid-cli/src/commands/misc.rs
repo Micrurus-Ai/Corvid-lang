@@ -23,6 +23,15 @@ use crate::routing_report::{
     build_report, render_report as render_routing_report, RoutingReportOptions,
 };
 
+/// Print a program's warnings to stderr, as `corvid check` and `corvid
+/// build` both show them; nothing when there are none. A warning never
+/// stops either command.
+pub(crate) fn show_warnings(warnings: &[corvid_driver::Diagnostic], file: &Path, source: &str) {
+    if !warnings.is_empty() {
+        eprint!("{}", render_all_pretty_warnings(warnings, file, source));
+    }
+}
+
 /// The model the project at `root` names for questions nobody recorded,
 /// read from its `corvid.toml` by the function a run reads it with.
 fn named_local_model(root: &std::path::Path) -> Option<String> {

@@ -234,6 +234,16 @@ impl McpConfig {
     pub fn asks_approval(&self, server: &str) -> bool {
         self.servers.get(server).is_some_and(|entry| !entry.is_autonomous())
     }
+
+    /// The declared servers a call asks a person about, by name, sorted:
+    /// the servers a call whose server is named at run time may reach and
+    /// be asked about.
+    pub fn untrusted_servers(&self) -> Vec<String> {
+        let mut names: Vec<String> =
+            self.servers.iter().filter(|(_, entry)| !entry.is_autonomous()).map(|(name, _)| name.clone()).collect();
+        names.sort();
+        names
+    }
 }
 
 /// What a reviewer is asked to approve for a call to an untrusted MCP
