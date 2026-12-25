@@ -1651,16 +1651,21 @@ calc run(f: (Map<Float, Int>) -> Int) -> Int:
         );
     }
 
-    /// A lambda bound to a name with no type written has no types native
-    /// code can read; the refusal says what to write. Before, it named
-    /// the type as `(<unknown>) -> <unknown>`.
+    /// A lambda bound to a name with no type written, whose parameter's
+    /// type the checker cannot fix from its calls (here a call's argument
+    /// is a call), has no types native code can read; the refusal says
+    /// what to write. Before, it named the type as
+    /// `(<unknown>) -> <unknown>`.
     #[test]
     fn a_lambda_bound_without_a_type_is_refused_saying_what_to_write() {
         let ir = crate::compile_to_ir(r#"
+calc greeting() -> String:
+    return "a"
+
 agent main() -> String:
     mark = "!"
     loud = text -> text + mark
-    return loud("a")
+    return loud(greeting())
 "#).expect("a valid program");
         let refused = native_ability(&ir).expect_err("the lambda's types are not written").to_string();
         assert_eq!(
@@ -1732,6 +1737,21 @@ agent main() -> Int:
             refused,
             "program gives `word` a value of another type inside a loop, though it was bound before the loop, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
         );
+    }
+
+    /// A lambda bound to a name with no type written is native when the
+    /// checker fixes its parameter's type from its calls: each argument is
+    /// a literal or a name already bound.
+    #[test]
+    fn a_lambda_bound_without_a_type_is_native_when_its_calls_fix_it() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    word = "b"
+    loud = text -> text + mark
+    return loud("a") + loud(word)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
     }
 
     /// A function read from a list and one a call returns are called
