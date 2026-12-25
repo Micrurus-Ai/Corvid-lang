@@ -17,7 +17,8 @@ Readiness item 375, found with 347 (#1282).
 ## Tested
 
 - `cargo test -p corvid-driver --test replay_orchestrator`: 11 passed, among them the new `differential_replay_answers_from_the_projects_recorded_answers_as_corvid_run_does`, which records a run of a project with `answers = "recorded"` the way `corvid run` makes it and replays it differentially through `run_replay_from_source`. With `replay.rs` and `lib.rs` put back to `main`'s, it failed with "no LLM adapter registered for model `a-model-nobody-configured`"; with the change it passes.
-- `cargo check -p corvid-cli -p corvid-shadow-daemon --tests`: see the pull request for the result.
+- `cargo check -p corvid-cli -p corvid-shadow-daemon --tests`: clean, no warnings.
+- `corvid-cli` replay tests: `replay_finds_its_program` 4 passed, `c3_replay_integration` 2 passed, `a_served_run_replays` 3 passed, `trace_diff` 12 passed.
 
 ## Not tested
 
