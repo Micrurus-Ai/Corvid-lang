@@ -22,9 +22,12 @@ use corvid_resolve::{Binding, DeclKind, Resolved, ResolvedModule};
 /// An approval the runtime asks for at one call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum AskedByRuntime {
-    /// A call to an MCP server that is not `trust = "autonomous"`. `tool`
-    /// is `None` when the source does not name it with a literal.
-    UntrustedMcp { server: String, tool: Option<String> },
+    /// A call to an MCP server that is not `trust = "autonomous"`. `server`
+    /// is `None` when the source names it at run time and `corvid.toml`
+    /// declares at least one server it does not trust: the call may reach
+    /// one, so it may ask. `tool` is `None` when the source does not name
+    /// it with a literal.
+    UntrustedMcp { server: Option<String>, tool: Option<String> },
     /// A call to a tool gated on how sure a model was of its arguments.
     ConfidenceGate { tool: String },
 }
@@ -34,7 +37,7 @@ impl AskedByRuntime {
     pub(super) fn label(&self) -> String {
         match self {
             Self::UntrustedMcp { server, tool } => {
-                crate::config::mcp_approval_label(server, tool.as_deref().unwrap_or("..."))
+                crate::config::mcp_approval_label(server.as_deref().unwrap_or("..."), tool.as_deref().unwrap_or("..."))
             }
             Self::ConfidenceGate { tool } => crate::config::confidence_gate_approval_label(tool),
         }
@@ -104,12 +107,20 @@ impl<'a> Checker<'a> {
 
     /// The approval a call to `mcp_call` with `args` asks for: when its
     /// server, written as a literal, is one `corvid.toml` declares and does
-    /// not trust. A server named at run time cannot be known here.
+    /// not trust; or, when the server is named at run time, whenever
+    /// `corvid.toml` declares any server it does not trust. Which server a
+    /// run-time name picks cannot be known here, and assuming it picks a
+    /// trusted one would be trust nobody declared, so the call counts as
+    /// one that may ask. With every declared server trusted, or none
+    /// declared, it cannot ask.
     fn untrusted_mcp_call(&self, args: &[Expr]) -> Option<AskedByRuntime> {
-        let server = string_literal(args.first()?)?;
-        if !self.mcp?.asks_approval(&server) {
-            return None;
-        }
+        let mcp = self.mcp?;
+        let server = match string_literal(args.first()?) {
+            Some(server) if mcp.asks_approval(&server) => Some(server),
+            Some(_) => return None,
+            None if mcp.untrusted_servers().is_empty() => return None,
+            None => None,
+        };
         let tool = args.get(1).and_then(string_literal);
         Some(AskedByRuntime::UntrustedMcp { server, tool })
     }

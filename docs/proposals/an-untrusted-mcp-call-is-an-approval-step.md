@@ -33,6 +33,7 @@ A call the runtime asks a person about itself is an approval step, as an `approv
 | --- | --- | --- |
 | `approve X(...)` | `approval_gate_by` | yes, as before |
 | a call to an MCP server declared without `trust = "autonomous"`, named by a literal | `approve_mcp_call` | yes, new |
+| a call to an MCP server named at run time, when `corvid.toml` declares any server without `trust = "autonomous"` | `approve_mcp_call` | yes (point 5) |
 | a call to a tool whose effect is `trust: autonomous_if_confident(T)` | the interpreter's confidence gate | yes, new |
 | a store write under `policy approval_required: true` | `store_dispatch` | no source reaches one today; only a host embedding a built library does |
 
@@ -44,7 +45,8 @@ So:
 2. Such a step counts toward W0102.
 3. An entry point with no `@approval` that can reach an untrusted MCP call is warned, **W0103**, naming the call, the server and both fixes. A program like that compiled before, so it is a warning now and an error after the period in [what may change](../stability.md); it is on `STOPS_COMPILING`, so `corvid upgrade check` lists it. A confidence-gated tool without `@approval` is not warned: below its gate the runtime asks the terminal or a host's approver, and a served call that is sure enough runs; that is unchanged.
 4. **No `corvid.toml`, or a server it does not declare:** the call asks nothing at run time (it answers "MCP server `x` is not configured"), so it is not a step, and the checker says nothing. A warning that a called server is not declared is left for later: `corvid check` on a file outside its project would warn of every server, and `corvid add mcp` writes the entry with the wrapper.
-5. **A server named at run time** (not a literal) cannot be known when checking, so it is not counted. That is a narrowing, filed.
+5. **A server named at run time** (not a literal) cannot be known when checking. It counts as a step whenever `corvid.toml` declares at least one server it does not trust: the name may pick that server, and assuming it picks a trusted one would be trust nobody declared. With every declared server trusted, or none declared, it asks nothing and is not counted. W0103 for such a call names every untrusted server it may reach, and its label in W0102 is `mcp:...:<tool>`. Refusing a run-time name unless the call site declares it was considered and not chosen: it would need new syntax at every such call for what `@approval` already says (readiness 383, `dev-log/2026-12-25-a-server-named-at-run-time-is-counted.md`).
+6. **An `approve` in an imported module** counts as one in the entry point's own file: it lets the entry point declare `@approval`, an entry point without one that reaches it is E0108, it counts toward W0102, and a role it names with `by` must be declared and able to decide (reported at the entry point, since the statement is in another file). Whether an entry point reaches an `approve` at all is answered by the same walk that counts its steps; the separate walk that answered it before, and did not follow a call into a module, is gone.
 
 ## The three tiers
 

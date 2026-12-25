@@ -102,7 +102,8 @@ fn the_warnings_this_release_deprecates_are_the_ones_listed() {
     assert!(corvid_types::TypeWarningKind::ReviewerRuleMissing { subject: "route `/pay`".into(), steps: vec![] }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::UntrustedMcpCallWithoutApproval {
         subject: "action `look_up`".into(),
-        server: "search".into(),
+        servers: vec!["search".into()],
+        named_at_run_time: false,
         tool: Some("lookup".into()),
     }
     .stops_compiling());
