@@ -359,7 +359,7 @@ impl Lifter<'_> {
             // the slot after it. In a library any failure unwinds to the
             // host (LF-4b); in a program with a `try` that catches natively,
             // an outage reaches the `try` (TE-3f).
-            Lambda { body, .. } if self.checked_lift(body) => {
+            Lambda { body, .. } if self.checked_lift_as_value(body) => {
                 self.lift(body, owner);
                 let span = body.span;
                 let ty = body.ty.clone();
@@ -406,6 +406,15 @@ impl Lifter<'_> {
     fn checked_lift(&self, body: &IrExpr) -> bool {
         !matches!(body.kind, IrExprKind::Outage(corvid_ir::IrOutage::Checked(_)))
             && ((self.plan.holds() && self.plan.can_fail_or_trap(body)) || (self.has_try && self.plan.can_fail(body)))
+    }
+
+    /// [`Lifter::checked_lift`] for a lambda kept as a function value: when
+    /// a `show_each` row calls function values, its body is lifted to hold
+    /// what can stop in it, wherever the lambda is written, so a value a
+    /// row calls stops the row and not the program.
+    fn checked_lift_as_value(&self, body: &IrExpr) -> bool {
+        let _value = self.plan.as_function_value();
+        self.checked_lift(body)
     }
 
     fn lift(&mut self, body: &mut IrExpr, owner: &Owner) {

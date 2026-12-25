@@ -72,6 +72,25 @@ pub struct OutagePlan {
     /// The agent being planned, expanded or lowered now, which decides
     /// whether a stop in it is held ([`OutagePlan::holds`]).
     current: std::cell::Cell<Option<DefId>>,
+    /// Whether a function a row reaches calls a function value, so every
+    /// function value holds its stops (`shown_rows::function_values_held`).
+    function_values_held: bool,
+    /// Whether a lambda's body, which may become such a value, is being
+    /// planned now ([`OutagePlan::as_function_value`]).
+    in_function_value: std::cell::Cell<bool>,
+}
+
+/// A lambda's body an [`OutagePlan`] answers for, as a function value
+/// that holds its stops, until this is dropped.
+pub struct AsFunctionValue<'a> {
+    plan: &'a OutagePlan,
+    outer: bool,
+}
+
+impl Drop for AsFunctionValue<'_> {
+    fn drop(&mut self) {
+        self.plan.in_function_value.set(self.outer);
+    }
 }
 
 /// The agent an [`OutagePlan`] answers for until this is dropped.
@@ -150,6 +169,7 @@ impl OutagePlan {
             adversarial: adversarial_stages(ir),
             closures_can_fail: library || has_lifted_lambda(ir),
             held: crate::shown_rows::held_functions(ir),
+            function_values_held: crate::shown_rows::function_values_held(ir),
             row_draws: crate::shown_rows::row_draws(ir),
             refined_constructors: ir
                 .types
@@ -210,7 +230,15 @@ impl OutagePlan {
     /// and unwinds by ordinary returns: everywhere in a library build, and
     /// in a function a `show_each` row reaches.
     pub fn holds(&self) -> bool {
-        self.library || self.current.get().is_some_and(|agent| self.held.contains(&agent))
+        self.library || self.in_function_value.get() || self.current.get().is_some_and(|agent| self.held.contains(&agent))
+    }
+
+    /// Answer for a lambda's body as a function value until the guard is
+    /// dropped: one that holds its stops when a row calls function values,
+    /// since which value runs is not known where it is called. Otherwise
+    /// it answers as the agent that writes the lambda does.
+    pub fn as_function_value(&self) -> AsFunctionValue<'_> {
+        AsFunctionValue { plan: self, outer: self.in_function_value.replace(self.in_function_value.get() || self.function_values_held) }
     }
 
     /// Whether `agent` holds its stops, as [`OutagePlan::holds`] answers

@@ -11,7 +11,11 @@
 //!   the program, with the line, as it did before `show_each` existed;
 //! - the same list drawn with `map`, which still fails whole;
 //! - a recursion in one row that nests calls past the limit both engines
-//!   share, which is never the row's own fault, so the whole run stops.
+//!   share, which is never the row's own fault, so the whole run stops;
+//! - a function the item carries as a value, named (and called nowhere by
+//!   name) or written as a lambda, that the calc calls and that stops in
+//!   one row;
+//! - that lambda called outside any row, which still stops the program.
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -37,6 +41,17 @@ calc deep(n: Int) -> Int:
 calc deep_row(n: Int) -> View:
     return ui.inline_text(deep(n).to_string())
 
+calc portion(n: Int) -> Int:
+    return 100 / n
+
+type Line:
+    n: Int
+    shown: (Int) -> Int
+
+calc line_row(line: Line) -> View:
+    f = line.shown
+    return ui.inline_text(f(line.n).to_string())
+
 agent drawn(rows: List<View>) -> String:
     return ui.page("Rows", [ui.fragment(rows)])
 
@@ -49,7 +64,14 @@ agent main(case: Int) -> String:
         return share_row(case - 2).html
     if case == 3:
         return drawn([5, 0, 4].map(share_row))
-    return drawn([1, 20000, 2].show_each(deep_row))
+    if case == 4:
+        return drawn([1, 20000, 2].show_each(deep_row))
+    if case == 5:
+        return drawn([Line(5, portion), Line(0, portion), Line(4, portion)].show_each(line_row))
+    split: (Int) -> Int = n -> 100 / n
+    if case == 6:
+        return drawn([Line(5, split), Line(0, split), Line(4, split)].show_each(line_row))
+    return split(case - 7).to_string()
 "#;
 
 const NESTED_TOO_DEEP: &str = "calls nested more than 10000 deep, so the run stopped";
@@ -81,7 +103,7 @@ fn a_row_that_cannot_be_shown_is_marked_alike_on_both_engines() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("rows.cor");
     std::fs::write(&source, PROGRAM).unwrap();
-    for case in 0..5 {
+    for case in 0..8 {
         let interpreted = run(&source, "interpreter", case);
         let built = run(&source, "native", case);
         let both = format!(
@@ -122,6 +144,18 @@ fn a_row_that_cannot_be_shown_is_marked_alike_on_both_engines() {
                     assert!(text(&output.stderr).contains(NESTED_TOO_DEEP), "{both}");
                     assert!(!said(output).iter().any(|line| line.contains("could not be shown")), "no row is marked: {both}");
                 }
+            }
+            5 | 6 => {
+                assert!(built.status.success(), "{both}");
+                let page = text(&built.stdout);
+                let (first, mark, third) = (page.find("20"), page.find(MARK), page.find("25"));
+                assert!(first < mark && mark < third && first.is_some() && third.is_some(), "the mark stands where row 2 was: {both}");
+                assert_eq!(said(&interpreted), said(&built), "the same log: {both}");
+                assert_eq!(said(&built), ["corvid: row 2 of 3 could not be shown by `line_row`: arithmetic error: division by zero"], "{both}");
+            }
+            7 => {
+                assert_eq!(built.status.code(), Some(1), "outside a row a function value still stops the program: {both}");
+                assert!(text(&interpreted.stderr).contains("division by zero") && text(&built.stderr).contains("division by zero"), "{both}");
             }
             _ => unreachable!(),
         }
