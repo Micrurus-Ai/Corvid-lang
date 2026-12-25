@@ -174,14 +174,13 @@ fn a_lambda_that_passes_a_held_list_to_an_agent_keeps_it() {
     );
 }
 
-/// The same lambda, made with the list's last use and called twice by the
-/// name it was passed under.
+/// The same lambda, made with the list's last use and called twice, once
+/// for each item `map` gives it.
 #[test]
-fn a_lambda_called_twice_by_name_keeps_the_list_it_holds() {
+fn a_lambda_called_twice_by_map_keeps_the_list_it_holds() {
     super::assert_parity(
         "agent pick(n: Int, xs: List<Int>) -> Int:\n    return xs[0] + n\n\n\
-         agent apply(f: (Int) -> Int) -> Int:\n    return f(1) + f(2)\n\n\
-         agent main() -> Int:\n    xs = [10, 20]\n    return apply(fn (n) -> pick(n, xs))\n",
+         agent main() -> Int:\n    xs = [10, 20]\n    picked = [1, 2].map(fn (n) -> pick(n, xs))\n    return picked[0] + picked[1]\n",
         23,
     );
 }
