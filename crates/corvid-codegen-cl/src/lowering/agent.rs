@@ -484,7 +484,7 @@ fn emit_grounded_handle_store(
 /// Map a Corvid `Type` to the Cranelift IR type width we compile it to.
 /// `Int` -> `I64`, `Bool` -> `I8`. Everything else raises
 /// `CodegenError::NotSupported` with a descriptive feature boundary.
-pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenError> {
+pub(crate) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenError> {
     match ty {
         // Native local models NL-1 — a tensor is a pointer to the
         // runtime's object.

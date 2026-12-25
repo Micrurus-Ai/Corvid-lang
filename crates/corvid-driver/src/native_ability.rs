@@ -129,6 +129,12 @@ pub enum NotNativeReason {
     /// A lambda whose parameter or result types the program does not say:
     /// one bound to a name with no type written.
     LambdaTypeNotWritten,
+    /// A local given a value of another type where which binding a later
+    /// read sees depends on the path the run took, with the code
+    /// generator's own words (`corvid_codegen_cl::retyped_locals`).
+    RetypedLocal {
+        message: String,
+    },
     PromptToolsRequireInterpreter,
     /// A map native code does not hold; `why` names its type and the part
     /// not held (`corvid_codegen_cl::native_map_refusal`).
@@ -281,6 +287,7 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
             ),
+            Self::RetypedLocal { message } => write!(f, "{message}"),
             Self::PlaceAssignmentNotNative => {
                 write!(f, "program uses place assignment (`x.field = v` / `xs[i] = v` / compound `op=`) - runs on the interpreter only; the auto-dispatcher runs the interpreter tier")
             }
@@ -614,6 +621,14 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             corvid_codegen_cl::WrittenIn::Declaration(name) => *place.declaration.borrow_mut() = Some(name.clone()),
         }
     };
+    // A local bound again with a value of another type is renamed by the
+    // code generator; where it cannot be, its own check says so here, so
+    // the scan and the lowering cannot disagree.
+    if let Some(refused) = corvid_codegen_cl::retyped_locals::refusal(ir) {
+        place.span.set(Some(refused.span));
+        *place.agent.borrow_mut() = Some(refused.agent.clone());
+        return Err(NotNativeReason::RetypedLocal { message: refused.message() });
+    }
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
         found_at(&found);
         return Err(NotNativeReason::GroundedNumber { found: found.found });
@@ -1656,6 +1671,71 @@ agent main() -> String:
         assert_eq!(
             refused,
             "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
+    /// A local bound again with a value of another type in its own block
+    /// is native: the second binding is a local of its own.
+    #[test]
+    fn a_local_bound_again_with_another_type_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Bool:
+    word = 1
+    word = "a" + "b"
+    return word == "ab"
+"#).expect("a valid program");
+        native_ability(&ir).expect("a rebinding in the local's own block is native");
+    }
+
+    /// A `None` filled in inside a branch and read after it is one local,
+    /// as it always was: the two bindings are one type to the checker.
+    #[test]
+    fn a_none_filled_in_inside_a_branch_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> Int:
+    found = None
+    if flag:
+        found = Some(41)
+    return found.unwrap_or(0)
+"#).expect("a valid program");
+        native_ability(&ir).expect("filling in a `None` is not another type");
+    }
+
+    /// A local given another type inside a branch and read after it is
+    /// refused by name: which binding the read sees depends on the branch.
+    #[test]
+    fn a_local_retyped_in_a_branch_and_read_after_it_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> String:
+    word = 1
+    if flag:
+        word = "a" + "b"
+    return word
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("the read after the branch depends on the path").to_string();
+        assert_eq!(
+            refused,
+            "program gives `word` a value of another type inside a branch and reads it after the branch, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
+    /// A local bound before a loop and given another type inside it is
+    /// refused by name: the loop's next pass would read the other type.
+    #[test]
+    fn a_local_retyped_inside_a_loop_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Int:
+    total = 0
+    word = 1
+    for n in [1, 2]:
+        total = total + n
+        word = "x"
+    return total
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("the loop's next pass reads the other type").to_string();
+        assert_eq!(
+            refused,
+            "program gives `word` a value of another type inside a loop, though it was bound before the loop, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
         );
     }
 
