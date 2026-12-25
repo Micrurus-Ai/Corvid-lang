@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**237 of 271** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**238 of 272** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -132,6 +132,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0270` | `TypeErrorKind::ExternCNameTaken` | `pub extern "c" agent read(...)`: an exported agent named for a C library function, `main`, or a `corvid_` runtime entry point. Exported under that name, it would replace that function in the host's process. Rename the agent. | Yes |
 | `E0271` | `TypeErrorKind::LocalChangesTypeInBlock` | A name that already holds a value is given a value of another type inside an `if`, an `else`, a loop or a match arm. When that block does not run, or stops part way, or on the loop's next pass, the name still holds the first value, so code reading it as the new type would get the old one. Inside such a block a name keeps its type; the new value takes a new name. Outside every block, binding a name again to another type is allowed, since nothing can skip it. | Yes |
 | `E0272` | `TypeErrorKind::LocalTypeDependsOnArm` | A name that the arms of a `match` bind with different types (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after the `match`, or in an arm reached when an earlier arm's guard failed. There it could hold either value. Inside each arm that binds it, the name is that arm's own and has that arm's type. | Yes |
+| `E0273` | `TypeErrorKind::LocalTypeDependsOnLoopExit` | A name first bound in a loop body is read after the loop, and a `break` or `continue` in the body left it holding a value of another type than the body's end gives it. After the loop it could hold either. Bound again after the loop, it holds one type. | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
 
 ## E03xx: Names and imports

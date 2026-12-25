@@ -45,13 +45,15 @@ pub enum TypeErrorKind {
     /// The two values of `a if condition else b` do not agree.
     ConditionalSides { then_type: String, else_type: String },
 
-    /// A name that already holds a value is given a value of another type
-    /// inside an `if`, an `else`, a loop or a match arm. When that block
-    /// does not run, or stops part way, or on the loop's next pass, the
-    /// name still holds the first value, so code reading it as the new
-    /// type would get the old one. Inside such a block a name keeps its
-    /// type; the new value takes a new name. Outside every block, binding
-    /// a name again to another type is allowed, since nothing can skip it.
+    /// A name that held a value before an `if`, an `else`, a loop or a
+    /// match arm is given a value of another type inside it. When that
+    /// block does not run, or stops part way, or on the loop's next pass,
+    /// the name still holds the first value, so code reading it as the new
+    /// type would get the old one. Inside such a block such a name keeps
+    /// its type; the new value takes a new name. Outside every block, and
+    /// for a name first bound inside the block in that block's own
+    /// straight-line code, binding a name again to another type is
+    /// allowed, since nothing can skip the first binding.
     LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
 
     /// A name that the arms of a `match` bind with different types
