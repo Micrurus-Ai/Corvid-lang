@@ -99,7 +99,13 @@ impl Iterator for Tags<'_> {
             let name = document[name_start..name_end].to_ascii_lowercase();
             self.at = end;
             if !is_end && HOLDS_ONLY_TEXT.contains(&name.as_str()) {
-                self.at = if name == "plaintext" { document.len() } else { end + text_end(&document[end..], &name).unwrap_or(document.len() - end) };
+                let contents = &document[end..];
+                let text_length = match name.as_str() {
+                    "plaintext" => None,
+                    "script" => script_end(contents),
+                    _ => text_end(contents, &name),
+                };
+                self.at = end + text_length.unwrap_or(contents.len());
             }
             return Some(Tag { start, name_end, end, name, is_end });
         }
@@ -108,7 +114,8 @@ impl Iterator for Tags<'_> {
 
 /// Where the end tag of an element that holds only text starts, read from
 /// just after its start tag: `</name` in any case, followed by white space,
-/// `/` or `>`. `None` when it never ends.
+/// `/` or `>`. `None` when it never ends. A script's text has escapes of
+/// its own and is read by [`script_end`].
 fn text_end(contents: &str, name: &str) -> Option<usize> {
     let bytes = contents.as_bytes();
     let mut from = 0;
@@ -116,10 +123,124 @@ fn text_end(contents: &str, name: &str) -> Option<usize> {
         let at = from + found;
         let name_end = at + 2 + name.len();
         let named = bytes.get(at + 2..name_end).is_some_and(|written| written.eq_ignore_ascii_case(name.as_bytes()));
-        if named && matches!(bytes.get(name_end), Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'/' | b'>')) {
+        if named && ends_a_name(bytes.get(name_end)) {
             return Some(at);
         }
         from = at + 2;
+    }
+    None
+}
+
+/// Whether a byte ends a tag's name: white space, `/` or `>`.
+fn ends_a_name(byte: Option<&u8>) -> bool {
+    matches!(byte, Some(b' ' | b'\t' | b'\n' | b'\r' | b'\x0c' | b'/' | b'>'))
+}
+
+/// The ASCII letters at the start of `bytes`, and whether they spell
+/// `script` in any case and are followed by white space, `/` or `>`.
+fn letters_spell_script(bytes: &[u8]) -> (usize, bool) {
+    let letters = bytes.iter().take_while(|byte| byte.is_ascii_alphabetic()).count();
+    (letters, bytes[..letters].eq_ignore_ascii_case(b"script") && ends_a_name(bytes.get(letters)))
+}
+
+/// Where a script's end tag starts, read from just after its start tag, as
+/// a browser reads a script's text: the script data states of the HTML
+/// tokenizer (WHATWG HTML, "Tokenization", script data state through
+/// script data double escape end state). `None` when it never ends.
+///
+/// Inside `<!--` a script's text is "escaped": `</script>` still ends it,
+/// but a `<script>` there makes it "double escaped", and then the next
+/// `</script>` only returns it to escaped. So in
+/// `<script><!--<script></script>x</script>` the script ends at the second
+/// `</script>`, and in `<script><!-- </script>` at the first. A `-->` ends
+/// either kind of escape. Each step reads only ASCII, so a byte is read at
+/// a time; the spec's less-than, end tag and escape start states are read
+/// here as the run of bytes they consume.
+fn script_end(contents: &str) -> Option<usize> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        Data,
+        Escaped,
+        EscapedDash,
+        EscapedDashDash,
+        DoubleEscaped,
+        DoubleEscapedDash,
+        DoubleEscapedDashDash,
+    }
+    use State::*;
+    let bytes = contents.as_bytes();
+    let mut state = Data;
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        match (state, byte) {
+            (Data, b'<') => match bytes.get(at + 1) {
+                // Script data end tag open and end tag name: `</script`
+                // followed by white space, `/` or `>` ends the script; any
+                // other `</…` is text, read on in script data.
+                Some(b'/') => {
+                    if letters_spell_script(&bytes[at + 2..]).1 {
+                        return Some(at);
+                    }
+                    at += 2;
+                }
+                // Script data escape start and escape start dash: `<!--`
+                // escapes the text; `<!` or `<!-` followed by anything else
+                // is text, and that byte is read again in script data.
+                Some(b'!') => {
+                    let dashes = bytes[at + 2..].iter().take(2).take_while(|&&next| next == b'-').count();
+                    if dashes == 2 {
+                        state = EscapedDashDash;
+                    }
+                    at += 2 + dashes;
+                }
+                _ => at += 1,
+            },
+            (Escaped | EscapedDash | EscapedDashDash, b'<') => {
+                state = Escaped;
+                match bytes.get(at + 1) {
+                    // Script data escaped end tag open and name: `</script`
+                    // ends the script here too.
+                    Some(b'/') => {
+                        if letters_spell_script(&bytes[at + 2..]).1 {
+                            return Some(at);
+                        }
+                        at += 2;
+                    }
+                    // Script data double escape start: `<script` followed
+                    // by white space, `/` or `>` double escapes the text.
+                    Some(next) if next.is_ascii_alphabetic() => {
+                        let (letters, is_script) = letters_spell_script(&bytes[at + 1..]);
+                        if is_script {
+                            state = DoubleEscaped;
+                        }
+                        at += 1 + letters;
+                    }
+                    _ => at += 1,
+                }
+            }
+            (DoubleEscaped | DoubleEscapedDash | DoubleEscapedDashDash, b'<') => {
+                state = DoubleEscaped;
+                // Script data double escape end: `</script` followed by
+                // white space, `/` or `>` returns to escaped text.
+                if bytes.get(at + 1) == Some(&b'/') {
+                    let (letters, is_script) = letters_spell_script(&bytes[at + 2..]);
+                    if is_script {
+                        state = Escaped;
+                    }
+                    at += 2 + letters;
+                } else {
+                    at += 1;
+                }
+            }
+            (Escaped, b'-') => (state, at) = (EscapedDash, at + 1),
+            (EscapedDash | EscapedDashDash, b'-') => (state, at) = (EscapedDashDash, at + 1),
+            (DoubleEscaped, b'-') => (state, at) = (DoubleEscapedDash, at + 1),
+            (DoubleEscapedDash | DoubleEscapedDashDash, b'-') => (state, at) = (DoubleEscapedDashDash, at + 1),
+            (EscapedDashDash | DoubleEscapedDashDash, b'>') => (state, at) = (Data, at + 1),
+            (Data, _) => at += 1,
+            (Escaped | EscapedDash | EscapedDashDash, _) => (state, at) = (Escaped, at + 1),
+            (DoubleEscaped | DoubleEscapedDash | DoubleEscapedDashDash, _) => (state, at) = (DoubleEscaped, at + 1),
+        }
     }
     None
 }
@@ -235,6 +356,66 @@ mod tests {
         // A comment or a script that never ends holds the rest of the page.
         assert_eq!(named("<!-- <html>"), Vec::<String>::new());
         assert_eq!(named("<script><html>"), ["script"]);
+    }
+
+    /// Where each script ends, as a browser's tokenizer reads its text
+    /// (WHATWG HTML, the script data states): the page, then the place of
+    /// the `<` of the `</script>` that ends the script, or `None` when the
+    /// script holds the rest of the page.
+    #[test]
+    fn a_script_ends_where_a_browser_ends_it_through_its_escaped_text() {
+        let cases: &[(&str, Option<&str>)] = &[
+            // Inside `<!--`, `</script>` still ends the script.
+            ("<script><!-- </script><p>", Some("</script><p>")),
+            // A `<script>` there double escapes it: the next `</script>`
+            // only undoes that, and the one after ends the script.
+            ("<script><!--<script></script>x</script><p>", Some("</script><p>")),
+            ("<script><!--<SCRIPT >a</Script\t>b</SCRIPT/><p>", Some("</SCRIPT/><p>")),
+            // #1294's case: the escape is inside a string.
+            ("<script>let s = \"<!--<script>\"; let t = \"</script><html>\";</script><p>", Some("</script><p>")),
+            // Double escaped with no second end: the rest of the page.
+            ("<script><!--<script></script><p>", None),
+            // `-->` ends either escape.
+            ("<script><!--<script>--></script><p>", Some("</script><p>")),
+            ("<script><!--<script></script>--></script><p>", Some("</script><p>")),
+            ("<script><!----><script></script><p>", Some("</script><p>")),
+            ("<script><!--><script></script><p>", Some("</script><p>")),
+            ("<script><!---><script></script><p>", Some("</script><p>")),
+            // `- ->` and `--!>` do not end an escape.
+            ("<script><!--<script>- ->--!></script>x</script><p>", Some("</script><p>")),
+            // Not an escape: `<!-` with one dash, `<!` alone.
+            ("<script><!-<script></script><p>", Some("</script><p>")),
+            ("<script><!<script></script><p>", Some("</script><p>")),
+            // Not a double escape: `<scripts>`, `<script` with no end, a
+            // `<script>` outside `<!--`, a `<script>` after `-->`.
+            ("<script><!--<scripts></script><p>", Some("</script><p>")),
+            ("<script><!--<script1></script><p>", Some("</script><p>")),
+            ("<script><script></script><p>", Some("</script><p>")),
+            ("<script><!-- --><script></script><p>", Some("</script><p>")),
+            // Double escaped, `</scripts>` and `</script1>` are not its end.
+            ("<script><!--<script></scripts></script1></script>a</script><p>", Some("</script><p>")),
+            // Escaped, an end tag that is not the script's is text.
+            ("<script><!--</head></scripts></script><p>", Some("</script><p>")),
+            // A `<` and dashes at the very end of the page.
+            ("<script><!--<script>-", None),
+            ("<script><!--<", None),
+            ("<script></script", None),
+        ];
+        for (page, end) in cases {
+            let script = tags(page).find(|tag| tag.name == "script" && tag.is_end).map(|tag| tag.start);
+            let expected = end.map(|end| page.len() - end.len());
+            assert_eq!(script, expected, "{page}");
+            if end.is_some() {
+                assert_eq!(named(page), ["script", "/script", "p"], "{page}");
+            }
+        }
+        // A tag inside an escaped script is not the page's.
+        let page = "<script>let s = \"<!--<script>\"; let t = \"</script><html><style></head>\";</script></head>";
+        assert_eq!(start_tag_name_end(page, "html"), None);
+        assert_eq!(start_tag_name_end(page, "style"), None);
+        assert_eq!(end_tag_start(page, "head"), Some(page.len() - "</head>".len()));
+        // A style's text has no escapes: its first `</style>` ends it.
+        assert_eq!(named("<style><!--<script></style><p>"), ["style", "/style", "p"]);
     }
 
     #[test]
