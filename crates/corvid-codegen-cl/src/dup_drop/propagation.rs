@@ -86,7 +86,7 @@ pub(super) fn expand_block(block: &mut IrBlock, cx: &Cx, next: &mut u32) {
                 expand_operands(args.iter_mut(), cx, next, &mut output);
                 // In a library a refused approval is held and unwinds to
                 // the host, which reads it as the call's status (LF-1).
-                if cx.outages.library {
+                if cx.outages.holds() {
                     let span = *span;
                     output.push(stmt);
                     output.push(super::outage::test_after(cx, span));

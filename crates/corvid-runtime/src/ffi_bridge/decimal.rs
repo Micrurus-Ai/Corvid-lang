@@ -18,7 +18,7 @@ use crate::abi::CorvidString;
 use corvid_decimal::{Decimal, DecimalError, RoundingMode};
 
 fn checked<T: super::outage::Placeholder>(result: Result<T, DecimalError>) -> T {
-    result.unwrap_or_else(|error| super::outage::held_or_trap(&error))
+    result.unwrap_or_else(|error| super::outage::held_or_trap_arithmetic(&error))
 }
 
 impl super::outage::Placeholder for Decimal {

@@ -411,7 +411,7 @@ agent expenses_page() -> String:
 
 A row whose drawing stops is replaced, where it stands, by "This row could not be shown.", which `ui.table` draws as one cell across the table and a screen reader reads in the row's place. The rest of the page is drawn. The run's trace records a `row_not_shown` event with the row's place and why it stopped, and the server's log has one line; the person is shown neither the value nor the reason.
 
-The row is drawn by a calc, named, because a calc only computes: a row that stopped changed nothing. The calc gives a `View` or a table's row (`List<View>`). Showing part of a list is your decision, so a list drawn any other way still fails whole. `show_each` runs on `corvid serve` and `corvid run`; a built server refuses it by name until native code runs it.
+The row is drawn by a calc, named, because a calc only computes: a row that stopped changed nothing. The calc gives a `View` or a table's row (`List<View>`). Showing part of a list is your decision, so a list drawn any other way still fails whole. `show_each` runs on `corvid serve`, `corvid run` and a built server alike.
 
 ### Arrange views
 
