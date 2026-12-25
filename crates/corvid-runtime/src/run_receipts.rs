@@ -33,6 +33,12 @@ pub fn needs_sign_in_detail(action: &str) -> String {
     format!("`{action}` runs without a sign-in, so a run receipt would have no one to bind it to; call it without `Prefer: respond-async`")
 }
 
+/// A new run's ID: `r` and a random token, so one run's ID says nothing
+/// of another's.
+pub fn new_run_id() -> String {
+    format!("r{}", crate::sign_in::pkce::random_token())
+}
+
 /// What a cancelled run answers in its status read.
 pub fn cancelled_result() -> Value {
     json!({ "error": "cancelled", "detail": "the person who started this run cancelled it" })

@@ -52,6 +52,13 @@ use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 /// stops the run from outside.
 pub const ACTIVITY_LINE: &str = "corvid-activity: ";
 
+/// The start of the line on standard error that says a call asking for a
+/// run receipt (`Prefer: respond-async`) passed every check and its action
+/// is about to run, followed by the run's new ID and the caller it is
+/// bound to, as JSON (`{"run": .., "actor": .., "tenant": ..}`). The server answers the receipt when it
+/// reads it, and the run goes on (`docs/proposals/run-receipts-on-a-built-server.md`).
+pub const ADMITTED_LINE: &str = "corvid-admitted: ";
+
 /// The start of the line on standard error that says the action's answer
 /// is a declared error it returned, followed by the status the server
 /// answers it with (`crate::action_status`). A browser's form is shown the
@@ -88,6 +95,7 @@ pub(super) struct ActionEntry {
 }
 
 impl ActionEntry {
+
     /// The action's name, as the source declares it.
     pub(super) fn name(&self) -> &str {
         &self.name
@@ -210,6 +218,11 @@ impl ActionCall {
         self.head.bearer.is_some()
     }
 
+    /// The grant the call presents, when it presents one.
+    pub(super) fn bearer(&self) -> Option<&str> {
+        self.head.bearer.as_deref()
+    }
+
     /// The credentials the action's `requires` is checked with. A form
     /// carries its CSRF token in the reserved field when it sets no header.
     pub(super) fn credentials(&self) -> Credentials {
@@ -285,6 +298,24 @@ pub(super) fn admit_grant(table: &RouteTable, entry: &ActionEntry, policy: Optio
     }
     call.grant = Some((grant.id, grant.label));
     caller
+}
+
+/// Refuse a call asking for a run receipt with `status` and `body`, kept
+/// out of every cache, as `corvid serve` refuses it
+/// (`serve_cmd/action_runs.rs::refusal`).
+fn refuse_privately(status: u16, body: Value) -> ! {
+    let envelope = json!({
+        "status": status,
+        "location": Value::Null,
+        "set_cookies": [],
+        "headers": [["cache-control", "private, no-store"]],
+        "body": { "json": body },
+    });
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(envelope.to_string().as_bytes());
+    let _ = out.flush();
+    super::process_end::end_process(super::route_runner_exports::ANSWER_EXIT)
 }
 
 /// Refuse what `corvid serve` does and a built server does not yet, as
@@ -533,8 +564,30 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     if call.head.idempotency_key.is_some() && request.table().retries_answered_ms.is_none() {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
+    // A call asking for a run receipt is answered with one once every
+    // check has passed; the action then runs as it would have. A run is
+    // bound to the person who starts it, so a call without a sign-in has
+    // no one to bind it to, as under `corvid serve`.
     if call.head.respond_async {
-        not_built("run_receipts_not_built", "a built server runs an action and answers with its result; a run receipt (`Prefer: respond-async`) is given under `corvid serve` only for now");
+        // Bound by the action's own policy, as under `corvid serve`: an
+        // action that lets anyone in gives no receipt, even to a person
+        // who happens to be signed in. An assistant's grant always names
+        // its person.
+        let signed_in = call.presents_grant() || request.requires_sign_in();
+        let Some(caller) = request.caller.as_ref().filter(|_| signed_in) else {
+            refuse_privately(400, json!({ "error": crate::run_receipts::NEEDS_SIGN_IN, "detail": crate::run_receipts::needs_sign_in_detail(&entry.name) }))
+        };
+        // A receipt answered once per `Idempotency-Key` is not built here
+        // yet: the store keeps a call's final answer, not its receipt.
+        // A streamed action's run ends with its stream, which a built
+        // server's runs do not follow yet.
+        if entry.stream {
+            not_built("run_receipts_not_built", "a built server gives a run receipt (`Prefer: respond-async`), but not yet for an action that answers a stream, which is given under `corvid serve` only for now");
+        }
+        if call.head.idempotency_key.is_some() {
+            not_built("run_receipts_not_built", "a built server gives a run receipt (`Prefer: respond-async`), but not yet for a call that carries an `Idempotency-Key`, which is given under `corvid serve` only for now");
+        }
+        eprintln!("{ADMITTED_LINE}{}", json!({ "run": crate::run_receipts::new_run_id(), "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
     }
     // A stream is sent as it is made, and is not kept to be sent again.
     if call.head.idempotency_key.is_some() && entry.stream {

@@ -342,6 +342,11 @@ impl Request {
         self.table.routes[self.route].action.as_ref()
     }
 
+    /// Whether the request's entry `requires` a signed-in caller.
+    pub(super) fn requires_sign_in(&self) -> bool {
+        self.table.routes[self.route].policy.as_ref().is_some_and(|policy| policy.as_ir().requires_auth())
+    }
+
     /// The runner's table: what the program declares beyond this entry.
     pub(super) fn table(&self) -> &RouteTable {
         &self.table
@@ -502,6 +507,11 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // An action's call is read whole before its caller is checked: a form
     // may carry the CSRF token the check reads.
     let mut action = table.routes[route].action.as_ref().map(|_| super::action_endpoint_exports::read_call());
+    // Whether this caller may read or cancel a run of the action is
+    // answered here, and ends the process: it is not a run.
+    if let (Some(call), Some(entry)) = (&action, &table.routes[route].action) {
+        super::run_check_exports::answer_when_asked(&table, &label, table.routes[route].policy.as_ref(), entry, call);
+    }
     // An assistant presenting a person's grant is checked by the grant,
     // whatever the action requires; any other caller by the session.
     let granted = match (&mut action, &table.routes[route].action) {

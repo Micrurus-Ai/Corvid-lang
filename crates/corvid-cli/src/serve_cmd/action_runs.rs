@@ -165,7 +165,7 @@ pub(super) fn start(
         };
         return super::with_run_header(state, &opened, answer);
     }
-    let id = format!("r{}", crate::serve_auth::pkce::random_token());
+    let id = corvid_runtime::run_receipts::new_run_id();
     let progress = RunProgress::new(id.clone());
     let run = Arc::new(ActionRun {
         id: id.clone(),

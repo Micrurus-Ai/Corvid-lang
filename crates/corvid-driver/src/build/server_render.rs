@@ -116,6 +116,12 @@ pub(super) fn render_axum_server_source(
     // (`live_socket_render`).
     let live_routes = live.map(super::live_socket_render::routes).unwrap_or_default();
     let live_module = live.map(super::live_socket_render::render_module).unwrap_or_default();
+    // A program with actions gives run receipts (`run_receipts_render`).
+    let gives_receipts = routes.iter().any(|route| route.action.is_some());
+    let runs_routes = if gives_receipts { super::run_receipts_render::routes() } else { "" };
+    // The module is always there, since the request handler names it; a
+    // program without actions never reaches it.
+    let runs_module = super::run_receipts_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
     // Where a server that keeps sessions keeps them is chosen by its
@@ -208,6 +214,7 @@ pub(super) fn render_axum_server_source(
     let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
+    let admitted_line = format!("{:?}", corvid_runtime::ffi_bridge::ADMITTED_LINE);
     let private_dir_env = format!("{:?}", corvid_runtime::ffi_bridge::PRIVATE_DIR_ENV);
     let activity_end_items_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_ITEMS_ENV);
     let activity_end_caller_left_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_CALLER_LEFT_ENV);
@@ -404,6 +411,9 @@ const ANSWER_LINE: &str = {answer_line};
 // The line on the runner's standard error that names an action call's entry
 // in the activity store, which this server ends when it stops the run.
 const ACTIVITY_LINE: &str = {activity_line};
+// The line a route runner writes when it admits a run that answers with a
+// receipt (`corvid_runtime::ffi_bridge::ADMITTED_LINE`).
+const ADMITTED_LINE: &str = {admitted_line};
 const PRIVATE_DIR_ENV: &str = {private_dir_env};
 const ACTIVITY_END_ITEMS_ENV: &str = {activity_end_items_env};
 const ACTIVITY_END_CALLER_LEFT_ENV: &str = {activity_end_caller_left_env};
@@ -744,7 +754,7 @@ async fn serve() -> std::io::Result<()> {{
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}
+        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}{runs_routes}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -1611,12 +1621,15 @@ async fn handle_app(
     // never in its environment.
     // An action's call carries what its headers say there too: how its
     // input is written, and what it asks for that the runner must answer.
+    // Whether the call asks for a run receipt (`Prefer: respond-async`),
+    // read as `corvid serve` reads it (`run_receipts::prefers_async`).
+    let asks_receipt = request_headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {{
+        value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
+    }});
     let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5 || ROUTES[*index].3 == "action") {{
         Some(_) => {{
             let header = |name: &str| request_headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
-            let respond_async = request_headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {{
-                value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
-            }});
+            let respond_async = asks_receipt;
             let credentials = serde_json::json!({{
                 "cookie": header("cookie"),
                 "csrf_header": header("x-csrf-token"),
@@ -1649,9 +1662,34 @@ async fn handle_app(
     // set aside for blocking work, never one of the server's own.
     let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body, delivery_headers, page_fetch));
     let run = route.map(Run::Route).unwrap_or(Run::Entry);
-    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
-        Ok(output) => output,
-        Err(err) => Err(HandlerError::Spawn(err.to_string())),
+    // A call to an action that asked for a run receipt is answered with one
+    // when its runner admits the run; a call it refuses first is answered
+    // as any other (`runs`).
+    let receipt_route = matched.as_ref().map(|(index, _)| *index).filter(|index| ROUTES[*index].3 == "action" && asks_receipt);
+    let output = if let Some(index) = receipt_route {{
+        let (admitted_tx, admitted_rx) = tokio::sync::oneshot::channel();
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some(admitted_tx)));
+        let first = tokio::select! {{
+            biased;
+            admitted = admitted_rx => Ok(admitted.ok()),
+            done = &mut finished => Err(done),
+        }};
+        let done = match first {{
+            Ok(admitted) => match admitted.and_then(|(said, announced)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced))) {{
+                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, finished, (method_text, path, request_id, started)),
+                None => finished.await,
+            }},
+            Err(done) => done,
+        }};
+        match done {{
+            Ok(output) => output,
+            Err(err) => Err(HandlerError::Spawn(err.to_string())),
+        }}
+    }} else {{
+        match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
+            Ok(output) => output,
+            Err(err) => Err(HandlerError::Spawn(err.to_string())),
+        }}
     }};
     // The run that served the request, when the program records its runs
     //, named in `Corvid-Run` as `corvid serve`
@@ -2771,6 +2809,14 @@ fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
 }}
 
 fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerError> {{
+    run_handler_admitting(timeout, run, None)
+}}
+
+/// [`run_handler`], for a call that asked for a run receipt: when its
+/// runner says it admitted the run, `admitted` is sent what it said and the
+/// run it announced, and the run then goes on past the handler's time, as
+/// a run with a receipt does under `corvid serve`.
+fn run_handler_admitting(timeout: Duration, run: Run, admitted: Option<tokio::sync::oneshot::Sender<(String, Option<String>)>>) -> Result<HandlerOutput, HandlerError> {{
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
     }}
@@ -2836,6 +2882,9 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let returned_error = Arc::new(std::sync::atomic::AtomicU16::new(0));
     // The call whose answer is kept for its retries, once named.
     let keep = Arc::new(Mutex::new(None::<String>));
+    // Whether the runner admitted a run that answers with a receipt.
+    let admitted_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let admitted = Arc::new(Mutex::new(admitted));
     let stdout_reader = {{
         let seen = stdout_seen.clone();
         let mut pipe = child.stdout.take();
@@ -2855,12 +2904,22 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         let activity = activity.clone();
         let returned_error = returned_error.clone();
         let keep = keep.clone();
+        let admitted_seen = admitted_seen.clone();
+        let admitted = admitted.clone();
         let pipe = child.stderr.take();
         std::thread::spawn(move || {{
             let Some(pipe) = pipe else {{ return }};
             for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {{
                 {live_heard}if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
                     *activity.lock().unwrap() = Some(id.trim().to_string());
+                    continue;
+                }}
+                if let Some(said) = line.strip_prefix(ADMITTED_LINE) {{
+                    if let Some(sender) = admitted.lock().unwrap().take() {{
+                        admitted_seen.store(true, Ordering::Release);
+                        let (run, _) = announced_run(seen.lock().unwrap().clone());
+                        let _ = sender.send((said.trim().to_string(), run));
+                    }}
                     continue;
                 }}
                 if let Some(status) = line.strip_prefix(RETURNED_ERROR_LINE).and_then(|status| status.trim().parse::<u16>().ok()) {{
@@ -2935,7 +2994,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                     }}
                     return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), keep: keep.lock().unwrap().take() }});
                 }}
-                if started.elapsed() >= timeout {{
+                if started.elapsed() >= timeout && !admitted_seen.load(Ordering::Acquire) {{
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = stderr_reader.join();
@@ -3239,7 +3298,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-{live_module}"#
+{live_module}{runs_module}"#
     )
 }
 
