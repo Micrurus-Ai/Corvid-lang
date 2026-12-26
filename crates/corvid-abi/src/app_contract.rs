@@ -934,6 +934,13 @@ pub struct ContractOptions<'a> {
     pub cost_imports: Option<&'a corvid_types::CostImports<'a>>,
 }
 
+/// The `generated_at` a server stamps on the contract it serves, read when
+/// it starts: `CORVID_BUILD_DATE` from its environment, else `"unknown"`.
+/// `corvid serve` and a built server both stamp it here.
+pub fn served_generated_at() -> String {
+    std::env::var("CORVID_BUILD_DATE").unwrap_or_else(|_| "unknown".to_string())
+}
+
 /// Emit the application contract from the checked program.
 pub fn emit_application_contract(
     file: &File,

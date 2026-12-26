@@ -141,7 +141,7 @@ mod trace_fresh;
 pub use corvid_codegen_cl::host_tools::host_tool_names;
 pub use config_loader::{load_corvid_config_for, load_corvid_config_with_path_for, unreadable_config_for};
 pub use pipeline::{
-    compile, compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config,
+    compile, compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config,
     compile_to_ir, compile_to_ir_with_config,
     analyze_with_config_at_path, analyze_with_open_sources, compile_checked_at_path, compile_to_ir_with_config_at_path, compile_with_config,
     compile_program_at_path, compile_to_ir_for_replay_at_path, python_files_imported_by, CompileResult, CompiledProgram,

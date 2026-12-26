@@ -109,6 +109,7 @@ pub(super) fn render_axum_server_source(
     checks_tables: bool,
     forms_script: &str,
     openapi: &str,
+    contract_asked: &str,
     events: &ServedEventScripts,
     live: Option<&super::live_socket_render::LiveSocket>,
 ) -> String {
@@ -144,6 +145,8 @@ pub(super) fn render_axum_server_source(
     let forms_script_tag = format!("{:?}", corvid_runtime::page_forms::script_tag(corvid_runtime::page_forms::FORMS_SCRIPT_NAME, forms_script.as_bytes()));
     let forms_script = format!("{forms_script:?}");
     let openapi = format!("{openapi:?}");
+    let contract_asked = format!("{contract_asked:?}");
+    let contract_check_env = format!("{:?}", corvid_runtime::ffi_bridge::CONTRACT_CHECK_ENV);
     // The modules the forms script imports, served beside it: a browser
     // fails the whole script when one is missing.
     let forms_imports_routes: String = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS
@@ -448,6 +451,13 @@ const FORMS_SCRIPT: &str = {forms_script};
 /// The program's OpenAPI 3.1 document, made by `corvid_abi::openapi::emit_openapi`
 /// from its contract, the document `corvid serve` serves.
 const OPENAPI_JSON: &str = {openapi};
+/// The contract the build emitted at the source's declared prices, with the
+/// plan that priced it (`corvid_abi::contract_cost::ContractPlan`): the
+/// runner prices it again with its runtime's prices when the server starts.
+const CONTRACT_ASKED: &str = {contract_asked};
+const CONTRACT_CHECK_ENV: &str = {contract_check_env};
+/// The Application Contract this server serves, priced when it started.
+static CONTRACT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 const FORMS_SCRIPT_TAG_ENV: &str = {forms_script_tag_env};
 const FORMS_SCRIPT_TAG: &str = {forms_script_tag};
 // The form-controls script's tag, passed to the route runner in the
@@ -730,7 +740,8 @@ async fn serve() -> std::io::Result<()> {{
     check_tables()?;
     check_webhooks()?;
     check_held_uploads()?;
-    check_kept_uploads()?;{live_start}
+    check_kept_uploads()?;
+    price_contract()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
     let address = format!("{{host}}:{{port}}");
     let listener = TcpListener::bind(&address)
@@ -764,7 +775,8 @@ async fn serve() -> std::io::Result<()> {{
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
         .route(FORMS_SCRIPT_PATH, get(forms_script))
-        .route("/openapi.json", get(openapi_document)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}{runs_routes}
+        .route("/openapi.json", get(openapi_document))
+        .route("/.well-known/corvid", get(contract_document)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}{runs_routes}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -835,6 +847,37 @@ async fn forms_script() -> Response {{
 /// describes it.
 async fn openapi_document() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, "application/json")], OPENAPI_JSON).into_response()
+}}
+
+/// `GET /.well-known/corvid`: the Application Contract, priced as
+/// `corvid serve` prices the one it serves.
+async fn contract_document() -> Response {{
+    let contract = CONTRACT.get().map(String::as_str).unwrap_or_default();
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], contract.to_string()).into_response()
+}}
+
+/// Asks the runner for the contract this server serves, priced with its
+/// runtime's prices and default model (`corvid_runtime`'s contract check).
+/// A contract that cannot be priced stops the server, naming why: it never
+/// serves prices it would not charge.
+fn price_contract() -> std::io::Result<()> {{
+    use std::io::Write;
+    let mut child = Command::new(HANDLER)
+        .env(CONTRACT_CHECK_ENV, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut input) = child.stdin.take() {{
+        input.write_all(CONTRACT_ASKED.as_bytes())?;
+    }}
+    let out = child.wait_with_output()?;
+    if out.status.success() {{
+        let _ = CONTRACT.set(String::from_utf8_lossy(&out.stdout).trim_end().to_string());
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
 }}
 
 /// The route that read a request's form, by its position in `ROUTES`,

@@ -1,0 +1,123 @@
+//! `GET /.well-known/corvid` on both servers: `corvid serve` and the server
+//! `corvid build --target server` makes serve the same Application
+//! Contract. Each prices it when it starts with its runtime's prices and
+//! default model (`Runtime::price_contract`), through one function
+//! (`corvid_abi::contract_cost::reprice`), so an assistant reading a
+//! deployed built server is told what `corvid serve` would tell it, at the
+//! prices the server charges.
+
+mod serve_support;
+
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+
+const PROGRAM: &str = r#"traces: none
+
+model haiku:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1
+    output_cost_per_million: $5
+
+model sonnet:
+    provider: anthropic
+    name: "claude-sonnet-4-5"
+    input_cost_per_million: $3
+    output_cost_per_million: $15
+
+prompt summarize(text: String where len_between(1, 100)) -> String:
+    route:
+        _ -> haiku
+    with max_tokens 200
+    "Summarize: {text}"
+
+prompt draft(text: String where len_between(1, 100)) -> String:
+    with max_tokens 100
+    "Draft {text}"
+
+public agent brief(text: String where len_between(1, 100)) -> String:
+    return summarize(text)
+
+public agent loose(text: String where len_between(1, 100)) -> String:
+    return draft(text)
+
+server shop:
+    route GET "/health" -> json String:
+        return "ok"
+"#;
+
+/// The deployment prices haiku above its declaration.
+const CONFIG: &str = r#"
+[llm.models.haiku]
+input_cost_per_million = 2
+output_cost_per_million = 8
+"#;
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn contract(mut command: Command, model: &str) -> serde_json::Value {
+    command.env("CORVID_MODEL", model).env_remove("CORVID_BUILD_DATE");
+    let (child, port) = serve_support::serve_on_its_own_port(command.stderr(Stdio::inherit()));
+    let running = Running(child);
+    let (status, headers, body) = serve_support::request(port, "GET", "/.well-known/corvid", "", &[]).expect("an answer");
+    drop(running);
+    assert_eq!(status, 200, "{body:#}");
+    let content_type = headers.iter().find(|(name, _)| name == "content-type").map(|(_, value)| value.as_str()).unwrap_or_default();
+    assert!(content_type.starts_with("application/json"), "{content_type}");
+    body
+}
+
+fn corvid_serve(dir: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE").current_dir(dir);
+    command
+}
+
+fn bound(contract: &serde_json::Value, agent: &str) -> serde_json::Value {
+    let agents = contract["agents"].as_array().expect("agents");
+    let found = agents.iter().find(|a| a["name"] == agent).unwrap_or_else(|| panic!("{agent}: {contract:#}"));
+    found["capabilities"]["cost"]["bound_usd"].clone()
+}
+
+#[test]
+fn both_servers_serve_the_same_contract_priced_as_they_charge() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    std::fs::write(dir.path().join("corvid.toml"), CONFIG).unwrap();
+    let built = serve_support::built_server(dir.path());
+    let built_path = built.get_program().to_owned();
+    let built_server = || {
+        let mut command = Command::new(&built_path);
+        command.env("CORVID_PORT", "0").current_dir(dir.path());
+        command
+    };
+
+    for model in ["haiku", "sonnet"] {
+        let from_serve = contract(corvid_serve(dir.path()), model);
+        let from_built = contract(built_server(), model);
+        assert_eq!(
+            serde_json::to_string(&from_built).unwrap(),
+            serde_json::to_string(&from_serve).unwrap(),
+            "with {model} the default, the built server serves the contract corvid serve does"
+        );
+        // The prices are the deployment's: haiku at its `corvid.toml` price.
+        let haiku = from_serve["models"].as_array().unwrap().iter().find(|m| m["name"] == "haiku").cloned().unwrap();
+        assert_eq!((haiku["input_per_million"].as_str(), haiku["priced_by"].as_str()), (Some("2.000000"), Some("configured")), "{haiku:#}");
+        assert!(bound(&from_serve, "brief").is_string(), "{from_serve:#}");
+        assert!(bound(&from_serve, "loose").is_string(), "the default model is known to a running server: {from_serve:#}");
+    }
+
+    // A prompt that names no model is priced at the default model each
+    // server starts with, so the two answers differ alike.
+    let with_haiku = contract(built_server(), "haiku");
+    let with_sonnet = contract(built_server(), "sonnet");
+    assert_ne!(bound(&with_haiku, "loose"), bound(&with_sonnet, "loose"));
+    assert_eq!(bound(&with_haiku, "brief"), bound(&with_sonnet, "brief"), "a prompt that names its model is priced the same");
+}

@@ -439,8 +439,8 @@ pub(crate) fn cmd_serve(
     // while advertising an empty or stale machine-readable contract.
     // The source already compiled to IR, so a failure here is an internal
     // pipeline disagreement and is deliberately fatal.
-    let generated_at =
-        std::env::var("CORVID_BUILD_DATE").unwrap_or_else(|_| "unknown".to_string());
+    // Stamped as a built server stamps the contract it serves.
+    let generated_at = corvid_abi::app_contract::served_generated_at();
     // The contract's cost bounds are priced as this runtime charges a call
     // (`Runtime::price_contract`), as a built server prices its own.
     let price_as_served = |pricing: &mut corvid_abi::contract_cost::ContractPricing| runtime.price_contract(pricing);
