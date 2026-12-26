@@ -36,11 +36,14 @@ function snapshot(id, state, groups) {
     source.dispatchEvent(new MessageEvent("progress", {origin: location.origin, lastEventId: id,
         data: JSON.stringify({run: "r1", groups, state})}));
 }
-for (const [state, code, body] of [
-    ["failed", 500, {detail: "Model unavailable"}],
-    ["returned", 422, {err: "Review required"}],
-    ["succeeded", 200, [1, 2]],
-    ["cancelled", 499, {error: "cancelled"}],
+for (const [state, code, body, line] of [
+    ["failed", 500, {detail: "Model unavailable"}, "Action failed (HTTP 500)."],
+    // A declared error case says "Not done", as the activity panel does,
+    // naming a choice's variant, else the status.
+    ["returned", 422, {tag: "err", err: {tag: "variant", type: "Lookup", variant: "NotFound", fields: [7]}}, "Not done: Not found."],
+    ["returned", 422, {tag: "err", err: {card: 0}}, "Not done (HTTP 422)."],
+    ["succeeded", 200, [1, 2], "Action succeeded (HTTP 200)."],
+    ["cancelled", 499, {error: "cancelled"}, "Action cancelled (HTTP 499)."],
 ]) {
     reply = Response.json({run: "r1", state, groups: [], result: {status: code, body}});
     const done = showRunProgress(response, receipt, status, output);
@@ -58,7 +61,7 @@ for (const [state, code, body] of [
     source.onerror();
     assert.match(status.textContent, /Reconnecting/);
     snapshot("9007199254740993", state, []);
-    assert.equal(await done, "Action " + state + " (HTTP " + code + ").");
+    assert.equal(await done, line);
     assert.equal(output.text, JSON.stringify(body));
     assert.equal(source.readyState, EventSource.CLOSED);
 }
@@ -75,7 +78,7 @@ for (const [code, message] of [[401, "Sign in to read this run."], [403, "Permis
     assert.equal(output.text, "");
 }
 await assert.rejects(showRunProgress(response, {...receipt, progress: "//elsewhere.example/"}, status, output));
-assert.equal(reads, 7);
+assert.equal(reads, 8);
 const capability = {status: "/runs/{run}", stream: "/runs/{run}/progress"};
 const previousSource = source;
 reply = Response.json({run: "r1", action: "other"});

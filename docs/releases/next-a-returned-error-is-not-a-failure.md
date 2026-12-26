@@ -18,7 +18,7 @@ A run started with `Prefer: respond-async` says the same. Its state (`GET /runs/
 - before: `{"state": "failed", "result": {"status": 422, "body": ...}, ...}`
 - now: `{"state": "returned", "result": {"status": 422, "body": ...}, ...}`
 
-`result` is unchanged. A run that did not answer still ends `failed`. `corvid act` on a durable action stops following a run that ended `returned`, prints its error with the word `returned`, and exits 1, as it does for `failed`: the action did not do the work asked. A page's run progress says "Action returned (HTTP 422)." where it said "Action failed (HTTP 422).".
+`result` is unchanged. A run that did not answer still ends `failed`. `corvid act` on a durable action stops following a run that ended `returned`, prints its error with the word `returned`, and exits 1, as it does for `failed`: the action did not do the work asked. A page's run progress says "Not done: Not found." (the case, as the activity panel names it), or "Not done (HTTP 422)." when the reply names no case, where it said "Action failed (HTTP 422).".
 
 ## Who is affected
 

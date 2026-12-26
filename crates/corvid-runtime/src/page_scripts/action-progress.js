@@ -1,6 +1,28 @@
 const terminalStates = new Set(["succeeded", "returned", "failed", "cancelled"]);
 const activeStates = new Set(["queued", "running", "waiting"]);
 
+// A case's name as a person reads it. The same function as the activity
+// panel's (activity-history.js), so a run and its record name a case in the
+// same words; the two scripts are served as separate files with no shared
+// module, and a test in page_scripts.rs holds the copies equal.
+const humanize = name => {
+    const words = name.replaceAll("_", " ").replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+// The line for a run that ended. A run that returned one of its declared
+// error cases says "Not done", as the activity panel says of its record:
+// the action answered, and nothing failed. The case is named when the reply
+// carries a choice's variant, as the panel names it.
+function endedLine(value) {
+    const code = value.result.status;
+    if (value.state === "returned") {
+        const variant = value.result.body?.err?.variant;
+        return typeof variant === "string" ? "Not done: " + humanize(variant) + "." : "Not done (HTTP " + code + ").";
+    }
+    return "Action " + value.state + " (HTTP " + code + ").";
+}
+
 // Both read URLs come from this invocation's authorized POST receipt.
 function runUrl(value, base) {
     if (typeof value !== "string" || !value.trim()) throw new Error("Missing run URL");
@@ -134,7 +156,7 @@ async function followRun(run, progress, result, status, output) {
                 value.result.status < 100 || value.result.status > 599 || !Object.hasOwn(value.result, "body")) {
                 throw new Error();
             }
-            status.textContent = ["Action " + value.state + " (HTTP " + value.result.status + ").",
+            status.textContent = [endedLine(value),
                 ...describeGroups(value.groups)].join(" ");
             const body = JSON.stringify(value.result.body);
             (output ?? status).append(document.createTextNode(output ? body : " " + body));

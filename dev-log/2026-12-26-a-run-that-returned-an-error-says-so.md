@@ -16,7 +16,7 @@ Readiness item 615. The run half of `docs/proposals/a-returned-error-is-not-a-fa
 - **One word function, in the runtime.** Both servers fill a run's state from `RunState::word`, so the built server's template carries no copy of the string. `Serialize` goes through it too, so a snapshot and a stored record cannot drift.
 - **`corvid act` exits 1 on `returned`.** It is not a failure, but the action did not do what was asked; a shell script that chains on the command must not go on as if it had. The printed line names the state, so a reader tells the two apart.
 - **A returned error whose person asked to cancel still ends `cancelled`.** Both servers end a run cancelled when its person asked and it did not succeed first; `returned` is not a success, so that rule is unchanged.
-- **The page's run status reads "Action returned (HTTP 422)."**, the state's word, as it reads every other state. The activity panel's "Not done" (from #1423) is a person-facing sentence on a list; the progress line names states throughout.
+- **The page's run status says "Not done", as the activity panel does.** "Not done: Not found." names a choice's variant in the panel's words; a reply that names no case reads "Not done (HTTP 422).". "Action returned" was not plain to a person and disagreed with the panel. The two scripts are served as separate files with no shared module, so `humanize` is copied into `action-progress.js`, and `page_scripts::tests::a_run_and_its_record_name_a_returned_case_in_the_same_words` holds the copies equal.
 
 ## Two halves
 

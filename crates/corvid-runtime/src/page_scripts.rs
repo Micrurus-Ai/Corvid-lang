@@ -111,6 +111,24 @@ mod tests {
         assert_eq!(own_progress, all, "the forms script's progress is never replaced");
     }
 
+    /// A run's progress line and the activity panel name a declared error
+    /// case in the same words: the two scripts carry the same `humanize`,
+    /// since no module is served for them to share, and this holds the
+    /// copies equal. Both say "Not done" for a returned error.
+    #[test]
+    fn a_run_and_its_record_name_a_returned_case_in_the_same_words() {
+        let humanize = |body: &str| {
+            let body = body.replace('\r', "");
+            let start = body.find("const humanize = name => {").expect("a humanize function");
+            let end = start + body[start..].find("\n};").expect("its end");
+            body[start..end].to_string()
+        };
+        let progress = include_str!("page_scripts/action-progress.js");
+        let panel = include_str!("page_scripts/activity-history.js");
+        assert_eq!(humanize(progress), humanize(panel));
+        assert!(progress.contains("\"Not done: \"") && panel.contains("\"Not done: \""));
+    }
+
     const ENTRY: &str = r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
 
     fn page(content: &str) -> String {
