@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 
 mod fixes;
 
-const DRIVER_SOURCES: [&str; 7] = [
+const DRIVER_SOURCES: [&str; 8] = [
     include_str!("pipeline/mod.rs"),
+    include_str!("pipeline/connector_names.rs"),
     include_str!("pipeline/constant_calls.rs"),
     include_str!("pipeline/model_imports.rs"),
     include_str!("table_schema.rs"),
@@ -48,6 +49,7 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E0341", "model declaration", "Two files of the program declare different models under one name; a model is known by its name across the program."),
     ("E0343", "ModuleLoadError::ImportNeedsAFile", "A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file."),
     ("E0344", "ModuleLoadError::PythonFileOutsideProject", "`import python \"../...\"` names a file outside the project. The project is the nearest folder with a `corvid.toml`, or the program's own folder."),
+    ("E0345", "connector name", "Two files of the program declare connectors of one name, connector operations of one name, or a connector operation and a tool of one name; a connector operation runs by its name across the program."),
     ("E0650", "table schema", "Two modules of the program declare a table with the same name."),
     ("E0651", "table schema", "A table's indexes cannot be derived from its keys, unique rules and queries."),
     ("E0652", "table schema", "A `searched approximately` column's approximate index cannot be named within Postgres's identifier limit."),
