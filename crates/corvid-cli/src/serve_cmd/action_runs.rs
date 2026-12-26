@@ -83,7 +83,7 @@ pub(super) fn log_stopped(route: &str) {
 /// the stream did not complete first. The one rule for the stream's record
 /// and the server's log.
 pub(super) fn stream_stopped_by_person(progress: Option<&RunProgress>, ended: &corvid_runtime::activity::StreamEnded) -> bool {
-    progress.is_some_and(RunProgress::cancel_requested) && *ended != corvid_runtime::activity::StreamEnded::Completed
+    ended.stopped_by_person(progress.is_some_and(RunProgress::cancel_requested))
 }
 
 /// The HTTP status a cancelled run's result carries.

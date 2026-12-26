@@ -40,15 +40,15 @@ action count(from: Int) -> Stream<Int> requires authenticated:
     yield from
     yield from + 1
 
+action count_down(from: Int) -> Stream<Int> requires authenticated:
+    yield from
+    yield 10 / (from - from)
+
 traces: none
 
 server app:
     retries answered for: 24 hours
 "#;
-
-/// What a built server does not give a receipt for yet, refused there by
-/// name, by action. Each is a slice of the proposal still to come.
-const BUILT_GIVES_NO_RECEIPT_YET: [&str; 1] = ["count"];
 
 /// A server and its port; the server is stopped when this is dropped.
 struct Running(Child, u16);
@@ -155,6 +155,12 @@ fn the_calls(port: u16, ana: &[(String, String)], bo: &[(String, String)]) -> Ve
     seen.push(("a run that returned its declared error".to_string(), ended(port, &spent, ana)));
     seen.push(("an action anyone may call, signed in".to_string(), call(port, "ping", json!({}), ana).1));
     seen.push(("an action anyone may call, signed out".to_string(), call(port, "ping", json!({}), &[]).1));
+    // A streamed action's run ends with its stream: completed, and failed
+    // after its first item, keeping what was sent.
+    let (counted, _) = call(port, "count", json!({"from": 1}), ana);
+    seen.push(("a stream that completed, read to its end".to_string(), ended(port, &counted.expect("a run"), ana)));
+    let (failed, _) = call(port, "count_down", json!({"from": 1}), ana);
+    seen.push(("a stream that failed, read to its end".to_string(), ended(port, &failed.expect("a run"), ana)));
     seen.push(("a receipt refused for a key not built".to_string(), call(port, "move_card", json!({"card": 4, "to": "Done"}), &serve_support::with(ana, ("Idempotency-Key", "k1"))).1));
     seen
 }
@@ -180,6 +186,11 @@ fn a_run_receipt_is_given_alike_on_both_servers() {
     assert_eq!(receipt.status, 202, "{receipt:?}");
     assert_eq!(receipt.body, json!({"kind": "action_run", "run": "<run>", "progress": "/runs/<run>/progress"}), "{receipt:?}");
     assert_eq!(from_serve[1].1.body["result"], json!({"status": 200, "body": "moved 3 to Done"}), "{:?}", from_serve[1]);
+    let completed = &from_serve.iter().find(|(what, _)| what.starts_with("a stream that completed")).unwrap().1;
+    assert_eq!(completed.body["state"], "succeeded", "{completed:?}");
+    assert_eq!(completed.body["result"], json!({"status": 200, "body": {"items": [1, 2], "items_sent": 2, "ended": "completed"}}), "{completed:?}");
+    let failed = &from_serve.iter().find(|(what, _)| what.starts_with("a stream that failed")).unwrap().1;
+    assert_eq!((&failed.body["state"], &failed.body["result"]["body"]["items"]), (&json!("failed"), &json!([1])), "{failed:?}");
 
     for ((what, served), (_, built)) in from_serve.iter().zip(&from_built) {
         // A call with a key gets its receipt once under `corvid serve`; a
@@ -190,15 +201,5 @@ fn a_run_receipt_is_given_alike_on_both_servers() {
             continue;
         }
         assert_eq!(served, built, "{what}: corvid serve answered {served:?}, the built server {built:?}");
-    }
-
-    // An action that answers a stream gives a receipt under `corvid serve`
-    // and is refused by name on a built server, until its slice.
-    for action in BUILT_GIVES_NO_RECEIPT_YET {
-        let (_, served) = call(served.1, action, json!({"from": 1}), &served_ana);
-        let (_, built) = call(server.1, action, json!({"from": 1}), &ana);
-        assert_eq!(served.status, 202, "{action}: {served:?}");
-        assert_eq!((built.status, built.body["error"].as_str()), (501, Some("run_receipts_not_built")), "{action}: {built:?}");
-        assert!(built.body["detail"].as_str().is_some_and(|detail| detail.contains("stream")), "{action}: {built:?}");
     }
 }

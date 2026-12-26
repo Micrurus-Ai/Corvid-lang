@@ -134,8 +134,8 @@ pub(super) fn stream_ends(
     let state = Arc::clone(state);
     Some(Box::new(move |ended, items_sent| {
         let at_ms = super::epoch_ms();
-        let stopped = super::action_runs::stream_stopped_by_person(run.as_deref(), &ended);
-        let execution = if stopped { Execution::stream_stopped_by_person(items_sent, at_ms) } else { Execution::streamed(&ended, items_sent, at_ms) };
+        let cancel_requested = run.as_deref().is_some_and(corvid_runtime::run_progress::RunProgress::cancel_requested);
+        let execution = Execution::stream_ended(&ended, items_sent, cancel_requested, at_ms);
         logged(state.activity.set_execution(&id, &execution));
         charge(&state, Some(&id), &spent);
     }))
