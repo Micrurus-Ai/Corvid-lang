@@ -98,6 +98,9 @@ function itemsSent(execution) {
 function result(execution) {
     switch (execution?.status) {
         case "succeeded": return "Done" + itemsSent(execution);
+        // The action answered with an error case it declares: not done, by
+        // its own answer, and nothing failed.
+        case "returned": return "Not done: " + errorText(execution.error);
         case "failed": return "Failed: " + errorText(execution.error) + itemsSent(execution);
         case "refused": return "Not run: " + execution.reason;
         case "cancelled": return "Stopped: " + execution.reason + itemsSent(execution);

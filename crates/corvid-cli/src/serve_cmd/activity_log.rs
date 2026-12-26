@@ -145,7 +145,7 @@ pub(super) fn stream_ends(
 /// and its entry marked undoable. A run that failed, wrote nothing, or wrote
 /// what undo cannot restore offers no undo.
 pub(super) fn changed(state: &ServeState, id: &str, outcome: &Result<Value, RunError>, log: &corvid_runtime::change_log::ChangeLog) {
-    let succeeded = matches!(outcome, Ok(value) if !matches!(value, Value::ResultErr(_)));
+    let succeeded = matches!(outcome, Ok(value) if !super::reply::returned_an_error(value));
     if succeeded {
         logged(state.activity.offer_undo(id, log));
     }
@@ -211,7 +211,9 @@ fn execution_of(state: &ServeState, agent: &str, outcome: &Result<Value, RunErro
         Ok(value) => {
             let reply = super::reply_encoding(state, agent);
             let encoded = reply.encode(value, &reply.ty).unwrap_or_else(|reason| serde_json::json!({ "public": reason }));
-            Execution::answered(encoded, matches!(value, Value::ResultErr(_)), at_ms)
+            // The one test of a returned error the reply's status is set
+            // by, so a grounded `Err` is recorded as the error it is.
+            Execution::answered(encoded, super::reply::returned_an_error(value), at_ms)
         }
         Err(error) => Execution::failed_to_answer(&super::public_failure::public_failure(error).detail, at_ms),
     }
