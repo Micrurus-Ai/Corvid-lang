@@ -152,8 +152,9 @@ fn a_member_the_module_does_not_have_is_refused_as_a_call_is() {
     assert!(matches!(&checked.errors[0].kind, TypeErrorKind::UnknownImportMember { alias, name } if alias == "ai" && name == "fetch"));
 }
 
-/// A first part that names no import is the resolver's to report, once,
-/// as for a call `search.lookup(...)`; the checker adds nothing.
+/// A first part that names nothing is an import the file lacks: only an
+/// import can stand there. It is reported once, by the checker, with the
+/// import to add; the resolver does not also call it an undefined name.
 #[test]
 fn an_alias_that_names_no_import_is_reported_once() {
     let src = "import \"./ai\" as ai\n\nmock search.lookup(id: String) -> String:\n    return id\n";
@@ -161,9 +162,10 @@ fn an_alias_that_names_no_import_is_reported_once() {
     let (file, perr) = corvid_syntax::parse_file(&tokens);
     assert!(perr.is_empty(), "{perr:?}");
     let resolved = corvid_resolve::resolve(&file);
-    assert_eq!(resolved.errors.len(), 1, "{:?}", resolved.errors);
-    assert!(format!("{:?}", resolved.errors[0]).contains("search"), "{:?}", resolved.errors);
-    assert!(check_against_ai(src).errors.is_empty(), "{:#?}", coded(&check_against_ai(src)));
+    assert!(resolved.errors.is_empty(), "{:?}", resolved.errors);
+    let checked = check_against_ai(src);
+    assert_eq!(coded(&checked).len(), 1, "{:#?}", coded(&checked));
+    assert!(matches!(&checked.errors[0].kind, TypeErrorKind::UnknownImportAlias { alias } if alias == "search"));
 }
 
 /// A first part that is a name of the file but not an import is refused
