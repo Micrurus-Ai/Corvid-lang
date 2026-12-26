@@ -80,6 +80,10 @@ fn serve_refuses_to_start_without_the_python_plugin_and_names_it() {
         "{said}"
     );
     assert!(!said.contains("listening"), "it never listened: {said}");
+    // The refusal is the last thing said: nothing crashed on the way out.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let after: Vec<&str> = stderr.lines().skip_while(|line| !line.contains("cannot start:")).skip(1).filter(|line| !line.trim().is_empty()).collect();
+    assert!(after.is_empty(), "nothing after the refusal: {stderr}");
 }
 
 #[test]
