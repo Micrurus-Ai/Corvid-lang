@@ -117,7 +117,7 @@ pub fn before_model_call(prompt: &str) -> bool {
 /// stops there, as at any call that fails outside a `try`: the program
 /// ends, answering its route as the reason requires, so a run its person
 /// cancelled answers the cancelled result (`route_runner_exports::answer_stop`).
-fn stop_call(message: String) {
+pub(crate) fn stop_call(message: String) {
     if CURRENT.with(Cell::get).is_null() {
         super::outage::stop_program(&message, None);
     }
@@ -342,6 +342,12 @@ impl<R> Arm<R> {
     /// What the arm has spent so far.
     pub(crate) fn spend_so_far(&self) -> Spend {
         self.observations.borrow().observations.spend()
+    }
+
+    /// After the arm returned: what its gate stopped it with, when it
+    /// returned unwinding a cancellation.
+    pub(crate) fn stopped(&self) -> Option<String> {
+        self.context.as_ref().and_then(|context| context.slots.cancellation()).map(str::to_string)
     }
 
     /// After the arm returned: the outage it returned unwinding, if any, and

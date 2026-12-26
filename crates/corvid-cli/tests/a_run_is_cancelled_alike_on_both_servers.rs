@@ -38,6 +38,10 @@ action summarize() -> String requires permission("board.edit"):
     a = answer("held")
     b = answer("after")
     return a + " " + b
+
+action tell() -> Stream<String> requires permission("board.edit"):
+    yield answer("held")
+    yield answer("after")
 "#;
 
 #[derive(Default)]
@@ -111,11 +115,11 @@ fn record(port: u16, person: &[(String, String)]) -> Value {
     feed
 }
 
-/// Start `summarize` on the server at `port` as `ana`, cancel it while its
+/// Start `action` on the server at `port` as `ana`, cancel it while its
 /// first prompt waits, release that prompt, and say what was seen.
-fn cancel(port: u16, provider: &Provider, runtime: &tokio::runtime::Handle, ana: &[(String, String)], bo: &[(String, String)]) -> Cancelled {
+fn cancel(port: u16, action: &str, provider: &Provider, runtime: &tokio::runtime::Handle, ana: &[(String, String)], bo: &[(String, String)]) -> Cancelled {
     provider.after.store(0, Ordering::SeqCst);
-    let (status, _, receipt) = request(port, "POST", "/actions/summarize", "{}", &with(ana, ("Prefer", "respond-async"))).expect("the POST answers");
+    let (status, _, receipt) = request(port, "POST", &format!("/actions/{action}"), "{}", &with(ana, ("Prefer", "respond-async"))).expect("the POST answers");
     assert_eq!(status, 202, "{receipt}");
     let run = receipt["run"].as_str().expect("a run").to_string();
     let unnamed = |value: Value| -> Value { serde_json::from_str(&value.to_string().replace(&run, "<run>")).unwrap() };
@@ -146,6 +150,10 @@ fn cancel(port: u16, provider: &Provider, runtime: &tokio::runtime::Handle, ana:
     }
 }
 
+/// The actions each server's run is cancelled in: one that answers, and
+/// one that answers a stream.
+const ACTIONS: [&str; 2] = ["summarize", "tell"];
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_is_cancelled_alike_on_both_servers() {
     let provider = Arc::new(Provider::default());
@@ -169,7 +177,7 @@ async fn a_run_is_cancelled_alike_on_both_servers() {
     let (child, port) = serve_support::serve_on_its_own_port(settings(&mut command, &served_data, &model));
     let served = Running(child, port);
     let (followed, handle) = (provider.clone(), runtime.clone());
-    let from_serve = tokio::task::spawn_blocking(move || cancel(served.1, &followed, &handle, &ana, &bo)).await.unwrap();
+    let from_serve = tokio::task::spawn_blocking(move || ACTIONS.map(|action| cancel(served.1, action, &followed, &handle, &ana, &bo))).await.unwrap();
 
     let built_data = dir.path().join("built");
     let (ana, bo) = people(&built_data);
@@ -179,11 +187,19 @@ async fn a_run_is_cancelled_alike_on_both_servers() {
         let mut command = serve_support::built_server(&path);
         let (child, port) = serve_support::serve_on_its_own_port(settings(&mut command, &data, &model));
         let server = Running(child, port);
-        cancel(server.1, &followed, &handle, &ana, &bo)
+        ACTIONS.map(|action| cancel(server.1, action, &followed, &handle, &ana, &bo))
     })
     .await
     .unwrap();
 
+    let [from_serve, streamed_from_serve] = from_serve;
+    let [from_built, streamed_from_built] = from_built;
+    // A streamed run stops at its next call as any run does, and ends
+    // cancelled with the same result, its record keeping the item sent.
+    assert_eq!(streamed_from_serve.ended["state"], "cancelled", "{streamed_from_serve:?}");
+    assert_eq!(streamed_from_serve.ended["result"], from_serve.ended["result"], "{streamed_from_serve:?}");
+    assert_eq!(streamed_from_serve.prompts_after, 0, "{streamed_from_serve:?}");
+    assert_eq!(streamed_from_serve, streamed_from_built, "corvid serve cancelled the streamed run as on the left, the built server as on the right");
     assert_eq!(from_serve.cancel.0, 202, "{from_serve:?}");
     assert_eq!(from_serve.cancel.1["state"], "running", "{from_serve:?}");
     assert_eq!(from_serve.ended["state"], "cancelled", "{from_serve:?}");

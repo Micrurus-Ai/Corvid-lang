@@ -1718,8 +1718,10 @@ async fn handle_app(
         None => body,
     }};
     // A route that answers a stream passes the runner's events on as they
-    // come.
-    if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4) {{
+    // come; an action's call that asked for a run receipt is answered with
+    // one, and its run ends with its stream (`runs`).
+    let receipt_asked = |index: usize| ROUTES[index].3 == "action" && asks_receipt;
+    if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4 && !receipt_asked(*index)) {{
         return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body, delivery_headers, page_fetch)).await;
     }}
     // The handler runs as its own process; waiting for it holds a thread
@@ -1729,14 +1731,18 @@ async fn handle_app(
     // A call to an action that asked for a run receipt is answered with one
     // when its runner admits the run; a call it refuses first is answered
     // as any other (`runs`).
-    let receipt_route = matched.as_ref().map(|(index, _)| *index).filter(|index| ROUTES[*index].3 == "action" && asks_receipt);
+    let receipt_route = matched.as_ref().map(|(index, _)| *index).filter(|index| receipt_asked(*index));
     let output = if let Some(index) = receipt_route {{
         let (admitted_tx, admitted_rx) = tokio::sync::oneshot::channel();
         let progress = runs::new_progress();
         let reported = progress.clone();
         let canceller = runs::Canceller::new(framed);
         let held = canceller.clone();
-        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held))));
+        // An action that answers a stream: its events are heard as they
+        // come, for the run's result.
+        let heard = ROUTES[index].4.then(runs::StreamHeard::new);
+        let hears = heard.clone();
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held, hears))));
         let first = tokio::select! {{
             biased;
             admitted = admitted_rx => Ok(admitted.ok()),
@@ -1744,7 +1750,7 @@ async fn handle_app(
         }};
         let done = match first {{
             Ok(admitted) => match admitted.and_then(|(said, announced)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced))) {{
-                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, (progress, canceller), finished, (method_text, path, request_id, started)),
+                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, (progress, canceller, heard), finished, (method_text, path, request_id, started)),
                 None => finished.await,
             }},
             Err(done) => done,
@@ -2921,10 +2927,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
 /// runner says it admitted the run, `admitted` is sent what it said and the
 /// run it announced, and the run then goes on past the handler's time, as
 /// a run with a receipt does under `corvid serve`.
-fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress, Arc<runs::Canceller>)>) -> Result<HandlerOutput, HandlerError> {{
-    let (admitted, progress, canceller) = match admission {{
-        Some((admitted, progress, canceller)) => (Some(admitted), Some(progress), Some(canceller)),
-        None => (None, None, None),
+fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>) -> Result<HandlerOutput, HandlerError> {{
+    let (admitted, progress, canceller, heard) = match admission {{
+        Some((admitted, progress, canceller, heard)) => (Some(admitted), Some(progress), Some(canceller), heard),
+        None => (None, None, None, None),
     }};
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
@@ -3004,11 +3010,21 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
         let mut pipe = child.stdout.take();
         std::thread::spawn(move || {{
             let mut chunk = [0u8; 8192];
+            // A stream's events are heard as they come, never held whole:
+            // a run keeps its items up to its limit. What the runner says
+            // before any event, a refusal, is kept as any answer is.
+            let mut hearing = false;
             while let Some(Ok(read)) = pipe.as_mut().map(|pipe| pipe.read(&mut chunk)) {{
                 if read == 0 {{
                     break;
                 }}
-                seen.lock().unwrap().extend_from_slice(&chunk[..read]);
+                match &heard {{
+                    Some(heard) if hearing || (seen.lock().unwrap().is_empty() && chunk[..read].starts_with(b"event: ")) => {{
+                        hearing = true;
+                        heard.lock().unwrap().hear(&chunk[..read]);
+                    }}
+                    _ => seen.lock().unwrap().extend_from_slice(&chunk[..read]),
+                }}
             }}
         }})
     }};
