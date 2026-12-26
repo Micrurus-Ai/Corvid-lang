@@ -60,7 +60,8 @@ def trial(cli, browser, root, renamed):
     subprocess.run([cli, "contract", "ts-client", "src/main.cor", "--out", "generated"],
                    cwd=root, env=env, check=True)
     api = (root / "generated/api.ts").read_text()
-    assert f"{name}(move: MoveCard)" in api and f'("{name}", move)' in api
+    # The call passes the action's returned-error status when it returns a Result.
+    assert f"{name}(move: MoveCard)" in api and (f'("{name}", move)' in api or f'("{name}", move, ' in api)
     if renamed:
         assert "move_card" not in api
     with serve(cli, root, env) as url:
