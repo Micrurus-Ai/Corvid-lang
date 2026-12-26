@@ -90,6 +90,10 @@ pub struct PublishPackageOutcome {
     pub index: PathBuf,
     pub artifact: PathBuf,
     pub sha256: String,
+    /// One line for each `hash:sha256:` pin written into the published
+    /// copy of the package's files, on an import of another of its files.
+    /// The author's source is not changed.
+    pub pinned: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

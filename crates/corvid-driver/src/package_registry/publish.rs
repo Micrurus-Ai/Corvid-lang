@@ -19,7 +19,9 @@ pub fn publish_package(options: PublishPackageOptions<'_>) -> Result<PublishPack
         .with_context(|| format!("create registry output dir `{}`", options.out_dir.display()))?;
     let source = std::fs::read_to_string(options.source)
         .with_context(|| format!("read package source `{}`", options.source.display()))?;
-    let PackageSummary { summary, files, .. } =
+    // Summarised as it is published: each import of another package file
+    // pinned, so the files chain from the entry's signed digest.
+    let PackageSummary { summary, entry_source: source, files, pins_written, .. } =
         summarize_package(&source, PackageFiles::Folder(options.source))
             .map_err(|message| anyhow!("package source failed semantic summary build: {message}"))?;
     let stem = format!(
@@ -112,6 +114,7 @@ pub fn publish_package(options: PublishPackageOptions<'_>) -> Result<PublishPack
         index: index_path,
         artifact,
         sha256,
+        pinned: pins_written,
     })
 }
 
