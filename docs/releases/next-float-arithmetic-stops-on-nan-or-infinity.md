@@ -12,7 +12,7 @@ This page is the record the next release's notes copy under "What changed meanin
 | --- | --- |
 | `1.0 / 0.0` was an infinity, `0.0 / 0.0` NaN | ``division by zero: `1.0 / 0.0` `` |
 | `5.5 % 0.0` was NaN | ``modulo by zero: `5.5 % 0.0` `` |
-| `1e308 * 10.0` was an infinity | ``Float overflow: `1e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)`` |
+| `1e308 * 10.0` was an infinity | ``Float overflow: `1.0e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)`` |
 | `(-1.0).pow(0.5)` was NaN | ``pow() of a negative number to a fractional power has no real answer: `(-1.0).pow(0.5)` `` |
 | `0.0.pow(-1.0)` was an infinity | ``pow() of zero to a negative power is division by zero: `0.0.pow(-1.0)` `` |
 | `10.0.pow(400.0)` was an infinity | ``pow() overflows: `10.0.pow(400.0)` does not fit in a Float`` |

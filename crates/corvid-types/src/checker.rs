@@ -303,6 +303,7 @@ fn typecheck_knowing_quiet_agents(
 
     for effect in &effect_decls {
         c.check_effect_decl_confidence(effect);
+        c.check_irreversible_effect_says_who_decides(effect);
     }
 
     // Validate config-declared dimensions up-front so malformed entries
@@ -1567,6 +1568,7 @@ impl<'a> Checker<'a> {
                 Decl::Type(t) => {
                     self.check_field_refinements(t, |_, _| None);
                     self.check_field_names(t);
+                    self.check_variant_statuses(t);
                 }
                 Decl::Table(t) => {
                     self.check_table(t);
@@ -1743,6 +1745,8 @@ mod ranked_boundaries;
 mod response_boundaries;
 mod currency;
 mod page_language;
+mod variant_status;
+pub use variant_status::STATUS_OF_A_RETURNED_ERROR;
 mod time;
 mod form;
 mod live;

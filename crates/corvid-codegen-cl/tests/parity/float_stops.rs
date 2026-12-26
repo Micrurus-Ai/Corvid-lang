@@ -20,13 +20,13 @@ fn division_and_modulo_by_zero_stop() {
 
 #[test]
 fn an_answer_past_the_largest_float_stops() {
-    assert_parity_stop("agent main() -> Float:\n    big = 1e308\n    return big * 10.0\n", &format!("Float overflow: `1e308 * 10.0` does not fit in a Float {LARGEST}"));
-    assert_parity_stop("agent main() -> Float:\n    big = 0.0 - 1e308\n    return big - 1e308\n", &format!("Float overflow: `-1e308 - 1e308` does not fit in a Float {LARGEST}"));
-    assert_parity_stop("agent main() -> Float:\n    big = 1e308\n    return big / 1e-10\n", &format!("Float overflow: `1e308 / 1e-10` does not fit in a Float {LARGEST}"));
+    assert_parity_stop("agent main() -> Float:\n    big = 1e308\n    return big * 10.0\n", &format!("Float overflow: `1.0e308 * 10.0` does not fit in a Float {LARGEST}"));
+    assert_parity_stop("agent main() -> Float:\n    big = 0.0 - 1e308\n    return big - 1e308\n", &format!("Float overflow: `-1.0e308 - 1.0e308` does not fit in a Float {LARGEST}"));
+    assert_parity_stop("agent main() -> Float:\n    big = 1e308\n    return big / 1e-10\n", &format!("Float overflow: `1.0e308 / 1.0e-10` does not fit in a Float {LARGEST}"));
     // An `Int` operand is shown as the `Float` it became.
-    assert_parity_stop("agent main() -> Float:\n    n = 10\n    big = 1e308\n    return n * big\n", &format!("Float overflow: `10.0 * 1e308` does not fit in a Float {LARGEST}"));
+    assert_parity_stop("agent main() -> Float:\n    n = 10\n    big = 1e308\n    return n * big\n", &format!("Float overflow: `10.0 * 1.0e308` does not fit in a Float {LARGEST}"));
     // A compound assignment is the same operation.
-    assert_parity_stop("agent main() -> Float:\n    total = 1e308\n    total += 1e308\n    return total\n", &format!("Float overflow: `1e308 + 1e308` does not fit in a Float {LARGEST}"));
+    assert_parity_stop("agent main() -> Float:\n    total = 1e308\n    total += 1e308\n    return total\n", &format!("Float overflow: `1.0e308 + 1.0e308` does not fit in a Float {LARGEST}"));
 }
 
 /// Each operation is checked, not the end of the expression: an infinity
@@ -52,7 +52,7 @@ fn the_failing_operation_is_named_when_several_share_a_tree() {
     );
     assert_parity_stop(
         "agent main() -> Float:\n    big = 1e308\n    zero = 0.0\n    return big * 10.0 + 1.0 / zero\n",
-        &format!("Float overflow: `1e308 * 10.0` does not fit in a Float {LARGEST}"),
+        &format!("Float overflow: `1.0e308 * 10.0` does not fit in a Float {LARGEST}"),
     );
     assert_parity_stop(
         "agent main() -> Float:\n    zero = 0.0\n    xs = [1.0, 2.0]\n    return (1.0 / zero) + xs[5] * 2.0\n",
