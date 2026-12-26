@@ -13,7 +13,7 @@ agent pick(flag: Bool) -> Int:
     return x
 ```
 
-With `flag` false, `corvid run` stopped at `return x` with "local binding #1 is unbound", a message about the interpreter's own numbering. `corvid build` refused the same program as a compiler bug ("cranelift error: no variable for local `x`") or, where the native side found a variable, compiled it (see "What a build did" below). The same held for
+With `flag` false, `corvid run` stopped at `return x` with "local binding #1 is unbound", a message about the interpreter's own numbering. `corvid build` compiled it, and the binary printed `0` (an empty string for a `String`) with a clean exit: a wrong answer. For a name only some arms of a `match` bind, the build failed instead with "cranelift error: no variable for local `v` — compiler bug". The dev-log entry has the measurements. The same held for
 
 - a name bound in only one side of an `if ... else`;
 - a name only some arms of a `match` bind, read after the `match` (`Ok(v) -> 1`, `Err(_) -> 0`, then `return v`);
@@ -62,7 +62,7 @@ A loop body is checked once, from the state before the loop. That is its first p
 
 **Match guards.** A guard that fails sends the value to the next arm after the pattern bound its names, so a later arm reading a name only an earlier arm's pattern binds can find it holding a value (`Ok(v) if v > 10 -> 1`, then `Ok(_) -> v`). Whether it does is the pattern-matrix question #1394 answers with `E0274`. This rule leaves those reads to it, so the one fault is never reported twice. After the `match`, every arm counts as written.
 
-**REPL.** Each turn is checked as the body of the turn's agent, so the rule applies inside a turn exactly as in a file. Across turns nothing changes: the REPL keeps only the locals that hold a value when the turn ends, so `if flag: y = 1` with `flag` false leaves no `y`, and a later turn reading `y` gets the resolver's "not declared", as before.
+**REPL.** Each turn is checked as the body of the turn's agent, so the rule applies inside a turn exactly as in a file (a turn is one statement, so this matters for a statement that holds a block, such as a `for` loop whose body reads a name an `if` in it may not bind). Across turns nothing changes: the REPL keeps only the locals that hold a value when the turn ends, so `if flag: y = 1` with `flag` false leaves no `y`, and a later turn reading `y` gets the resolver's "not declared", as before.
 
 **Which names.** Only names the body binds itself (with `=`, a destructuring, a `match` pattern, a `for` variable or a `parallel:` arm) are held to the rule. A parameter, a route's own values (`caller`, path parameters), a lambda's parameters and a `try ... else failure ->` name hold a value from where they begin. A parameter bound again in a branch keeps its value on the other path, so reading it after is accepted.
 
