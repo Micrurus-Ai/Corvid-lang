@@ -401,8 +401,13 @@ impl<'ir> Interpreter<'ir> {
             return Err(self.gate_stop(span));
         }
         let start = std::time::Instant::now();
+        // A function-calling prompt keeps its conversation: a retry is one
+        // more turn of it, with its functions and their results.
+        let mut conversation = None;
         let resp = if prompt.params.iter().any(|p| matches!(p.ty, Type::Function { .. })) {
-            self.call_with_functions(prompt, arg_values, &req, &actual_model, prompt.batch, span).await?
+            let (resp, kept) = self.call_with_functions(prompt, arg_values, &req, &actual_model, prompt.batch, span).await?;
+            conversation = Some(kept);
+            resp
         } else if prompt.batch {
             // `with batch` (batch requests BR-3): the provider's batch API,
             // from a durable job, which waits for the answer.
@@ -504,24 +509,31 @@ impl<'ir> Interpreter<'ir> {
                 return Err(last_err);
             };
             let retry_rendered = corvid_runtime::prompt_repair_rendered(rendered, &failed_value, refused_by, feedback);
-            let retry_req = LlmRequest {
-                cache_point: super::cache_point_for(prompt),
-                declared_in: prompt.declared_in.clone(),
-                prompt: callee_name.to_string(),
-                model: actual_model.clone(),
-                rendered: retry_rendered.clone(),
-                args: self.model_args(prompt, arg_values, span)?,
-                output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
-                sampling: self.resolve_sampling(prompt, &actual_model),
-                messages: Vec::new(),
-            };
-            // A batch prompt's retry is a batch too, at the batch price.
-            let retry_resp = if prompt.batch {
-                self.runtime.call_llm_batch(retry_req).await
+            let retry_resp = if let Some(conversation) = conversation.as_mut() {
+                // The refused answer and what refused it are the
+                // conversation's next turns (readiness item 433).
+                let feedback = feedback.clone();
+                self.retry_with_functions(prompt, arg_values, conversation, &failed_value, refused_by, &feedback, span).await?
             } else {
-                self.runtime.call_llm_cacheable(retry_req, false).await
-            }
-            .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
+                let retry_req = LlmRequest {
+                    cache_point: super::cache_point_for(prompt),
+                    declared_in: prompt.declared_in.clone(),
+                    prompt: callee_name.to_string(),
+                    model: actual_model.clone(),
+                    rendered: retry_rendered.clone(),
+                    args: self.model_args(prompt, arg_values, span)?,
+                    output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
+                    sampling: self.resolve_sampling(prompt, &actual_model),
+                    messages: Vec::new(),
+                };
+                // A batch prompt's retry is a batch too, at the batch price.
+                if prompt.batch {
+                    self.runtime.call_llm_batch(retry_req).await
+                } else {
+                    self.runtime.call_llm_cacheable(retry_req, false).await
+                }
+                .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?
+            };
             match match self.decode_prompt_response(
                 prompt,
                 callee_name,

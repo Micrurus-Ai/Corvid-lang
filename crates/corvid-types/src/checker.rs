@@ -285,6 +285,7 @@ fn typecheck_knowing_quiet_agents(
     c.quiet_agents = std::cell::RefCell::new(quiet_agents.unwrap_or_default());
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
+    c.report_aliases_declared_nowhere(&resolved.aliases_declared_nowhere);
     c.validate_python_import_effects(file);
     c.validate_model_output_names(file);
     c.check_file(file);

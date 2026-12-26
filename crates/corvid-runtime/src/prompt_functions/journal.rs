@@ -12,14 +12,15 @@ use std::collections::VecDeque;
 /// calls can finish before the next request to the provider.
 ///
 /// A conversation is named by a fingerprint of its first request only. A
-/// `with repair N` retry of a function-calling prompt never comes here: it
-/// is sent without the functions, as an ordinary model call, and the job's
-/// call journal names it by what it answers (`call_label` in
-/// `crate::runtime::job_journal`), not by the words saying why
-/// the reply was refused. The test
-/// `a_function_calling_prompts_retry_is_journalled_by_what_it_answers` holds
-/// that. A change that sends a retry through this journal must name it the
-/// same way, through `RepairRetry::answers`.
+/// `with repair N` retry is more turns of the same conversation, after the
+/// refused answer, under the same name: the first turn written after a
+/// retry begins carries the reply it retries (`"retry_of"`), so a resumed
+/// conversation knows its saved answer was refused and goes on past it.
+/// Nothing in a saved turn holds the words saying why the reply was
+/// refused, so a job resumed by a release that words a refusal differently
+/// is served its retry. A job an earlier release saved holds no retry
+/// turns: that release sent its retry as an ordinary model call, which
+/// [`ConversationJournal::earlier_retry`] reads from the job's call journal.
 pub(crate) struct ConversationJournal {
     job: DurableJobContext,
     label: String,
@@ -31,7 +32,17 @@ pub(crate) struct ConversationJournal {
     /// (`"named": "source"` in each payload), or go on under a name an
     /// earlier release gave.
     named_by_source: bool,
+    /// Whether the job held turns of this conversation when it opened: a
+    /// resumed conversation, which an earlier release may have saved.
+    resumed: bool,
+    /// The reply a retry that has begun and written nothing yet retries:
+    /// the next turn written carries it.
+    retry_of: Option<Value>,
 }
+
+/// The mark the first turn written after a retry begins carries: the
+/// refused reply it retries.
+const RETRY_OF: &str = "retry_of";
 
 /// The mark each turn written under the name both engines give carries, so
 /// native code can tell a conversation an earlier release saved.
@@ -73,7 +84,44 @@ impl ConversationJournal {
             }
         }
         let (label, named_by_source) = opened;
-        Ok(Self { job: job.clone(), steps, calls, next: snapshot.next_sequence, saved, label, named_by_source })
+        let resumed = !saved.is_empty();
+        Ok(Self { job: job.clone(), steps, calls, next: snapshot.next_sequence, saved, label, named_by_source, resumed, retry_of: None })
+    }
+
+    /// A retry of `refused_reply` begins. When the job holds the retry's
+    /// turns they come next, and must be that reply's retry; otherwise the
+    /// next turn written is marked as its retry.
+    pub(crate) fn retry(&mut self, refused_reply: &Value) -> Result<(), String> {
+        // Between the answer and its retry the job went on: a judge's call,
+        // journalled in the job's call journal, took a checkpoint. The
+        // retry's turns are written after it, within what the job has left.
+        let snapshot = self.job.queue.resume_state(&self.job.job_id).map_err(|e| e.to_string())?;
+        self.next = snapshot.next_sequence;
+        self.steps = snapshot.remaining_steps();
+        self.calls = snapshot.remaining_tool_calls();
+        match self.saved.front() {
+            Some(next) if next.payload.get(RETRY_OF) == Some(refused_reply) => Ok(()),
+            Some(_) => Err("saved retry does not match the reply it retries".into()),
+            None => {
+                self.retry_of = Some(refused_reply.clone());
+                Ok(())
+            }
+        }
+    }
+
+    /// The answer an earlier release recorded for this retry, which it sent
+    /// as an ordinary model call (`identity`, as that release named it in
+    /// the job's call journal), when the conversation was resumed with no
+    /// retry turns of its own left to serve.
+    pub(crate) fn earlier_retry(&self, identity: &Value) -> Result<Option<LlmResponse>, String> {
+        if !self.resumed || !self.saved.is_empty() {
+            return Ok(None);
+        }
+        let Some(recorded) = self.job.recorded_model_call(identity).map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|e| e.to_string())?;
+        Ok(Some(LlmResponse::new(recorded["response"].clone(), usage)))
     }
 
     pub(crate) fn response(&mut self) -> Result<Option<LlmResponse>, String> {
@@ -89,7 +137,10 @@ impl ConversationJournal {
         let usage =
             serde_json::from_value(step.payload["usage"].clone()).map_err(|e| e.to_string())?;
         if step.kind == JobCheckpointKind::AgentStep {
-            if !value.is_string() || self.saved.len() != 1 {
+            // An answer is the conversation's last turn, unless a retry of
+            // it follows.
+            let retried = self.saved.get(1).is_some_and(|next| next.payload.get(RETRY_OF) == Some(&value));
+            if !value.is_string() || (self.saved.len() != 1 && !retried) {
                 return Err("invalid final conversation checkpoint".into());
             }
             self.saved.pop_front();
@@ -174,21 +225,18 @@ impl ConversationJournal {
         } else {
             JobCheckpointKind::AgentStep
         };
+        let mut payload = json!({"response": response.value, "usage":response.usage, "result":result});
+        if self.named_by_source {
+            payload["named"] = json!(NAMED_BY_SOURCE);
+        }
+        if let Some(refused_reply) = &self.retry_of {
+            payload[RETRY_OF] = refused_reply.clone();
+        }
         self.job
             .queue
-            .record_step_checkpoint(
-                &self.job.job_id,
-                kind,
-                &self.label,
-                if self.named_by_source {
-                    json!({"response": response.value, "usage":response.usage, "result":result, "named": NAMED_BY_SOURCE})
-                } else {
-                    json!({"response": response.value, "usage":response.usage, "result":result})
-                },
-                None,
-                self.next,
-            )
+            .record_step_checkpoint(&self.job.job_id, kind, &self.label, payload, None, self.next)
             .map_err(|e| e.to_string())?;
+        self.retry_of = None;
         self.next += 1;
         self.steps = self.steps.map(|n| n.saturating_sub(1));
         if result.is_some() {

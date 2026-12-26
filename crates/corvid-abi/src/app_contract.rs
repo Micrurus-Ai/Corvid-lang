@@ -963,6 +963,19 @@ pub fn emit_application_contract(
     registry: &EffectRegistry,
     opts: &ContractOptions<'_>,
 ) -> ApplicationContract {
+    emit_application_contract_and_plan(file, resolved, checked, registry, opts).0
+}
+
+/// [`emit_application_contract`], with what priced it: a built server
+/// carries the plan, so its program prices the contract again with its
+/// runtime's prices when it starts (`contract_cost::reprice`).
+pub fn emit_application_contract_and_plan(
+    file: &File,
+    resolved: &Resolved,
+    checked: &Checked,
+    registry: &EffectRegistry,
+    opts: &ContractOptions<'_>,
+) -> (ApplicationContract, crate::contract_cost::ContractPlan) {
     let names = ContractTypes::new(file, resolved, checked);
     // An alias names no type of its own: every use of it is advertised
     // as the type it stands for.
@@ -1131,22 +1144,22 @@ pub fn emit_application_contract(
     // does, lowering with its modules); unmeasured, a structured reply's
     // bound is unknown.
     let pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file));
-    let costs = CallableCosts { file, resolved, checked, registry, pricing: &pricing, imports: opts.cost_imports };
+    let costs = CallableCosts { file, resolved, checked, registry, imports: opts.cost_imports };
+    let mut plans = std::collections::BTreeMap::new();
     for agent in &mut agents {
-        costs.fill(agent);
+        costs.fill(agent, &mut plans);
     }
     for action in &mut actions {
         // A durable action is marked even when it runs without a sign-in,
         // which `corvid serve` then refuses to start with, by name: a
         // durable run is bound to the person who starts it.
-        if costs.fill(&mut action.callable) {
+        if costs.fill(&mut action.callable, &mut plans) {
             action.progress.get_or_insert_with(ContractActionProgress::served).durable = true;
         }
     }
     for prompt in &mut prompts {
-        costs.fill(prompt);
+        costs.fill(prompt, &mut plans);
     }
-    let models = pricing.models();
     let retries = contract_retries(file);
     if let Some(retries) = &retries {
         for action in &mut actions {
@@ -1154,7 +1167,7 @@ pub fn emit_application_contract(
         }
     }
 
-    ApplicationContract {
+    let mut contract = ApplicationContract {
         contract_version: CONTRACT_VERSION,
         compiler_version: opts.compiler_version.to_string(),
         generated_at: opts.generated_at.to_string(),
@@ -1167,11 +1180,15 @@ pub fn emit_application_contract(
         prompts,
         identities,
         connectors,
-        models,
+        models: Vec::new(),
         schedules: contract_schedules(file, resolved, checked),
         retries,
         connector_wire,
-    }
+    };
+    // The costs and the models are set where a server sets them when it
+    // prices the contract itself, so the two cannot differ.
+    crate::contract_cost::reprice(&mut contract, &plans, &pricing);
+    (contract, crate::contract_cost::ContractPlan { pricing, costs: plans })
 }
 
 /// What fills a callable's cost bound and budget.
@@ -1180,7 +1197,6 @@ struct CallableCosts<'a> {
     resolved: &'a Resolved,
     checked: &'a Checked,
     registry: &'a EffectRegistry,
-    pricing: &'a crate::contract_cost::ContractPricing,
     imports: Option<&'a corvid_types::CostImports<'a>>,
 }
 
@@ -1188,7 +1204,8 @@ impl CallableCosts<'_> {
     /// The callable's bound, from the cost analysis an agent's `@budget` is
     /// checked with, and its `@budget`. Whether it can reach a `with batch`
     /// prompt, read from the same analysis.
-    fn fill(&self, callable: &mut ContractCallable) -> bool {
+    /// The plan it is priced with goes in `plans`, by name.
+    fn fill(&self, callable: &mut ContractCallable, plans: &mut std::collections::BTreeMap<String, corvid_types::effects::CostPlan>) -> bool {
         let name = callable.name.as_str();
         let decl = self.file.decls.iter().find_map(|decl| match decl {
             Decl::Agent(agent) if agent.name.name == name => Some(Ok(agent)),
@@ -1207,7 +1224,9 @@ impl CallableCosts<'_> {
                     self.imports,
                 );
                 let reaches_batch = estimate.as_ref().is_some_and(|estimate| estimate.tree.reaches_batch());
-                callable.capabilities.cost = estimate.map(|estimate| self.pricing.bound(&estimate));
+                if let Some(estimate) = &estimate {
+                    plans.insert(name.to_string(), corvid_types::effects::CostPlan::of(estimate));
+                }
                 callable.capabilities.budget_usd = agent
                     .constraints
                     .iter()
@@ -1219,7 +1238,7 @@ impl CallableCosts<'_> {
             }
             Some(Err(prompt)) => {
                 let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry);
-                callable.capabilities.cost = Some(self.pricing.bound(&estimate));
+                plans.insert(name.to_string(), corvid_types::effects::CostPlan::of(&estimate));
                 prompt.stream.batch.is_some()
             }
             None => false,
