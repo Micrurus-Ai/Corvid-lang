@@ -58,9 +58,10 @@ pub enum TypeErrorKind {
 
     /// A name that the arms of a `match` bind with different types
     /// (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after
-    /// the `match`, or in an arm reached when an earlier arm's guard
-    /// failed. There it could hold either value. Inside each arm that
-    /// binds it, the name is that arm's own and has that arm's type.
+    /// the `match`, or in a later arm when the earlier arms whose guard can
+    /// fail (`Ok(v) if v > 0`) bound it with different types. There it
+    /// could hold either value. Inside each arm that binds it, the name is
+    /// that arm's own and has that arm's type.
     LocalTypeDependsOnArm { name: String, types: String },
 
     /// A name first bound in a loop body is read after the loop, and a
@@ -68,6 +69,14 @@ pub enum TypeErrorKind {
     /// another type than the body's end gives it. After the loop it could
     /// hold either. Bound again after the loop, it holds one type.
     LocalTypeDependsOnLoopExit { name: String, types: String },
+
+    /// A `match` arm reads a name that only an earlier arm's pattern gives
+    /// a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can
+    /// run when that pattern did not match (with `Err(...)`), so the name
+    /// would have no value. It is allowed where every value this arm takes
+    /// passed through an earlier arm whose pattern binds the name and whose
+    /// guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`).
+    LocalMayHaveNoValueInArm { name: String },
 
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
@@ -1001,6 +1010,7 @@ impl TypeErrorKind {
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
+            Self::LocalMayHaveNoValueInArm { .. } => "E0274",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1242,6 +1252,9 @@ impl TypeErrorKind {
             }
             Self::LocalTypeDependsOnArm { name, types } => {
                 format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
+            }
+            Self::LocalMayHaveNoValueInArm { name } => {
+                format!("`{name}` may have no value here: only an earlier arm's pattern gives it one, and this arm can run when that pattern did not match")
             }
             Self::LocalTypeDependsOnLoopExit { name, types } => {
                 format!("a `break` or `continue` in the loop above leaves `{name}` with the types {types}, so here it could hold either")
@@ -2017,6 +2030,9 @@ impl TypeErrorKind {
             )),
             Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
                 "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
+            )),
+            Self::LocalMayHaveNoValueInArm { name } => Some(format!(
+                "bind `{name}` in this arm's own pattern, such as `Ok({name})`, or give it a value before the `match`"
             )),
             Self::LocalTypeDependsOnLoopExit { name, .. } => Some(format!(
                 "give the value bound after the `break` or `continue` its own name, or bind `{name}` again after the loop before reading it"
