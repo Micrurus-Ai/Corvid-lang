@@ -13,8 +13,12 @@
 //! project's `corvid.toml` (`corvid_driver::apply_project_config`); a built
 //! program, server or library from the configuration it carries
 //! ([`HttpTrust::from_config_file`]). Both hand it to
-//! `RuntimeBuilder::http_trust`, and `RuntimeBuilder::build` makes the one
-//! HTTP client from it (docs/proposals/a-program-trusts-its-companys-certificate-authority.md).
+//! `RuntimeBuilder::http_trust`, and `RuntimeBuilder::build` makes every
+//! client from it: the connectors' transport, each model provider, the
+//! embedder and MCP over HTTP; declared models made later read it from the
+//! runtime. Every client begins at [`HttpTrust::client_builder`] (or
+//! [`HttpTrust::blocking_client_builder`]), and a test fails on one begun
+//! anywhere else (docs/proposals/a-program-trusts-its-companys-certificate-authority.md).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -94,18 +98,79 @@ impl HttpTrust {
         self.authorities.iter().map(|file| file.path.as_path()).collect()
     }
 
-    /// `builder` with every named authority added to its roots. The
-    /// built-in roots stay on.
-    pub fn apply(&self, mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
-        for file in &self.authorities {
-            for certificate in &file.certificates {
-                let certificate = reqwest::Certificate::from_der(certificate.as_ref())
-                    .expect("a certificate checked when it was loaded is taken by the client");
-                builder = builder.add_root_certificate(certificate);
-            }
+    /// The start of every outgoing HTTPS client the runtime makes: a
+    /// builder that trusts the built-in roots and every named authority.
+    /// The caller adds its own timeout and builds it. Connectors, model
+    /// providers, embedders, speech, image and transcription calls, MCP
+    /// servers over HTTP and the trace exporter all begin here, so one
+    /// declaration reaches every call a program makes; a test holds that
+    /// nothing in the runtime begins a client anywhere else
+    /// (`tests/every_https_client_begins_with_the_declared_trust.rs`).
+    pub fn client_builder(&self) -> reqwest::ClientBuilder {
+        self.apply(reqwest::Client::builder())
+    }
+
+    /// [`Self::client_builder`] for a call that blocks its thread: signing
+    /// in and reading an identity provider's signing keys.
+    pub fn blocking_client_builder(&self) -> reqwest::blocking::ClientBuilder {
+        let mut builder = reqwest::blocking::Client::builder();
+        for certificate in self.certificates() {
+            builder = builder.add_root_certificate(certificate);
         }
         builder.tls_built_in_root_certs(true)
     }
+
+    /// `builder` with every named authority added to its roots. The
+    /// built-in roots stay on. A test that builds its own client, to reach
+    /// a loopback server under a public name, adds the trust with this.
+    pub fn apply(&self, mut builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+        for certificate in self.certificates() {
+            builder = builder.add_root_certificate(certificate);
+        }
+        builder.tls_built_in_root_certs(true)
+    }
+
+    /// Every named authority's certificates, as the client takes them.
+    fn certificates(&self) -> impl Iterator<Item = reqwest::Certificate> + '_ {
+        self.authorities.iter().flat_map(|file| &file.certificates).map(|certificate| {
+            reqwest::Certificate::from_der(certificate.as_ref())
+                .expect("a certificate checked when it was loaded is taken by the client")
+        })
+    }
+}
+
+/// What a person reads when a request a provider, MCP server or identity
+/// provider call made was stopped because the server's certificate was
+/// refused: the same sentence a connector's refusal gives, naming the
+/// address without its query or credentials (a provider's key can ride in
+/// the query). `None` when `error` is not a certificate refusal.
+pub(crate) fn refused_send(error: &reqwest::Error, method: &str) -> Option<String> {
+    refused_certificate(error, method, &without_secrets(error.url()?))
+}
+
+/// The message for a request that could not be sent: the certificate
+/// refusal's sentence when that is why, otherwise `HTTP send failed: ...`.
+/// Either way the address is shown without its query or credentials, so
+/// a key a provider takes in the query (Gemini's `?key=`) is never printed.
+pub(crate) fn send_failure(error: reqwest::Error, method: &str) -> String {
+    if let Some(refused) = refused_send(&error, method) {
+        return refused;
+    }
+    let error = match error.url().map(without_secrets) {
+        Some(url) => error.with_url(url),
+        None => error,
+    };
+    format!("HTTP send failed: {error}")
+}
+
+/// `url` without its query, fragment or credentials.
+fn without_secrets(url: &reqwest::Url) -> reqwest::Url {
+    let mut url = url.clone();
+    url.set_query(None);
+    url.set_fragment(None);
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url
 }
 
 /// The relative entries of `[http] trust`, as paths from the configuration's
@@ -232,8 +297,9 @@ mod tests {
         let trust = HttpTrust::load(&["certs/company-ca.pem".to_string()], project.path()).unwrap();
         assert_eq!(trust.files(), [project.path().join("certs/company-ca.pem")]);
         assert_eq!(trust.authorities[0].certificates.len(), 2, "a bundle trusts every authority in it");
-        // The client builds with the authorities added.
-        trust.apply(reqwest::Client::builder()).build().unwrap();
+        // Both kinds of client build with the authorities added.
+        trust.client_builder().build().unwrap();
+        trust.blocking_client_builder().build().unwrap();
     }
 
     #[test]

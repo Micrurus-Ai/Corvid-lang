@@ -19,12 +19,19 @@ impl OpenAiEmbedder {
             api_key: api_key.into(),
             config: EmbedderConfig::openai(model),
             base_url: OPENAI_EMBEDDING_BASE.to_string(),
-            client: build_embed_client(),
+            client: build_embed_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
 
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into();
+        self
+    }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = build_embed_client(trust);
         self
     }
 
@@ -36,6 +43,15 @@ impl OpenAiEmbedder {
 impl RagEmbedder for OpenAiEmbedder {
     fn provider(&self) -> &str {
         &self.config.provider
+    }
+
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn RagEmbedder>> {
+        Some(std::sync::Arc::new(OpenAiEmbedder {
+            api_key: self.api_key.clone(),
+            config: self.config.clone(),
+            base_url: self.base_url.clone(),
+            client: build_embed_client(trust),
+        }))
     }
 
     fn model(&self) -> &str {
@@ -64,7 +80,7 @@ impl RagEmbedder for OpenAiEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.openai".to_string(),
-                    message: format!("HTTP send failed: {err}"),
+                    message: crate::http_trust::send_failure(err, "POST"),
                 })?;
             let status = response.status();
             let body = response
@@ -94,8 +110,15 @@ impl OllamaEmbedder {
     pub fn new(model: impl Into<String>) -> Self {
         Self {
             config: EmbedderConfig::ollama(model, OLLAMA_EMBEDDING_BASE),
-            client: build_embed_client(),
+            client: build_embed_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
+    }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = build_embed_client(trust);
+        self
     }
 
     pub fn with_endpoint(mut self, endpoint: impl Into<String>) -> Self {
@@ -111,6 +134,10 @@ impl OllamaEmbedder {
 impl RagEmbedder for OllamaEmbedder {
     fn provider(&self) -> &str {
         &self.config.provider
+    }
+
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn RagEmbedder>> {
+        Some(std::sync::Arc::new(OllamaEmbedder { config: self.config.clone(), client: build_embed_client(trust) }))
     }
 
     fn model(&self) -> &str {
@@ -143,7 +170,7 @@ impl RagEmbedder for OllamaEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.ollama".to_string(),
-                    message: format!("HTTP send failed: {err}"),
+                    message: crate::http_trust::send_failure(err, "POST"),
                 })?;
             let status = response.status();
             let body = response
@@ -164,8 +191,9 @@ impl RagEmbedder for OllamaEmbedder {
     }
 }
 
-fn build_embed_client() -> reqwest::Client {
-    reqwest::Client::builder()
+fn build_embed_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust
+        .client_builder()
         .timeout(Duration::from_secs(60))
         .build()
         .expect("reqwest client builds with default config")

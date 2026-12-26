@@ -130,7 +130,19 @@ GET `https://inventory.corp.example/v1/stock/bolt-7` was not sent: the server at
 
 `corvid run`, `corvid serve`, `corvid test` and jobs read `trust` from the project's `corvid.toml`. A program built with `corvid build` reads it from the `corvid.toml` placed beside the binary, or from the file `CORVID_CONFIG` names. The build copies each relative trust file beside the binary at the same path, so `target/bin/` runs from any directory. To keep the authority somewhere else on the machine, name a configuration with `CORVID_CONFIG` whose `trust` gives its absolute path. When the company rotates its authority, replace the file and restart; no rebuild is needed.
 
-Not yet: model providers, MCP servers reached over HTTP, embedders and trace exporters make their own HTTPS connections and do not read `trust` yet, so a company's internal model gateway signed by its own authority is refused with the certificate error. That is next on the [backend and AI roadmap](../../backend-ai-roadmap.md).
+Every HTTPS call a program makes trusts what `trust` names, on the interpreter and in a built program alike:
+
+- connectors and `std.http` calls;
+- model providers: Anthropic, OpenAI, Gemini, an OpenAI-compatible server (`CORVID_MODEL=openai-compat:https://models.corp.example/v1:company-model`) and Ollama served over HTTPS, including batch requests and a project's `[models] unrecorded` model;
+- embedding models and the `[rag]` embedder;
+- speech, image and transcription models;
+- MCP servers reached over HTTP (`[mcp.servers.<name>] url = "https://..."`), and `corvid add mcp` / `corvid mcp regen` asking one for its tools;
+- the collector a `traces:` block exports to;
+- signing in: an identity provider's discovery document, its signing keys, and its token and userinfo endpoints.
+
+So a company's own model gateway or MCP server, signed by its own authority, is reached once the authority is named. A refused certificate from a model provider or an MCP server is told in the same sentence as a connector's, naming the address without its query, so a key a provider takes there is never printed.
+
+Not yet: some commands outside a running program make HTTPS connections that do not read `trust`: `corvid act --remote`, the `corvid connectors` commands (and their OAuth refresh), the model `corvid trace-diff` asks for its narrative, and the shadow daemon's exporter. A PostgreSQL connection does not read it either. Each is on the [backend and AI roadmap](../../backend-ai-roadmap.md).
 
 ### What's rejected
 

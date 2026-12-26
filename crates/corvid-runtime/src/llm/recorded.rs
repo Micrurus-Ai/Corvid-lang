@@ -204,6 +204,14 @@ impl LlmAdapter for RecordedAnswers {
         true
     }
 
+    /// The answers themselves are read from files; the model asked what
+    /// nobody recorded is asked over HTTP, so it is the one that trusts.
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn LlmAdapter>> {
+        let (model, adapter) = self.unrecorded.as_ref()?;
+        let adapter = adapter.trusting(trust)?;
+        Some(std::sync::Arc::new(Self::new(self.dir.clone()).with_unrecorded(model.clone(), adapter)))
+    }
+
     fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
             let asked = Self::asked(req)?;

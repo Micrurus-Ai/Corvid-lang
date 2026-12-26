@@ -198,11 +198,11 @@ pub(crate) fn cmd_serve(
     }
     let mut cookie_left_unmarked = false;
     let auth_context = match identity {
-        Some(identity) => match crate::serve_auth::context::AuthContext::from_identity(
-            &identity,
-            data_dir.as_deref(),
-            dev_sign_in,
-        ) {
+        // Signing in trusts what the project's `[http] trust` names, as
+        // every other call the server makes does.
+        Some(identity) => match corvid_driver::load_http_trust(file).and_then(|trust| {
+            crate::serve_auth::context::AuthContext::from_identity(&identity, data_dir.as_deref(), dev_sign_in, &trust)
+        }) {
             Ok(mut ctx) => {
                 // Over plain HTTP on this computer a cookie marked `Secure`
                 // is one Safari never returns; the mark is left off there

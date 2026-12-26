@@ -18,8 +18,12 @@ pub struct HttpProviderGateway {
 }
 
 impl HttpProviderGateway {
-    pub fn new() -> Result<Self, String> {
-        let client = Client::builder()
+    /// The gateway, trusting the certificate authorities `trust` names
+    /// besides the built-in roots: a company's own identity provider
+    /// signed by its own authority.
+    pub fn new(trust: &crate::http_trust::HttpTrust) -> Result<Self, String> {
+        let client = trust
+            .blocking_client_builder()
             .user_agent("corvid-serve")
             .build()
             .map_err(|e| format!("failed to build http client: {e}"))?;
