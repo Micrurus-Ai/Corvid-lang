@@ -25,7 +25,7 @@ Readiness item 340, slice 2, from [the proposal](../docs/proposals/an-error-case
 - `corvid-abi` lib 142 (new: the status read from an answer, written and read back for a built server). `corvid-types` lib 761. The error reference test, regenerated with W0703 retired. `a_json_route_that_returns_an_error_answers_its_status`.
 - `corvid tour --topic application-surface` was run by hand: it says "typed error enums with @status codes", which is true, and shows no warning.
 
-- `scripts/verify_project_board.py` in Chromium, both trials. New: a move answered `404` `NotOnTheBoard` and `503` `BoardOffline` shows "Move refused: <case>." A confirm in the activity panel answered the same way shows "<request> confirmed, but it failed: <words>." Each faked request is then declined.
+- `scripts/verify_project_board.py` in Chromium, both trials. New: a move answered `404` `NotOnTheBoard` and `503` `BoardOffline` shows "Move refused: <case>." A confirm in the activity panel answered the same way shows "<request> confirmed, but it was not done: <words>." A returned case is not a failure, so the panel does not call it one. Each faked request is then declined.
 - `corvid-runtime` lib 1091. New: the returned-error page carries its mark at `503` and a refusal's page doesn't. The forms script reads the mark. Every module a fixed script imports is sent. The page's rule and the typed client's rule are the same text. `native_routes` 29, `an_assistants_action_shows_its_cost_and_reason`, `a_form_to_a_signed_in_route_carries_its_token`.
 
 ## Not tested

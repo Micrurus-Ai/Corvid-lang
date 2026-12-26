@@ -226,7 +226,7 @@ async function decide(control) {
     // its case names, a 404 too, so the body is read before the server's
     // own refusals are told by their status.
     const reply = await response.clone().json().catch(() => undefined);
-    if (decision === "confirm" && isReturnedError(reply)) return what + " confirmed, but it failed: " + errorText(reply.err) + ".";
+    if (decision === "confirm" && isReturnedError(reply)) return what + " confirmed, but it was not done: " + errorText(reply.err) + ".";
     if (response.status === 401) return "Sign in to decide this.";
     if (response.status === 403) return "Permission denied.";
     if (response.status === 404) return "That request was already decided.";

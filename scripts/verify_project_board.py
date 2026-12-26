@@ -268,7 +268,7 @@ def trial(cli, browser, root, renamed):
                     status=status, content_type="application/json", body=body))
                 waiting.get_by_role("button", name="Confirm").click()
                 words = " ".join(part.lower() for part in re.findall("[A-Z][a-z]*", case)).capitalize()
-                expect(said).to_have_text(label + " confirmed, but it failed: " + words + ".")
+                expect(said).to_have_text(label + " confirmed, but it was not done: " + words + ".")
                 page.unroute(url + held)
                 assert request(url + held.replace("/confirm", "/decline"), editor, {})[0] < 300
                 expect(waiting).to_have_count(0)
