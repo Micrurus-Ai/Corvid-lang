@@ -46,7 +46,7 @@ use corvid_ast::{
     ImportSource, TypeRef,
 };
 use corvid_resolve::{
-    collect_public_exports, imported_variants, remote_import_path, resolve, resolve_import_path, resolve_with_imported_variants,
+    collect_public_exports, imported_variants, remote_import_path, remote_import_url, resolve, resolve_import_path, resolve_with_imported_variants,
     AgentSemanticSummary, ExportSemanticSummary, ImportedUseTarget, ModuleImports, ModuleResolution,
     ModuleSemanticSummary, Resolved, ResolvedModule,
 };
@@ -349,6 +349,11 @@ fn root_target(path: &Path) -> ImportTarget {
     if path == no_file() {
         return ImportTarget::NoFile;
     }
+    // A remote module checked on its own (each imported module is) resolves
+    // its imports against its URL, where its own files are served.
+    if let Some(url) = remote_import_url(path) {
+        return ImportTarget::remote(url);
+    }
     crate::scaffold::BUNDLED_STD
         .iter()
         .find(|(name, _)| path == Path::new("<corvid:std>").join(name))
@@ -367,9 +372,23 @@ struct LoadedModule {
 pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_source: &dyn Fn(&Path) -> Option<Vec<u8>>)
     -> (ModuleResolution, Vec<ModuleLoadError>, [u8; 32])
 {
+    resolve_module_graph_in_program(root_file, root_path, root_path, open_source)
+}
+
+/// As [`resolve_module_graph`], for a module of the program whose root file
+/// is `program_root`: the module's imports resolve against the module, and
+/// a package it reaches is found through the program's `Corvid.lock` and
+/// read from the program's package cache. A remote module has no folder of
+/// its own to find a lock in.
+pub(crate) fn resolve_module_graph_in_program(
+    root_file: &File,
+    root_path: &Path,
+    program_root: &Path,
+    open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
+) -> (ModuleResolution, Vec<ModuleLoadError>, [u8; 32]) {
     let root_target = root_target(root_path);
     let mut errors = Vec::new();
-    let package_lock = match load_package_lock_for(root_path) {
+    let package_lock = match load_package_lock_for(program_root) {
         Ok(lock) => lock,
         Err(message) => {
             errors.push(ModuleLoadError::PackageLockError {
