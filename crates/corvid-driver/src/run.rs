@@ -503,6 +503,7 @@ pub fn interpreter_runtime(
     // Slice 52g-3c-4: install the real-mode HTTP dispatch specs derived
     // from the IR (unused in mock/replay, but installed uniformly).
     builder = builder.connector_calls(corvid_runtime::connectors::connector_calls_from_ir(ir));
+    builder = builder.python_calls(corvid_runtime::python_calls::python_calls_from_ir(ir));
 
     // B21: recorded answers come before every provider, so they answer
     // every model call and none reaches a provider.
@@ -512,6 +513,13 @@ pub fn interpreter_runtime(
     // instead of pricing calls as if it were absent (config location CL-1).
     if let Some(error) = rt.model_catalog_error() {
         anyhow::bail!("{error}");
+    }
+    // A program that calls Python refuses to start, naming what is
+    // missing, instead of stopping at its first call; `corvid serve` and a
+    // built program run the same check.
+    if let Err(problem) = rt.check_python_at_start() {
+        eprintln!("error: {} cannot start: {problem}", path.display());
+        return Ok(None);
     }
 
     // Slice 52g-3c: the connector startup closure. Prove the selected

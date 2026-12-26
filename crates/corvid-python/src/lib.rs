@@ -9,6 +9,11 @@
 //!   `module.function(*args)`; a `file` is loaded by its path and `module`
 //!   only names it in errors; `typed` decodes through `json.dumps`, so a
 //!   value that is not JSON-shaped is refused by Python's own encoder.
+//! - `{"op":"check","modules","files"}` asks, before a program starts,
+//!   whether each installed module, and each module a project file
+//!   imports at its top level, can be found, running none of their code.
+//!   It replies `{"python": {"version"}, "missing": [{"module",
+//!   "imported_by", "beside"?}], "unreadable": [{"file", "problem"}]}`.
 //! - `{"op":"load_tools","project_root","runtime_py"}` imports the
 //!   project's `tools.py` and replies with the names its `@tool`
 //!   decorators registered.
@@ -29,8 +34,9 @@ use pyo3::IntoPyObjectExt;
 use serde_json::{json, Map, Number, Value};
 
 /// The boundary's version. The runtime refuses a plugin whose version it
-/// does not speak, by name, instead of misreading its replies.
-pub const ABI_VERSION: u32 = 3;
+/// does not speak, by name, instead of misreading its replies. Version 4
+/// added the `check` request.
+pub const ABI_VERSION: u32 = 4;
 
 #[no_mangle]
 pub extern "C" fn corvid_python_abi() -> u32 {
@@ -73,6 +79,12 @@ fn handle(request: &Value) -> Value {
         Some("call") => {
             let typed = request.get("typed").and_then(Value::as_bool).unwrap_or(false);
             call(&text("module"), request.get("file").and_then(Value::as_str), &text("function"), &args, typed)
+        }
+        Some("check") => {
+            let texts = |key: &str| -> Vec<String> {
+                request.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect()
+            };
+            check(&texts("modules"), &texts("files"))
         }
         Some("load_tools") => load_tools(&text("project_root"), request.get("runtime_py").and_then(Value::as_str)),
         Some("invoke_tool") => invoke_tool(&text("name"), &args),
@@ -130,17 +142,45 @@ fn exception_line(py: Python<'_>, err: &PyErr) -> Option<String> {
 
 /// The project's own Python file, loaded once and kept.
 fn project_file<'py>(py: Python<'py>, file: &str) -> PyResult<Bound<'py, PyAny>> {
+    project_files(py)?.getattr("load")?.call1((file,))
+}
+
+/// The module [`PROJECT_FILE_LOADER`] defines, made once.
+fn project_files(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     static LOADER: OnceLock<Py<PyModule>> = OnceLock::new();
     if LOADER.get().is_none() {
         let loader = PyModule::from_code(py, PROJECT_FILE_LOADER, c"<corvid>", c"corvid_project_files")?;
         let _ = LOADER.set(loader.unbind());
     }
-    LOADER.get().expect("set above").bind(py).getattr("load")?.call1((file,))
+    Ok(LOADER.get().expect("set above").bind(py).clone())
+}
+
+/// The start check's question: can each installed module in `modules`, and
+/// each module a file in `files` imports at its top level, be found? It
+/// runs none of their code. The reply names each one that cannot, and the
+/// Python that answered.
+fn check(modules: &[String], files: &[String]) -> Value {
+    Python::attach(|py| {
+        let result = (|| -> PyResult<Value> {
+            let answer = project_files(py)?.getattr("check")?.call1((modules.to_vec(), files.to_vec()))?;
+            let json: String = py.import("json")?.getattr("dumps")?.call1((answer,))?.extract()?;
+            serde_json::from_str(&json).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+        })();
+        match result {
+            Ok(answer) => json!({ "ok": answer }),
+            Err(err) => {
+                let traceback = format_python_error(py, &err).unwrap_or_else(|| err.to_string());
+                error_reply("check", "<check>", traceback, "python_failed")
+            }
+        }
+    })
 }
 
 /// Loads a file by its path. Nothing joins `sys.path`, so a project's file
 /// never stands in for an installed module, and the module is known by its
-/// whole path, so two files of one name are two modules.
+/// whole path, so two files of one name are two modules. The start check's
+/// questions are here too, so a file beside a project file is named in the
+/// same words when the check finds it and when a load meets it.
 const PROJECT_FILE_LOADER: &CStr = cr#"
 import importlib.util, os, sys, threading
 
@@ -159,14 +199,79 @@ def load(path):
         except BaseException as error:
             del sys.modules[name]
             missing = error.name if isinstance(error, ModuleNotFoundError) else None
-            if missing and os.path.exists(os.path.join(os.path.dirname(path), missing + ".py")):
-                raise ImportError(
-                    f"{os.path.basename(path)} imports `{missing}`, a file beside it. A Python file that Corvid "
-                    f"imports by path can use installed modules, not the files beside it, for now. Put both in one "
-                    f"file, or install them as a package."
-                ) from error
+            if missing and is_beside(path, missing):
+                raise ImportError(beside_sentence(path, missing)) from error
             raise
         return module
+
+def is_beside(path, module):
+    return os.path.exists(os.path.join(os.path.dirname(path), module.split(".")[0] + ".py"))
+
+def beside_sentence(path, module):
+    return (
+        f"{os.path.basename(path)} imports `{module}`, a file beside it. A Python file that Corvid "
+        f"imports by path can use installed modules, not the files beside it, for now. Put both in one "
+        f"file, or install them as a package."
+    )
+
+def found(name):
+    # Whether module `name` can be found, without running its code. A
+    # dotted name is followed through each package's folders; a name a
+    # module sets when it runs, such as `os.path`, is asked of Python
+    # itself, which imports the parent to answer.
+    import importlib.machinery
+    parts = name.split(".")
+    try:
+        spec = importlib.util.find_spec(parts[0])
+    except (ImportError, ValueError):
+        return False
+    for depth in range(1, len(parts)):
+        if spec is None:
+            return False
+        if spec.submodule_search_locations is None:
+            try:
+                return importlib.util.find_spec(name) is not None
+            except (ImportError, ValueError):
+                return False
+        spec = importlib.machinery.PathFinder.find_spec(".".join(parts[: depth + 1]), list(spec.submodule_search_locations))
+    return spec is not None
+
+def top_level_imports(path):
+    # The installed modules a file imports at its top level, read with
+    # Python's own parser and never run. An import inside `try` or `if` is
+    # left out: the file has its own fallback there. A relative import
+    # names no installed module.
+    import ast
+    with open(path, "rb") as source:
+        tree = ast.parse(source.read(), filename=path)
+    names = []
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module and node.module != "__future__":
+            names.append(node.module)
+    return names
+
+def check(modules, files):
+    missing, unreadable = [], []
+    for module in modules:
+        if not found(module):
+            missing.append({"module": module, "imported_by": None})
+    for path in files:
+        try:
+            names = top_level_imports(path)
+        except (OSError, SyntaxError, ValueError) as error:
+            unreadable.append({"file": path, "problem": f"{type(error).__name__}: {error}"})
+            continue
+        for module in names:
+            if found(module):
+                continue
+            entry = {"module": module, "imported_by": path}
+            if is_beside(path, module):
+                entry["beside"] = beside_sentence(path, module)
+            missing.append(entry)
+    version = ".".join(str(part) for part in sys.version_info[:3])
+    return {"python": {"version": version}, "missing": missing, "unreadable": unreadable}
 "#;
 
 /// The tool callables `tools.py` registered, by name.
