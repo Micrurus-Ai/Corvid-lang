@@ -45,14 +45,15 @@ pub(super) fn create(
         .map_err(|e| CodegenError::cranelift(e.to_string(), expr.span))?;
     // What this value's parameters are called, by its code, as the
     // interpreter's value remembers them: a lambda's as written, a named
-    // function's as declared. With them, its source hash and whether it
+    // function's as declared. With them, its source and what it reaches
+    // (`corvid_ir::function_identity`) and whether it
     // captures a value, which name it in a durable job as the interpreter
     // names it: a capture is a local the lambda reads and does not bind
     // (`corvid_ir::free_locals`), the rule the interpreter asks too.
     let known = match &expr.kind {
         IrExprKind::Lambda { params, source_hash, .. } => Some(crate::lowering::runtime::FunctionValueName {
             names: params.iter().map(|param| param.name.clone()).collect(),
-            source: source_hash.clone(),
+            source: corvid_ir::function_identity(source_hash.as_deref(), expr, &|id| runtime.agent_reach.get(&id).cloned()),
             captures: !corvid_ir::free_locals(expr).is_empty(),
         }),
         IrExprKind::Decl { def_id, .. } => runtime.agent_function_values.get(def_id).cloned(),

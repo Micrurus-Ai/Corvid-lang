@@ -3,7 +3,7 @@
 //! started in by default.
 
 use super::{ir_of, test_tools_lib_path};
-use corvid_codegen_cl::build_native_to_disk;
+use super::build_native_to_disk;
 use std::path::Path;
 
 /// Build `src` and run the binary with `cwd` as its working directory and

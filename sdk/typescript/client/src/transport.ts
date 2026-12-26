@@ -17,8 +17,8 @@ import { callOnLivePage } from "./live-actions.js";
 import { connectionForPage, type LiveConnection, type LiveObserver } from "./live-connection.js";
 import { type RouteEvent, type RouteFailure, type RouteStream } from "./events.js";
 import { type Page, paginate } from "./pagination.js";
-import { multipartFile, prepareRoute, type RouteShape } from "./route-request.js";
-export type { RouteShape } from "./route-request.js";
+import { isReturnedError, multipartFile, prepareRoute, type ReturnedErrorStatus, type RouteShape } from "./route-request.js";
+export type { ReturnedErrorStatus, RouteShape } from "./route-request.js";
 import { readSseEvents } from "./sse.js";
 
 /**
@@ -70,11 +70,12 @@ export class CorvidClient {
    * answers `202` while a reviewer decides, which resolves to an
    * `ApprovalPending`. An action that declares a `Result` answers a
    * returned `Err` with `returnedErrorStatus` (`422`, or `409` for a
-   * conflict, from the application contract), which resolves to that
+   * conflict, or each status a case of the error names, from the
+   * application contract), which resolves to that
    * `Err`, as the action returned it. Every other non-2xx answer throws
    * `CorvidError`.
    */
-  async action<T>(name: string, input: unknown, returnedErrorStatus?: number): Promise<T | ApprovalPending> {
+  async action<T>(name: string, input: unknown, returnedErrorStatus?: ReturnedErrorStatus): Promise<T | ApprovalPending> {
     const call = this.usePageTransport ? callOnLivePage(this.baseUrl, name, { json: input ?? {} }) : undefined;
     const res = await (call ?? this.doFetch(`${this.baseUrl}/actions/${encodeURIComponent(name)}`, {
       method: "POST",
@@ -242,10 +243,10 @@ export class CorvidClient {
    * answered with `returnedErrorStatus` and its body is that `Err`. Any
    * other answer throws `CorvidError`.
    */
-  private async parse<T>(res: Response, returnedErrorStatus?: number): Promise<T> {
+  private async parse<T>(res: Response, returnedErrorStatus?: ReturnedErrorStatus): Promise<T> {
     if (!res.ok) {
       const body = await safeJson(res);
-      if (res.status === returnedErrorStatus && body !== null && typeof body === "object" && "err" in body) {
+      if (isReturnedError(res.status, body, returnedErrorStatus)) {
         return body as T;
       }
       throw new CorvidError(res.status, body);

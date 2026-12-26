@@ -4,6 +4,7 @@ from contextlib import closing
 from http.cookies import SimpleCookie
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import sqlite3
@@ -178,6 +179,25 @@ def trial(cli, browser, root, renamed):
             assert row()[3] == original_revision + 1
             stale.close()
 
+            # A case of the action's error may name its own status
+            # (`@status(404)`, `@status(503)`): the board reads the answer's
+            # body, never the status alone, so it still says why.
+            # Each case on a page of its own: the board drops a press made
+            # while its last refresh is still running.
+            for code, case in ((404, "NotOnTheBoard"), (503, "BoardOffline")):
+                returned = {"tag": "err", "err": {"tag": "variant", "type": "MoveError", "variant": case, "fields": []}}
+                faking = context.new_page()
+                faking.route(url + path, lambda route, _request=None, body=json.dumps(returned), status=code: route.fulfill(
+                    status=status, content_type="application/json", body=body))
+                faking.goto(url)
+                move = faking.get_by_role("region", name=title, exact=True).get_by_role("button", name="Move to Done")
+                with faking.expect_response(lambda r: r.url == url + path) as faked:
+                    move.press("Enter")
+                assert faked.value.status == code
+                expect(faking.locator("#move-outcome")).to_have_text("Move refused: " + case + ".")
+                faking.close()
+            assert row()[3] == original_revision + 1
+
             target = page.get_by_role("region", name="Done", exact=True)
             expect(target.get_by_role("heading", name="Done")).to_be_visible()
             page.evaluate("""document.addEventListener('dragover', () => {
@@ -237,6 +257,23 @@ def trial(cli, browser, root, renamed):
             assert row() == saved
             assert request(url + declined, editor, {})[0] == 404
 
+            # A confirmed call whose action returns a case answered under the
+            # case's own status, a 404 or a 503, says the action's error, not
+            # "already decided" or "Confirm failed".
+            for code, case in ((404, "NotOnTheBoard"), (503, "BoardOffline")):
+                held = propose(row()[3], "InProgress", 2)
+                expect(waiting).to_have_count(1)
+                returned = {"tag": "err", "err": {"tag": "variant", "type": "MoveError", "variant": case, "fields": []}}
+                page.route(url + held, lambda route, _request=None, body=json.dumps(returned), status=code: route.fulfill(
+                    status=status, content_type="application/json", body=body))
+                waiting.get_by_role("button", name="Confirm").click()
+                words = " ".join(part.lower() for part in re.findall("[A-Z][a-z]*", case)).capitalize()
+                expect(said).to_have_text(label + " confirmed, but it was not done: " + words + ".")
+                page.unroute(url + held)
+                assert request(url + held.replace("/confirm", "/decline"), editor, {})[0] < 300
+                expect(waiting).to_have_count(0)
+            assert row() == saved
+
             # Confirming runs the action, and the board follows.
             propose(row()[3], "InProgress", 2)
             expect(waiting).to_have_count(1)
@@ -280,7 +317,8 @@ def trial(cli, browser, root, renamed):
             page.reload()
             expect(entries.first).to_contain_text("Undone")
             expect(change).to_contain_text("Undo refused: a newer edit was kept")
-            expect(entries.filter(has_text="You declined it")).to_have_count(1)
+            # One declined by hand, and the two whose faked confirm failed.
+            expect(entries.filter(has_text="You declined it")).to_have_count(3)
             status, history = request(url + "/__activity", editor)
             assert status == 200, history
             listed = history["activity"]

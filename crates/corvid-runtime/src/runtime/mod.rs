@@ -62,6 +62,7 @@ mod jobs;
 mod job_journal;
 mod batch_calls;
 mod llm_dispatch;
+mod python_dispatch;
 mod embedding_calls;
 mod model_calls;
 mod local_model_errors;
@@ -209,6 +210,11 @@ pub struct Runtime {
     connector_calls: std::sync::Arc<
         std::collections::HashMap<String, crate::connectors::ConnectorHttpSpec>,
     >,
+    /// The program's imported Python functions, keyed by tool name, read
+    /// by the Python branch of `call_tool`. Installed by the builder, and
+    /// by the interpreter for the program it runs (`install_python_calls`);
+    /// shared across `Runtime` clones.
+    python_calls: std::sync::Arc<std::sync::RwLock<crate::python_calls::PythonCalls>>,
     /// Slice 52g-3c-5: per-connector client-side rate-limit windows
     /// (`connector name -> (window_start_ms, count)`), shared across
     /// `Runtime` clones. Consulted before a real request is sent so an

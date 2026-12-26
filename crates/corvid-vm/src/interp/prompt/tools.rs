@@ -145,11 +145,20 @@ impl PromptFunctions for InterpreterFunctions<'_, '_> {
     fn journal_names(&self) -> Result<JournalNames, String> {
         // A restored result cannot reproduce writes to a captured outer
         // variable. A capture is a local the body reads and does not bind,
-        // the rule native code asks too (`corvid_ir::free_locals`).
+        // the rule native code asks too (`corvid_ir::free_locals`). A
+        // function is named by its own source and every declaration it can
+        // reach (`corvid_ir::function_identity`), so a changed helper renames
+        // it. A declaration used as a value forwards to it by a call, which
+        // reaches the declaration itself.
+        let agents = &self.interp.agents_by_id;
+        let reach = |id| agents.get(&id).map(|agent| corvid_ir::reach_of(agent));
         let names = self
             .functions
             .iter()
-            .map(|f| journal_name(f.closure.source_hash(), captures(f.closure)))
+            .map(|f| {
+                let identity = corvid_ir::function_identity(f.closure.source_hash(), f.closure.body(), &reach);
+                journal_name(identity.as_deref(), captures(f.closure))
+            })
             .collect::<Result<_, _>>()?;
         let earlier = self.functions.iter().map(|f| earlier_name(f.closure.body())).collect();
         Ok(JournalNames { names, earlier: Some(earlier) })

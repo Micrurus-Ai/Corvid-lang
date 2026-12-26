@@ -563,7 +563,7 @@ agent main() -> String:
 
 Select an OpenAI-compatible provider with function calling enabled, or an Anthropic model, and run the file with `corvid run`. The provider sees a function named `calculate` with integer arguments named `left` and `right`. Corvid checks every call in a batch before invoking the supplied functions, then returns each result with its original call ID. The prompt returns the provider's final text. A conversation allows up to eight function calls and reserves a final model turn.
 
-Durable jobs use capture-free functions for this form: a lambda may not read a value from around it. Once a worker checkpoints a tool result, its replacement can reuse that result when continuing the conversation. The conversation is named by each function's source text, so a job `corvid run` started can be finished by a built program, and the other way round. Changing a function's text starts its conversation again. If your function changes an external system, give that operation an idempotency key to handle interruption between the external write and the checkpoint.
+Durable jobs use capture-free functions for this form: a lambda may not read a value from around it. Once a worker checkpoints a tool result, its replacement can reuse that result when continuing the conversation. The conversation is named by each function's source text, so a job `corvid run` started can be finished by a built program, and the other way round. Changing a function's text, or the text of any function it calls, starts its conversation again. If your function changes an external system, give that operation an idempotency key to handle interruption between the external write and the checkpoint.
 
 ### Passing an image to a prompt
 

@@ -1,7 +1,8 @@
-//! Loads the `corvid_python` plugin on the first Python call (Python on
+//! Loads the `corvid_python` plugin when a program needs Python (Python on
 //! demand). The runtime links no Python: a program that never calls Python
-//! runs on a machine with none, and one that does gets a named refusal
-//! when no Python 3 is found, at that call.
+//! runs on a machine with none. One that does is checked before it starts
+//! ([`start_check`]), and refuses to start, by name, when Python, the
+//! plugin, or a module it imports is missing.
 //!
 //! On Linux and macOS, Python's shared library is opened first with global
 //! symbol visibility, so the plugin's `Py*` symbols resolve against it. It
@@ -20,15 +21,19 @@ use serde_json::Value;
 use crate::errors::RuntimeError;
 
 /// The boundary version this runtime speaks (the plugin's `ABI_VERSION`).
-const ABI_VERSION: u32 = 3;
+/// Version 4 added the `check` request the start check sends.
+const ABI_VERSION: u32 = 4;
 
 type RequestFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
 
 struct Plugin {
-    // Kept open for the process's life: the plugin and Python stay loaded.
-    _python: Option<libloading::Library>,
-    _plugin: libloading::Library,
+    // Leaked when opened, so never closed: the plugin and Python stay
+    // loaded for the process's life (see `load`).
+    _python: Option<&'static libloading::Library>,
+    /// The Python library opened, where this platform opens one by path.
+    python_library: Option<PathBuf>,
+    _plugin: &'static libloading::Library,
     request: RequestFn,
     free: FreeFn,
 }
@@ -147,18 +152,18 @@ fn macos_framework_libraries() -> Vec<PathBuf> {
 }
 
 #[cfg(unix)]
-fn open_python() -> Result<Option<libloading::Library>, RuntimeError> {
+fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
     use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
     for candidate in python_library_candidates() {
         if let Ok(library) = unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
-            return Ok(Some(library.into()));
+            return Ok(Some((library.into(), candidate)));
         }
     }
     Err(no_python())
 }
 
 #[cfg(windows)]
-fn open_python() -> Result<Option<libloading::Library>, RuntimeError> {
+fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
     // The plugin links `python3.dll`; Windows finds it when the plugin loads.
     Ok(None)
 }
@@ -187,7 +192,16 @@ fn python_install_hint() -> &'static str {
 }
 
 fn load() -> Result<Plugin, RuntimeError> {
-    let python = open_python()?;
+    // Python's library is never closed, even when the plugin is then
+    // refused: opening it runs its constructors, which may register
+    // per-thread and exit-time cleanup pointing into it (Python 3.14's
+    // allocator does). Closed again, that cleanup would jump into unmapped
+    // code as the process exits. So it is leaked, on purpose, as soon as
+    // it is open.
+    let (python, python_library) = match open_python()? {
+        Some((library, path)) => (Some(&*Box::leak(Box::new(library))), Some(path)),
+        None => (None, None),
+    };
     let candidates = plugin_candidates();
     let Some(path) = candidates.iter().find(|path| path.is_file()).cloned() else {
         let looked: Vec<String> = candidates.iter().map(|path| path.display().to_string()).collect();
@@ -201,13 +215,15 @@ fn load() -> Result<Plugin, RuntimeError> {
             ),
         });
     };
-    let plugin = unsafe { libloading::Library::new(&path) }.map_err(|error| {
+    // The plugin, which links Python, is never closed either, for the same
+    // reason, even when it is of another version.
+    let plugin: &'static libloading::Library = Box::leak(Box::new(unsafe { libloading::Library::new(&path) }.map_err(|error| {
         if cfg!(windows) {
             no_python()
         } else {
             RuntimeError::PythonUnavailable { reason: format!("load `{}`: {error}", path.display()) }
         }
-    })?;
+    })?));
     unsafe {
         let abi: libloading::Symbol<unsafe extern "C" fn() -> u32> = plugin
             .get(b"corvid_python_abi\0")
@@ -225,7 +241,7 @@ fn load() -> Result<Plugin, RuntimeError> {
         }
         let request: RequestFn = *plugin.get::<RequestFn>(b"corvid_python_request\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
         let free: FreeFn = *plugin.get::<FreeFn>(b"corvid_python_free\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
-        Ok(Plugin { _python: python, _plugin: plugin, request, free })
+        Ok(Plugin { _python: python, python_library, _plugin: plugin, request, free })
     }
 }
 
@@ -249,8 +265,21 @@ fn how_to_match_the_plugin(path: &std::path::Path) -> String {
 }
 
 fn plugin() -> Result<&'static Plugin, RuntimeError> {
+    // Never unloaded, on purpose. A static is never dropped, so the plugin
+    // and Python's library stay open until the process is gone, and
+    // nothing here may take them out of it. A built program ends through
+    // C's `exit`, whose `atexit` handlers (`corvid_runtime_shutdown`) run
+    // while the thread Python calls run on still exists: closing either
+    // library then could crash or hang the process after it has answered.
     static PLUGIN: OnceLock<Result<Plugin, RuntimeError>> = OnceLock::new();
     PLUGIN.get_or_init(load).as_ref().map_err(Clone::clone)
+}
+
+/// Opens Python and the plugin, as the first call would, and says which
+/// Python library was opened where this platform opens one by path. The
+/// first two steps of the start check, in the words a call would use.
+pub(crate) fn open() -> Result<Option<PathBuf>, RuntimeError> {
+    on_python_thread(|| Ok(plugin()?.python_library.clone()))
 }
 
 /// A failed request, as the plugin described it.
@@ -264,8 +293,9 @@ pub(crate) struct PythonError {
     pub raised: Option<String>,
 }
 
-/// One request's text, and where its reply goes.
-type PythonJob = (CString, std::sync::mpsc::SyncSender<Result<String, RuntimeError>>);
+/// Work for the thread Python calls run on: loading the plugin, or one
+/// request.
+type PythonJob = Box<dyn FnOnce() + Send>;
 
 thread_local! {
     /// Whether this is the thread every Python call runs on.
@@ -283,12 +313,16 @@ fn send_here(text: &CString) -> Result<String, RuntimeError> {
     })
 }
 
-/// The thread every Python call runs on. Python keeps state for each
-/// thread that calls into it and tears it down when that thread exits.
-/// Python 3.14 does that in a thread-exit destructor, which crashed a
-/// short-lived caller thread on exit (a `cargo test` thread, a blocking
-/// task). So one thread, started on the first call and never exiting,
-/// owns every call; callers wait for its reply.
+/// The thread every Python call runs on, and the only thread that loads
+/// Python. Python keeps state for each thread that calls into it and tears
+/// it down when that thread exits. Python 3.14 does that in a thread-exit
+/// destructor, which crashed a short-lived caller thread on exit (a `cargo
+/// test` thread, a blocking task). Opening Python 3.14's library registers
+/// such a destructor for the thread that opens it too, so a start check
+/// that opened it on a server's worker thread crashed that thread as the
+/// server shut down after refusing to start. So one thread, started on the
+/// first need and never exiting, loads Python and owns every call; callers
+/// wait for its reply.
 fn python_thread() -> &'static std::sync::Mutex<std::sync::mpsc::Sender<PythonJob>> {
     static THREAD: OnceLock<std::sync::Mutex<std::sync::mpsc::Sender<PythonJob>>> = OnceLock::new();
     THREAD.get_or_init(|| {
@@ -297,8 +331,8 @@ fn python_thread() -> &'static std::sync::Mutex<std::sync::mpsc::Sender<PythonJo
             .name("corvid-python".into())
             .spawn(move || {
                 ON_PYTHON_THREAD.with(|on| on.set(true));
-                for (text, reply) in queue {
-                    let _ = reply.send(send_here(&text));
+                for job in queue {
+                    job();
                 }
             })
             .expect("start the thread Python calls run on");
@@ -306,22 +340,30 @@ fn python_thread() -> &'static std::sync::Mutex<std::sync::mpsc::Sender<PythonJo
     })
 }
 
+/// Runs `work` on the thread Python calls run on and waits for its answer.
+/// Work Python itself asks for is already on that thread, and runs here.
+fn on_python_thread<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, RuntimeError> + Send + 'static,
+) -> Result<T, RuntimeError> {
+    if ON_PYTHON_THREAD.with(|on| on.get()) {
+        return work();
+    }
+    let (reply_to, reply) = std::sync::mpsc::sync_channel(1);
+    python_thread()
+        .lock()
+        .map_err(|_| RuntimeError::Marshal("the Python thread's queue is poisoned".into()))?
+        .send(Box::new(move || {
+            let _ = reply_to.send(work());
+        }))
+        .map_err(|_| RuntimeError::Marshal("the thread Python calls run on has stopped".into()))?;
+    reply.recv().map_err(|_| RuntimeError::Marshal("the thread Python calls run on has stopped".into()))?
+}
+
 /// Sends one request to the plugin, loading it (and Python) first, on the
 /// thread every Python call runs on.
 pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, RuntimeError> {
     let text = CString::new(request.to_string()).map_err(|e| RuntimeError::Marshal(e.to_string()))?;
-    // A call Python itself makes back into Corvid is already on the thread.
-    let reply = if ON_PYTHON_THREAD.with(|on| on.get()) {
-        send_here(&text)?
-    } else {
-        let (reply_to, reply) = std::sync::mpsc::sync_channel(1);
-        python_thread()
-            .lock()
-            .map_err(|_| RuntimeError::Marshal("the Python thread's queue is poisoned".into()))?
-            .send((text, reply_to))
-            .map_err(|_| RuntimeError::Marshal("the thread Python calls run on has stopped".into()))?;
-        reply.recv().map_err(|_| RuntimeError::Marshal("the thread Python calls run on has stopped".into()))??
-    };
+    let reply = on_python_thread(move || send_here(&text))?;
     let mut reply: Value = serde_json::from_str(&reply).map_err(|e| RuntimeError::Marshal(format!("python plugin reply: {e}")))?;
     if let Some(ok) = reply.get_mut("ok") {
         return Ok(Ok(ok.take()));
@@ -334,7 +376,7 @@ pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, Run
 /// Whether Python tools can load here, for `corvid doctor`: the same
 /// lookup the first Python call makes.
 pub fn python_status() -> Result<PathBuf, String> {
-    plugin().map_err(|e| e.to_string())?;
+    on_python_thread(|| plugin().map(drop)).map_err(|e| e.to_string())?;
     Ok(plugin_candidates().into_iter().find(|path| path.is_file()).unwrap_or_default())
 }
 

@@ -437,11 +437,6 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// as checked: by the time an agent is lowered a `Caller` is a record
     /// like any other, so its type no longer says so.
     pub caller_params: HashMap<DefId, Vec<usize>>,
-    /// The status an agent's returned error is answered with when it is an
-    /// action, read from the program as checked: by the time an agent is
-    /// lowered a `Conflict` is a record like any other. An agent that
-    /// cannot return an error has none.
-    pub returned_error_statuses: HashMap<DefId, u16>,
     /// corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
     pub action_check_caller: FuncId,
     /// Whether the agent being lowered has its spans in the root file,
@@ -620,8 +615,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub agent_borrow_sigs: HashMap<DefId, Vec<corvid_ir::ParamBorrow>>,
     /// What each agent is as a function value: a function passed to a
     /// prompt is described to the model by its parameter names, and named
-    /// in a durable job by its source hash, as the interpreter does.
+    /// in a durable job by its source and what it reaches, as the
+    /// interpreter does.
     pub agent_function_values: HashMap<DefId, FunctionValueName>,
+    /// Each agent's source hash and the declarations its body names, built
+    /// once: what a lambda reaches is walked over it
+    /// (`corvid_ir::function_identity`).
+    pub agent_reach: HashMap<DefId, corvid_ir::Reach>,
     /// Each function value's code, with the names of its parameters: the
     /// code `callback::create` writes for a lambda or a named function
     /// used as a value. A prompt that lets its model call a function reads

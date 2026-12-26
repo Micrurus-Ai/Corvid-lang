@@ -4,6 +4,9 @@
 //! started is finished by the other, asking its model nothing it was
 //! already answered, and running no function whose result is saved.
 //!
+//! A function is named with every function it reaches, so changing a
+//! helper it calls starts a new conversation, on both engines alike.
+//!
 //! A function that captures a value is refused in a durable job by both,
 //! in the same words.
 
@@ -21,15 +24,56 @@ use serde_json::{json, Value as Json};
 
 type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
-/// A named function and a lambda, both given to the prompt.
-const SHOP: &str = r#"calc stock_of(sku: String) -> Int:
+/// A named function and a lambda, both given to the prompt, each calling a
+/// helper.
+const SHOP: &str = r#"calc count_for(sku: String) -> Int:
     return 3
+
+calc plus(a: Int, b: Int) -> Int:
+    return a + b
+
+calc stock_of(sku: String) -> Int:
+    return count_for(sku)
 
 prompt answer(question: String, look_up: (String) -> Int, add: (Int, Int) -> Int) -> String:
     """Answer {question}. Call look_up with a product code, and add to total two counts."""
 
 agent main() -> String:
-    return answer("How many blue and red mugs are there?", stock_of, (a, b) -> a + b)
+    return answer("How many blue and red mugs are there?", stock_of, (a, b) -> plus(a, b))
+"#;
+
+/// `SHOP` with the named function's helper changed.
+const SHOP_WITH_A_NEW_COUNT: &str = r#"calc count_for(sku: String) -> Int:
+    return 4
+
+calc plus(a: Int, b: Int) -> Int:
+    return a + b
+
+calc stock_of(sku: String) -> Int:
+    return count_for(sku)
+
+prompt answer(question: String, look_up: (String) -> Int, add: (Int, Int) -> Int) -> String:
+    """Answer {question}. Call look_up with a product code, and add to total two counts."""
+
+agent main() -> String:
+    return answer("How many blue and red mugs are there?", stock_of, (a, b) -> plus(a, b))
+"#;
+
+/// `SHOP` with the lambda's helper changed.
+const SHOP_WITH_A_NEW_SUM: &str = r#"calc count_for(sku: String) -> Int:
+    return 3
+
+calc plus(a: Int, b: Int) -> Int:
+    return b + a
+
+calc stock_of(sku: String) -> Int:
+    return count_for(sku)
+
+prompt answer(question: String, look_up: (String) -> Int, add: (Int, Int) -> Int) -> String:
+    """Answer {question}. Call look_up with a product code, and add to total two counts."""
+
+agent main() -> String:
+    return answer("How many blue and red mugs are there?", stock_of, (a, b) -> plus(a, b))
 "#;
 
 /// A lambda that reads `extra`, a value it captures.
@@ -242,4 +286,39 @@ async fn a_lambda_that_reads_no_outer_value_runs_in_a_durable_job_on_both() {
     assert!(ok, "{stderr}");
     assert_eq!(stdout, "5");
     assert_eq!(requests_sent(&requests), 0);
+}
+
+/// The interpreter finishes a job; then `changed`, which differs from
+/// `SHOP` only in a helper, runs on the same job. The built program asks
+/// its model again, from the first turn, and the interpreter reads the
+/// built program's new conversation without asking anything.
+async fn a_changed_helper_starts_a_new_conversation(changed: &'static str) {
+    let before = project(SHOP);
+    let (queue_path, queue, job) = queue_with_job(before.dir.path());
+    let model = Scripted::new(vec![first_turn(), json!(ANSWER)]);
+    let answered = interpret(&before, &model, &queue, &job).await.expect("the first program answers");
+    assert_eq!(answered, Value::String(ANSWER.into()));
+
+    let after = project(changed);
+    let binary = native_binary(&after);
+    let requests = before.dir.path().join("requests.jsonl");
+    let (ok, stdout, stderr) = said(&run_bound(&binary, &queue_path, &job, &[first_turn(), json!("There are 8 mugs.")], &requests));
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "There are 8 mugs.");
+    assert_eq!(requests_sent(&requests), 2, "a function whose helper changed is not served the old conversation");
+
+    let model = Scripted::new(Vec::new());
+    let answered = interpret(&after, &model, &queue, &job).await.expect("served from the journal");
+    assert_eq!(answered, Value::String("There are 8 mugs.".into()));
+    assert_eq!(model.asked.load(Ordering::SeqCst), 0, "both engines name the changed program's conversation alike");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_helper_of_a_named_function_starts_a_new_conversation_on_both() {
+    a_changed_helper_starts_a_new_conversation(SHOP_WITH_A_NEW_COUNT).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_helper_of_a_lambda_starts_a_new_conversation_on_both() {
+    a_changed_helper_starts_a_new_conversation(SHOP_WITH_A_NEW_SUM).await;
 }

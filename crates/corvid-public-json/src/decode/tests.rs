@@ -97,8 +97,8 @@ fn types() -> Vec<IrType> {
             name: "Outcome".into(),
             fields: vec![],
             variants: vec![
-                IrEnumVariant { name: "Saved".into(), fields: vec![field("shelf", Type::Int)], span },
-                IrEnumVariant { name: "Changed".into(), fields: vec![field("shelf", Type::Int), field("title", Type::String)], span },
+                IrEnumVariant { name: "Saved".into(), fields: vec![field("shelf", Type::Int)], status: None, span },
+                IrEnumVariant { name: "Changed".into(), fields: vec![field("shelf", Type::Int), field("title", Type::String)], status: None, span },
             ],
             span,
         },
@@ -355,13 +355,13 @@ fn a_field_refined_by_a_calc_is_refused_whatever_its_value() {
 #[test]
 fn a_plain_choice_is_read_from_its_name_and_a_choice_with_data_is_not() {
     let span = Span::new(0, 0);
-    let plain = |name: &str| IrEnumVariant { name: name.into(), fields: vec![], span };
+    let plain = |name: &str| IrEnumVariant { name: name.into(), fields: vec![], status: None, span };
     let column = IrType { id: DefId(20), name: "Column".into(), fields: vec![], variants: vec![plain("Planned"), plain("InProgress"), plain("Done")], span };
     let mixed = IrType {
         id: DefId(21),
         name: "Step".into(),
         fields: vec![],
-        variants: vec![plain("Wait"), IrEnumVariant { name: "Move".into(), fields: vec![field("to", Type::Int)], span }],
+        variants: vec![plain("Wait"), IrEnumVariant { name: "Move".into(), fields: vec![field("to", Type::Int)], status: None, span }],
         span,
     };
     assert!(super::is_plain_choice(&column) && !super::is_plain_choice(&mixed));

@@ -15,7 +15,7 @@ pub mod lower;
 mod source_hash;
 mod free_locals;
 pub use free_locals::free_locals;
-pub use source_hash::source_hash;
+pub use source_hash::{combined_source_hash, declaration_identity, declarations_named, function_identity, reach_of, reached_sources, source_hash, Reach};
 pub mod parallel_profile;
 mod expr_visit;
 mod form_numbers;
@@ -42,7 +42,7 @@ pub mod types;
 pub use lower::{ir_database, lower, lower_connector_auth, lower_from_source, lower_with_modules};
 pub use expr_visit::{for_each_agent_expr, for_each_child as for_each_child_expr, for_each_expr, walk_expr as for_each_subexpr, walk_stmt as for_each_stmt_expr};
 pub use type_visit::for_each_compiled_type_mut;
-pub use local_visit::for_each_local_mut;
+pub use local_visit::{for_each_local_in_expr_mut, for_each_local_mut};
 pub use types::*;
 
 #[cfg(test)]

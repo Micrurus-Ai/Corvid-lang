@@ -818,18 +818,19 @@ pub(super) fn waits_for_approval(approval_id: &str) {
 }
 
 /// The action's answer: recorded on the call's entry, then printed for the
-/// server as a route's is. `error_status` is the status an `Err` the
-/// action returns is answered with (`crate::action_status`), from the type
-/// it declares it returns, or 0 when it cannot return one. Returns 0.
+/// server as a route's is. An `Err` it returns is answered with the status
+/// its entry in the route table gives the case (`crate::action_status`).
+/// Returns 0.
 ///
 /// # Safety
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, error_status: i64) -> i64 {
+pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
-    let declared_error = is_declared_error(&answer, error_status);
+    let error_status = super::route_runner_exports::returned_error_status(&answer);
+    let declared_error = error_status.is_some();
     if super::held_run_exports::running() {
         super::held_run_exports::answered(answer, declared_error, None);
         return 0;
@@ -839,8 +840,8 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     }
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
     // Said before the answer is complete, which is when the server answers.
-    if declared_error {
-        say_returned_error(error_status);
+    if let Some(status) = error_status {
+        say_returned_error(status);
     }
     print_answer(&answer.to_string());
     0
@@ -862,15 +863,9 @@ pub(super) fn stream_ended(ended: &crate::activity::StreamEnded, items_sent: u64
     end_activity(|| Execution::streamed(ended, items_sent, now_ms()));
 }
 
-/// Whether `answer`, a handler's encoded answer, is an `Err` it returned
-/// when the type it declares can return one (`error_status` is not 0).
-pub(super) fn is_declared_error(answer: &Value, error_status: i64) -> bool {
-    error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err")
-}
-
 /// Tell the server the answer is a returned error, answered `error_status`
 /// ([`RETURNED_ERROR_LINE`]).
-pub(super) fn say_returned_error(error_status: i64) {
+pub(super) fn say_returned_error(error_status: u16) {
     eprintln!("{RETURNED_ERROR_LINE}{error_status}");
 }
 
