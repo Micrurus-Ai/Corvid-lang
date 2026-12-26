@@ -1151,13 +1151,10 @@ fn render_unary_op(op: UnaryOp) -> &'static str {
     }
 }
 
+/// A `Float` as source writes it: the language's one way of writing a
+/// `Float`, which is also a literal for the same number.
 fn render_float(value: f64) -> String {
-    let text = format!("{value}");
-    if text.contains('.') {
-        text
-    } else {
-        format!("{text}.0")
-    }
+    corvid_ast::float_arith::float_text(value)
 }
 
 /// A route's path as its source writes it: the parsed path holds

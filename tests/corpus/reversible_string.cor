@@ -1,5 +1,6 @@
 effect irreversible_effect:
     reversible: false
+    trust: autonomous
 
 prompt act() -> String uses irreversible_effect:
     "Act"

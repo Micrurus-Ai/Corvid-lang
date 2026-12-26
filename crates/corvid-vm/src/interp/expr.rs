@@ -442,20 +442,13 @@ fn render_float(f: f64) -> String {
     corvid_runtime::number_text::float_to_string(f)
 }
 
-/// Checked Float->Int conversion shared by `floor`/`ceil`/`round`
-/// (slice 45m) — the same always-checked rule as
-/// `to_int_truncated`: NaN and out-of-i64-range TRAP.
-fn float_to_int_checked(f: f64, method: &str, span: Span) -> Result<Value, InterpError> {
-    if f.is_nan() || f < (i64::MIN as f64) || f >= (i64::MAX as f64) {
-        return Err(InterpError::new(
-            InterpErrorKind::TypeMismatch {
-                expected: format!("a Float within Int range for `{method}`"),
-                got: format!("`{}`", render_float(f)),
-            },
-            span,
-        ));
-    }
-    Ok(Value::Int(f as i64))
+/// A whole `Float` from `to_int_truncated`/`floor`/`ceil`/`round` as an
+/// `Int`, or the arithmetic stop a built program stops with, in the same
+/// words (`number_methods::float_to_int`).
+fn float_to_int_checked(whole: f64, span: Span) -> Result<Value, InterpError> {
+    corvid_runtime::number_methods::float_to_int(whole)
+        .map(Value::Int)
+        .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence.to_owned()), span))
 }
 
 /// A `form_for` call's number, which the compiler wrote after its two own
@@ -537,7 +530,7 @@ pub(super) fn eval_builtin_method(
             )),
         },
         IntToFloat => Ok(Value::Float(want_int(&recv, span)? as f64)),
-        FloatToIntTruncated => float_to_int_checked(want_float(&recv, span)?.trunc(), "to_int_truncated", span),
+        FloatToIntTruncated => float_to_int_checked(want_float(&recv, span)?.trunc(), span),
         // One reading of a number for both engines
         // (`corvid_runtime::string`), so a built program reads the same
         // texts as numbers and says the same error.
@@ -635,9 +628,9 @@ pub(super) fn eval_builtin_method(
         FloatSqrt => corvid_runtime::number_methods::float_sqrt(want_float(&recv, span)?)
             .map(Value::Float)
             .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span)),
-        FloatFloor => float_to_int_checked(want_float(&recv, span)?.floor(), "floor", span),
-        FloatCeil => float_to_int_checked(want_float(&recv, span)?.ceil(), "ceil", span),
-        FloatRound => float_to_int_checked(want_float(&recv, span)?.round(), "round", span),
+        FloatFloor => float_to_int_checked(want_float(&recv, span)?.floor(), span),
+        FloatCeil => float_to_int_checked(want_float(&recv, span)?.ceil(), span),
+        FloatRound => float_to_int_checked(want_float(&recv, span)?.round(), span),
 
         // Option / Result ergonomics (45l). `unwrap_or` returns the
         // payload or the default; `ok_or` converts the envelope.

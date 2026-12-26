@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**238 of 272** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**240 of 274** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -331,6 +331,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0101` | `TypeWarningKind::ReplayUnreachableArm` | A replay arm duplicates an earlier arm's pattern; the later arm can never match. | Yes |
 | `W0102` | `TypeWarningKind::ReviewerRuleMissing` | An entry point behind `@approval` that can reach more than one approval step (an `approve`, or a call the runtime asks a person about: an untrusted MCP server, a confidence-gated tool) and does not say whether one person may approve every step (`reviewers:`). A warning for the period `docs/stability.md` gives, then an error: who may decide is an access decision, so it is declared, never assumed. | Yes |
 | `W0103` | `TypeWarningKind::UntrustedMcpCallWithoutApproval` | An entry point with no `@approval` that can reach a call to an MCP server `corvid.toml` does not trust. The runtime asks a person to approve each such call, and with no approval policy nobody can, so every call is refused when it runs. A warning for the period `docs/stability.md` gives, since such a program compiled before, then an error. `servers` are the untrusted servers the call can reach: the one it names, or, when it names its server only when it runs (`named_at_run_time`), every server corvid.toml does not trust. | Yes |
+| `W0104` | `TypeWarningKind::IrreversibleEffectWithoutTrust` | An effect declared `reversible: false` that does not say who may perform it (`trust:`). Until it does, it runs with nobody asked, as before. A warning for the period `docs/stability.md` gives, then an error: who may do what cannot be undone is an access decision, so it is declared, never assumed. | Yes |
 
 ## W02xx: Warnings: types
 
@@ -364,6 +365,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true`. Allowed, but never silent: the weakened posture surfaces in review and audit. | Yes |
 | `W0702` | `TypeWarningKind::PagesSayNoLanguage` | A server whose routes answer `html` and that does not say what language its pages are written in, so a page with no `lang` of its own leaves a screen reader to guess the voice. A warning, not an error, for the period `docs/stability.md` gives. | Yes |
+| `W0703` | `TypeWarningKind::VariantStatusNotAnswered` | An error variant written with `@status(code)`. No server answers a returned error with that status yet: both answer it with the status every returned error gets, so an author who wrote `@status(404)` would otherwise believe callers see a `404`. A warning, not an error, for the period `docs/stability.md` gives; it goes away when the servers answer `@status`. | Yes |
 
 ## W09xx: Warnings: streams and schedules
 

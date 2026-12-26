@@ -22,7 +22,7 @@ fn render_value_inner(
     match value {
         Value::Closure(c) => format!("<fn/{}>", c.arity()),
         Value::Int(n) => n.to_string(),
-        Value::Float(f) => f.to_string(),
+        Value::Float(f) => corvid_runtime::number_text::float_to_string(*f),
         Value::Decimal(d) => d.to_string(),
         Value::Duration(d) => d.to_string(),
         Value::Instant(i) => i.to_string(),

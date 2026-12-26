@@ -1662,10 +1662,14 @@ pub struct SumVariant {
     /// Payload fields: `(name, type)` pairs; empty for unit
     /// variants like `| Pending`.
     pub fields: Vec<Field>,
-    /// Optional `@status(code)` — the HTTP status a route maps this
-    /// error variant to (slice 51e).
+    /// Optional `@status(code)`: the HTTP status the author wants a route
+    /// to answer this error variant with. No server answers with it yet;
+    /// the checker warns where it is written (W0703).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<u64>,
+    /// Where `@status(code)` is written, so the checker can point at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_span: Option<Span>,
     /// Optional `@ui(...)` presentation defaults for this variant.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ui: Vec<crate::ty::UiHint>,

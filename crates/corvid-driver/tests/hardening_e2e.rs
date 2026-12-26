@@ -100,8 +100,8 @@ agent main() -> Int:
         Err(err) => {
             let msg = format!("{err:?}");
             assert!(
-                msg.contains("to_int_truncated") || msg.to_lowercase().contains("overflow"),
-                "the trap must name the conversion or overflow; got {msg}"
+                msg.contains("outside the Int range"),
+                "the trap must say the Float is outside the Int range; got {msg}"
             );
         }
         Ok(v) => panic!("out-of-range float truncation must trap, got {v:?}"),
