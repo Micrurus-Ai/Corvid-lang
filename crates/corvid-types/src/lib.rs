@@ -45,6 +45,7 @@ pub use checker::{
 pub use config::{
     CorvidConfig, CustomDimensionConfig, CustomDimensionMeta, DimensionConfigError,
     DimensionValueType, EffectSystemConfig, JobTier, JobsConfig, PackagePolicyConfig, BUILTIN_DIMENSION_NAMES,
+    python_library, PythonConfig, PythonLibrary,
 };
 pub use determinism::{
     classify_call_target, NondeterminismSource, NondeterministicBuiltin,

@@ -9,7 +9,6 @@
 //! agents (the C shim can't pass argv yet). Arithmetic overflow paths
 //! assert on stderr + non-zero exit instead of value equality.
 
-use corvid_codegen_cl::build_native_to_disk;
 use corvid_ir::lower;
 use corvid_resolve::resolve;
 use corvid_runtime::llm::LlmRequestRef;
@@ -166,6 +165,43 @@ fn run_with_leak_detector(bin: &std::path::Path) -> (String, String, std::proces
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     (stdout, stderr, output.status)
+}
+
+/// Builds a parity program into a binary, after checking that `corvid build`
+/// would build it too. The harness compiles straight to a binary, so
+/// without this check a feature could pass its parity tests while
+/// `corvid build` refused every program that used it (as `split_by`,
+/// `merge` and `ordered_by` were, after native code ran them). Every
+/// parity file builds through here; `no_parity_file_builds_around_the_gate`
+/// holds that.
+fn build_native_to_disk(
+    ir: &corvid_ir::IrFile,
+    module_name: &str,
+    bin_path: &std::path::Path,
+    extra_tool_libs: &[&std::path::Path],
+) -> Result<std::path::PathBuf, corvid_codegen_cl::CodegenError> {
+    // A program linked with a tools library is checked as
+    // `corvid build --with-tools-lib` checks it.
+    if let Err(reason) = corvid_driver::native_ability_with_tools(ir, !extra_tool_libs.is_empty()) {
+        panic!("`corvid build` refuses this parity program, so its parity test proves nothing a developer can build: {reason}");
+    }
+    corvid_codegen_cl::build_native_to_disk(ir, module_name, bin_path, extra_tool_libs)
+}
+
+/// No parity file calls the code generator's builder itself, which would
+/// skip the check [`build_native_to_disk`] makes.
+#[test]
+fn no_parity_file_builds_around_the_gate() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity");
+    for entry in std::fs::read_dir(&dir).expect("the parity files") {
+        let path = entry.expect("a parity file").path();
+        let text = std::fs::read_to_string(&path).expect("readable");
+        assert!(
+            !text.contains("corvid_codegen_cl::build_native_to_disk") && !text.contains("corvid_codegen_cl::{build_native_to_disk"),
+            "{} builds with the code generator's own builder; use `super::build_native_to_disk`, which checks the program as `corvid build` does",
+            path.display()
+        );
+    }
 }
 
 fn compile_without_tools_lib(

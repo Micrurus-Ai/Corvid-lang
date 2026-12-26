@@ -7883,6 +7883,31 @@ agent local(catalog: String) -> Int:
     assert!(!has_effect_violation(&check(&src.replace("$0.50", "$0.60")), "cost"));
 }
 
+/// A Python function the program never calls is still lowered to a tool,
+/// which reads its signature's types. They were recorded only where a call
+/// was checked, so lowering stopped with an internal compiler error.
+#[test]
+fn an_uncalled_python_functions_signature_is_recorded() {
+    let src = r#"
+import python "statistics" as stats effects: pure:
+    fn median(values: List<Float>) -> Float
+
+agent main() -> Int:
+    return 1
+"#;
+    let checked = check(src);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    for written in ["List<Float>", "Float\n"] {
+        let start = src.find(written).unwrap();
+        let end = start + written.trim_end().len();
+        assert!(
+            checked.type_refs.keys().any(|span| span.start == start && span.end == end),
+            "`{}` at {start}..{end} is not recorded",
+            written.trim_end()
+        );
+    }
+}
+
 #[test]
 fn python_signature_checks_aliased_arguments_and_return_type() {
     let checked = check(r#"
