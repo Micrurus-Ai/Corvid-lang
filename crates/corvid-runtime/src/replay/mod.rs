@@ -1065,12 +1065,18 @@ impl ReplaySource {
             }
             ReplayMode::Differential { .. } => {
                 let live = llms.call(&live_req).await?;
-                if live.value != recorded_result {
+                // The live answer is compared, and kept in the report, in
+                // the form the record holds it: an answer that quotes a
+                // secret matches a record with `<redacted>` there, and no
+                // divergence carries the secret. The program still gets
+                // the live answer as it came.
+                let live_as_recorded = self.redaction.redact_within_value(live.value.clone());
+                if live_as_recorded != recorded_result {
                     self.record_llm_divergence(LlmDivergence {
                         step: result_step,
                         prompt: prompt.to_string(),
                         recorded: recorded_result,
-                        live: live.value.clone(),
+                        live: live_as_recorded,
                     });
                 }
                 Ok(live)
