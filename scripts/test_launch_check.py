@@ -310,6 +310,60 @@ class FrontPageExcerpt(unittest.TestCase):
             self.assertIn("counts 14 lines in seven files", gate.detail)
 
 
+ERRORS = """# Error codes
+
+`Yes` in the Help column means the code can show a fix on a `help:` line, for some or all of what you might write.
+
+## E00xx: Lexer and parser
+
+| Code | Error | Meaning | Help |
+| --- | --- | --- | --- |
+| `E0001` | `LexErrorKind::UnterminatedString` | A string was never closed. | No |
+| `E0002` | `LexErrorKind::TabIndentation` | A tab was used for indentation. | Yes |
+
+## W01xx: Warnings: effects and replay
+
+| Code | Error | Meaning | Help |
+| --- | --- | --- | --- |
+| `W0101` | `TypeWarningKind::Example` | A warning, with a `\\|` in its meaning. | Yes |
+
+## Retired codes
+
+| Code | Was | What it refused |
+| --- | --- | --- |
+| `E0062` | `ParseErrorKind::MockOfModuleMember` | Gone. |
+"""
+
+
+def error_reference(page: str) -> Path:
+    return repository({launch_check.ERROR_REFERENCE: page}, CLEAN_LIST)
+
+
+class ErrorCodesWithAFix(unittest.TestCase):
+    def test_the_count_is_read_from_the_rows_and_retired_codes_are_left_out(self):
+        gate = launch_check.gate_error_codes_with_a_fix(error_reference(ERRORS))
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertIn("2 of 3 error and warning codes can show a fix", gate.detail)
+
+    def test_a_row_that_says_neither_yes_nor_no_fails_by_code(self):
+        gate = launch_check.gate_error_codes_with_a_fix(error_reference(ERRORS.replace("indentation. | Yes", "indentation. | Maybe")))
+        self.assertFalse(gate.passed)
+        self.assertIn("`E0002`", gate.detail)
+
+    def test_a_missing_page_or_table_fails_and_says_nothing_was_counted(self):
+        for root in (repository({}, CLEAN_LIST), error_reference("# Error codes\n")):
+            gate = launch_check.gate_error_codes_with_a_fix(root)
+            self.assertFalse(gate.passed)
+            self.assertIn("nothing was counted", gate.detail)
+
+    def test_the_committed_page_is_counted_and_carries_no_total_of_its_own(self):
+        page = (launch_check.REPO / launch_check.ERROR_REFERENCE).read_text(encoding="utf-8")
+        gate = launch_check.gate_error_codes_with_a_fix(launch_check.REPO)
+        self.assertTrue(gate.passed, gate.detail)
+        with_a_fix, total = gate.detail.split(" error and warning")[0].split(" of ")
+        self.assertFalse(f"{with_a_fix} of {total}" in page, f"{launch_check.ERROR_REFERENCE} carries the total {with_a_fix} of {total}")
+
+
 class OnAPullRequest(unittest.TestCase):
     def test_a_page_added_outside_the_test_fails_the_pull_request_gates(self):
         root = with_the_board(front_page())
