@@ -573,9 +573,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
             let err = crate::ffi_bridge::approval_exports::answered_in_a_request(err);
             runtime.record_connector_call(&name, false);
             crate::ffi_bridge::panic_if_replay_runtime_error(&format!("corvid: `{name}`"), &err);
-            let place = (!place.is_null() && place_len > 0)
-                .then(|| std::str::from_utf8(unsafe { std::slice::from_raw_parts(place, place_len as usize) }).ok())
-                .flatten();
+            let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
             crate::ffi_bridge::outage::fail_error_at(format!("corvid: `{name}`: {err}"), &err, &name, place);
             unsafe { payload.write(0) };
             return RESULT_TAG_OK;

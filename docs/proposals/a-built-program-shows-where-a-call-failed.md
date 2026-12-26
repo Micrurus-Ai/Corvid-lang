@@ -61,7 +61,7 @@ What a correct program does is unchanged. What a built program prints when it st
   - the runtime's stop lines;
   - un-ignoring #1417's `a_refused_request_is_reported_in_the_same_lines_on_both_engines`;
   - a test that a failing call, uncaught, prints the same lines on both engines, with a project-relative path.
-- [ ] Prompt calls. A prompt's failure ends along more paths (the call, a stream, a conversation, an approval), each of which takes the place the same way. Until this slice lands, a built program shows a failed prompt by its old line, ``corvid: `<prompt>`: ...``, with no place.
+- [ ] Prompt calls: a call through `corvid_prompt_call_typed` (every prompt that answers whole, functions and repairs included) passes its place, and `outage::shown_at` is the one rule for tool calls and prompts alike. Streamed prompts (`corvid_prompt_stream_open`) and a citation check's failure still print their old line until a later slice.
 - [ ] The other runtime-owned calls that stop with ``corvid: `<call>`: ...``: table reads and writes, and atomic blocks.
 
 ## Out of scope

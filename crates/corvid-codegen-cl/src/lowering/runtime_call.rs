@@ -136,7 +136,7 @@ pub(super) fn lower_runtime_call(
 /// call (`ProgramSources::place_of`), so a failure nothing catches reads
 /// alike on both engines. Null and 0 when the compiler has no sources, or
 /// the agent is one the compiler made, whose spans belong to another.
-fn emit_call_place(
+pub(super) fn emit_call_place(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,

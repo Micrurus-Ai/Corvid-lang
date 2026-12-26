@@ -1119,9 +1119,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     // Then where the call is written, which names its conversation in a
-    // durable job's journal as on the interpreter.
-    prompt_typed_sig.params.push(AbiParam::new(I64));
-    prompt_typed_sig.params.push(AbiParam::new(I64));
+    // durable job's journal as on the interpreter, and the lines that show
+    // it (null for none), for a failure nothing catches.
+    for _ in 0..4 {
+        prompt_typed_sig.params.push(AbiParam::new(I64));
+    }
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)

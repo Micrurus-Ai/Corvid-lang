@@ -818,6 +818,8 @@ pub(super) fn lower_prompt_call(
     // is named by it in a durable job's journal, as on the interpreter.
     let call_start = builder.ins().iconst(I64, span.start as i64);
     let call_end = builder.ins().iconst(I64, span.end as i64);
+    // And the lines that show it, for a failure nothing catches.
+    let (place, place_len) = super::runtime_call::emit_call_place(builder, module, runtime, span)?;
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -864,6 +866,8 @@ pub(super) fn lower_prompt_call(
             function_count,
             call_start,
             call_end,
+            place,
+            place_len,
         ],
     );
     }

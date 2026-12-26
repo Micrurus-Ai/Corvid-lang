@@ -9,9 +9,9 @@
 //! and a binary sent to someone else must not carry the build machine's
 //! paths.
 //!
-//! The failing call is a connector's request to a host outside the
-//! project's `[http] allow` list, which is refused before anything is sent,
-//! so the test needs no network.
+//! One failing call is a connector's request to a host outside the
+//! project's `[http] allow` list, which is refused before anything is sent;
+//! the other is a prompt with no model named. Neither needs the network.
 
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -40,6 +40,8 @@ fn run(project: &Path, target: &str) -> Output {
         .args(["run", "src/main.cor", "--target", target, "--mode", "real", "http://other.example.org/status"])
         .env_remove("CORVID_HTTP_ALLOW")
         .env_remove("CORVID_CONNECTOR_MODE")
+        .env_remove("CORVID_MODEL")
+        .env_remove("CORVID_ANSWERS")
         .stdin(Stdio::null())
         .output()
         .unwrap()
@@ -87,4 +89,35 @@ fn a_failed_call_is_shown_where_it_is_written_on_both_engines() {
         assert!(!stderr.contains(&*whole.to_string_lossy()), "{engine} shows the project's own path: {stderr}");
         assert!(!stderr.contains(&*project.path().to_string_lossy()), "{engine} shows the project's own path: {stderr}");
     }
+}
+
+const PROMPT: &str = r#"prompt summarize(text: String) -> String:
+    """Summarize {text}"""
+
+agent main(text: String) -> String:
+    said = summarize(text)
+    return said
+"#;
+
+/// A prompt that cannot be asked, uncaught, is shown at its call on both
+/// engines.
+#[test]
+fn a_failed_prompt_is_shown_where_it_is_written_on_both_engines() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::write(project.path().join("corvid.toml"), "").unwrap();
+    std::fs::create_dir(project.path().join("src")).unwrap();
+    std::fs::write(project.path().join("src").join("main.cor"), PROMPT).unwrap();
+
+    let interpreter = run(project.path(), "interpreter");
+    let native = run(project.path(), "native");
+    let (said, built) = (lines(&interpreter), lines(&native));
+
+    assert_eq!(native.status.code(), Some(1), "{built:#?}");
+    assert_eq!(said, built, "both engines show the failure in the same lines");
+    assert!(built[0].starts_with("error: no model is named"), "{built:#?}");
+    assert_eq!(
+        built[1..],
+        [" --> src/main.cor:5:12", "  |", "5 |     said = summarize(text)", "  |            ^^^^^^^^^^^^^^^"],
+        "{built:#?}"
+    );
 }
