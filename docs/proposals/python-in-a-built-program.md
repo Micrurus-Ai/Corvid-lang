@@ -290,13 +290,21 @@ Proven by `codegen-cl`'s own tests, which build a Python program directly. The d
 
 The secret test and the replay tests named above get their built halves in the same slice. This slice ticks the feature done.
 
-**Slice 4: an approved Python call in a built program.** The interpreter keeps the approval of a `human_required` import in its own environment (`corvid-vm/src/env.rs`, `record_python_approval` and `consume_python_approval`), so native code has no way to check it.
+**Slice 4: the build fetches a standalone Python when the source asks for it.** So a built program can be copied as one folder to a machine with no Python and run (owner, 2026-12-26).
+
+- The source declares it, never by default: `[python] bundle = "3.12.8"`.
+- `corvid build` downloads that exact standalone CPython build (python-build-standalone, the builds `uv` uses), checks it against a pinned hash, and places it beside the binary with the program's locked packages and `.py` files, in the folder slice 3 already writes. The start check finds it there.
+- The `corvid` release does not carry it. A security fix reaches a program by rebuilding, as with the base image; Corvid never ships a Python release of its own.
+- For a site with no network, the build takes an already-downloaded copy of the same file (`--python-from <file>`), checked against the same hash.
+- The test runs a built program, after a Python call, on a machine with no system Python. Owner: mine, with Mac for anything in the native start-up.
+
+**Slice 5: an approved Python call in a built program.** The interpreter keeps the approval of a `human_required` import in its own environment (`corvid-vm/src/env.rs`, `record_python_approval` and `consume_python_approval`), so native code has no way to check it.
 
 - The record of which invocation was approved moves into the runtime, and both engines use it. That part is mine.
 - Native `approve` of a `python:` call records into it. That part is Mac's.
 - Until this slice ships, `corvid build` refuses an import whose effects need approval: "a Python call that needs approval runs on the interpreter for now; native support is planned". This is a narrowing, scheduled here and on the list.
 
-**Slice 5: a built server keeps Python warm.** Only if slice 3's measurement shows a cost that matters. One long-lived runner per server holds Python and answers the route runners' Python calls, as `CORVID_RUN_CHECK=serve` does for run checks. Owner: Mac for the runner, mine for the runtime side.
+**Slice 6: a built server keeps Python warm.** Only if slice 3's measurement shows a cost that matters. One long-lived runner per server holds Python and answers the route runners' Python calls, as `CORVID_RUN_CHECK=serve` does for run checks. Owner: Mac for the runner, mine for the runtime side.
 
 ## Out of scope, with reasons
 
@@ -304,7 +312,7 @@ The secret test and the replay tests named above get their built halves in the s
 
 - **WebAssembly (`--target wasm`).** A browser has no CPython to load. Pyodide would be a second Python with different packages, so it is a design of its own. The refusal in `corvid-codegen-wasm` stays.
 - **Python source generation (`--target python`).** It is unaffected.
-- **Approval-gated Python imports in a built program**, until slice 4.
+- **Approval-gated Python imports in a built program**, until slice 5.
 
 **Not covered by this proposal, and filed:**
 
@@ -329,7 +337,9 @@ Read against [what may change, and how you will be told](../stability.md):
 2. **A deployment image starts from the official Python image.** When a program imports Python, `corvid deploy package` builds on the official Python base image for the version `corvid.toml` declares (for example `python:3.12-slim`). Python's maintainers keep that image patched, and its licence notices come with it.
 3. **A deployment image installs the program's packages from a locked file with hashes, at build time.** `corvid.toml` names the file (for example `[python] packages = "requirements.lock"`), installed with hashes required (`pip --require-hashes`, or a `uv.lock`). `corvid deploy package` refuses to build when the program imports a module the locked file does not cover, and names the module. Nothing is installed that the source did not ask for, every build gets the same packages, and a missing package fails the build, not the first request. The start check stays as the backstop on any machine.
 
-Still open, for later: whether `corvid deploy package` should also print what a plain server or virtual machine needs installed (for deployments without containers), and whether an offline or air-gapped deployment should be able to choose a bundled standalone Python. Neither is in the slices above.
+4. **Containers by default, and plain machines too.** For a server or virtual machine without containers, `corvid deploy package` prints what the machine needs (the Python version and its shared library, the locked packages, the program's own files and their checksums) as a readable list and as a manifest a provisioning tool can read, from the same one list the image writer reads. The built program checks itself (`--check`) and reports what is present and what is missing, in the same words its start check uses. Corvid writes no install scripts for each Linux distribution.
+5. **Offline and air-gapped deployments work.** An image builds from the official Python image mirrored into the site's own registry, and installs the same hash-locked packages from a local folder of package files declared in source (`[python] wheels = "./wheels"`) instead of PyPI. A plain machine with no Python and no network uses slice 4's standalone Python, given as a file.
+6. **A standalone Python fetched at build time comes straight after the core work** (slice 4 above), so "copy one folder and it runs" is real before the preview.
 
 ## The native session's review (2026-12-26)
 
