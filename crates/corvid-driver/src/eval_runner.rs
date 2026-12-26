@@ -693,6 +693,7 @@ eval math:
                     stage_index: None,
                 },
                 TraceEvent::LlmCall {
+                    output_type: None,
                     ts_ms: 21,
                     run_id: "r".into(),
                     prompt: "draft".into(),

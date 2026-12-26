@@ -36,6 +36,7 @@ async fn a_structured_call_asks_for_json_output_and_reads_it() {
     let adapter =
         AnthropicAdapter::new("sk-test-anthropic").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "decide".into(),
@@ -93,6 +94,7 @@ async fn unstructured_call_concatenates_text_blocks() {
 
     let adapter = AnthropicAdapter::new("k").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "chat".into(),
@@ -118,6 +120,7 @@ async fn http_error_surfaces_as_adapter_failed() {
 
     let adapter = AnthropicAdapter::new("bad").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "x".into(),
@@ -181,6 +184,7 @@ async fn streams_sse_deltas_incrementally() {
 
     let adapter = AnthropicAdapter::new("sk-test").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "chat".into(),
@@ -225,6 +229,7 @@ async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() 
     let adapter = AnthropicAdapter::new("sk-test-anthropic").with_base_url(server.uri());
     let list = json!({"type": "array", "items": {"type": "integer"}});
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "primes".into(),
@@ -260,6 +265,7 @@ async fn cache_reads_and_writes_are_read_from_the_usage() {
         .await;
     let adapter = AnthropicAdapter::new("sk-test-anthropic").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "greet".into(),

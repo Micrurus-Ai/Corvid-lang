@@ -488,6 +488,7 @@ mod tests {
 
     fn request(rendered: &str, messages: Vec<crate::llm::LlmMessage>, cache_point: Option<crate::llm::CachePoint>) -> LlmRequest {
         LlmRequest {
+            output_type: None,
             cache_point,
             declared_in: None,
             prompt: "brief".into(),
@@ -545,6 +546,7 @@ mod tests {
     #[test]
     fn a_typed_answer_is_asked_for_as_json_output_held_to_the_schema() {
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "decide".into(),
@@ -579,6 +581,7 @@ mod tests {
     #[test]
     fn a_shape_json_output_cannot_say_is_a_tool_the_model_may_call() {
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "tally".into(),
@@ -606,6 +609,7 @@ mod tests {
             schema::variant("Step", "Stop", vec![]),
         ]);
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "next".into(),
@@ -634,6 +638,7 @@ mod tests {
         // Slice 46b: system messages become the top-level `system`
         // string; user/assistant stay in the messages array.
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "ask".into(),
@@ -666,6 +671,7 @@ mod tests {
         // Slice 46a: temperature/top_p pass through; max_tokens
         // replaces the adapter default.
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "chat".into(),
@@ -689,6 +695,7 @@ mod tests {
     #[test]
     fn body_omits_sampling_when_default() {
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "chat".into(),
@@ -708,6 +715,7 @@ mod tests {
     #[test]
     fn body_omits_tools_when_no_schema() {
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "chat".into(),

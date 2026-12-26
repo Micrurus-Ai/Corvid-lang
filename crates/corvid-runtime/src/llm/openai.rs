@@ -420,6 +420,7 @@ mod tests {
     fn body_builds_message_array_with_roles() {
         // Slice 46b: OpenAI takes roles verbatim.
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "ask".into(),
@@ -455,6 +456,7 @@ mod tests {
     #[test]
     fn body_includes_response_format_when_schema_present() {
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "decide".into(),
@@ -481,6 +483,7 @@ mod tests {
     #[test]
     fn body_omits_response_format_when_no_schema() {
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "chat".into(),

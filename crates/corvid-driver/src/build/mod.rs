@@ -992,7 +992,9 @@ pub fn wasm_output_dir_for(source_path: &Path) -> PathBuf {
 fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> {
     let Some(dir) = binary.parent() else { return Ok(()) };
     let beside = dir.join("corvid.toml");
-    match crate::config_loader::load_corvid_config_with_path_for(source_path) {
+    // A project file that does not parse is refused, never taken for no
+    // file, which would remove the copy beside the binary.
+    match crate::config_loader::project_config_for(source_path)? {
         Some((project_file, _)) => {
             std::fs::copy(&project_file, &beside).map_err(|error| {
                 anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())

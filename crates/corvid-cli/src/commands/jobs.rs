@@ -993,11 +993,8 @@ pub(crate) fn cmd_jobs_checkpoint_resume(state: &Path, job_id: &str, json: bool)
 /// A `corvid.toml` that cannot be read, or a value that names no tier,
 /// refuses to start rather than guess.
 fn native_jobs_tier(source_path: &std::path::Path) -> Result<corvid_types::JobTier> {
-    if let Some((path, error)) = corvid_driver::unreadable_config_for(source_path) {
-        anyhow::bail!("`{}` cannot be read, so where jobs run is unknown: {error}", path.display());
-    }
-    match corvid_driver::load_corvid_config_for(source_path) {
-        Some(config) => config.jobs.tier().map_err(anyhow::Error::msg),
+    match corvid_driver::project_config_for(source_path)? {
+        Some((_, config)) => config.jobs.tier().map_err(anyhow::Error::msg),
         None => Ok(corvid_types::JobTier::Interpreter),
     }
 }

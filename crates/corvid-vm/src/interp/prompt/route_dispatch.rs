@@ -124,6 +124,7 @@ impl<'ir> Interpreter<'ir> {
         let mut segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
         self.fit_streamed_conversation(&mut segments, callee_name, &model, &sampling, span)?;
         let req = corvid_runtime::llm::LlmRequest {
+            output_type: corvid_prompt_format::prompt_reply_type_name(&prompt.return_ty, &self.types_by_id),
             cache_point: super::cache_point_for(prompt),
             declared_in: prompt.declared_in.clone(),
             prompt: callee_name.to_string(),
@@ -250,6 +251,7 @@ impl<'ir> Interpreter<'ir> {
         let mut segments = super::build_message_segments(prompt, arg_values, &rendered, &self.types_by_id, span)?;
         self.fit_streamed_conversation(&mut segments, callee_name, &model, &sampling, span)?;
         let req = corvid_runtime::llm::LlmRequest {
+            output_type: None,
             cache_point: super::cache_point_for(prompt),
             declared_in: prompt.declared_in.clone(),
             prompt: callee_name.to_string(),

@@ -246,7 +246,7 @@ pub(crate) fn cmd_add_mcp(
 pub(crate) fn cmd_mcp_regen(name: &str) -> Result<u8> {
     let root = project_root();
     let main_anchor = root.join("src").join("main.cor");
-    let servers = corvid_driver::load_mcp_servers(&main_anchor);
+    let servers = corvid_driver::load_mcp_servers(&main_anchor).map_err(anyhow::Error::msg)?;
     if !servers.contains_key(name) {
         eprintln!(
             "no `[mcp.servers.{name}]` in corvid.toml — add it first with `corvid add mcp {name}`"

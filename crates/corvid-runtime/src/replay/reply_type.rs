@@ -9,6 +9,12 @@
 //! both types, instead of serving the recorded reply to the new type. A
 //! trace written before the schema was recorded holds none, and replays
 //! as it always did.
+//!
+//! Beside the schema a call records the name of the type its reply is
+//! read as (`corvid_prompt_format::prompt_reply_type_name`), because a
+//! record's schema carries no name. The name is part of no match: two
+//! records with the same fields are asked the same thing. It only lets
+//! the divergence name both types, when both sides recorded one.
 
 use corvid_trace_schema::TraceEvent;
 use serde_json::Value;
@@ -28,20 +34,36 @@ pub(crate) fn matches(recorded: Option<&Value>, live: Option<&Value>) -> bool {
 
 /// When `expected` records a call to `prompt` whose reply type differs
 /// from the live call's, what the run did, in words that name the prompt
-/// and both types; `None` otherwise.
-pub(crate) fn change(expected: &TraceEvent, prompt: &str, live: Option<&Value>) -> Option<String> {
+/// and both types; `None` otherwise. `live_type` is the name of the type
+/// the live reply is read as.
+pub(crate) fn change(expected: &TraceEvent, prompt: &str, live: Option<&Value>, live_type: Option<&str>) -> Option<String> {
     match expected {
-        TraceEvent::LlmCall { prompt: recorded_prompt, output_schema: Some(recorded), .. }
+        TraceEvent::LlmCall { prompt: recorded_prompt, output_schema: Some(recorded), output_type: recorded_type, .. }
             if recorded_prompt == prompt && !matches(Some(recorded), live) =>
         {
+            let live = live.unwrap_or(&Value::Null);
+            // Both types by name when both sides have one; a trace written
+            // before names were recorded is described by its shape, as is
+            // the live side beside it.
+            let (now, then) = match (named(live, live_type), named(recorded, recorded_type.as_deref())) {
+                (Some(now), Some(then)) => (now, then),
+                _ => (words(live), words(recorded)),
+            };
             Some(format!(
-                "prompt `{prompt}` returns {}, and the trace recorded it returning {}: its return type changed since the recording",
-                words(live.unwrap_or(&Value::Null)),
-                words(recorded),
+                "prompt `{prompt}` returns {now}, and the trace recorded it returning {then}: its return type changed since the recording"
             ))
         }
         _ => None,
     }
+}
+
+/// A reply type by its name: plain text, or the name its author wrote;
+/// `None` when a typed reply has no recorded name.
+fn named(schema: &Value, name: Option<&str>) -> Option<String> {
+    if schema.is_null() {
+        return Some(words(schema));
+    }
+    name.map(|name| format!("`{name}`"))
 }
 
 /// A reply type for a person to read: plain text, a sum type by its
@@ -73,6 +95,10 @@ mod tests {
     }
 
     fn call(output_schema: Option<Value>) -> TraceEvent {
+        named_call(output_schema, None)
+    }
+
+    fn named_call(output_schema: Option<Value>, output_type: Option<&str>) -> TraceEvent {
         TraceEvent::LlmCall {
             ts_ms: 1,
             run_id: "run".into(),
@@ -83,6 +109,7 @@ mod tests {
             args: vec![],
             sampling: None,
             output_schema,
+            output_type: output_type.map(str::to_string),
         }
     }
 
@@ -105,20 +132,43 @@ mod tests {
     fn a_changed_reply_type_names_the_prompt_and_both_types() {
         let category = choice("Category", &["Bug", "Feature"]);
         let priority = choice("Priority", &["Low", "High"]);
-        let said = change(&call(recorded(Some(&category))), "classify", Some(&priority)).expect("a changed type");
+        let said = change(&call(recorded(Some(&category))), "classify", Some(&priority), None).expect("a changed type");
         assert_eq!(
             said,
             "prompt `classify` returns `Priority`, and the trace recorded it returning `Category`: its return type changed since the recording"
         );
-        let said = change(&call(recorded(None)), "classify", Some(&category)).expect("plain text to a type");
+        let said = change(&call(recorded(None)), "classify", Some(&category), None).expect("plain text to a type");
         assert!(said.contains("returns `Category`") && said.contains("returning plain text (`String`)"), "{said}");
         let label = record(vec![RecordField { name: "label".into(), schema: json!({"type": "string"}), optional: false }]);
-        let said = change(&call(recorded(Some(&label))), "classify", Some(&category)).expect("a record to a type");
+        let said = change(&call(recorded(Some(&label))), "classify", Some(&category), None).expect("a record to a type");
         assert!(said.contains("returning the shape {") && said.contains("\"label\":{\"type\":\"string\"}"), "{said}");
 
         // Nothing to say: the same type, none recorded, another prompt.
-        assert_eq!(change(&call(recorded(Some(&category))), "classify", Some(&category)), None);
-        assert_eq!(change(&call(None), "classify", Some(&priority)), None);
-        assert_eq!(change(&call(recorded(Some(&category))), "summarize", Some(&priority)), None);
+        assert_eq!(change(&call(recorded(Some(&category))), "classify", Some(&category), None), None);
+        assert_eq!(change(&call(None), "classify", Some(&priority), None), None);
+        assert_eq!(change(&call(recorded(Some(&category))), "summarize", Some(&priority), None), None);
+    }
+
+    #[test]
+    fn a_changed_record_is_named_when_both_sides_recorded_its_name() {
+        let field = |name: &str| RecordField { name: name.into(), schema: json!({"type": "string"}), optional: false };
+        let invoice = record(vec![field("number")]);
+        let order = record(vec![field("total")]);
+        let said = change(&named_call(recorded(Some(&invoice)), Some("Invoice")), "classify", Some(&order), Some("Order"))
+            .expect("a changed record");
+        assert_eq!(
+            said,
+            "prompt `classify` returns `Order`, and the trace recorded it returning `Invoice`: its return type changed since the recording"
+        );
+        // Plain text needs no name.
+        let said = change(&named_call(recorded(None), None), "classify", Some(&order), Some("Order")).expect("text to a record");
+        assert!(said.contains("returns `Order`") && said.contains("returning plain text (`String`)"), "{said}");
+        // A trace written before names were recorded is told by shape, on
+        // both sides, never as an unknown type.
+        let said = change(&named_call(recorded(Some(&invoice)), None), "classify", Some(&order), Some("Order")).expect("an old trace");
+        assert!(said.contains("returns the shape {") && said.contains("returning the shape {"), "{said}");
+        // A name alone is no change: the model is asked the same thing.
+        let same_shape = record(vec![field("number")]);
+        assert_eq!(change(&named_call(recorded(Some(&invoice)), Some("Invoice")), "classify", Some(&same_shape), Some("Bill")), None);
     }
 }

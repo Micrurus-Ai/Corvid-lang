@@ -53,6 +53,7 @@ fn sample_trace() -> Vec<TraceEvent> {
             result: json!({"id": "ticket-42", "amount": 99.0}),
         },
         TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 6,
             run_id: "r-roundtrip".into(),
             prompt: "classify".into(),
