@@ -330,3 +330,15 @@ Read against [what may change, and how you will be told](../stability.md):
 3. **A deployment image installs the program's packages from a locked file with hashes, at build time.** `corvid.toml` names the file (for example `[python] packages = "requirements.lock"`), installed with hashes required (`pip --require-hashes`, or a `uv.lock`). `corvid deploy package` refuses to build when the program imports a module the locked file does not cover, and names the module. Nothing is installed that the source did not ask for, every build gets the same packages, and a missing package fails the build, not the first request. The start check stays as the backstop on any machine.
 
 Still open, for later: whether `corvid deploy package` should also print what a plain server or virtual machine needs installed (for deployments without containers), and whether an offline or air-gapped deployment should be able to choose a bundled standalone Python. Neither is in the slices above.
+
+## The native session's review (2026-12-26)
+
+Option A holds. Seven points the slices follow:
+
+1. **One call site.** `emit_runtime_start` in codegen's entry already runs for every compiled main, route runner and job runner, and it is where `corvid_register_connectors` is emitted. `corvid_register_python_calls` goes there once, not three times.
+2. **One rule for "is this a host tool".** `corvid_runtime::runtime::is_native_runtime_tool` returns true for `python:` names, in the runtime, so `native_ability`, codegen's `is_host_tool` and the job workers read the same rule (slice 1).
+3. **Python is never unloaded.** A native run ends through C `exit`, so `corvid_runtime_shutdown` runs at exit. Dropping the Python runtime and unloading the plugin or libpython while Python's thread exists can crash or hang the process after it has answered. The loaded plugin and libpython are kept for the life of the process (slice 1). Slice 2's test ends a built program and a built route runner after a Python call on Linux, macOS and Windows, and checks the exit status and stderr, not only the answer.
+4. **A Python fault under `try` is treated alike.** Native runtime-call failures are catchable outages. The interpreter's handling of a Python fault inside `try ... else` is made to agree, and the parity test includes a fault inside `try` (decided in slice 1).
+5. **The new export** updates the runtime's library-catalog test (slice 2).
+6. **Where the plugin is found.** A built server's route runner must find the plugin placed beside the server. Slice 3 states where the runner binary sits relative to `lib/`, and the start check names the path it looked in.
+7. **Job runners check at start too,** with the same words, so a worker never fails at its first job (slice 2, through the same `emit_runtime_start`).
