@@ -220,6 +220,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // args, argc, counted) -> stream; corvid_stream_yield(item) -> 0.
     let stream_generate = declare_word_import("corvid_stream_generate", 4)?;
     let stream_yield = declare_word_import("corvid_stream_yield", 1)?;
+    // Stream fan-out: corvid_stream_split_by(stream, field_offset,
+    // key_layout, items_info, groups_info) -> list;
+    // corvid_stream_merge(streams, order, sort_kind, items_info, counted)
+    // -> stream; corvid_stream_sorted(stream, sort_kind, items_info,
+    // counted) -> stream. Each answers null when a source failed.
+    let stream_split_by = declare_word_import("corvid_stream_split_by", 5)?;
+    let stream_merge = declare_word_import("corvid_stream_merge", 5)?;
+    let stream_sorted = declare_word_import("corvid_stream_sorted", 4)?;
     // A built server's route runner:
     // corvid_route_select(table) -> route; corvid_route_path(plan, len,
     // typeinfos) -> value; corvid_route_query(...) -> value;
@@ -1329,6 +1337,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         job_succeeded,
         job_argument_without_form,
         stream_generate,
+        stream_split_by,
+        stream_merge,
+        stream_sorted,
         stream_yield,
         route_select,
         route_path,

@@ -56,8 +56,11 @@ pub trait JobRuntimeExecutor: Send + Sync {
 /// and runs it through the interpreter against the supplied `Runtime`.
 ///
 /// Resolution rules:
-/// - `job.task` not declared in the IR → [`JobOutcome::Skip`]. Per-task
-///   pools can coexist on one queue without misclaiming each others' jobs.
+/// - `job.task` not declared in the IR → [`JobOutcome::Skip`], as a
+///   compiled job runner answers it. The worker pool fails such a job for
+///   good, dead-lettered with a reason naming the task and the commands
+///   that requeue or cancel it (`corvid_runtime::job_arguments::task_not_declared`):
+///   no attempt can run it, so it is never retried.
 /// - Payload is not a JSON array (after unwrapping the schedule-fire
 ///   envelope for cron-fired jobs) → [`JobOutcome::Failure`] with kind
 ///   `PayloadShape`. Retry/backoff follows the queue's normal policy.
@@ -427,8 +430,9 @@ agent noop() -> String:
     }
 
     /// Adversarial: when the job's task does not match any agent in the
-    /// compiled IR, the executor returns Skip so the lease can release
-    /// back to the queue for another (per-task) worker pool to claim.
+    /// compiled IR, the executor answers Skip, as a compiled job runner
+    /// does, and the worker pool dead-letters the job with the reason
+    /// (`corvid-cli/tests/c1_executor_integration.rs` holds that end).
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn default_executor_skips_unknown_agent() {
         let ir = Arc::new(compile(

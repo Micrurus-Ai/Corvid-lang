@@ -10,7 +10,7 @@ extern "C" {
 
 // The compiler supplies a static layout matching both live values. Field
 // slots are eight bytes apart, but a Bool field initializes only one byte.
-unsafe fn read_slot(layout: *const u32, slot: *const u64) -> u64 {
+pub(super) unsafe fn read_slot(layout: *const u32, slot: *const u64) -> u64 {
     if unsafe { *layout } == Layout::Bool as u32 {
         unsafe { *slot.cast::<u8>() as u64 }
     } else {
@@ -184,6 +184,119 @@ pub unsafe extern "C" fn corvid_structural_eq(layout: *const u32, left: u64, rig
         }
     }
     1
+}
+
+/// A value's hash that agrees with [`corvid_structural_eq`]: two values it
+/// calls equal hash alike, so a hash table keyed by it finds a value with
+/// one lookup and then confirms it with `==`. Two values with the same hash
+/// may still differ; the confirming `==` tells them apart.
+///
+/// It walks the value as the comparison does, node by node:
+/// - `0.0` and `-0.0` hash alike, since they are equal. A `NaN` equals
+///   nothing, so its hash does not matter.
+/// - A text-held scalar hashes by its value, as its own comparison reads it
+///   (`1.0` and `1.00` alike). `Bytes`, `Secret` and `Tensor` compare in
+///   constant time or by their whole contents, so they hash by their kind
+///   alone and never by what they hold.
+/// - A map's entries are compared in any order, so a map hashes by its
+///   length.
+/// - Equal values walk alike, so stopping after a fixed number of nodes
+///   keeps the rule and bounds the cost of a deep key.
+///
+/// # Safety
+/// The value must be live and match the compiler-emitted layout, as for
+/// [`corvid_structural_eq`].
+pub(super) unsafe fn structural_hash(layout: *const u32, value: u64, state: &mut dyn std::hash::Hasher) {
+    const MOST_NODES: usize = 256;
+    let mut pending = vec![(layout, value)];
+    let mut walked = 0;
+    while let Some((node, a)) = pending.pop() {
+        walked += 1;
+        if walked > MOST_NODES {
+            return;
+        }
+        // SAFETY: as for `corvid_structural_eq`, every node is in the
+        // compiler-emitted table and only the value's own parts are read.
+        unsafe {
+            let kind = *node;
+            state.write_u32(kind);
+            if kind == Layout::Float as u32 {
+                let number = f64::from_bits(a);
+                state.write_u64(if number == 0.0 { 0 } else { a });
+                continue;
+            }
+            if kind == Layout::Int as u32 || kind == Layout::Bool as u32 || kind == Layout::Identity as u32 {
+                state.write_u64(a);
+                continue;
+            }
+            if kind == Layout::String as u32 {
+                state.write(super::native_scalar::slot_string(a).as_str().as_bytes());
+                continue;
+            }
+            if text_scalar_equality(kind).is_some() {
+                text_scalar_hash(kind, a, state);
+                continue;
+            }
+            let child = |index: usize| layout.add(*node.add(index) as usize);
+            let slots = a as *const u64;
+            let mut walk = |ty: *const u32, slot: *const u64| pending.push((ty, read_slot(ty, slot)));
+            if kind == Layout::GroundedNumber as u32 {
+                walk(child(1), slots);
+            } else if kind == Layout::Option as u32 || kind == Layout::BoxedOption as u32 {
+                state.write_u8(u8::from(a != 0));
+                if a == 0 {
+                    continue;
+                }
+                if kind == Layout::BoxedOption as u32 {
+                    walk(child(1), slots);
+                } else {
+                    pending.push((child(1), a));
+                }
+            } else if kind == Layout::Result as u32 {
+                state.write_u64(*slots);
+                walk(child(1 + *slots as usize), slots.add(1));
+            } else if kind == Layout::Record as u32 || kind == Layout::Sum as u32 {
+                let (fields, start) = if kind == Layout::Sum as u32 {
+                    state.write_u64(*slots);
+                    (child(2 + *slots as usize), 1)
+                } else {
+                    (node, 0)
+                };
+                for i in 0..*fields.add(1) as usize {
+                    walk(layout.add(*fields.add(2 + i) as usize), slots.add(start + i));
+                }
+            } else if kind == Layout::List as u32 {
+                state.write_u64(*slots);
+                let items = corvid_list_slots(a);
+                for i in 0..*slots as usize {
+                    walk(child(1), items.add(i));
+                }
+            } else if kind == Layout::StringMap as u32 {
+                state.write_u64(*corvid_ordered_map_entries(a));
+            } else {
+                unreachable!("invalid comparison layout");
+            }
+        }
+    }
+}
+
+/// A text-held scalar's hash, as [`text_scalar_equality`] compares it.
+unsafe fn text_scalar_hash(kind: u32, slot: u64, state: &mut dyn std::hash::Hasher) {
+    use super::time::TimeSlot;
+    unsafe {
+        match kind {
+            k if k == Layout::Decimal as u32 => super::decimal::slot_hash(slot, state),
+            k if k == Layout::Duration as u32 => super::time::time_slot_hash(TimeSlot::Duration, slot, state),
+            k if k == Layout::Instant as u32 => super::time::time_slot_hash(TimeSlot::Instant, slot, state),
+            k if k == Layout::TimeZone as u32 => super::time::time_slot_hash(TimeSlot::TimeZone, slot, state),
+            k if k == Layout::ZonedTime as u32 => super::time::time_slot_hash(TimeSlot::ZonedTime, slot, state),
+            k if k == Layout::Currency as u32 => super::currency::currency_or_locale_slot_hash(true, slot, state),
+            k if k == Layout::Locale as u32 => super::currency::currency_or_locale_slot_hash(false, slot, state),
+            // Compared in constant time or by their whole contents: the kind
+            // alone, already written.
+            _ => {}
+        }
+    }
 }
 
 /// `list.contains(value)`: whether an element of `list` equals `value`, each

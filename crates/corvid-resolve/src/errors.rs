@@ -42,7 +42,10 @@ pub enum ResolveErrorKind {
     /// languages have (`Date`, `Number`, `string`), what Corvid has; for
     /// a misspelt type of the program, the type; and in a route's body,
     /// for a word that means the request (`form`, `request`, `params`),
-    /// the names the route gives the values it reads.
+    /// the names the route gives the values it reads; and for a call
+    /// `name.member(...)`, the import that would make `name` a module.
+    /// A name before a capitalized member (`other.Red`) is not reported
+    /// here: only a module has such a member, so it is E0304.
     UndefinedName(String),
 
     /// `actor` is used where nobody is known to be signed in. `actor` is

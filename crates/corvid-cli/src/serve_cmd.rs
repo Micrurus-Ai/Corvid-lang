@@ -450,32 +450,9 @@ pub(crate) fn cmd_serve(
     // Made once, here, so every answer carries the same time: when this
     // contract was made from the source (`SOURCE_DATE_EPOCH` when set).
     let generated_at = corvid_driver::contract_generated_at().map_err(|refused| anyhow::anyhow!("{refused}"))?;
-    // The contract's cost bounds are priced as this runtime charges a call:
-    // its effective prices, the `corvid.toml` override included, and its
-    // default model (model prices MP-4b).
-    let price_as_served = |pricing: &mut corvid_abi::contract_cost::ContractPricing| {
-        let default_model = runtime.default_model().to_string();
-        if !default_model.is_empty() {
-            pricing.set_default_model(&default_model, runtime.model_provider_name(&default_model).map(str::to_string));
-        }
-        for model in pricing.model_names() {
-            if let Some(prices) = runtime.model_prices(&model) {
-                let priced_by = if runtime.model_price_is_configured(&model) {
-                    corvid_abi::contract_cost::PricedBy::Configured
-                } else {
-                    corvid_abi::contract_cost::PricedBy::Declared
-                };
-                let prices = corvid_abi::contract_cost::ModelPrices {
-                    input_per_million: prices.input_per_million,
-                    output_per_million: prices.output_per_million,
-                    cache_read_per_million: prices.cache_read_per_million,
-                    cache_write_per_million: prices.cache_write_per_million,
-                    batch_per_million: prices.batch_per_million,
-                };
-                pricing.configure(&model, runtime.model_provider_name(&model).map(str::to_string), prices, priced_by);
-            }
-        }
-    };
+    // The contract's cost bounds are priced as this runtime charges a call
+    // (`Runtime::price_contract`), as a built server prices its own.
+    let price_as_served = |pricing: &mut corvid_abi::contract_cost::ContractPricing| runtime.price_contract(pricing);
     let contract = corvid_driver::compile_to_application_contract_priced(
         &source,
         &file.display().to_string(),

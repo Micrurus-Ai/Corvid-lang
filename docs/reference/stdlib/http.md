@@ -206,6 +206,19 @@ the configured allowlist. Even if a configuration mistake adds
 `127.0.0.1` to the allowlist, calls to loopback are still refused by
 the structural SSRF block.
 
+## In a built program
+
+A program built with `corvid build` calls a connector operation that sends a request and reads one answer, `Response<Body>` included. It gives the same value and records the same run as `corvid run`, under the same `[http] allow` list, SSRF block, timeout and redirect policy.
+
+A build refuses, naming the operation, a connector call it cannot make yet:
+
+- an operation that streams its response (`streams:`);
+- an operation that sends a file or a multipart body;
+- an operation of a connector with a `circuit_breaker`;
+- an operation that runs a provider protocol.
+
+`corvid run --mode mock` keeps a program with connectors on the interpreter, because a mock answer is a Corvid expression only the interpreter evaluates. Run a program that needs one of these with `corvid run` or `corvid serve`, which run all four.
+
 ## Related references
 
 - [`core-semantics.md`](../core-semantics.md) — full guarantee

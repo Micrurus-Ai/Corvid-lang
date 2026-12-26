@@ -106,6 +106,8 @@ mod list_slice;
 mod list_reverse;
 #[path = "parity/list_sort.rs"]
 mod list_sort;
+#[path = "parity/stream_fan_out.rs"]
+mod stream_fan_out;
 #[path = "parity/map_remove.rs"]
 mod map_remove;
 #[path = "parity/number_methods.rs"]

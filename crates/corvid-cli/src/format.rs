@@ -205,9 +205,11 @@ pub(crate) fn print_job_summary(job: &QueueJob) {
         "failure_kind: {}",
         job.failure_kind.as_deref().unwrap_or("")
     );
+    // A record written before its worker replaced secrets can still quote
+    // one: every secret this environment names is replaced on the way out.
     println!(
         "failure_fingerprint: {}",
-        job.failure_fingerprint.as_deref().unwrap_or("")
+        corvid_runtime::RedactionSet::from_env().redact_within(job.failure_fingerprint.as_deref().unwrap_or(""))
     );
     println!(
         "next_run_ms: {}",
