@@ -610,8 +610,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub agent_borrow_sigs: HashMap<DefId, Vec<corvid_ir::ParamBorrow>>,
     /// What each agent is as a function value: a function passed to a
     /// prompt is described to the model by its parameter names, and named
-    /// in a durable job by its source hash, as the interpreter does.
+    /// in a durable job by its source and what it reaches, as the
+    /// interpreter does.
     pub agent_function_values: HashMap<DefId, FunctionValueName>,
+    /// Each agent's source hash and the declarations its body names, built
+    /// once: what a lambda reaches is walked over it
+    /// (`corvid_ir::function_identity`).
+    pub agent_reach: HashMap<DefId, corvid_ir::Reach>,
     /// Each function value's code, with the names of its parameters: the
     /// code `callback::create` writes for a lambda or a named function
     /// used as a value. A prompt that lets its model call a function reads
