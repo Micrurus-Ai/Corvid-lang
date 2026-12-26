@@ -15,8 +15,17 @@ use corvid_resolve::Binding;
 
 impl<'a> Checker<'a> {
     pub(super) fn check_block(&mut self, b: &Block) {
+        self.check_block_then(b, |_| {});
+    }
+
+    /// Check a body, then `after` as if it were the body's last lines: a
+    /// test's assertions read the names its body bound.
+    pub(super) fn check_block_then(&mut self, b: &Block, after: impl FnOnce(&mut Self)) {
         let single = self.single_writes(b);
+        let outer_flow = self.flow_enter_body();
         self.check_statements(b, Some(&single));
+        after(self);
+        self.flow_leave_body(outer_flow);
     }
 
     pub(super) fn check_nested_block(&mut self, b: &Block) {
@@ -28,18 +37,24 @@ impl<'a> Checker<'a> {
         let saved_depth = self.approvals.len();
         // Bound lambdas put off until a statement, `(lambda, statement)`:
         // their calls read locals bound after them (`lambda_check.rs`).
-        let mut waiting: Vec<(usize, usize)> = Vec::new();
+        // Each keeps the names that held a value where it is written: a
+        // lambda captures what its body reads when it is made, so a read
+        // of a name bound after it has no value (`value_before_read.rs`).
+        let mut waiting: Vec<(usize, usize, super::value_before_read::FlowState)> = Vec::new();
         for (i, stmt) in b.stmts.iter().enumerate() {
-            while let Some(at) = waiting.iter().position(|(_, until)| *until == i) {
-                let (lambda, _) = waiting.remove(at);
+            while let Some(at) = waiting.iter().position(|(_, until, _)| *until == i) {
+                let (lambda, _, written_at) = waiting.remove(at);
                 self.note_bound_lambda_params(&b.stmts[lambda], &b.stmts[i..]);
+                let now = self.flow_snapshot();
+                self.flow_restore(written_at);
                 self.check_stmt(&b.stmts[lambda]);
+                self.flow_restore_adding(now);
             }
             if let Some(single) = single {
                 self.record_constant(stmt, single);
             }
             if let Some(wait) = self.bound_lambda_waits(stmt, &b.stmts[i + 1..]) {
-                waiting.push((i, i + 1 + wait));
+                waiting.push((i, i + 1 + wait, self.flow_snapshot()));
                 continue;
             }
             self.note_bound_lambda_params(stmt, &b.stmts[i + 1..]);
@@ -110,6 +125,7 @@ impl<'a> Checker<'a> {
             }
             Stmt::Return { value, status: Some(status), span } => {
                 self.check_refusal_return(*status, value.as_ref(), *span);
+                self.flow_end_path();
             }
             Stmt::Return { value, span, .. } => {
                 let got = match value {
@@ -152,6 +168,7 @@ impl<'a> Checker<'a> {
                         self.record_if_grounded_coercion(&got, &expected, e.span());
                     }
                 }
+                self.flow_end_path();
             }
             Stmt::If {
                 cond,
@@ -191,19 +208,27 @@ impl<'a> Checker<'a> {
                 }
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
+                let entry_flow = self.flow_snapshot();
 
                 self.effect_frontier = entry_frontier;
                 self.weak_refresh = entry_weak_refresh.clone();
                 self.check_block_inside(super::branch_bindings::BlockKind::If, then_block);
                 let then_frontier = self.effect_frontier;
                 let then_refresh = self.weak_refresh.clone();
+                let then_flow = self.flow_snapshot();
 
                 let (else_frontier, else_refresh) = if let Some(b) = else_block {
                     self.effect_frontier = entry_frontier;
                     self.weak_refresh = entry_weak_refresh.clone();
+                    self.flow_restore(entry_flow);
                     self.check_block_inside(super::branch_bindings::BlockKind::Else, b);
+                    let else_flow = self.flow_snapshot();
+                    use super::value_before_read::Gap;
+                    self.flow_join(vec![(then_flow, Gap::Then), (else_flow, Gap::Else)]);
                     (self.effect_frontier, self.weak_refresh.clone())
                 } else {
+                    use super::value_before_read::Gap;
+                    self.flow_join(vec![(then_flow, Gap::IfFalse), (entry_flow, Gap::IfFalse)]);
                     (entry_frontier, entry_weak_refresh.clone())
                 };
 
@@ -292,7 +317,11 @@ impl<'a> Checker<'a> {
                     item if untrusted && !matches!(item, Type::Tainted(_)) => Type::Tainted(Box::new(item)),
                     item => item,
                 };
+                // The body may run zero times: what it binds, the loop
+                // variable too, has no value after the loop.
+                let entry_flow = self.flow_enter_loop();
                 if let Some(Binding::Local(local_id)) = self.bindings.get(&var.span) {
+                    self.flow_give_value(*local_id);
                     self.local_types.insert(*local_id, var_ty);
                 }
                 // How many times the body runs is what the untrusted list
@@ -307,6 +336,7 @@ impl<'a> Checker<'a> {
                 self.loop_depth += 1;
                 self.check_block_inside(super::branch_bindings::BlockKind::For, body);
                 self.loop_depth -= 1;
+                self.flow_leave_loop(entry_flow, "`for` loop", false);
                 // The influence of anything in the body ends with the loop,
                 // unless the body can `return`: a `break` or `continue`
                 // an untrusted value chose decides what the rest of the
@@ -353,6 +383,7 @@ impl<'a> Checker<'a> {
                     if let Some(corvid_resolve::Binding::Local(id)) =
                         self.bindings.get(&arm.name.span)
                     {
+                        self.flow_give_value(*id);
                         self.local_types.insert(*id, ty);
                     }
                 }
@@ -409,9 +440,14 @@ impl<'a> Checker<'a> {
                 }
                 let entry_frontier = self.effect_frontier;
                 let entry_weak_refresh = self.weak_refresh.clone();
+                // A `while true` loop ends only at a `break`; any other
+                // may run zero times.
+                let forever = matches!(cond, Expr::Literal { value: corvid_ast::Literal::Bool(true), .. });
+                let entry_flow = self.flow_enter_loop();
                 self.loop_depth += 1;
                 self.check_block_inside(super::branch_bindings::BlockKind::While, body);
                 self.loop_depth -= 1;
+                self.flow_leave_loop(entry_flow, "`while` loop", forever);
                 // As for `for`: only a `return` in the body reaches past
                 // the loop.
                 if !block_can_leave(body, false) {
@@ -428,6 +464,7 @@ impl<'a> Checker<'a> {
             }
             Stmt::Break { span } => {
                 self.note_loop_exit();
+                self.flow_break();
                 if self.loop_depth == 0 {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::LoopFlowOutsideLoop {
@@ -439,6 +476,7 @@ impl<'a> Checker<'a> {
             }
             Stmt::Continue { span } => {
                 self.note_loop_exit();
+                self.flow_end_path();
                 if self.loop_depth == 0 {
                     self.errors.push(TypeError::new(
                         TypeErrorKind::LoopFlowOutsideLoop {

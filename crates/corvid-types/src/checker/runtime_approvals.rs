@@ -74,16 +74,15 @@ impl<'a> Checker<'a> {
     /// The approval the runtime asks for at a call of `callee` with `args`
     /// written in `place`, if it asks one.
     pub(super) fn asked_by_runtime(&self, callee: &Expr, args: &[Expr], place: Place<'a>) -> Option<AskedByRuntime> {
+        if self.calls_mcp(callee, place) {
+            return self.untrusted_mcp_call(args);
+        }
         let (file, resolved) = self.place_source(place);
         if let Expr::Ident { name, .. } = callee {
             let declared = match resolved.bindings.get(&name.span) {
                 Some(Binding::Decl(id)) => Some(resolved.symbols.get(*id)),
                 _ => None,
             };
-            let is_tool = declared.is_some_and(|entry| matches!(entry.kind, DeclKind::Tool | DeclKind::ImportedUse));
-            if is_tool && name.name == crate::config::MCP_CALL_TOOL {
-                return self.untrusted_mcp_call(args);
-            }
             if declared.is_some_and(|entry| entry.kind == DeclKind::Tool) {
                 let registry = match place {
                     Place::Root => Some(self.registry),
@@ -98,11 +97,32 @@ impl<'a> Checker<'a> {
         if kind != DeclKind::Tool {
             return None;
         }
-        if name == crate::config::MCP_CALL_TOOL {
-            return self.untrusted_mcp_call(args);
-        }
         let registry = self.module_registries.and_then(|registries| registries.get(&module.path))?;
         confidence_gated(module.file.as_ref(), &name, registry)
+    }
+
+    /// Whether a call of `callee` written in `place` is a call of
+    /// `std:mcp`'s `mcp_call`: by its own name, by its `use` name, or as
+    /// `alias.mcp_call`. The one test of it, for the approval a call asks
+    /// for and for the check that its server is declared.
+    pub(super) fn calls_mcp(&self, callee: &Expr, place: Place<'a>) -> bool {
+        let (file, resolved) = self.place_source(place);
+        if let Expr::Ident { name, .. } = callee {
+            let declared = match resolved.bindings.get(&name.span) {
+                Some(Binding::Decl(id)) => Some(resolved.symbols.get(*id)),
+                _ => None,
+            };
+            let is_tool = declared.is_some_and(|entry| matches!(entry.kind, DeclKind::Tool | DeclKind::ImportedUse));
+            if is_tool && name.name == crate::config::MCP_CALL_TOOL {
+                return true;
+            }
+            if declared.is_some_and(|entry| entry.kind == DeclKind::Tool) {
+                return false;
+            }
+        }
+        self.place_imports(place)
+            .and_then(|imports| crate::effects::imported_callee(callee, file, resolved, &imports))
+            .is_some_and(|(_, name, kind)| kind == DeclKind::Tool && name == crate::config::MCP_CALL_TOOL)
     }
 
     /// The approval a call to `mcp_call` with `args` asks for: when its
@@ -134,7 +154,7 @@ fn confidence_gated(file: &File, name: &str, registry: &crate::effects::EffectRe
     Some(AskedByRuntime::ConfidenceGate { tool: name.to_string() })
 }
 
-fn string_literal(expr: &Expr) -> Option<String> {
+pub(super) fn string_literal(expr: &Expr) -> Option<String> {
     match expr {
         Expr::Literal { value: Literal::String(text), .. } => Some(text.clone()),
         _ => None,

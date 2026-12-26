@@ -122,3 +122,24 @@ fn a_stream_held_in_a_name_is_taken_by_the_fan_out() {
         1_324_512,
     );
 }
+
+/// Keys found by their hash group exactly as `==` does: a `Decimal` key
+/// groups `2.50` with `2.5`, a record key by every field, and an optional
+/// key keeps `None` apart from every `Some`.
+#[test]
+fn keys_group_by_equality_whatever_their_type() {
+    assert_parity(
+        "type Spot:\n    x: Int\n    label: String\n\ntype Priced:\n    price: Decimal\n    at: Spot\n    note: Option<String>\n    n: Int\n\nagent priced() -> Stream<Priced>:\n    yield Priced(2.50, Spot(1, \"a\"), None, 1)\n    yield Priced(3, Spot(1, \"b\"), Some(\"x\"), 2)\n    yield Priced(2.5, Spot(1, \"a\"), Some(\"\"), 3)\n    yield Priced(3.00, Spot(2, \"a\"), None, 4)\n    yield Priced(2.500, Spot(1, \"b\"), Some(\"x\"), 5)\n\nagent said(groups: List<Stream<Priced>>) -> String:\n    written = groups.length().to_string() + \":\"\n    for group in groups:\n        for item in group:\n            written = written + item.n.to_string()\n        written = written + \" \"\n    return written + \"|\"\n\nagent main() -> Int:\n    written = said(priced().split_by(\"price\")) + said(priced().split_by(\"at\")) + said(priced().split_by(\"note\"))\n    if written == \"2:135 24 |3:13 25 4 |3:14 25 3 |\":\n        return 1\n    return 0\n",
+        1,
+    );
+}
+
+/// Very many groups: every item finds its group, and the groups stay in
+/// the order their first item arrived.
+#[test]
+fn a_stream_with_very_many_groups_splits_into_each() {
+    assert_parity(
+        "type Reading:\n    sensor: Int\n    n: Int\n\nagent readings() -> Stream<Reading>:\n    n = 0\n    while n < 6000:\n        yield Reading((n * 7) % 2000, n)\n        n = n + 1\n\nagent main() -> Int:\n    groups = readings().split_by(\"sensor\")\n    written = groups.length()\n    index = 0\n    for group in groups:\n        count = 0\n        for reading in group:\n            count = count + 1\n            if index == 1999:\n                written = written * 10000 + reading.n\n        if count != 3:\n            return -1\n        index = index + 1\n    return written\n",
+        2_000_199_939_995_999,
+    );
+}

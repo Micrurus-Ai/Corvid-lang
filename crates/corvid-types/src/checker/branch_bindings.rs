@@ -344,6 +344,10 @@ impl Checker<'_> {
             self.errors.push(TypeError::new(kind, span));
             return Type::Unknown;
         }
+        // A name some path left with no value (`value_before_read.rs`).
+        if self.flow_refuses_read(local, name, span) {
+            return Type::Unknown;
+        }
         self.local_types.get(&local).cloned().unwrap_or(Type::Unknown)
     }
 
@@ -354,6 +358,8 @@ impl Checker<'_> {
     /// meant, so the code after it is checked as written and reports no
     /// second error for the one fault.
     pub(super) fn bind_local(&mut self, local: LocalId, name: &str, ty: Type, span: Span) {
+        // It has a value from here on (`value_before_read.rs`).
+        self.flow_give_value(local);
         self.branch.names.entry(local).or_insert_with(|| name.to_string());
         // Bound here, it has a value from here on.
         for frame in &mut self.branch.matches {
