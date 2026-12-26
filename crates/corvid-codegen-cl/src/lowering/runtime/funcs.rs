@@ -125,6 +125,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub job_argument_without_form: FuncId,
     /// `corvid_stream_generate`: opens a streaming agent's stream (NS-6b).
     pub stream_generate: FuncId,
+    /// `corvid_stream_split_by`: `stream.split_by(field)`.
+    pub stream_split_by: FuncId,
+    /// `corvid_stream_merge`: `merge(streams)`, in an order.
+    pub stream_merge: FuncId,
+    /// `corvid_stream_sorted`: `stream.ordered_by("sorted")`.
+    pub stream_sorted: FuncId,
     /// `corvid_stream_yield`: hands a streaming agent's item to its reader.
     pub stream_yield: FuncId,
     /// A built server's route runner: the

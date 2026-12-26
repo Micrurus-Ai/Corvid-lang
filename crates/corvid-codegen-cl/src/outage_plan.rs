@@ -408,14 +408,19 @@ impl OutagePlan {
     }
 
     /// Whether this one node, ignoring its children, can raise an outage:
-    /// a call that can, a list method whose callback can, a fan-out, or a
-    /// table operation, whose database can fail (`DatabaseFailed`, an
-    /// outage the interpreter's `try` catches). The expansion pass hoists
-    /// and tests each.
+    /// a call that can, a list method whose callback can, a fan-out, a
+    /// stream fan-out, whose sources can fail, or a table operation, whose
+    /// database can fail (`DatabaseFailed`, an outage the interpreter's
+    /// `try` catches). The expansion pass hoists and tests each.
     pub fn op_can_fail(&self, expr: &IrExpr) -> bool {
         match &expr.kind {
             IrExprKind::Call { kind, .. } => self.call_can_fail(kind),
             IrExprKind::TableOp { .. } | IrExprKind::TableQuery { .. } => true,
+            // Stream fan-out reads its sources to their end, and a source
+            // can fail at any item (`stream_fan_out`).
+            IrExprKind::StreamSplitBy { .. }
+            | IrExprKind::StreamMerge { .. }
+            | IrExprKind::StreamOrderedBy { policy: corvid_ir::StreamMergePolicy::Sorted, .. } => true,
             _ => runs_fan_out(expr),
         }
     }
@@ -627,7 +632,12 @@ pub(crate) fn hoisted_children(expr: &IrExpr) -> Option<Vec<(&IrExpr, bool)>> {
         | WrappingUnOp { operand: inner, .. }
         | FieldAccess { target: inner, .. }
         | UnwrapGrounded { value: inner }
-        | TrustBoundary { inner } => vec![(inner.as_ref(), true)],
+        | TrustBoundary { inner }
+        // Stream fan-out evaluates its operand first, and is itself
+        // hoisted and tested (`dup_drop::propagation`).
+        | StreamSplitBy { stream: inner, .. }
+        | StreamMerge { groups: inner, .. }
+        | StreamOrderedBy { stream: inner, .. } => vec![(inner.as_ref(), true)],
         Match { scrutinee, arms } => {
             // An arm body or a guard that is a call is checked after the
             // `match` (failing ones are lifted into such calls by

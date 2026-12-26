@@ -664,3 +664,59 @@ agent main() -> Int:
     assert_eq!(out, "5");
 }
 
+
+/// A stream fan-out whose source fails partway fails at that point, and a
+/// `try` around it catches the source's failure, as on the interpreter.
+/// The items read before the failure, records with text in them included,
+/// are released.
+#[test]
+fn a_stream_fan_out_whose_source_fails_partway_is_caught_by_a_try() {
+    let out = assert_parity(
+        r#"
+type Tick:
+    kind: String
+    n: Int
+
+agent ticks() -> Stream<Tick>:
+    yield Tick("a" + "", 1)
+    n = echo_string("x")
+    yield Tick("b" + "", n)
+    yield Tick("c" + "", 3)
+
+agent numbers() -> Stream<Int>:
+    yield 3
+    n = echo_string("x")
+    yield n
+    yield 1
+
+agent group_count() -> Int:
+    return ticks().split_by("kind").length()
+
+agent sorted_total() -> Int:
+    total = 0
+    for n in numbers().ordered_by("sorted"):
+        total = total + n
+    return total
+
+agent fair_total() -> Int:
+    total = 0
+    for tick in merge(ticks().split_by("kind")).ordered_by("fair_round_robin"):
+        total = total + tick.n
+    return total
+
+agent merged_total() -> Int:
+    total = 0
+    for n in merge([numbers(), numbers()]).ordered_by("fair_round_robin"):
+        total = total + n
+    return total
+
+agent main() -> String:
+    a = try group_count() else -1
+    b = try sorted_total() else -2
+    c = try fair_total() else -3
+    d = try merged_total() else -4
+    return a.to_string() + " " + b.to_string() + " " + c.to_string() + " " + d.to_string()
+"#,
+    );
+    assert_eq!(out, "-1 -2 -3 -4");
+}
