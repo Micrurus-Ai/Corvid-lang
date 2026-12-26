@@ -1,0 +1,107 @@
+# An error case chooses its status
+
+**Status:** proposed 2026-12-26. Readiness item 340.
+
+## What is missing
+
+An action or a `json` route that returns `Err(...)` is answered `422`, or `409` when the error is a `Conflict` (`corvid_abi::action_status::of_returned_error`, #1377). An author can write `@status(code)` on a case of their error type, and the contract keeps it, but no server answers with it. The checker says so with W0703, so nobody is misled. But a caller still can't tell "no such book" from "you may not lend it" by its status, and a monitor or a retry rule can't either.
+
+```corvid
+type LendError:
+    | NotFound @status(404)
+    | OnLoan(due: String) @status(409)
+    | Banned
+
+public action lend(book: String) -> Result<Loan, LendError>:
+    ...
+```
+
+Today, all three cases answer `422`. After this work, `NotFound` answers `404`, `OnLoan` answers `409` and `Banned` answers `422`, on `corvid serve` and on a built server alike. The contract, OpenAPI and every generated client list all three statuses.
+
+## The design
+
+**One function, widened.** `of_returned_error` stays the one rule. It now returns what a returned `Err` of the declared type may be answered with, not one number:
+
+```rust
+pub struct ReturnedErrorStatus {
+    /// The status of a case with no `@status`, and of an error type with
+    /// no cases: 422, or 409 for a `Conflict`.
+    pub status: u16,
+    /// Each case that names its own status, by the case's name.
+    pub by_case: BTreeMap<String, u16>,
+}
+
+pub fn of_returned_error(declared_return: &Type, cases: &dyn Fn(DefId) -> Vec<(String, Option<u16>)>) -> Option<ReturnedErrorStatus>;
+
+impl ReturnedErrorStatus {
+    /// The status for a returned error of the case `case`, if it is a case.
+    pub fn for_case(&self, case: Option<&str>) -> u16;
+    /// Every status a returned error of this type can be answered with.
+    pub fn statuses(&self) -> BTreeSet<u16>;
+}
+```
+
+Every reader asks it, and nobody chooses a status another way:
+- the contract writes it;
+- OpenAPI and both clients read it from the contract;
+- `corvid serve` picks the status from the returned value's case;
+- a built server is given a table built from it at compile time and reads the case from the value.
+
+## Which statuses a case may name
+
+A case may name any status from `400` to `599`, except `401` and `407`. Anything else is a compile error that names the status and the allowed range, in place of today's warning.
+
+- **`1xx`, `2xx` and `3xx` are refused.** A returned `Err` is a request that ran and was refused. A `2xx` would tell every caller that goes by status that it succeeded, which is the bug #1377 fixed. A `3xx` needs a `Location` the program does not give.
+- **`5xx` is allowed.** An author's error can mean "the service I depend on is down" (`503`), which a retry rule should see as a server failure, not as the caller's mistake.
+- **`401` and `407` are refused.** Each requires a challenge header the program does not write, and signing in is answered by the server's own `identity` handling.
+
+## What a refused input or a conflict answers
+
+- **A request refused before the action runs**, because its input broke a `where` rule or did not parse, is the server's own `422`, as now. `@status` is about a value the action returned, and this request never reached the action.
+- **A `Conflict`** is a built-in type, not one the program declares, so it has no cases to mark. It answers `409`, as now.
+- **A case with no `@status`** answers `422`, as now.
+
+## The contract, OpenAPI and the clients
+
+- **The contract** keeps `returned_error_status`, with its meaning unchanged: the status of a case with no `@status`. It gains `returned_error_status_by_case`, which says what each marked case answers, and is left out when no case is marked. So a program that writes no `@status` gets the same contract bytes as before.
+- **OpenAPI** lists each status as a response whose schema is the error type.
+- **The TypeScript and Python clients** read a typed `Err` from the body for every listed status, not only for `returned_error_status`.
+
+## Order of the slices
+
+Nothing may disagree partway through, so the readers learn the statuses before any server answers with them:
+
+1. **Shared (Mac):**
+   - widen `of_returned_error`;
+   - add the contract field and the OpenAPI responses;
+   - have the clients read every listed status (pc's generated clients, with pc told first);
+   - the checker refuses a status outside the range.
+
+   No server answers differently yet, and W0703 stays.
+2. **Both servers (Desktop for `corvid serve`, Mac for a built server):**
+   - each picks the status from the returned case;
+   - one test runs the same program on both and compares each case's status and body;
+   - W0703 is removed;
+   - the tour `application-surface`, which writes `@status(404)`, then shows what it does.
+
+   The release notes get a heading, because a program that wrote `@status` now answers with it. W0703 warned that it did not.
+
+## Native code
+
+The built server already passes one status per action to its route runner (`returned_error_statuses`, then `corvid_route_answered`'s `error_status`). It will instead pass the action's `ReturnedErrorStatus`, written into the binary as the default and a table by case index. The runner reads the case index from the returned value's tag, the word a native sum keeps first, and looks it up. The value's JSON is not read for this.
+
+## The three tiers
+
+- **Backend:** the status says what happened, so a monitor, a retry rule and a log tell "not found" from "refused".
+- **Interface:** a page's `fetch` can branch on the status. A form shows the case's message, as it already does from the body.
+- **AI:** an assistant calling the action over `POST /mcp` reads the case from the result as now. The status adds nothing it needs, and nothing is exposed that wasn't.
+
+## Alternatives considered
+
+- **A second function beside `of_returned_error` for `@status`.** Two functions could disagree about a case, and every reader would have to know to ask both. Refused.
+- **Allow any status.** A `2xx` for an error repeats the bug #1377 fixed. A `3xx` or `401` needs headers the program can't write. Refused by name.
+- **Change `returned_error_status` into a map.** That breaks every reader of today's contract. Adding a field keeps the old one meaning what it meant.
+
+## Stability
+
+Under slice 1 nothing a program answers changes. A status outside the range, which today is warned and ignored, becomes a compile error. That is a stricter check of something that never had an effect, and it goes in the release notes. Under slice 2, a program that wrote `@status` answers with it. That is a change in what a correct program does, so it gets its own heading in the release notes, which [the stability page](../stability.md) requires.
