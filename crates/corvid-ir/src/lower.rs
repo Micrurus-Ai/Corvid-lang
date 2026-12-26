@@ -91,6 +91,15 @@ pub fn lower_with_modules(
             ir.agent_sources.insert(agent.name.clone(), module.path.clone());
         }
         ir.agents.extend(module_ir.agents);
+        // A module's connectors travel with the operations its agents call,
+        // so every consumer of `connectors` (the interpreter's dispatch, the
+        // runtime's real-mode specs, the startup checks, the native gate and
+        // the specs a built program embeds) sees them as it sees the root
+        // file's. Each operation's `tool_id` is already remapped into the
+        // program's ids, as the module's tools are. A connector or
+        // operation name is one name across the program (E0345, refused
+        // when checked), so nothing here can shadow another file's.
+        ir.connectors.extend(module_ir.connectors);
         // A module's model imports travel with its agents, each marked with
         // the module that declares it, so its calls find their own file.
         ir.imports.extend(module_ir.imports.into_iter().filter(|import| import.source == IrImportSource::Model));
