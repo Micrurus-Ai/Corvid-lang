@@ -4,4 +4,4 @@ On a server made by `corvid build --target=server`, a call that asks for a run r
 
 A key on an action that answers a stream is still refused with `400`, on both servers, because a stream is sent as it is made and is never kept.
 
-Every run receipt `corvid serve` gives, a built server now gives too. One thing is still not built: cancelling a run whose call's body was streamed. That cancel is refused with `501`.
+Every run receipt `corvid serve` gives for an action, a built server now gives too, and every such run can be cancelled.

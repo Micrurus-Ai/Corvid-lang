@@ -13,9 +13,9 @@ The last piece of [run receipts on a built server](../docs/proposals/run-receipt
 
 - The receipt is the kept answer, not the run's final result, because that is what `corvid serve` keeps: a retry is told where the run is, and reads its result there.
 
-## Found and filed
+## Checked and not filed
 
-- **370.** The one `run_receipts_not_built` left on a built server is the cancel of a run whose call's body was streamed. Its runner reads that input to its end, so it has nowhere to hear the cancel. Filed with what stronger looks like.
+- The cancel still refuses a run whose call's body was streamed. I first filed that as a gap (readiness 370), then withdrew it before it reached `main`. Only a route that takes an upload streams its body (`body_kind == "upload"`). An action's call is always sent whole with its length, so its runner always hears the cancel. The refusal stays as a guard, and no action reaches it.
 
 ## Tested
 
