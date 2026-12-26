@@ -563,11 +563,11 @@ mod tests {
             name: "Severity".into(),
             fields: Vec::new(),
             variants: vec![
-                corvid_ir::IrEnumVariant { name: "Low".into(), fields: Vec::new(), span: Span::new(0, 0) },
+                corvid_ir::IrEnumVariant { name: "Low".into(), fields: Vec::new(), status: None, span: Span::new(0, 0) },
                 corvid_ir::IrEnumVariant {
                     name: "High".into(),
                     fields: vec![IrField { name: "reason".into(), ty: Type::String, refinement: None, label: None, json_key: None, span: Span::new(0, 0) }],
-                    span: Span::new(0, 0),
+                    status: None, span: Span::new(0, 0),
                 },
             ],
             span: Span::new(0, 0),

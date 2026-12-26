@@ -57,6 +57,11 @@ pub struct RunnerRoute {
     /// The language its server's pages are written in (`page language:`),
     /// which the runner writes on a page that does not say its own.
     pub page_language: Option<String>,
+    /// What a returned `Err` is answered with, when the entry answers
+    /// `json` and its handler declares a `Result`: read from the program
+    /// as checked, by the rule `corvid serve` answers from, with each
+    /// case's own status.
+    pub returned_error: Option<corvid_runtime::action_status::ReturnedErrorStatus>,
 }
 
 /// A `live` declaration, as the runner evaluates it: the delivered table's
@@ -338,7 +343,15 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         verified: None,
         media: None,
         page_language: None,
+        returned_error: returned_error(ir, &agent.return_ty),
     })
+}
+
+/// What a returned `Err` of a handler declared to return `declared` is
+/// answered with, each case's own status included.
+fn returned_error(ir: &IrFile, declared: &Type) -> Option<corvid_runtime::action_status::ReturnedErrorStatus> {
+    use corvid_runtime::action_status::{cases_in, of_returned_error};
+    of_returned_error(declared, &cases_in(&ir.types))
 }
 
 /// An action's form for the route table (see [`RunnerAction::form`]).
@@ -383,9 +396,11 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         return Err("a route's method must be `GET`, `POST`, `PUT`, `PATCH` or `DELETE`".into());
     }
     let upload = runner_upload(route)?;
-    let Some(handler_arguments) = ir.agents.iter().find(|agent| agent.name == route.handler_agent).map(|agent| agent.params.len()) else {
+    let Some(handler) = ir.agents.iter().find(|agent| agent.name == route.handler_agent) else {
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
     };
+    let handler_arguments = handler.params.len();
+    let returned_error = matches!(route.response_kind, RouteResponseKind::Json).then(|| returned_error(ir, &handler.return_ty)).flatten();
     let stream = match &route.response_ty {
         Type::Stream(item) => {
             if !crate::native_json_encodable_type(item, &ir.types) {
@@ -427,7 +442,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
             Some(RunnerBody::Json)
         }
     };
-    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media, page_language: None })
+    Ok(RunnerRoute { method: method_name(route.method).to_string(), path: route.path.clone(), handler: route.handler_agent.clone(), page, stream, path_fields, query_fields, body, policy, action: None, approval: route.approval_policy.clone().map(|policy| RunnerApproval { policy, arguments: handler_arguments }), live, verified: route.verified.clone(), media, page_language: None, returned_error })
 }
 
 /// The policy an upload route's runner reads its file under, or what about
@@ -525,6 +540,7 @@ pub fn runner_table_json(routes: &[RunnerRoute], facts: &RunnerFacts) -> String 
                 "media": route.media,
                 "page_language": route.page_language,
                 "verified": route.verified.as_ref().map(|clause| serde_json::json!({ "scheme": clause.scheme, "secret": clause.secret, "window_secs": clause.window_secs })),
+                "returned_error": route.returned_error,
                 "approval": route.approval.as_ref().map(|approval| serde_json::json!({ "handler": route.handler, "policy": exact_policy(&approval.policy), "page": route.page, "arguments": approval.arguments })),
                 "action": route.action.as_ref().map(|action| {
                     let texts = |fields: &[(String, Option<QueryFieldShape>)]| fields.iter().map(|(name, shape)| serde_json::json!({ "name": name, "shape": shape })).collect::<Vec<_>>();

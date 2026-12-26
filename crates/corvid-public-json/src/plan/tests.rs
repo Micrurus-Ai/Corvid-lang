@@ -27,8 +27,8 @@ fn decls() -> Vec<IrType> {
         ], variants: vec![], span },
         IrType { id: DefId(1), name: "Line".into(), fields: vec![sku, quantity], variants: vec![], span },
         IrType { id: DefId(3), name: "Outcome".into(), fields: vec![], variants: vec![
-            IrEnumVariant { name: "Saved".into(), fields: vec![field("shelf", Type::Int)], span },
-            IrEnumVariant { name: "Changed".into(), fields: vec![field("line", Type::Struct(DefId(1)))], span },
+            IrEnumVariant { name: "Saved".into(), fields: vec![field("shelf", Type::Int)], status: None, span },
+            IrEnumVariant { name: "Changed".into(), fields: vec![field("line", Type::Struct(DefId(1)))], status: None, span },
         ], span },
     ]
 }
@@ -63,6 +63,24 @@ fn a_plan_reads_back_exactly_as_written() {
         assert_eq!(fields(a), fields(b));
         assert_eq!(a.variants.iter().map(|v| &v.name).collect::<Vec<_>>(), b.variants.iter().map(|v| &v.name).collect::<Vec<_>>());
     }
+}
+
+/// A case that names its status keeps it through the plan a built
+/// program carries, and a plan whose cases name none is written as before.
+#[test]
+fn a_cases_status_reads_back_and_a_plan_without_one_is_unchanged() {
+    let span = Span::new(0, 0);
+    let error = |status: Option<u16>| IrType { id: DefId(9), name: "LendError".into(), fields: vec![], variants: vec![
+        IrEnumVariant { name: "NotFound".into(), fields: vec![], status, span },
+        IrEnumVariant { name: "Banned".into(), fields: vec![], status: None, span },
+    ], span };
+    let plan = |status| DecodePlan { root: Type::Struct(DefId(9)), types: vec![error(status)], shapes: BTreeMap::new(), owning_maps: vec![] };
+    let marked = plan(Some(404)).to_text().expect("writes");
+    let read = DecodePlan::from_text(&marked).expect("reads");
+    assert_eq!(read.types[0].variants.iter().map(|v| v.status).collect::<Vec<_>>(), vec![Some(404), None]);
+    let unmarked = plan(None).to_text().expect("writes");
+    assert!(!unmarked.contains("status"), "{unmarked}");
+    assert!(DecodePlan::from_text(&marked.replace("404", "\"x\"")).is_err());
 }
 
 /// A range of decimals is written with each bound's exact text, and a

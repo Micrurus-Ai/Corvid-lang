@@ -14,7 +14,7 @@ use super::{assert_parity, assert_parity_bool, ir_of, test_tools_lib_path};
 /// emitted JSON encodes the struct returned from the entry agent.
 #[test]
 fn struct_entry_return_builds_and_prints_json_encoded_struct() {
-    use corvid_codegen_cl::build_native_to_disk;
+    use super::build_native_to_disk;
 
     let ir = ir_of(
         "type Wrap:\n    v: Int\n\nagent f() -> Wrap:\n    return Wrap(42)\n",

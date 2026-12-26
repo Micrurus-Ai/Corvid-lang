@@ -57,6 +57,8 @@ serde_json    = { workspace = true }
 corvid-source-stamp = { workspace = true }
 
 [dev-dependencies]
+# The parity tests check each program with the gate `corvid build` uses.
+corvid-driver = { workspace = true }
 corvid-test-paths = { workspace = true }
 corvid-syntax = { workspace = true }
 corvid-vm     = { workspace = true }

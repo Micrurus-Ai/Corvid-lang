@@ -33,6 +33,9 @@ pub const FORMS_SCRIPT_IMPORTS: &[(&str, &str)] = &[
     ("form-checks.js", include_str!("page_forms/form-checks.js")),
     ("live-actions.js", include_str!("../../../sdk/typescript/client/browser/live-actions.js")),
     ("csrf.js", include_str!("../../../sdk/typescript/client/browser/csrf.js")),
+    // Imported by the activity panel and the card columns
+    // (`crate::page_scripts`), which tell a returned error by its body.
+    ("returned-error.js", include_str!("../../../sdk/typescript/client/browser/returned-error.js")),
 ];
 
 /// The whole script: what it is told about the program's actions, as JSON
@@ -80,7 +83,7 @@ pub fn attach_forms_script(document: &mut String, tag: &str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -106,7 +109,7 @@ mod tests {
 
     /// The `./name.js` modules a script imports statically. A browser fails
     /// a module whose static import cannot be fetched, so each must be sent.
-    fn static_imports(script: &str) -> Vec<String> {
+    pub(crate) fn static_imports(script: &str) -> Vec<String> {
         script
             .lines()
             .filter(|line| line.trim_start().starts_with("import "))
@@ -139,6 +142,25 @@ mod tests {
             assert!(checks.contains(&format!("\"{mark}\"")), "form-checks.js does not read `{mark}`");
         }
         assert!(needs_forms_script(&format!("<form method=\"GET\"><input {RULE_SAID}=\"Write text.\"></form>")));
+    }
+
+    /// The forms script tells a returned error's page by the mark that page
+    /// carries, whatever status the error's case names.
+    #[test]
+    fn the_forms_script_reads_the_mark_a_returned_errors_page_carries() {
+        use crate::browser_answers::RETURNED_ERROR_MARK;
+        assert!(FORMS_SCRIPT_BODY.contains(&format!("[{RETURNED_ERROR_MARK}]")), "action-forms.js does not read `{RETURNED_ERROR_MARK}`");
+    }
+
+    /// A page tells a returned error by its body, and the typed client by
+    /// its status and body: the same rule written twice, since a page
+    /// script is sent as it is and the client is compiled. Held together.
+    #[test]
+    fn a_page_and_the_typed_client_tell_a_returned_error_by_the_same_body() {
+        let (_, page) = FORMS_SCRIPT_IMPORTS.iter().find(|(name, _)| *name == "returned-error.js").expect("the rule is sent");
+        let client = include_str!("../../../sdk/typescript/client/src/route-request.ts");
+        assert!(page.contains(r#"body !== null && typeof body === "object" && body.tag === "err" && "err" in body"#), "{page}");
+        assert!(client.contains(r#"body !== null && typeof body === "object" && (body as { tag?: unknown }).tag === "err" && "err" in body"#), "the client's isReturnedError has changed; change returned-error.js with it");
     }
 
     #[test]

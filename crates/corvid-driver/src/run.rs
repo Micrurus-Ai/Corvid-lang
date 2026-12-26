@@ -455,6 +455,9 @@ pub fn apply_project_config(mut builder: corvid_runtime::RuntimeBuilder, path: &
     // the corvid.toml value — same env-override pattern as
     // CORVID_IO_ROOT / CORVID_MODEL.
     builder = builder.http_policy(load_http_egress_policy(path));
+    // The certificate authorities `[http] trust` names, besides the
+    // built-in roots; a named file that cannot be used refuses the start.
+    builder = builder.http_trust(load_http_trust(path).map_err(anyhow::Error::msg)?);
 
     // Slice 46g: install the [rag] embedder when configured. Lexical
     // search only when none is declared; a declared embedder that cannot
@@ -1153,6 +1156,19 @@ pub fn load_io_tool_policy(source_path: &Path) -> IoToolPolicy {
 /// precedence.
 pub fn load_http_egress_policy(source_path: &Path) -> HttpEgressPolicy {
     http_egress_policy_from(std::env::var("CORVID_HTTP_ALLOW").ok().as_deref(), source_path)
+}
+
+/// The certificate authorities the project's `[http] trust` names, read
+/// from the directory holding its `corvid.toml`. No project file, or no
+/// `trust` line, means the built-in roots only. There is no environment
+/// override: whom a program trusts is said in its configuration, which
+/// `CORVID_CONFIG` can name for a built program.
+pub fn load_http_trust(source_path: &Path) -> Result<corvid_runtime::http_trust::HttpTrust, String> {
+    let Some((toml_path, config)) = load_corvid_config_with_path_for(source_path) else {
+        return Ok(corvid_runtime::http_trust::HttpTrust::built_in_only());
+    };
+    let base = toml_path.parent().unwrap_or_else(|| Path::new("."));
+    corvid_runtime::http_trust::HttpTrust::load(&config.http.trust, base)
 }
 
 /// [`load_http_egress_policy`] with the `CORVID_HTTP_ALLOW` value given,

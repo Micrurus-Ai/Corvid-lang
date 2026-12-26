@@ -492,9 +492,8 @@ fn http_routes(contract: &ApplicationContract) -> HttpRoutes {
         }).unwrap_or_default();
         // The status a returned `Err` is answered with, from the contract:
         // the client reads that answer as the typed `Err`.
-        let returned_error = route
-            .returned_error_status
-            .map(|status| format!(", returnedErrorStatus: {status}"))
+        let returned_error = ts_statuses(route.returned_error_status, route.returned_error_status_by_case.as_ref())
+            .map(|statuses| format!(", returnedErrorStatus: {statuses}"))
             .unwrap_or_default();
         shapes.push(format!(
             "  {key}: {{ params: [{}], query: {}, body: {body}, response: {}{upload}{returned_error} }},\n",
@@ -561,10 +560,24 @@ fn action_method(action: &crate::app_contract::ContractAction) -> String {
     let cast = if action.approval.is_some() { String::new() } else { format!(" as Promise<{result}>") };
     // A returned `Err` is answered with the contract's status; passing it
     // lets the client read that answer as the typed `Err`, not throw it.
-    let returned_error = action.returned_error_status.map(|status| format!(", {status}")).unwrap_or_default();
+    let returned_error = ts_statuses(action.returned_error_status, action.returned_error_status_by_case.as_ref())
+        .map(|statuses| format!(", {statuses}"))
+        .unwrap_or_default();
     format!(
         "  /** Calls the `{orig}` action.{deprecated}*/\n  {name}({params}): Promise<{ret}> {{\n    return this.client.action<{result}>(\"{orig}\", {input}{returned_error}){cast};\n  }}\n\n"
     )
+}
+
+/// The statuses a returned `Err` is answered with, as the client is given
+/// them: one number when there is one, so a program that names no case's
+/// status is generated as before, or a list when a case names its own.
+fn ts_statuses(status: Option<u16>, by_case: Option<&std::collections::BTreeMap<String, u16>>) -> Option<String> {
+    let statuses = crate::action_status::listed_statuses(status, by_case);
+    match statuses.as_slice() {
+        [] => None,
+        [one] => Some(one.to_string()),
+        many => Some(format!("[{}]", many.iter().map(u16::to_string).collect::<Vec<_>>().join(", "))),
+    }
 }
 
 /// Map a contract type name to a TypeScript type. Generic wrappers
@@ -891,6 +904,27 @@ server board:
         assert!(api.contains("this.client.action<string>(\"ping\", {  })") || api.contains("this.client.action<string>(\"ping\", {})"), "no status for a call that cannot return an error: {api}");
         assert!(api.contains("\"GET /spend/{amount}\": { params: [\"amount\"], query: false, body: null, response: \"json\", returnedErrorStatus: 422 }"), "{api}");
         assert!(api.contains("\"GET /count\": { params: [], query: false, body: null, response: \"json\" }"), "{api}");
+    }
+
+    #[test]
+    fn a_call_whose_error_cases_name_their_statuses_passes_each() {
+        let mut contract = contract_for(
+            "action lend(days: Int) -> Result<Int, String> requires anyone:
+    return Err(\"too long\")
+
+traces: none
+
+server board:
+    route GET \"/spend/{amount: Int}\" -> json Result<Int, String>:
+        return Err(\"too much\")
+",
+        );
+        let by_case = std::collections::BTreeMap::from([("NotFound".to_string(), 404), ("Down".to_string(), 503)]);
+        contract.actions[0].returned_error_status_by_case = Some(by_case.clone());
+        contract.routes[0].returned_error_status_by_case = Some(by_case);
+        let api = &files_api(&contract);
+        assert!(api.contains("(\"lend\", { days }, [404, 422, 503])"), "{api}");
+        assert!(api.contains("returnedErrorStatus: [404, 422, 503] }"), "{api}");
     }
 
     #[test]

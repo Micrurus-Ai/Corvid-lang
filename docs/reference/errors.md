@@ -285,6 +285,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0746` | `TypeErrorKind::ShowEachNeedsView` | `items.show_each(draw)` whose calc gives something that is not drawn, a `View` or a table's row (`List<View>`). | Yes |
 | `E0747` | `TypeErrorKind::PersonQuestionWithNoOneToAnswer` | An action, a route or a scheduled job that can reach `ask` or `choose`, which ask the person at a terminal: where it runs, no one is at one. | Yes |
 | `E0748` | `TypeErrorKind::FunctionValueHasEffects` | A function value that does something outside itself (calls a tool, prompt or agent, asks a person, uses the database) where a function type, which promises it does not, is required: passed to an agent or `calc`, kept in a field, or returned. | Yes |
+| `E0749` | `TypeErrorKind::VariantStatusNotAllowed` | A case of an error type written with `@status(code)` naming a status a returned error cannot be answered with: one below `400`, above `599`, or `401` or `407`. | Yes |
 
 ## E08xx: Connectors
 
@@ -369,7 +370,6 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true`. Allowed, but never silent: the weakened posture surfaces in review and audit. | Yes |
 | `W0702` | `TypeWarningKind::PagesSayNoLanguage` | A server whose routes answer `html` and that does not say what language its pages are written in, so a page with no `lang` of its own leaves a screen reader to guess the voice. A warning, not an error, for the period `docs/stability.md` gives. | Yes |
-| `W0703` | `TypeWarningKind::VariantStatusNotAnswered` | An error variant written with `@status(code)`. No server answers a returned error with that status yet: both answer it with the status every returned error gets, so an author who wrote `@status(404)` would otherwise believe callers see a `404`. A warning, not an error, for the period `docs/stability.md` gives; it goes away when the servers answer `@status`. | Yes |
 
 ## W09xx: Warnings: streams and schedules
 
@@ -385,3 +385,4 @@ No error gives these codes any more. Each keeps its number, which is never given
 | Code | Was | What it refused |
 | --- | --- | --- |
 | `E0062` | `ParseErrorKind::MockOfModuleMember` | Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does. |
+| `W0703` | `TypeWarningKind::VariantStatusNotAnswered` | Warned that no server answered a returned error with its case's `@status(code)`. Both servers now do. |

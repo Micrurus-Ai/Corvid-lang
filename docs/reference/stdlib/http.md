@@ -106,6 +106,32 @@ stripped. Precedence: `CORVID_HTTP_ALLOW` wins over
 `corvid.toml` (so `CORVID_HTTP_ALLOW=" "` doesn't accidentally
 clear an allowlist).
 
+### Trusting your company's certificate authority
+
+Outgoing HTTPS trusts the public certificate authorities built into Corvid. An internal API whose certificate comes from your company's own authority is refused until the project says it trusts that authority:
+
+```toml
+[http]
+allow = ["inventory.corp.example"]
+trust = ["certs/company-ca.pem"]
+```
+
+- Each entry is a PEM file holding one authority or a bundle of several. A relative path is read from the directory that holds `corvid.toml`, and may not leave it; an absolute path is taken as it is.
+- The named authorities are trusted **as well as** the built-in ones, never instead of them, so the program's calls to public APIs keep working. Which hosts a program may reach is `allow`'s to say.
+- Nothing is trusted that `corvid.toml` does not name. `SSL_CERT_FILE`, `SSL_CERT_DIR` and the operating system's certificate store are not read. `trust = ["system"]` is refused: reading the operating system's store is not supported yet.
+- A named file that is missing, cannot be read, holds no certificate or holds one that is not a certificate authority stops the program before it starts, and the message names the file.
+- There is no setting that turns certificate checks off.
+
+A certificate no trusted authority signed fails the call, and nothing is sent:
+
+```text
+GET `https://inventory.corp.example/v1/stock/bolt-7` was not sent: the server at `inventory.corp.example` presented a certificate that no trusted certificate authority signed. If it comes from your company's own authority, trust that authority in corvid.toml: `[http]` `trust = ["certs/company-ca.pem"]`
+```
+
+`corvid run`, `corvid serve`, `corvid test` and jobs read `trust` from the project's `corvid.toml`. A program built with `corvid build` reads it from the `corvid.toml` placed beside the binary, or from the file `CORVID_CONFIG` names. The build copies each relative trust file beside the binary at the same path, so `target/bin/` runs from any directory. To keep the authority somewhere else on the machine, name a configuration with `CORVID_CONFIG` whose `trust` gives its absolute path. When the company rotates its authority, replace the file and restart; no rebuild is needed.
+
+Not yet: model providers, MCP servers reached over HTTP, embedders and trace exporters make their own HTTPS connections and do not read `trust` yet, so a company's internal model gateway signed by its own authority is refused with the certificate error. That is next on the [backend and AI roadmap](../../backend-ai-roadmap.md).
+
 ### What's rejected
 
 Every rejection below arrives as an `Err` VALUE the program

@@ -94,7 +94,7 @@ class CorvidClient:
 
     def _call(self, method: str, path: str, output: str, *, query: Optional[str] = None,
               body: Any = None, media: Optional[str] = None, reply: Optional[str] = None,
-              returned_error_status: Optional[int] = None) -> Any:
+              returned_error_status: Union[int, tuple[int, ...], None] = None) -> Any:
         headers = self._headers.copy()
         if query:
             path += "?" + query
@@ -114,9 +114,12 @@ class CorvidClient:
                     value = _json.loads(raw)
                 except (ValueError, UnicodeError):
                     value = raw
-                # A returned Err is answered with the status the contract
-                # gives it (422, or 409 for a conflict) and is the typed Err.
-                if error.code == returned_error_status and isinstance(value, dict) and "err" in value:
+                # A returned Err is answered with a status the contract
+                # gives it (422, or 409 for a conflict, or a case's own) and
+                # is the typed Err. The body decides it: an input refused
+                # before the action ran can share the status, not the shape.
+                listed = (returned_error_status,) if isinstance(returned_error_status, int) else (returned_error_status or ())
+                if error.code in listed and isinstance(value, dict) and value.get("tag") == "err" and "err" in value:
                     return from_json(value, output)
                 raise CorvidHTTPError(error.code, value) from None
         if reply == "text/event-stream" and response.status != 202:
