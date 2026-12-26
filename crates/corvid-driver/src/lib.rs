@@ -11,6 +11,8 @@ pub mod adversarial;
 pub mod approver;
 pub mod connector_startup;
 pub mod contract_closure;
+mod contract_time;
+pub use contract_time::{contract_generated_at, SOURCE_DATE_EPOCH};
 pub mod effect_diff;
 pub mod forms_script;
 pub mod live_script;
