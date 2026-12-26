@@ -100,7 +100,10 @@ fn a_returned_error_is_recorded_apart_from_a_failure_on_both_servers() {
 
     assert_eq!(statuses, [200, 422, 500], "{served:#?}");
     assert_eq!(served.len(), 3, "{served:#?}");
-    assert_eq!(served[0]["execution"], json!({"status": "succeeded", "result": "card 3"}), "a success is unchanged: {served:#?}");
+    // A success keeps the form it was recorded in before `returned` came:
+    // the whole answer, a `Result`'s `Ok` with its tag, as the reply
+    // encodes it.
+    assert_eq!(served[0]["execution"], json!({"status": "succeeded", "result": {"tag": "ok", "ok": "card 3"}}), "a success is unchanged: {served:#?}");
     assert_eq!(
         served[1]["execution"],
         json!({"status": "returned", "error": {"card": 0}}),
