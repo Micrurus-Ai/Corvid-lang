@@ -44,10 +44,11 @@ pub(crate) fn project_dir_for(source_path: &Path) -> Option<PathBuf> {
     // A path given from the working directory, `src/main.cor`, is made
     // whole first: its parent's ancestors end at an empty path, which is
     // no directory and would hold every file.
+    // The one rule for which folder is the project lives with the Python
+    // imports, which must stay inside it; both ask it, so they never differ.
     let source_path = source_path.canonicalize().or_else(|_| std::path::absolute(source_path)).ok()?;
-    let start = source_path.parent()?;
-    let project = start.ancestors().find(|dir| dir.join("corvid.toml").exists()).unwrap_or(start);
-    Some(project.to_path_buf())
+    source_path.parent()?;
+    Some(crate::python_project_root(&source_path))
 }
 
 /// The path a person is shown for `file`: its way from the project
