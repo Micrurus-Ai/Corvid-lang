@@ -78,8 +78,15 @@ impl<'a> Checker<'a> {
                         self.record(&field.ty, Some("in a table yet"), &mut refused);
                     }
                 }
-                Decl::Import(_)
-                | Decl::Effect(_)
+                // Each Python function is lowered to a tool whether or not
+                // the program calls it, so its signature is recorded here,
+                // not only where a call is checked.
+                Decl::Import(import) => {
+                    for function in &import.python_functions {
+                        self.record_signature(&function.params, &function.return_ty, None, &mut refused);
+                    }
+                }
+                Decl::Effect(_)
                 | Decl::Model(_)
                 | Decl::Eval(_)
                 | Decl::Test(_)

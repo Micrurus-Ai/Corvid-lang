@@ -131,6 +131,13 @@ fn find(importing_file: Option<&Path>, module: &str, project: &Path) -> Option<F
     Some(Found { path, named, problem })
 }
 
+/// The folder a program's own Python files are written from: the one every
+/// import of a project file must stay inside. A build places each file at
+/// its path from here, beside the binary, and the binary records it so.
+pub fn python_project_root(source_path: &Path) -> PathBuf {
+    project_of(Some(source_path))
+}
+
 /// The nearest folder with a `corvid.toml`, or the program's own folder.
 fn project_of(source_path: Option<&Path>) -> PathBuf {
     let folder = folder_of(source_path.unwrap_or(Path::new("")));
