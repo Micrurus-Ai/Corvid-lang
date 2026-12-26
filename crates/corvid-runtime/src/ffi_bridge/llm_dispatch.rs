@@ -13,6 +13,8 @@ pub(super) fn call_llm_structured(
     rendered: &str,
     args: &[serde_json::Value],
     schema: Option<&serde_json::Value>,
+    // The name of the type the reply is read as, beside its schema.
+    reply_type: Option<&str>,
     batch: bool,
     // Whether the answer may come from, and be kept in, the
     // prompt-response cache (`cacheable: true`).
@@ -34,6 +36,7 @@ pub(super) fn call_llm_structured(
         rendered,
         args,
         output_schema: schema,
+        output_type: reply_type,
         sampling,
         messages,
     };

@@ -15,6 +15,7 @@ pub const JUDGE_PROMPT_NAME: &str = "__corvid_eval_judge";
 /// model: traced, charged and replayed like any other.
 pub async fn judge_score(runtime: &Runtime, criteria: &str, rendered_value: &str) -> Result<f64, String> {
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: JUDGE_PROMPT_NAME.to_string(),

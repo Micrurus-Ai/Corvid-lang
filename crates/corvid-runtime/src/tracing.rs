@@ -356,6 +356,7 @@ mod tests {
         redaction.add("tok-in-prompt");
         let tracer = Tracer::open(dir.path(), "run-prompt").with_redaction(redaction);
         tracer.emit(TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 1,
             run_id: "run-prompt".into(),
             prompt: "deliver".into(),

@@ -139,6 +139,7 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             args,
             ..
         } => TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 0,
             run_id: "normalized-run".into(),
             prompt: prompt.clone(),

@@ -29,6 +29,7 @@ async fn a_typed_answer_sends_its_json_schema_and_reads_the_json_back() {
         "additionalProperties": false
     });
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "judge".into(),
@@ -64,6 +65,7 @@ async fn cached_content_tokens_are_read_from_the_usage() {
         .await;
     let adapter = GeminiAdapter::new("test-key").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "greet".into(),

@@ -108,6 +108,7 @@ async fn converse_with(replies: Vec<Value>) -> (Result<LlmResponse, Conversation
         .llm(Arc::new(Scripted { replies: Mutex::new(replies.into()), histories: histories.clone() }))
         .build();
     let request = LlmRequest {
+        output_type: None,
         prompt: "sum".into(),
         model: "scripted".into(),
         rendered: "Add 2 and 3.".into(),
@@ -200,6 +201,7 @@ fn the_blocking_driver_runs_each_function_between_turns() {
         }))
         .build();
     let request = LlmRequest {
+        output_type: None,
         prompt: "sum".into(),
         model: "scripted".into(),
         rendered: "Add.".into(),

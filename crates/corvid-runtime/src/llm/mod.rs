@@ -113,6 +113,14 @@ pub struct LlmRequest {
     /// `None` means the caller doesn't care about structure — the adapter
     /// returns whatever the model produced.
     pub output_schema: Option<serde_json::Value>,
+    /// The name of the type the reply is asked for, as the program declares
+    /// it (`corvid_prompt_format::prompt_reply_type_name`), or `None` for a
+    /// reply in plain text or a call made outside a prompt. Recorded next to
+    /// the schema so replay's divergence can name a changed record type. It
+    /// is part of no identity: no replay match, journal label, cache key or
+    /// fingerprint reads it, so a recording made before it was recorded
+    /// replays as before.
+    pub output_type: Option<String>,
     /// Sampling parameters (slice 46a). Defaults leave every knob
     /// at the adapter's own default.
     pub sampling: SamplingParams,
@@ -165,6 +173,8 @@ pub struct LlmRequestRef<'a> {
     pub rendered: &'a str,
     pub args: &'a [serde_json::Value],
     pub output_schema: Option<&'a serde_json::Value>,
+    /// The name of the type the reply is read as, as on [`LlmRequest`].
+    pub output_type: Option<&'a str>,
     pub sampling: SamplingParams,
     pub messages: &'a [LlmMessage],
     pub cache_point: Option<CachePoint>,
@@ -180,6 +190,7 @@ impl LlmRequest {
             rendered: &self.rendered,
             args: &self.args,
             output_schema: self.output_schema.as_ref(),
+            output_type: self.output_type.as_deref(),
             sampling: self.sampling,
             messages: &self.messages,
             cache_point: self.cache_point,
@@ -628,6 +639,7 @@ mod tests {
             serde_json::json!({"should_refund": true}),
         )));
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "decide_refund".into(),
@@ -646,6 +658,7 @@ mod tests {
     async fn missing_adapter_errors() {
         let reg = LlmRegistry::new();
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "x".into(),
@@ -709,6 +722,7 @@ mod tests {
             MockAdapter::new("mock-1").reply("ok", serde_json::json!("yes")),
         ));
         let missing = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "missing".into(),
@@ -727,6 +741,7 @@ mod tests {
         assert!(health[0].degraded);
 
         let ok = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "ok".into(),
@@ -759,6 +774,7 @@ mod tests {
     async fn empty_model_errors() {
         let reg = LlmRegistry::new();
         let req = LlmRequest {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             prompt: "x".into(),

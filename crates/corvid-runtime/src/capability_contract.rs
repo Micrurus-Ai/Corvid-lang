@@ -62,6 +62,7 @@ pub async fn run_capability_contracts(
             if options.live_structured_output_probe {
                 let response = runtime
                     .call_llm(LlmRequest {
+                        output_type: None,
                         cache_point: None,
                         declared_in: None,
                         prompt: "__corvid_capability_contract_structured_output".to_string(),
