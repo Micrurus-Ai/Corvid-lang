@@ -426,6 +426,65 @@ def check_book_examples(root: Path, cli: Path) -> Gate:
                 "\n".join(failures) or f"{count} programs found")
 
 
+# These example projects need local preparation before they can compile.
+# Keep the setup script and the expected standalone diagnostic together.
+# The full setup script is not run by CI; this gate checks the standalone
+# refusal and reports it separately rather than calling it a pass.
+EXAMPLE_SETUP = {
+    "palette": ("scripts/verify_picker_package.py", "E0335", "corvid://@trial/color-picker/v1.0.0", "is not locked"),
+}
+
+
+def check_example_programs(root: Path, cli: Path, setup_examples=EXAMPLE_SETUP) -> Gate:
+    """Check every examples/*/src/main.cor, not a fixed list of applications."""
+    name = "example programs compile"
+    root = root.resolve()
+    cli = cli.resolve()
+    sources = sorted(path for path in (root / "examples").glob("*/src/main.cor") if path.is_file())
+    if not sources:
+        return Gate(name, False, "no example programs were found")
+
+    present = {source.parent.parent.name for source in sources}
+    failures = [f"{example}: listed as requiring setup but no entry file exists" for example in sorted(set(setup_examples) - present)]
+    prepared = []
+    compiled = 0
+    with tempfile.TemporaryDirectory() as home:
+        # `check` analyzes the source without running it. Also keep user
+        # caches, config and provider credentials out of the check.
+        env = {key: value for key, value in os.environ.items() if key.upper() in {
+            "PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "SYSTEMDRIVE",
+        }}
+        env.update(HOME=home, USERPROFILE=home, XDG_DATA_HOME=home, XDG_CONFIG_HOME=home,
+                   XDG_CACHE_HOME=home, APPDATA=home, LOCALAPPDATA=home)
+        for source in sources:
+            project = source.parent.parent
+            relative = source.relative_to(root).as_posix()
+            setup = setup_examples.get(project.name)
+            if setup and not (root / setup[0]).is_file():
+                failures.append(f"{relative}: missing setup script {setup[0]}")
+                continue
+            try:
+                ran = subprocess.run([cli, "check", source], cwd=project, env=env,
+                                     stdin=subprocess.DEVNULL, capture_output=True,
+                                     encoding="utf-8", errors="replace", timeout=60)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                failures.append(f"{relative}: {error}")
+                continue
+            diagnostic = ran.stdout + ran.stderr
+            if ran.returncode == 0:
+                if setup:
+                    failures.append(f"{relative}: no longer requires setup; remove it from EXAMPLE_SETUP")
+                else:
+                    compiled += 1
+            elif setup and ran.returncode == 1 and all(marker in diagnostic for marker in setup[1:]):
+                prepared.append(f"{relative}: requires setup; run python3 {setup[0]} --cli {cli}")
+            else:
+                failures.append(f"{relative}: corvid check exited with {ran.returncode}\n{diagnostic.strip()}")
+
+    detail = "\n".join([f"{compiled} compiled; {len(prepared)} requiring setup (setup not run)", *prepared, *failures])
+    return Gate(name, compiled > 0 and not failures, detail)
+
+
 def example_gates(root: Path, skip_tests: bool) -> list[Gate]:
     return [
         gate_wrong_results(root),
@@ -488,12 +547,15 @@ def main(arguments: list[str]) -> int:
     parser.add_argument("--skip-tests", action="store_true", help="do not run the gates that run tests or build the playground; they are then reported as not passing")
     parser.add_argument("--on-a-pull-request", action="store_true", help="run only the gates one change can break without failing a test: pages outside the docs test, and front-page claims without evidence")
     parser.add_argument("--book-programs-with", metavar="CORVID", type=Path, help="run only the book's programs, offline, with this corvid; a pull request runs it with the corvid its job builds")
+    parser.add_argument("--example-programs-with", metavar="CORVID", type=Path, help="check the example projects offline with this corvid")
     options = parser.parse_args(arguments)
     if not (REPO / LIST).is_file() or not (REPO / "README.md").is_file():
         print("Run this script from a complete Corvid repository.", file=sys.stderr)
         return 1
     if options.book_programs_with:
         gates = [check_book_examples(REPO, options.book_programs_with.resolve())]
+    elif options.example_programs_with:
+        gates = [check_example_programs(REPO, options.example_programs_with.resolve())]
     elif options.on_a_pull_request:
         gates = run_on_a_pull_request(REPO)
     else:

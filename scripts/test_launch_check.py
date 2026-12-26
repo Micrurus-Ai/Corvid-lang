@@ -4,6 +4,8 @@
 """
 
 import io
+import os
+import subprocess
 from unittest.mock import patch
 import sys
 import tempfile
@@ -530,6 +532,124 @@ class LaunchScript(unittest.TestCase):
         self.assertIn(run, workflow)
         before = workflow.split(run)[0]
         self.assertIn("cargo build -q -p corvid-cli --bin corvid", before, "the step runs before corvid is built")
+
+
+class ExamplePrograms(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.cli = self.root / "corvid"
+        self.exceptions = {"palette": ("scripts/verify_picker_package.py", "E0335", "is not locked")}
+        setup = self.root / "scripts/verify_picker_package.py"
+        setup.parent.mkdir()
+        setup.touch()
+
+    def example(self, name):
+        source = self.root / "examples" / name / "src/main.cor"
+        source.parent.mkdir(parents=True)
+        source.write_text("", encoding="utf-8")
+        return source
+
+    def compile_examples(self, outcomes):
+        def check(command, **kwargs):
+            self.assertEqual(command[:2], [self.cli, "check"])
+            source = command[2]
+            self.assertEqual(kwargs["cwd"], source.parent.parent)
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertNotIn("OPENAI_API_KEY", kwargs["env"])
+            return outcomes[source.parent.parent.name]
+
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "not-a-real-key"}), \
+                patch.object(launch_check.subprocess, "run", side_effect=check) as compiler:
+            gate = launch_check.check_example_programs(self.root, self.cli, self.exceptions)
+        return gate, compiler.call_count
+
+    def test_all_examples_are_discovered_and_a_setup_exception_is_reported(self):
+        for name in ("ordinary", "new_application", "palette"):
+            self.example(name)
+        success = subprocess.CompletedProcess([], 0, "ok", "")
+        locked = subprocess.CompletedProcess([], 1, "", "[E0335] error: package import is not locked")
+        gate, count = self.compile_examples({"ordinary": success, "new_application": success, "palette": locked})
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertEqual(count, 3)
+        self.assertIn("2 compiled", gate.detail)
+        self.assertIn("palette", gate.detail)
+        self.assertIn("scripts/verify_picker_package.py", gate.detail)
+
+    def test_a_new_broken_example_is_not_silently_skipped(self):
+        for name in ("ordinary", "new_application", "palette"):
+            self.example(name)
+        success = subprocess.CompletedProcess([], 0, "ok", "")
+        error = subprocess.CompletedProcess([], 1, "", "unknown type")
+        locked = subprocess.CompletedProcess([], 1, "", "[E0335] error: package import is not locked")
+        gate, count = self.compile_examples({"ordinary": success, "new_application": error, "palette": locked})
+        self.assertFalse(gate.passed)
+        self.assertEqual(count, 3)
+        self.assertIn("new_application", gate.detail)
+        self.assertIn("unknown type", gate.detail)
+
+    def test_an_unexpected_failure_in_the_setup_example_still_fails(self):
+        self.example("ordinary")
+        self.example("palette")
+        success = subprocess.CompletedProcess([], 0, "ok", "")
+        error = subprocess.CompletedProcess([], 1, "", "syntax error")
+        gate, _ = self.compile_examples({"ordinary": success, "palette": error})
+        self.assertFalse(gate.passed)
+        self.assertIn("syntax error", gate.detail)
+
+    def test_a_missing_setup_script_fails_the_gate(self):
+        self.example("ordinary")
+        self.example("palette")
+        (self.root / self.exceptions["palette"][0]).unlink()
+        success = subprocess.CompletedProcess([], 0, "ok", "")
+        gate, count = self.compile_examples({"ordinary": success})
+        self.assertEqual(count, 1)
+        self.assertFalse(gate.passed)
+        self.assertIn("missing setup script", gate.detail)
+
+    def test_a_timed_out_compiler_is_not_treated_as_the_expected_setup_failure(self):
+        self.example("palette")
+        with patch.object(launch_check.subprocess, "run", side_effect=subprocess.TimeoutExpired("corvid", 60)):
+            gate = launch_check.check_example_programs(self.root, self.cli, self.exceptions)
+        self.assertFalse(gate.passed)
+        self.assertIn("timed out", gate.detail)
+
+    def test_stale_setup_exception_is_not_a_permanent_exemption(self):
+        self.example("ordinary")
+        self.example("palette")
+        success = subprocess.CompletedProcess([], 0, "ok", "")
+        gate, _ = self.compile_examples({"ordinary": success, "palette": success})
+        self.assertFalse(gate.passed)
+        self.assertIn("no longer requires setup", gate.detail)
+
+    def test_a_missing_example_is_not_silently_waived(self):
+        self.example("ordinary")
+        success = subprocess.CompletedProcess([], 0, "ok", "")
+        gate, _ = self.compile_examples({"ordinary": success})
+        self.assertFalse(gate.passed)
+        self.assertIn("palette", gate.detail)
+
+    def test_nothing_discovered_is_not_a_pass(self):
+        self.exceptions.clear()
+        gate, count = self.compile_examples({})
+        self.assertFalse(gate.passed)
+        self.assertEqual(count, 0)
+
+    def test_every_pull_request_checks_example_programs_with_its_corvid(self):
+        workflow = (launch_check.REPO / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        run = "python3 scripts/launch_check.py --example-programs-with target/debug/corvid"
+        self.assertIn(run, workflow)
+        self.assertIn("cargo build -q -p corvid-cli --bin corvid", workflow.split(run)[0])
+
+    def test_the_example_gate_controls_the_exit_status(self):
+        with patch.object(launch_check, "check_example_programs", create=True) as examples:
+            for status in (1, 0):
+                examples.return_value = launch_check.Gate("example programs compile", status == 0, "new_application: refused")
+                with patch("sys.stdout", new_callable=io.StringIO) as out:
+                    self.assertEqual(status, launch_check.main(["--example-programs-with", "target/debug/corvid"]))
+                    self.assertIn("new_application: refused", out.getvalue())
+
 
 
 if __name__ == "__main__":
