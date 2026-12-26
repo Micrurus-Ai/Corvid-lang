@@ -1107,13 +1107,16 @@ pub enum IrStmt {
         span: Span,
     },
 
-    /// Destructuring binding (slice 45n): `Decision { refund, .. }
-    /// = value`. The pattern is IRREFUTABLE (checker-enforced);
-    /// the interpreter evaluates the value once and binds every
-    /// pattern binding through the 45i pattern machinery.
+    /// Destructuring binding: `Decision { refund, .. } = value`. The
+    /// pattern is irrefutable (the checker holds it to names, `_`,
+    /// `name @ pattern` and record patterns of those), so each name it
+    /// binds is a path of field reads from the value. The interpreter
+    /// binds `pattern` through the pattern machinery `match` uses; native
+    /// code reads `bindings`, which carry the checker's types.
     Destructure {
         pattern: IrPattern,
         value: IrExpr,
+        bindings: Vec<IrDestructureBinding>,
         span: Span,
     },
 
@@ -1241,6 +1244,25 @@ pub struct IrMatchArm {
     pub guard: Option<IrExpr>,
     pub body: IrExpr,
     pub span: Span,
+}
+
+/// A name a destructuring statement binds: the local, its type as the
+/// checker gave it, and the field reads that take it out of the value,
+/// each with the type the checker gave that read (a field of a grounded
+/// record is read grounded). An empty path binds the whole value.
+#[derive(Debug, Clone)]
+pub struct IrDestructureBinding {
+    pub local_id: LocalId,
+    pub name: String,
+    pub ty: Type,
+    pub path: Vec<IrFieldRead>,
+}
+
+/// One field read on a destructured name's path, and its type.
+#[derive(Debug, Clone)]
+pub struct IrFieldRead {
+    pub field: String,
+    pub ty: Type,
 }
 
 /// A lowered `match` pattern (slice 45i). Bindings carry resolved

@@ -22,7 +22,8 @@ type Decision:
 
 agent main() -> String:
     decision = Decision(true, Money(1200, "USD"), "late delivery")
-    Decision { refund, cost: Money { amount, .. }, .. } = decision
+    Decision { refund, cost, .. } = decision
+    Money { amount, .. } = cost
     return refund.to_string() + " " + amount.to_string()
 ```
 
@@ -30,9 +31,9 @@ agent main() -> String:
 
 ## How
 
-The checker accepts only irrefutable patterns here: a name, `_`, `name @ pattern`, and a record pattern whose fields are those, nested to any depth. Each name the pattern binds is therefore a path of field reads from the value. `decision` gives `refund` as `.refund` and `amount` as `.cost.amount`.
+A destructure is written with bare names and `field: new_name`, and `..` for the fields left out. The parser takes nothing else here. The checker holds the pattern to irrefutable shapes (names, `_`, `name @ pattern` and record patterns of those), which is wider than the parser lets anyone write. Each name the pattern binds is therefore a path of field reads from the value: `decision` gives `refund` as `.refund`. The front end records a path of any length, so a nested pattern, should the grammar take one, needs no change here.
 
-1. **The front end records each binding with its path and type.** `IrStmt::Destructure` gains `bindings: Vec<IrDestructureBinding>`. Each entry holds the local, its name, its type as the checker typed it (`local_types`), and the field path from the value. The path's intermediate types are recorded too, so no later stage re-derives a field's type. A grounded record's field is grounded by the checker's rule, and the path carries that type as the checker gave it.
+1. **The front end records each binding with its path and type.** `IrStmt::Destructure` gains `bindings: Vec<IrDestructureBinding>`. Each entry holds the local, its name, its type, and the field path from the value. The checker records each field pattern's read type at its span, by the rule it already uses for a name bound inside a grounded or uncertain record. The path's intermediate types are recorded too, so no later stage re-derives a field's type. A grounded record's field is grounded by the checker's rule, and the path carries that type as the checker gave it.
 2. **Native code lowers it as plain bindings.** It evaluates the value once into a local it owns. Each binding is then a chain of field reads with the recorded types, bound as a `let` binds, so the existing ownership pass retains and releases them as it does for `x = d.refund`. The temporary is released when it falls out of use.
 3. **The interpreter keeps its own path.** It binds through the pattern machinery `match` uses. A test runs the same programs on both engines and compares their output, so the two cannot drift silently. Moving the interpreter onto the recorded bindings too would leave one implementation. That is left to its owner and is not needed for this slice.
 
@@ -54,6 +55,6 @@ No program's answer changes on the interpreter. A program `corvid build` refused
 
 ## Slices
 
-1. One slice, on both engines: the recorded bindings (front end), native lowering, and removal of the refusal. One test runs programs with a flat record, a nested record, `_` and `..`, `name @ pattern`, a grounded record, and a destructured name used after the value is reassigned. Each runs on both engines and the outputs are compared.
+1. One slice, on both engines: the recorded bindings (front end), native lowering, and removal of the refusal. One test runs programs with a flat record, a field that is itself a record taken apart in turn, a field whose type is a choice under a new name, `..`, a name that shadows an outer one of another type, names used after the value is rebound, a loop, and a grounded record. Each runs on both engines, the outputs are compared, and the built binary must release everything it made.
 
 The front end's part (`corvid-ir/src/lower.rs` and the IR type) is in the other session's area. That session is asked before it is built.
