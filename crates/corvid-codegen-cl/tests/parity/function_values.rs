@@ -353,3 +353,13 @@ fn a_lambda_bound_without_its_type_reads_a_name_bound_before_its_call() {
         true,
     );
 }
+
+/// A lambda bound to a name with no type written, called with what a
+/// `calc` and an `agent` answer, on both tiers.
+#[test]
+fn a_lambda_bound_without_its_type_reads_what_a_call_answers() {
+    assert_parity_bool(
+        "calc greeting() -> String:\n    return \"a\" + \"b\"\n\nagent measure(word: String) -> Int:\n    return word.length()\n\nagent main() -> Bool:\n    mark = \"!\" + \"\"\n    loud = text -> text + mark\n    twice = n -> n * 2\n    return loud(greeting()) == \"ab!\" and twice(measure(greeting())) == 4\n",
+        true,
+    );
+}

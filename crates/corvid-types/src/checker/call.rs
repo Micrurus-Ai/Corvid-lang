@@ -493,9 +493,40 @@ impl<'a> Checker<'a> {
         self.bump_effect(WeakEffect::ToolCall);
         self.bump_effect(WeakEffect::Llm);
         self.bump_effect(WeakEffect::Approve);
+        self.agent_answer_type(agent)
+    }
+
+    /// The type a call of `agent` has: its declared answer, with what its
+    /// effect row adds. It reads nothing from the call's arguments.
+    fn agent_answer_type(&mut self, agent: &corvid_ast::AgentDecl) -> Type {
         let ret = self.type_ref_to_type(&agent.return_ty);
         let ret = self.ground_if_effect_grounded(&agent.effect_row, ret, self.registry);
         self.taint_if_effect_untrusted(&agent.effect_row, ret, self.registry)
+    }
+
+    /// The type a call of the declaration `def_id` has, when it is known
+    /// without checking the call's arguments: an `agent`'s or a `calc`'s
+    /// declared answer, the same type `check_call` gives the call. `None`
+    /// for anything else, whose type may depend on its arguments (a
+    /// prompt's answer is tainted by a tainted argument) or is not read
+    /// here yet. Resolving the declared type again says nothing: its
+    /// diagnostics are said where the declaration is checked.
+    pub(super) fn call_type_known_without_its_arguments(&mut self, def_id: DefId) -> Option<Type> {
+        let (errors, warnings) = (self.errors.len(), self.warnings.len());
+        let ty = match self.symbols.get(def_id).kind {
+            DeclKind::Agent => {
+                let agent = *self.agents_by_id.get(&def_id)?;
+                Some(self.agent_answer_type(agent))
+            }
+            DeclKind::Fn => {
+                let f = *self.fns_by_id.get(&def_id)?;
+                Some(self.type_ref_to_type(&f.return_ty))
+            }
+            _ => None,
+        };
+        self.errors.truncate(errors);
+        self.warnings.truncate(warnings);
+        ty
     }
 
     /// The first approval-requiring tool or operation that the agent

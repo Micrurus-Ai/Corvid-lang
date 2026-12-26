@@ -439,8 +439,9 @@ pub(crate) fn cmd_serve(
     // while advertising an empty or stale machine-readable contract.
     // The source already compiled to IR, so a failure here is an internal
     // pipeline disagreement and is deliberately fatal.
-    let generated_at =
-        std::env::var("CORVID_BUILD_DATE").unwrap_or_else(|_| "unknown".to_string());
+    // Made once, here, so every answer carries the same time: when this
+    // contract was made from the source (`SOURCE_DATE_EPOCH` when set).
+    let generated_at = corvid_driver::contract_generated_at().map_err(|refused| anyhow::anyhow!("{refused}"))?;
     // The contract's cost bounds are priced as this runtime charges a call:
     // its effective prices, the `corvid.toml` override included, and its
     // default model (model prices MP-4b).
