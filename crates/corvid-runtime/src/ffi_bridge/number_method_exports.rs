@@ -96,7 +96,7 @@ mod tree_tests {
         );
         // Both sides fail: the left one runs first.
         let said = first_float_fault("l0 l1 *:4 l2 l3 /:4 +:4", &[1e308, 10.0, 1.0, 0.0]).unwrap();
-        assert!(said.0.starts_with("Float overflow: `1e308 * 10.0`"), "{said:?}");
+        assert!(said.0.starts_with("Float overflow: `1.0e308 * 10.0`"), "{said:?}");
         // An infinity made and then divided away is still found.
         assert_eq!(
             first_float_fault("l0 l1 l2 /:2 /:2", &[1.0, 1.0, 0.0]),

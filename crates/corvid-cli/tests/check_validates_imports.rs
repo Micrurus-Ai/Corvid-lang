@@ -476,7 +476,7 @@ agent main() -> Bool:
             let out = Command::new(env!("CARGO_BIN_EXE_corvid"))
                 .args(["run", "--target", target]).arg(&main).output().unwrap();
             let message = String::from_utf8_lossy(&out.stderr);
-            assert!(!out.status.success() && message.contains("within Int range"), "{target} {expression}: {message}");
+            assert!(!out.status.success() && message.contains("a Float outside the Int range, or not a finite number, cannot become an Int"), "{target} {expression}: {message}");
         }
     }
     // An infinity or a NaN no longer reaches a conversion: squaring past
