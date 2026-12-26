@@ -311,13 +311,20 @@ impl<'a> Checker<'a> {
             return self.model_type_ref(alias, loaded, name, span);
         }
         let Some(modules) = self.module_resolution else {
-            self.errors.push(TypeError::new(
+            // Checked alone, an alias the file imports may name a real
+            // type in a module that was not read. An alias the file never
+            // imports names nothing, read or not, and is told so.
+            let kind = if self.file_imports_alias(alias) {
                 TypeErrorKind::ImportsNotLoaded {
                     alias: alias.to_string(),
                     name: name.to_string(),
-                },
-                span,
-            ));
+                }
+            } else {
+                TypeErrorKind::UnknownImportAlias {
+                    alias: alias.to_string(),
+                }
+            };
+            self.errors.push(TypeError::new(kind, span));
             return Type::Unknown;
         };
 
@@ -364,6 +371,13 @@ impl<'a> Checker<'a> {
                 Type::Unknown
             }
         }
+    }
+
+    /// Whether this file has an `import ... as alias`.
+    fn file_imports_alias(&self, alias: &str) -> bool {
+        self.symbols
+            .lookup_def(alias)
+            .is_some_and(|id| self.symbols.get(id).kind == corvid_resolve::DeclKind::Import)
     }
 
     /// The type a public type declared in another module stands for.

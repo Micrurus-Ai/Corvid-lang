@@ -7997,6 +7997,24 @@ agent uses_qualified(r: policy.Receipt) -> String:
     assert!(message.contains("without the modules it imports"), "{message}");
 }
 
+#[test]
+fn a_qualified_type_with_an_alias_never_imported_says_so_when_checked_alone() {
+    // No module was read, but `other` is not imported at all, so reading
+    // modules would not help: the error names the missing import.
+    let src = "calc total(a: other.Amount) -> Int:\n    return 0\n";
+    let tokens = lex(src).expect("lex failed");
+    let (file, perr) = parse_file(&tokens);
+    assert!(perr.is_empty(), "parse errors: {perr:?}");
+    let resolved = resolve(&file);
+    assert!(resolved.errors.is_empty(), "the resolver leaves the alias to the checker: {:?}", resolved.errors);
+    let checked = typecheck(&file, &resolved);
+    let kinds: Vec<_> = checked.errors.iter().map(|e| &e.kind).collect();
+    assert!(
+        matches!(kinds.as_slice(), [TypeErrorKind::UnknownImportAlias { alias }] if alias == "other"),
+        "{kinds:?}"
+    );
+}
+
 // ---------------------------------------------------------------
 // Phase 35-B: tagging-coverage smoke tests.
 //
