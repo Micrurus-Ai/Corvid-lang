@@ -1673,19 +1673,16 @@ calc run(f: (Map<Float, Int>) -> Int) -> Int:
 
     /// A lambda bound to a name with no type written, whose parameter's
     /// type the checker cannot fix from its calls (here a call's argument
-    /// is a call), has no types native code can read; the refusal says
+    /// is a sum), has no types native code can read; the refusal says
     /// what to write. Before, it named the type as
     /// `(<unknown>) -> <unknown>`.
     #[test]
     fn a_lambda_bound_without_a_type_is_refused_saying_what_to_write() {
         let ir = crate::compile_to_ir(r#"
-calc greeting() -> String:
-    return "a"
-
 agent main() -> String:
     mark = "!"
     loud = text -> text + mark
-    return loud(greeting())
+    return loud(mark + "a")
 "#).expect("a valid program");
         let refused = native_ability(&ir).expect_err("the lambda's types are not written").to_string();
         assert_eq!(
@@ -2348,6 +2345,22 @@ agent main() -> String:
     loud = text -> text + mark
     word = "b"
     return loud(word)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A lambda bound to a name with no type written, called with what a
+    /// `calc` answers, is native: the call's declared answer fixes it.
+    #[test]
+    fn a_lambda_bound_without_a_type_is_native_when_a_call_answer_fixes_it() {
+        let ir = crate::compile_to_ir(r#"
+calc greeting() -> String:
+    return "a"
+
+agent main() -> String:
+    mark = "!"
+    loud = text -> text + mark
+    return loud(greeting())
 "#).expect("a valid program");
         assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
     }
