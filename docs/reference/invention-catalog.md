@@ -1348,7 +1348,7 @@ corvid generate frontend --framework react
 corvid dev                                # a universal, contract-driven console
 ```
 
-A running `corvid serve` also advertises its own surface at `/.well-known/corvid` and `/openapi.json`.
+A running `corvid serve`, and a server `corvid build --target=server` made, also advertise their own surface at `/.well-known/corvid` and `/openapi.json`, with costs priced as each charges.
 
 Spec: [Application Surface](../../docs/reference/inventions.md#the-application-surface)
 Tour: `corvid tour --topic application-surface`
