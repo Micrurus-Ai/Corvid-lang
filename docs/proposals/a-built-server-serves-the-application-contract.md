@@ -1,6 +1,6 @@
 # A built server serves the Application Contract at `/.well-known/corvid`
 
-Status: proposed 2026-12-26. Market-readiness item 348.
+Status: built 2026-12-26. Market-readiness item 348. Both slices are built.
 
 ## What is missing
 
