@@ -118,6 +118,7 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
             route.response_media_type.as_deref().unwrap_or("application/json"),
             &route.response_type,
             route.returned_error_status,
+            route.returned_error_status_by_case.as_ref(),
         );
         if operation.contains_key("requestBody") || operation.contains_key("parameters") {
             add_input_refusal(&mut responses);
@@ -333,6 +334,7 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> 
         "application/json",
         &action.callable.output_type,
         action.returned_error_status,
+        action.returned_error_status_by_case.as_ref(),
     );
     add_input_refusal(&mut responses);
     let mut operation = Map::new();
@@ -680,13 +682,16 @@ fn body_type_has_upload(body: &str, contract: &ApplicationContract) -> bool {
 /// case, `{"tag": "ok", "ok": T}`, and the error's status only its `Err`
 /// case, `{"tag": "err", "err": E}`, the bodies the servers send.
 ///
-/// A variant's `@status(code)` is not listed: no server answers with it.
+/// A case of the error type that names its own status
+/// (`returned_error_status_by_case`) is listed under that status too, with
+/// the same `Err` schema: a caller tells the cases apart by the body.
 fn add_answers(
     responses: &mut Map<String, Value>,
     success: &str,
     media_type: &str,
     response_type: &str,
     returned_error_status: Option<u16>,
+    returned_error_status_by_case: Option<&std::collections::BTreeMap<String, u16>>,
 ) {
     let declared = TypeName::parse(response_type);
     let split = returned_error_status.is_some() && declared.head == "Result" && declared.args.len() == 2;
@@ -701,12 +706,21 @@ fn add_answers(
         "200".into(),
         json!({ "description": success, "content": { media_type: { "schema": case(0, "ok") } } }),
     );
-    if let Some(status) = returned_error_status {
-        let description = if status == crate::action_status::CONFLICT {
-            "A conflict: the stored row had moved on. The body is the `Err` it returned."
-        } else {
-            "It refused: the body is the `Err` it returned."
-        };
+    let Some(status) = returned_error_status else { return };
+    let default = if status == crate::action_status::CONFLICT {
+        "A conflict: the stored row had moved on. The body is the `Err` it returned.".to_string()
+    } else {
+        "It refused: the body is the `Err` it returned.".to_string()
+    };
+    let mut descriptions = std::collections::BTreeMap::from([(status, default)]);
+    for (name, case_status) in returned_error_status_by_case.into_iter().flatten() {
+        let named = format!("`{name}`");
+        descriptions
+            .entry(*case_status)
+            .and_modify(|description| description.push_str(&format!(" Or it returned the case {named}.")))
+            .or_insert_with(|| format!("It returned the case {named}: the body is the `Err` it returned."));
+    }
+    for (status, description) in descriptions {
         responses.insert(
             status.to_string(),
             json!({ "description": description, "content": { "application/json": { "schema": case(1, "err") } } }),
@@ -912,6 +926,29 @@ server board:
         assert!(ping.get("422").is_none() && ping.get("409").is_none(), "an action that cannot return an error lists neither: {ping}");
         assert_eq!(ping["200"]["content"]["application/json"]["schema"]["type"], "string", "{ping}");
         assert!(openapi["paths"]["/count"]["get"]["responses"].get("422").is_none());
+    }
+
+    #[test]
+    fn a_case_that_names_its_status_is_listed_under_it_with_the_errors_body() {
+        let mut contract = crate::sdk_gen::tests::contract_for(RETURNS_AN_ERROR);
+        let refund = contract.actions.iter_mut().find(|a| a.callable.name == "refund").unwrap();
+        refund.returned_error_status_by_case = Some(std::collections::BTreeMap::from([
+            ("PaymentNotFound".to_string(), 404),
+            ("Expired".to_string(), 400),
+            ("Gone".to_string(), 404),
+        ]));
+        let openapi = emit_openapi(&contract);
+        let refund = &openapi["paths"]["/actions/refund"]["post"]["responses"];
+        let err = |status: &str| refund[status]["content"]["application/json"]["schema"]["properties"]["err"]["$ref"].clone();
+        assert_eq!(err("404"), "#/components/schemas/RefundError", "{refund}");
+        assert_eq!(err("422"), "#/components/schemas/RefundError", "a case with no status of its own keeps 422: {refund}");
+        let not_found = refund["404"]["description"].as_str().unwrap();
+        assert!(not_found.contains("`Gone`") && not_found.contains("`PaymentNotFound`"), "{refund}");
+        // A case that names 400 shares it with a request refused before the
+        // action ran: both bodies are listed, and told apart by their shape.
+        let bad = &refund["400"]["content"]["application/json"]["schema"]["anyOf"];
+        assert_eq!(bad[0]["properties"]["err"]["$ref"], "#/components/schemas/RefundError", "{refund}");
+        assert_eq!(bad[1], input_refusal_schema(), "{refund}");
     }
 
     #[test]

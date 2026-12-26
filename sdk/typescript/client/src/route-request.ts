@@ -11,9 +11,25 @@ export interface RouteShape {
   /** Optional for callers using the original routeStream overload. */
   readonly response?: "json" | "html" | "stream";
   /** The status a returned `Err` is answered with (`422`, or `409` for a
-   * conflict), when the route declares a `Result`: that answer resolves to
-   * the `Err`, not a thrown `CorvidError`. */
-  readonly returnedErrorStatus?: number;
+   * conflict), or every status when a case of the error names its own,
+   * when the route declares a `Result`: such an answer whose body is an
+   * `Err` resolves to it, not a thrown `CorvidError`. */
+  readonly returnedErrorStatus?: ReturnedErrorStatus;
+}
+
+/** The status, or the statuses, a returned `Err` is answered with. */
+export type ReturnedErrorStatus = number | readonly number[];
+
+/**
+ * Whether an answer is a returned `Err`: its status is one the contract
+ * lists for it and its body is `{"tag": "err", ...}`. The body decides it,
+ * so a case answered `422` is never taken for an input refused before the
+ * action ran, which is also `422` but has another shape.
+ */
+export function isReturnedError(status: number, body: unknown, returned: ReturnedErrorStatus | undefined): boolean {
+  if (returned === undefined) return false;
+  const listed = typeof returned === "number" ? returned === status : returned.includes(status);
+  return listed && body !== null && typeof body === "object" && (body as { tag?: unknown }).tag === "err" && "err" in body;
 }
 
 export function multipartFile(file: File): FormData {

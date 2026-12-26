@@ -76,6 +76,16 @@ pub fn of_returned_error(declared_return: &Type, cases: &CasesOf<'_>) -> Option<
     Some(ReturnedErrorStatus { status, by_case })
 }
 
+/// Every status the contract says a returned `Err` may be answered with,
+/// lowest first: its `returned_error_status` and each case's own. Empty
+/// when nothing can return an `Err`. The generated clients read a typed
+/// `Err` from the body for exactly these.
+pub fn listed_statuses(status: Option<u16>, by_case: Option<&BTreeMap<String, u16>>) -> Vec<u16> {
+    let Some(status) = status else { return Vec::new() };
+    let answered = ReturnedErrorStatus { status, by_case: by_case.cloned().unwrap_or_default() };
+    answered.statuses().into_iter().collect()
+}
+
 /// Whether `status` is one a returned error is answered with. A caller
 /// that reads a typed `Err` from the body does so for these.
 pub fn is_of_a_returned_error(status: u16) -> bool {
@@ -151,6 +161,14 @@ mod tests {
         let declared = result(Type::Struct(DefId(7)));
         let answered = of_returned_error(&declared, &|_| vec![("Banned".into(), None)]).unwrap();
         assert_eq!(answered, ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new() });
+    }
+
+    #[test]
+    fn the_contract_lists_each_status_once_lowest_first() {
+        let by_case = BTreeMap::from([("NotFound".to_string(), 404), ("Down".to_string(), 503), ("Again".to_string(), 422)]);
+        assert_eq!(super::listed_statuses(Some(422), Some(&by_case)), vec![404, 422, 503]);
+        assert_eq!(super::listed_statuses(Some(409), None), vec![409]);
+        assert!(super::listed_statuses(None, Some(&by_case)).is_empty());
     }
 
     #[test]

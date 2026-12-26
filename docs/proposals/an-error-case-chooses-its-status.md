@@ -1,6 +1,6 @@
 # An error case chooses its status
 
-**Status:** slice 1 in part built 2026-12-26 (see "What slice 1 built"). Readiness item 340.
+**Status:** slice 1 built 2026-12-26 (see "What slice 1 built"). Readiness item 340.
 
 ## What is missing
 
@@ -95,7 +95,8 @@ Nothing may disagree partway through, so the readers learn the statuses before a
 - A lowered case (`IrEnumVariant`) carries its status, and the plan a built program carries keeps it, so native code can build its table in slice 2.
 - The contract has `returned_error_status_by_case`. **It stays absent until slice 2**, and the contract reads no case's status yet. Listing `404` while both servers answer `422` would be a claim before it is built, and a client would wait for a status that never comes. So the contract, `corvid serve` and a built server all switch to reading the cases in slice 2, together. That puts the switch for every reader in one change, which keeps "nothing may disagree partway through" without relying on the order of pull requests.
 - The checker refuses a status a case may not name (E0749). W0703 stays for a status in the range.
-- **Not yet:** OpenAPI listing each status, and the TypeScript and Python clients reading a typed `Err` for each. Both are pc's files. The changes are written and offered to pc, and they must land before slice 2.
+- OpenAPI lists each status in `returned_error_status_by_case` with the `Err` schema. A case that names `400` shares that response with an input refused before the action ran, through `anyOf`.
+- The TypeScript and Python clients are given every listed status (`action_status::listed_statuses`). They are given one number when there is one, so a program without `@status` is generated as before, and a list or a tuple otherwise. They take an answer as the typed `Err` only when its body is `{"tag": "err", ...}`, so a case that names `422` is never confused with a refused input. These are pc's files, changed with the owner's go-ahead while pc was offline.
 
 ## Native code
 
