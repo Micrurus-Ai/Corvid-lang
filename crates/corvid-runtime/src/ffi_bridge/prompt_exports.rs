@@ -397,6 +397,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // 1 for a stream of typed items answered whole: the reply is
     // `{"items": [...]}`, read as its list, as on the interpreter.
     items_answer: i64,
+    // The functions the model may call, as rows of
+    // `prompt_functions_native`'s table, and how many; none for a prompt
+    // that takes no function.
+    functions: *const i64,
+    function_count: i64,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
@@ -602,7 +607,61 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let reply_confidence;
         let reply_calibration;
         let reply_usage;
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling) {
+        // A prompt that takes functions holds its first attempt as a
+        // conversation, in which the model may call them, through the one
+        // loop both engines run; a repair retry is an ordinary call, sent
+        // without them, as on the interpreter.
+        let asked = if attempt == 0 && function_count > 0 {
+            let request = crate::llm::LlmRequest {
+                prompt: prompt_name.clone(),
+                model: model.clone(),
+                rendered: attempt_rendered.clone(),
+                args: llm_args.clone(),
+                output_schema: schema.clone(),
+                sampling,
+                messages: attempt_messages.to_vec(),
+                cache_point,
+                declared_in: None,
+            };
+            let read = unsafe {
+                super::prompt_functions_native::NativeFunctions::read(state, &model, declared, functions, function_count)
+            };
+            let mut called = match read {
+                Ok(called) => called,
+                Err(nameless) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    return fail(prompt_failure(&prompt_name, &nameless), None, payload);
+                }
+            };
+            let runtime = state.corvid_runtime();
+            // The span names a conversation only in a durable job's journal,
+            // which native code refuses until journals are named alike.
+            let span = (0, 0);
+            match crate::prompt_functions::converse_blocking(&runtime, &request, &model, batch != 0, span, &mut called, |conversation| {
+                super::outage::within_deadline(&state.tokio_handle(), conversation.ask())
+            }) {
+                Ok(response) => Ok(response),
+                Err(crate::prompt_functions::ConversationStop::Runtime(e)) => Err(e),
+                Err(crate::prompt_functions::ConversationStop::Refused(message)) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    return fail(super::prompt_functions_native::refused(&prompt_name, &message), None, payload);
+                }
+                Err(crate::prompt_functions::ConversationStop::Engine(super::prompt_functions_native::NativeStop::Charge(e))) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    return fail(prompt_failure(&prompt_name, &e), None, payload);
+                }
+                // The function's own failure is already held for the
+                // program, or has stopped it.
+                Err(crate::prompt_functions::ConversationStop::Engine(super::prompt_functions_native::NativeStop::FunctionFailed)) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    unsafe { payload.write(0) };
+                    return 0;
+                }
+            }
+        } else {
+            call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling)
+        };
+        let reply = match asked {
             Ok(response) => {
                 reply_confidence = response.confidence.unwrap_or(1.0);
                 reply_calibration = response.calibration;
@@ -810,7 +869,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
 /// A price that cannot be read (a catalog error, or a cost past an exact
 /// amount) is an error, never taken as unpriced: an embedded library
 /// cannot refuse to start, so the call fails with it instead.
-fn charge_declared_when_unpriced(
+pub(super) fn charge_declared_when_unpriced(
     state: &super::state::BridgeState,
     model: &str,
     declared: corvid_decimal::Decimal,

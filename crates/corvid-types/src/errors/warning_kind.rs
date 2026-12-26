@@ -63,6 +63,13 @@ pub enum TypeWarningKind {
     /// own leaves a screen reader to guess the voice. A warning, not an
     /// error, for the period `docs/stability.md` gives.
     PagesSayNoLanguage { server: String },
+    /// An error variant written with `@status(code)`. No server answers a
+    /// returned error with that status yet: both answer it with the status
+    /// every returned error gets, so an author who wrote `@status(404)`
+    /// would otherwise believe callers see a `404`. A warning, not an
+    /// error, for the period `docs/stability.md` gives; it goes away when
+    /// the servers answer `@status`.
+    VariantStatusNotAnswered { type_name: String, variant: String, status: u64, answered: u16 },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -93,6 +100,12 @@ pub enum TypeWarningKind {
     /// reach: the one it names, or, when it names its server only when it
     /// runs (`named_at_run_time`), every server corvid.toml does not trust.
     UntrustedMcpCallWithoutApproval { subject: String, servers: Vec<String>, named_at_run_time: bool, tool: Option<String> },
+    /// An effect declared `reversible: false` that does not say who may
+    /// perform it (`trust:`). Until it does, it runs with nobody asked, as
+    /// before. A warning for the period `docs/stability.md` gives, then an
+    /// error: who may do what cannot be undone is an access decision, so it
+    /// is declared, never assumed.
+    IrreversibleEffectWithoutTrust { effect: String },
 }
 
 impl TypeWarningKind {
@@ -114,10 +127,12 @@ impl TypeWarningKind {
             Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
+            Self::VariantStatusNotAnswered { .. } => "W0703",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
             Self::ReviewerRuleMissing { .. } => "W0102",
             Self::UntrustedMcpCallWithoutApproval { .. } => "W0103",
+            Self::IrreversibleEffectWithoutTrust { .. } => "W0104",
         }
     }
 }
@@ -128,7 +143,7 @@ impl TypeWarningKind {
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -209,8 +224,14 @@ impl TypeWarningKind {
                     )
                 }
             }
+            Self::IrreversibleEffectWithoutTrust { effect } => format!(
+                "the effect `{effect}` cannot be undone (`reversible: false`) and does not say who may perform it, so any tool or agent that uses it runs it with nobody asked"
+            ),
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
+            ),
+            Self::VariantStatusNotAnswered { type_name, variant, status, answered } => format!(
+                "no server answers with `@status({status})` yet: a route or action that returns `{type_name}.{variant}` as its error is answered {answered}, not {status}"
             ),
             Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
                 let amount = amount.as_ref().map_or_else(|| "this amount".to_string(), |amount| format!("`{amount}`"));
@@ -280,9 +301,15 @@ impl TypeWarningKind {
                     "add `@approval(role: \"...\", risk: \"...\", data: \"...\", expires_ms: N, max_cost_usd: $N, irreversible: true|false)` before it, so a reviewer can approve the call; or, {trust}. This compiles for now and will stop compiling in a later release"
                 ))
             }
+            Self::IrreversibleEffectWithoutTrust { effect } => Some(format!(
+                "add one line to `effect {effect}`: `trust: human_required` (a person approves each call, with `approve`), `trust: supervisor_required` (a supervisor approves), or `trust: autonomous` (it runs with nobody asked). This compiles for now and stops compiling in a release on or after 2027-06-25"
+            )),
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),
+            Self::VariantStatusNotAnswered { answered, .. } => Some(format!(
+                "a caller tells which error it was from the answer's body, `{{\"tag\": \"err\", \"err\": ...}}`, which is sent with {answered}. The application contract keeps the `@status`, so it takes effect when servers answer it; remove it if you do not want that"
+            )),
             Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
                 let amount = amount.clone().unwrap_or_else(|| "(...)".to_string());
                 Some(match digits {

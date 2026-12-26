@@ -129,7 +129,15 @@ pub enum NotNativeReason {
     /// A lambda whose parameter or result types the program does not say:
     /// one bound to a name with no type written.
     LambdaTypeNotWritten,
-    PromptToolsRequireInterpreter,
+    /// A function-calling prompt native code does not run yet, and why
+    /// (`corvid_codegen_cl::prompt_functions_support`).
+    PromptFunctionNotNative { why: String },
+    /// A local given a value of another type where which binding a later
+    /// read sees depends on the path the run took, with the code
+    /// generator's own words (`corvid_codegen_cl::retyped_locals`).
+    RetypedLocal {
+        message: String,
+    },
     /// A map native code does not hold; `why` names its type and the part
     /// not held (`corvid_codegen_cl::native_map_refusal`).
     UnsupportedMap { why: String },
@@ -267,7 +275,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::UnsupportedMatch { why } => write!(f, "program has {why}; it runs on the interpreter (`corvid run --target interp`)"),
             Self::UnsupportedEquality => write!(f, "comparison of these value types requires the interpreter"),
-            Self::PromptToolsRequireInterpreter => write!(f, "prompt function arguments require the interpreter"),
+            Self::PromptFunctionNotNative { why } => write!(f, "{why}; the auto-dispatcher runs the interpreter tier"),
             Self::PromptTypeNotNative { name, type_name } => write!(
                 f,
                 "prompt `{name}` sends or reads a `{type_name}`, which has no native JSON form; the auto-dispatcher runs the interpreter tier"
@@ -281,6 +289,7 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
             ),
+            Self::RetypedLocal { message } => write!(f, "{message}"),
             Self::PlaceAssignmentNotNative => {
                 write!(f, "program uses place assignment (`x.field = v` / `xs[i] = v` / compound `op=`) - runs on the interpreter only; the auto-dispatcher runs the interpreter tier")
             }
@@ -614,6 +623,14 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             corvid_codegen_cl::WrittenIn::Declaration(name) => *place.declaration.borrow_mut() = Some(name.clone()),
         }
     };
+    // A local bound again with a value of another type is renamed by the
+    // code generator; where it cannot be, its own check says so here, so
+    // the scan and the lowering cannot disagree.
+    if let Some(refused) = corvid_codegen_cl::retyped_locals::refusal(ir) {
+        place.span.set(Some(refused.span));
+        *place.agent.borrow_mut() = Some(refused.agent.clone());
+        return Err(NotNativeReason::RetypedLocal { message: refused.message() });
+    }
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
         found_at(&found);
         return Err(NotNativeReason::GroundedNumber { found: found.found });
@@ -1142,8 +1159,14 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 IrCallKind::Tool { def_id, .. } if !user_tool_is_native(*def_id, context) => {
                     return Err(NotNativeReason::ToolTypeNotNative { name: callee_name.clone() })
                 }
-                IrCallKind::Prompt { .. } if args.iter().any(|arg| matches!(arg.ty, Type::Function { .. })) => {
-                    return Err(NotNativeReason::PromptToolsRequireInterpreter);
+                // A prompt the model may call functions through runs the
+                // runtime's one conversation on both engines; native code
+                // asks codegen's own rule which calls it builds.
+                IrCallKind::Prompt { def_id, .. }
+                    if prompt_function_refusal(*def_id, context).is_some() =>
+                {
+                    let why = prompt_function_refusal(*def_id, context).expect("checked above");
+                    return Err(NotNativeReason::PromptFunctionNotNative { why });
                 }
                 // A prompt clause native code does not honour sends the
                 // program to the interpreter, by name, never degraded.
@@ -1181,7 +1204,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     // A stream of text is read piece by piece, as text.
                     let reply = corvid_codegen_cl::native_stream_item(&expr.ty).cloned().unwrap_or_else(|| shown(&expr.ty));
                     let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
-                        args.iter().map(|arg| shown(&arg.ty)).find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
+                        // A function is given to the model as a definition,
+                        // not as data; the rule above decided it.
+                        args.iter()
+                            .filter(|arg| !matches!(arg.ty, Type::Function { .. }))
+                            .map(|arg| shown(&arg.ty))
+                            .find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
                     });
                     if let Some(ty) = refused {
                         return Err(NotNativeReason::PromptTypeNotNative {
@@ -1353,6 +1381,13 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             Err(NotNativeReason::HumanBoundaryNotNative)
         }
     }
+}
+
+/// Why native code does not run this function-calling prompt call, if it
+/// does not.
+fn prompt_function_refusal(def_id: corvid_resolve::DefId, context: ScanContext<'_>) -> Option<String> {
+    let prompt = context.prompts.iter().find(|prompt| prompt.id == def_id)?;
+    corvid_codegen_cl::prompt_functions_support::prompt_functions_refusal(prompt, context.types)
 }
 
 #[cfg(test)]
@@ -1659,9 +1694,155 @@ agent main() -> String:
         );
     }
 
+    /// A local bound again with a value of another type in its own block
+    /// is native: the second binding is a local of its own.
+    #[test]
+    fn a_local_bound_again_with_another_type_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Bool:
+    word = 1
+    word = "a" + "b"
+    return word == "ab"
+"#).expect("a valid program");
+        native_ability(&ir).expect("a rebinding in the local's own block is native");
+    }
+
+    /// A `None` filled in inside a branch and read after it is one local,
+    /// as it always was: the two bindings are one type to the checker.
+    #[test]
+    fn a_none_filled_in_inside_a_branch_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> Int:
+    found = None
+    if flag:
+        found = Some(41)
+    return found.unwrap_or(0)
+"#).expect("a valid program");
+        native_ability(&ir).expect("filling in a `None` is not another type");
+    }
+
+    /// The checker's error for `source`: its code and sentence.
+    fn checker_refusal(source: &str) -> (&'static str, String) {
+        let refused = crate::compile_to_ir(source).expect_err("the checker refuses it");
+        let first = refused.first().expect("one error");
+        (first.code, first.message.clone())
+    }
+
+    /// A local bound before a branch and given another type inside it is
+    /// refused by the checker, before native code is asked: which binding
+    /// the read after the branch sees depends on the path.
+    #[test]
+    fn a_local_retyped_in_a_branch_and_read_after_it_is_refused_by_the_checker() {
+        assert_eq!(
+            checker_refusal(
+                r#"
+agent main(flag: Bool) -> String:
+    word = 1
+    if flag:
+        word = "a" + "b"
+    return word
+"#
+            ),
+            ("E0271", "`word` holds `Int`, and inside this `if` it would hold `String`".to_string())
+        );
+    }
+
+    /// A local bound before a loop and given another type inside it is
+    /// refused by the checker: the loop's next pass would read the other
+    /// type.
+    #[test]
+    fn a_local_retyped_inside_a_loop_is_refused_by_the_checker() {
+        assert_eq!(
+            checker_refusal(
+                r#"
+agent main() -> Int:
+    total = 0
+    word = 1
+    for n in [1, 2]:
+        total = total + n
+        word = "x"
+    return total
+"#
+            ),
+            ("E0271", "`word` holds `Int`, and inside this `for` loop it would hold `String`".to_string())
+        );
+    }
+
+    /// A local first bound inside a branch, given another type there and
+    /// read after the branch, checks: on every path it holds the `String`
+    /// or nothing. Native code names the new binding only inside the
+    /// branch, so it refuses the read after it by name.
+    #[test]
+    fn a_local_first_bound_and_retyped_in_a_branch_then_read_after_it_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> Int:
+    if flag:
+        word = 1
+        word = "ab"
+    else:
+        word = "c"
+    return word.length()
+"#).expect("a valid program");
+        let refused = native_ability(&ir).expect_err("the read after the branch names the first binding").to_string();
+        assert_eq!(
+            refused,
+            "program gives `word` a value of another type inside a branch and reads it after the branch, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
+        );
+    }
+
     /// A lambda bound to a name with no type written is native when the
     /// checker fixes its parameter's type from its calls: each argument is
     /// a literal or a name already bound.
+    #[test]
+    fn a_lambda_given_to_a_prompt_in_a_return_is_native() {
+        // The call stands under the `UnwrapGrounded` a returned prompt
+        // answer is read through; the lambda is still lifted.
+        let ir = crate::compile_to_ir(r#"
+prompt adder(question: String, add: (Int, Int) -> Int) -> String:
+    """Answer {question}."""
+
+agent main() -> String:
+    return adder("What is 3 and 3?", (a, b) -> a + b)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A function held in a local is given to a prompt in native code: its
+    /// parameters are named by the value, as on the interpreter.
+    #[test]
+    fn a_function_held_in_a_local_given_to_a_prompt_is_native() {
+        let ir = crate::compile_to_ir(r#"
+calc twice(n: Int) -> Int:
+    return n * 2
+
+prompt helper(question: String, f: (Int) -> Int) -> String:
+    """Answer {question}."""
+
+agent main() -> String:
+    g = twice
+    return helper("Double 2?", g)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A function-calling prompt native code cannot run yet is refused by
+    /// name, saying why.
+    #[test]
+    fn a_function_calling_prompt_native_code_cannot_run_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+calc twice(n: Int) -> Int:
+    return n * 2
+
+prompt helper(question: String, f: (Int) -> Int) -> String:
+    """Answer {question} with {f}."""
+
+agent main() -> String:
+    return helper("Double 2?", twice)
+"#).expect("a valid program");
+        let refused = native_ability(&ir).map_err(|refused| refused.to_string()).unwrap_err();
+        assert!(refused.contains("shows its function `f` in its text"), "{refused}");
+    }
+
     #[test]
     fn a_lambda_bound_without_a_type_is_native_when_its_calls_fix_it() {
         let ir = crate::compile_to_ir(r#"
@@ -2155,6 +2336,20 @@ agent main() -> Int:
             let ir = crate::compile_to_ir(&program(annotation)).unwrap_or_else(|e| panic!("{e:#?}"));
             assert_eq!(native_ability(&ir), Ok(()), "{annotation}");
         }
+    }
+
+    /// A lambda bound to a name with no type written is native when a
+    /// name bound after it, before its call, fixes its parameter's type.
+    #[test]
+    fn a_lambda_bound_without_a_type_is_native_when_a_later_name_fixes_it() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    loud = text -> text + mark
+    word = "b"
+    return loud(word)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
     }
 
     /// An agent returning a stream native code does not hold (here, a

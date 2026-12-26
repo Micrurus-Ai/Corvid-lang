@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**235 of 269** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**239 of 273** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -130,6 +130,9 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0268` | `TypeErrorKind::ConstantArithmeticFault` | `Int` arithmetic on constants that can never succeed: `9223372036854775807 + 1`, `total = 10 / 0`. It was found only when the line ran. | Yes |
 | `E0269` | `constant evaluation` | An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range). | Yes |
 | `E0270` | `TypeErrorKind::ExternCNameTaken` | `pub extern "c" agent read(...)`: an exported agent named for a C library function, `main`, or a `corvid_` runtime entry point. Exported under that name, it would replace that function in the host's process. Rename the agent. | Yes |
+| `E0271` | `TypeErrorKind::LocalChangesTypeInBlock` | A name that held a value before an `if`, an `else`, a loop or a match arm is given a value of another type inside it. When that block does not run, or stops part way, or on the loop's next pass, the name still holds the first value, so code reading it as the new type would get the old one. Inside such a block such a name keeps its type; the new value takes a new name. Outside every block, and for a name first bound inside the block in that block's own straight-line code, binding a name again to another type is allowed, since nothing can skip the first binding. | Yes |
+| `E0272` | `TypeErrorKind::LocalTypeDependsOnArm` | A name that the arms of a `match` bind with different types (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after the `match`, or in an arm reached when an earlier arm's guard failed. There it could hold either value. Inside each arm that binds it, the name is that arm's own and has that arm's type. | Yes |
+| `E0273` | `TypeErrorKind::LocalTypeDependsOnLoopExit` | A name first bound in a loop body is read after the loop, and a `break` or `continue` in the body left it holding a value of another type than the body's end gives it. After the loop it could hold either. Bound again after the loop, it holds one type. | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
 
 ## E03xx: Names and imports
@@ -328,6 +331,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0101` | `TypeWarningKind::ReplayUnreachableArm` | A replay arm duplicates an earlier arm's pattern; the later arm can never match. | Yes |
 | `W0102` | `TypeWarningKind::ReviewerRuleMissing` | An entry point behind `@approval` that can reach more than one approval step (an `approve`, or a call the runtime asks a person about: an untrusted MCP server, a confidence-gated tool) and does not say whether one person may approve every step (`reviewers:`). A warning for the period `docs/stability.md` gives, then an error: who may decide is an access decision, so it is declared, never assumed. | Yes |
 | `W0103` | `TypeWarningKind::UntrustedMcpCallWithoutApproval` | An entry point with no `@approval` that can reach a call to an MCP server `corvid.toml` does not trust. The runtime asks a person to approve each such call, and with no approval policy nobody can, so every call is refused when it runs. A warning for the period `docs/stability.md` gives, since such a program compiled before, then an error. `servers` are the untrusted servers the call can reach: the one it names, or, when it names its server only when it runs (`named_at_run_time`), every server corvid.toml does not trust. | Yes |
+| `W0104` | `TypeWarningKind::IrreversibleEffectWithoutTrust` | An effect declared `reversible: false` that does not say who may perform it (`trust:`). Until it does, it runs with nobody asked, as before. A warning for the period `docs/stability.md` gives, then an error: who may do what cannot be undone is an access decision, so it is declared, never assumed. | Yes |
 
 ## W02xx: Warnings: types
 
@@ -361,6 +365,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true`. Allowed, but never silent: the weakened posture surfaces in review and audit. | Yes |
 | `W0702` | `TypeWarningKind::PagesSayNoLanguage` | A server whose routes answer `html` and that does not say what language its pages are written in, so a page with no `lang` of its own leaves a screen reader to guess the voice. A warning, not an error, for the period `docs/stability.md` gives. | Yes |
+| `W0703` | `TypeWarningKind::VariantStatusNotAnswered` | An error variant written with `@status(code)`. No server answers a returned error with that status yet: both answer it with the status every returned error gets, so an author who wrote `@status(404)` would otherwise believe callers see a `404`. A warning, not an error, for the period `docs/stability.md` gives; it goes away when the servers answer `@status`. | Yes |
 
 ## W09xx: Warnings: streams and schedules
 

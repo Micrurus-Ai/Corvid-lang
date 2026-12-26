@@ -17,13 +17,14 @@ glue**.
   - the **route stream** protocol (`chunk`/`completed`/`failed`, plus
     `interrupted` for a lost connection) that `corvid serve` sends for a
     route or an action returning `Stream<T>`,
-  - typed errors (`CorvidError`, carrying the `@status` code and the
-    parsed error-enum body),
+  - typed errors (`CorvidError`, carrying the status the server answered
+    and the parsed error-enum body),
   - cursor **pagination** (`Page<Item>`, `paginate(...)`).
 - **Generated `types.ts` + `api.ts`** — produced per app by
   `corvid contract ts-client`. `types.ts` is one `interface` per record
   and a discriminated union per sum/error type (with a `…Meta` map for
-  `@status`/`@ui`); `api.ts` is a thin, typed `Api` class with one method
+  `@status`/`@ui`, kept for a page to read: no server answers with
+  `@status` yet, and `corvid check` says so, `W0703`); `api.ts` is a thin, typed `Api` class with one method
   per `action`, delegating to `@corvid-lang/client`. A public agent gets no
   method: a client reaches the backend only through what the source
   declares callable. Nothing cross-cutting is regenerated —

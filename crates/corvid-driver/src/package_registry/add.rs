@@ -6,7 +6,7 @@ use anyhow::{anyhow, Context, Result};
 use semver::Version;
 
 use crate::import_integrity::sha256_hex;
-use crate::modules::summarize_module_source;
+use crate::modules::{summarize_package, PackageFiles};
 use crate::package_lock::{
     load_or_empty_at, lock_path_for_project, remove_packages_by_name, upsert_package,
     write_package_lock, LockedPackage,
@@ -97,15 +97,28 @@ pub(super) fn add_resolved(
             selected.name, selected.version
         )
     })?;
-    let summary = summarize_module_source(&source).map_err(|message| {
-        anyhow!(
-            "package `{}`@{} failed semantic summary build: {message}",
-            selected.name,
-            selected.version
-        )
-    })?;
+    // Made from the package's own files, where the registry serves them,
+    // which is where a program that imports the package loads them from.
+    let package = match summarize_package(&source, PackageFiles::Artifact(&url)) {
+        Ok(package) => package,
+        Err(message) => {
+            return Ok(AddPackageOutcome::Rejected {
+                reason: format!(
+                    "package `{}`@{} cannot be summarised from its own files: {message}",
+                    selected.name, selected.version
+                ),
+            })
+        }
+    };
+    let summary = package.summary.clone();
     let policy = load_package_policy(project_dir)?;
-    if let Some(reason) = package_policy_violation(&summary, &policy, selected.signature.as_deref())
+    let reached_through = |export: &str| {
+        package.approval_reached_through.get(export).map(|(effect, file)| {
+            format!("it reaches effect `{effect}`, which needs a person, through the package's file `{file}`")
+        })
+    };
+    if let Some(reason) =
+        package_policy_violation(&summary, &policy, selected.signature.as_deref(), &reached_through)
     {
         return Ok(AddPackageOutcome::Rejected { reason });
     }

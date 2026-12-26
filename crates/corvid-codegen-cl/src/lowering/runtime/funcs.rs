@@ -608,6 +608,19 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// skip the pre-call retain (via `lower_expr`) AND the post-call
     /// release.
     pub agent_borrow_sigs: HashMap<DefId, Vec<corvid_ir::ParamBorrow>>,
+    /// Each agent's parameter names: a function passed to a prompt is
+    /// described to the model by them, as the interpreter describes it.
+    pub agent_param_names: HashMap<DefId, Vec<String>>,
+    /// Each function value's code, with the names of its parameters: the
+    /// code `callback::create` writes for a lambda or a named function
+    /// used as a value. A prompt that lets its model call a function reads
+    /// the names through the table built from this, by the value's code,
+    /// as the interpreter reads them from the value
+    /// (`docs/proposals/a-built-program-takes-any-function-for-a-prompt.md`).
+    pub function_value_names: std::cell::RefCell<Vec<(FuncId, Vec<String>)>>,
+    /// That table, declared when a prompt first needs it and defined once
+    /// every function is compiled (`prompt_functions::define_names_table`).
+    pub function_names_table: std::cell::Cell<Option<cranelift_module::DataId>>,
     /// Per-function stack maps accumulated by
     /// `define_function_with_stack_maps` at each compile site.
     /// After `module.finish()` this is read by `emit_stack_map_table`

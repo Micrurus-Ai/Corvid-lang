@@ -76,7 +76,7 @@ impl<'a> Metadata<'a> {
             .iter()
             .map(|item| match item {
                 Value::F32(n) => Ok(*n),
-                Value::F64(n) => Ok(*n as f32),
+                Value::F64(n) => crate::tensor::float32_of(*n).map_err(|reason| format!("its `{key}` cannot be read: {reason}")),
                 _ => Err(format!("its `{key}` holds an item that is not a number")),
             })
             .collect()

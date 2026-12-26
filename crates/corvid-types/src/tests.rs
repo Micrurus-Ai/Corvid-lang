@@ -3,6 +3,7 @@ use corvid_resolve::{resolve, ResolveErrorKind};
 use corvid_syntax::{lex, parse_file};
 
 mod regex_methods;
+mod branch_bindings;
 mod builtin_type_names;
 mod expected_type_names;
 mod decimal;
@@ -35,11 +36,13 @@ mod mock_targets;
 mod test_callers;
 mod refusal_pages;
 mod page_language;
+mod variant_status;
 mod exported_agent_names;
 mod approval_step_rules;
 mod runtime_approval_steps;
 mod method_call_effects;
 mod served_questions;
+mod irreversible_effect_trust;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");
@@ -7684,7 +7687,6 @@ fn fake_module_resolution(
         resolved: Arc::new(resolved),
         file: Arc::new(file),
         exports,
-        semantic_summary: corvid_resolve::ModuleSemanticSummary::default(),
         imports: Default::default(),
         method_calls: None,
     };
@@ -8142,43 +8144,11 @@ agent attempt(id: String) -> Grounded<String>:
 
 #[test]
 fn adversarial_source_mutator_import_boundary_underreport_is_tagged() {
-    use corvid_ast::DimensionValue;
-    use corvid_resolve::{AgentSemanticSummary, ExportSemanticSummary, ModuleSemanticSummary};
-    use std::collections::BTreeMap;
-
     let imported = "\
 public agent unsafe_export() -> Bool:
     return true
 ";
-    let mut semantic_summary = ModuleSemanticSummary::default();
-    semantic_summary.exports.insert(
-        "unsafe_export".to_string(),
-        ExportSemanticSummary {
-            name: "unsafe_export".to_string(),
-            kind: corvid_resolve::DeclKind::Agent,
-            effect_names: Vec::new(),
-            deterministic: false,
-            replayable: false,
-            approval_required: false,
-            grounded_source: false,
-            grounded_return: false,
-        },
-    );
-    semantic_summary.agents.insert(
-        "unsafe_export".to_string(),
-        AgentSemanticSummary {
-            name: "unsafe_export".to_string(),
-            deterministic: false,
-            replayable: false,
-            composed_dimensions: BTreeMap::<String, DimensionValue>::new(),
-            violations: Vec::new(),
-            cost: None,
-            approval_required: false,
-            grounded_return: false,
-        },
-    );
-    let modules =
-        module_resolution_from_source("./policy", "policy", imported, semantic_summary, &[]);
+    let modules = module_resolution_from_source("./policy", "policy", imported, &[]);
     let root = "\
 import \"./policy\" requires @deterministic as policy
 
@@ -8205,7 +8175,6 @@ public tool issue_refund(id: String) -> Receipt dangerous
         "./policy",
         "policy",
         imported,
-        corvid_resolve::ModuleSemanticSummary::default(),
         &[("issue_refund", "refund")],
     );
     let root = "\
@@ -8250,7 +8219,6 @@ fn module_resolution_from_source(
     root_import: &str,
     alias: &str,
     source: &str,
-    semantic_summary: corvid_resolve::ModuleSemanticSummary,
     imported_uses: &[(&str, &str)],
 ) -> corvid_resolve::ModuleResolution {
     use corvid_resolve::{collect_public_exports, ImportedUseTarget, ModuleResolution};
@@ -8275,7 +8243,6 @@ fn module_resolution_from_source(
         resolved: Arc::new(resolved),
         file: Arc::new(file),
         exports: exports.clone(),
-        semantic_summary,
         imports: Default::default(),
         method_calls: None,
     };

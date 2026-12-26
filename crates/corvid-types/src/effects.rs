@@ -687,9 +687,9 @@ mod person_question;
 mod trust;
 
 pub(crate) use analyze::{confidence_gated_effect, find_agent, find_tool, imported_callee, python_call_target};
-pub use person_question::{person_question_in_agent, person_question_in_block, PersonQuestion};
+pub use person_question::{person_question_in_agent, person_question_in_block, person_question_in_call, PersonQuestion};
 pub use analyze::{
-    analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_callee_needs_approval,
+    analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_agent_effects, module_callee_needs_approval,
     AgentEffectSummary,
 };
 pub use compose::{canonical_dimension_name, compose_dimension_public};
@@ -706,7 +706,7 @@ pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,
     ProvenanceViolation,
 };
-pub use trust::{effect_requires_approval, effect_row_trust_requires_approval};
+pub use trust::{effect_requires_approval, effect_row_trust_requires_approval, irreversible_effect_leaves_trust_unsaid};
 pub use method_calls::MethodCalls;
 pub(crate) use method_calls::{agent_decl, method_agents, method_call_target, method_decl, module_method_calls, MethodDecl};
 

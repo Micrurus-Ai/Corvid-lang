@@ -4,7 +4,7 @@ use anyhow::{anyhow, Context, Result};
 use semver::Version;
 
 use crate::import_integrity::sha256_hex;
-use crate::modules::summarize_module_source;
+use crate::modules::{summarize_package, PackageFiles, PackageSummary};
 use crate::package_version::{normalize_version, validate_package_name};
 
 use super::{
@@ -19,19 +19,43 @@ pub fn publish_package(options: PublishPackageOptions<'_>) -> Result<PublishPack
         .with_context(|| format!("create registry output dir `{}`", options.out_dir.display()))?;
     let source = std::fs::read_to_string(options.source)
         .with_context(|| format!("read package source `{}`", options.source.display()))?;
-    let summary = summarize_module_source(&source)
-        .map_err(|message| anyhow!("package source failed semantic summary build: {message}"))?;
-    let artifact_name = format!(
-        "{}-{}.cor",
+    let PackageSummary { summary, files, .. } =
+        summarize_package(&source, PackageFiles::Folder(options.source))
+            .map_err(|message| anyhow!("package source failed semantic summary build: {message}"))?;
+    let stem = format!(
+        "{}-{}",
         options
             .name
             .trim_start_matches('@')
             .replace(['/', '\\'], "-"),
         version
     );
+    // A package of one file is published as `<stem>.cor`, as it always
+    // was. A package whose entry imports its own files is published as a
+    // folder, `<stem>/`, holding the entry under its own name and those
+    // files at their paths from it, so the entry's relative imports find
+    // them where the registry serves it, and two packages' files never meet.
+    let artifact_name = if files.is_empty() {
+        format!("{stem}.cor")
+    } else {
+        let entry = options
+            .source
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .ok_or_else(|| anyhow!("package source `{}` has no file name", options.source.display()))?;
+        format!("{stem}/{entry}")
+    };
     let artifact = options.out_dir.join(&artifact_name);
-    std::fs::write(&artifact, source.as_bytes())
-        .with_context(|| format!("write package artifact `{}`", artifact.display()))?;
+    let written = std::iter::once((artifact.clone(), &source))
+        .chain(files.iter().map(|(path, contents)| (options.out_dir.join(&stem).join(path), contents)));
+    for (written, contents) in written {
+        if let Some(folder) = written.parent() {
+            std::fs::create_dir_all(folder)
+                .with_context(|| format!("create package folder `{}`", folder.display()))?;
+        }
+        std::fs::write(&written, contents.as_bytes())
+            .with_context(|| format!("write package artifact `{}`", written.display()))?;
+    }
     let sha256 = sha256_hex(source.as_bytes());
     let uri = format!("corvid://{}/v{}", options.name, version);
     let url = format!(

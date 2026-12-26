@@ -51,7 +51,10 @@ use corvid_resolve::{
     ModuleSemanticSummary, Resolved, ResolvedModule,
 };
 use corvid_syntax::{lex, parse_file, LexError, ParseError};
-use corvid_types::{analyze_effects, EffectRegistry};
+use corvid_types::{
+    module_agent_effects, module_effect_registry, record_imported_method_calls, typecheck_with_config,
+    typecheck_with_config_and_modules,
+};
 use url::Url;
 
 /// Error surfaced while loading / parsing / resolving a module
@@ -203,10 +206,14 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
     if !parse_errors.is_empty() {
         return Err(anyhow!("parse errors: {parse_errors:?}"));
     }
-    let (resolution, errors) = build_module_resolution(&root_file, root_path);
+    let (mut resolution, errors) = build_module_resolution(&root_file, root_path);
     if !errors.is_empty() {
         return Err(anyhow!("module load errors: {errors:?}"));
     }
+    // What each module's method calls reach, as the checker records it
+    // before it checks the root file, with the same configuration.
+    let config = crate::load_corvid_config_for(root_path);
+    record_imported_method_calls(&mut resolution, config.as_ref());
     let mut out = corvid_imports(&root_file)
         .filter_map(|import| {
             resolution
@@ -216,7 +223,7 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
                     import: import.module.clone(),
                     path: module.path.clone(),
                     content_hash: import.content_hash.clone(),
-                    summary: module.semantic_summary.clone(),
+                    summary: build_semantic_summary(module, &resolution.all_modules, config.as_ref()),
                 })
         })
         .collect::<Vec<_>>();
@@ -224,12 +231,21 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
     Ok(out)
 }
 
+/// The summary of the file at `path` as a module someone imports: what
+/// `corvid audit` reports for a project's root file. Its imports are
+/// found from its folder, with the `corvid.toml` found there.
 pub fn summarize_module_file(path: &Path) -> Result<ModuleSemanticSummary> {
     let source = std::fs::read_to_string(path)
         .with_context(|| format!("cannot read `{}`", path.display()))?;
-    summarize_module_source(&source)
+    let config = crate::load_corvid_config_for(path);
+    let package_lock = load_package_lock_for(path).ok().flatten();
+    summarize_root(&source, &root_target(path), package_lock.as_ref(), None, config.as_ref())
+        .map(|summarised| summarised.summary)
         .map_err(|message| anyhow!("semantic summary failed for `{}`: {message}", path.display()))
 }
+
+mod package_files;
+pub(crate) use package_files::{summarize_package, PackageFiles, PackageSummary};
 
 pub fn render_import_semantic_summaries(summaries: &[NamedModuleSemanticSummary]) -> String {
     if summaries.is_empty() {
@@ -350,14 +366,8 @@ struct LoadedModule {
 pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_source: &dyn Fn(&Path) -> Option<Vec<u8>>)
     -> (ModuleResolution, Vec<ModuleLoadError>, [u8; 32])
 {
-    let mut fingerprint = Sha256::new();
-    let mut loaded: HashMap<PathBuf, LoadedModule> = HashMap::new();
-    let mut in_progress: Vec<PathBuf> = Vec::new();
-    let mut errors: Vec<ModuleLoadError> = Vec::new();
-
-    // Pass 1: DFS over the import graph. The root file is already
-    // parsed; we DFS into its children.
     let root_target = root_target(root_path);
+    let mut errors = Vec::new();
     let package_lock = match load_package_lock_for(root_path) {
         Ok(lock) => lock,
         Err(message) => {
@@ -369,15 +379,48 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
             None
         }
     };
+    let (modules, more, fingerprint) =
+        load_module_graph(root_file, &root_target, package_lock.as_ref(), None, open_source);
+    errors.extend(more);
+    (modules, errors, fingerprint)
+}
+
+/// Decides, before an import is followed, whether the loader follows it:
+/// given the module that imports and its import. A package's summary
+/// uses it to keep the walk inside the package's own files
+/// ([`package_files`]). It records its own reason for an import it turns
+/// away.
+type AdmitImport<'a> = dyn Fn(&ImportTarget, &corvid_ast::ImportDecl) -> bool + 'a;
+
+/// The module graph reached from `root_file`, loaded from `root_target`.
+/// Every way of loading a program's modules comes through here.
+fn load_module_graph(
+    root_file: &File,
+    root_target: &ImportTarget,
+    package_lock: Option<&PackageLockFile>,
+    admit: Option<&AdmitImport<'_>>,
+    open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
+) -> (ModuleResolution, Vec<ModuleLoadError>, [u8; 32]) {
+    let mut fingerprint = Sha256::new();
+    let mut loaded: HashMap<PathBuf, LoadedModule> = HashMap::new();
+    let mut in_progress: Vec<PathBuf> = Vec::new();
+    let mut errors: Vec<ModuleLoadError> = Vec::new();
+
+    // Pass 1: DFS over the import graph. The root file is already
+    // parsed; we DFS into its children.
     in_progress.push(root_target.key());
     for import in corvid_imports(root_file) {
-        match resolve_child_target(&root_target, import, package_lock.as_ref()) {
+        if admit.is_some_and(|admit| !admit(root_target, import)) {
+            continue;
+        }
+        match resolve_child_target(root_target, import, package_lock) {
             Ok(child) => dfs_collect(
-                &root_target,
+                root_target,
                 child.target,
                 &import.module,
                 child.content_hash.as_ref(),
-                package_lock.as_ref(),
+                package_lock,
+                admit,
                 &mut loaded,
                 open_source,
                 &mut fingerprint,
@@ -398,7 +441,7 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
     let mut resolved_map: HashMap<PathBuf, Arc<Resolved>> = HashMap::new();
     for (path, module) in &loaded {
         let variants = imported_variants(&module.file, &|import| {
-            let child = resolve_child_target(&module.target, import, package_lock.as_ref()).ok()?.target.key();
+            let child = resolve_child_target(&module.target, import, package_lock).ok()?.target.key();
             loaded.iter().find(|(loaded_path, _)| paths_equivalent(loaded_path, &child)).map(|(_, found)| found.file.clone())
         });
         resolved_map.insert(path.clone(), Arc::new(resolve_with_imported_variants(&module.file, &variants)));
@@ -415,7 +458,6 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
             continue;
         };
         let exports = collect_public_exports(file, resolved);
-        let semantic_summary = build_semantic_summary(file, resolved, &exports);
         all_modules.insert(
             path.clone(),
             ResolvedModule {
@@ -424,7 +466,6 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
                 resolved: resolved.clone(),
                 file: Arc::new(file.clone()),
                 exports,
-                semantic_summary,
                 imports: Default::default(),
                 method_calls: None,
             },
@@ -436,7 +477,7 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
         .iter()
         .map(|(path, module)| {
             let (aliases, uses, _) =
-                import_maps(&module.target, &module.file, package_lock.as_ref(), &loaded, &all_modules);
+                import_maps(&module.target, &module.file, package_lock, &loaded, &all_modules);
             (path.clone(), module_imports_of(&aliases, uses))
         })
         .collect();
@@ -447,7 +488,7 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
     }
 
     let (modules, imported_uses, root_imports) =
-        import_maps(&root_target, root_file, package_lock.as_ref(), &loaded, &all_modules);
+        import_maps(root_target, root_file, package_lock, &loaded, &all_modules);
 
     (
         ModuleResolution {
@@ -461,27 +502,26 @@ pub(crate) fn resolve_module_graph(root_file: &File, root_path: &Path, open_sour
     )
 }
 
+/// What `module` says it does at its public boundary: each export's
+/// declared effects and flags, and what each exported agent reaches.
+///
+/// The agents' part is the checker's own analysis
+/// ([`corvid_types::module_agent_effects`], the one `import ... requires`
+/// is checked against), so it follows a call written as a method and a
+/// call into a module this one imports. `all_modules` must have every
+/// module's method calls recorded
+/// ([`corvid_types::record_imported_method_calls`]); a module without them
+/// would be summarised as doing less than it does.
 fn build_semantic_summary(
-    file: &File,
-    resolved: &Resolved,
-    exports: &HashMap<String, corvid_resolve::DeclExport>,
+    module: &ResolvedModule,
+    all_modules: &HashMap<PathBuf, ResolvedModule>,
+    config: Option<&corvid_types::CorvidConfig>,
 ) -> ModuleSemanticSummary {
-    let effect_decls: Vec<_> = file
-        .decls
-        .iter()
-        .filter_map(|decl| match decl {
-            Decl::Effect(effect) => Some(effect.clone()),
-            _ => None,
-        })
-        .collect();
-    let registry = EffectRegistry::from_decls(&effect_decls);
+    let file = module.file.as_ref();
+    let exports = &module.exports;
+    let registry = module_effect_registry(module, all_modules, config);
     let mut agent_summaries = std::collections::BTreeMap::new();
-    // The summary is built when the module is loaded, before it is
-    // type-checked, so a call it writes as a method is not followed here
-    // yet, nor a call into a module it imports. What `import ... requires`
-    // checks against it misses both; the checker's own analyses follow
-    // both (`ResolvedModule::method_calls`).
-    for summary in analyze_effects(file, resolved, &registry, &corvid_types::MethodCalls::new()) {
+    for summary in module_agent_effects(module, all_modules, config) {
         if !exports.contains_key(&summary.agent_name) {
             continue;
         }
@@ -576,18 +616,76 @@ fn build_semantic_summary(
     }
 }
 
-pub(crate) fn summarize_module_source(source: &str) -> Result<ModuleSemanticSummary, String> {
+/// A source summarised as a module someone imports, with what it was made
+/// from: the source as a checked module, the modules it reached, and the
+/// imports that did not load.
+struct Summarised {
+    summary: ModuleSemanticSummary,
+    module: ResolvedModule,
+    modules: ModuleResolution,
+    load_errors: Vec<ModuleLoadError>,
+}
+
+/// The summary of `source`, loaded from `target`, as a module someone
+/// imports.
+///
+/// The modules it imports are loaded first, by [`load_module_graph`] with
+/// `admit`, and the source is resolved with the variants of the sum types
+/// it imports with `use` from those same loaded modules. It is then
+/// checked once, as the checker checks an imported module, to learn what
+/// its method calls reach, so the summary follows a method and a call into
+/// another module. A type error does not stop the summary (it never did);
+/// a lex, parse or resolve error does. An import that did not load is in
+/// `load_errors`, and leaves nothing to follow, as the checker's analysis
+/// does for a module that did not load: a caller that must not summarise
+/// around it (a package's summary) refuses it.
+fn summarize_root(
+    source: &str,
+    target: &ImportTarget,
+    package_lock: Option<&PackageLockFile>,
+    admit: Option<&AdmitImport<'_>>,
+    config: Option<&corvid_types::CorvidConfig>,
+) -> Result<Summarised, String> {
     let tokens = lex(source).map_err(|errors| format!("lex errors: {errors:?}"))?;
     let (file, parse_errors) = parse_file(&tokens);
     if !parse_errors.is_empty() {
         return Err(format!("parse errors: {parse_errors:?}"));
     }
-    let resolved = resolve(&file);
+    let (mut modules, load_errors, _) = load_module_graph(&file, target, package_lock, admit, &|_| None);
+    let resolved = if corvid_imports(&file).any(|import| !import.use_items.is_empty()) {
+        let variants = imported_variants(&file, &|import| {
+            let child = resolve_child_target(target, import, package_lock).ok()?.target.key();
+            modules
+                .all_modules
+                .iter()
+                .find(|(path, _)| paths_equivalent(path, &child))
+                .map(|(_, module)| module.file.as_ref().clone())
+        });
+        resolve_with_imported_variants(&file, &variants)
+    } else {
+        resolve(&file)
+    };
     if !resolved.errors.is_empty() {
         return Err(format!("resolve errors: {:?}", resolved.errors));
     }
+    record_imported_method_calls(&mut modules, config);
+    let checked = if corvid_imports(&file).next().is_some() {
+        typecheck_with_config_and_modules(&file, &resolved, config, &modules)
+    } else {
+        typecheck_with_config(&file, &resolved, config)
+    };
     let exports = collect_public_exports(&file, &resolved);
-    Ok(build_semantic_summary(&file, &resolved, &exports))
+    let module = ResolvedModule {
+        source: Arc::new(source.to_string()),
+        path: target.key(),
+        resolved: Arc::new(resolved),
+        file: Arc::new(file),
+        exports,
+        imports: modules.root_import_map(),
+        method_calls: Some(Arc::new(checked.method_calls)),
+    };
+    let summary = build_semantic_summary(&module, &modules.all_modules, config);
+    Ok(Summarised { summary, module, modules, load_errors })
 }
 
 fn public_decl<'a>(file: &'a File, name: &str) -> Option<&'a Decl> {
@@ -782,11 +880,13 @@ fn load_target_bytes(
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                     Err(e) => return Err(fetch_error(format!("cannot read cached artifact: {e}"))),
                 }
-                if url.starts_with("file://") {
-                    let path = Url::parse(url).ok().and_then(|u| u.to_file_path().ok())
-                        .ok_or_else(|| fetch_error("invalid file artifact URL".into()))?;
-                    return std::fs::read(path).map_err(|e| fetch_error(e.to_string()));
-                }
+            }
+            // A package in a local registry, and a file it imports from beside
+            // itself, which is pinned like any remote module.
+            if url.starts_with("file://") {
+                let path = Url::parse(url).ok().and_then(|u| u.to_file_path().ok())
+                    .ok_or_else(|| fetch_error("invalid file artifact URL".into()))?;
+                return std::fs::read(path).map_err(|e| fetch_error(e.to_string()));
             }
             if crate::package_cache::offline() {
                 return Err(fetch_error("artifact unavailable offline (CORVID_OFFLINE=1)".into()));
@@ -841,6 +941,7 @@ fn dfs_collect(
     requested_module: &str,
     expected_hash: Option<&ImportContentHash>,
     package_lock: Option<&PackageLockFile>,
+    admit: Option<&AdmitImport<'_>>,
     loaded: &mut HashMap<PathBuf, LoadedModule>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
     fingerprint: &mut Sha256,
@@ -995,6 +1096,9 @@ fn dfs_collect(
     // outer keying.
     in_progress.push(canonical.clone());
     for import in corvid_imports(&file) {
+        if admit.is_some_and(|admit| !admit(&canonical_target, import)) {
+            continue;
+        }
         match resolve_child_target(&canonical_target, import, package_lock) {
             Ok(child) => dfs_collect(
                 &canonical_target,
@@ -1002,6 +1106,7 @@ fn dfs_collect(
                 &import.module,
                 child.content_hash.as_ref(),
                 package_lock,
+                admit,
                 loaded,
                 open_source,
                 fingerprint,

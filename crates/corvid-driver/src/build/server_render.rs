@@ -2294,6 +2294,9 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
     let response = handle_app(State(state.clone()), Method::POST, call).await;
     let caller_refused = response.extensions().get::<CallerRefused>().is_some();
     let status = response.status().as_u16();
+    // The run the action's call was, which the tool result names in
+    // `Corvid-Run` as `corvid serve` names it.
+    let action_run = response.headers().get("corvid-run").cloned();
     // A confirmed call is answered as the action's route answers it, but
     // for a refusal, whose reason its history entry records.
     if confirmed.is_some() && !caller_refused && status != 400 {{
@@ -2315,12 +2318,29 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
             "caller_refused": caller_refused,
         }},
     }});
-    runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await
+    let mut response = runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await;
+    if let Some(run) = action_run {{
+        response.headers_mut().insert("corvid-run", run);
+    }}
+    response
     }})
 }}
 
 /// The runner's `output` as this server's response.
 fn answer_output(state: AppState, method_text: String, path: String, request_id: String, started: Instant, output: Result<HandlerOutput, HandlerError>, private: bool) -> Response {{
+    // A runner that recorded what the request did in a run of its own (a
+    // decision on an assistant's call, a grant made or revoked) announced
+    // it, and the answer names it in `Corvid-Run`, as `corvid serve` does.
+    let run = output.as_ref().ok().and_then(|out| out.run.clone());
+    let mut response = runner_response(state, method_text, path, request_id, started, output, private);
+    if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
+        response.headers_mut().insert("corvid-run", value);
+    }}
+    response
+}}
+
+/// [`answer_output`] but for the run it names.
+fn runner_response(state: AppState, method_text: String, path: String, request_id: String, started: Instant, output: Result<HandlerOutput, HandlerError>, private: bool) -> Response {{
     let envelope = match output {{
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
         Ok(out) if refusal_status(out.code).is_some() => {{

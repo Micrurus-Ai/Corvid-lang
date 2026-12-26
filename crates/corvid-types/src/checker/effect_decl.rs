@@ -25,4 +25,18 @@ impl<'a> Checker<'a> {
             }
         }
     }
+
+    /// An effect that cannot be undone says who may perform it
+    /// (docs/proposals/an-irreversible-effect-says-who-decides.md). Warned
+    /// at the declaration, used or not, since the next tool to use it is
+    /// not written yet: a warning for the period docs/stability.md gives,
+    /// then an error.
+    pub(super) fn check_irreversible_effect_says_who_decides(&mut self, effect: &EffectDecl) {
+        if crate::effects::irreversible_effect_leaves_trust_unsaid(effect) {
+            self.warnings.push(TypeWarning::new(
+                TypeWarningKind::IrreversibleEffectWithoutTrust { effect: effect.name.name.clone() },
+                effect.name.span,
+            ));
+        }
+    }
 }
