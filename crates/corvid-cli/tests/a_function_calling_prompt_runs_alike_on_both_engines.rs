@@ -50,6 +50,11 @@ fn calls(list: Vec<serde_json::Value>) -> serde_json::Value {
 /// Runs the program on `target` with the model answering `replies` in turn,
 /// and returns what it said and its trace's model calls and results.
 fn run(dir: &Path, target: &str, replies: &[serde_json::Value]) -> (Output, Vec<serde_json::Value>) {
+    run_with(dir, target, serde_json::json!({"answer_shopper": replies}))
+}
+
+/// [`run`], with the replies of every prompt the program asks, by name.
+fn run_with(dir: &Path, target: &str, replies: serde_json::Value) -> (Output, Vec<serde_json::Value>) {
     let traces = dir.join("target").join("trace");
     let _ = std::fs::remove_dir_all(&traces);
     let output = Command::new(env!("CARGO_BIN_EXE_corvid"))
@@ -57,7 +62,7 @@ fn run(dir: &Path, target: &str, replies: &[serde_json::Value]) -> (Output, Vec<
         .current_dir(dir)
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_MODEL", "mock-1")
-        .env("CORVID_TEST_MOCK_LLM_REPLIES", serde_json::json!({"answer_shopper": replies}).to_string())
+        .env("CORVID_TEST_MOCK_LLM_REPLIES", replies.to_string())
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -172,4 +177,57 @@ fn a_broken_rule_of_the_conversation_is_refused_alike_on_both_engines() {
         assert!(said(&interpreted).contains(words), "{words}: {}", said(&interpreted));
         assert!(said(&built).contains(words), "{words}: {}", said(&built));
     }
+}
+
+/// A prompt that takes functions and may repair its answer.
+const COUNTED: &str = r#"type Stock:
+    sku: String
+    on_hand: Int
+
+calc stock_of(sku: String) -> Stock:
+    return Stock(sku, 3)
+
+prompt answer_shopper(question: String, look_up: (String) -> Stock) -> String:
+    with repair 1
+    with judged "says how many there are" min 0.5
+    """Answer {question}. Call look_up with a product code."""
+
+agent main() -> String:
+    return answer_shopper("How many blue mugs are there?", stock_of)
+"#;
+
+/// A repair retry is the conversation's next turns on both engines: the
+/// refused answer and why it was refused go on after the function's result,
+/// the functions are offered again, and the retry is answered from what
+/// the first answer looked up.
+#[test]
+fn a_repair_retry_continues_the_conversation_on_both_engines() {
+    let dir = shop_from(COUNTED);
+    // The judge refuses the first answer and accepts the retry's.
+    let replies = serde_json::json!({
+        "answer_shopper": [
+            calls(vec![call("c1", "look_up", r#"{"sku": "MUG-BLUE"}"#)]),
+            "Some.",
+            "There are 3 blue mugs.",
+        ],
+        "__corvid_eval_judge": [{"score": 0.1}, {"score": 0.9}],
+    });
+    let (interpreted, interpreted_calls) = run_with(dir.path(), "interp", replies.clone());
+    let (built, built_calls) = run_with(dir.path(), "native", replies);
+    assert!(interpreted.status.success(), "{}", said(&interpreted));
+    assert!(built.status.success(), "{}", said(&built));
+    assert_eq!(String::from_utf8_lossy(&interpreted.stdout), String::from_utf8_lossy(&built.stdout));
+    assert!(String::from_utf8_lossy(&built.stdout).contains("There are 3 blue mugs."), "{}", said(&built));
+    assert_eq!(interpreted_calls, built_calls, "the conversation differs between the engines");
+
+    // The retry carries the lookup's result, the refused answer and why,
+    // and still offers the function.
+    let retry = built_calls.iter().filter(|e| e["kind"] == "llm_call" && e["prompt"] == "answer_shopper").last().unwrap();
+    let turn = retry["args"].as_array().unwrap().last().unwrap().clone();
+    let history = turn["history"].as_array().unwrap();
+    let roles: Vec<_> = history.iter().map(|m| m["role"].as_str().unwrap_or_default()).collect();
+    assert_eq!(roles, ["assistant", "tool", "assistant", "user"], "{history:?}");
+    assert_eq!(history[1]["content"], serde_json::json!(r#"{"on_hand":3,"sku":"MUG-BLUE"}"#));
+    assert!(history[3]["content"].as_str().unwrap().starts_with("A judge refused it:"), "{history:?}");
+    assert_eq!(turn["tools"][0]["function"]["name"], "look_up");
 }
