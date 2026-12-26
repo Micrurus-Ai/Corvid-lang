@@ -23,7 +23,7 @@ Probing the area turned up two more faults, fixed here because the fix for 527 c
 
 - **Checker** (`checker/branch_bindings.rs`, `checker/match_check.rs`). Each open `match` keeps, beside every type its arms gave a name (what a read after the `match` may find), the types a later arm may find: those the patterns of guarded arms gave it, and any an earlier `match` left in it. A later arm is refused with `E0272` only where those differ, and reads the name as that one type, not as the last arm's.
 - **New `E0274`.** A name that had no value when the `match` began has one in a later arm only if every value that arm's pattern takes, and no earlier unguarded arm takes, is taken by an earlier pattern that binds it. `checker/match_coverage.rs` gains `rows_take_every_value_of`, the usefulness walk on the same pattern matrix that exhaustiveness uses. The walk of the names a pattern binds is the one `effects/grounded.rs` already had, now shared.
-- **Native code** (`lowering/expr/match_value.rs`). Each name a guarded arm's pattern binds gets one variable for the later arms, given the pattern's value on each failed guard; a name bound before the `match` starts with its value from before. A guarded arm whose pattern made a value (a payload of a grounded `Option`) releases it when the guard fails, so its names are not handed on, and a later arm reading one is refused by name.
+- **Native code** (`lowering/expr/match_value.rs`). Each name a guarded arm's pattern binds gets one variable for the later arms, given the pattern's value on each failed guard; a name bound before the `match` starts with its value from before. A guarded arm whose pattern made a value (a payload of a grounded `Option`) releases it when the guard fails, so its names are not handed on, and a later arm reading one is refused by name. A value counted by reference that was bound before the `match` and again by a guarded pattern is refused by name too when a later arm reads it: the ownership analysis would place the release of the earlier value as if the arm read only the pattern's. `dataflow/cfg.rs` no longer counts a later arm's read of a handed-on name as a read of an agent local, which had made the analysis release a local native code never declared ("Drop references unknown local").
 
 ## Decisions
 
@@ -34,8 +34,19 @@ Probing the area turned up two more faults, fixed here because the fix for 527 c
 
 ## Tested
 
-(filled in below)
+All in WSL, on 2026-12-25.
+
+- Seen failing before: with a `corvid` built from `main` before this change, the 527 program was refused with `E0272`; `Ok(v) if v > 10 -> 1`, `Ok(_) -> v + 100` ran on the interpreter (103) and failed to build ("no variable for local `v` — compiler bug"); `_ -> v` and `Err(e) -> v` passed the checker and stopped `corvid run` with "local binding #1 is unbound".
+- `cargo test -p corvid-types --lib`: 753 passed, including the four new tests in `tests/branch_bindings.rs` and every earlier `E0271`/`E0272`/`E0273` test unchanged.
+- `cargo test -p corvid-codegen-cl --lib`: 78 passed. `cargo test -p corvid-repl --lib`: 38 passed.
+- `CORVID_UPDATE_SNAPSHOTS=1 cargo test -p corvid-driver --lib error_reference`, then again without the variable: 6 passed; `docs/reference/errors.md` regenerated (`E0272` reworded, `E0274` added).
+- `corvid verify --corpus tests/corpus`: exit 1, only on `should_fail/tier_disagree.cor`.
+- The four programs of `tests/parity/later_arms.rs`, run with a `corvid` built from this branch, on `corvid run` and as binaries from `corvid build`: the same output on both (`103 1 4`, `short ab, long, 9`, `3 4 1 2`, `7 3 1`). The `_ -> v` program is refused with `E0274` on both. A text bound before the `match` and again by a guarded arm, read in a later arm, is refused by name on `corvid build` and runs on `corvid run`.
 
 ## Not tested
 
-(filled in below)
+- `tests/parity/later_arms.rs` itself has not run locally: in the shared build directory the parity harness refused every link because the test-tools library and the compiler carried different runtime stamps, even in a private hard-linked copy of the directory. The same programs were run through `corvid run` and `corvid build` instead (above); CI runs the file (`full-ci`).
+- The rest of the parity suite (`sumtypes`, `nested_match`, `guarded_patterns.cor`, `rebinding`) and the leak check on the text program: CI only, for the same reason.
+- That a binary built before this change read 7 for `n = 7`, `Ok(n) if n > 10 -> 1`, `_ -> n` with `Ok(3)`: taken from reading the old `lower_match`, which gave every arm only the names from before the `match`; no old runtime archive was at hand to link one.
+- The refusal of a later arm reading a name a guarded arm took out of a grounded `Option`: no test reaches it.
+- The full workspace suite.

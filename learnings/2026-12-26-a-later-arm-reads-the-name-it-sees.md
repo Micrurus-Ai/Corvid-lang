@@ -43,4 +43,5 @@ A name bound before the `match` always has a value in a later arm: the one from 
 ## Not covered yet
 
 - In a built program, a later arm that reads a name an earlier guarded arm took out of a grounded `Option` (`Some(n) if ...` on a `Grounded<Option<Int>>`) is refused by name: native code lets go of that value when the guard fails. `corvid run` runs it.
+- In a built program, a later arm that reads a text, list or other value counted by reference that was bound before the `match` and bound again by a guarded arm's pattern (`s = "a"`, then `Ok(s) if ...`, then `_ -> s`) is refused by name. A number works. `corvid run` runs both.
 - A name bound inside an `if` and read after it, or bound by only some arms and read after the `match`, can still have no value; the checker does not refuse those yet.

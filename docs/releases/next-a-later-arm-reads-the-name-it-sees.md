@@ -52,8 +52,8 @@ agent pick(r: Result<Int, Int>) -> Int:
         _ -> n
 ```
 
-With `r` set to `Ok(3)`, `corvid run` returned 3 and the built program returned 7. Both now return 3. Nothing to change in source: the built program now gives the answer `corvid run` always gave.
+With `r` set to `Ok(3)`, `corvid run` returned 3 and the built program returned 7. Both now return 3. Nothing to change in source: the built program now gives the answer `corvid run` always gave. Where that name holds a text, list or other value counted by reference, `corvid build` now refuses the later arm's read by name instead of reading the value from before the `match`; give the pattern's value its own name, or run on the interpreter.
 
 ## What did not change
 
-`corvid run`, `corvid serve` and `corvid test` run every such program as before. A built program reading a name inside the arm whose pattern binds it is unchanged.
+`corvid run`, `corvid serve` and `corvid test` run every such program that still compiles as before. A built program reading a name inside the arm whose pattern binds it is unchanged.
