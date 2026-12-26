@@ -2532,13 +2532,6 @@ fn check_tables() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
-/// Whether every `verified` route's signing secret is set and keys its
-/// scheme. The runner loads each as `corvid serve` loads it at start
-/// (`corvid_runtime::webhook_route`), so a missing one stops the server
-/// here, naming it, never at the first delivery.
-/// Whether this server's runners can hold a large upload on disk, in a
-/// directory made private: one that cannot be refuses to start, naming
-/// why, as `corvid serve` refuses, never a silent fallback to memory.
 /// Whether this machine has what the program's Python calls need: Python,
 /// the plugin, each module and each of the program's files, unchanged. The
 /// runner runs the start check `corvid serve` runs and exits 1 with its
@@ -2558,6 +2551,9 @@ fn check_python() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
+/// Whether this server's runners can hold a large upload on disk, in a
+/// directory made private: one that cannot be refuses to start, naming
+/// why, as `corvid serve` refuses, never a silent fallback to memory.
 fn check_held_uploads() -> std::io::Result<()> {{
     if !HOLDS_UPLOADS {{
         return Ok(());
@@ -2587,6 +2583,10 @@ fn check_kept_uploads() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
+/// Whether every `verified` route's signing secret is set and keys its
+/// scheme. The runner loads each as `corvid serve` loads it at start
+/// (`corvid_runtime::webhook_route`), so a missing one stops the server
+/// here, naming it, never at the first delivery.
 fn check_webhooks() -> std::io::Result<()> {{
     if !VERIFIES_WEBHOOKS {{
         return Ok(());
