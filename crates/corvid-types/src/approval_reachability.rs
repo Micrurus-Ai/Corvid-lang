@@ -228,8 +228,11 @@ impl<'a> ReachabilityPass<'a> {
                 return;
             }
         }
-        if let Some(def_id) = at.place.index.agents_by_name.get(schedule.target.name.as_str()) {
-            self.check_agent_body(at, &entrypoint, *def_id, &mut Visiting::new());
+        // An agent of this file: the one the resolver bound the target to.
+        if let Some(corvid_resolve::Binding::Decl(def_id)) = place.resolved.bindings.get(&schedule.target.span) {
+            if place.resolved.symbols.get(*def_id).kind == DeclKind::Agent {
+                self.check_agent_body(at, &entrypoint, *def_id, &mut Visiting::new());
+            }
         }
     }
 

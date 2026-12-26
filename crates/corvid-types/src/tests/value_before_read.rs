@@ -393,4 +393,19 @@ fn a_later_arm_reading_an_earlier_arms_name_is_left_to_the_matrix_rule() {
 ",
     );
     assert!(found.is_empty(), "{found:?}");
+
+    // Where the earlier pattern need not have matched, the read is refused
+    // once, by the matrix rule.
+    let codes: Vec<&str> = check(
+        "agent pick(r: Result<Int, String>) -> Int:
+    return match r:
+        Ok(v) if v > 10 -> 1
+        _ -> v
+",
+    )
+    .errors
+    .iter()
+    .map(|e| e.kind.code())
+    .collect();
+    assert_eq!(codes, ["E0274"]);
 }

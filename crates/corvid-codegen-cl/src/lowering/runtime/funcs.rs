@@ -608,16 +608,17 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// skip the pre-call retain (via `lower_expr`) AND the post-call
     /// release.
     pub agent_borrow_sigs: HashMap<DefId, Vec<corvid_ir::ParamBorrow>>,
-    /// Each agent's parameter names: a function passed to a prompt is
-    /// described to the model by them, as the interpreter describes it.
-    pub agent_param_names: HashMap<DefId, Vec<String>>,
+    /// What each agent is as a function value: a function passed to a
+    /// prompt is described to the model by its parameter names, and named
+    /// in a durable job by its source hash, as the interpreter does.
+    pub agent_function_values: HashMap<DefId, FunctionValueName>,
     /// Each function value's code, with the names of its parameters: the
     /// code `callback::create` writes for a lambda or a named function
     /// used as a value. A prompt that lets its model call a function reads
     /// the names through the table built from this, by the value's code,
     /// as the interpreter reads them from the value
     /// (`docs/proposals/a-built-program-takes-any-function-for-a-prompt.md`).
-    pub function_value_names: std::cell::RefCell<Vec<(FuncId, Vec<String>)>>,
+    pub function_value_names: std::cell::RefCell<Vec<(FuncId, FunctionValueName)>>,
     /// That table, declared when a prompt first needs it and defined once
     /// every function is compiled (`prompt_functions::define_names_table`).
     pub function_names_table: std::cell::Cell<Option<cranelift_module::DataId>>,
@@ -690,4 +691,22 @@ pub struct RuleFuncs {
     pub functions: HashMap<DefId, FuncId>,
     /// How the function being lowered counts a rule's rounds.
     pub counting: std::cell::Cell<crate::rule_rounds::Counting>,
+}
+
+/// What a prompt needs to know of one function value: its parameters'
+/// names, the hash of its source text (`corvid_ir::source_hash`) and
+/// whether it captures a value. The last two name it in a durable job's
+/// journal (`corvid_runtime::prompt_functions::journal_name`).
+#[derive(Debug, Clone)]
+pub struct FunctionValueName {
+    pub names: Vec<String>,
+    pub source: Option<String>,
+    pub captures: bool,
+}
+
+impl FunctionValueName {
+    /// The JSON the runtime reads from the table of names.
+    pub fn to_json(&self) -> String {
+        serde_json::json!({"names": self.names, "source": self.source, "captures": self.captures}).to_string()
+    }
 }

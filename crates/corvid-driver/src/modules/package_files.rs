@@ -123,7 +123,7 @@ pub(crate) fn summarize_package(source: &str, files: PackageFiles<'_>) -> Result
             (ImportTarget::local(entry), Boundary::Folder(folder), name, pinned)
         }
         PackageFiles::Artifact(url) => {
-            let base = url.rfind('/').map_or(String::new(), |slash| url[..=slash].to_string());
+            let base = artifact_folder(url).to_string();
             (ImportTarget::remote(url.to_string()), Boundary::Url(base), file_name(url), PinnedFiles::default())
         }
     };
@@ -287,6 +287,13 @@ fn approval_origins(
         }
     }
     origins
+}
+
+/// The folder a registry serves a package's files from: its entry
+/// artifact's URL up to and including the last `/`. The package's other
+/// files are served beside the entry, under this folder.
+pub(crate) fn artifact_folder(entry_url: &str) -> &str {
+    entry_url.rfind('/').map_or("", |slash| &entry_url[..=slash])
 }
 
 fn file_name(path: &str) -> String {

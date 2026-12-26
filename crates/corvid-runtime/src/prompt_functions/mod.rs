@@ -46,6 +46,45 @@ pub fn definition(name: &str, parameters: impl IntoIterator<Item = (String, Valu
     }})
 }
 
+/// The words both engines refuse a durable function-calling prompt with
+/// when one of its functions captures a value: a saved result cannot
+/// repeat writes to it.
+pub const CAPTURES_IN_A_DURABLE_JOB: &str = "durable prompt tools must be capture-free functions";
+
+/// The words both engines refuse a durable function-calling prompt with
+/// when a function has no source text to name it by: the program was
+/// compiled without its source, and a guessed name could resume the wrong
+/// conversation.
+pub const NO_SOURCE_IN_A_DURABLE_JOB: &str =
+    "a function given to this prompt has no source to name it by in a durable job; compile the program from its source file";
+
+/// The words native code refuses with when a job holds a conversation
+/// saved by an earlier release, which named its functions in a way only
+/// the interpreter can read again.
+pub const SAVED_BY_AN_EARLIER_RELEASE: &str =
+    "this job's conversation was saved by an earlier release of Corvid, which only the interpreter can resume; run the job with `corvid run` or the interpreter's worker";
+
+/// What names one function in a durable job's journal, on both engines:
+/// the hash of its source text (`corvid_ir::source_hash`), when it
+/// captures nothing.
+pub fn journal_name(source_hash: Option<&str>, captures: bool) -> Result<String, String> {
+    if captures {
+        return Err(CAPTURES_IN_A_DURABLE_JOB.into());
+    }
+    source_hash.map(str::to_string).ok_or_else(|| NO_SOURCE_IN_A_DURABLE_JOB.into())
+}
+
+/// What names a prompt's functions in a durable job's journal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JournalNames {
+    /// Each function's [`journal_name`], in the order of its definition.
+    pub names: Vec<String>,
+    /// The names an earlier release gave the same functions, when the
+    /// engine can still give them: a conversation saved under them goes
+    /// on under them (the interpreter's debug text of each body).
+    pub earlier: Option<Vec<String>>,
+}
+
 /// What stopped a conversation.
 #[derive(Debug)]
 pub enum ConversationStop<E> {
@@ -79,7 +118,7 @@ pub trait PromptFunctions {
 
     /// What names the functions in a durable job's journal, or why they
     /// cannot be journalled.
-    fn journal_names(&self) -> Result<Vec<String>, String>;
+    fn journal_names(&self) -> Result<JournalNames, String>;
 
     /// Read argument `index` of `function` from the model's `raw` JSON.
     fn read_argument(&self, function: &str, index: usize, raw: &Value) -> Result<Self::Argument, String>;
@@ -215,20 +254,28 @@ impl<'r> Conversation<'r> {
         };
         let journal = match runtime.durable_job() {
             Some(job) => {
-                let callbacks = functions.journal_names().map_err(refused)?;
-                let identity = json!([
-                    request.prompt,
-                    span.0,
-                    span.1,
-                    model,
-                    request.rendered,
-                    request.args,
-                    request.sampling.to_trace_json(),
-                    turn.definitions,
-                    callbacks
-                ]);
-                let key = format!("{:x}", Sha256::digest(identity.to_string().as_bytes()));
-                Some(ConversationJournal::open(job, key).map_err(refused)?)
+                let names = functions.journal_names().map_err(refused)?;
+                // The model that answers: a prompt that names none is
+                // answered by the runtime's default, which native code
+                // leaves for the runtime to choose and the interpreter
+                // has already chosen.
+                let answering = runtime.answering_model(model);
+                let fingerprint = |callbacks: &[String]| {
+                    let identity = json!([
+                        request.prompt,
+                        span.0,
+                        span.1,
+                        answering,
+                        request.rendered,
+                        request.args,
+                        request.sampling.to_trace_json(),
+                        turn.definitions,
+                        callbacks
+                    ]);
+                    format!("{:x}", Sha256::digest(identity.to_string().as_bytes()))
+                };
+                let earlier = names.earlier.as_deref().map(fingerprint);
+                Some(ConversationJournal::open(job, fingerprint(&names.names), earlier).map_err(refused)?)
             }
             None => None,
         };
@@ -371,3 +418,5 @@ fn parameter_names<'a>(definitions: &'a [Value], name: &str) -> Option<Vec<&'a s
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod journal_names_tests;

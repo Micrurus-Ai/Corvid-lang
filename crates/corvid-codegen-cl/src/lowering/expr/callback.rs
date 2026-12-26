@@ -45,14 +45,21 @@ pub(super) fn create(
         .map_err(|e| CodegenError::cranelift(e.to_string(), expr.span))?;
     // What this value's parameters are called, by its code, as the
     // interpreter's value remembers them: a lambda's as written, a named
-    // function's as declared.
-    let names = match &expr.kind {
-        IrExprKind::Lambda { params, .. } => Some(params.iter().map(|param| param.name.clone()).collect()),
-        IrExprKind::Decl { def_id, .. } => runtime.agent_param_names.get(def_id).cloned(),
+    // function's as declared. With them, its source hash and whether it
+    // captures a value, which name it in a durable job as the interpreter
+    // names it: a capture is a local the lambda reads and does not bind
+    // (`corvid_ir::free_locals`), the rule the interpreter asks too.
+    let known = match &expr.kind {
+        IrExprKind::Lambda { params, source_hash, .. } => Some(crate::lowering::runtime::FunctionValueName {
+            names: params.iter().map(|param| param.name.clone()).collect(),
+            source: source_hash.clone(),
+            captures: !corvid_ir::free_locals(expr).is_empty(),
+        }),
+        IrExprKind::Decl { def_id, .. } => runtime.agent_function_values.get(def_id).cloned(),
         _ => None,
     };
-    if let Some(names) = names {
-        runtime.function_value_names.borrow_mut().push((func, names));
+    if let Some(known) = known {
+        runtime.function_value_names.borrow_mut().push((func, known));
     }
     let mut ctx = Context::new();
     ctx.func = Function::with_name_signature(UserFuncName::user(0, func.as_u32()), sig);
@@ -87,7 +94,7 @@ pub(super) fn create(
             }
             inner.inst_results(call).first().copied()
         }
-        IrExprKind::Lambda { params, body } => {
+        IrExprKind::Lambda { params, body, .. } => {
             // A lambda's body is a round of a calc rule that reaches it,
             // as on the interpreter (`rule_rounds`).
             if runtime.rules.counting.get() != crate::rule_rounds::Counting::Not {
