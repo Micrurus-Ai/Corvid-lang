@@ -21,7 +21,7 @@ pub(super) fn response_lines(
         let mut pending = Vec::new();
         while let Some(chunk) = bytes.next().await {
             let chunk = chunk.map_err(|e| RuntimeError::AdapterFailed {
-                adapter: adapter.into(), message: format!("stream read failed: {e}"),
+                adapter: adapter.into(), message: format!("stream read failed: {}", crate::http_redact::redacted(e)),
             })?;
             for part in chunk.split_inclusive(|byte| *byte == b'\n') {
                 pending.extend_from_slice(part);

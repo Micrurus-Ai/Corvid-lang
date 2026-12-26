@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 
 fn request() -> LlmRequest {
     LlmRequest {
+        output_type: None,
         prompt: "sum".into(),
         model: "scripted".into(),
         rendered: "Add 2 and 3.".into(),

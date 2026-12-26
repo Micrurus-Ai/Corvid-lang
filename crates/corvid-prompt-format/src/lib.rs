@@ -113,6 +113,23 @@ pub fn prompt_reply_schema(return_ty: &Type, types_by_id: &HashMap<DefId, &IrTyp
     }
 }
 
+/// The name of the type a prompt's reply is asked for, as the program
+/// declares it (`Order`, `List<Order>`, `Stream<Order>`), or `None` for a
+/// reply in plain text, which [`prompt_reply_schema`] asks with no schema.
+/// Named from the declared type, never the schema, so two records with the
+/// same fields keep their own names. A `Grounded<T>` is named as `T`: the
+/// grounding is the runtime's, and the model is asked for `T`. Both tiers
+/// name a reply type through this, for replay's message only: it is part
+/// of no call's identity.
+pub fn prompt_reply_type_name(return_ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Option<String> {
+    prompt_reply_schema(return_ty, types_by_id)?;
+    let shown = match return_ty {
+        Type::Grounded(inner) => inner.as_ref(),
+        other => other,
+    };
+    Some(corvid_ir::type_name_among(types_by_id.values().copied(), shown))
+}
+
 /// `{"items": [item, ...]}`, the whole answer a typed stream is read from.
 pub fn stream_items_schema(item: Value) -> Value {
     json!({

@@ -379,6 +379,7 @@ impl<'ir> Interpreter<'ir> {
             final_rendered = segments.concat();
         }
         let req = LlmRequest {
+            output_type: corvid_prompt_format::prompt_reply_type_name(&prompt.return_ty, &self.types_by_id),
             cache_point: super::cache_point_for(prompt),
             declared_in: prompt.declared_in.clone(),
             prompt: callee_name.to_string(),
@@ -516,6 +517,7 @@ impl<'ir> Interpreter<'ir> {
                 self.retry_with_functions(prompt, arg_values, conversation, &failed_value, refused_by, &feedback, span).await?
             } else {
                 let retry_req = LlmRequest {
+                    output_type: corvid_prompt_format::prompt_reply_type_name(&prompt.return_ty, &self.types_by_id),
                     cache_point: super::cache_point_for(prompt),
                     declared_in: prompt.declared_in.clone(),
                     prompt: callee_name.to_string(),

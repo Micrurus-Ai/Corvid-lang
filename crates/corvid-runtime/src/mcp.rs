@@ -214,12 +214,12 @@ impl McpRuntime {
             .json(&request)
             .send()
             .await
-            .map_err(|e| Self::err(server, format!("HTTP send failed: {e}")))?;
+            .map_err(|e| Self::err(server, format!("HTTP send failed: {}", crate::http_redact::redacted(e))))?;
         let status = resp.status();
         let text = resp
             .text()
             .await
-            .map_err(|e| Self::err(server, format!("reading response failed: {e}")))?;
+            .map_err(|e| Self::err(server, format!("reading response failed: {}", crate::http_redact::redacted(e))))?;
         if !status.is_success() {
             return Err(Self::err(server, format!("HTTP {status}: {text}")));
         }
