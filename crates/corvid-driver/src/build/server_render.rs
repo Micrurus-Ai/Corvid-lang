@@ -1749,8 +1749,16 @@ async fn handle_app(
             done = &mut finished => Err(done),
         }};
         let done = match first {{
-            Ok(admitted) => match admitted.and_then(|(said, announced)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced))) {{
-                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, (progress, canceller, heard), finished, (method_text, path, request_id, started)),
+            Ok(admitted) => match admitted.and_then(|(said, announced, kept)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced, kept))) {{
+                Some((admitted, announced, kept)) => {{
+                    let receipt = runs::admitted(state, index, admitted, announced, (progress, canceller, heard), finished, (method_text, path, request_id, started));
+                    // The first call with its key: its receipt is its answer,
+                    // given again to each retry, as `corvid serve` keeps it.
+                    return match kept {{
+                        Some(call) => keep_answer(call, receipt).await,
+                        None => receipt,
+                    }};
+                }}
                 None => finished.await,
             }},
             Err(done) => done,
@@ -2927,7 +2935,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
 /// runner says it admitted the run, `admitted` is sent what it said and the
 /// run it announced, and the run then goes on past the handler's time, as
 /// a run with a receipt does under `corvid serve`.
-fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>) -> Result<HandlerOutput, HandlerError> {{
+fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>) -> Result<HandlerOutput, HandlerError> {{
     let (admitted, progress, canceller, heard) = match admission {{
         Some((admitted, progress, canceller, heard)) => (Some(admitted), Some(progress), Some(canceller), heard),
         None => (None, None, None, None),
@@ -3054,7 +3062,10 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                     if let Some(sender) = admitted.lock().unwrap().take() {{
                         admitted_seen.store(true, Ordering::Release);
                         let (run, _) = announced_run(seen.lock().unwrap().clone());
-                        let _ = sender.send((said.trim().to_string(), run));
+                        // The call whose answer is kept for its retries, named
+                        // before the run was admitted: its receipt is kept.
+                        let kept = keep.lock().unwrap().take();
+                        let _ = sender.send((said.trim().to_string(), run, kept));
                     }}
                     continue;
                 }}

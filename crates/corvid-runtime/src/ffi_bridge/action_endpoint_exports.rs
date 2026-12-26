@@ -351,13 +351,6 @@ fn refuse_privately(status: u16, body: Value) -> ! {
     super::process_end::end_process(super::route_runner_exports::ANSWER_EXIT)
 }
 
-/// Refuse what `corvid serve` does and a built server does not yet, as
-/// `501` with the feature's own code, so a caller is never answered as if
-/// the call were something else.
-fn not_built(error: &str, detail: &str) -> ! {
-    answer_envelope(501, json!({ "error": error, "detail": detail }))
-}
-
 /// The call's input, read once.
 enum Input {
     /// Read keeping each number's text, so a refused number is answered
@@ -597,6 +590,18 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     if call.head.idempotency_key.is_some() && request.table().retries_answered_ms.is_none() {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
+    // A stream is sent as it is made, and is not kept to be sent again.
+    if call.head.idempotency_key.is_some() && entry.stream {
+        let (error, detail) = crate::answered_calls::RETRY_KEY_ON_A_STREAM;
+        bad_request(error, detail);
+    }
+    // A retried call is answered once, by the store `corvid serve` keeps,
+    // before any run is admitted: a retry of a call that asked for a run
+    // receipt is given that receipt again, never a second run.
+    if let Some(key) = &call.head.idempotency_key {
+        let actor = request.caller.as_ref().map(|caller| caller.actor.id.as_str());
+        super::retried_call_exports::admit(request.table().retries_answered_ms, &entry.name, actor, key, call.head.content_type.as_deref().unwrap_or(""), &call.body);
+    }
     // A call asking for a run receipt is answered with one once every
     // check has passed; the action then runs as it would have. A run is
     // bound to the person who starts it, so a call without a sign-in has
@@ -610,24 +615,9 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         let Some(caller) = request.caller.as_ref().filter(|_| signed_in) else {
             refuse_privately(400, json!({ "error": crate::run_receipts::NEEDS_SIGN_IN, "detail": crate::run_receipts::needs_sign_in_detail(&entry.name) }))
         };
-        // A receipt answered once per `Idempotency-Key` is not built here
-        // yet: the store keeps a call's final answer, not its receipt.
-        if call.head.idempotency_key.is_some() {
-            not_built("run_receipts_not_built", "a built server gives a run receipt (`Prefer: respond-async`), but not yet for a call that carries an `Idempotency-Key`, which is given under `corvid serve` only for now");
-        }
         let run = crate::run_receipts::new_run_id();
         eprintln!("{ADMITTED_LINE}{}", json!({ "run": run, "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
         super::run_progress_exports::follow(&run, call.head.body_length.is_some());
-    }
-    // A stream is sent as it is made, and is not kept to be sent again.
-    if call.head.idempotency_key.is_some() && entry.stream {
-        let (error, detail) = crate::answered_calls::RETRY_KEY_ON_A_STREAM;
-        bad_request(error, detail);
-    }
-    // A retried call is answered once, by the store `corvid serve` keeps.
-    if let Some(key) = &call.head.idempotency_key {
-        let actor = request.caller.as_ref().map(|caller| caller.actor.id.as_str());
-        super::retried_call_exports::admit(request.table().retries_answered_ms, &entry.name, actor, key, call.head.content_type.as_deref().unwrap_or(""), &call.body);
     }
     if let Some(caller) = &request.caller {
         let inputs: serde_json::Map<String, Value> = INPUTS.lock().unwrap().iter().cloned().collect();
