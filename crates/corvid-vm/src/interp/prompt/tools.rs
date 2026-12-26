@@ -160,6 +160,12 @@ fn captures(closure: &ClosureValue) -> bool {
 /// inside the body now carries its source hash, which that text never
 /// held, so it is taken out again; a conversation saved under the old
 /// name goes on under it (`crate::prompt_functions`'s journal).
+///
+/// This is a read fallback only, never a format to rely on. It matches an
+/// old journal only while nothing else in the IR's debug output has
+/// changed since that journal was written, which was already true of the
+/// old name itself. New conversations are named by the source hash alone
+/// (`prompt_functions::journal_name`).
 fn earlier_name(body: &corvid_ir::IrExpr) -> String {
     let text = format!("{body:?}");
     let mut out = String::with_capacity(text.len());
