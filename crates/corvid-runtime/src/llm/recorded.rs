@@ -349,6 +349,7 @@ mod tests {
 
     fn request<'a>(prompt: &'a str, rendered: &'a str) -> LlmRequestRef<'a> {
         LlmRequestRef {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             tool_turn: None,

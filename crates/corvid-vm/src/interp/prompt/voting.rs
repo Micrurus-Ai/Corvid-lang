@@ -79,6 +79,7 @@ impl<'ir> Interpreter<'ir> {
             requests.push((
                 selected_model.clone(),
                 LlmRequest {
+                    output_type: corvid_prompt_format::prompt_reply_type_name(&prompt.return_ty, &self.types_by_id),
                     cache_point: super::cache_point_for(prompt),
                     declared_in: prompt.declared_in.clone(),
                     prompt: callee_name.to_string(),
@@ -183,6 +184,7 @@ impl<'ir> Interpreter<'ir> {
                     .runtime
                     .call_llm_cacheable(
                         LlmRequest {
+                            output_type: corvid_prompt_format::prompt_reply_type_name(&prompt.return_ty, &self.types_by_id),
                             cache_point: super::cache_point_for(prompt),
                             declared_in: prompt.declared_in.clone(),
                             prompt: callee_name.to_string(),

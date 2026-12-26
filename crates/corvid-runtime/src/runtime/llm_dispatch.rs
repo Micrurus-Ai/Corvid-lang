@@ -1316,6 +1316,7 @@ impl Runtime {
                 args: req.args.clone(),
                 sampling: req.sampling.to_trace_json(),
                 output_schema: crate::replay::reply_type::recorded(req.output_schema.as_ref()),
+                output_type: req.output_type.clone(),
             });
         }
         // In a durable job a streamed answer is journaled whole when its
@@ -1591,6 +1592,7 @@ impl Runtime {
                 args: req.args.to_vec(),
                 sampling: req.sampling.to_trace_json(),
                 output_schema: crate::replay::reply_type::recorded(req.output_schema),
+                output_type: req.output_type.map(str::to_string),
             });
         }
         let cache_fingerprint = if cacheable && replay.is_none() {

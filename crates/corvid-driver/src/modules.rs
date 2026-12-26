@@ -212,7 +212,7 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
     }
     // What each module's method calls reach, as the checker records it
     // before it checks the root file, with the same configuration.
-    let config = crate::load_corvid_config_for(root_path);
+    let config = crate::project_config_for(root_path)?.map(|(_, config)| config);
     record_imported_method_calls(&mut resolution, config.as_ref());
     let mut out = corvid_imports(&root_file)
         .filter_map(|import| {
@@ -237,7 +237,7 @@ pub fn inspect_import_semantics(root_path: &Path) -> Result<Vec<NamedModuleSeman
 pub fn summarize_module_file(path: &Path) -> Result<ModuleSemanticSummary> {
     let source = std::fs::read_to_string(path)
         .with_context(|| format!("cannot read `{}`", path.display()))?;
-    let config = crate::load_corvid_config_for(path);
+    let config = crate::project_config_for(path)?.map(|(_, config)| config);
     let package_lock = load_package_lock_for(path).ok().flatten();
     summarize_root(&source, &root_target(path), package_lock.as_ref(), None, config.as_ref(), &|_| None)
         .map(|summarised| summarised.summary)

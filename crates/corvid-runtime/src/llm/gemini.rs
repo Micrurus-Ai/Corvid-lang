@@ -106,7 +106,7 @@ impl LlmAdapter for GeminiAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "gemini".into(),
-                    message: format!("HTTP send failed: {e}"),
+                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(e)),
                 })?;
             let status = resp.status();
             if !status.is_success() {
@@ -167,13 +167,13 @@ impl LlmAdapter for GeminiAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "gemini".into(),
-                    message: format!("HTTP send failed: {e}"),
+                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(e)),
                 })?;
 
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "gemini".into(),
-                message: format!("reading response body failed: {e}"),
+                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
             })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {

@@ -159,7 +159,7 @@ async fn a_built_program_calls_mcp_servers_as_the_interpreter_does() {
     // that says no, as a built program's says no with nobody at its input.
     let runtime = Runtime::builder()
         .trace_to(traces.path())
-        .mcp_servers(load_mcp_servers(&project.source))
+        .mcp_servers(load_mcp_servers(&project.source).expect("the project's corvid.toml parses"))
         .approver(Arc::new(ProgrammaticApprover::always_no()))
         .build();
     let value = run_ir_with_runtime(&project.ir, None, vec![], &runtime).await.expect("interpreter run");

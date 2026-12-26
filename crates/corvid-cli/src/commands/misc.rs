@@ -228,9 +228,16 @@ pub(crate) fn cmd_routing_report(
 /// naming the exceeded dimension. Returns Some(exit_code) when
 /// violations block the command.
 pub(crate) fn fail_on_skill_label_violations(source_file: &std::path::Path) -> Option<u8> {
-    let root = corvid_driver::load_corvid_config_with_path_for(source_file)
-        .map(|(toml_path, _)| toml_path.parent().map(|p| p.to_path_buf()))
-        .flatten()?;
+    // A `corvid.toml` that cannot be read stops the command here, naming
+    // it, rather than skipping the skills check as if there were no project.
+    let project = match corvid_driver::project_config_for(source_file) {
+        Ok(project) => project,
+        Err(unreadable) => {
+            eprintln!("error: {unreadable}");
+            return Some(1);
+        }
+    };
+    let root = project.and_then(|(toml_path, _)| toml_path.parent().map(|p| p.to_path_buf()))?;
     let violations = corvid_driver::skills::verify_project_skills(&root);
     if violations.is_empty() {
         return None;
