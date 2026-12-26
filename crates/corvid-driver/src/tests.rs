@@ -1962,8 +1962,8 @@ agent load(id: String) -> String:
     fn native_ability_names_the_standard_module_a_build_cannot_run() {
         let cases = [
             (
-                "import \"std:io\" use io_read_text\n\nagent main() -> String:\n    return match io_read_text(\"notes.txt\"):\n        Ok(file) -> file.contents\n        Err(reason) -> reason\n",
-                "program calls `io_read_text` from std:io, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot read or write files yet",
+                "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"notes\", \"today.txt\")\n",
+                "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
             (
                 "import \"std:db\" use db_open\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> \"opened\"\n        Err(reason) -> reason\n",
@@ -2004,7 +2004,7 @@ agent load(id: String) -> String:
         // The modules a build refuses today; a module that becomes native
         // leaves this list on purpose.
         refused.dedup();
-        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:io", "std:json", "std:path", "std:rag"]);
+        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:path", "std:rag"]);
     }
 
     /// A standard tool's refusal is placed at its call, in its agent.

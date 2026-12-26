@@ -1108,25 +1108,9 @@ pub fn load_mcp_servers(
 }
 
 pub fn load_io_tool_policy(source_path: &Path) -> IoToolPolicy {
-    // 1. Env override.
-    if let Ok(env_root) = std::env::var("CORVID_IO_ROOT") {
-        let env_root_trimmed = env_root.trim();
-        if !env_root_trimmed.is_empty() {
-            // The env override is treated relative to the
-            // current working directory if not absolute — no
-            // corvid.toml anchor is in play here.
-            return IoToolPolicy::new(Some(env_root_trimmed), None);
-        }
-    }
-
-    // 2. corvid.toml.
-    if let Some((toml_path, config)) = load_corvid_config_with_path_for(source_path) {
-        let anchor = toml_path.parent();
-        return IoToolPolicy::new(config.io.root.as_deref(), anchor);
-    }
-
-    // 3. Unconfigured — fail-closed default.
-    IoToolPolicy::unset()
+    // The rule is the runtime's, so a built program follows it too.
+    let config = load_corvid_config_with_path_for(source_path);
+    IoToolPolicy::from_environment_or_config(config.as_ref().map(|(file, config)| (file.as_path(), config.io.root.as_deref())))
 }
 
 /// Slice 33S2b — build the `HttpEgressPolicy` for a `corvid run` /
