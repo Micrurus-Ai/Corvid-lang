@@ -214,7 +214,7 @@ def trial(cli, browser, root, renamed):
             waiting = entries.filter(has_text="Waiting for you")
             expect(entries.first).to_contain_text("An assistant: " + label)
             expect(entries.first).to_contain_text("You confirmed it")
-            expect(entries.filter(has_text="Failed: Changed").first).to_be_visible()
+            expect(entries.filter(has_text="Not done: Changed").first).to_be_visible()
             expect(remote.get_by_role("region", name="Activity", exact=True).get_by_role("article")).to_have_count(0)
 
             # Declining runs nothing, and the request is spent.
