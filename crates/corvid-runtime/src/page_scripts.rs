@@ -111,6 +111,19 @@ mod tests {
         assert_eq!(own_progress, all, "the forms script's progress is never replaced");
     }
 
+    /// A fixed script's helpers are sent with the forms script's, by both
+    /// servers; a browser fails a module whose import is not there.
+    #[test]
+    fn every_module_a_fixed_script_imports_is_sent() {
+        use crate::page_forms::{tests::static_imports, FORMS_SCRIPT_IMPORTS};
+        let sent: Vec<&str> = FORMS_SCRIPT_IMPORTS.iter().map(|(name, _)| *name).collect();
+        for script in FIXED_SCRIPTS {
+            for name in static_imports(script.body) {
+                assert!(sent.contains(&name.as_str()), "{} imports `{name}`, which no server sends", script.name);
+            }
+        }
+    }
+
     const ENTRY: &str = r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
 
     fn page(content: &str) -> String {

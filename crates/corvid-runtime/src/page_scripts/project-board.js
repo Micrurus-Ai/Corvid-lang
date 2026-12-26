@@ -1,4 +1,5 @@
 import { withCsrf } from "./csrf.js";
+import { isReturnedError } from "./returned-error.js";
 
 const board = document.getElementById("board-columns");
 const status = document.getElementById("move-outcome");
@@ -106,17 +107,18 @@ board.addEventListener("submit", async event => {
             headers: withCsrf("POST", {Accept: "application/json"}),
             body: new URLSearchParams(new FormData(form))
         });
-        if (response.status === 403) outcome = "Permission denied.";
-        else if (response.status === 401) outcome = "Sign in to move this card.";
         // A move the action ran and refused, such as a card changed since
-        // it was read, answers 409 or 422 with the action's error, which
-        // says why; a success answers 200.
-        else if (response.ok || response.status === 409 || response.status === 422) {
-            const reply = await response.json();
-            // The card, what was pressed, and that it is done, each a
-            // phrase of its own: "Take completed." read as one odd verb.
-            if (reply.tag === "ok") outcome = heading.textContent + ": " + label + ". Done.";
-            if (reply.tag === "err") outcome = "Move refused: " + (reply.err?.variant ?? "the card changed or was deleted") + ".";
+        // it was read, answers with the action's error under its status,
+        // whichever status its case names, so the body is read first; the
+        // server's own refusals have no such body.
+        const reply = await response.clone().json().catch(() => undefined);
+        if (isReturnedError(reply)) outcome = "Move refused: " + (reply.err?.variant ?? "the card changed or was deleted") + ".";
+        else if (response.status === 403) outcome = "Permission denied.";
+        else if (response.status === 401) outcome = "Sign in to move this card.";
+        // The card, what was pressed, and that it is done, each a phrase of
+        // its own: "Take completed." read as one odd verb.
+        else if (response.ok) {
+            if (reply?.tag === "ok") outcome = heading.textContent + ": " + label + ". Done.";
         } else outcome = "Move refused.";
     } catch {
         // The write may already have reached the server. Never retry it here.
