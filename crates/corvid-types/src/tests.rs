@@ -4,6 +4,7 @@ use corvid_syntax::{lex, parse_file};
 
 mod regex_methods;
 mod branch_bindings;
+mod value_before_read;
 mod builtin_type_names;
 mod expected_type_names;
 mod decimal;

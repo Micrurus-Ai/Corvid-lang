@@ -45,6 +45,15 @@ pub enum TypeErrorKind {
     /// The two values of `a if condition else b` do not agree.
     ConditionalSides { then_type: String, else_type: String },
 
+    /// A name is read where some path to the read gave it no value: it is
+    /// bound in only one side of an `if`, in only some arms of a `match`,
+    /// only in a loop body (which may run zero times), or only before a
+    /// `break` out of a `while true` loop. `path` says which path leaves it
+    /// without one, and `before` what to give it a value before. A branch
+    /// that ends with `return`, `break` or `continue` does not count, since
+    /// nothing after it runs on that path.
+    LocalMayHaveNoValue { name: String, path: String, before: String },
+
     /// A name that held a value before an `if`, an `else`, a loop or a
     /// match arm is given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
@@ -993,6 +1002,7 @@ impl TypeErrorKind {
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
+            Self::LocalMayHaveNoValue { .. } => "E0275",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
@@ -1230,6 +1240,9 @@ impl TypeErrorKind {
             }
             Self::ConditionalSides { then_type, else_type } => {
                 format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
+            }
+            Self::LocalMayHaveNoValue { name, path, .. } => {
+                format!("`{name}` may have no value here: {path}")
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
@@ -2003,6 +2016,9 @@ impl TypeErrorKind {
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
+            Self::LocalMayHaveNoValue { name, before, .. } => Some(format!(
+                "give `{name}` a value before {before}, such as `{name} = ...` with the value it should have otherwise, so every path to this line gives it one"
+            )),
             Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
                 "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
             )),
