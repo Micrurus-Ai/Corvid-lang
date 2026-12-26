@@ -107,6 +107,7 @@ pub(super) fn render_axum_server_source(
     grants: bool,
     assistants: bool,
     checks_tables: bool,
+    checks_python: bool,
     forms_script: &str,
     openapi: &str,
     contract_asked: &str,
@@ -188,6 +189,9 @@ pub(super) fn render_axum_server_source(
     // a stopped server left in it.
     let keeps_uploads = routes.iter().any(|route| route.approval.is_some() && matches!(&route.body, Some(corvid_codegen_cl::route_runner::RunnerBody::Upload(_))));
     let kept_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::KEPT_UPLOADS_CHECK_ENV);
+    // A program that imports Python: the server asks its runner once, before
+    // it listens, whether the machine has what the Python calls need.
+    let python_check_env = format!("{:?}", super::python_beside::PYTHON_CHECK_ENV);
     let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
     // What says a page script fetched a page, for the runner's one rule
     // (`corvid_runtime::page_part`), and the `Vary` a page answers with.
@@ -404,6 +408,10 @@ const ASSISTANTS: bool = {assistants};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
+/// Whether the runner checks, before this server listens, that the machine
+/// has what the program's Python calls need, as `corvid serve` does.
+const CHECKS_PYTHON: bool = {checks_python};
+const PYTHON_CHECK_ENV: &str = {python_check_env};
 const ANSWER_EXIT: i32 = {answer_exit};
 /// The exit status of a runner that asks this server to run an action for
 /// an assistant (`corvid_runtime::ffi_bridge::RUN_ACTION_EXIT`).
@@ -743,6 +751,7 @@ async fn serve() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
+    check_python()?;
     check_webhooks()?;
     check_held_uploads()?;
     check_kept_uploads()?;
@@ -1718,8 +1727,10 @@ async fn handle_app(
         None => body,
     }};
     // A route that answers a stream passes the runner's events on as they
-    // come.
-    if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4) {{
+    // come; an action's call that asked for a run receipt is answered with
+    // one, and its run ends with its stream (`runs`).
+    let receipt_asked = |index: usize| ROUTES[index].3 == "action" && asks_receipt;
+    if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4 && !receipt_asked(*index)) {{
         return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body, delivery_headers, page_fetch)).await;
     }}
     // The handler runs as its own process; waiting for it holds a thread
@@ -1729,14 +1740,18 @@ async fn handle_app(
     // A call to an action that asked for a run receipt is answered with one
     // when its runner admits the run; a call it refuses first is answered
     // as any other (`runs`).
-    let receipt_route = matched.as_ref().map(|(index, _)| *index).filter(|index| ROUTES[*index].3 == "action" && asks_receipt);
+    let receipt_route = matched.as_ref().map(|(index, _)| *index).filter(|index| receipt_asked(*index));
     let output = if let Some(index) = receipt_route {{
         let (admitted_tx, admitted_rx) = tokio::sync::oneshot::channel();
         let progress = runs::new_progress();
         let reported = progress.clone();
         let canceller = runs::Canceller::new(framed);
         let held = canceller.clone();
-        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held))));
+        // An action that answers a stream: its events are heard as they
+        // come, for the run's result.
+        let heard = ROUTES[index].4.then(runs::StreamHeard::new);
+        let hears = heard.clone();
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held, hears))));
         let first = tokio::select! {{
             biased;
             admitted = admitted_rx => Ok(admitted.ok()),
@@ -1744,7 +1759,7 @@ async fn handle_app(
         }};
         let done = match first {{
             Ok(admitted) => match admitted.and_then(|(said, announced)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced))) {{
-                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, (progress, canceller), finished, (method_text, path, request_id, started)),
+                Some((admitted, announced)) => return runs::admitted(state, index, admitted, announced, (progress, canceller, heard), finished, (method_text, path, request_id, started)),
                 None => finished.await,
             }},
             Err(done) => done,
@@ -2523,10 +2538,25 @@ fn check_tables() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
-/// Whether every `verified` route's signing secret is set and keys its
-/// scheme. The runner loads each as `corvid serve` loads it at start
-/// (`corvid_runtime::webhook_route`), so a missing one stops the server
-/// here, naming it, never at the first delivery.
+/// Whether this machine has what the program's Python calls need: Python,
+/// the plugin, each module and each of the program's files, unchanged. The
+/// runner runs the start check `corvid serve` runs and exits 1 with its
+/// refusal, which stops the server here, before it listens, never at the
+/// first request that calls Python. A runner does not check again for each
+/// request.
+fn check_python() -> std::io::Result<()> {{
+    if !CHECKS_PYTHON {{
+        return Ok(());
+    }}
+    let out = Command::new(HANDLER).env(PYTHON_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
+    if out.status.success() {{
+        pass_on(&String::from_utf8_lossy(&out.stderr));
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
+}}
+
 /// Whether this server's runners can hold a large upload on disk, in a
 /// directory made private: one that cannot be refuses to start, naming
 /// why, as `corvid serve` refuses, never a silent fallback to memory.
@@ -2559,6 +2589,10 @@ fn check_kept_uploads() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
+/// Whether every `verified` route's signing secret is set and keys its
+/// scheme. The runner loads each as `corvid serve` loads it at start
+/// (`corvid_runtime::webhook_route`), so a missing one stops the server
+/// here, naming it, never at the first delivery.
 fn check_webhooks() -> std::io::Result<()> {{
     if !VERIFIES_WEBHOOKS {{
         return Ok(());
@@ -2921,10 +2955,10 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
 /// runner says it admitted the run, `admitted` is sent what it said and the
 /// run it announced, and the run then goes on past the handler's time, as
 /// a run with a receipt does under `corvid serve`.
-fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress, Arc<runs::Canceller>)>) -> Result<HandlerOutput, HandlerError> {{
-    let (admitted, progress, canceller) = match admission {{
-        Some((admitted, progress, canceller)) => (Some(admitted), Some(progress), Some(canceller)),
-        None => (None, None, None),
+fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>) -> Result<HandlerOutput, HandlerError> {{
+    let (admitted, progress, canceller, heard) = match admission {{
+        Some((admitted, progress, canceller, heard)) => (Some(admitted), Some(progress), Some(canceller), heard),
+        None => (None, None, None, None),
     }};
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
@@ -3004,11 +3038,21 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
         let mut pipe = child.stdout.take();
         std::thread::spawn(move || {{
             let mut chunk = [0u8; 8192];
+            // A stream's events are heard as they come, never held whole:
+            // a run keeps its items up to its limit. What the runner says
+            // before any event, a refusal, is kept as any answer is.
+            let mut hearing = false;
             while let Some(Ok(read)) = pipe.as_mut().map(|pipe| pipe.read(&mut chunk)) {{
                 if read == 0 {{
                     break;
                 }}
-                seen.lock().unwrap().extend_from_slice(&chunk[..read]);
+                match &heard {{
+                    Some(heard) if hearing || (seen.lock().unwrap().is_empty() && chunk[..read].starts_with(b"event: ")) => {{
+                        hearing = true;
+                        heard.lock().unwrap().hear(&chunk[..read]);
+                    }}
+                    _ => seen.lock().unwrap().extend_from_slice(&chunk[..read]),
+                }}
             }}
         }})
     }};

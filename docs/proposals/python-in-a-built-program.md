@@ -228,6 +228,19 @@ Both already happen in `dispatch_tool`, before the Python branch, so they need n
 - **The project's own Python files.** Each goes at its path relative to the project, such as `target/bin/python/forecast.py`, with its checksum built into the binary.
 - **`corvid.toml`**, which carries `[python] library`. It already travels with the binary (`carry_config_beside`).
 
+**The layout (decided in slice 3, answering the native review's point 6).** The plugin goes in the build's `lib/`, which is the binary's `../lib/`, the runtime's second place to look:
+
+```text
+target/bin/<program>            the program, or a built server's route runner
+target/bin/<program>-jobs       a job runner
+target/bin/corvid.toml
+target/bin/python/forecast.py   each project file, at its path from the project
+target/lib/libcorvid_python.so  the plugin
+target/server/<program>         a built server, which starts target/bin/<program>
+```
+
+A built server's route runner is the program in `bin/`, so the runner, the program and the job runner all find the one plugin at `../lib/`. The server itself runs no Python. The project folder the files are written from is the one `corvid check` holds every import inside (`python_project_root`), and the embedded calls are written from that same folder (`PythonBuild::embedded`), so the binary and the placed files cannot disagree.
+
 **Why the project's own files are copied beside the binary**, and not built into it or read from the project:
 
 - **Not built into the binary.** Python reads a module from a file. Tracebacks name its file and line, and `__file__` lets it open data beside itself. Running it from a string inside the binary breaks both, and the tracebacks a developer reads would point nowhere.

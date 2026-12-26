@@ -649,9 +649,15 @@ pub struct ContractRoute {
     /// The status a returned `Err` is answered with: `422`, or `409` when
     /// the error is a `Conflict` (`crate::action_status`, the rule both
     /// servers answer from). Absent when the route cannot return one: it
-    /// does not answer `json` with a declared `Result`.
+    /// does not answer `json` with a declared `Result`. A case that names
+    /// its own status is in `returned_error_status_by_case`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned_error_status: Option<u16>,
+    /// Each case of the error type that names its own status with
+    /// `@status(code)`, by the case's name. Absent when no case names one,
+    /// so a program that writes no `@status` has the contract it had.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned_error_status_by_case: Option<std::collections::BTreeMap<String, u16>>,
     /// Explicit response format for routes declared with a media type such as HTML.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_media_type: Option<String>,
@@ -733,8 +739,14 @@ pub struct ContractAction {
     /// The status a returned `Err` is answered with: `422`, or `409` when
     /// the error is a `Conflict` (`crate::action_status`, the rule both
     /// servers answer from). Absent when the action declares no `Result`.
+    /// A case that names its own status is in
+    /// `returned_error_status_by_case`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub returned_error_status: Option<u16>,
+    /// Each case of the error type that names its own status with
+    /// `@status(code)`, by the case's name. Absent when no case names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned_error_status_by_case: Option<std::collections::BTreeMap<String, u16>>,
     /// Who decides an `approve` the action reaches: a call may answer
     /// `202` with an approval to poll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -964,7 +976,7 @@ pub fn emit_application_contract_and_plan(
     registry: &EffectRegistry,
     opts: &ContractOptions<'_>,
 ) -> (ApplicationContract, crate::contract_cost::ContractPlan) {
-    let names = ContractTypes::new(file, checked);
+    let names = ContractTypes::new(file, resolved, checked);
     // An alias names no type of its own: every use of it is advertised
     // as the type it stands for.
     let types = file
@@ -1067,11 +1079,13 @@ pub fn emit_application_contract_and_plan(
                     .collect();
                 let whole = corvid_types::action_input::whole_input_type(inputs.iter().map(|(_, ty)| *ty)).is_some();
                 let params: Vec<corvid_ast::Param> = inputs.iter().map(|(p, _)| p.clone()).collect();
+                let error_status = names.returned_error_status(&a.return_ty);
                 ContractAction {
                     callable: contract_callable(&a.name.name, &params, &a.return_ty, &a.effect_row, registry, &names),
                     policy: contract_policy(&spec.policy),
                     input_type: whole.then(|| names.name(&params[0].ty)),
-                    returned_error_status: names.returned_error_status(&a.return_ty),
+                    returned_error_status: error_status.as_ref().map(|answered| answered.status),
+                    returned_error_status_by_case: by_case(error_status),
                     approval: spec.approval.as_ref().map(ContractApprovalPolicy::of),
                     assistants: spec.assistants.as_ref().map(|line| ContractAssistants {
                         mode: line.mode.as_str().into(),
@@ -1696,6 +1710,12 @@ fn contract_variant(v: &corvid_ast::SumVariant, names: &ContractTypes<'_>) -> Co
     }
 }
 
+/// The cases that name their own status, or nothing when none does, so a
+/// contract with no `@status` keeps the bytes it had.
+fn by_case(answered: Option<crate::action_status::ReturnedErrorStatus>) -> Option<std::collections::BTreeMap<String, u16>> {
+    answered.map(|answered| answered.by_case).filter(|by_case| !by_case.is_empty())
+}
+
 /// Project a slice of `@ui` hints into a name → JSON-value map.
 fn ui_hints_map(hints: &[corvid_ast::UiHint]) -> std::collections::BTreeMap<String, serde_json::Value> {
     let mut map = std::collections::BTreeMap::new();
@@ -1791,6 +1811,9 @@ pub fn default_mime_for_format(format: &str) -> Vec<String> {
 }
 
 fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> ContractRoute {
+    let error_status = matches!(r.response.kind, corvid_ast::RouteResponseKind::Json)
+        .then(|| names.returned_error_status(&r.response.ty))
+        .flatten();
     ContractRoute {
         method: r.method.as_str().to_string(),
         path: r.path.clone(),
@@ -1810,9 +1833,8 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
             .and_then(|ty| names.upload(ty, r.upload.as_ref())),
         approval: r.approval.as_ref().map(ContractApprovalPolicy::of),
         response_type: names.name(&r.response.ty),
-        returned_error_status: matches!(r.response.kind, corvid_ast::RouteResponseKind::Json)
-            .then(|| names.returned_error_status(&r.response.ty))
-            .flatten(),
+        returned_error_status: error_status.as_ref().map(|answered| answered.status),
+        returned_error_status_by_case: by_case(error_status),
         response_media_type: match r.response.kind {
             corvid_ast::RouteResponseKind::Html => Some("text/html".into()),
             corvid_ast::RouteResponseKind::Json if names.is_stream(&r.response.ty) => Some("text/event-stream".into()),
@@ -1994,10 +2016,13 @@ struct ContractTypes<'a> {
     /// declaration the driver copied in is later in the file and
     /// carries the contract names, so a later one wins.
     aliases: std::collections::HashMap<&'a str, &'a TypeRef>,
+    /// Each sum type the file declares: its cases, each with the status
+    /// it names with `@status(code)`, if any.
+    cases: std::collections::HashMap<corvid_resolve::DefId, Vec<(String, Option<u16>)>>,
 }
 
 impl<'a> ContractTypes<'a> {
-    fn new(file: &'a File, checked: &'a Checked) -> Self {
+    fn new(file: &'a File, resolved: &Resolved, checked: &'a Checked) -> Self {
         let aliases = file
             .decls
             .iter()
@@ -2006,7 +2031,28 @@ impl<'a> ContractTypes<'a> {
                 _ => None,
             })
             .collect();
-        Self { checked, aliases }
+        // Each sum type's cases and the status each names, for the rule
+        // that says what a returned error is answered with.
+        let cases = file
+            .decls
+            .iter()
+            .filter_map(|decl| match decl {
+                Decl::Type(t) if !t.variants.is_empty() => Some(t),
+                _ => None,
+            })
+            .filter_map(|t| {
+                let id = resolved.symbols.lookup_def(&t.name.name)?;
+                (resolved.symbols.get(id).span == t.span).then(|| {
+                    let cases = t
+                        .variants
+                        .iter()
+                        .map(|v| (v.name.name.clone(), v.status.and_then(|status| u16::try_from(status).ok())))
+                        .collect();
+                    (id, cases)
+                })
+            })
+            .collect();
+        Self { checked, aliases, cases }
     }
 
     /// `ty` with every alias replaced by the type it stands for. The
@@ -2063,8 +2109,9 @@ impl<'a> ContractTypes<'a> {
     /// The status a returned `Err` of this declared return is answered
     /// with, read from the type the checker resolved by the rule both
     /// servers answer from, so the contract cannot say another status.
-    fn returned_error_status(&self, ty: &TypeRef) -> Option<u16> {
-        self.checked.type_refs.get(&ty.span()).and_then(crate::action_status::of_returned_error)
+    fn returned_error_status(&self, ty: &TypeRef) -> Option<crate::action_status::ReturnedErrorStatus> {
+        let resolved = self.checked.type_refs.get(&ty.span())?;
+        crate::action_status::of_returned_error(resolved, &|id| self.cases.get(&id).cloned().unwrap_or_default())
     }
 
     fn pagination(&self, ty: &TypeRef) -> Option<Pagination> {
@@ -2826,7 +2873,7 @@ public type Shelf:
         let resolved = corvid_resolve::resolve(&file);
         let checked = corvid_types::typecheck(&file, &resolved);
         assert!(checked.errors.is_empty(), "check: {:?}", checked.errors);
-        let names = ContractTypes::new(&file, &checked);
+        let names = ContractTypes::new(&file, &resolved, &checked);
         let symbols = &resolved.symbols;
         let mut compared = 0;
         for decl in &file.decls {

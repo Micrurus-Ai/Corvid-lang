@@ -79,3 +79,40 @@ fn a_none_filled_in_inside_a_branch_stays_one_local() {
         42,
     );
 }
+
+/// A name first bound inside a branch and given another type there is
+/// read after the branch: the binding that ends the branch is the one the
+/// read sees, on whichever path the run took.
+#[test]
+fn a_local_first_bound_and_retyped_in_a_branch_is_read_after_it() {
+    let program = |start: i64| {
+        format!(
+            "agent f() -> Int:\n    total = {start}\n    if total > 1:\n        word = 1\n        word = \"ab\" + word.to_string()\n    else:\n        word = \"c\"\n    return word.length() * 10 + total\n"
+        )
+    };
+    // The branch taken: `word` ends as "ab1".
+    assert_parity(&program(5), 35);
+    // The other path: `word` is "c".
+    assert_parity(&program(0), 10);
+}
+
+/// Retyped twice in the branch, with a function made from the first value
+/// before the rebinding: the function keeps the value it captured, and the
+/// read after the branch sees the last binding.
+#[test]
+fn a_local_retyped_twice_in_a_branch_keeps_what_a_function_captured() {
+    assert_parity(
+        "agent f() -> Int:\n    total = 3\n    if total > 1:\n        word = 4\n        double = () -> word * 2\n        word = \"x\" + word.to_string()\n        word = [word, word]\n        total = total + double()\n    else:\n        word = [\"y\"]\n    return word.length() * 100 + total\n",
+        211,
+    );
+}
+
+/// The same inside a loop's body: each pass binds it afresh.
+#[test]
+fn a_local_first_bound_and_retyped_in_a_branch_inside_a_loop_is_read_after_the_branch() {
+    assert_parity(
+        "agent f() -> Int:\n    total = 0\n    for n in [1, 22, 333]:\n        if n > 5:\n            piece = n\n            piece = piece.to_string() + \"!\"\n        else:\n            piece = \"-\"\n        total = total + piece.length()\n    return total\n",
+        8,
+    );
+}
+

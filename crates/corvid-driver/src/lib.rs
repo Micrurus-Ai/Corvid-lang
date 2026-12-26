@@ -96,7 +96,7 @@ pub use effect_diff::{
 pub use meta_verify::{
     render_meta_report, verify_counterexample_corpus, Counterexample, MetaKind, MetaVerdict, CORPUS,
 };
-pub use native_ability::{native_ability, NativeRefusal, NotNativeReason};
+pub use native_ability::{native_ability, native_ability_with_tools, NativeRefusal, NotNativeReason};
 pub use render::{render_all_pretty, render_all_pretty_warnings, render_pretty, show_warnings};
 pub use spec_check::{
     extract_spec_examples, render_spec_report, verify_spec_examples, Expectation, SpecExample,
@@ -147,7 +147,7 @@ pub use pipeline::{
     compile, compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config,
     compile_to_ir, compile_to_ir_with_config,
     analyze_with_config_at_path, analyze_with_open_sources, compile_checked_at_path, compile_to_ir_with_config_at_path, compile_with_config,
-    compile_program_at_path, compile_to_ir_for_replay_at_path, python_files_imported_by, CompileResult, CompiledProgram,
+    compile_program_at_path, compile_to_ir_for_replay_at_path, python_files_imported_by, python_project_root, CompileResult, CompiledProgram,
 };
 pub(crate) use pipeline::{lower_driver_file_with_notes, program_warnings, typecheck_driver_file, PythonFiles};
 pub use replay::{
@@ -160,7 +160,7 @@ pub use build::{
     build_catalog_descriptor_for_source, build_job_runner_to_disk, declared_tables, build_native_to_disk, build_target_to_disk,
     build_server_to_disk, server_build_toolchain_status, SERVER_BUILD_NEEDS_RUST, build_wasm_to_disk, build_wasm_with_component_locations, component_location, wasm_output_dir_for, AbiBuildOutput,
     BuildTarget, NativeBuildOutput, ServerBuildOutput, SigningRequest, TargetBuildOutput,
-    WasmBuildOutput,
+    WasmBuildOutput, PythonNeeds,
 };
 pub use diagnostic::{summarize_diagnostics, Diagnostic};
 pub use law::{
@@ -169,7 +169,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_with_target, source_for_trace, trace_dir_for,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_with_target, source_for_trace, trace_dir_for,
     CachedNativeBinary, PrepareBuiltProgramError, RunError, RunTarget,
 };
 pub use scaffold::{

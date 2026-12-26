@@ -24,11 +24,12 @@ use corvid_ir::{lower_with_modules, IrFile};
 use crate::diagnostic::Diagnostic;
 use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
 pub(crate) use python_files::PythonFiles;
-pub use python_files::python_files_imported_by;
+pub use python_files::{python_files_imported_by, python_project_root};
 
 mod abi;
 mod contract_types;
 mod compile;
+mod connector_names;
 #[cfg(test)]
 mod cost_plan_tests;
 mod constant_calls;
@@ -492,6 +493,11 @@ fn typecheck_imported_modules(
         }
         said_before.insert(module.path.clone(), diagnostics);
         module_models_by_path.insert(module.path.clone(), module_models);
+    }
+    // A connector and its operations are known by their names across the
+    // program, as a model is (E0345).
+    for (path, clash) in connector_names::connector_name_clashes(root_file, root_path, &loaded) {
+        said_before.entry(path).or_default().push(clash);
     }
 
     // Each module is checked once, after the modules it imports, with what

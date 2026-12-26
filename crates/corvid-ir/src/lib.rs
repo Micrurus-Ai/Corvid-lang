@@ -42,7 +42,7 @@ pub mod types;
 pub use lower::{ir_database, lower, lower_connector_auth, lower_from_source, lower_with_modules};
 pub use expr_visit::{for_each_agent_expr, for_each_child as for_each_child_expr, for_each_expr, walk_expr as for_each_subexpr, walk_stmt as for_each_stmt_expr};
 pub use type_visit::for_each_compiled_type_mut;
-pub use local_visit::for_each_local_mut;
+pub use local_visit::{for_each_local_in_expr_mut, for_each_local_mut};
 pub use types::*;
 
 #[cfg(test)]
