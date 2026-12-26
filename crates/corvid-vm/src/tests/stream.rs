@@ -587,6 +587,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
         agent_sources: Default::default(),
         declaration_sources: Default::default(),
             line_starts: Default::default(),
+            sources: None,
         import_fingerprint: None,
         imports: vec![],
         types: vec![],

@@ -51,6 +51,12 @@ mod runs {
     const CANCELLED_STATUS: u16 = __CANCELLED_STATUS__;
     const CANCELLED_RESULT: &str = __CANCELLED_RESULT__;
     const RUN_HEADER: &str = "corvid-run";
+    const STREAM_CHUNK: &str = __STREAM_CHUNK__;
+    const STREAM_COMPLETED: &str = __STREAM_COMPLETED__;
+    const STREAM_FAILED: &str = __STREAM_FAILED__;
+    const ITEMS_KEPT_LIMIT_BYTES: usize = __ITEMS_KEPT_LIMIT_BYTES__;
+    const ITEMS_NOT_KEPT: &str = __ITEMS_NOT_KEPT__;
+    const STREAM_ENDED_UNSAID: &str = __STREAM_ENDED_UNSAID__;
 
     /// What the runner said when it admitted the run.
     #[derive(serde::Deserialize)]
@@ -145,6 +151,97 @@ mod runs {
         });
     }
 
+    /// What a run hears of the stream its action answers, as the runner
+    /// writes it: the items it keeps for its result, up to what a run keeps,
+    /// how many were sent, and how the stream ended, as
+    /// `corvid_runtime::streamed_result` keeps them under `corvid serve`.
+    pub struct StreamHeard {
+        /// `None` once the items outgrew what a run keeps.
+        items: Option<Vec<serde_json::Value>>,
+        bytes: usize,
+        sent: u64,
+        /// The event being read, and the stream's last one.
+        event: String,
+        last: String,
+        /// Why a stream that failed failed, in its own words.
+        detail: Option<String>,
+        line: Vec<u8>,
+    }
+
+    pub type Heard = Arc<Mutex<StreamHeard>>;
+
+    impl StreamHeard {
+        pub fn new() -> Heard {
+            Arc::new(Mutex::new(StreamHeard { items: Some(Vec::new()), bytes: 0, sent: 0, event: String::new(), last: String::new(), detail: None, line: Vec::new() }))
+        }
+
+        /// Hear `bytes` of the stream, line by line.
+        pub fn hear(&mut self, bytes: &[u8]) {
+            for byte in bytes {
+                if *byte != b'\n' {
+                    self.line.push(*byte);
+                    continue;
+                }
+                let line = String::from_utf8_lossy(&std::mem::take(&mut self.line)).into_owned();
+                if let Some(name) = line.strip_prefix("event: ") {
+                    self.event = name.to_string();
+                    self.last = name.to_string();
+                } else if let Some(data) = line.strip_prefix("data: ") {
+                    let value: serde_json::Value = serde_json::from_str(data).unwrap_or_else(|_| serde_json::Value::String(data.to_string()));
+                    if self.event == STREAM_CHUNK {
+                        self.sent += 1;
+                        self.keep(value);
+                    } else if self.event == STREAM_FAILED {
+                        self.detail = value["detail"].as_str().map(str::to_string);
+                    }
+                }
+            }
+        }
+
+        fn keep(&mut self, item: serde_json::Value) {
+            let Some(items) = self.items.as_mut() else { return };
+            let encoded = item.to_string().len() + 1;
+            if self.bytes + encoded > ITEMS_KEPT_LIMIT_BYTES {
+                self.items = None;
+                return;
+            }
+            self.bytes += encoded;
+            items.push(item);
+        }
+
+        /// How the stream ended, as a run's state, and its result: the
+        /// items kept, how many were sent, and how it ended. One whose end
+        /// was never heard did not complete, so it failed. `None` when no
+        /// stream opened.
+        fn finish(&self) -> Option<(&'static str, serde_json::Value)> {
+            if self.last.is_empty() {
+                return None;
+            }
+            let mut result = serde_json::Map::new();
+            match &self.items {
+                Some(items) => {
+                    result.insert("items".into(), serde_json::Value::Array(items.clone()));
+                }
+                None => {
+                    result.insert("items_not_kept".into(), ITEMS_NOT_KEPT.into());
+                }
+            }
+            result.insert("items_sent".into(), self.sent.into());
+            let (state, word, detail) = if self.last == STREAM_COMPLETED {
+                (SUCCEEDED, "completed", None)
+            } else if self.last == STREAM_FAILED {
+                (FAILED, "failed", Some(self.detail.clone().unwrap_or_default()))
+            } else {
+                (FAILED, "failed", Some(STREAM_ENDED_UNSAID.to_string()))
+            };
+            result.insert("ended".into(), word.into());
+            if let Some(detail) = detail {
+                result.insert("detail".into(), detail.into());
+            }
+            Some((state, serde_json::Value::Object(result)))
+        }
+    }
+
     struct Ended {
         state: &'static str,
         status: u16,
@@ -168,7 +265,7 @@ mod runs {
         route: usize,
         admitted: Admitted,
         announced: Option<String>,
-        (progress, canceller): (Progress, Arc<Canceller>),
+        (progress, canceller, heard): (Progress, Arc<Canceller>, Option<Heard>),
         finished: tokio::task::JoinHandle<Result<HandlerOutput, HandlerError>>,
         (method_text, path, request_id, started): (String, String, String, Instant),
     ) -> Response {
@@ -184,12 +281,29 @@ mod runs {
             let returned = matches!(&output, Ok(out) if out.status_success && out.returned_error.is_some());
             let (status, body) = result(output);
             run.canceller.release();
+            // An action that answered a stream ends with its stream, as under
+            // `corvid serve`: one its person stopped part-way ends cancelled.
+            // A runner that stopped before its stream opened (a refusal, a
+            // failure) is answered as any run's; one whose stream opened
+            // ends as its stream did, however the runner then exited.
+            let streamed = heard.and_then(|heard| heard.lock().unwrap().finish());
             // A run its person asked to stop that did not finish first ends
             // cancelled, by the rule `corvid serve` ends one by; one that
             // finished first keeps its result. An action that answered with
             // one of its declared errors did what it was written to do: it
-            // ends returned, not failed, as on `corvid serve`.
-            let (state, status, body) = if status >= 400 && run.canceller.asked() {
+            // ends returned, not failed, as on `corvid serve`. A stream that
+            // opened ends as its stream did, as `corvid serve` ends one: an
+            // error after it opened is the stream failing, so only a
+            // declared error returned before any stream opened ends returned.
+            let (state, status, body) = if let Some((ended, body)) = streamed {
+                if ended == SUCCEEDED {
+                    (SUCCEEDED, 200, body)
+                } else if run.canceller.asked() {
+                    (CANCELLED, CANCELLED_STATUS, serde_json::from_str(CANCELLED_RESULT).unwrap_or_default())
+                } else {
+                    (FAILED, 200, body)
+                }
+            } else if status >= 400 && run.canceller.asked() {
                 (CANCELLED, CANCELLED_STATUS, serde_json::from_str(CANCELLED_RESULT).unwrap_or_default())
             } else if returned {
                 (RETURNED, status, body)

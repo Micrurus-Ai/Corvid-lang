@@ -499,7 +499,10 @@ pub(crate) unsafe fn answer_json(
 /// `revealed` null, or `arg_count` live Corvid strings holding the
 /// revealed arguments of a tool that takes a secret. `reversible` is 1 when
 /// every effect of the tool can be undone, which a parallel arm's gate
-/// needs (native parallel arms NP-3b).
+/// needs (native parallel arms NP-3b). `place` and `place_len` are the
+/// lines that show where the call is written (`corvid_ast::place_lines`),
+/// static text in the binary, or null when the compiler had none: a
+/// failure nothing catches is shown in them, as the interpreter shows it.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_runtime_call(
     name: CorvidString,
@@ -511,6 +514,8 @@ pub unsafe extern "C" fn corvid_runtime_call(
     payload: *mut i64,
     revealed: *const CorvidString,
     reversible: i64,
+    place: *const u8,
+    place_len: i64,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the tool never runs (LF-3c).
@@ -568,7 +573,8 @@ pub unsafe extern "C" fn corvid_runtime_call(
             let err = crate::ffi_bridge::approval_exports::answered_in_a_request(err);
             runtime.record_connector_call(&name, false);
             crate::ffi_bridge::panic_if_replay_runtime_error(&format!("corvid: `{name}`"), &err);
-            crate::ffi_bridge::outage::fail_error(format!("corvid: `{name}`: {err}"), &err, &name);
+            let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
+            crate::ffi_bridge::outage::fail_error_at(format!("corvid: `{name}`: {err}"), &err, &name, place);
             unsafe { payload.write(0) };
             return RESULT_TAG_OK;
         }
