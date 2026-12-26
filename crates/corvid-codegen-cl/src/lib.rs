@@ -228,7 +228,13 @@ fn compile_object(
     let returned_error_statuses = ir
         .agents
         .iter()
-        .filter_map(|agent| corvid_runtime::action_status::of_returned_error(&agent.return_ty).map(|status| (agent.id, status)))
+        .filter_map(|agent| {
+            // Native code answers every returned error with the error
+            // type's default status until a built server reads the case
+            // from the value, which comes with `corvid serve` doing so.
+            corvid_runtime::action_status::of_returned_error(&agent.return_ty, &corvid_runtime::action_status::no_cases)
+                .map(|answered| (agent.id, answered.status))
+        })
         .collect();
     // The tables the program reaches, described as the interpreter
     // describes them, before a pass below changes a record's field types.

@@ -1,6 +1,6 @@
 # An error case chooses its status
 
-**Status:** proposed 2026-12-26. Readiness item 340.
+**Status:** slice 1 in part built 2026-12-26 (see "What slice 1 built"). Readiness item 340.
 
 ## What is missing
 
@@ -88,6 +88,14 @@ Nothing may disagree partway through, so the readers learn the statuses before a
    - the tour `application-surface`, which writes `@status(404)`, then shows what it does.
 
    The release notes get a heading, because a program that wrote `@status` now answers with it. W0703 warned that it did not.
+
+## What slice 1 built
+
+- `of_returned_error` takes the cases of the error type and returns `ReturnedErrorStatus`; every caller passes what it holds.
+- A lowered case (`IrEnumVariant`) carries its status, and the plan a built program carries keeps it, so native code can build its table in slice 2.
+- The contract has `returned_error_status_by_case`. **It stays absent until slice 2**, and the contract reads no case's status yet. Listing `404` while both servers answer `422` would be a claim before it is built, and a client would wait for a status that never comes. So the contract, `corvid serve` and a built server all switch to reading the cases in slice 2, together. That puts the switch for every reader in one change, which keeps "nothing may disagree partway through" without relying on the order of pull requests.
+- The checker refuses a status a case may not name (E0749). W0703 stays for a status in the range.
+- **Not yet:** OpenAPI listing each status, and the TypeScript and Python clients reading a typed `Err` for each. Both are pc's files. The changes are written and offered to pc, and they must land before slice 2.
 
 ## Native code
 

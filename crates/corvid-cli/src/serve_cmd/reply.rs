@@ -185,9 +185,12 @@ pub(super) fn finish(
             // returned.
             Ok(body) => {
                 let status = returned_an_error(&value)
-                    .then(|| corvid_runtime::action_status::of_returned_error(&reply.ty))
+                    // Every case is answered with the error type's default
+                    // status until this reads the case from the value, which
+                    // a built server does at the same time.
+                    .then(|| corvid_runtime::action_status::of_returned_error(&reply.ty, &corvid_runtime::action_status::no_cases))
                     .flatten()
-                    .and_then(|status| StatusCode::from_u16(status).ok())
+                    .and_then(|answered| StatusCode::from_u16(answered.status).ok())
                     .unwrap_or(StatusCode::OK);
                 (status, Json(body)).into_response()
             }
