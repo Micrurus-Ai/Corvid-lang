@@ -7,20 +7,22 @@
 //! start, naming it. A program built with `corvid build` carries the
 //! authority beside it and trusts it started from anywhere.
 //!
-//! The authority and the server's certificate are made by the test. The
-//! server is reached under a public name (`api.internal.example`) through
-//! a loopback proxy that takes the `CONNECT` and answers the TLS itself,
-//! so the egress policy and the SSRF block see the public name, as in
-//! production. Nothing in the runtime lets a loopback address through, and
-//! nothing turns verification off.
+//! The authority, the server it signed and the proxy that reaches it under
+//! a public name are in `company_authority`, shared with the test that
+//! model providers and MCP servers trust it too.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+mod company_authority;
+
+use company_authority::{make_authority, said, sentence_from, with_network, Seen, Server};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
+use std::process::{Command, Output};
 
 const HOST: &str = "api.internal.example";
+
+/// The inventory API's answer to every request.
+fn stock(_line: &str, _body: &str) -> (&'static str, String) {
+    ("application/json", r#"{"sku":"bolt-7","count":42}"#.to_string())
+}
 
 const PROGRAM: &str = r#"
 effect http_read:
@@ -44,123 +46,6 @@ agent main() -> String:
     return found.sku + " " + found.count.to_string()
 "#;
 
-/// A certificate authority made for one test, and a server certificate for
-/// `HOST` it signed.
-struct Authority {
-    pem: String,
-    server_chain: Vec<rustls::pki_types::CertificateDer<'static>>,
-    server_key: Vec<u8>,
-}
-
-fn make_authority(name: &str) -> Authority {
-    let authority_key = rcgen::KeyPair::generate().unwrap();
-    let mut authority = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-    authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-    authority.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign, rcgen::KeyUsagePurpose::DigitalSignature];
-    authority.distinguished_name.push(rcgen::DnType::CommonName, name);
-    let authority = authority.self_signed(&authority_key).unwrap();
-    let server_key = rcgen::KeyPair::generate().unwrap();
-    let server = rcgen::CertificateParams::new(vec![HOST.to_string()]).unwrap();
-    let server = server.signed_by(&server_key, &authority, &authority_key).unwrap();
-    Authority { pem: authority.pem(), server_chain: vec![server.der().clone()], server_key: server_key.serialize_der() }
-}
-
-/// What the server saw on one connection.
-#[derive(Debug, Clone, PartialEq)]
-enum Seen {
-    /// The TLS handshake completed and this request line arrived.
-    Request(String),
-    /// The client gave up during the handshake: it did not trust the
-    /// certificate. Nothing was sent.
-    HandshakeRefused,
-}
-
-/// The loopback proxy and HTTPS server: its proxy URL and what it saw.
-struct Server {
-    proxy: String,
-    seen: Arc<Mutex<Vec<Seen>>>,
-}
-
-impl Server {
-    fn start(authority: &Authority) -> Server {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_no_client_auth()
-            .with_single_cert(
-                authority.server_chain.clone(),
-                rustls::pki_types::PrivatePkcs8KeyDer::from(authority.server_key.clone()).into(),
-            )
-            .unwrap();
-        let config = Arc::new(config);
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let proxy = format!("http://{}", listener.local_addr().unwrap());
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let kept = Arc::clone(&seen);
-        std::thread::spawn(move || {
-            for socket in listener.incoming() {
-                let Ok(socket) = socket else { continue };
-                let config = Arc::clone(&config);
-                let kept = Arc::clone(&kept);
-                std::thread::spawn(move || {
-                    if let Some(seen) = serve_one(socket, config) {
-                        kept.lock().unwrap().push(seen);
-                    }
-                });
-            }
-        });
-        Server { proxy, seen }
-    }
-
-    fn take(&self) -> Vec<Seen> {
-        std::mem::take(&mut *self.seen.lock().unwrap())
-    }
-}
-
-/// Take one `CONNECT`, then answer the TLS and one request on the tunnel.
-fn serve_one(mut socket: TcpStream, config: Arc<rustls::ServerConfig>) -> Option<Seen> {
-    socket.set_read_timeout(Some(std::time::Duration::from_secs(20))).ok()?;
-    // The proxy request, read a byte at a time so nothing of the TLS
-    // handshake that follows is taken with it.
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        if socket.read(&mut byte).ok()? == 0 {
-            return None;
-        }
-        head.push(byte[0]);
-    }
-    let head = String::from_utf8_lossy(&head).to_string();
-    assert!(head.starts_with(&format!("CONNECT {HOST}:443 ")), "the client asks for the public name: {head}");
-    socket.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n").ok()?;
-
-    let connection = rustls::ServerConnection::new(config).unwrap();
-    let mut tls = rustls::StreamOwned::new(connection, socket);
-    let mut reader = BufReader::new(&mut tls);
-    let mut line = String::new();
-    if reader.read_line(&mut line).is_err() || line.is_empty() {
-        return Some(Seen::HandshakeRefused);
-    }
-    loop {
-        let mut header = String::new();
-        match reader.read_line(&mut header) {
-            Ok(0) | Err(_) => break,
-            Ok(_) if header == "\r\n" => break,
-            Ok(_) => {}
-        }
-    }
-    let body = r#"{"sku":"bolt-7","count":42}"#;
-    let reply = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    tls.write_all(reply.as_bytes()).ok()?;
-    tls.conn.send_close_notify();
-    let _ = tls.flush();
-    Some(Seen::Request(line.trim_end().to_string()))
-}
-
 /// A project holding the program, `corvid.toml` and, when given, the
 /// authority at `certs/company-ca.pem`.
 fn project(manifest: &str, authority_pem: Option<&str>) -> tempfile::TempDir {
@@ -178,24 +63,6 @@ fn project(manifest: &str, authority_pem: Option<&str>) -> tempfile::TempDir {
 const TRUSTING: &str = "[http]\nallow = [\"api.internal.example\"]\ntrust = [\"certs/company-ca.pem\"]\n";
 const NOT_TRUSTING: &str = "[http]\nallow = [\"api.internal.example\"]\n";
 
-/// The network settings every run takes: HTTPS goes through the test's
-/// proxy; nothing else from the machine's environment.
-fn with_network(command: &mut Command, proxy: &str) {
-    command
-        .env("HTTPS_PROXY", proxy)
-        .env("https_proxy", proxy)
-        .env("NO_PROXY", "")
-        .env("no_proxy", "")
-        .env_remove("HTTP_PROXY")
-        .env_remove("http_proxy")
-        .env_remove("ALL_PROXY")
-        .env_remove("all_proxy")
-        .env_remove("SSL_CERT_FILE")
-        .env_remove("SSL_CERT_DIR")
-        .env_remove("CORVID_CONFIG")
-        .stdin(Stdio::null());
-}
-
 /// `corvid run` of the project's program on `target`.
 fn run(project: &Path, target: &str, proxy: &str) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
@@ -207,17 +74,6 @@ fn run(project: &Path, target: &str, proxy: &str) -> Output {
         .env_remove("CORVID_CONNECTOR_MODE");
     with_network(&mut command, proxy);
     command.output().unwrap()
-}
-
-fn said(output: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
-}
-
-/// From `from` to the end of the line in what a run said, so the two
-/// engines' sentences can be compared without what each puts before them.
-fn sentence_from<'a>(output: &'a str, from: &str) -> Option<&'a str> {
-    let at = output.find(from)?;
-    Some(output[at..].lines().next().unwrap_or_default())
 }
 
 /// The program run on the interpreter, then as a built program, against
@@ -235,8 +91,8 @@ fn on_both_engines(project: &Path, server: &Server) -> [(&'static str, Output, V
 
 #[test]
 fn a_declared_authority_verifies_the_server_on_both_engines() {
-    let authority = make_authority("Company Authority");
-    let server = Server::start(&authority);
+    let authority = make_authority("Company Authority", &[HOST]);
+    let server = Server::start(&authority, stock);
     let project = project(TRUSTING, Some(&authority.pem));
     for (engine, output, seen) in on_both_engines(project.path(), &server) {
         assert!(output.status.success(), "{engine}: {}", said(&output));
@@ -247,8 +103,8 @@ fn a_declared_authority_verifies_the_server_on_both_engines() {
 
 #[test]
 fn an_undeclared_authority_is_refused_alike_and_nothing_is_sent() {
-    let authority = make_authority("Company Authority");
-    let server = Server::start(&authority);
+    let authority = make_authority("Company Authority", &[HOST]);
+    let server = Server::start(&authority, stock);
     // The project trusts nothing of its own: the server's authority is
     // not among the built-in roots.
     let project = project(NOT_TRUSTING, Some(&authority.pem));
@@ -271,9 +127,9 @@ fn an_undeclared_authority_is_refused_alike_and_nothing_is_sent() {
 fn another_authority_than_the_declared_one_is_refused() {
     // The project trusts its own authority; the server shows one signed
     // by a different one. Declaring one authority trusts that one only.
-    let declared = make_authority("Company Authority");
-    let other = make_authority("Some Other Authority");
-    let server = Server::start(&other);
+    let declared = make_authority("Company Authority", &[HOST]);
+    let other = make_authority("Some Other Authority", &[HOST]);
+    let server = Server::start(&other, stock);
     let project = project(TRUSTING, Some(&declared.pem));
     for (engine, output, seen) in on_both_engines(project.path(), &server) {
         let said = said(&output);
@@ -285,8 +141,8 @@ fn another_authority_than_the_declared_one_is_refused() {
 
 #[test]
 fn a_missing_trust_file_refuses_the_start_on_both_engines() {
-    let authority = make_authority("Company Authority");
-    let server = Server::start(&authority);
+    let authority = make_authority("Company Authority", &[HOST]);
+    let server = Server::start(&authority, stock);
     let project = project(TRUSTING, None);
     let mut sentences = Vec::new();
     for (engine, output, seen) in on_both_engines(project.path(), &server) {
@@ -302,8 +158,8 @@ fn a_missing_trust_file_refuses_the_start_on_both_engines() {
 
 #[test]
 fn a_built_program_carries_its_authority_and_trusts_it_from_anywhere() {
-    let authority = make_authority("Company Authority");
-    let server = Server::start(&authority);
+    let authority = make_authority("Company Authority", &[HOST]);
+    let server = Server::start(&authority, stock);
     let project = project(TRUSTING, Some(&authority.pem));
     let build = Command::new(env!("CARGO_BIN_EXE_corvid"))
         .current_dir(project.path())
