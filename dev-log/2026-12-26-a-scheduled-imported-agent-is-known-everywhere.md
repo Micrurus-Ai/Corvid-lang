@@ -32,7 +32,7 @@ Market-readiness item 521, found with 477 (#1360).
 
 ## Newly refused programs
 
-A schedule whose target names nothing, names a non-agent, or whose arguments do not fit its agent. Every `schedule` in `examples/` and `tests/corpus` targets an agent of its own file with fitting literal arguments; `cargo run -p corvid-cli -- verify --corpus tests/corpus` and the example checks are left to CI (see below). Such a program never ran a job: the runner skipped or failed each fire. No stability promise covers it, but the release notes should say so: "A `schedule` whose target is not an agent of the program, or whose arguments do not fit it, is now refused when the program is checked."
+A schedule whose target names nothing, names a non-agent, or whose arguments do not fit its agent. Every `schedule` in `examples/` and `tests/corpus` targets an agent of its own file with fitting literal arguments, and they still check (see Tested). Such a program never ran a job: the runner skipped or failed each fire. No stability promise covers it, but the release notes should say so: "A `schedule` whose target is not an agent of the program, or whose arguments do not fit it, is now refused when the program is checked."
 
 ## Found on the way
 
@@ -41,4 +41,15 @@ A schedule whose target names nothing, names a non-agent, or whose arguments do 
 
 ## Tested
 
-See the pull request.
+- `crates/corvid-driver/tests/a_scheduled_imported_agent_is_known_everywhere.rs` (6): an unknown target is `E0301` with "did you mean `nightly`?"; a local tool and a tool imported with `use` are `E0284`; a wrong argument type to a local agent is `E0208`; a wrong argument count to an agent imported as `overnight` is `E0201` naming `nightly`; an agent imported under another name checks. 6 passed.
+- `crates/corvid-cli/tests/schedule_run.rs`, new `schedule_run_fires_an_agent_imported_under_another_name`: the job is registered as `nightly`, every fire succeeds, none skipped. 5 passed.
+- Before the fix, with a `corvid` built from `main`: the unknown target, the wrong arguments and the tool target all printed `ok`, and `corvid schedule run` of `use nightly as overnight` reported `succeeded=0 failed=0 skipped=2`. After: `E0301`, `E0201`/`E0208`, `E0284`, and `succeeded=2 skipped=0`. The new test files themselves were not run against the old code.
+- #1360's `a_schedule_of_an_imported_agent_is_checked.rs` (4) still passes; `corvid-types --lib` 749 passed; `corvid-resolve --lib` 48 passed; `corvid-driver --lib error_reference` 6 passed (`errors.md` regenerated for `E0284`); `corvid-driver --lib schedule` 2 passed.
+- `corvid verify --corpus tests/corpus` exits 1 only on `should_fail/tier_disagree.cor`.
+- `corvid check` on every example with a schedule (`examples/backend/*`, `reading_list`, `text_statistics`): no new refusal. `audit_log` and `state_app` fail on missing `./std/*` imports; they have no schedule and are not touched here.
+
+## Not tested
+
+- The native half, `native_jobs.rs`'s new `a_scheduled_agent_imported_under_another_name_runs_natively`, was not run locally (it builds a native job runner); CI runs it (`full-ci`).
+- The contract's `action` and `function_effects.rs` changes have no behaviour change to test: both now read the binding, which gives the same answer as the name for every program that compiles.
+- Every crate's tests and clippy: CI.
