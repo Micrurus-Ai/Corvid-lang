@@ -93,9 +93,17 @@ pub enum Execution {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         items_sent: Option<u64>,
     },
-    /// A declared error result, as its JSON form, or `{"public": ...}` for
-    /// any other failure. A stream that failed says how many items it sent
-    /// first.
+    /// The action answered with one of the error cases it declares, which
+    /// the program chose to return (`return Err(NotFound(...))`): an
+    /// answer, never a failure of the program. `error` is that case alone,
+    /// as its JSON form, in the shape the reply carries it. Both servers
+    /// write it through [`Execution::answered`].
+    Returned { at_ms: u64, error: serde_json::Value },
+    /// The run did not answer: a fault, a limit, a stop, or a stream that
+    /// failed. `error` is `{"public": ...}`, the sentence the caller was
+    /// given. A stream that failed says how many items it sent first. A
+    /// record written before `returned` existed may hold a declared error
+    /// here; it is read as it was written.
     Failed {
         at_ms: u64,
         error: serde_json::Value,
@@ -166,11 +174,13 @@ impl Execution {
     }
 
     /// What a run that answered did: `reply` is the action's answer in its
-    /// public JSON form. An answer that is the action's declared error is a
-    /// failure, kept as that error alone, in the shape the reply carries it.
+    /// public JSON form. An answer that is the action's declared error is
+    /// `returned`, apart from a failure, kept as that error alone, in the
+    /// shape the reply carries it. `corvid serve` and a built server both
+    /// end a call that answered through this.
     pub fn answered(reply: serde_json::Value, declared_error: bool, at_ms: u64) -> Self {
         if declared_error {
-            Execution::Failed { at_ms, error: reply.get("err").cloned().unwrap_or(reply), items_sent: None }
+            Execution::Returned { at_ms, error: reply.get("err").cloned().unwrap_or(reply) }
         } else {
             Execution::Succeeded { at_ms, result: reply, items_sent: None }
         }
@@ -779,6 +789,35 @@ mod tests {
         // A record written before the count existed reads back as it was.
         let old: Execution = serde_json::from_value(serde_json::json!({"status": "succeeded", "at_ms": 9, "result": {"public": "a stream has no single JSON form"}})).unwrap();
         assert_eq!(old, Execution::Succeeded { at_ms: 9, result: serde_json::json!({"public": "a stream has no single JSON form"}), items_sent: None });
+    }
+
+    /// A declared error the action returned is recorded `returned`, apart
+    /// from a run that did not answer, which stays `failed`; a success is
+    /// unchanged. A record written before `returned` existed reads back as
+    /// it was written, `failed`.
+    #[test]
+    fn a_returned_error_is_recorded_apart_from_a_failure() {
+        let json = |execution: Execution| serde_json::to_value(execution).unwrap();
+        let not_found = serde_json::json!({"tag": "variant", "type": "Lookup", "variant": "NotFound", "fields": [7]});
+        assert_eq!(
+            json(Execution::answered(serde_json::json!({"tag": "err", "err": not_found.clone()}), true, 9)),
+            serde_json::json!({"status": "returned", "at_ms": 9, "error": not_found})
+        );
+        assert_eq!(
+            json(Execution::failed_to_answer("The handler failed.", 9)),
+            serde_json::json!({"status": "failed", "at_ms": 9, "error": {"public": "The handler failed."}})
+        );
+        assert_eq!(json(Execution::answered(serde_json::json!({"id": 7}), false, 9)), serde_json::json!({"status": "succeeded", "at_ms": 9, "result": {"id": 7}}));
+        let old: Execution = serde_json::from_value(serde_json::json!({"status": "failed", "at_ms": 9, "error": not_found})).unwrap();
+        assert_eq!(old, Execution::Failed { at_ms: 9, error: not_found, items_sent: None });
+        // Kept across a restart in the store's own form.
+        let store = ActivityStore::in_memory().unwrap();
+        let id = store.record(&request("ana", RequestedBy::Person)).unwrap();
+        store.set_execution(&id, &Execution::answered(serde_json::json!({"tag": "err", "err": "gone"}), true, 4)).unwrap();
+        assert_eq!(store.get(&id, "public", "ana").unwrap().unwrap().execution, Execution::Returned { at_ms: 4, error: serde_json::json!("gone") });
+        // A run's state says it in the same word as the person's record.
+        let returned = json(Execution::answered(serde_json::json!("gone"), true, 4));
+        assert_eq!(returned["status"], crate::run_progress::RunState::Returned.word());
     }
 
     /// A streamed run ends as its record does: succeeded, failed or

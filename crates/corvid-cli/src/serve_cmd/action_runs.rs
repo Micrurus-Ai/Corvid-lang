@@ -394,14 +394,17 @@ pub(super) fn caller_is_starter(
 }
 
 /// The final state of a run from its action's outcome: a declared error
-/// result or a failure is `failed`, anything else `succeeded`. An action
+/// result is `returned`, by the same test the reply's status and the
+/// person's record are decided by (`reply::returned_an_error`); a run that
+/// did not answer is `failed`; anything else `succeeded`. An action
 /// that answered a stream ends with its stream instead
 /// (`StreamEnded::run_state`, read in `actions::settled`). A run its
 /// person cancelled ends `cancelled` instead ([`stopped_by_person`], CR-1);
 /// a branch cancelled by a sibling's failure is counted in its group.
 pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
     match outcome {
-        Ok(Value::ResultErr(_)) | Err(_) => RunState::Failed,
+        Err(_) => RunState::Failed,
+        Ok(value) if super::reply::returned_an_error(value) => RunState::Returned,
         Ok(_) => RunState::Succeeded,
     }
 }

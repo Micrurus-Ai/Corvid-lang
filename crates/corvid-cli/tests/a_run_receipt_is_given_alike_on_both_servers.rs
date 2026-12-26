@@ -180,6 +180,9 @@ fn a_run_receipt_is_given_alike_on_both_servers() {
     assert_eq!(receipt.status, 202, "{receipt:?}");
     assert_eq!(receipt.body, json!({"kind": "action_run", "run": "<run>", "progress": "/runs/<run>/progress"}), "{receipt:?}");
     assert_eq!(from_serve[1].1.body["result"], json!({"status": 200, "body": "moved 3 to Done"}), "{:?}", from_serve[1]);
+    let returned = &from_serve[5];
+    assert_eq!(returned.0, "a run that returned its declared error");
+    assert_eq!(returned.1.body["state"], "returned", "a declared error the action returned is not a failure: {returned:?}");
 
     for ((what, served), (_, built)) in from_serve.iter().zip(&from_built) {
         // A call with a key gets its receipt once under `corvid serve`; a
