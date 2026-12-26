@@ -463,6 +463,47 @@ fn wait_for_job(until_ms: u64, reason: &str) -> ! {
     super::process_end::end_process(JOB_WAIT_EXIT)
 }
 
+/// [`fail_error`] for a call whose place in the source is known
+/// ([`shown_at`]).
+pub(crate) fn fail_error_at(message: String, error: &crate::RuntimeError, call: &str, place: Option<&str>) {
+    fail_error(shown_at(message, call, place), error, call);
+}
+
+/// The lines a built program prints when a failure of the call `call` ends
+/// it, given `message`, the line it has always printed, and `place`, the
+/// lines that show where the call is written: `error:` and what failed,
+/// then the place, as the interpreter prints a run error. A failure a
+/// library's host reads, or a row holds, keeps `message`, the words its
+/// reader has always had, and so does a call with no place.
+///
+/// What failed is `message` without the name the native line opens with
+/// (``corvid: `fetch`: ``, ``corvid: prompt `summarize`: `` or
+/// `corvid: `), which the interpreter does not print.
+pub(crate) fn shown_at(message: String, call: &str, place: Option<&str>) -> String {
+    let Some(place) = place.filter(|_| !super::library_lock::holds_stops()) else {
+        return message;
+    };
+    let what = [format!("corvid: `{call}`: "), format!("corvid: prompt `{call}`: "), "corvid: ".to_string()]
+        .iter()
+        .find_map(|opening| message.strip_prefix(opening.as_str()))
+        .unwrap_or(&message)
+        .to_string();
+    format!("error: {what}\n{}", place.trim_end_matches('\n'))
+}
+
+/// The place code generation embedded for a call (`place`, `place_len`
+/// bytes of static text), or `None` when it embedded none.
+///
+/// # Safety
+/// `place` is null, or points at `place_len` bytes that live as long as
+/// the program, as static data in the binary does.
+pub(crate) unsafe fn static_place(place: *const u8, place_len: i64) -> Option<&'static str> {
+    if place.is_null() || place_len <= 0 {
+        return None;
+    }
+    std::str::from_utf8(unsafe { std::slice::from_raw_parts(place, place_len as usize) }).ok()
+}
+
 pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &str) {
     if let crate::RuntimeError::JobWaiting { until_ms, reason } = error {
         wait_for_job(*until_ms, reason);
@@ -742,6 +783,24 @@ mod tests {
 
     fn tool_failure(message: &str) -> Caught {
         Caught::new(corvid_ast::FailureKind::Tool, "lookup", message)
+    }
+
+    /// A failure that ends the program is shown at its call, in the
+    /// interpreter's words: `error:`, what failed without the name the
+    /// native line opens with, and the place. With no place it keeps the
+    /// line it always had.
+    #[test]
+    fn a_stop_is_shown_at_its_call_in_the_interpreters_words() {
+        let place = "  --> src/main.cor:5:12\n   |\n 5 |     said = summarize(text)\n   |            ^^^^^^^^^^^^^^^\n";
+        let at = |message: &str, call: &str| shown_at(message.to_string(), call, Some(place));
+        let shown = format!("{}", place.trim_end());
+        assert_eq!(at("corvid: `fetch`: tool `http` failed: refused", "fetch"), format!("error: tool `http` failed: refused\n{shown}"));
+        assert_eq!(at("corvid: prompt `summarize`: the model is down", "summarize"), format!("error: the model is down\n{shown}"));
+        assert_eq!(
+            at("corvid: prompt `summarize` has no recorded answer", "summarize"),
+            format!("error: prompt `summarize` has no recorded answer\n{shown}")
+        );
+        assert_eq!(shown_at("corvid: `fetch`: refused".into(), "fetch", None), "corvid: `fetch`: refused");
     }
 
     /// A held outage keeps what a fallback reads of it: the kind the one

@@ -131,6 +131,8 @@ pub(crate) fn lower_file(
     let mut runtime = declare_runtime_funcs(module, overflow_func_id)?;
     runtime.line_starts = ir.line_starts.clone();
     runtime.module_agents = ir.agent_sources.keys().cloned().collect();
+    runtime.sources = ir.sources.clone();
+    runtime.agent_sources = ir.agent_sources.clone();
     // An action that takes a `Caller` checks its `requires` on entry, as the
     // interpreter checks every call.
     runtime.caller_params = caller_params;

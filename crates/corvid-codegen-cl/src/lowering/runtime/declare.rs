@@ -265,13 +265,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let json_decode_typed_id = module
         .declare_function("corvid_json_decode_typed", Linkage::Import, &json_decode_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare json_decode_typed: {e}"), Span::new(0, 0)))?;
-    // corvid_runtime_call(name, args, arg_count, plan, plan_len, typeinfos, payload) -> tag
     // corvid_runtime_call(name, args, count, plan, plan_len, typeinfos,
-    // payload, revealed, reversible) -> tag; `revealed` is null unless the
-    // tool takes a secret (native dispatch N3c); `reversible` is 1 when the
-    // tool's effects can all be undone, for a parallel arm's gate (NP-3b).
+    // payload, revealed, reversible, place, place_len) -> tag; `revealed`
+    // is null unless the tool takes a secret (native dispatch N3c);
+    // `reversible` is 1 when the tool's effects can all be undone, for a
+    // parallel arm's gate (NP-3b); `place` is the lines that show where the
+    // call is written, or null.
     let mut runtime_call_sig = module.make_signature();
-    for _ in 0..9 {
+    for _ in 0..11 {
         runtime_call_sig.params.push(AbiParam::new(I64));
     }
     runtime_call_sig.returns.push(AbiParam::new(I64));
@@ -1118,9 +1119,11 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.params.push(AbiParam::new(I64));
     // Then where the call is written, which names its conversation in a
-    // durable job's journal as on the interpreter.
-    prompt_typed_sig.params.push(AbiParam::new(I64));
-    prompt_typed_sig.params.push(AbiParam::new(I64));
+    // durable job's journal as on the interpreter, and the lines that show
+    // it (null for none), for a failure nothing catches.
+    for _ in 0..4 {
+        prompt_typed_sig.params.push(AbiParam::new(I64));
+    }
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -1490,6 +1493,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         arith_held: Default::default(),
         float_tree_sum: Default::default(),
         line_starts: Vec::new(),
+        sources: None,
+        agent_sources: HashMap::new(),
+        current_agent: Default::default(),
         module_agents: Default::default(),
         action_policies: Default::default(),
         caller_params: Default::default(),

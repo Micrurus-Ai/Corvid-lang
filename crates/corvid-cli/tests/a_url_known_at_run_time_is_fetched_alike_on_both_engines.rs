@@ -207,14 +207,7 @@ fn a_url_known_at_run_time_is_fetched_alike_on_both_engines() {
 /// A refused request is reported the same way on both engines: the same
 /// lines, so a built program shows where in the source the refused call is,
 /// as the interpreter does (`--> src/main.cor:16:12` and the line).
-///
-/// Today the built program writes `corvid: `fetch`: tool `http` failed: ...`
-/// with no place, from `ffi_bridge/typed_json.rs`, where the interpreter
-/// writes `error: tool `http` failed: ...` and the call's place in the
-/// source. The refusal's own sentence is the same, which the test above
-/// holds.
 #[test]
-#[ignore = "a built program reports a refused request without its place in the source and with another prefix; native fix by the native session"]
 fn a_refused_request_is_reported_in_the_same_lines_on_both_engines() {
     // Every case that differs is named at once.
     let differing: Vec<String> = every_case_on_both_engines()
