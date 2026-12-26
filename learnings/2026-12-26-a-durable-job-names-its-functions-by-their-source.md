@@ -13,6 +13,6 @@ agent main() -> String:
     return answer("How many blue and red mugs are there?", stock_of, (a, b) -> a + b)
 ```
 
-- **Changing a function's text starts its conversation again.** The name is its own text only. Changing a helper the function calls does not rename it yet.
+- **Changing a function's text starts its conversation again**, and so does changing a helper it calls ([what a function reaches](2026-12-26-a-durable-job-names-what-its-functions-reach.md)).
 - **A lambda may not read a value from around it** in a durable job, on either engine. A lambda written next to a local it does not read is fine. The interpreter used to refuse that too.
 - **Jobs saved by an earlier release** still resume under `corvid run` or the interpreter's worker. A built program refuses such a job and says to resume it on the interpreter.
