@@ -129,6 +129,7 @@ pub mod parallel_run;
 mod waiting;
 pub use waiting::{before_model_call, before_tool_call, wait};
 mod secret_object;
+mod db_handle_object;
 pub mod tensor_object;
 pub mod model_exports;
 mod media_exports;
@@ -141,7 +142,7 @@ mod bytes;
 // slices have a settled home and the `SurfaceNotImplemented`
 // helper is reachable from regression tests.
 mod currency;
-mod db_exports;
+pub mod db_exports;
 mod decimal;
 mod http_exports;
 mod io_exports;

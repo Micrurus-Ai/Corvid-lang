@@ -786,11 +786,7 @@ impl Runtime {
                 ts_ms: now_ms(),
                 run_id: self.tracer.run_id().to_string(),
                 tool: "db_open".to_string(),
-                result: serde_json::json!({
-                    "tag": "db_handle_opaque_sentinel",
-                    "handle_id": handle.handle_id,
-                    "path": handle.path,
-                }),
+                result: handle.recorded(),
             });
         }
         Ok(handle)
@@ -842,11 +838,7 @@ impl Runtime {
                 run_id: self.tracer.run_id().to_string(),
                 tool: name.to_string(),
                 args: vec![
-                    serde_json::json!({
-                        "tag": "db_handle_opaque_sentinel",
-                        "handle_id": handle.handle_id,
-                        "path": handle.path,
-                    }),
+                    handle.recorded(),
                     serde_json::Value::String(sql.clone()),
                     serde_json::Value::Array(
                         params.iter().map(db_value_to_json_param).collect(),
@@ -885,11 +877,7 @@ impl Runtime {
                 run_id: self.tracer.run_id().to_string(),
                 tool: "db_execute".to_string(),
                 args: vec![
-                    serde_json::json!({
-                        "tag": "db_handle_opaque_sentinel",
-                        "handle_id": handle.handle_id,
-                        "path": handle.path,
-                    }),
+                    handle.recorded(),
                     serde_json::Value::String(sql.clone()),
                     serde_json::Value::Array(
                         params.iter().map(db_value_to_json_param).collect(),
@@ -2343,6 +2331,7 @@ pub fn is_native_runtime_tool(name: &str) -> bool {
         || is_stdlib_secret_value_tool(name)
         || super::crypto_tools::is_password_hash_tool(name)
         || is_stdlib_io_tool(name)
+        || crate::ffi_bridge::db_exports::is_native_db_tool(name)
 }
 
 /// Exact-name gate for the executing secrets surface.

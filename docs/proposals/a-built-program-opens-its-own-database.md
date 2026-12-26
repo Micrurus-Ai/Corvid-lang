@@ -1,6 +1,6 @@
 # A built program opens its own database
 
-Status: proposed, 2026-12-26. Readiness 378.
+Status: slice 1 built, 2026-12-26 (readiness 378). Slice 2 is readiness 382.
 
 ## What is wrong
 
@@ -37,7 +37,7 @@ The interpreter-side changes in `corvid-vm` (the parameter rule and the shown te
 
 - **A handle number in a runtime table.** This passes an `I64` id and looks the connection up on each call. It is rejected: the connection's lifetime would no longer follow the program's references, so a handle could outlive its connection or leak it, and replay's per-handle quarantine keys on the same `Arc` the interpreter keeps. The `Secret` object pattern already solves this and is tested.
 - **Lowering `std:db` onto declared tables.** This would be a different feature. Raw SQL against a file the program chooses is the point of `std:db`.
-- **Building `JsonValue` in the same slice.** `JsonValue` is a second opaque type with its own operations (`json_object_*`), so it is its own slice. Until then, `db_query_rows` stays refused by name, and `db_query` (typed `DbResult` rows) builds.
+- **Building `JsonValue` in the same slice.** `JsonValue` is a second opaque type with its own operations (`json_object_*`), so it is its own slice. Until then, `db_query_rows` stays refused by name. That is a real limit: `db_query` answers one `DbResult` per row, which holds counts, not column values, so after slice 1 a built program writes its database and counts rows but reads values only after slice 2.
 
 ## The three tiers
 

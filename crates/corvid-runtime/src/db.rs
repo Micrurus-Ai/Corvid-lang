@@ -55,6 +55,23 @@ pub struct DbHandleInner {
 }
 
 impl DbHandleInner {
+    /// How a program shows this handle, on both engines:
+    /// `DbHandle(handle_id: N, path: P)`.
+    pub fn shown(&self) -> String {
+        format!("DbHandle(handle_id: {}, path: {})", self.handle_id, self.path)
+    }
+
+    /// The form a trace, a replay and a run's printed result record this
+    /// handle in: a marker naming it, never a value that can be read back
+    /// into a handle. Both engines record a handle through this one form.
+    pub fn recorded(&self) -> serde_json::Value {
+        serde_json::json!({
+            "tag": "db_handle_opaque_sentinel",
+            "handle_id": self.handle_id,
+            "path": self.path,
+        })
+    }
+
     /// Construct a new `DbHandleInner`. Public so the VM's
     /// `Value::DbHandle` test fixtures can build handles without
     /// going through a real connection, and so 33S3b's dispatch
@@ -492,6 +509,23 @@ pub enum DbValue {
 }
 
 impl DbValue {
+    /// The value a `std:db` `DbParam` binds, from the parameter written as
+    /// JSON: its `value_kind` names which of `int_value`, `float_value`,
+    /// `string_value` or `bool_value` carries the value. Both engines
+    /// bind parameters through this one rule, so text that looks like SQL
+    /// is always bound as data. A kind it does not know binds `NULL`, as
+    /// it always has.
+    pub fn from_param(param: &serde_json::Value) -> DbValue {
+        let field = |name: &str| param.get(name);
+        match param.get("value_kind").and_then(serde_json::Value::as_str).unwrap_or("Null") {
+            "Int" => field("int_value").and_then(serde_json::Value::as_i64).map_or(DbValue::Null, DbValue::Integer),
+            "Float" => field("float_value").and_then(serde_json::Value::as_f64).map_or(DbValue::Null, DbValue::Float),
+            "String" => field("string_value").and_then(serde_json::Value::as_str).map_or(DbValue::Null, |text| DbValue::Text(text.to_string())),
+            "Bool" => field("bool_value").and_then(serde_json::Value::as_bool).map_or(DbValue::Null, DbValue::Bool),
+            _ => DbValue::Null,
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Null => "Null",
@@ -841,6 +875,25 @@ fn redacted_postgres_error(err: postgres::Error) -> RuntimeError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A `DbParam` binds the field its kind names, on both engines; a kind
+    /// it does not know binds `NULL`, as it always has (readiness 384).
+    #[test]
+    fn a_db_param_binds_the_field_its_kind_names() {
+        let param = |kind: &str| {
+            serde_json::json!({
+                "name": "p", "value_kind": kind, "redacted": false,
+                "int_value": 7, "float_value": 2.5, "string_value": "'; drop table t; --", "bool_value": true,
+            })
+        };
+        assert_eq!(DbValue::from_param(&param("Int")), DbValue::Integer(7));
+        assert_eq!(DbValue::from_param(&param("Float")), DbValue::Float(2.5));
+        assert_eq!(DbValue::from_param(&param("String")), DbValue::Text("'; drop table t; --".to_string()));
+        assert_eq!(DbValue::from_param(&param("Bool")), DbValue::Bool(true));
+        assert_eq!(DbValue::from_param(&param("Null")), DbValue::Null);
+        assert_eq!(DbValue::from_param(&param("Text")), DbValue::Null);
+        assert_eq!(DbValue::from_param(&serde_json::json!({})), DbValue::Null);
+    }
 
     #[test]
     fn sqlite_execute_query_and_decode_round_trip() {

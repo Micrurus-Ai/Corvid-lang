@@ -1966,8 +1966,8 @@ agent load(id: String) -> String:
                 "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
             (
-                "import \"std:db\" use db_open\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> \"opened\"\n        Err(reason) -> reason\n",
-                "program calls `db_open` from std:db, which runs on the interpreter only - `corvid run` and `corvid serve` run it; in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
+                "import \"std:db\" use db_open, db_query_rows\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> match db_query_rows(handle, \"select 1\", []):\n            Ok(rows) -> \"read\"\n            Err(reason) -> reason\n        Err(reason) -> reason\n",
+                "program calls `db_query_rows` from std:db, which runs on the interpreter only - `corvid run` and `corvid serve` run it; in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
             ),
             (
                 "import \"std:json\" use json_parse\n\nagent main() -> String:\n    return match json_parse(\"{}\"):\n        Ok(value) -> \"parsed\"\n        Err(reason) -> reason\n",

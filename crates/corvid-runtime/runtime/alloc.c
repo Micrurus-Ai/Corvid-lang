@@ -276,6 +276,29 @@ const corvid_typeinfo corvid_typeinfo_Tensor = {
     .name = "Tensor",
 };
 
+/* A native `DbHandle` (std:db in a built program): an 8-byte payload
+ * holding a pointer to the runtime's boxed `Arc<DbHandleInner>`, the
+ * connection the interpreter holds. Compiled code only retains, releases
+ * and passes it; the runtime's db exports open it. Dropped from
+ * `weak_fn`, on final release and collector sweep alike, as a tensor is,
+ * and the connection closes when its last handle goes. */
+extern void corvid_db_handle_drop_payload(void* payload);
+
+static void corvid_clear_db_handle(void* payload) {
+    corvid_weak_clear_self(payload);
+    corvid_db_handle_drop_payload(payload);
+}
+
+const corvid_typeinfo corvid_typeinfo_DbHandle = {
+    .size = 8,
+    .flags = 0,
+    .destroy_fn = NULL,
+    .trace_fn = corvid_trace_String_fn,
+    .weak_fn = corvid_clear_db_handle,
+    .elem_typeinfo = NULL,
+    .name = "DbHandle",
+};
+
 /* A native `Stream` (native streamed prompts NS-2): an 8-byte payload
  * holding a pointer to the runtime's boxed stream of a prompt's answer.
  * Compiled code only retains, releases and passes it; a `for` loop reads

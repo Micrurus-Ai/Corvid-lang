@@ -127,11 +127,8 @@ impl fmt::Display for Value {
                 token.delivered.len()
             ),
             Value::Stream(stream) => write!(f, "Stream({})", stream.backpressure_label()),
-            Value::DbHandle(inner) => write!(
-                f,
-                "DbHandle(handle_id: {}, path: {})",
-                inner.handle_id, inner.path
-            ),
+            // The runtime's one text, which native code shows too.
+            Value::DbHandle(inner) => f.write_str(&inner.shown()),
             Value::JsonValue(value) => write!(f, "JsonValue({})", value),
             Value::JsonBuilder(builder) => match builder.lock() {
                 Ok(map) => write!(f, "JsonBuilder({} fields)", map.len()),
