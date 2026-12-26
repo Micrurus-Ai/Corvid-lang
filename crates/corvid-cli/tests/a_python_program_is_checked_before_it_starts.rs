@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 const SERVED: &str = r#"import python "statistics" as stats effects: pure:
     fn median(values: List<Float>) -> Float
 
+traces: none
+
 server bakery:
     route GET "/typical" -> json Float:
         return stats.median([1.0, 3.0, 2.0])
@@ -91,7 +93,12 @@ fn a_run_that_calls_python_exits_cleanly() {
     let output = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["run", "main.cor"]).current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{}", said(&output));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "2.0");
-    assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), "", "nothing on the error stream at exit");
+    // The one line saying which engine ran it, and nothing else: no crash
+    // or hang as Python and its plugin are left loaded at exit.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let others: Vec<&str> =
+        stderr.lines().filter(|line| !line.starts_with("↻ running via interpreter:") && !line.trim().is_empty()).collect();
+    assert!(others.is_empty(), "nothing else on the error stream at exit: {stderr}");
 }
 
 #[test]
