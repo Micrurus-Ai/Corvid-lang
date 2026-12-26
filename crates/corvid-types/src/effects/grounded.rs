@@ -443,7 +443,7 @@ fn expr_is_grounded(
 }
 
 /// Add every local `pattern` binds to `grounded`.
-fn bind_pattern_locals(pattern: &corvid_ast::Pattern, resolved: &corvid_resolve::Resolved, grounded: &mut HashSet<LocalId>) {
+pub(crate) fn bind_pattern_locals(pattern: &corvid_ast::Pattern, resolved: &corvid_resolve::Resolved, grounded: &mut HashSet<LocalId>) {
     use corvid_ast::Pattern;
     let bind = |span: &corvid_ast::Span, grounded: &mut HashSet<LocalId>| {
         if let Some(Binding::Local(id)) = resolved.bindings.get(span) {

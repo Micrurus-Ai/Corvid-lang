@@ -48,12 +48,16 @@ impl<'a> Checker<'a> {
 
         let mut result_ty: Option<Type> = None;
         let mut arm_types: Vec<(Span, Type)> = Vec::with_capacity(arms.len());
+        // The names with a value when the `match` begins.
+        let held_before: std::collections::HashSet<corvid_resolve::LocalId> = self.local_types.keys().copied().collect();
         self.enter_match();
-        for arm in arms {
+        for (index, arm) in arms.iter().enumerate() {
             // An arm may not run: a name from before the `match` keeps its
             // type, and a name new to the arms is each arm's own (`branch_bindings.rs`).
-            self.enter_arm();
+            let no_value = self.names_an_arm_may_find_empty(&arms[..index], arm, &scrut_ty, &held_before);
+            self.enter_arm(arm.guard.is_some(), no_value);
             self.check_pattern(&arm.pattern, &scrut_ty);
+            self.leave_arm_pattern();
             if let Some(guard) = &arm.guard {
                 let g_ty = self.check_expr(guard);
                 // A guard on an untrusted part chooses the arm too.
