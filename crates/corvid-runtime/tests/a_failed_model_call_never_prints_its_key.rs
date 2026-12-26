@@ -23,6 +23,7 @@ const PASSWORD: &str = "fake-password-for-a-test";
 
 fn request(model: &str) -> LlmRequest {
     LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "judge".into(),
