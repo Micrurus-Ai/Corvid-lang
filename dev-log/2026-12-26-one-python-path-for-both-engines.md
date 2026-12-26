@@ -37,6 +37,7 @@ In WSL (Ubuntu, Python 3.12.3, no NumPy), with the plugin built (`cargo build -p
 - `cargo test -p corvid-runtime --features python --test python_plugin`: `ok. 8 passed` (the 6 existing and the 2 new).
 - `cargo test -p corvid-runtime --features python --lib -- python`: `ok. 14 passed`.
 - `cargo test -p corvid-cli` for `a_program_imports_its_own_python_file` (`ok. 8 passed`), `a_python_exception_is_an_err` (`ok. 3 passed`, including `a_secret_in_an_exception_is_not_in_the_err`), `a_python_plugin_of_another_version_is_refused` (`ok. 1 passed`, the older plugin now refused at start), `a_python_program_is_checked_before_it_starts` (`ok. 4 passed`), `market_watchlist` (`ok. 3 passed`) and `python_imports` (`ok. 2 passed`).
+- `cargo test -p corvid-vm --lib`: `ok. 349 passed; 1 ignored`.
 - `cargo check --tests` over `corvid-runtime` (with and without `python`), `corvid-python`, `corvid-vm`, `corvid-native-runtime`, `corvid-driver` and `corvid-cli`.
 
 ## Not tested
