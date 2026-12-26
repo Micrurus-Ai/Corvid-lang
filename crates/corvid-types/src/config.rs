@@ -449,8 +449,10 @@ fn default_type() -> String {
 /// Error produced when loading or validating `corvid.toml` dimensions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DimensionConfigError {
-    /// Failed to parse the TOML file.
-    ParseError { path: PathBuf, message: String },
+    /// The file exists but could not be read, or is not TOML Corvid
+    /// accepts. `at` is the line and column (both from 1) the TOML reader
+    /// stopped at, when it names one; `message` is its one-line reason.
+    ParseError { path: PathBuf, message: String, at: Option<(usize, usize)> },
     /// Composition rule string wasn't one of the five archetypes.
     UnknownComposition { dimension: String, got: String },
     /// Type string wasn't one of the supported value kinds.
@@ -472,8 +474,12 @@ pub enum DimensionConfigError {
 impl std::fmt::Display for DimensionConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ParseError { path, message } => {
-                write!(f, "parse error in {}: {}", path.display(), message)
+            Self::ParseError { path, message, at } => {
+                write!(f, "`{}` cannot be read", path.display())?;
+                if let Some((line, column)) = at {
+                    write!(f, " at line {line}, column {column}")?;
+                }
+                write!(f, ": {message}")
             }
             Self::UnknownComposition { dimension, got } => write!(
                 f,
@@ -513,6 +519,19 @@ pub const BUILTIN_DIMENSION_NAMES: &[&str] = &[
     "tokens",
 ];
 
+/// The line and column (both counted from 1, the column in characters) of
+/// byte `offset` in `text`, as an editor shows them.
+fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut end = offset.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &text[..end];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    (line, column)
+}
+
 impl CorvidConfig {
     /// Load `corvid.toml` from an explicit path. Returns `Ok(None)` if
     /// the file doesn't exist; `Err` if it exists but fails to parse.
@@ -524,6 +543,7 @@ impl CorvidConfig {
                 return Err(DimensionConfigError::ParseError {
                     path: path.to_path_buf(),
                     message: e.to_string(),
+                    at: None,
                 })
             }
         };
@@ -531,7 +551,10 @@ impl CorvidConfig {
             .map(|config| Some(CorvidConfig { source: Some(path.to_path_buf()), ..config }))
             .map_err(|e| DimensionConfigError::ParseError {
                 path: path.to_path_buf(),
-                message: e.to_string(),
+                // The reader's reason can run over lines ("invalid array" /
+                // "expected `]`"); it is shown as one.
+                message: e.message().lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(", "),
+                at: e.span().map(|span| line_and_column(&bytes, span.start)),
             })
     }
 
@@ -539,11 +562,21 @@ impl CorvidConfig {
     /// `.env` discovery pattern so embedded hosts (CLI, REPL, LSP) all
     /// agree on which file configures the current project.
     pub fn load_walking(start: &Path) -> Result<Option<Self>, DimensionConfigError> {
+        Self::load_walking_with_path(start).map(|found| found.map(|(_, config)| config))
+    }
+
+    /// [`Self::load_walking`], with the path of the file it read. The one
+    /// walk every tool uses: `Ok(None)` when no folder from `start` upward
+    /// holds a `corvid.toml`, `Err` when the nearest one cannot be read or
+    /// parsed. A file that does not parse is never treated as no file:
+    /// every setting in it (`[http] allow`, `[io] root`, MCP servers,
+    /// budgets) would silently read as unset.
+    pub fn load_walking_with_path(start: &Path) -> Result<Option<(PathBuf, Self)>, DimensionConfigError> {
         let mut cur: Option<&Path> = Some(start);
         while let Some(dir) = cur {
             let candidate = dir.join("corvid.toml");
             if candidate.exists() {
-                return Self::load_from_path(&candidate);
+                return Ok(Self::load_from_path(&candidate)?.map(|config| (candidate, config)));
             }
             cur = dir.parent();
         }
@@ -871,6 +904,37 @@ mod tests {
         let result = CorvidConfig::load_walking(&tmp).unwrap();
         assert!(result.is_none());
         std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_does_not_parse_is_an_error_naming_its_line_and_column_never_no_file() {
+        let tmp = std::env::temp_dir().join(format!("corvid-test-unparseable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let nested = tmp.join("src");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(tmp.join("corvid.toml"), "[http]\nallow = [\"api.example.com\"\n\n[io]\nroot = \"data\n").unwrap();
+        let error = CorvidConfig::load_walking_with_path(&nested).expect_err("a file that does not parse is an error");
+        match &error {
+            DimensionConfigError::ParseError { path, at, message } => {
+                assert_eq!(path, &tmp.join("corvid.toml"));
+                assert!(at.is_some(), "the TOML reader names where it stopped: {error}");
+                assert!(!message.contains('\n'), "the reason is one line: {message:?}");
+            }
+            other => panic!("expected a parse error, got {other:?}"),
+        }
+        let shown = error.to_string();
+        assert!(shown.contains("corvid.toml` cannot be read at line "), "{shown}");
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn line_and_column_count_from_one_in_characters() {
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 0), (1, 1));
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 6), (2, 1));
+        // `é` is two bytes and one column, so the space after it, at byte
+        // 9, is column 3; byte 8, inside `é`, is still column 2.
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 9), (2, 3));
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 8), (2, 2));
     }
 
     #[test]

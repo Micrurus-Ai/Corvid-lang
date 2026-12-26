@@ -220,9 +220,9 @@ pub(crate) fn typecheck_with_sources(
     // A `corvid.toml` that cannot be read is an error, never a project
     // with no settings.
     if config.is_none() {
-        if let Some((path, message)) = crate::config_loader::unreadable_config_for(source_path) {
+        if let Err(unreadable) = crate::config_loader::project_config_for(source_path) {
             model_diagnostics.push(Diagnostic::from(corvid_types::TypeError::new(
-                corvid_types::TypeErrorKind::ConfigUnreadable { path: path.display().to_string(), message },
+                corvid_types::TypeErrorKind::ConfigUnreadable { path: unreadable.shown_path(), message: unreadable.located_reason() },
                 Span::new(0, 0),
             )));
         }

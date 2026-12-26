@@ -315,7 +315,10 @@ pub(crate) fn cmd_serve(
     // The project's declared choice (`[models] answers`, or the
     // `CORVID_ANSWERS` override), read as `corvid run` reads it.
     let answers = corvid_driver::load_recorded_answers(file).map_err(anyhow::Error::msg)?;
-    let answers_dir = answers.is_some().then(|| corvid_driver::answers_dir_for(file));
+    let answers_dir = match answers {
+        Some(_) => Some(corvid_driver::answers_dir_for(file).map_err(anyhow::Error::msg)?),
+        None => None,
+    };
     let runtime = corvid_driver::apply_model_wiring(
         builder
             // The process-wide runtime has no requester identity. Every
