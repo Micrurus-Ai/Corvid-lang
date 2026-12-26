@@ -202,6 +202,7 @@ pub(crate) fn lower_file(
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
     runtime.local_models_declaration = corvid_runtime::ffi_bridge::model_exports::native_model_imports_json(ir);
     runtime.root_dir = ir.root_dir.clone();
+    runtime.agent_reach = ir.agents.iter().map(|agent| (agent.id, corvid_ir::reach_of(agent))).collect();
     for agent in &ir.agents {
         if let Some(budget) = agent.cost_budget {
             runtime.agent_budgets.insert(agent.id, budget);
@@ -211,7 +212,7 @@ pub(crate) fn lower_file(
         }
         runtime.agent_function_values.insert(agent.id, runtime::FunctionValueName {
             names: agent.params.iter().map(|param| param.name.clone()).collect(),
-            source: agent.source_hash.clone(),
+            source: corvid_ir::declaration_identity(agent.id, &|id| runtime.agent_reach.get(&id).cloned()),
             captures: false,
         });
     }

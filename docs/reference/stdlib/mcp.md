@@ -61,6 +61,16 @@ failure); `url` makes one JSON-RPC POST per call.
   contacts a server and never prompts.
 - **Budget-visible.** The `mcp_egress` effect row rides the
   ordinary composition into `@budget` and `corvid effects`.
+- **A server the project does not declare is refused when checked.**
+  When a `corvid.toml` is found and a call names its server with a
+  literal the file does not declare, `corvid check` (and so `corvid
+  run`, `corvid serve` and `corvid build`) refuses it with E0290,
+  naming the server, the file, a declared name it is close to, and the
+  `corvid add mcp` line or `[mcp.servers.<name>]` entry to add. A
+  server named when the program runs (`mcp_call(name, ...)`), and
+  source checked with no `corvid.toml` (the REPL, the playground, a
+  file outside any project), are told at run time instead: the call
+  is an `Err` saying the server is not configured.
 - **Honest failures.** Unknown server, transport errors, JSON-RPC
   errors, tool-side `isError` results, and approval denial are all
   `Err` values.
