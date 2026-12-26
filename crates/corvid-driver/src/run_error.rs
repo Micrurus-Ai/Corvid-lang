@@ -2,6 +2,12 @@
 //! line itself, as a compile error is shown (first-hour audit, stumble 16:
 //! `corvid run` printed `error: [384..425] ...`).
 //!
+//! The lines come from `corvid_ast::place_lines`, the rule a built program
+//! shows a failed call's place by, and from the text the program was
+//! compiled from (`IrFile::sources`), with its path from the project, so
+//! both engines show the same lines. A program with no sources is shown
+//! from the file on disk.
+//!
 //! A span is an offset into the file of the agent whose body raised the
 //! error (`InterpError::agent`). An agent from an imported module has that
 //! module's spans, which `IrFile::agent_sources` names, so an error there
@@ -15,6 +21,14 @@ use corvid_vm::InterpError;
 /// `error` as a person reads it, for the program at `root`.
 pub fn render_run_error(error: &InterpError, root: &Path, ir: &IrFile) -> String {
     let message = format!("error: {}\n", error.kind);
+    // The text the program was compiled from, as a built program shows it:
+    // a file edited since the run started is not shown in its place.
+    if ir.sources.is_some() {
+        return match ir.place_of(error.agent.as_deref(), error.span) {
+            Some(place) => format!("{message}{place}"),
+            None => message,
+        };
+    }
     let file = error
         .agent
         .as_ref()
@@ -25,21 +39,10 @@ pub fn render_run_error(error: &InterpError, root: &Path, ir: &IrFile) -> String
         return message;
     };
     // A span the runtime made up (nothing in the source) has no place.
-    if error.span.end == 0 || error.span.start >= source.len() {
-        return message;
+    match corvid_ast::place_lines(&file.display().to_string(), &source, error.span) {
+        Some(place) => format!("{message}{place}"),
+        None => message,
     }
-    let (line, column) = corvid_ast::line_column(&source, error.span.start);
-    let text = source.lines().nth(line - 1).unwrap_or("");
-    let line_start = source[..error.span.start].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let line_end = line_start + text.len();
-    let marked = source[error.span.start..error.span.end.min(line_end).max(error.span.start)].chars().count().max(1);
-    let gutter = " ".repeat(line.to_string().len());
-    format!(
-        "{message}{gutter}--> {}:{line}:{column}\n{gutter} |\n{line} | {text}\n{gutter} | {}{}\n",
-        file.display(),
-        " ".repeat(column - 1),
-        "^".repeat(marked),
-    )
 }
 
 #[cfg(test)]

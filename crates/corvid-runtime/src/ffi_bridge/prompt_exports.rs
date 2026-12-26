@@ -409,6 +409,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // on the interpreter.
     call_start: i64,
     call_end: i64,
+    // The lines that show where the call is written, static text in the
+    // binary, or null: a failure nothing catches is shown in them, as the
+    // interpreter shows it.
+    place: *const u8,
+    place_len: i64,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
@@ -417,6 +422,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         return 0;
     }
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
+    let place = unsafe { super::outage::static_place(place, place_len) };
+    // Every failure below is worded by `prompt_failure` or as an unusable
+    // reply; one that ends the program is shown at the call.
+    let fail = |message: String, caught: Option<super::outage::Caught>, payload: *mut i64| {
+        fail(super::outage::shown_at(message, &prompt_name, place), caught, payload)
+    };
     // A run its person cancelled, or an arm its group cancelled, asks the
     // model nothing more, as on the interpreter.
     if !super::before_model_call(&prompt_name) {
@@ -508,7 +519,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             }
             Err(EnsembleFailure::Stop(message)) => fail(prompt_failure(&prompt_name, &message), None, payload),
             Err(EnsembleFailure::Call(e)) => {
-                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+                super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
                 unsafe { payload.write(0) };
                 0
             }
@@ -597,7 +608,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         }
         Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+            super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
             unsafe { payload.write(0) };
             return 0;
         }
@@ -700,7 +711,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             }
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+                super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
                 unsafe { payload.write(0) };
                 return 0;
             }
@@ -838,7 +849,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             Ok(response) => response,
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+                                super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
                                 unsafe { payload.write(0) };
                                 return 0;
                             }

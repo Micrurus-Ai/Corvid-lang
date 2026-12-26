@@ -49,6 +49,7 @@ mod rule_rounds;
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
+pub mod destructure_lets;
 pub mod errors;
 pub mod latency_rc;
 pub mod host_compiler;
@@ -251,6 +252,10 @@ fn compile_object(
     // `total = total + price`, and `bill.amount += price` on such a field
     // becomes `bill.amount = bill.amount + price`; ownership and lowering
     // already handle both.
+    // A destructuring statement becomes the value bound once and a `let`
+    // per name it binds, read from it with the checker's types, before
+    // the renaming below and ownership see it.
+    destructure_lets::expand(&mut ir);
     scalar_compound::rewrite_scalar_compound_assignments(&mut ir);
     // A local bound again with a value native code holds differently
     // becomes a local of its own, so every pass below sees one type per

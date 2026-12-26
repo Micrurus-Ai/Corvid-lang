@@ -161,7 +161,19 @@ fn the_calls(port: u16, ana: &[(String, String)], bo: &[(String, String)]) -> Ve
     seen.push(("a stream that completed, read to its end".to_string(), ended(port, &counted.expect("a run"), ana)));
     let (failed, _) = call(port, "count_down", json!({"from": 1}), ana);
     seen.push(("a stream that failed, read to its end".to_string(), ended(port, &failed.expect("a run"), ana)));
-    seen.push(("a receipt refused for a key not built".to_string(), call(port, "move_card", json!({"card": 4, "to": "Done"}), &serve_support::with(ana, ("Idempotency-Key", "k1"))).1));
+    // A call with a key gets its receipt once: a retry with the same key
+    // and input is given the same receipt again, marked as replayed, and
+    // starts no second run.
+    let keyed = serve_support::with(ana, ("Idempotency-Key", "k1"));
+    let (first, receipt) = call(port, "move_card", json!({"card": 4, "to": "Done"}), &keyed);
+    seen.push(("a receipt for a call with a key".to_string(), receipt));
+    let (again, receipt) = call(port, "move_card", json!({"card": 4, "to": "Done"}), &keyed);
+    assert_eq!(again, first, "a retry is given the first call's run");
+    seen.push(("the same call retried with its key".to_string(), receipt));
+    let replayed = serve_support::request(port, "POST", "/actions/move_card", &json!({"card": 4, "to": "Done"}).to_string(), &serve_support::with(&keyed, ("Prefer", "respond-async"))).expect("the server answers").1;
+    let marked = replayed.iter().find(|(name, _)| name == "idempotent-replayed").map(|(_, value)| value.clone());
+    seen.push(("a retry is marked as replayed".to_string(), Answered { status: 0, location: marked, cache_control: None, body: Value::Null }));
+    seen.push(("a stream's call with a key".to_string(), call(port, "count", json!({"from": 1}), &serve_support::with(ana, ("Idempotency-Key", "k2"))).1));
     seen
 }
 
@@ -189,17 +201,14 @@ fn a_run_receipt_is_given_alike_on_both_servers() {
     let completed = &from_serve.iter().find(|(what, _)| what.starts_with("a stream that completed")).unwrap().1;
     assert_eq!(completed.body["state"], "succeeded", "{completed:?}");
     assert_eq!(completed.body["result"], json!({"status": 200, "body": {"items": [1, 2], "items_sent": 2, "ended": "completed"}}), "{completed:?}");
+    let keyed = &from_serve.iter().find(|(what, _)| what == "a receipt for a call with a key").unwrap().1;
+    assert_eq!(keyed.status, 202, "{keyed:?}");
+    let marked = &from_serve.iter().find(|(what, _)| what == "a retry is marked as replayed").unwrap().1;
+    assert_eq!(marked.location.as_deref(), Some("true"), "{marked:?}");
     let failed = &from_serve.iter().find(|(what, _)| what.starts_with("a stream that failed")).unwrap().1;
     assert_eq!((&failed.body["state"], &failed.body["result"]["body"]["items"]), (&json!("failed"), &json!([1])), "{failed:?}");
 
     for ((what, served), (_, built)) in from_serve.iter().zip(&from_built) {
-        // A call with a key gets its receipt once under `corvid serve`; a
-        // built server refuses it by name until it keeps receipts.
-        if what == "a receipt refused for a key not built" {
-            assert_eq!(served.status, 202, "{what}: {served:?}");
-            assert_eq!((built.status, built.body["error"].as_str()), (501, Some("run_receipts_not_built")), "{what}: {built:?}");
-            continue;
-        }
         assert_eq!(served, built, "{what}: corvid serve answered {served:?}, the built server {built:?}");
     }
 }
