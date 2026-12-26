@@ -204,13 +204,9 @@ impl<'a> Checker<'a> {
             let got = match &f.value {
                 Some(v) => self.check_expr_as(v, Some(&field_ty)),
                 // Shorthand: the resolver bound the field name to a
-                // local read.
-                None => match self.bindings.get(&f.name.span) {
-                    Some(Binding::Local(lid)) => self
-                        .local_types
-                        .get(lid)
-                        .cloned()
-                        .unwrap_or(Type::Unknown),
+                // local read, held to every rule a read is.
+                None => match self.bindings.get(&f.name.span).cloned() {
+                    Some(Binding::Local(lid)) => self.read_local(lid, &f.name.name, f.name.span),
                     _ => Type::Unknown,
                 },
             };

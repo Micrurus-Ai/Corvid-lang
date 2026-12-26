@@ -707,6 +707,9 @@ struct Checker<'a> {
     /// patterns bind, which keep one type inside a branch or a loop
     /// (`checker/branch_bindings.rs`).
     branch: branch_bindings::BranchBindings,
+    /// The names that hold a value on every path to the line being
+    /// checked (`checker/value_before_read.rs`).
+    value_flow: value_before_read::ValueFlow,
     /// The condition, when the code being checked runs only because of
     /// what an untrusted value said (tainted methods TM-1): inside a
     /// branch a `Tainted<Bool>` chose, or after one that can leave its
@@ -1266,6 +1269,7 @@ impl<'a> Checker<'a> {
             wrapping_arithmetic: false,
             loop_depth: 0,
             branch: Default::default(),
+            value_flow: Default::default(),
             untrusted_branch: None,
             pattern_untrusted: false,
             module_registries: None,
@@ -1776,6 +1780,7 @@ mod regex_methods;
 mod request_text;
 mod signature_types;
 mod tables;
+mod value_before_read;
 mod written_locals;
 mod ops;
 mod prompt;
