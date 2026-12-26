@@ -124,6 +124,7 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             model_version,
             rendered,
             args,
+            output_schema,
             ..
         } => TraceEvent::LlmCall {
             ts_ms: 0,
@@ -134,6 +135,7 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             rendered: rendered.clone(),
             args: args.clone(),
         sampling: None,
+        output_schema: output_schema.clone(),
         },
         TraceEvent::LlmResult {
             prompt,

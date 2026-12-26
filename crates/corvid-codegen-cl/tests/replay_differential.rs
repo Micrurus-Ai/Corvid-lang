@@ -337,6 +337,7 @@ fn native_differential_prompt_mismatch_is_replay_divergence() {
             rendered: rendered.clone(),
             args: args.clone(),
         sampling: None,
+        output_schema: None,
         },
         other => panic!("expected llm call, got {other:?}"),
     };

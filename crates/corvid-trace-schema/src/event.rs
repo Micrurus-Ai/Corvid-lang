@@ -14,7 +14,15 @@
 //! not change shape; evolving a variant means bumping
 //! `SCHEMA_VERSION` and teaching readers how to upgrade old traces.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// A field that is present is recorded, even as `null`: an absent field
+/// reads as `None` (through `#[serde(default)]`) and a written `null`
+/// as `Some(Value::Null)`, so a reader can tell "recorded as nothing"
+/// from "not recorded".
+fn recorded_even_when_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(deserializer).map(Some)
+}
 
 /// Every event emitted by the runtime. Serialized one-per-line in
 /// JSONL. A trace file typically starts with a `SchemaHeader`,
@@ -129,6 +137,15 @@ pub enum TraceEvent {
         /// in pre-46a traces (serde default keeps them readable).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sampling: Option<serde_json::Value>,
+        /// The schema the prompt's reply was asked for, the one the
+        /// adapter sent the model (`corvid_prompt_format::
+        /// prompt_reply_schema`), or `null` for a reply in plain text.
+        /// Replay compares it, so a prompt whose return type changed
+        /// since the recording stops with a divergence naming both
+        /// types. Absent in traces written before it was recorded,
+        /// which replay as they always did.
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "recorded_even_when_null")]
+        output_schema: Option<serde_json::Value>,
     },
     LlmResult {
         ts_ms: u64,
@@ -555,5 +572,36 @@ mod accessor_tests {
     fn every_event_reads_its_run_and_time() {
         let event = TraceEvent::SeedRead { ts_ms: 42, run_id: "run-7".into(), purpose: "p".into(), value: 1 };
         assert_eq!((event.run_id(), event.ts_ms()), ("run-7", 42));
+    }
+
+    /// A model call's reply schema reads back as written: a schema, a
+    /// `null` for a reply in plain text, and nothing when the trace was
+    /// written before the schema was recorded.
+    #[test]
+    fn a_model_calls_reply_schema_tells_plain_text_from_not_recorded() {
+        let read = |line: &str| match serde_json::from_str::<TraceEvent>(line).expect("the line reads") {
+            TraceEvent::LlmCall { output_schema, .. } => output_schema,
+            other => panic!("not a model call: {other:?}"),
+        };
+        let call = r#"{"kind":"llm_call","ts_ms":1,"run_id":"r","prompt":"classify","model":"m""#;
+        assert_eq!(read(&format!("{call}}}")), None);
+        assert_eq!(read(&format!("{call},\"output_schema\":null}}")), Some(serde_json::Value::Null));
+        let schema = serde_json::json!({ "type": "string" });
+        assert_eq!(read(&format!("{call},\"output_schema\":{schema}}}")), Some(schema.clone()));
+
+        for recorded in [None, Some(serde_json::Value::Null), Some(schema)] {
+            let event = TraceEvent::LlmCall {
+                ts_ms: 1,
+                run_id: "r".into(),
+                prompt: "classify".into(),
+                model: None,
+                model_version: None,
+                rendered: None,
+                args: vec![],
+                sampling: None,
+                output_schema: recorded.clone(),
+            };
+            assert_eq!(read(&serde_json::to_string(&event).unwrap()), recorded);
+        }
     }
 }
