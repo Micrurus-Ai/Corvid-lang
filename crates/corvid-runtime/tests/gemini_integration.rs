@@ -77,3 +77,31 @@ async fn cached_content_tokens_are_read_from_the_usage() {
     let usage = adapter.call(&req.as_ref()).await.expect("adapter call").usage;
     assert_eq!((usage.prompt_tokens, usage.cache_read_tokens), (3000, 2048));
 }
+
+/// Gemini takes its key in the address's query. A call that cannot reach
+/// the server says so without printing the address's query, so the key
+/// never reaches an error, a log or a trace.
+#[tokio::test]
+async fn a_failed_send_does_not_print_the_key() {
+    // A port nothing listens on: the connection is refused.
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let adapter = GeminiAdapter::new("fake-gemini-key-for-a-test").with_base_url(base);
+    let req = LlmRequest {
+        cache_point: None,
+        declared_in: None,
+        prompt: "judge".into(),
+        model: "gemini-2.5-flash".into(),
+        rendered: "Judge it.".into(),
+        args: vec![],
+        sampling: Default::default(),
+        messages: Vec::new(),
+        output_schema: None,
+    };
+    let error = adapter.call(&req.as_ref()).await.expect_err("nothing listens there").to_string();
+    assert!(error.contains("HTTP send failed"), "the failure is reported: {error}");
+    assert!(!error.contains("fake-gemini-key-for-a-test"), "the error printed the key");
+    let streamed = adapter.stream(&req.as_ref()).await.err().expect("nothing listens there").to_string();
+    assert!(!streamed.contains("fake-gemini-key-for-a-test"), "the stream's error printed the key");
+}
