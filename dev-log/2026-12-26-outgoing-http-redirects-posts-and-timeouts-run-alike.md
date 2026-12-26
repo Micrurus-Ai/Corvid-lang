@@ -25,7 +25,12 @@ All three reach the provider as #1417's test does: a loopback HTTP proxy, named 
 
 In WSL, shared target, Linux:
 
-- RESULTS_PLACEHOLDER
+- `cargo test --no-fail-fast -p corvid-cli` with the four test files, one run:
+  - `a_declared_timeout_bounds_a_request_alike_on_both_engines`: `test result: ok. 1 passed; 0 failed; 0 ignored` (14.67s).
+  - `a_redirect_is_followed_alike_on_both_engines`: `test result: ok. 1 passed; 0 failed; 0 ignored` (9.13s).
+  - `a_typed_body_is_posted_alike_on_both_engines`: `test result: ok. 1 passed; 0 failed; 0 ignored` (6.19s).
+  - `a_url_known_at_run_time_is_fetched_alike_on_both_engines`, now on the shared module: `test result: ok. 1 passed; 0 failed; 1 ignored` (28.98s).
+- Earlier runs failed on the tests' own mistakes, fixed before this one: the refusal was read only after "tool `http` failed:" (a timeout and a refused status name another tool), the `redirects: never` case expected a value where both engines fail, and the timed run counted the library build.
 
 ## Not tested
 
