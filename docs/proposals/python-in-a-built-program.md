@@ -1,6 +1,6 @@
 # A built program calls Python
 
-Status: proposed, 2026-12-26. Nothing here is built yet.
+Status: slices 1 and 2 built, 2026-12-26. `corvid build` still refuses a program that imports Python until slice 3.
 
 ## The gap
 
@@ -268,6 +268,14 @@ No program's behaviour changes, except that `corvid serve` refuses to start wher
 - fault words matched to the interpreter's.
 
 Proven by `codegen-cl`'s own tests, which build a Python program directly. The driver still refuses, so users see no change yet.
+
+*Built 2026-12-26.*
+- `corvid_register_python_calls(specs, program, check_at_start)` is emitted once, in `emit_runtime_start`.
+- `tokio_handle.rs` installs the calls, with each project file found beside the binary, and a built program and a job runner run `check_python_at_start` as the runtime is built. A refusal reads `error: <program> cannot start: <problem>`, as on `corvid run`.
+- A route runner runs once per request, so it checks only when its server asks with `CORVID_PYTHON_CHECK=1` (`ffi_bridge::PYTHON_CHECK_ENV`), and then ends.
+- The backstop is gone for programs, servers and job runners.
+- A library that imports Python is still refused by name, because its host calls it with no start of its own to check Python first. Filed as readiness 368.
+- Held by `tests/parity/python_calls.rs`.
 
 **Slice 3: `corvid build` builds it.** Owner: mine (driver, CLI, docs).
 

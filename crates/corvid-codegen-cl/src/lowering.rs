@@ -71,6 +71,9 @@ pub(crate) fn lower_file(
     entry: crate::ObjectEntry<'_>,
     tools_via_registry: bool,
     connector_specs: Option<&str>,
+    // The program's Python calls, as `python_calls::python_calls_json`
+    // embeds them, read from the program as checked.
+    python_calls: Option<String>,
     // A job runner's table of the program's agents, read from the program
     // as checked, before any agent was left out or lifted.
     job_runner_table: Option<&job_runner::RunnerTable>,
@@ -189,6 +192,9 @@ pub(crate) fn lower_file(
     // `&IrFile` through every function. Agents with `borrow_sig =
     // None` fall through to the pre-17b behavior (all params Owned).
     runtime.model_declarations = corvid_runtime::model_declarations::model_declarations_json(ir);
+    runtime.python_calls = python_calls;
+    runtime.python_checked_at_start = !matches!(entry, crate::ObjectEntry::RouteRunner(_));
+    runtime.shown_program = ir.sources.as_ref().map(|sources| sources.root.shown.clone()).unwrap_or_default();
     // Every target reads its tables where they are registered before its
     // runtime starts: a built program, a built server's route runner and a
     // job runner in their `main`, a library in `corvid_library_declare`,

@@ -249,6 +249,18 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// acts on.
     pub register_models: FuncId,
     pub model_declarations: Option<String>,
+    /// `corvid_register_python_calls(specs)`: install the program's Python
+    /// calls before the runtime is built, with the JSON to install, or
+    /// `None` when it imports no Python.
+    pub register_python_calls: FuncId,
+    pub python_calls: Option<String>,
+    /// Whether the program checks its Python at start: a built program and
+    /// a job runner do; a route runner runs once per request, and its
+    /// server asks it once at start instead (`CORVID_PYTHON_CHECK`).
+    pub python_checked_at_start: bool,
+    /// The root file as a person is shown it (`ProgramSources`), which a
+    /// refusal to start names, as `corvid run` names the file it ran.
+    pub shown_program: String,
     /// `corvid_register_traces(declaration)`: install the program's
     /// `traces:` declaration before the runtime is built (lineage L5), with
     /// the JSON to install, or `None` when the program declares none.

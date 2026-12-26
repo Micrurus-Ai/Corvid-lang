@@ -629,6 +629,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let register_tables_id = module
         .declare_function("corvid_register_tables", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_tables: {e}"), Span::new(0, 0)))?;
+    // corvid_register_python_calls(specs, program, check_at_start)
+    let mut register_python_calls_sig = module.make_signature();
+    for _ in 0..3 {
+        register_python_calls_sig.params.push(AbiParam::new(I64));
+    }
+    let register_python_calls_id = module
+        .declare_function("corvid_register_python_calls", Linkage::Import, &register_python_calls_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_python_calls: {e}"), Span::new(0, 0)))?;
     let register_models_id = module
         .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
@@ -1416,6 +1424,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         register_connectors: register_connectors_id,
         register_models: register_models_id,
         model_declarations: None,
+        register_python_calls: register_python_calls_id,
+        python_calls: None,
+        python_checked_at_start: true,
+        shown_program: String::new(),
         register_traces: register_traces_id,
         register_local_models: register_local_models_id,
         local_models_declaration: None,

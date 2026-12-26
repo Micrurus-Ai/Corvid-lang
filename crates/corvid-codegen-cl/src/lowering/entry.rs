@@ -497,6 +497,14 @@ pub(super) fn emit_runtime_start(
         let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
         builder.ins().call(register_ref, &[text]);
     }
+    // The Python calls, installed and checked when the runtime is built.
+    if let Some(calls) = &runtime.python_calls {
+        let text = super::prompt::emit_string_const(builder, module, runtime, calls, span)?;
+        let program = super::prompt::emit_string_const(builder, module, runtime, &runtime.shown_program, span)?;
+        let checked = builder.ins().iconst(I64, i64::from(runtime.python_checked_at_start));
+        let register_ref = module.declare_func_in_func(runtime.register_python_calls, builder.func);
+        builder.ins().call(register_ref, &[text, program, checked]);
+    }
     // The program's rules, which its decoder runs on what it decodes.
     super::rule_entries::emit_register_rules(builder, module, runtime);
     if uses_runtime {

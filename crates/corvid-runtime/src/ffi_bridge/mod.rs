@@ -186,7 +186,7 @@ pub use strings::{
     corvid_free_string, corvid_string_into_cstr, release_string, string_from_rust,
     string_from_static_str,
 };
-pub use tokio_handle::tokio_handle;
+pub use tokio_handle::{tokio_handle, PYTHON_CHECK_ENV};
 use tokio_handle::{build_corvid_runtime, build_embedded_corvid_runtime, build_tokio_runtime};
 pub use tool_iter::iter_registered_tools;
 pub(crate) use tool_iter::record_registered_tool_count;

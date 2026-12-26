@@ -321,7 +321,7 @@ pub(crate) fn lower_driver_file_with_notes(
             .flat_map(|modules| modules.all_modules.values())
             .map(|module| (module.path.clone(), shown(&module.path, &module.source)))
             .collect();
-        Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules }))
+        Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules, project: project.clone() }))
     });
     // Native code keys a module's models by its path from here (NL-6).
     ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));

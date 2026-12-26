@@ -17,6 +17,10 @@ pub struct ProgramSources {
     /// Each imported module's file, by the path `IrFile::agent_sources`
     /// names it with.
     pub modules: std::collections::HashMap<std::path::PathBuf, ShownSource>,
+    /// The project the program belongs to: the nearest directory above the
+    /// root file holding a `corvid.toml`, or the root file's own. What a
+    /// built program carries beside it is named relative to it.
+    pub project: std::path::PathBuf,
 }
 
 /// One source file: the path a person is shown for it, relative to the

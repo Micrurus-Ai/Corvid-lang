@@ -456,6 +456,13 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
     // The private directory a server that keeps nothing asks for at start.
     super::private_dir_exports::make_when_asked();
+    // The server asked, once at start, whether this machine has what the
+    // program's Python calls need. The runtime checked as it was built and
+    // stopped this run, naming what is missing, if it does not.
+    if std::env::var(super::PYTHON_CHECK_ENV).as_deref() == Ok("1") {
+        super::state::not_a_run();
+        super::process_end::end_process(0);
+    }
     // A sign-in request, or the server's check at start, is answered here
     // and ends the run.
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {

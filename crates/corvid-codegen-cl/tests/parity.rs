@@ -134,6 +134,8 @@ mod tensors;
 mod rebinding;
 #[path = "parity/later_arms.rs"]
 mod later_arms;
+#[path = "parity/python_calls.rs"]
+mod python_calls;
 
 /// Path to the `corvid-test-tools` staticlib. The parity harness links
 /// this into every compiled Corvid binary so `#[tool]`-declared mocks

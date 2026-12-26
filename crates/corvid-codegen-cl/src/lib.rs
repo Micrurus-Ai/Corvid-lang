@@ -168,8 +168,10 @@ fn compile_object(
         _ => None,
     };
     let ir = runner_program.as_ref().unwrap_or(ir);
-    if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some()) {
-        return Err(CodegenError::not_supported("typed Python imports (use the interpreter)", tool.span));
+    // A library's host calls it with no runtime start of its own to check
+    // Python first, so a library that imports Python is not built yet.
+    if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some() && matches!(entry, ObjectEntry::Library)) {
+        return Err(CodegenError::not_supported("a library that imports Python (build a program or a server)", tool.span));
     }
     // An action that takes a `Caller` holds it against its `requires` on
     // entry. In a built program a caller comes only from where it is
@@ -217,6 +219,16 @@ fn compile_object(
     // says whether its operation returns a `Response`, which the rewrite
     // turns into a record.
     let connector_specs = corvid_runtime::connectors::connector_calls_json(ir);
+    // A program that imports Python embeds its calls the same way, read
+    // from the program as checked: what a declared return type makes of
+    // Python's answer. Each project file is named from the project, with
+    // its checksum, so the binary holds no machine's path and refuses a
+    // file changed after the build.
+    let python_calls = match ir.sources.as_ref() {
+        Some(sources) => corvid_runtime::python_calls::python_calls_json(ir, &sources.project),
+        None => corvid_runtime::python_calls::python_calls_json(ir, ir.root_dir.as_deref().unwrap_or(std::path::Path::new("."))),
+    }
+    .map_err(|reason| CodegenError::not_supported(reason, span_zero()))?;
     // Which parameters are callers is read from the program as checked: the
     // passes below give a `Caller` a record of its own, which no longer
     // reads as one.
@@ -269,7 +281,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, returned_error_statuses, tables)?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), python_calls, job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, returned_error_statuses, tables)?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
