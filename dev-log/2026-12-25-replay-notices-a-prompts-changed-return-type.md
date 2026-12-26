@@ -23,6 +23,8 @@ Readiness item 419, found with 409 (#1319).
 
 On Linux (WSL), with the fix:
 
+- `cargo check --workspace --tests`: compiles, so every place that builds a model-call event was updated.
+
 - `cargo test -p corvid-runtime -p corvid-trace-schema -p corvid-public-json --lib -- replay reply_type sum_type_name reply_schema`: 20 passed in corvid-runtime (the replay tests, with 2 new in `replay::reply_type::tests`: the same type, none recorded, plain text against a typed reply; and the words for a changed sum type, plain text and a record), 1 in corvid-trace-schema (new: a reply schema, a `null` and an absent field read back as written), 16 in corvid-public-json (with the new `a_sum_types_schema_names_its_type`).
 - `cargo test -p corvid-trace-schema --test roundtrip`: passed, with a recorded reply schema in the round trip.
 - `cargo test -p corvid-driver --test replay_notices_a_prompts_changed_return_type`: 2 passed, one on the interpreter and one as built binaries. Each records `classify -> Category`, holds that the trace records the type, replays the same program, replays a copy with the type removed (as an earlier release wrote it), and replays against the program whose `classify` returns `Priority`, which stops with the divergence naming the prompt and both types.
