@@ -130,7 +130,10 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
     }
     (grounded_number
         || grounded_option
-        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Conflict(_, _) | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
+        // A `FailureKind` is matched as the sum type it is rewritten into
+        // before lowering (`failure_record`), as a `Conflict` is; the driver
+        // asks before that rewrite and the backend after, and both agree.
+        || matches!(ty, Type::Option(_) | Type::Result(_, _) | Type::Struct(_) | Type::ImportedStruct(_) | Type::Conflict(_, _) | Type::FailureKind | Type::Int | Type::Float | Type::Bool | Type::String | Type::Decimal | Type::Duration))
         && !arms.is_empty()
         && arms.iter().all(|arm| {
             pattern_supported(&arm.pattern)

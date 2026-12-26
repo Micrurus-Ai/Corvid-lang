@@ -105,6 +105,10 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         // Before the rewrite into its sum type (see `conflict_record`), a
         // conflict has a JSON form wherever its row does.
         Type::Conflict(row, _) => decodable(row, rules, seen),
+        // Before the rewrite into its record (see `text_chunk_record`), a
+        // `TextChunk` has the record's JSON form: two whole numbers and
+        // its text.
+        Type::TextChunk => true,
         // B06 — a `Decimal`, time, currency or locale value travels as
         // its canonical text.
         Type::Int | Type::Float | Type::String | Type::Bool => true,
