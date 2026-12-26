@@ -257,9 +257,36 @@ pub(super) fn lower_match(
         cl_type_for(&expr.ty, expr.span)?
     };
     let output = builder.append_block_param(join, ty);
+    // A later arm is tried only when every earlier one failed, and a name
+    // the pattern of an arm with a guard bound keeps that value when the
+    // guard fails, as on the interpreter: `Ok(v) if v > 9 -> ...`, then
+    // `Ok(_) -> v + 1`. Each such name has one variable for the later
+    // arms, given the value on each failed guard; `handed_on` maps the
+    // name to it. The checker allows a later arm to read the name only
+    // where every arm that can hand it on gave it one type.
+    let mut handed_on: HashMap<LocalId, (Variable, clir::Type)> = HashMap::new();
+    // Names a failed guard let go of (a value the pattern made, see
+    // `match_pattern`), which a later arm must not read.
+    let mut let_go: Vec<LocalId> = Vec::new();
+    // A name bound before the `match` holds that value in a later arm
+    // until a failed guard hands it another.
+    let mut held_before: Vec<LocalId> = Vec::new();
+    for arm in arms.iter().filter(|arm| arm.guard.is_some()) {
+        for local in bound_by(&arm.pattern) {
+            if let (Some(&(outer, layout)), false) = (env.get(&local), handed_on.contains_key(&local)) {
+                let var = runtime.declare_variable(builder, layout);
+                let value = builder.use_var(outer);
+                builder.def_var(var, value);
+                handed_on.insert(local, (var, layout));
+                held_before.push(local);
+            }
+        }
+    }
     for (arm_index, arm) in arms.iter().enumerate() {
+        refuse_a_read_native_code_does_not_hand_on(arm, &let_go, &held_before)?;
         let next = builder.create_block();
         let mut arm_env = env.clone();
+        arm_env.extend(handed_on.iter().map(|(local, slot)| (*local, *slot)));
         // What the pattern made for its names, let go when the arm is done.
         let mut made = Vec::new();
         let can_miss = match_pattern(
@@ -292,17 +319,33 @@ pub(super) fn lower_match(
         if let Some(guard) = &arm.guard {
             let test = lower_operand(builder, guard, module)?;
             let body = builder.create_block();
-            if made.is_empty() {
+            let bound = bound_by(&arm.pattern);
+            if made.is_empty() && bound.is_empty() {
                 builder.ins().brif(test, body, &[], next, &[]);
             } else {
-                // A guard that fails lets go of what the pattern made
-                // before the next arm is tried.
                 let refused = builder.create_block();
                 builder.ins().brif(test, body, &[], refused, &[]);
                 builder.switch_to_block(refused);
                 builder.seal_block(refused);
-                for value in &made {
-                    emit_release(builder, module, runtime, *value);
+                if made.is_empty() {
+                    // A failed guard hands the later arms what the
+                    // pattern bound.
+                    for local in bound {
+                        let Some(&(own, layout)) = arm_env.get(&local) else { continue };
+                        let (var, _) = *handed_on
+                            .entry(local)
+                            .or_insert_with(|| (runtime.declare_variable(builder, layout), layout));
+                        let value = builder.use_var(own);
+                        builder.def_var(var, value);
+                    }
+                } else {
+                    // A guard that fails lets go of what the pattern made
+                    // before the next arm is tried, so what this pattern
+                    // bound is not handed on.
+                    for value in &made {
+                        emit_release(builder, module, runtime, *value);
+                    }
+                    let_go.extend(bound);
                 }
                 builder.ins().jump(next, &[]);
             }
@@ -332,4 +375,55 @@ pub(super) fn lower_match(
         emit_release(builder, module, runtime, result);
     }
     Ok(output)
+}
+
+/// Every name `pattern` binds.
+fn bound_by(pattern: &corvid_ir::IrPattern) -> Vec<LocalId> {
+    let mut bound = Vec::new();
+    pattern.bound_locals(&mut bound);
+    bound
+}
+
+/// Refuse `arm` when its guard or body reads a name native code does not
+/// hand on from an earlier arm yet, naming it:
+///
+/// - one in `let_go`: bound out of a grounded `Option` by an arm whose
+///   guard failed, a value native code releases when the guard fails;
+/// - one in `held_before`, bound before the `match` and again by a
+///   guarded arm's pattern, read as a value counted by reference: the
+///   later arm reads either value, and the release of the one from
+///   before the `match` is placed as if the arm read only the pattern's.
+fn refuse_a_read_native_code_does_not_hand_on(
+    arm: &corvid_ir::IrMatchArm,
+    let_go: &[LocalId],
+    held_before: &[LocalId],
+) -> Result<(), CodegenError> {
+    if let_go.is_empty() && held_before.is_empty() {
+        return Ok(());
+    }
+    let own = bound_by(&arm.pattern);
+    let mut read = None;
+    let mut look = |expr: &IrExpr| {
+        let IrExprKind::Local { local_id, name } = &expr.kind else { return };
+        if read.is_some() || own.contains(local_id) {
+            return;
+        }
+        if let_go.contains(local_id) {
+            read = Some((format!(
+                "this `match` arm reads `{name}`, which an earlier arm with a guard took out of a grounded `Option`; native code does not hand such a value to a later arm yet. Give this arm its own pattern for it (`Some({name})`), or run on the interpreter (`corvid run --target interp`)"
+            ), expr.span));
+        } else if held_before.contains(local_id) && crate::ownership::is_refcounted(&expr.ty) {
+            read = Some((format!(
+                "this `match` arm reads `{name}`, which holds a value from before the `match` and is bound again by an earlier arm with a guard; native code does not hand such a value to a later arm yet. Give the pattern's value its own name, or run on the interpreter (`corvid run --target interp`)"
+            ), expr.span));
+        }
+    };
+    if let Some(guard) = &arm.guard {
+        corvid_ir::for_each_subexpr(guard, &mut look);
+    }
+    corvid_ir::for_each_subexpr(&arm.body, &mut look);
+    match read {
+        Some((message, span)) => Err(CodegenError::not_supported(message, span)),
+        None => Ok(()),
+    }
 }

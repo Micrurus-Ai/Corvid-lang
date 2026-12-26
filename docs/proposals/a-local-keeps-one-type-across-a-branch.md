@@ -69,9 +69,28 @@ agent size(r: Result<String, Int>) -> Int:
         Err(v) -> v
 ```
 
-Only a read of such a name outside the arms that bind it (after the `match`,
-or in an arm reached when an earlier arm's guard failed), where the arms gave
-it different types, is refused, with `E0272`:
+Only a read of such a name outside the arms that bind it, where the arms that
+can hand it there gave it different types, is refused, with `E0272`. After the
+`match`, every arm can. In a later arm, only an earlier arm whose guard failed
+can: a pattern binds its names only when it matches whole, and an arm that
+matched with no guard ran, so no later arm was tried. So this reads the `Int`
+the guarded arm bound, and is allowed (readiness item 527):
+
+```corvid
+agent pick(r: Result<Int, String>) -> Int:
+    return match r:
+        Ok(v) if v > 10 -> 1
+        Err(v) -> v.length()
+        Ok(_) -> v + 100
+```
+
+A name that had no value when the `match` began has one in a later arm only
+if every value that arm takes passed an earlier pattern that binds it. Where
+some value can reach the arm without passing one (`_ -> v` after
+`Ok(v) if v > 10`, which an `Err` reaches), the read is refused with `E0274`:
+it would find no value, which `corvid run` reported only when it ran.
+
+The `E0272` refusal reads:
 
 ```text
 [E0272] error: the arms of a `match` above give `v` the types `Int` and `String`, so here it could hold either
