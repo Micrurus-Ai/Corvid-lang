@@ -672,7 +672,7 @@ Non-scope: hosted registry (post-v1.0); reach hosts/paths are enforced at runtim
 
 #### Typed MCP In One Command
 
-`corvid add mcp <name> --cmd ...|--url ...` discovers the server's tools and generates a typed module — one typed agent per tool from the server's own JSON schemas, arguments built with the std/json builder so escaping is never string concatenation. Untrusted servers stay approval-gated through the generated wrappers; `corvid mcp regen` refreshes the module when the server changes. `corvid add connector <provider>` does the same for the shipped connectors, rendering each manifest into scope effects + operation tools with `dangerous` on quarantined writes.
+`corvid add mcp <name> --cmd ...|--url ...` discovers the server's tools and generates a typed module — one typed agent per tool from the server's own JSON schemas, each tool's arguments a record written as JSON with `to_json()`, so escaping is never string concatenation and the module runs on the interpreter and in a built program. Untrusted servers stay approval-gated through the generated wrappers; `corvid mcp regen` refreshes the module when the server changes. `corvid add connector <provider>` does the same for the shipped connectors, rendering each manifest into scope effects + operation tools with `dangerous` on quarantined writes.
 
 Guide: [Extending your agent](../../docs/guides/capabilities.md)
 Proof: [MCP codegen tests](../../crates/corvid-driver/src/mcp_codegen.rs) + [connector scaffold tests](../../crates/corvid-cli/src/commands/connector_scaffold.rs)
