@@ -54,6 +54,8 @@ A case may name any status from `400` to `599`, except `401` and `407`. Anything
 - **`1xx`, `2xx` and `3xx` are refused.** A returned `Err` is a request that ran and was refused. A `2xx` would tell every caller that goes by status that it succeeded, which is the bug #1377 fixed. A `3xx` needs a `Location` the program does not give.
 - **`5xx` is allowed.** An author's error can mean "the service I depend on is down" (`503`), which a retry rule should see as a server failure, not as the caller's mistake.
 - **`401` and `407` are refused.** Each requires a challenge header the program does not write, and signing in is answered by the server's own `identity` handling.
+- **A case can't set a header yet.** `429` and `503` usually carry `Retry-After`. A case may name them, and they are answered without it. This is a narrowing, not the design. It is filed as readiness item 360, to let a case carry its headers, for example a `retry_after` field the server writes as `Retry-After`. Refusing `429` and `503` would push authors back to `422` for the exact cases where the status matters most to a retry rule.
+- **A returned `5xx` case is a normal answer, not a failure of the server.** `corvid serve`'s request log and the run record write it as the action ran and returned an error, as they write a `422` case. A server failure stays a run that failed. So a dashboard that counts crashes does not count "the service I depend on is down", and an alert on failed runs does not fire for a returned case. Slice 2's two-server test checks that a returned `503` case is recorded as returned, not failed.
 
 ## What a refused input or a conflict answers
 
@@ -66,6 +68,7 @@ A case may name any status from `400` to `599`, except `401` and `407`. Anything
 - **The contract** keeps `returned_error_status`, with its meaning unchanged: the status of a case with no `@status`. It gains `returned_error_status_by_case`, which says what each marked case answers, and is left out when no case is marked. So a program that writes no `@status` gets the same contract bytes as before.
 - **OpenAPI** lists each status as a response whose schema is the error type.
 - **The TypeScript and Python clients** read a typed `Err` from the body for every listed status, not only for `returned_error_status`.
+- **A status is never read alone.** A case may name `409` or `422`, which are also what the server answers for a conflict and for an input refused before the action ran. Clients tell them apart by the body: a returned error is `{"tag": "err", ...}` (#1377), and a refusal and a conflict each have their own shape. A client test holds that a case marked `422` is read as that case, not as a refused input.
 
 ## Order of the slices
 
