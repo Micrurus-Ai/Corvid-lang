@@ -3,9 +3,8 @@
 //!
 //! Two entry points:
 //!
-//! - [`cmd_build`] dispatches on `--target`
-//!   (`python` / `wasm` / `native` / `jobs` / `cdylib` / `staticlib` /
-//!   `typescript` / `server`) and writes the per-target
+//! - [`cmd_build`] dispatches on `--target` (the names in
+//!   [`target::BuildTargetName::ALL`]) and writes the per-target
 //!   artifact through `corvid_driver::build_*_to_disk` helpers.
 //!   Optional flags emit a generated header file, the ABI
 //!   descriptor, or a signed DSSE attestation.
@@ -21,7 +20,10 @@ use std::path::Path;
 
 use corvid_driver::show_warnings;
 
+pub(crate) mod target;
 pub(crate) mod web;
+
+use target::BuildTargetName;
 
 pub(crate) fn cmd_build(
     file: &Path,
@@ -43,21 +45,26 @@ pub(crate) fn cmd_build(
             );
         }
     }
-    if sign_key_path.is_some() && target != "cdylib" {
+    // Retired 2026-11-25: the Python transpiler predated most of the
+    // language and degraded what it could not express, so a build
+    // that looked successful was a partial translation.
+    if matches!(target, "python" | "py") {
+        anyhow::bail!(
+            "the `python` build target was retired: it could not express tables, decimals, time, conflicts or most of the standard library. Build natively with `corvid build {}`, run the program with `corvid run`, or serve it with `corvid serve`",
+            file.display()
+        );
+    }
+    let Some(target) = BuildTargetName::named(target) else {
+        anyhow::bail!("{}", BuildTargetName::unknown(target));
+    };
+    if sign_key_path.is_some() && target != BuildTargetName::Cdylib {
         anyhow::bail!(
             "`--sign` is only valid for `--target=cdylib` — descriptor attestations are bound to the embedded cdylib descriptor symbol"
         );
     }
     let extra_libs_owned: Vec<&Path> = tools_lib.iter().copied().collect();
     match target {
-        // Retired 2026-11-25: the Python transpiler predated most of the
-        // language and degraded what it could not express, so a build
-        // that looked successful was a partial translation.
-        "python" | "py" => anyhow::bail!(
-            "the `python` build target was retired: it could not express tables, decimals, time, conflicts or most of the standard library. Build natively with `corvid build {}`, run the program with `corvid run`, or serve it with `corvid serve`",
-            file.display()
-        ),
-        "native" => {
+        BuildTargetName::Native => {
             if header || abi_descriptor {
                 anyhow::bail!(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
@@ -76,7 +83,7 @@ pub(crate) fn cmd_build(
         }
         // A job runner (native durable jobs ND-2): one binary that runs
         // whichever agent its durable job names, as a worker's job.
-        "jobs" => {
+        BuildTargetName::Jobs => {
             if header || abi_descriptor {
                 anyhow::bail!(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
@@ -94,7 +101,7 @@ pub(crate) fn cmd_build(
                 Ok(1)
             }
         }
-        "server" => {
+        BuildTargetName::Server => {
             if header || abi_descriptor {
                 anyhow::bail!(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
@@ -114,13 +121,13 @@ pub(crate) fn cmd_build(
                 Ok(1)
             }
         }
-        "web" => {
+        BuildTargetName::Web => {
             if header || abi_descriptor || tools_lib.is_some() {
                 anyhow::bail!("web bundles accept a Corvid application entrypoint without library artifact flags");
             }
             web::build(file)
         }
-        "wasm" => {
+        BuildTargetName::Wasm => {
             if tools_lib.is_some() {
                 anyhow::bail!(
                     "`--with-tools-lib` is not valid for `wasm`: a WebAssembly build cannot link a tools library yet. Build for the native target, or leave the flag out"
@@ -151,7 +158,7 @@ pub(crate) fn cmd_build(
                 Ok(1)
             }
         }
-        "cdylib" => cmd_build_library(
+        BuildTargetName::Cdylib => cmd_build_library(
             file,
             BuildTarget::Cdylib,
             &extra_libs_owned,
@@ -160,7 +167,7 @@ pub(crate) fn cmd_build(
             sign_key_path,
             key_id,
         ),
-        "staticlib" => {
+        BuildTargetName::Staticlib => {
             if abi_descriptor {
                 anyhow::bail!(
                     "`--abi-descriptor` and `--all-artifacts` are only valid for `cdylib`"
@@ -174,11 +181,6 @@ pub(crate) fn cmd_build(
                 false,
                 None,
                 None,
-            )
-        }
-        other => {
-            anyhow::bail!(
-                "unknown target `{other}`; valid: `python` (default), `native`, `server`, `web`, `wasm`, `cdylib`, `staticlib`"
             )
         }
     }

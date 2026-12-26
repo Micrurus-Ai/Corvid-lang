@@ -142,8 +142,12 @@ fn a_server_named_at_run_time_with_no_approval_policy_is_warned_with_the_servers
 
 #[test]
 fn a_server_named_at_run_time_asks_nothing_when_every_declared_server_is_trusted() {
-    let trusted: crate::config::CorvidConfig =
-        toml::from_str("[mcp.servers.notes]\ncommand = [\"notes-server\"]\ntrust = \"autonomous\"\n").unwrap();
+    // `search` is declared too: the program's `ask` names it, and a server
+    // corvid.toml does not declare is refused (E0290).
+    let trusted: crate::config::CorvidConfig = toml::from_str(
+        "[mcp.servers.notes]\ncommand = [\"notes-server\"]\ntrust = \"autonomous\"\n\n[mcp.servers.search]\ncommand = [\"search-server\"]\ntrust = \"autonomous\"\n",
+    )
+    .unwrap();
     let with_policy = check_with_config(&program(POLICY, PICKED_AT_RUN_TIME), &trusted);
     assert!(codes(&with_policy).iter().any(|error| error.starts_with("[E0108]")), "{:?}", codes(&with_policy));
     let without = check_with_config(&program("", PICKED_AT_RUN_TIME), &trusted);

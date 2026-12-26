@@ -76,13 +76,15 @@ pub enum NotNativeReason {
         operation: String,
         reason: &'static str,
     },
+    /// A tool of a standard module that runs on the interpreter only
+    /// (`io_read_text` from std:io), by its name and the module that
+    /// declares it (`crate::standard_tools`).
+    StandardToolNotNative {
+        name: String,
+        module: &'static str,
+    },
     /// A tool the runtime implements whose declared types have no
     /// native JSON form.
-    /// A tool of `std:json`'s JSON value and builder surface, which runs
-    /// on the interpreter only.
-    JsonSurfaceNotNative {
-        name: String,
-    },
     RuntimeToolNotNative {
         name: String,
     },
@@ -187,14 +189,27 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
             ),
-            Self::JsonSurfaceNotNative { name } if name.starts_with("json_object_") => write!(
+            Self::StandardToolNotNative { name, module: "json" } if name.starts_with("json_object_") => write!(
                 f,
                 "program calls `{name}` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds"
             ),
-            Self::JsonSurfaceNotNative { name } => write!(
+            Self::StandardToolNotNative { name, module: "json" } => write!(
                 f,
                 "program calls `{name}` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively"
             ),
+            Self::StandardToolNotNative { name, module } => {
+                // What a built program can do instead, where there is a
+                // native way to the same end.
+                let instead = match *module {
+                    "io" => "a built program cannot read or write files yet",
+                    "db" => "in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
+                    _ => "a built program cannot call it yet",
+                };
+                write!(
+                    f,
+                    "program calls `{name}` from std:{module}, which runs on the interpreter only - `corvid run` and `corvid serve` run it; {instead}"
+                )
+            }
             Self::RuntimeToolNotNative { name } => write!(
                 f,
                 "program calls `{name}`, a tool the runtime implements, with a type that has no native JSON form - it runs on the interpreter"
@@ -557,6 +572,18 @@ fn runtime_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'
     Some(corvid_codegen_cl::native_runtime_call_types(tool, context.types))
 }
 
+/// The refusal of a call to `name` when it is a standard module's tool
+/// that native code does not run: one the standard library declares
+/// (`crate::standard_tools`) and the runtime does not implement for native
+/// code. `None` for any other name.
+fn interpreter_only_standard_tool(name: &str) -> Option<NotNativeReason> {
+    if corvid_runtime::runtime::is_native_runtime_tool(name) {
+        return None;
+    }
+    let module = crate::standard_tools::standard_module_of_tool(name)?;
+    Some(NotNativeReason::StandardToolNotNative { name: name.to_string(), module })
+}
+
 /// [`native_ability`], for a program built with a compiled tools library
 /// (`corvid build --with-tools-lib`) when `has_tools_lib` is true: a call
 /// to a `#[tool]` the library may hold is then not a refusal.
@@ -580,6 +607,28 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts, place };
     if let Some(python) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
         return Err(NotNativeReason::PythonImport { module: python.module.clone() });
+    }
+    // A call to a standard tool native code does not run is refused by its
+    // module before anything else in an agent is judged, so the refusal
+    // names `db_open` from std:db, never the `match` on the
+    // `Result<DbHandle, String>` it answers.
+    let mut standard = None;
+    corvid_ir::for_each_expr(ir, &mut |agent, expr| {
+        if standard.is_some() {
+            return;
+        }
+        if let IrExprKind::Call { kind: IrCallKind::Tool { def_id, .. }, callee_name, .. } = &expr.kind {
+            if connector_native_problem(*def_id, context).is_none() {
+                if let Some(reason) = interpreter_only_standard_tool(callee_name) {
+                    standard = Some((reason, agent.to_string(), expr.span));
+                }
+            }
+        }
+    });
+    if let Some((reason, agent, span)) = standard {
+        place.span.set(Some(span));
+        *place.agent.borrow_mut() = Some(agent);
+        return Err(reason);
     }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route
@@ -1151,10 +1200,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     }
                     return Ok(());
                 }
-                // `std:json`'s JSON values and builder are the runtime's
-                // own, not a tools library's, and run on the interpreter.
-                IrCallKind::Tool { .. } if corvid_vm::interp::is_stdlib_json_tool(callee_name) => {
-                    return Err(NotNativeReason::JsonSurfaceNotNative { name: callee_name.clone() });
+                // A standard module's tool is the runtime's own, not a
+                // tools library's; one native code does not run is refused
+                // by its module. The scan's first pass finds these before
+                // any `match` on what they answer is judged.
+                IrCallKind::Tool { .. } if interpreter_only_standard_tool(callee_name).is_some() => {
+                    return Err(interpreter_only_standard_tool(callee_name).expect("checked above"));
                 }
                 IrCallKind::Tool { .. } if !context.has_tools_lib => {
                     return Err(NotNativeReason::ToolCall {

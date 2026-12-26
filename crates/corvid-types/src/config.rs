@@ -235,6 +235,17 @@ impl McpConfig {
         self.servers.get(server).is_some_and(|entry| !entry.is_autonomous())
     }
 
+    /// The declared servers, by name, sorted: every server a call can
+    /// reach. The runtime knows the same names (`servers_from_config`
+    /// keeps every entry), so a call to any other answers that it is not
+    /// configured, and the checker refuses one that names it with a
+    /// literal.
+    pub fn declared_servers(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.servers.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
     /// The declared servers a call asks a person about, by name, sorted:
     /// the servers a call whose server is named at run time may reach and
     /// be asked about.

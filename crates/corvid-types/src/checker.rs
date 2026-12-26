@@ -281,6 +281,7 @@ fn typecheck_knowing_quiet_agents(
     c.module_registries = Some(&module_registries);
     c.root_imports = root_imports.as_ref();
     c.mcp = config.map(|config| &config.mcp);
+    c.config_file = config.and_then(|config| config.source.as_deref());
     c.models = models;
     c.quiet_agents = std::cell::RefCell::new(quiet_agents.unwrap_or_default());
     c.warnings.extend(early_warnings);
@@ -680,6 +681,9 @@ struct Checker<'a> {
     /// them ask a person to approve each call, so such a call counts as an
     /// approval step of the entry point that reaches it.
     mcp: Option<&'a crate::config::McpConfig>,
+    /// The `corvid.toml` the configuration was read from, to name in a
+    /// message about what it does not declare.
+    config_file: Option<&'a std::path::Path>,
 
     /// The model files the program imports, opened (B51).
     models: Option<&'a crate::model_table::ModelTable>,
@@ -707,6 +711,9 @@ struct Checker<'a> {
     /// patterns bind, which keep one type inside a branch or a loop
     /// (`checker/branch_bindings.rs`).
     branch: branch_bindings::BranchBindings,
+    /// The names that hold a value on every path to the line being
+    /// checked (`checker/value_before_read.rs`).
+    value_flow: value_before_read::ValueFlow,
     /// The condition, when the code being checked runs only because of
     /// what an untrusted value said (tainted methods TM-1): inside a
     /// branch a `Tainted<Bool>` chose, or after one that can leave its
@@ -1266,12 +1273,14 @@ impl<'a> Checker<'a> {
             wrapping_arithmetic: false,
             loop_depth: 0,
             branch: Default::default(),
+            value_flow: Default::default(),
             untrusted_branch: None,
             pattern_untrusted: false,
             module_registries: None,
             grounded_imported_calls: HashSet::new(),
             root_imports: None,
             mcp: None,
+            config_file: None,
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
@@ -1720,6 +1729,7 @@ mod actions;
 mod approval_steps;
 mod branch_bindings;
 mod runtime_approvals;
+mod mcp_servers_declared;
 mod call;
 mod test_caller;
 mod media_routes;
@@ -1776,6 +1786,7 @@ mod regex_methods;
 mod request_text;
 mod signature_types;
 mod tables;
+mod value_before_read;
 mod written_locals;
 mod ops;
 mod prompt;

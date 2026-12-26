@@ -45,6 +45,15 @@ pub enum TypeErrorKind {
     /// The two values of `a if condition else b` do not agree.
     ConditionalSides { then_type: String, else_type: String },
 
+    /// A name is read where some path to the read gave it no value: it is
+    /// bound in only one side of an `if`, in only some arms of a `match`,
+    /// only in a loop body (which may run zero times), or in a `while true`
+    /// loop only on some paths to a `break`. `path` says which path leaves it
+    /// without one, and `before` what to give it a value before. A branch
+    /// that ends with `return`, `break` or `continue` does not count, since
+    /// nothing after it runs on that path.
+    LocalMayHaveNoValue { name: String, path: String, before: String },
+
     /// A name that held a value before an `if`, an `else`, a loop or a
     /// match arm is given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
@@ -848,6 +857,12 @@ pub enum TypeErrorKind {
     /// failed one. `missing` names each line.
     SchedulePolicyRequired { target: String, missing: String },
 
+    /// A call to `mcp_call` that names, with a literal, an MCP server the
+    /// project's `corvid.toml` does not declare. Such a call answers "not
+    /// configured" every time it runs. Checked only when a `corvid.toml`
+    /// is found; a server named at run time is checked when the call runs.
+    McpServerNotDeclared { server: String, config_file: String, declared: Vec<String> },
+
     /// A `schedule` whose target names something other than an agent: a
     /// tool, a prompt, a calc, a type. Each run of a schedule is a job, and
     /// a job runs an agent. `what` says what the name is.
@@ -1010,6 +1025,7 @@ impl TypeErrorKind {
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
+            Self::LocalMayHaveNoValue { .. } => "E0275",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
@@ -1186,6 +1202,7 @@ impl TypeErrorKind {
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::SchedulePolicyRequired { .. } => "E0283",
+            Self::McpServerNotDeclared { .. } => "E0290",
             Self::ScheduleTargetNotAnAgent { .. } => "E0284",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
@@ -1249,6 +1266,9 @@ impl TypeErrorKind {
             }
             Self::ConditionalSides { then_type, else_type } => {
                 format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
+            }
+            Self::LocalMayHaveNoValue { name, path, .. } => {
+                format!("`{name}` may have no value here: {path}")
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
@@ -1863,6 +1883,17 @@ impl TypeErrorKind {
                 format!("verified route `{path}`: {problem}")
             }
             Self::TracesPolicyInvalid { problem } => problem.clone(),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let declares = if declared.is_empty() {
+                    "it declares no MCP server".to_string()
+                } else {
+                    let names: Vec<String> = declared.iter().map(|name| format!("`{name}`")).collect();
+                    format!("it declares {}", names.join(", "))
+                };
+                format!(
+                    "this calls the MCP server `{server}`, which `{config_file}` does not declare, so the call would answer \"not configured\" every time it runs; {declares}"
+                )
+            }
             Self::SchedulePolicyRequired { target, missing } => format!(
                 "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
             ),
@@ -2028,6 +2059,9 @@ impl TypeErrorKind {
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
+            Self::LocalMayHaveNoValue { name, before, .. } => Some(format!(
+                "give `{name}` a value before {before}, such as `{name} = ...` with the value it should have otherwise, so every path to this line gives it one"
+            )),
             Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
                 "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
             )),
@@ -2498,6 +2532,14 @@ impl TypeErrorKind {
             Self::SchedulePolicyRequired { .. } => Some(
                 "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
             ),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let meant = crate::builtin_methods::closest_declared_method(declared.iter().map(String::as_str), server)
+                    .map(|name| format!("if you meant `{name}`, write that name; otherwise "))
+                    .unwrap_or_default();
+                Some(format!(
+                    "{meant}declare the server: run `corvid add mcp {server} --url <address>` (or `--cmd <program>` for one started as a process), which writes its entry and a typed module, or add `[mcp.servers.{server}]` to `{config_file}` with `url = \"<address>\"` or `command = [\"<program>\"]` under it"
+                ))
+            }
             Self::ScheduleTargetNotAnAgent { .. } => Some(
                 "declare an agent that does the work, calling this from its body, and schedule that agent: `agent nightly() -> Nothing:`".into(),
             ),

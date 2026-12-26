@@ -37,6 +37,7 @@ mod local_prompts;
 mod priced_budgets;
 mod model_imports;
 mod python_files;
+mod unreported_load_errors;
 
 pub use abi::{compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config};
 pub(crate) use abi::compile_to_application_contract_with_sources;
@@ -238,7 +239,7 @@ pub(crate) fn typecheck_with_sources(
         // method calls reach is recorded where the root file's analyses
         // follow a call into it.
         let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source);
+            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source, &load_errors);
         record_module_method_calls(&mut modules, &module_checked);
         let checked = check_imports(file, resolved, config, &modules, &models, &load_errors);
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
@@ -390,6 +391,7 @@ fn typecheck_imported_modules(
     mut opened: HashMap<PathBuf, ModelTable>,
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
+    program_load_errors: &[ModuleLoadError],
 ) -> (HashMap<PathBuf, Checked>, HashMap<PathBuf, contract_types::Imports>, HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
     let mut schema_imports = HashMap::new();
     let mut checked_by_path = HashMap::new();
@@ -487,14 +489,26 @@ fn typecheck_imported_modules(
     for path in modules.modules_in_import_order() {
         let Some(module) = modules.all_modules.get(&path) else { continue };
         let module_models = module_models_by_path.remove(&module.path).unwrap_or_default();
-        // A remote module (a package's file) has no folder of its own: its
-        // packages come from the program's lock and package cache.
-        let lock_from = if corvid_resolve::remote_import_url(&module.path).is_some() { root_path } else { &module.path };
+        // Every module finds its packages through the program's lock and
+        // package cache, as the program's walk loaded them. A module in a
+        // folder with a `Corvid.lock` of its own is still checked against
+        // the package the program runs, and a remote module (a package's
+        // file) has no folder of its own to find a lock in.
         let (mut module_resolution, load_errors, _) =
-            crate::modules::resolve_module_graph_in_program(&module.file, &module.path, lock_from, open_source);
+            crate::modules::resolve_module_graph_in_program(&module.file, &module.path, root_path, open_source);
         module_resolution.record_method_calls(&method_calls);
-        // The root walk already reported load errors throughout the graph.
-        // This walk gives the child its own alias scope.
+        // This walk gives the module its own alias scope. The program's walk
+        // already reported the load errors it met throughout the graph; one
+        // only this walk met is reported here, because the check below
+        // leaves out the "unknown alias" error of a module that did not load.
+        said_before
+            .entry(module.path.clone())
+            .or_default()
+            .extend(unreported_load_errors::unreported_load_errors(
+                program_load_errors,
+                load_errors.clone(),
+                &(module.path.clone(), module.source.clone()),
+            ));
         let checked = if has_corvid_imports(&module.file) {
             schema_imports.insert(module.path.clone(), contract_types::Imports::from(&module_resolution));
             check_imports(&module.file, &module.resolved, config, &module_resolution, &module_models, &load_errors)
