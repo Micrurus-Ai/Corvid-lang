@@ -125,6 +125,9 @@ pub(super) fn render_axum_server_source(
     // The module is always there, since the request handler names it; a
     // program without actions never reaches it.
     let runs_module = super::run_receipts_render::render_module();
+    // Always there, since `main` names it; a program that imports no
+    // Python starts no host.
+    let python_host_module = super::python_host_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
     // Where a server that keeps sessions keeps them is chosen by its
@@ -589,6 +592,16 @@ fn main() {{
         eprintln!("corvid: {{error}}");
         std::process::exit(1);
     }}
+    // The Python check, and then the one runner that holds Python, before
+    // any thread starts, so every runner inherits where it is.
+    if let Err(error) = check_python() {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
+    if let Err(error) = python_host::start() {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
     let served = match tokio::runtime::Runtime::new() {{
         Ok(runtime) => runtime.block_on(serve()),
         Err(error) => Err(error),
@@ -751,7 +764,6 @@ async fn serve() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
-    check_python()?;
     check_webhooks()?;
     check_held_uploads()?;
     check_kept_uploads()?;
@@ -3473,7 +3485,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-{live_module}{runs_module}"#
+{live_module}{runs_module}{python_host_module}"#
     )
 }
 

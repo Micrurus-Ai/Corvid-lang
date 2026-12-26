@@ -311,9 +311,11 @@ mod tests {
         let source = render(true);
         assert!(source.contains("const CHECKS_PYTHON: bool = true;"));
         assert!(source.contains(&format!("const PYTHON_CHECK_ENV: &str = {PYTHON_CHECK_ENV:?};")));
-        let check = source.find("    check_python()?;").expect("the server checks Python at start");
+        let check = source.find("if let Err(error) = check_python()").expect("the server checks Python at start");
+        let host = source.find("if let Err(error) = python_host::start()").expect("the server starts its Python host at start");
         let bind = source.find("TcpListener::bind(&address)").expect("the server binds its address");
-        assert!(check < bind, "the check comes before the server listens");
+        assert!(check < host, "the check comes before the Python host starts");
+        assert!(host < bind, "the Python host starts before the server listens");
         assert!(render(false).contains("const CHECKS_PYTHON: bool = false;"));
     }
 

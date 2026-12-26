@@ -247,7 +247,9 @@ fn install_python_calls(b: crate::runtime::RuntimeBuilder) -> crate::runtime::Ru
 /// server asked: refused in `corvid run`'s words, naming the program.
 fn check_python(runtime: Runtime) -> Result<Runtime, String> {
     let Some((_, program, check_at_start)) = REGISTERED_PYTHON_CALLS.get() else { return Ok(runtime) };
-    let asked = std::env::var(PYTHON_CHECK_ENV).as_deref() == Ok("1");
+    // The runner a server keeps to hold Python checks as it starts, so a
+    // server whose machine lacks what the calls need refuses to start.
+    let asked = std::env::var(PYTHON_CHECK_ENV).as_deref() == Ok("1") || std::env::var(crate::python_host::HOST_ENV).as_deref() == Ok("serve");
     if !check_at_start && !asked {
         return Ok(runtime);
     }
