@@ -18,6 +18,14 @@
 //! A local is carried when its first binding is inside a loop and it is
 //! read outside that loop. (A read before the first binding is refused by
 //! the resolver, so within the loop every read follows the binding.)
+//!
+//! It is carried too when it is bound again inside that loop somewhere
+//! its first binding does not come before on every path: the other arm of
+//! the `if` it was first bound in (`if n > 5: piece = ...` / `else: piece
+//! = "-"`). Lowering takes the first arm's `Let` as a first binding and the
+//! other's as a rebinding, which reads the previous pass's value, so that
+//! value lived into the next pass and the first arm's `Let` replaced it
+//! without releasing it.
 
 use super::cfg::collect_reads;
 use crate::ownership::is_refcounted;
@@ -39,8 +47,11 @@ struct Walk {
     /// Locals bound so far, in program order.
     bound: BTreeSet<LocalId>,
     /// For a refcounted local first bound inside a loop: the outermost
-    /// loop it was bound in, and its type.
-    first_bound_in: BTreeMap<LocalId, (usize, Type)>,
+    /// loop it was bound in, its type, and the block it was bound in.
+    first_bound_in: BTreeMap<LocalId, (usize, Type, usize)>,
+    /// The blocks enclosing the statement being walked, outermost first.
+    blocks: Vec<usize>,
+    next_block: usize,
     /// The loops enclosing the statement being walked, outermost first.
     loops: Vec<usize>,
     next_loop: usize,
@@ -49,9 +60,13 @@ struct Walk {
 
 impl Walk {
     fn block(&mut self, block: &IrBlock) {
+        let id = self.next_block;
+        self.next_block += 1;
+        self.blocks.push(id);
         for stmt in &block.stmts {
             self.stmt(stmt);
         }
+        self.blocks.pop();
     }
 
     fn reads(&mut self, expr: &IrExpr) {
@@ -61,7 +76,7 @@ impl Walk {
     }
 
     fn read(&mut self, local: LocalId) {
-        if let Some((loop_id, ty)) = self.first_bound_in.get(&local) {
+        if let Some((loop_id, ty, _)) = self.first_bound_in.get(&local) {
             if !self.loops.contains(loop_id) {
                 self.carried.insert(local, ty.clone());
             }
@@ -70,13 +85,21 @@ impl Walk {
 
     fn bind(&mut self, local: LocalId, ty: &Type) {
         if !self.bound.insert(local) {
+            // Bound again in its loop, outside the block of its first
+            // binding: that binding does not come first on every path.
+            if let Some((loop_id, ty, block)) = self.first_bound_in.get(&local) {
+                if self.loops.contains(loop_id) && !self.blocks.contains(block) {
+                    self.carried.insert(local, ty.clone());
+                }
+            }
             return;
         }
         let Some(&outermost) = self.loops.first() else { return };
         if !is_refcounted(ty) {
             return;
         }
-        self.first_bound_in.insert(local, (outermost, ty.clone()));
+        let block = self.blocks.last().copied().unwrap_or(0);
+        self.first_bound_in.insert(local, (outermost, ty.clone(), block));
     }
 
     fn in_loop(&mut self, body: impl FnOnce(&mut Self)) {

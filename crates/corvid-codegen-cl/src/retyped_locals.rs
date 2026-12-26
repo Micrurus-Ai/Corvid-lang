@@ -14,11 +14,17 @@
 //! pass then sees one type per local, which is what each of them assumes.
 //! A function made before the rebinding keeps the value it captured.
 //!
-//! Two places cannot be renamed this way, because which binding a later
-//! read sees depends on the path the run took:
+//! A name first bound inside a block is renamed the other way round: its
+//! earlier bindings take the fresh local and the rebinding keeps the
+//! name's own, so a read after the block (after an `if` whose arms each
+//! bind it) names the binding that ends the block. The checker holds that
+//! binding's type the same on every path.
 //!
-//! - a local given another type inside a branch and read after the branch,
-//!   where the run may or may not have taken the branch;
+//! Two places cannot be renamed, because which binding a later read sees
+//! depends on the path the run took (the checker refuses both, `E0271`):
+//!
+//! - a local bound before a branch, given another type inside it and read
+//!   after the branch, where the run may or may not have taken the branch;
 //! - a local bound outside a loop and given another type inside it, where a
 //!   read earlier in the loop sees the other type on the next pass.
 //!
@@ -30,7 +36,7 @@
 //! holds either, as it always has.
 
 use corvid_ast::Span;
-use corvid_ir::{for_each_local_mut, IrBlock, IrFile, IrStmt};
+use corvid_ir::{for_each_local_in_expr_mut, for_each_local_mut, IrBlock, IrFile, IrStmt};
 use corvid_resolve::LocalId;
 use corvid_types::Type;
 use std::collections::HashMap;
@@ -128,9 +134,14 @@ fn held_alike(old: &Type, new: &Type) -> bool {
 /// so one first bound in `block` can be read after it too.
 fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &mut u32) -> Result<Vec<(LocalId, String)>, RetypedLocal> {
     let mut retyped = Vec::new();
+    // The locals a `Let` of this block binds first: nothing outside the
+    // block bound them, so a read after the block sees whichever binding
+    // ended it.
+    let mut first_bound_here: std::collections::HashSet<LocalId> = std::collections::HashSet::new();
     for at in 0..block.stmts.len() {
         let (before, after) = block.stmts.split_at_mut(at + 1);
-        let stmt = &mut before[at];
+        let (earlier, rest) = before.split_at_mut(at);
+        let stmt = &mut rest[0];
         let inside = |known: &HashMap<LocalId, Known>, loop_body: bool| -> HashMap<LocalId, Known> {
             known
                 .iter()
@@ -139,11 +150,36 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
         };
         let mut nested = Vec::new();
         match stmt {
-            IrStmt::Let { local_id, name, ty, span, .. } => {
+            IrStmt::Let { local_id, name, ty, span, value } => {
                 match known.get(local_id) {
                     Some(old) if !held_alike(&old.ty, ty) => {
                         if old.across_a_loop {
                             return Err(RetypedLocal { agent: String::new(), name: name.clone(), span: *span, inside_a_loop: true });
+                        }
+                        if first_bound_here.contains(local_id) {
+                            // First bound in this block: the earlier
+                            // bindings, and every mention of them, take the
+                            // fresh local, and this binding keeps the name's
+                            // own. A read after the block then names the
+                            // binding that ends it, whose type the checker
+                            // holds the same on every path.
+                            let (from, to) = (*local_id, LocalId(*next));
+                            *next += 1;
+                            let mut rename = |local: &mut LocalId| {
+                                if *local == from {
+                                    *local = to;
+                                }
+                            };
+                            for prior in earlier.iter_mut() {
+                                for_each_local_mut(prior, &mut rename);
+                            }
+                            // This binding's value reads the earlier one
+                            // (`word = word.to_string()`); the binding
+                            // itself keeps the name's own local.
+                            for_each_local_in_expr_mut(value, &mut rename);
+                            known.insert(to, old.clone());
+                            known.insert(from, Known { ty: ty.clone(), outer: false, across_a_loop: false });
+                            continue;
                         }
                         // The new local is named only later in this block.
                         // A read after the block, whether the name was
@@ -170,6 +206,7 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                         known.insert(*local_id, old);
                     }
                     None => {
+                        first_bound_here.insert(*local_id);
                         known.insert(*local_id, Known { ty: ty.clone(), outer: false, across_a_loop: false });
                     }
                 }

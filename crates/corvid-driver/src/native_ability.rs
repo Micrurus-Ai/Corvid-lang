@@ -1818,11 +1818,11 @@ agent main() -> Int:
     }
 
     /// A local first bound inside a branch, given another type there and
-    /// read after the branch, checks: on every path it holds the `String`
-    /// or nothing. Native code names the new binding only inside the
-    /// branch, so it refuses the read after it by name.
+    /// read after the branch, checks: on every path it holds a `String`.
+    /// Native code runs it: the binding that ends the branch keeps the
+    /// name's own local, so the read after the branch names it.
     #[test]
-    fn a_local_first_bound_and_retyped_in_a_branch_then_read_after_it_is_refused_by_name() {
+    fn a_local_first_bound_and_retyped_in_a_branch_then_read_after_it_is_native() {
         let ir = crate::compile_to_ir(r#"
 agent main(flag: Bool) -> Int:
     if flag:
@@ -1832,11 +1832,7 @@ agent main(flag: Bool) -> Int:
         word = "c"
     return word.length()
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("the read after the branch names the first binding").to_string();
-        assert_eq!(
-            refused,
-            "program gives `word` a value of another type inside a branch and reads it after the branch, which native code does not run yet; give the new value its own name (`word_text = ...`), or run on the interpreter (`corvid run --target interp`)"
-        );
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
     }
 
     /// A lambda bound to a name with no type written is native when the
