@@ -706,6 +706,9 @@ pub fn build_server_to_disk(
     // `corvid serve`.
     let assistants = !corvid_abi::assistant_tools::offered(&contract).is_empty();
     let forms_script = crate::forms_script::forms_script_for(&contract);
+    // The OpenAPI document, made from the same contract by the function
+    // `corvid serve` serves its own from, at the same address.
+    let openapi = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))?;
     // The live socket, for a program with a `live` route, with the live
     // client's modules written from the same contract.
     let live = live_socket_render::LiveSocket::of(&native.server_routes, &contract.live)?;
@@ -742,7 +745,7 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &openapi, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
