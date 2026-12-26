@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**243 of 277** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+`Yes` in the Help column means the code can show a fix on a `help:` line, for some or all of what you might write.
 
 ## E00xx: Lexer and parser
 

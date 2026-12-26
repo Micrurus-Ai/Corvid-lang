@@ -38,6 +38,26 @@ pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, line
     failed(sentence, line)
 }
 
+/// A `Float` in a built program that `to_int_truncated()`, `floor()`,
+/// `ceil()` or `round()` (`method`, a
+/// [`crate::number_methods::FloatToInt::code`]) cannot make an `Int`: say
+/// the interpreter's sentence, naming the call and `value`, and the line,
+/// and stop. When `held` is 1 the conversion was hoisted in a library and
+/// the failure is held for the host instead, as an arithmetic failure is.
+#[no_mangle]
+pub extern "C" fn corvid_float_to_int_failed(method: i64, value: f64, line: i64, held: i64) {
+    use crate::number_methods::{float_to_int_failure, FloatToInt};
+    let Some(method) = FloatToInt::of_code(method) else {
+        failed(format!("a Float cannot become an Int (method {method})"), line)
+    };
+    let sentence = float_to_int_failure(method, value);
+    if held == 1 {
+        super::outage::hold_arithmetic_failure(&sentence, line);
+        return;
+    }
+    failed(sentence, line)
+}
+
 /// A tree of `Float` arithmetic in a built program, tested once at its
 /// root, had an answer that is not a finite number. `program` is the tree
 /// in the order it runs, written `l<n>` for its `n`th leaf (read from

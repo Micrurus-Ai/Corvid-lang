@@ -10,7 +10,7 @@ extern "C" {
 
 // The compiler supplies a static layout matching both live values. Field
 // slots are eight bytes apart, but a Bool field initializes only one byte.
-unsafe fn read_slot(layout: *const u32, slot: *const u64) -> u64 {
+pub(super) unsafe fn read_slot(layout: *const u32, slot: *const u64) -> u64 {
     if unsafe { *layout } == Layout::Bool as u32 {
         unsafe { *slot.cast::<u8>() as u64 }
     } else {

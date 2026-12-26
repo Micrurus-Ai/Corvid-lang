@@ -981,7 +981,7 @@ agent fanout() -> Stream<Event>:
 
 Spec: [streaming](../../docs/internals/effect-spec/08-streaming.md)
 Tour: `corvid tour --topic stream-fanout`
-Proof: [stream type tests](../../crates/corvid-types/src/tests.rs)
+Proof: [stream type tests](../../crates/corvid-types/src/tests.rs), [both engines alike](../../crates/corvid-codegen-cl/tests/parity/stream_fan_out.rs)
 Non-scope: Field-keyed split is shipped; first-class lambda extractors wait for function values.
 
 ### Verification

@@ -3,7 +3,8 @@
 //!
 //! The model is told each function and its parameters. It answers in text,
 //! or asks for calls. Each call runs and its result goes back, until it
-//! answers, with at most `MAX_PROMPT_TOOL_CALLS` calls. In a durable job the
+//! answers, with at most `MAX_PROMPT_TOOL_CALLS` calls. A `with repair N`
+//! retry is more turns of the same conversation ([`converse_again`]). In a durable job the
 //! conversation keeps its own journal ([`journal`]), so a resumed job asks
 //! the model nothing twice.
 //!
@@ -18,6 +19,7 @@ mod journal;
 
 use crate::errors::RuntimeError;
 use crate::llm::{LlmRequest, LlmResponse, ToolTurn};
+use crate::prompt_repair::{prompt_repair_feedback, prompt_repair_rendered, RefusedBy};
 use crate::runtime::{already_journaled, already_journaled_blocking, Runtime};
 use corvid_ast::MAX_PROMPT_TOOL_CALLS;
 use journal::ConversationJournal;
@@ -155,27 +157,42 @@ pub async fn converse<F: RunsAwaiting>(
     span: (usize, usize),
     functions: &mut F,
 ) -> Result<LlmResponse, ConversationStop<F::Error>> {
+    converse_and_keep(runtime, request, model, batch, span, functions).await.map(|(answer, _)| answer)
+}
+
+/// [`converse`], keeping the conversation, so a `with repair N` retry can
+/// go on with it ([`converse_again`]).
+pub async fn converse_and_keep<'r, F: RunsAwaiting>(
+    runtime: &'r Runtime,
+    request: &'r LlmRequest,
+    model: &'r str,
+    batch: bool,
+    span: (usize, usize),
+    functions: &mut F,
+) -> Result<(LlmResponse, Conversation<'r>), ConversationStop<F::Error>> {
     let mut conversation = Conversation::open(runtime, request, model, batch, span, functions)?;
-    loop {
-        let response = match conversation.saved()? {
-            Some(saved) => saved,
-            None => conversation.ask().await?,
-        };
-        let calls = match conversation.received(response, functions)? {
-            Received::Answer(answer) => return Ok(answer),
-            Received::Calls(calls) => calls,
-        };
-        for (id, name, arguments) in calls.pending {
-            if conversation.saved_result(&calls.response, &id)? {
-                continue;
-            }
-            // This conversation journals each function's result itself, so
-            // the calls inside the function are left out of the job's call
-            // journal: one layer records each call.
-            let content = already_journaled(functions.run(&name, arguments)).await?;
-            conversation.ran(&calls.response, &id, content)?;
-        }
+    let answer = conversation.until_answered(functions).await?;
+    Ok((answer, conversation))
+}
+
+/// A `with repair N` retry of a function-calling prompt: the refused
+/// answer and what refused it go on as the conversation's next turns, and
+/// the conversation goes on, with its functions, until the model answers
+/// again. The model sees every function result it was given before. Calls
+/// it makes now count toward the same limit of `MAX_PROMPT_TOOL_CALLS`,
+/// and once that is spent the turn may only answer. In a durable job the
+/// retry's turns are journalled with the conversation's own.
+pub async fn converse_again<F: RunsAwaiting>(
+    conversation: &mut Conversation<'_>,
+    refused_reply: &Value,
+    refused_by: RefusedBy,
+    feedback: &str,
+    functions: &mut F,
+) -> Result<LlmResponse, ConversationStop<F::Error>> {
+    if let Some(answer) = conversation.retry(refused_reply, refused_by, feedback)? {
+        return Ok(answer);
     }
+    conversation.until_answered(functions).await
 }
 
 /// [`converse`] for an engine that blocks on each call: `ask` waits for one
@@ -187,26 +204,39 @@ pub fn converse_blocking<F: RunsBlocking>(
     batch: bool,
     span: (usize, usize),
     functions: &mut F,
-    mut ask: impl FnMut(&Conversation<'_>) -> Result<LlmResponse, RuntimeError>,
+    ask: impl FnMut(&Conversation<'_>) -> Result<LlmResponse, RuntimeError>,
 ) -> Result<LlmResponse, ConversationStop<F::Error>> {
+    converse_blocking_and_keep(runtime, request, model, batch, span, functions, ask).map(|(answer, _)| answer)
+}
+
+/// [`converse_and_keep`] for an engine that blocks on each call.
+pub fn converse_blocking_and_keep<'r, F: RunsBlocking>(
+    runtime: &'r Runtime,
+    request: &'r LlmRequest,
+    model: &'r str,
+    batch: bool,
+    span: (usize, usize),
+    functions: &mut F,
+    ask: impl FnMut(&Conversation<'_>) -> Result<LlmResponse, RuntimeError>,
+) -> Result<(LlmResponse, Conversation<'r>), ConversationStop<F::Error>> {
     let mut conversation = Conversation::open(runtime, request, model, batch, span, functions)?;
-    loop {
-        let response = match conversation.saved()? {
-            Some(saved) => saved,
-            None => ask(&conversation)?,
-        };
-        let calls = match conversation.received(response, functions)? {
-            Received::Answer(answer) => return Ok(answer),
-            Received::Calls(calls) => calls,
-        };
-        for (id, name, arguments) in calls.pending {
-            if conversation.saved_result(&calls.response, &id)? {
-                continue;
-            }
-            let content = already_journaled_blocking(|| functions.run(&name, arguments))?;
-            conversation.ran(&calls.response, &id, content)?;
-        }
+    let answer = conversation.until_answered_blocking(functions, ask)?;
+    Ok((answer, conversation))
+}
+
+/// [`converse_again`] for an engine that blocks on each call.
+pub fn converse_blocking_again<F: RunsBlocking>(
+    conversation: &mut Conversation<'_>,
+    refused_reply: &Value,
+    refused_by: RefusedBy,
+    feedback: &str,
+    functions: &mut F,
+    ask: impl FnMut(&Conversation<'_>) -> Result<LlmResponse, RuntimeError>,
+) -> Result<LlmResponse, ConversationStop<F::Error>> {
+    if let Some(answer) = conversation.retry(refused_reply, refused_by, feedback)? {
+        return Ok(answer);
     }
+    conversation.until_answered_blocking(functions, ask)
 }
 
 /// What a turn's reply asks for.
@@ -280,6 +310,98 @@ impl<'r> Conversation<'r> {
             None => None,
         };
         Ok(Self { runtime, request, model, batch, turn, journal, ids: HashSet::new(), turns: 0, from_journal: false })
+    }
+
+    /// The prompt call this conversation answers.
+    pub fn request(&self) -> &'r LlmRequest {
+        self.request
+    }
+
+    /// The model asked, as the caller named it.
+    pub fn model(&self) -> &'r str {
+        self.model
+    }
+
+    /// Ask, run each called function and ask again, until the model
+    /// answers in text.
+    async fn until_answered<F: RunsAwaiting>(&mut self, functions: &mut F) -> Result<LlmResponse, ConversationStop<F::Error>> {
+        loop {
+            let response = match self.saved()? {
+                Some(saved) => saved,
+                None => self.ask().await?,
+            };
+            let calls = match self.received(response, functions)? {
+                Received::Answer(answer) => return Ok(answer),
+                Received::Calls(calls) => calls,
+            };
+            for (id, name, arguments) in calls.pending {
+                if self.saved_result(&calls.response, &id)? {
+                    continue;
+                }
+                // This conversation journals each function's result itself, so
+                // the calls inside the function are left out of the job's call
+                // journal: one layer records each call.
+                let content = already_journaled(functions.run(&name, arguments)).await?;
+                self.ran(&calls.response, &id, content)?;
+            }
+        }
+    }
+
+    /// [`Self::until_answered`], blocking on each call.
+    fn until_answered_blocking<F: RunsBlocking>(
+        &mut self,
+        functions: &mut F,
+        mut ask: impl FnMut(&Conversation<'_>) -> Result<LlmResponse, RuntimeError>,
+    ) -> Result<LlmResponse, ConversationStop<F::Error>> {
+        loop {
+            let response = match self.saved()? {
+                Some(saved) => saved,
+                None => ask(self)?,
+            };
+            let calls = match self.received(response, functions)? {
+                Received::Answer(answer) => return Ok(answer),
+                Received::Calls(calls) => calls,
+            };
+            for (id, name, arguments) in calls.pending {
+                if self.saved_result(&calls.response, &id)? {
+                    continue;
+                }
+                let content = already_journaled_blocking(|| functions.run(&name, arguments))?;
+                self.ran(&calls.response, &id, content)?;
+            }
+        }
+    }
+
+    /// A retry of the answer `refused_reply` begins: it goes on as the
+    /// model's turn, then what refused it as the next turn, in the words a
+    /// retry's text uses (`prompt_repair_feedback`). The retry's answer,
+    /// when a job an earlier release saved holds it outside the
+    /// conversation; otherwise the conversation goes on.
+    fn retry<E>(&mut self, refused_reply: &Value, refused_by: RefusedBy, feedback: &str) -> Result<Option<LlmResponse>, ConversationStop<E>> {
+        let refused = ConversationStop::Refused;
+        let content = match refused_reply {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        };
+        self.turn.history.push(json!({"role": "assistant", "content": content}));
+        self.turn.history.push(json!({"role": "user", "content": prompt_repair_feedback(refused_by, feedback)}));
+        let Some(journal) = self.journal.as_mut() else {
+            return Ok(None);
+        };
+        // An earlier release sent the retry as an ordinary model call,
+        // without the functions, named in the job's call journal as that
+        // release named it (`call_llm_ref`'s identity for the request).
+        let earlier = json!({
+            "prompt": self.request.prompt,
+            "model": self.model,
+            "rendered": prompt_repair_rendered(&self.request.rendered, refused_reply, refused_by, feedback),
+            "args": self.request.args,
+        });
+        if let Some(answer) = journal.earlier_retry(&earlier).map_err(refused)? {
+            return Ok(Some(answer));
+        }
+        journal.retry(refused_reply).map_err(refused)?;
+        Ok(None)
     }
 
     /// Begin a turn: its reply, when the job's journal already holds it.
@@ -420,3 +542,5 @@ fn parameter_names<'a>(definitions: &'a [Value], name: &str) -> Option<Vec<&'a s
 mod tests;
 #[cfg(test)]
 mod journal_names_tests;
+#[cfg(test)]
+mod retry_tests;

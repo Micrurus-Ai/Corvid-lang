@@ -149,6 +149,7 @@ mod prompt_conversation;
 mod prompt_exports;
 mod prompt_functions_native;
 mod prompt_stream_object;
+mod stream_fan_out;
 mod state;
 mod refinement_hold;
 pub mod rule_budget;

@@ -8,19 +8,62 @@ use crate::value::{ClosureValue, Value};
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
 use corvid_runtime::llm::{LlmRequest, LlmResponse};
-use corvid_runtime::prompt_functions::{self, journal_name, ConversationStop, JournalNames, PromptFunctions, RunsAwaiting, MUST_RETURN_STRING};
+use corvid_runtime::prompt_functions::{self, journal_name, Conversation, ConversationStop, JournalNames, PromptFunctions, RunsAwaiting, MUST_RETURN_STRING};
+use corvid_runtime::RefusedBy;
 use corvid_types::Type;
 
 impl<'ir> Interpreter<'ir> {
-    pub(super) async fn call_with_functions(
+    /// Run the prompt's conversation until the model answers, and keep the
+    /// conversation, so a `with repair N` retry goes on with it
+    /// ([`Self::retry_with_functions`]).
+    pub(super) async fn call_with_functions<'r>(
         &mut self,
         prompt: &IrPrompt,
         values: &[Value],
-        req: &LlmRequest,
-        model: &str,
+        req: &'r LlmRequest,
+        model: &'r str,
         batch: bool,
         span: Span,
+    ) -> Result<(LlmResponse, Conversation<'r>), InterpError>
+    where
+        'ir: 'r,
+    {
+        let runtime = self.runtime;
+        let mut called = self.prompt_functions(prompt, values, req, model, span)?;
+        prompt_functions::converse_and_keep(runtime, req, model, batch, (span.start, span.end), &mut called)
+            .await
+            .map_err(|stop| conversation_stopped(stop, span))
+    }
+
+    /// A `with repair N` retry of a function-calling prompt: one more turn
+    /// of its conversation, with its functions and every result they gave.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn retry_with_functions(
+        &mut self,
+        prompt: &IrPrompt,
+        values: &[Value],
+        conversation: &mut Conversation<'_>,
+        refused_reply: &serde_json::Value,
+        refused_by: RefusedBy,
+        feedback: &str,
+        span: Span,
     ) -> Result<LlmResponse, InterpError> {
+        let (req, model) = (conversation.request(), conversation.model());
+        let mut called = self.prompt_functions(prompt, values, req, model, span)?;
+        prompt_functions::converse_again(conversation, refused_reply, refused_by, feedback, &mut called)
+            .await
+            .map_err(|stop| conversation_stopped(stop, span))
+    }
+
+    /// The prompt's functions, as the interpreter runs them.
+    fn prompt_functions<'a>(
+        &'a mut self,
+        prompt: &'a IrPrompt,
+        values: &'a [Value],
+        req: &'a LlmRequest,
+        model: &'a str,
+        span: Span,
+    ) -> Result<InterpreterFunctions<'a, 'ir>, InterpError> {
         let error =
             |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
         if prompt.return_ty != Type::String {
@@ -50,15 +93,16 @@ impl<'ir> Interpreter<'ir> {
                 ret: ret.as_ref(),
             });
         }
-        let runtime = self.runtime;
-        let mut called = InterpreterFunctions { interp: self, prompt, model, req, span, definitions, functions };
-        prompt_functions::converse(runtime, req, model, batch, (span.start, span.end), &mut called)
-            .await
-            .map_err(|stop| match stop {
-                ConversationStop::Refused(message) => error(message),
-                ConversationStop::Runtime(e) => InterpError::new(InterpErrorKind::Runtime(e), span),
-                ConversationStop::Engine(e) => e,
-            })
+        Ok(InterpreterFunctions { interp: self, prompt, model, req, span, definitions, functions })
+    }
+}
+
+/// What stopped a conversation, as the interpreter's error.
+fn conversation_stopped(stop: ConversationStop<InterpError>, span: Span) -> InterpError {
+    match stop {
+        ConversationStop::Refused(message) => InterpError::new(InterpErrorKind::DispatchFailed(message), span),
+        ConversationStop::Runtime(e) => InterpError::new(InterpErrorKind::Runtime(e), span),
+        ConversationStop::Engine(e) => e,
     }
 }
 
