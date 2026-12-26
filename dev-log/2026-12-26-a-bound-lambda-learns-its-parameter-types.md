@@ -29,9 +29,10 @@ Market-readiness item 525, found with 475 (#1363). A lambda bound to a name with
 
 ## Tested
 
-- `cargo test -p corvid-types --lib`: see the PR for the result lines. Five new tests in `tests/bound_lambda_types.rs`: a `calc` call, an `agent` call, a lambda typed from a call still checked with that type, a call answer and a literal that disagree, and a prompt call that is not guessed. With the new arm turned off, the first three fail; the other two are controls.
-- `cargo test -p corvid-driver --lib a_lambda_bound_without`: the new native test fails with the arm turned off and passes with it.
-- `cargo test -p corvid-codegen-cl --test parity a_lambda_bound_without_its_type`: the new `a_lambda_bound_without_its_type_reads_what_a_call_answers` runs one program on the interpreter and as a built binary, with a `calc` and an `agent` answer.
+- `cargo test -p corvid-types --lib`: 754 passed. Five new tests in `tests/bound_lambda_types.rs`: a `calc` call, an `agent` call, a lambda typed from a call still checked with that type, a call answer and a literal that disagree, and a prompt call that is not guessed. With the new arm turned off, the first three fail; the other two are controls.
+- `cargo test -p corvid-driver --lib native_ability`: 76 passed. The new native test fails with the arm turned off and passes with it; the refusal test passes with its new argument.
+- `cargo test -p corvid-codegen-cl --test parity function_values`: 32 passed. The new `a_lambda_bound_without_its_type_reads_what_a_call_answers` runs one program on the interpreter and as a built binary, with a `calc` and an `agent` answer; with the arm turned off it fails, because native code refuses the lambda.
+- `cargo test -p corvid-driver --lib error_reference`: 6 passed (no snapshot change). `cargo test -p corvid-repl --lib`: 38 passed. `cargo test -p corvid-driver --test builtin_methods_e2e --test keyword_free_lambdas`: 25 and 6 passed.
 
 ## Not tested
 
