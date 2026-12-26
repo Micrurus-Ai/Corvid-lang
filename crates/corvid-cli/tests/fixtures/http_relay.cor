@@ -13,6 +13,7 @@ effect upstream_read:
 effect upstream_write:
     cost: $0.0
     reversible: false
+    trust: autonomous
 
 connector upstream:
     hosts: allowed_hosts
