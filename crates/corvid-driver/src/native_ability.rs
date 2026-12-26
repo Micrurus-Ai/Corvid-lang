@@ -2427,6 +2427,7 @@ agent main() -> String:
             agent_sources: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
+            sources: None,
             import_fingerprint: None,
             imports: vec![],
             types: vec![],
