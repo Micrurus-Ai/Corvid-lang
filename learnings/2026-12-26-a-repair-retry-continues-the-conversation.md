@@ -15,4 +15,4 @@ When the answer is refused, the retry is now one more turn of the same conversat
 - In a durable job the retry's turns are saved with the conversation, so a resumed job asks the model nothing again. A job saved by an earlier release resumes too.
 - A trace of a run with such a retry replays, even on a release that words the refusal differently.
 
-This runs on the interpreter (`corvid run`, `corvid serve`, `corvid test`). A program built with `corvid build` still sends the retry the old way; its half is open.
+This runs on the interpreter (`corvid run`, `corvid serve`, `corvid test`) and in a program built with `corvid build`, which sends the same turns.
