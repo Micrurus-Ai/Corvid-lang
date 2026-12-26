@@ -38,6 +38,7 @@ pub mod activity_feed;
 pub mod browser_answers;
 pub mod browser_forms;
 pub mod list_order;
+pub mod merge_order;
 pub mod list_size;
 pub mod missing_map_key;
 pub mod number_methods;
