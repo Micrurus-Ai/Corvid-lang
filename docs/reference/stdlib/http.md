@@ -219,6 +219,12 @@ A build refuses, naming the operation, a connector call it cannot make yet:
 
 `corvid run --mode mock` keeps a program with connectors on the interpreter, because a mock answer is a Corvid expression only the interpreter evaluates. Run a program that needs one of these with `corvid run` or `corvid serve`, which run all four.
 
+## Connectors in modules
+
+A connector may be declared in a module of its own, with the agents that call it, and imported like anything else (`import "./web" use read`). It runs the same as one declared in the program's own file, under `corvid run` and in a built program.
+
+A connector operation runs by its name, and a connector's mode, credential and hosts are checked by the connector's name, so each is one name across the whole program. `corvid check` refuses (E0345) two files that declare connectors of one name, connector operations of one name, or a connector operation and a tool of one name, and names the other file. Give one of them another name.
+
 ## Related references
 
 - [`core-semantics.md`](../core-semantics.md) — full guarantee

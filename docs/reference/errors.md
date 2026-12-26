@@ -176,6 +176,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one, and whoever is signed in, if anyone, inside a route that says `requires anyone`. A route with no `requires` line has no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. | No |
 | `E0343` | `ModuleLoadError::ImportNeedsAFile` | A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file. | Yes |
 | `E0344` | `ModuleLoadError::PythonFileOutsideProject` | `import python "../..."` names a file outside the project. The project is the nearest folder with a `corvid.toml`, or the program's own folder. | Yes |
+| `E0345` | `connector name` | Two files of the program declare connectors of one name, connector operations of one name, or a connector operation and a tool of one name; a connector operation runs by its name across the program. | Yes |
 
 ## E04xx: JSON and records
 
