@@ -1046,7 +1046,13 @@ impl Resolver {
     fn resolve_type_ref(&mut self, ty: &TypeRef) {
         match ty {
             TypeRef::Named { name, .. } => self.resolve_type_name(name),
-            TypeRef::Qualified { alias, .. } => self.resolve_ident(alias),
+            // `other.Amount`: an alias nothing declares is not reported
+            // here. The checker says "no import alias `other` in scope",
+            // which names what is wrong and where to fix it; an
+            // "undefined name" here as well told the author twice.
+            TypeRef::Qualified { alias, .. } => {
+                self.bind_name(alias);
+            }
             TypeRef::Generic { name, args, .. } => {
                 self.resolve_type_name(name);
                 // `Upload<Format>` (slice 51f): the argument is a
