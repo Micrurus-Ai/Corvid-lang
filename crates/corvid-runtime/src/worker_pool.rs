@@ -200,6 +200,11 @@ impl WorkerPool {
     /// caller `join_all`s them after flipping the drain flag.
     pub fn spawn(&self) -> Vec<JoinHandle<()>> {
         let mut handles = Vec::with_capacity(self.workers);
+        // Every secret the worker's environment names, replaced in what a
+        // failed run said before it is stored or reported: an agent's error
+        // can quote a value it was given, and a job's record is read by
+        // `corvid jobs dlq`, `inspect` and the line the CLI prints.
+        let redaction = Arc::new(crate::redact::RedactionSet::from_env());
         for worker_index in 0..self.workers {
             let worker_id = format!("worker-{worker_index}");
             let queue = self.queue.clone();
@@ -211,6 +216,7 @@ impl WorkerPool {
             let failed = self.counter_failed.clone();
             let waiting = self.counter_waiting.clone();
             let report = self.dead_letter_report.clone();
+            let redaction = redaction.clone();
             handles.push(tokio::spawn(async move {
                 worker_loop(
                     worker_id,
@@ -223,6 +229,7 @@ impl WorkerPool {
                     failed,
                     waiting,
                     report,
+                    redaction,
                 )
                 .await;
             }));
@@ -279,6 +286,7 @@ async fn worker_loop(
     failed: Arc<AtomicU64>,
     waiting: Arc<AtomicU64>,
     report: Option<DeadLetterReport>,
+    redaction: Arc<crate::redact::RedactionSet>,
 ) {
     loop {
         if drain.load(Ordering::SeqCst) {
@@ -329,6 +337,7 @@ async fn worker_loop(
         let worker_id_for_finalise = worker_id.clone();
         let job_id = job.id.clone();
         let task = job.task.clone();
+        let redaction = redaction.clone();
         let finalise = tokio::task::spawn_blocking(move || match outcome {
             Ok(JobOutcome::Success {
                 output_kind,
@@ -347,12 +356,12 @@ async fn worker_loop(
                     &job_id,
                     &worker_id_for_finalise,
                     failure_kind,
-                    failure_fingerprint,
+                    redaction.redact_within(&failure_fingerprint),
                     base_delay_ms,
                 )
                 .map(WorkerOutcome::Failed),
             Ok(JobOutcome::Wait { until_ms, reason }) => queue_for_finalise
-                .wait_leased(&job_id, &worker_id_for_finalise, until_ms, reason)
+                .wait_leased(&job_id, &worker_id_for_finalise, until_ms, redaction.redact_within(&reason))
                 .map(|_| WorkerOutcome::Waiting),
             // The task names no agent of the program: no attempt can run
             // it, so it fails now, for good, saying why and what to do.
@@ -361,7 +370,7 @@ async fn worker_loop(
                     &job_id,
                     &worker_id_for_finalise,
                     crate::job_arguments::TASK_NOT_DECLARED,
-                    crate::job_arguments::task_not_declared(&task, &job_id),
+                    redaction.redact_within(&crate::job_arguments::task_not_declared(&task, &job_id)),
                 )
                 .map(WorkerOutcome::Failed),
             Err(err) => Err(err),
@@ -674,6 +683,46 @@ mod tests {
         let told = told.lock().unwrap();
         assert_eq!(told.len(), 1, "the dead-lettered job is told once");
         assert_eq!(told[0].failure_fingerprint.as_deref(), Some(reason.as_str()));
+    }
+
+    /// A failed run's message can quote a value it was given. Every secret
+    /// the worker's environment names is replaced before the reason is
+    /// stored or told to the report. No assertion message shows the reason.
+    #[tokio::test]
+    async fn a_failed_jobs_reason_is_stored_and_told_with_secrets_replaced() {
+        const FAKE: &str = "fake-secret-for-pool-test";
+        std::env::set_var("CORVID_POOL_TEST_FAKE_SECRET", FAKE);
+        let dir = tempfile::tempdir().unwrap();
+        let queue = open_queue(&dir.path().join("queue.db"));
+        let job = queue.enqueue_typed("remember", json!([]), None, 0, 0.0, None, None).unwrap();
+        let executor: JobExecutor = Arc::new(|_| {
+            Ok(JobOutcome::Failure {
+                failure_kind: "AgentInterpreter".into(),
+                failure_fingerprint: format!("the value \"{FAKE}\" breaks the rule"),
+                base_delay_ms: 1,
+            })
+        });
+        let told: Arc<Mutex<Vec<QueueJob>>> = Arc::new(Mutex::new(Vec::new()));
+        let told_ref = told.clone();
+        let pool = WorkerPool::new(queue.clone(), 1)
+            .with_executor(executor)
+            .with_idle_poll_ms(5)
+            .with_dead_letter_report(Arc::new(move |job| told_ref.lock().unwrap().push(job.clone())));
+        let drain = pool.drain_handle();
+        let handles = pool.spawn();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drain.store(true, Ordering::SeqCst);
+        for h in handles {
+            let _ = h.await;
+        }
+        std::env::remove_var("CORVID_POOL_TEST_FAKE_SECRET");
+
+        let stored = queue.get(&job.id).unwrap().unwrap().failure_fingerprint.unwrap_or_default();
+        assert!(!stored.contains(FAKE), "the stored reason holds the secret");
+        assert!(stored.contains("<redacted>") && stored.ends_with("breaks the rule"), "the stored reason keeps the rest");
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "the dead-lettered job is told once");
+        assert!(!told[0].failure_fingerprint.as_deref().unwrap_or("").contains(FAKE), "the told reason holds the secret");
     }
 
     /// The record a compiled job run leaves for its worker is the outcome's

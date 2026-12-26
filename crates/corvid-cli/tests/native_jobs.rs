@@ -222,7 +222,7 @@ fn a_scheduled_agent_imported_under_another_name_runs_natively() {
     assert!(run.status.success(), "{text}");
     assert!(text.contains("jobs run: native"), "{text}");
     assert!(
-        !text.contains("succeeded=0") && text.contains("failed=0") && text.contains("waiting=0"),
+        !text.contains("succeeded=0") && text.contains("failed=0") && text.contains("waiting=0") && text.contains("skipped=0"),
         "every fire ran the imported agent natively: {text}"
     );
 }

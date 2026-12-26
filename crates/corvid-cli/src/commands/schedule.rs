@@ -194,13 +194,7 @@ pub(crate) fn cmd_schedule_run(
     });
     let _ = ticker.join();
 
-    println!(
-        "result: succeeded={} failed={} waiting={} total={}",
-        counters.succeeded(),
-        counters.failed(),
-        counters.waiting(),
-        counters.total()
-    );
+    println!("{}", super::jobs::result_line(&counters));
     Ok(0)
 }
 
