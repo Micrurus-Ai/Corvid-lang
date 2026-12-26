@@ -17,14 +17,35 @@ There is no test-only allowance for loopback in the runtime, and none was added:
 
 ## Findings
 
-Both engines and both servers agreed on every case. The only difference found was the native build's progress line (`↻ building this program's native binary; later runs reuse it`) on stderr, which says which engine ran and is left out of the comparison, as the interpreter's fallback line is.
+- **Both servers agreed on everything compared**: statuses, bodies, requests sent and the run's events.
+- **Both engines agreed on every value, on what was sent, and on each refusal's sentence.** For an allowed host and for no allow list, what each printed matches line for line.
+- **A refused request is framed differently by a built program.** For an unlisted host and for a private address, the interpreter writes
+
+  ```
+  error: tool `http` failed: URL `http://other.example.org/status` is refused: ...
+  --> src/main.cor:16:12
+  |
+  16 |     page = fetch(url)
+  |            ^^^^^^^^^^
+  ```
+
+  and the built program writes one line, with a different prefix and no place in the source:
+
+  ```
+  corvid: `fetch`: tool `http` failed: URL `http://other.example.org/status` is refused: ...
+  ```
+
+  The native line is written in `crates/corvid-runtime/src/ffi_bridge/typed_json.rs` (`fail_error(format!("corvid: `{name}`: {err}"), ...)`). Showing the place would need the call's position carried by native code generation. Both are the native session's area, so neither is changed here. `a_refused_request_is_reported_in_the_same_lines_on_both_engines` holds the full lines and is `#[ignore]`d with that reason. It names every case that differs, and today those are these two. The main test compares the refusal from "tool `http` failed:" on, which matches on both.
+- The native build's progress line (`↻ building this program's native binary; later runs reuse it`) says which engine ran. It is left out of every comparison, as the interpreter's fallback line is.
 
 ## Tested
 
-In WSL, shared target:
+In WSL, shared target, Linux:
 
-- `cargo test -p corvid-cli --test a_route_that_calls_a_connector_answers_alike_on_both_servers`: `test result: ok. 1 passed` (152.59s).
-- `cargo test -p corvid-cli --test a_url_known_at_run_time_is_fetched_alike_on_both_engines`: first run failed only on the build progress line above; after leaving it out, see the pull request for the result line.
+- `cargo test -p corvid-cli --test a_route_that_calls_a_connector_answers_alike_on_both_servers`: `test result: ok. 1 passed; 0 failed; 0 ignored` (152.59s).
+- `cargo test -p corvid-cli --test a_url_known_at_run_time_is_fetched_alike_on_both_engines`: `test result: ok. 1 passed; 0 failed; 1 ignored`.
+- The same with `--include-ignored`: the ignored test fails on the two framing differences above, as expected.
+- One run failed to link the built program because the shared target's runtime library had been rebuilt from another checkout's sources. That came from the shared build directory, not from either engine. It passed after rebuilding.
 
 ## Not tested
 
