@@ -23,6 +23,7 @@
 **Tested.**
 
 - `a_failed_call_is_shown_where_it_is_written_on_both_engines` runs one refused connector call on both engines. It compares their stderr line for line, checks it against the expected lines, and checks that neither names the project's directory. Before the change, the native run printed ``corvid: `fetch`: tool `http` failed: ...``, seen by hand.
+- `a_refused_request_is_reported_in_the_same_lines_on_both_engines` (from #1417, ignored until this change) is un-ignored and passes: each refused case of a URL known at run time prints the same lines on both engines.
 - Runtime lib: 1097 tests.
 - Codegen lib: 78.
 - Driver lib: 329, including the run-error and shown-path tests.
