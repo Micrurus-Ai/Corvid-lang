@@ -193,3 +193,53 @@ fn json_cannot_mint_a_secret() {
     let error = json_to_value(json!("hunter2"), &corvid_types::Type::Secret, &Default::default()).unwrap_err();
     assert!(error.to_string().contains("secret cannot be read from JSON"), "{error}");
 }
+
+/// An environment secret that reaches a tool as part of a longer plain
+/// `String` (`"Bearer " + token`), or comes back inside the JSON text a
+/// tool returns, is replaced within the text in every record of the
+/// call. The trace still replays: replay compares the live call in the
+/// form its record holds.
+#[tokio::test]
+async fn a_secret_inside_a_longer_text_is_replaced_in_the_trace_and_replays() {
+    std::env::set_var("CORVID_VM_WITHIN_API_KEY", "fake-secret-value-123");
+    let src = "\
+tool fetch(auth: String) -> String
+tool lookup() -> String
+
+agent main(token: String) -> String:
+    answer = fetch(\"Bearer \" + token)
+    found = lookup()
+    return answer + \" \" + found
+";
+    let ir = ir_of(src);
+    let dir = tempfile::tempdir().unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fetch_seen = seen.clone();
+    let rt = traced_runtime(dir.path(), "secret-within", |builder| {
+        builder
+            .tool("fetch", move |args| {
+                let seen = fetch_seen.clone();
+                async move {
+                    seen.lock().unwrap().push(args);
+                    Ok(json!("fetched"))
+                }
+            })
+            .tool("lookup", |_| async move { Ok(json!("{\"token\":\"fake-secret-value-123\",\"ok\":true}")) })
+    });
+    let result = run_agent(&ir, "main", vec![text("fake-secret-value-123")], &rt).await.expect("run");
+    // The program and the tool work with the real text.
+    assert_eq!(seen.lock().unwrap().as_slice(), &[vec![json!("Bearer fake-secret-value-123")]]);
+    assert_eq!(result, text("fetched {\"token\":\"fake-secret-value-123\",\"ok\":true}"));
+    drop(rt);
+    let trace_path = dir.path().join("secret-within.jsonl");
+    let trace = std::fs::read_to_string(&trace_path).unwrap();
+    assert!(!trace.contains("fake-secret-value-123"), "the trace holds the secret:\n{trace}");
+    assert!(trace.contains(r#""args":["Bearer <redacted>"]"#), "{trace}");
+    assert!(trace.contains(r#""result":"{\"token\":\"<redacted>\",\"ok\":true}""#), "{trace}");
+
+    // Replayed with the same environment, the call that passed the secret
+    // matches its record, and the recorded result is served.
+    let replay = Runtime::builder().replay_from(&trace_path).build();
+    let replayed = run_agent(&ir, "main", vec![text("fake-secret-value-123")], &replay).await.expect("replayed");
+    assert_eq!(replayed, text("fetched {\"token\":\"<redacted>\",\"ok\":true}"));
+}

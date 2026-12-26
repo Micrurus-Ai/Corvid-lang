@@ -17,6 +17,7 @@ effect http_read:
 effect http_write:
     cost: 1.0
     reversible: false
+    trust: autonomous
 
 type Message:
     text: String

@@ -1,6 +1,7 @@
 use super::*;
 
 mod callback;
+pub(in crate::lowering) use callback::signature as function_value_signature;
 mod binop;
 mod constructors;
 mod decimal;

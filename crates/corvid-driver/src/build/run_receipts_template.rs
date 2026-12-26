@@ -288,30 +288,16 @@ mod runs {
             "bearer": super::grant_bearer(headers),
         })
         .to_string();
-        let route = run.route;
+        let question = format!(r#"{{"route":{},"check":"{}","call":{}}}"#, run.route, check, credentials);
         let checked = tokio::task::spawn_blocking(move || {
-            let mut child = Command::new(HANDLER)
-                .env("CORVID_ROUTE", route.to_string())
-                .env("CORVID_ROUTE_PATH", "{}")
-                .env("CORVID_ROUTE_QUERY", "")
-                .env(RUN_CHECK_ENV, check)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()
-                .ok()?;
-            if let Some(mut stdin) = child.stdin.take() {
-                let _ = writeln!(stdin, "{credentials}");
+            let answer = ask_checker(&question)?;
+            if let Some(status) = answer["refused"].as_u64().and_then(|status| u16::try_from(status).ok()) {
+                return Some(Err((status, answer["body"].as_str().unwrap_or_default().to_string())));
             }
-            let out = child.wait_with_output().ok()?;
-            if let Some(status) = refusal_status(out.status.code()) {
-                return Some(Err((status, String::from_utf8_lossy(&out.stdout).trim().to_string())));
-            }
-            if !out.status.success() {
+            if answer.get("actor").is_none() {
                 return None;
             }
-            let caller: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
-            Some(Ok((caller["actor"].clone(), caller["tenant"].clone())))
+            Some(Ok((answer["actor"].clone(), answer["tenant"].clone())))
         })
         .await
         .ok()
@@ -321,6 +307,57 @@ mod runs {
             Some(Err((status, body))) => Checked::Refused(status, body),
             _ => Checked::Other,
         }
+    }
+
+    /// The runner the server keeps to answer who may read or cancel a run,
+    /// check after check, in place of starting one for each check: a read
+    /// cost a process, and an open progress stream re-checks every second.
+    /// It runs the same check a runner started for one check runs
+    /// (`run_check_exports::serve_when_asked`), reading the session store
+    /// afresh each time, so a revoked session is refused at once.
+    struct Checker {
+        child: std::process::Child,
+        input: std::process::ChildStdin,
+        output: std::io::BufReader<std::process::ChildStdout>,
+    }
+
+    static CHECKER: Mutex<Option<Checker>> = Mutex::new(None);
+
+    fn start_checker() -> Option<Checker> {
+        let mut child = Command::new(HANDLER)
+            .env(RUN_CHECK_ENV, "serve")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        let input = child.stdin.take()?;
+        let output = std::io::BufReader::new(child.stdout.take()?);
+        Some(Checker { child, input, output })
+    }
+
+    /// The kept runner's answer to `question`, starting it when there is
+    /// none, and once more when the one there has stopped. Checks take
+    /// turns; each is a read of the session store.
+    fn ask_checker(question: &str) -> Option<serde_json::Value> {
+        use std::io::BufRead;
+        let mut held = CHECKER.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for _ in 0..2 {
+            if held.is_none() {
+                *held = start_checker();
+            }
+            let checker = held.as_mut()?;
+            let mut line = String::new();
+            let asked = writeln!(checker.input, "{question}").and_then(|()| checker.input.flush()).is_ok();
+            if asked && checker.output.read_line(&mut line).is_ok_and(|read| read > 0) {
+                return serde_json::from_str(&line).ok();
+            }
+            if let Some(mut stopped) = held.take() {
+                let _ = stopped.child.kill();
+                let _ = stopped.child.wait();
+            }
+        }
+        None
     }
 
     /// What a check of a run's reader found.

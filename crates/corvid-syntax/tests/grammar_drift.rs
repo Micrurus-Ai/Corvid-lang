@@ -401,6 +401,7 @@ type Node:
         "tools_and_ownership",
         r#"effect fs_eff:
     reversible: false
+    trust: human_required
 
 tool wipe_dir(path: String @borrowed) -> Nothing dangerous uses fs_eff
 

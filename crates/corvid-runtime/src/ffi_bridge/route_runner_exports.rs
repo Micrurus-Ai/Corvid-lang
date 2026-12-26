@@ -161,6 +161,13 @@ impl RouteTable {
             .map(|entry| (entry.route.as_str(), entry.policy.as_ref()))
     }
 
+    /// The action served by route `index`: its label, its `requires` and
+    /// the action, when that route serves one.
+    pub(super) fn action_route_at(&self, index: usize) -> Option<(&str, Option<&PolicyEntry>, &super::action_endpoint_exports::ActionEntry)> {
+        let route = self.routes.get(index)?;
+        Some((route.route.as_str(), route.policy.as_ref(), route.action.as_ref()?))
+    }
+
     /// Every database a `live` entry's query reads, once each.
     pub(super) fn live_databases(&self) -> Vec<crate::tables::DeclaredDatabase> {
         let mut databases: Vec<crate::tables::DeclaredDatabase> = Vec::new();
@@ -497,6 +504,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // The grants a person makes, lists and revokes.
     super::delegation_endpoint_exports::answer_when_asked(&table);
     super::assistant_endpoint_exports::answer_when_asked(&table);
+    // Who may read or cancel a run, answered check after check by one
+    // runner the server keeps.
+    super::run_check_exports::serve_when_asked(&table);
     // A held request run again once approved, with its held arguments.
     if let Some(route) = super::held_run_exports::select(&table) {
         ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
@@ -773,6 +783,13 @@ pub(super) fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str, c
     checked_session(table, policy, label, credentials, crate::route_policy::enforce_session)
 }
 
+/// [`authorize`], giving back a refusal in place of answering it and
+/// ending the process: a runner that answers many checks goes on to the
+/// next (`run_check_exports::serve_when_asked`).
+pub(super) fn authorize_or_refuse(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> Result<crate::route_policy::AuthorizedCaller, crate::route_policy::PolicyRefusal> {
+    session_checked(table, policy, label, credentials, crate::route_policy::enforce_session)
+}
+
 /// Whether a route with `policy` reads the request's session: one that
 /// requires a signed-in caller always does; one that lets anyone in does
 /// when the program signs people in, to say who is signed in, if anyone.
@@ -807,6 +824,10 @@ type SessionCheck<T> = fn(
 ) -> Result<T, crate::route_policy::PolicyRefusal>;
 
 fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials, check: SessionCheck<T>) -> T {
+    session_checked(table, policy, label, credentials, check).unwrap_or_else(|refusal| answer_policy_refusal(refusal))
+}
+
+fn session_checked<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials, check: SessionCheck<T>) -> Result<T, crate::route_policy::PolicyRefusal> {
     use crate::route_policy::{cookie_value, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
     let csrf_secret = crate::sign_in::context::deployment_csrf_secret().unwrap_or_else(|reason| stop(format!("a signed-in route cannot check CSRF tokens: {reason}")));
     let auth = session_store();
@@ -816,10 +837,7 @@ fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, cre
     let session = cookie_value(&cookie, SESSION_COOKIE);
     let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
     let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-    match check(&auth, &role_permissions, &csrf_secret, &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms()) {
-        Ok(caller) => caller,
-        Err(refusal) => answer_policy_refusal(refusal),
-    }
+    check(&auth, &role_permissions, &csrf_secret, &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms())
 }
 
 /// The program's session store, under `CORVID_SERVE_DATA_DIR`: the one
@@ -954,6 +972,25 @@ fn announce_run(label: &str) {
     let (method, route) = label.split_once(' ').unwrap_or(("", label));
     runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
     eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
+}
+
+/// Record what a request that is not a route's run did, `traces`, in a run
+/// of the request, as `corvid serve` records it: the request first
+/// (`method` and the declared `route`), then each event, and tell the
+/// server the run's id so its answer names it. A request that did nothing
+/// to record leaves no run.
+pub(super) fn record_in_its_run(method: &str, route: &str, traces: Vec<(&'static str, serde_json::Value)>) {
+    if traces.is_empty() {
+        return;
+    }
+    let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) else { return };
+    runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
+    for (event, trace) in traces {
+        runtime.emit_host_event(event, trace);
+    }
+    if runtime.tracer().is_enabled() {
+        eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
+    }
 }
 
 /// Every value under each name of form-encoded `text` (a query or a form

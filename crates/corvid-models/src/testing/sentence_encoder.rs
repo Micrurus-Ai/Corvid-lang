@@ -34,11 +34,14 @@ pub struct TinySentenceEncoder {
     pub max_seq_length: usize,
     /// A pooling mode Corvid does not read, set to true when named.
     pub other_pooling: Option<&'static str>,
+    /// A word whose vector is infinite, so a text holding it embeds to a
+    /// vector that is not finite, as a broken model's would.
+    pub infinite_word: Option<&'static str>,
 }
 
 impl Default for TinySentenceEncoder {
     fn default() -> Self {
-        Self { mean: true, normalize: true, max_seq_length: 16, other_pooling: None }
+        Self { mean: true, normalize: true, max_seq_length: 16, other_pooling: None, infinite_word: None }
     }
 }
 
@@ -66,7 +69,7 @@ impl TinySentenceEncoder {
         std::fs::write(folder.join("config.json"), serde_json::json!({ "architectures": ["BertModel"], "model_type": "bert", "max_position_embeddings": 512 }).to_string()).unwrap();
         std::fs::write(folder.join("sentence_bert_config.json"), serde_json::json!({ "max_seq_length": self.max_seq_length }).to_string()).unwrap();
         std::fs::write(folder.join("tokenizer.json"), tokenizer()).unwrap();
-        std::fs::write(folder.join("onnx/model.onnx"), model()).unwrap();
+        std::fs::write(folder.join("onnx/model.onnx"), model(self.infinite_word)).unwrap();
     }
 }
 
@@ -106,12 +109,12 @@ fn hidden_output() -> pb::ValueInfoProto {
 
 /// `last_hidden_state[b, s] = vectors[input_ids[b, s]]`; the mask is an
 /// input, as a real model's is, and pooling reads it.
-fn model() -> Vec<u8> {
+fn model(infinite_word: Option<&str>) -> Vec<u8> {
     let vectors = pb::TensorProto {
         name: "vectors".to_string(),
         dims: vec![WORDS.len() as i64, 2],
         data_type: 1,
-        float_data: WORDS.iter().flat_map(|(word, _)| word_vector(word)).collect(),
+        float_data: WORDS.iter().flat_map(|(word, _)| if Some(*word) == infinite_word { [f32::INFINITY, 0.0] } else { word_vector(word) }).collect(),
         ..Default::default()
     };
     let graph = pb::GraphProto {

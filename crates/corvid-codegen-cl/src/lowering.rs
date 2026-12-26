@@ -44,6 +44,7 @@ use expr::*;
 mod stmt;
 use stmt::*;
 mod prompt;
+mod prompt_functions;
 use prompt::*;
 mod agent;
 use agent::*;
@@ -51,6 +52,7 @@ mod entry;
 use entry::*;
 mod library_declare;
 pub(crate) use entry::check_entry_boundary;
+pub(crate) use agent::cl_type_for;
 mod public_json;
 mod runtime_call;
 mod rule_rounds;
@@ -205,6 +207,7 @@ pub(crate) fn lower_file(
         if let Some(sig) = &agent.borrow_sig {
             runtime.agent_borrow_sigs.insert(agent.id, sig.clone());
         }
+        runtime.agent_param_names.insert(agent.id, agent.params.iter().map(|param| param.name.clone()).collect());
     }
 
     // Emit per-type metadata in dependency order:
@@ -469,6 +472,9 @@ pub(crate) fn lower_file(
     // populated). Emit even when empty so downstream consumers
     // (`corvid_stack_maps_find` in the runtime) never hit unresolved-
     // symbol errors on programs with no refcounted values.
+    // Every function value is compiled, so the table a prompt reads their
+    // parameter names from is complete.
+    prompt_functions::define_names_table(module, &runtime)?;
     emit_stack_map_table(module, &runtime)?;
 
     Ok(func_ids)

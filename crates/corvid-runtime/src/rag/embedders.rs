@@ -256,7 +256,10 @@ fn parse_embedding_values(
             adapter: adapter.to_string(),
             message: missing_message.to_string(),
         })?;
-        values.push(number as f32);
+        values.push(corvid_models::float32_of(number).map_err(|message| RuntimeError::AdapterFailed {
+            adapter: adapter.to_string(),
+            message: format!("the embedding holds a number a 32-bit float cannot hold: {message}"),
+        })?);
     }
     Ok(values)
 }

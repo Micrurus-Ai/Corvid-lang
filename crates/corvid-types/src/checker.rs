@@ -297,12 +297,13 @@ fn typecheck_knowing_quiet_agents(
     }
     c.errors
         .extend(crate::approval_reachability::check_approval_reachability(
-            file, resolved, &c.method_calls,
+            file, resolved, &c.method_calls, root_imports.as_ref(),
         ));
     c.errors.extend(crate::served_questions::check_served_person_questions(file, resolved, root_imports.as_ref(), &c.method_calls));
 
     for effect in &effect_decls {
         c.check_effect_decl_confidence(effect);
+        c.check_irreversible_effect_says_who_decides(effect);
     }
 
     // Validate config-declared dimensions up-front so malformed entries
@@ -701,6 +702,10 @@ struct Checker<'a> {
     /// being checked — `break`/`continue` require depth > 0
     /// (slice 45k).
     loop_depth: usize,
+    /// The blocks around the code being checked and the names match
+    /// patterns bind, which keep one type inside a branch or a loop
+    /// (`checker/branch_bindings.rs`).
+    branch: branch_bindings::BranchBindings,
     /// The condition, when the code being checked runs only because of
     /// what an untrusted value said (tainted methods TM-1): inside a
     /// branch a `Tainted<Bool>` chose, or after one that can leave its
@@ -1259,6 +1264,7 @@ impl<'a> Checker<'a> {
             in_agent_body: false,
             wrapping_arithmetic: false,
             loop_depth: 0,
+            branch: Default::default(),
             untrusted_branch: None,
             pattern_untrusted: false,
             module_registries: None,
@@ -1562,6 +1568,7 @@ impl<'a> Checker<'a> {
                 Decl::Type(t) => {
                     self.check_field_refinements(t, |_, _| None);
                     self.check_field_names(t);
+                    self.check_variant_statuses(t);
                 }
                 Decl::Table(t) => {
                     self.check_table(t);
@@ -1709,6 +1716,7 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod approval_steps;
+mod branch_bindings;
 mod runtime_approvals;
 mod call;
 mod test_caller;
@@ -1737,6 +1745,8 @@ mod ranked_boundaries;
 mod response_boundaries;
 mod currency;
 mod page_language;
+mod variant_status;
+pub use variant_status::STATUS_OF_A_RETURNED_ERROR;
 mod time;
 mod form;
 mod live;
@@ -1755,6 +1765,7 @@ mod fan_out;
 pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
 mod imported_methods;
+pub use imported_methods::record_imported_method_calls;
 mod stream_view;
 mod shown_rows;
 mod json_methods;

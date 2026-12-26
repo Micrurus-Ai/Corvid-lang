@@ -26,6 +26,7 @@ pub mod route_runner;
 pub mod bytes_methods;
 pub mod tensor_methods;
 pub mod prompt_support;
+pub mod prompt_functions_support;
 pub use bytes_methods::is_native_bytes_method;
 pub mod cdylib;
 pub mod dataflow;
@@ -79,6 +80,7 @@ mod regex_match_record;
 mod model_outputs_record;
 mod text_chunk_record;
 mod scalar_compound;
+pub mod retyped_locals;
 pub use scalar_compound::{native_field_compound, native_scalar_compound};
 mod map_support;
 mod native_tables;
@@ -259,6 +261,10 @@ fn compile_object(
     // becomes `bill.amount = bill.amount + price`; ownership and lowering
     // already handle both.
     scalar_compound::rewrite_scalar_compound_assignments(&mut ir);
+    // A local bound again with a value native code holds differently
+    // becomes a local of its own, so every pass below sees one type per
+    // local.
+    retyped_locals::rename(&mut ir).map_err(|refused| CodegenError::not_supported(refused.message(), refused.span))?;
     let (ir_analyzed, _summaries) = ownership::analyze(ir);
 
     let mut module = module::make_host_object_module(module_name)?;

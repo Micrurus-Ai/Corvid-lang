@@ -237,9 +237,13 @@ impl SentenceEncoder {
         };
         vectors
             .into_iter()
-            .map(|vector| {
+            .enumerate()
+            .map(|(text, vector)| {
                 if vector.iter().any(|value| !value.is_finite()) {
-                    return Err(failed("the model gave a vector with a value that is not a number".to_string()));
+                    return Err(ModelError::NotFinite {
+                        path: self.identity.path.clone(),
+                        what: format!("a vector for text {} with a value", text + 1),
+                    });
                 }
                 Ok(if self.normalize { normalized(vector) } else { vector })
             })
