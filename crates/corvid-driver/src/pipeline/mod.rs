@@ -220,9 +220,9 @@ pub(crate) fn typecheck_with_sources(
     // A `corvid.toml` that cannot be read is an error, never a project
     // with no settings.
     if config.is_none() {
-        if let Some((path, message)) = crate::config_loader::unreadable_config_for(source_path) {
+        if let Err(unreadable) = crate::config_loader::project_config_for(source_path) {
             model_diagnostics.push(Diagnostic::from(corvid_types::TypeError::new(
-                corvid_types::TypeErrorKind::ConfigUnreadable { path: path.display().to_string(), message },
+                corvid_types::TypeErrorKind::ConfigUnreadable { path: unreadable.shown_path(), message: unreadable.located_reason() },
                 Span::new(0, 0),
             )));
         }
@@ -322,7 +322,7 @@ pub(crate) fn lower_driver_file_with_notes(
             .flat_map(|modules| modules.all_modules.values())
             .map(|module| (module.path.clone(), shown(&module.path, &module.source)))
             .collect();
-        Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules }))
+        Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules, project: project.clone() }))
     });
     // Native code keys a module's models by its path from here (NL-6).
     ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
