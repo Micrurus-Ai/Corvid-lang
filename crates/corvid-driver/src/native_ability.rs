@@ -248,7 +248,7 @@ impl std::fmt::Display for NotNativeReason {
                 "program builds a `Page(items, next_cursor)` response - pages run on the interpreter, as `corvid serve` serves them"
             ),
             Self::StreamLoweringNotImplemented => {
-                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now")
+                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and resuming a stream (`resume_token`, `resume`) run on the interpreter for now")
             }
 
             Self::TestFixtureNotNative { name } => write!(
@@ -835,10 +835,17 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
     }
     // Native code runs a stream of text or typed items that a prompt call opens and a
     // `for` loop reads, directly or through a local (native streamed
-    // prompts NS-2). Every other way of making a stream stays here.
+    // prompts NS-2), and the stream a merge or an ordering makes. Every
+    // other way of making a stream stays here.
     if matches!(expr.ty, Type::Stream(_))
         && !(corvid_codegen_cl::native_stream_type(&expr.ty)
-            && matches!(&expr.kind, IrExprKind::Local { .. } | IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Agent { .. }, .. }))
+            && matches!(
+                &expr.kind,
+                IrExprKind::Local { .. }
+                    | IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Agent { .. }, .. }
+                    | IrExprKind::StreamMerge { .. }
+                    | IrExprKind::StreamOrderedBy { .. }
+            ))
     {
         return Err(NotNativeReason::StreamLoweringNotImplemented);
     }
@@ -1273,18 +1280,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         }
         IrExprKind::WeakNew { strong } => scan_expr(strong, current_return_ty, context),
         IrExprKind::WeakUpgrade { weak } => scan_expr(weak, current_return_ty, context),
-        IrExprKind::StreamSplitBy { stream, .. } => {
-            scan_expr(stream, current_return_ty, context)?;
-            Err(NotNativeReason::StreamLoweringNotImplemented)
+        // Stream fan-out runs in native code
+        // (`corvid-codegen-cl/src/lowering/expr/stream_fan_out.rs`).
+        IrExprKind::StreamSplitBy { stream, .. } | IrExprKind::StreamOrderedBy { stream, .. } => {
+            scan_expr(stream, current_return_ty, context)
         }
-        IrExprKind::StreamMerge { groups, .. } => {
-            scan_expr(groups, current_return_ty, context)?;
-            Err(NotNativeReason::StreamLoweringNotImplemented)
-        }
-        IrExprKind::StreamOrderedBy { stream, .. } => {
-            scan_expr(stream, current_return_ty, context)?;
-            Err(NotNativeReason::StreamLoweringNotImplemented)
-        }
+        IrExprKind::StreamMerge { groups, .. } => scan_expr(groups, current_return_ty, context),
         IrExprKind::StreamResumeToken { stream } => {
             scan_expr(stream, current_return_ty, context)?;
             Err(NotNativeReason::StreamLoweringNotImplemented)
