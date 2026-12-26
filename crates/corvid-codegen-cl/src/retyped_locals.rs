@@ -98,7 +98,7 @@ struct Known {
 }
 
 /// One past the highest local any agent names, so a fresh local is new.
-fn first_unused_local(ir: &mut IrFile) -> u32 {
+pub(crate) fn first_unused_local(ir: &mut IrFile) -> u32 {
     let mut highest = 0;
     for agent in &mut ir.agents {
         for param in &agent.params {
