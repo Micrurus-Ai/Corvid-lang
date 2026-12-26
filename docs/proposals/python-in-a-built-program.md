@@ -288,7 +288,7 @@ Proven by `codegen-cl`'s own tests, which build a Python program directly. The d
 - A route runner runs once per request, so it checks only when its server asks with `CORVID_PYTHON_CHECK=1` (`ffi_bridge::PYTHON_CHECK_ENV`), and then ends.
 - The backstop is gone for programs, servers and job runners.
 - A library that imports Python is still refused by name, because its host calls it with no start of its own to check Python first. Filed as readiness 368.
-- Held by `tests/parity/python_calls.rs`.
+- Held by `crates/corvid-codegen-cl/tests/native_python_calls.rs`, outside the parity suite, because a parity test builds only what `corvid build` builds. Slice 3 moves it into the suite.
 
 **Slice 3: `corvid build` builds it.** Owner: mine (driver, CLI, docs).
 

@@ -12,17 +12,19 @@
 
 **Decided.** The flag that says whether to check at start comes from code generation, which knows the entry kind. The runtime is built before a route runner selects its route, so the runtime could not tell by itself.
 
-**Tested.** `tests/parity/python_calls.rs` runs each program on the interpreter, with its calls installed as `corvid run` installs them, and as a built binary:
+**Tested.** `crates/corvid-codegen-cl/tests/native_python_calls.rs` runs each program on the interpreter, with its calls installed as `corvid run` installs them, and as a built binary:
 
 - a value (`math.sqrt`), with nothing on the built program's error stream at exit, which is the check that Python and its plugin are never unloaded;
 - an exception held as the `Err`, with Python's own words compared between the engines, since the words differ between Python versions;
 - a module this machine does not have, refused before the program runs, in the same words.
 
+They sit outside the parity suite. A parity test builds only what `corvid build` builds (the gate added on `main` the same day), and `corvid build` still refuses the program until slice 3. They move into the suite then.
+
 Before this change, code generation refused every program that imports Python.
 
 Also run:
 
-- the full parity suite: 487;
+- the full parity suite after merging `main`: 489, the Python tests no longer among them;
 - codegen lib: 78;
 - runtime lib: 1112;
 - driver lib: 334;

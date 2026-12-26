@@ -5,15 +5,45 @@
 //! and a module this machine does not have, refused before the program
 //! does any work, in the same words.
 //!
-//! `corvid build` still refuses a program that imports Python, until the
-//! build places the plugin and the program's files beside the binary. These
-//! tests build the binary directly and name the plugin cargo built.
+//! These are not parity tests. A parity test builds only what `corvid
+//! build` builds, and `corvid build` still refuses a program that imports
+//! Python, until the build places the plugin and the program's files beside
+//! the binary. So the feature is not done: these tests build the binary
+//! with the code generator directly and name the plugin cargo built. When
+//! `corvid build` builds such a program, they move into the parity suite.
 
-use super::{build_native_to_disk, entry_name, ir_of, native_command, test_tools_lib_path};
+use corvid_ir::lower;
+use corvid_resolve::resolve;
 use corvid_runtime::{ProgrammaticApprover, Runtime};
+use corvid_syntax::{lex, parse_file};
+use corvid_types::typecheck;
 use corvid_vm::Value;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::Arc;
+
+fn ir_of(src: &str) -> corvid_ir::IrFile {
+    let tokens = lex(src).expect("lex");
+    let (file, perr) = parse_file(&tokens);
+    assert!(perr.is_empty(), "parse: {perr:?}");
+    let resolved = resolve(&file);
+    assert!(resolved.errors.is_empty(), "resolve: {:?}", resolved.errors);
+    let checked = typecheck(&file, &resolved);
+    assert!(checked.errors.is_empty(), "typecheck: {:?}", checked.errors);
+    lower(&file, &resolved, &checked)
+}
+
+fn entry_name(ir: &corvid_ir::IrFile) -> &str {
+    ir.agents[0].name.as_str()
+}
+
+/// The command that runs a built program, collecting after every
+/// allocation as the parity suite does.
+fn native_command(bin: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(bin);
+    cmd.env("CORVID_GC_TRIGGER", "1");
+    cmd
+}
 
 /// The Python plugin cargo built beside this test, in the profile
 /// directory (`target/debug`).
@@ -48,7 +78,7 @@ fn interpreted(src: &str) -> Result<Value, String> {
 fn built(src: &str) -> (bool, String, String) {
     let ir = ir_of(src);
     let tmp = tempfile::tempdir().expect("tempdir");
-    let produced = build_native_to_disk(&ir, "corvid_python_parity", &tmp.path().join("prog"), &[test_tools_lib_path().as_path()])
+    let produced = corvid_codegen_cl::build_native_to_disk(&ir, "corvid_python_calls", &tmp.path().join("prog"), &[corvid_test_paths::linked_test_tools_staticlib().as_path()])
         .expect("a program that imports Python builds");
     let output = native_command(&produced).env("CORVID_PYTHON_PLUGIN", plugin()).output().expect("run the built binary");
     (
