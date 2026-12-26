@@ -740,6 +740,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let float_arith_failed = module
         .declare_function("corvid_float_arith_failed", Linkage::Import, &float_failed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_arith_failed: {e}"), Span::new(0, 0)))?;
+    // A `Float` a method cannot make an `Int`: the method, the value, the
+    // line, and whether a library holds it.
+    let mut float_to_int_sig = module.make_signature();
+    float_to_int_sig.params.push(AbiParam::new(I64));
+    float_to_int_sig.params.push(AbiParam::new(F64));
+    float_to_int_sig.params.push(AbiParam::new(I64));
+    float_to_int_sig.params.push(AbiParam::new(I64));
+    let float_to_int_failed = module
+        .declare_function("corvid_float_to_int_failed", Linkage::Import, &float_to_int_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_to_int_failed: {e}"), Span::new(0, 0)))?;
     // A tree of `Float` arithmetic whose one test failed: the tree as a
     // program, its leaves, and how many there are.
     let mut float_tree_sig = module.make_signature();
@@ -1407,6 +1417,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         float_pow,
         float_rem,
         float_arith_failed,
+        float_to_int_failed,
         float_tree_failed,
         int_abs,
         int_pow,

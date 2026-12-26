@@ -14,7 +14,9 @@ prints `1.0e300 2.5e-7 1.5`, on `corvid run` and in a program built with `corvid
 A `Float` past the `Int` range given to `to_int_truncated()`, `floor()`, `ceil()` or `round()` stops the run on both engines with one arithmetic error:
 
 ```
-a Float outside the Int range, or not a finite number, cannot become an Int
+`1.0e300.round()`: a Float outside the Int range, or not a finite number, cannot become an Int
 ```
+
+The call and the value come first, so you can tell which conversion stopped ([naming the call](2026-12-26-a-refused-float-conversion-names-its-call.md)).
 
 Before, the interpreter called it a type mismatch and printed every digit of the value, and a built program said something else.

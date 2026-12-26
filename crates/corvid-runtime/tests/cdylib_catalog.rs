@@ -1455,7 +1455,10 @@ agent whole(x: Float) -> Int:
         };
         let (status, text) = call("[1e300]");
         assert_eq!(status, CorvidCallStatus::RuntimeError);
-        assert!(text.as_deref().unwrap_or("").contains(corvid_runtime::number_methods::FLOAT_TO_INT_FAILURE), "{text:?}");
+        // The held failure names the call and the value, as a stopped
+        // program's does.
+        let sentence = corvid_runtime::number_methods::float_to_int_failure(corvid_runtime::number_methods::FloatToInt::Round, 1e303);
+        assert!(text.as_deref().unwrap_or("").contains(&sentence), "{text:?}");
         assert_eq!(call("[1.5]"), (CorvidCallStatus::Ok, Some("1501".to_string())), "the host is still running");
         std::mem::forget(lib);
     }

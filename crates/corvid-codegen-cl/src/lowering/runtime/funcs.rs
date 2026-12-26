@@ -288,6 +288,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// operation whose answer is not a finite number says why and stops,
     /// or is held in a library.
     pub float_arith_failed: FuncId,
+    /// `corvid_float_to_int_failed(method, value, line, held)`: a `Float`
+    /// that a method cannot make an `Int` names the call and the value and
+    /// stops, or is held in a library.
+    pub float_to_int_failed: FuncId,
     /// `corvid_float_tree_failed(program, leaves, count)`: a tree of
     /// `Float` arithmetic whose one test failed is worked out again by the
     /// runtime, which names the first operation that failed and stops.

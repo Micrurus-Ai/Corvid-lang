@@ -455,13 +455,20 @@ fn render_float(f: f64) -> String {
     corvid_runtime::number_text::float_to_string(f)
 }
 
-/// A whole `Float` from `to_int_truncated`/`floor`/`ceil`/`round` as an
-/// `Int`, or the arithmetic stop a built program stops with, in the same
-/// words (`number_methods::float_to_int`).
-fn float_to_int_checked(whole: f64, span: Span) -> Result<Value, InterpError> {
-    corvid_runtime::number_methods::float_to_int(whole)
+/// `method` on `value` as an `Int`, or the arithmetic stop a built program
+/// stops with, naming the call and the value in the same words
+/// (`number_methods::float_to_int_failure`).
+fn float_to_int_checked(method: corvid_runtime::number_methods::FloatToInt, value: f64, span: Span) -> Result<Value, InterpError> {
+    use corvid_runtime::number_methods::{float_to_int, float_to_int_failure, FloatToInt};
+    let whole = match method {
+        FloatToInt::Truncated => value.trunc(),
+        FloatToInt::Floor => value.floor(),
+        FloatToInt::Ceil => value.ceil(),
+        FloatToInt::Round => value.round(),
+    };
+    float_to_int(whole)
         .map(Value::Int)
-        .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence.to_owned()), span))
+        .map_err(|_| InterpError::new(InterpErrorKind::Arithmetic(float_to_int_failure(method, value)), span))
 }
 
 /// A `form_for` call's number, which the compiler wrote after its two own
@@ -543,7 +550,7 @@ pub(super) fn eval_builtin_method(
             )),
         },
         IntToFloat => Ok(Value::Float(want_int(&recv, span)? as f64)),
-        FloatToIntTruncated => float_to_int_checked(want_float(&recv, span)?.trunc(), span),
+        FloatToIntTruncated => float_to_int_checked(corvid_runtime::number_methods::FloatToInt::Truncated, want_float(&recv, span)?, span),
         // One reading of a number for both engines
         // (`corvid_runtime::string`), so a built program reads the same
         // texts as numbers and says the same error.
@@ -641,9 +648,9 @@ pub(super) fn eval_builtin_method(
         FloatSqrt => corvid_runtime::number_methods::float_sqrt(want_float(&recv, span)?)
             .map(Value::Float)
             .map_err(|sentence| InterpError::new(InterpErrorKind::Arithmetic(sentence), span)),
-        FloatFloor => float_to_int_checked(want_float(&recv, span)?.floor(), span),
-        FloatCeil => float_to_int_checked(want_float(&recv, span)?.ceil(), span),
-        FloatRound => float_to_int_checked(want_float(&recv, span)?.round(), span),
+        FloatFloor => float_to_int_checked(corvid_runtime::number_methods::FloatToInt::Floor, want_float(&recv, span)?, span),
+        FloatCeil => float_to_int_checked(corvid_runtime::number_methods::FloatToInt::Ceil, want_float(&recv, span)?, span),
+        FloatRound => float_to_int_checked(corvid_runtime::number_methods::FloatToInt::Round, want_float(&recv, span)?, span),
 
         // Option / Result ergonomics (45l). `unwrap_or` returns the
         // payload or the default; `ok_or` converts the envelope.
