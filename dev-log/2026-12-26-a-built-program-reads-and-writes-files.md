@@ -32,4 +32,4 @@ Readiness 372. Proposal: [`docs/proposals/a-built-program-reads-and-writes-files
 
 ## Found on the way
 
-`corvid run` treats a project `corvid.toml` that cannot be parsed as no configuration (`load_corvid_config_with_path_for` drops the error), so its `[io] root` is silently unset and every file call fails closed. A built program refuses to start with such a file. Fails closed, so not a hole, but the message points at the wrong cause. Left for the interpreter's owner.
+`corvid run` treats a project `corvid.toml` that cannot be parsed as no configuration (`load_corvid_config_with_path_for` drops the error), so its `[io] root` is silently unset and every file call fails closed. A built program refuses to start with such a file. Fails closed, so not a hole, but the message points at the wrong cause. Filed as readiness 374 for the interpreter's owner.
