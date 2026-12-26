@@ -137,6 +137,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0275` | `TypeErrorKind::LocalMayHaveNoValue` | A name is read where some path to the read gave it no value: it is bound in only one side of an `if`, in only some arms of a `match`, only in a loop body (which may run zero times), or in a `while true` loop only on some paths to a `break`. `path` says which path leaves it without one, and `before` what to give it a value before. A branch that ends with `return`, `break` or `continue` does not count, since nothing after it runs on that path. | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
 | `E0284` | `TypeErrorKind::ScheduleTargetNotAnAgent` | A `schedule` whose target names something other than an agent: a tool, a prompt, a calc, a type. Each run of a schedule is a job, and a job runs an agent. `what` says what the name is. | Yes |
+| `E0290` | `TypeErrorKind::McpServerNotDeclared` | A call to `mcp_call` that names, with a literal, an MCP server the project's `corvid.toml` does not declare. Such a call answers "not configured" every time it runs. Checked only when a `corvid.toml` is found; a server named at run time is checked when the call runs. | Yes |
 
 ## E03xx: Names and imports
 

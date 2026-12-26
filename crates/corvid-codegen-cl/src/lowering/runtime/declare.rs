@@ -1543,6 +1543,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         prompt_pins: HashMap::new(),
         agent_borrow_sigs: HashMap::new(),
         agent_function_values: HashMap::new(),
+        agent_reach: HashMap::new(),
         function_value_names: std::cell::RefCell::new(Vec::new()),
         function_names_table: std::cell::Cell::new(None),
         stack_maps: std::cell::RefCell::new(HashMap::new()),

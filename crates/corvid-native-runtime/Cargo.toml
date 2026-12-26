@@ -30,7 +30,10 @@ llama-cpp = ["local-models", "corvid-runtime/llama-cpp"]
 corvid-source-stamp = { workspace = true }
 
 [dependencies]
-corvid-runtime = { workspace = true }
+# `python`: a built program calls the Python functions it imports through
+# the plugin it loads at run time, as the interpreter does. The feature
+# adds only the code that opens the plugin; it links no Python.
+corvid-runtime = { workspace = true, features = ["python"] }
 corvid-vm = { workspace = true }
 
 [dev-dependencies]

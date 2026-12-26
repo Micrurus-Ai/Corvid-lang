@@ -15,7 +15,7 @@ pub mod lower;
 mod source_hash;
 mod free_locals;
 pub use free_locals::free_locals;
-pub use source_hash::source_hash;
+pub use source_hash::{combined_source_hash, declaration_identity, declarations_named, function_identity, reach_of, reached_sources, source_hash, Reach};
 pub mod parallel_profile;
 mod expr_visit;
 mod form_numbers;
