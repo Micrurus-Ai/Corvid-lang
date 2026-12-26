@@ -291,6 +291,10 @@ pub(super) struct RouteEntry {
     /// The media a route answers with (`-> image png`), when it does.
     #[serde(default)]
     media: Option<corvid_ast::MediaName>,
+    /// What a returned `Err` is answered with, when the entry answers
+    /// `json` and its handler declares a `Result`.
+    #[serde(default)]
+    returned_error: Option<crate::action_status::ReturnedErrorStatus>,
     /// The language its server's pages are written in (`page language:`),
     /// written on a page that does not say its own.
     #[serde(default)]
@@ -371,6 +375,15 @@ impl Request {
 }
 
 static REQUEST: OnceLock<Request> = OnceLock::new();
+
+/// The status the running entry's answer is given when it is a returned
+/// `Err`, by the rule `corvid serve` answers from: its error type's
+/// status, or the case's own. `None` when the answer is not one, or the
+/// entry cannot return one.
+pub(super) fn returned_error_status(answer: &serde_json::Value) -> Option<u16> {
+    let request = REQUEST.get()?;
+    request.table.routes[request.route].returned_error.as_ref()?.for_answer(answer)
+}
 
 pub(super) fn stop(message: String) -> ! {
     eprintln!("corvid: {message}");
@@ -1297,9 +1310,9 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`; `page` is 1 for an
 /// `html` route, whose answer is a `String`; `page_status` is the refusal
-/// the handler returned its page with (`return status 422 <page>`), or 0;
-/// `error_status` is the status an `Err` a `json` route returns is answered
-/// with (`crate::action_status`), or 0 when it cannot return one.
+/// the handler returned its page with (`return status 422 <page>`), or 0.
+/// An `Err` a `json` route returns is answered with the status its entry
+/// in the route table gives the case (`crate::action_status`).
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_answered(
     value: i64,
@@ -1308,12 +1321,12 @@ pub unsafe extern "C" fn corvid_route_answered(
     typeinfos: *const *const c_void,
     page: i64,
     page_status: i64,
-    error_status: i64,
 ) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
     let page_status = u16::try_from(page_status).ok().filter(|status| *status != 0);
-    let declared_error = super::action_endpoint_exports::is_declared_error(&answer, error_status);
+    let error_status = returned_error_status(&answer);
+    let declared_error = error_status.is_some();
     // A held request's answer is its encoded result, for the runner that
     // decides its approval; a page is not dressed for a browser.
     if super::held_run_exports::running() {
@@ -1332,8 +1345,8 @@ pub unsafe extern "C" fn corvid_route_answered(
     // A route that returned a declared error is answered with its status,
     // as an action is: said before the answer is complete, which is when
     // the server answers.
-    if declared_error {
-        super::action_endpoint_exports::say_returned_error(error_status);
+    if let Some(status) = error_status {
+        super::action_endpoint_exports::say_returned_error(status);
     }
     let text = match (page != 0, answer) {
         (true, Value::String(mut document)) => {

@@ -63,6 +63,7 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
 /// stays here and `no_code_in_use_is_a_retired_one` holds the rule.
 const RETIRED_CODES: &[(&str, &str, &str)] = &[
     ("E0062", "ParseErrorKind::MockOfModuleMember", "Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does."),
+    ("W0703", "TypeWarningKind::VariantStatusNotAnswered", "Warned that no server answered a returned error with its case's `@status(code)`. Both servers now do."),
 ];
 
 /// The areas codes are grouped by, by their first three characters.

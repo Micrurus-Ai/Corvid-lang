@@ -25,14 +25,16 @@ pub const REFUSED: u16 = 422;
 /// The stored row had moved on: `Changed`, `Deleted` or `Taken`.
 pub const CONFLICT: u16 = 409;
 
-/// What a returned `Err` of a declared type is answered with.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What a returned `Err` of a declared type is answered with. A built
+/// server carries it in its route table, so it is written as JSON.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReturnedErrorStatus {
     /// The status of a case with no `@status`, and of an error type with
     /// no cases: `422`, or `409` for a `Conflict`.
     pub status: u16,
     /// Each case that names its own status with `@status(code)`, by the
     /// case's name. Empty when no case names one.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub by_case: BTreeMap<String, u16>,
 }
 
@@ -41,6 +43,23 @@ impl ReturnedErrorStatus {
     /// an error that is not a case of a sum type.
     pub fn for_case(&self, case: Option<&str>) -> u16 {
         case.and_then(|name| self.by_case.get(name)).copied().unwrap_or(self.status)
+    }
+
+    /// The status an answer is given, when it is a returned `Err`: its
+    /// public JSON is `{"tag": "err", "err": E}`, and when `E` is a case of
+    /// a sum type its JSON names the case (`"variant"`). Both servers write
+    /// the answer with the same encoder and ask this, so they give the
+    /// same status. `None` when the answer is not a returned `Err`.
+    pub fn for_answer(&self, answer: &serde_json::Value) -> Option<u16> {
+        if answer.get("tag").and_then(serde_json::Value::as_str) != Some("err") {
+            return None;
+        }
+        let error = answer.get("err");
+        let case = error
+            .filter(|error| error.get("tag").and_then(serde_json::Value::as_str) == Some("variant"))
+            .and_then(|error| error.get("variant"))
+            .and_then(serde_json::Value::as_str);
+        Some(self.for_case(case))
     }
 
     /// Every status a returned error of this type can be answered with.
@@ -53,6 +72,18 @@ impl ReturnedErrorStatus {
 /// it names one. A reader gives this from what it holds: the contract
 /// from the declarations, native code from the lowered program.
 pub type CasesOf<'a> = dyn Fn(DefId) -> Vec<(String, Option<u16>)> + 'a;
+
+/// The cases of each sum type in a lowered program, with the status each
+/// names: what a server that runs the lowered program reads.
+pub fn cases_in(types: &[corvid_ir::IrType]) -> impl Fn(DefId) -> Vec<(String, Option<u16>)> + '_ {
+    move |id| {
+        types
+            .iter()
+            .find(|ty| ty.id == id)
+            .map(|ty| ty.variants.iter().map(|case| (case.name.clone(), case.status)).collect())
+            .unwrap_or_default()
+    }
+}
 
 /// A reader that has no declarations to hand: every case answers the
 /// default status.
@@ -169,6 +200,28 @@ mod tests {
         assert_eq!(super::listed_statuses(Some(422), Some(&by_case)), vec![404, 422, 503]);
         assert_eq!(super::listed_statuses(Some(409), None), vec![409]);
         assert!(super::listed_statuses(None, Some(&by_case)).is_empty());
+    }
+
+    #[test]
+    fn the_status_is_read_from_the_answers_case() {
+        let answered = of_returned_error(&result(Type::Struct(DefId(7))), &lend_error).unwrap();
+        let case = |name: &str| serde_json::json!({"tag": "err", "err": {"tag": "variant", "type": "LendError", "variant": name, "fields": []}});
+        assert_eq!(answered.for_answer(&case("NotFound")), Some(404));
+        assert_eq!(answered.for_answer(&case("Banned")), Some(REFUSED));
+        assert_eq!(answered.for_answer(&serde_json::json!({"tag": "err", "err": "too long"})), Some(REFUSED));
+        assert_eq!(answered.for_answer(&serde_json::json!({"tag": "ok", "ok": 3})), None);
+        assert_eq!(answered.for_answer(&serde_json::json!(3)), None);
+        // An error that is a record holding a field named `variant` is not a case.
+        assert_eq!(answered.for_answer(&serde_json::json!({"tag": "err", "err": {"variant": "NotFound"}})), Some(REFUSED));
+    }
+
+    #[test]
+    fn it_is_written_for_a_built_server_and_read_back() {
+        let answered = of_returned_error(&result(Type::Struct(DefId(7))), &lend_error).unwrap();
+        let written = serde_json::to_string(&answered).unwrap();
+        assert_eq!(serde_json::from_str::<ReturnedErrorStatus>(&written).unwrap(), answered);
+        let plain = ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new() };
+        assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"status":422}"#);
     }
 
     #[test]

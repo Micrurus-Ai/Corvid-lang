@@ -79,10 +79,6 @@ pub(crate) fn lower_file(
     // Each agent's caller parameters, by position, from the program as
     // checked (`route_parameter_record::caller_parameters`).
     caller_params: HashMap<DefId, Vec<usize>>,
-    // The status each agent's returned error is answered with when it is
-    // an action, from the program as checked
-    // (`corvid_runtime::action_status::of_returned_error`).
-    returned_error_statuses: HashMap<DefId, u16>,
     // The tables the program reaches, read from the program as checked.
     tables: crate::native_tables::NativeTables,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
@@ -134,7 +130,6 @@ pub(crate) fn lower_file(
     // An action that takes a `Caller` checks its `requires` on entry, as the
     // interpreter checks every call.
     runtime.caller_params = caller_params;
-    runtime.returned_error_statuses = returned_error_statuses;
     runtime.action_policies = ir
         .actions
         .iter()

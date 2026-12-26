@@ -1748,7 +1748,6 @@ mod response_boundaries;
 mod currency;
 mod page_language;
 pub(crate) mod variant_status;
-pub use variant_status::STATUS_OF_A_RETURNED_ERROR;
 mod time;
 mod form;
 mod live;

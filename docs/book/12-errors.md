@@ -291,11 +291,25 @@ same rule:
   caller who may not (`403`), is thrown: a `CorvidError` in TypeScript,
   a `CorvidHTTPError` in Python.
 
-A case of an error choice can carry `@status(404)`. That number is kept
-in the contract and in the TypeScript client's `Meta` table, for a page
-to read, but no server answers with it yet, so OpenAPI does not list it:
-a returned error is answered `422`, or `409` for a conflict, whatever
-its case says.
+A case of an error choice can name its own status:
+
+```corvid
+type LendError:
+    @status(404)
+    | NotFound
+    @status(503)
+    | CatalogueDown
+    | Banned
+```
+
+A route or an action that returns `Err(NotFound)` is answered `404`,
+`Err(CatalogueDown)` `503`, and `Err(Banned)`, which names none, `422`.
+The body is the same `{"tag": "err", ...}` in every case. OpenAPI lists
+each status, and the generated clients read each as the typed `Err`,
+telling the cases apart by the body, not by the status. A case may name a
+status from `400` to `599`, other than `401` and `407`. Any other is the
+error `E0749`. A case can't set a header yet, so a `429` or `503` is sent
+without `Retry-After`.
 
 ## Runtime traps
 

@@ -963,7 +963,7 @@ pub fn emit_application_contract(
     registry: &EffectRegistry,
     opts: &ContractOptions<'_>,
 ) -> ApplicationContract {
-    let names = ContractTypes::new(file, checked);
+    let names = ContractTypes::new(file, resolved, checked);
     // An alias names no type of its own: every use of it is advertised
     // as the type it stands for.
     let types = file
@@ -1997,10 +1997,13 @@ struct ContractTypes<'a> {
     /// declaration the driver copied in is later in the file and
     /// carries the contract names, so a later one wins.
     aliases: std::collections::HashMap<&'a str, &'a TypeRef>,
+    /// Each sum type the file declares: its cases, each with the status
+    /// it names with `@status(code)`, if any.
+    cases: std::collections::HashMap<corvid_resolve::DefId, Vec<(String, Option<u16>)>>,
 }
 
 impl<'a> ContractTypes<'a> {
-    fn new(file: &'a File, checked: &'a Checked) -> Self {
+    fn new(file: &'a File, resolved: &Resolved, checked: &'a Checked) -> Self {
         let aliases = file
             .decls
             .iter()
@@ -2009,7 +2012,28 @@ impl<'a> ContractTypes<'a> {
                 _ => None,
             })
             .collect();
-        Self { checked, aliases }
+        // Each sum type's cases and the status each names, for the rule
+        // that says what a returned error is answered with.
+        let cases = file
+            .decls
+            .iter()
+            .filter_map(|decl| match decl {
+                Decl::Type(t) if !t.variants.is_empty() => Some(t),
+                _ => None,
+            })
+            .filter_map(|t| {
+                let id = resolved.symbols.lookup_def(&t.name.name)?;
+                (resolved.symbols.get(id).span == t.span).then(|| {
+                    let cases = t
+                        .variants
+                        .iter()
+                        .map(|v| (v.name.name.clone(), v.status.and_then(|status| u16::try_from(status).ok())))
+                        .collect();
+                    (id, cases)
+                })
+            })
+            .collect();
+        Self { checked, aliases, cases }
     }
 
     /// `ty` with every alias replaced by the type it stands for. The
@@ -2068,10 +2092,7 @@ impl<'a> ContractTypes<'a> {
     /// servers answer from, so the contract cannot say another status.
     fn returned_error_status(&self, ty: &TypeRef) -> Option<crate::action_status::ReturnedErrorStatus> {
         let resolved = self.checked.type_refs.get(&ty.span())?;
-        // No server answers a case's own status yet (the checker says so,
-        // W0703), so the contract lists none: it reads a case's status
-        // when both servers answer with it.
-        crate::action_status::of_returned_error(resolved, &crate::action_status::no_cases)
+        crate::action_status::of_returned_error(resolved, &|id| self.cases.get(&id).cloned().unwrap_or_default())
     }
 
     fn pagination(&self, ty: &TypeRef) -> Option<Pagination> {
@@ -2833,7 +2854,7 @@ public type Shelf:
         let resolved = corvid_resolve::resolve(&file);
         let checked = corvid_types::typecheck(&file, &resolved);
         assert!(checked.errors.is_empty(), "check: {:?}", checked.errors);
-        let names = ContractTypes::new(&file, &checked);
+        let names = ContractTypes::new(&file, &resolved, &checked);
         let symbols = &resolved.symbols;
         let mut compared = 0;
         for decl in &file.decls {

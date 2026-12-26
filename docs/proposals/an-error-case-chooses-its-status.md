@@ -1,6 +1,6 @@
 # An error case chooses its status
 
-**Status:** slice 1 built 2026-12-26 (see "What slice 1 built"). Readiness item 340.
+**Status:** built 2026-12-26 (slices 1 and 2) (see "What slice 1 built"). Readiness item 340.
 
 ## What is missing
 
@@ -55,7 +55,7 @@ A case may name any status from `400` to `599`, except `401` and `407`. Anything
 - **`5xx` is allowed.** An author's error can mean "the service I depend on is down" (`503`), which a retry rule should see as a server failure, not as the caller's mistake.
 - **`401` and `407` are refused.** Each requires a challenge header the program does not write, and signing in is answered by the server's own `identity` handling.
 - **A case can't set a header yet.** `429` and `503` usually carry `Retry-After`. A case may name them, and they are answered without it. This is a narrowing, not the design. It is filed as readiness item 360, to let a case carry its headers, for example a `retry_after` field the server writes as `Retry-After`. Refusing `429` and `503` would push authors back to `422` for the exact cases where the status matters most to a retry rule.
-- **A returned `5xx` case is a normal answer, not a failure of the server.** `corvid serve`'s request log and the run record write it as the action ran and returned an error, as they write a `422` case. A server failure stays a run that failed. So a dashboard that counts crashes does not count "the service I depend on is down", and an alert on failed runs does not fire for a returned case. Slice 2's two-server test checks that a returned `503` case is recorded as returned, not failed.
+- **A returned `5xx` case is recorded as a returned `422` case is.** Both servers decide how a run is recorded from what it returned, never from the status. The run record holds the error value (`Execution::answered`), and a crash holds the public sentence it was answered with, so the two stay apart. `corvid serve`'s request line writes the status with no error level, and a built server logs a failure only when the handler did not answer. *Correction, found while building slice 2:* an earlier version of this section said a returned case is recorded as "returned, not failed". It isn't. A returned error of any status, `422` included, is recorded with the state `failed` and its error value, as before this work. That record's word is unchanged here and raised with the run record's owner.
 
 ## What a refused input or a conflict answers
 
@@ -100,7 +100,7 @@ Nothing may disagree partway through, so the readers learn the statuses before a
 
 ## Native code
 
-The built server already passes one status per action to its route runner (`returned_error_statuses`, then `corvid_route_answered`'s `error_status`). It will instead pass the action's `ReturnedErrorStatus`, written into the binary as the default and a table by case index. The runner reads the case index from the returned value's tag, the word a native sum keeps first, and looks it up. The value's JSON is not read for this.
+*As built (slice 2), which replaces the plan first written here.* Both servers write a handler's answer as public JSON with the same encoder before they answer, and a case of a sum type is written with its name (`{"tag": "err", "err": {"tag": "variant", "variant": "NotFound", ...}}`). So `ReturnedErrorStatus::for_answer` reads the case from that JSON, and both servers ask it. Nobody reads the tag word, and no table is kept by case index. A built server's route table gives each entry its `ReturnedErrorStatus` (`returned_error`), read from the program as checked by `action_status::cases_in`. `corvid_route_answered` and `corvid_action_answered` no longer take a status argument, so the route table is the one source.
 
 ## The three tiers
 

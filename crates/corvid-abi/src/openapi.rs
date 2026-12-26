@@ -917,7 +917,9 @@ server board:
         let action = |name: &str| openapi["paths"][format!("/actions/{name}")]["post"]["responses"].clone();
         let refund = action("refund");
         assert_eq!(refund["422"]["content"]["application/json"]["schema"]["properties"]["err"]["$ref"], "#/components/schemas/RefundError", "{refund}");
-        assert!(refund.get("404").is_none(), "no server answers a variant's @status, so it is not listed: {refund}");
+        assert_eq!(refund["404"]["content"]["application/json"]["schema"]["properties"]["err"]["$ref"], "#/components/schemas/RefundError", "a case's own status is listed: {refund}");
+        let refund_action = contract.actions.iter().find(|a| a.callable.name == "refund").unwrap();
+        assert_eq!(refund_action.returned_error_status_by_case, Some(std::collections::BTreeMap::from([("PaymentNotFound".to_string(), 404)])));
         let claim = action("claim");
         assert_eq!(claim["409"]["content"]["application/json"]["schema"]["properties"]["tag"]["const"], "err", "{claim}");
         assert!(claim["409"]["description"].as_str().unwrap().contains("conflict"), "{claim}");

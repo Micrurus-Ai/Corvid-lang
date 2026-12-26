@@ -19,4 +19,4 @@ Any other status is the error `E0749`:
 
 A `5xx` is allowed, for an error that means a service the action depends on is down.
 
-No server answers with `@status` yet, and the warning `W0703` still says so where it is written. Every returned error is still answered `422`, or `409` for a `Conflict`. Both servers will answer a case's status in the same release, and the application contract, OpenAPI and the generated clients will list it then.
+Both servers answer a returned error of the case with its status. A case with no status is answered `422`, or `409` for a `Conflict`. The application contract, OpenAPI and the generated clients list each status.

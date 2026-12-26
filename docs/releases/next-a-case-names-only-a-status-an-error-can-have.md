@@ -4,7 +4,7 @@ This page is the record the next release's notes copy under "what to change". It
 
 ## What to change
 
-A case of an error type written with `@status(code)` must now name a status from `400` to `599`, other than `401` and `407`. Any other status is the error `E0749`, where it was the warning `W0703` before:
+A case of an error type written with `@status(code)` must now name a status from `400` to `599`, other than `401` and `407`. Any other status is the error `E0749`:
 
 ```corvid
 public type LendError:
@@ -22,4 +22,4 @@ What to do: name a status in the range, such as `@status(404)` for "not found", 
 
 ## What did not change
 
-No server answered with `@status` before this change, and none does yet, so no answer changes. A status in the range is still warned about with `W0703`. The application contract writes nothing new for a program that compiles.
+A status in the range is answered by both servers (see "An error case is answered with its status").
