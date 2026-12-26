@@ -30,7 +30,9 @@
 
 pub mod arithmetic_error;
 pub mod abi;
-pub mod action_status;
+// The status a returned error is answered with lives beside the contract,
+// which publishes it; every server answers from the same function.
+pub use corvid_abi::action_status;
 pub mod activity;
 pub mod activity_feed;
 pub mod browser_answers;

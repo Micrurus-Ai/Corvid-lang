@@ -68,9 +68,13 @@ export class CorvidClient {
    * the record itself when the action takes one, otherwise an object
    * with one field per parameter. An action that declares `@approval`
    * answers `202` while a reviewer decides, which resolves to an
-   * `ApprovalPending`; every other non-2xx answer throws `CorvidError`.
+   * `ApprovalPending`. An action that declares a `Result` answers a
+   * returned `Err` with `returnedErrorStatus` (`422`, or `409` for a
+   * conflict, from the application contract), which resolves to that
+   * `Err`, as the action returned it. Every other non-2xx answer throws
+   * `CorvidError`.
    */
-  async action<T>(name: string, input: unknown): Promise<T | ApprovalPending> {
+  async action<T>(name: string, input: unknown, returnedErrorStatus?: number): Promise<T | ApprovalPending> {
     const call = this.usePageTransport ? callOnLivePage(this.baseUrl, name, { json: input ?? {} }) : undefined;
     const res = await (call ?? this.doFetch(`${this.baseUrl}/actions/${encodeURIComponent(name)}`, {
       method: "POST",
@@ -79,7 +83,7 @@ export class CorvidClient {
       body: JSON.stringify(input ?? {}),
     }));
     if (res.status === 202) return pendingApproval(res);
-    return this.parse<T>(res);
+    return this.parse<T>(res, returnedErrorStatus);
   }
 
   /** A typed low-level request against a declared route. */
@@ -124,7 +128,7 @@ export class CorvidClient {
     const response = await this.doFetch(this.baseUrl + path, init);
     if (response.status === 202) return pendingApproval(response);
     if (shape.response === "html" && response.ok) return (await response.text()) as T;
-    return this.parse<T>(response);
+    return this.parse<T>(response, shape.returnedErrorStatus);
   }
 
   private eventStream<Item>(path: string, init: RequestInit): RouteStream<Item> {
@@ -233,9 +237,18 @@ export class CorvidClient {
     await this.request<void>("POST", "/auth/logout");
   }
 
-  private async parse<T>(res: Response): Promise<T> {
+  /**
+   * The value of a `2xx` answer, or the `Err` a call returned when it is
+   * answered with `returnedErrorStatus` and its body is that `Err`. Any
+   * other answer throws `CorvidError`.
+   */
+  private async parse<T>(res: Response, returnedErrorStatus?: number): Promise<T> {
     if (!res.ok) {
-      throw new CorvidError(res.status, await safeJson(res));
+      const body = await safeJson(res);
+      if (res.status === returnedErrorStatus && body !== null && typeof body === "object" && "err" in body) {
+        return body as T;
+      }
+      throw new CorvidError(res.status, body);
     }
     return (await res.json()) as T;
   }

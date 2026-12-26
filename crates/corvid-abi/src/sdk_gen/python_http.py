@@ -93,7 +93,8 @@ class CorvidClient:
                 self._headers["X-CSRF-Token"] = csrf
 
     def _call(self, method: str, path: str, output: str, *, query: Optional[str] = None,
-              body: Any = None, media: Optional[str] = None, reply: Optional[str] = None) -> Any:
+              body: Any = None, media: Optional[str] = None, reply: Optional[str] = None,
+              returned_error_status: Optional[int] = None) -> Any:
         headers = self._headers.copy()
         if query:
             path += "?" + query
@@ -113,7 +114,9 @@ class CorvidClient:
                     value = _json.loads(raw)
                 except (ValueError, UnicodeError):
                     value = raw
-                if output.startswith("Result<") and isinstance(value, dict) and "err" in value:
+                # A returned Err is answered with the status the contract
+                # gives it (422, or 409 for a conflict) and is the typed Err.
+                if error.code == returned_error_status and isinstance(value, dict) and "err" in value:
                     return from_json(value, output)
                 raise CorvidHTTPError(error.code, value) from None
         if reply == "text/event-stream" and response.status != 202:

@@ -1315,7 +1315,7 @@ Non-scope: a calc rule on a value native code decodes, on parameters and in the 
 
 A Corvid backend describes its whole public interface as a machine-readable Application Contract. From that one artifact the compiler emits a standard OpenAPI 3.1 document, an AI-native `corvid-ai.json` (streaming events, grounding, approvals, confidence, cost, latency — the behavior OpenAPI cannot express), a universal `corvid dev` console, and typed client SDKs in TypeScript / Swift / Kotlin / Python, plus React hooks and a runnable frontend scaffold — all reading the SAME contract, so no two platforms disagree about a type.
 
-Typed error enums carry `@status`/`@ui` per variant (exhaustive frontend handling); uploads and cursor pagination are first-class HTTP-boundary types. `identity` declares sign-in providers where every OAuth safe-default is mandatory — an insecure session is a compile error absent a loud opt-out, account-linking never silently merges by email, and a per-user connector token is a distinct credential from the login session.
+A returned `Err` is answered `422`, or `409` for a conflict, by both servers, listed so in OpenAPI, and read by the generated clients as the typed `Err` (exhaustive frontend handling); a variant's `@status`/`@ui` is kept for a page to read, and no server answers with `@status` yet; uploads and cursor pagination are first-class HTTP-boundary types. `identity` declares sign-in providers where every OAuth safe-default is mandatory — an insecure session is a compile error absent a loud opt-out, account-linking never silently merges by email, and a per-user connector token is a distinct credential from the login session.
 
 <!-- corvid-context echo
 agent echo_stream(message: String) -> Stream<String>:

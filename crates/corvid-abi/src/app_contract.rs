@@ -637,6 +637,12 @@ pub struct ContractRoute {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<ContractApprovalPolicy>,
     pub response_type: String,
+    /// The status a returned `Err` is answered with: `422`, or `409` when
+    /// the error is a `Conflict` (`crate::action_status`, the rule both
+    /// servers answer from). Absent when the route cannot return one: it
+    /// does not answer `json` with a declared `Result`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned_error_status: Option<u16>,
     /// Explicit response format for routes declared with a media type such as HTML.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_media_type: Option<String>,
@@ -715,6 +721,11 @@ pub struct ContractAction {
     /// with one field per parameter. See `corvid_types::action_input`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_type: Option<String>,
+    /// The status a returned `Err` is answered with: `422`, or `409` when
+    /// the error is a `Conflict` (`crate::action_status`, the rule both
+    /// servers answer from). Absent when the action declares no `Result`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returned_error_status: Option<u16>,
     /// Who decides an `approve` the action reaches: a call may answer
     /// `202` with an approval to poll.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1038,6 +1049,7 @@ pub fn emit_application_contract(
                     callable: contract_callable(&a.name.name, &params, &a.return_ty, &a.effect_row, registry, &names),
                     policy: contract_policy(&spec.policy),
                     input_type: whole.then(|| names.name(&params[0].ty)),
+                    returned_error_status: names.returned_error_status(&a.return_ty),
                     approval: spec.approval.as_ref().map(ContractApprovalPolicy::of),
                     assistants: spec.assistants.as_ref().map(|line| ContractAssistants {
                         mode: line.mode.as_str().into(),
@@ -1770,6 +1782,9 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
             .and_then(|ty| names.upload(ty, r.upload.as_ref())),
         approval: r.approval.as_ref().map(ContractApprovalPolicy::of),
         response_type: names.name(&r.response.ty),
+        returned_error_status: matches!(r.response.kind, corvid_ast::RouteResponseKind::Json)
+            .then(|| names.returned_error_status(&r.response.ty))
+            .flatten(),
         response_media_type: match r.response.kind {
             corvid_ast::RouteResponseKind::Html => Some("text/html".into()),
             corvid_ast::RouteResponseKind::Json if names.is_stream(&r.response.ty) => Some("text/event-stream".into()),
@@ -2015,6 +2030,13 @@ impl<'a> ContractTypes<'a> {
             Some(resolved) => resolved.mentions(&|ty| matches!(ty, corvid_types::Type::Tainted(_) | corvid_types::Type::Segment)),
             None => type_ref_is_tainted(&self.expand(ty)),
         }
+    }
+
+    /// The status a returned `Err` of this declared return is answered
+    /// with, read from the type the checker resolved by the rule both
+    /// servers answer from, so the contract cannot say another status.
+    fn returned_error_status(&self, ty: &TypeRef) -> Option<u16> {
+        self.checked.type_refs.get(&ty.span()).and_then(crate::action_status::of_returned_error)
     }
 
     fn pagination(&self, ty: &TypeRef) -> Option<Pagination> {
