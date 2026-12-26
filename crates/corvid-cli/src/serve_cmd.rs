@@ -335,12 +335,20 @@ pub(crate) fn cmd_serve(
             // 52h audit found. The selected mode is validated below before
             // the server binds.
             .connector_mode(connector_mode)
-            .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir)),
+            .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir))
+            .python_calls(corvid_runtime::python_calls::python_calls_from_ir(&ir)),
         answers,
     )
     .build();
     if let Some(error) = runtime.model_catalog_error() {
         eprintln!("error: {error}");
+        return Ok(1);
+    }
+    // A program that calls Python refuses to start, naming what is
+    // missing, instead of failing its first request that calls Python.
+    // `corvid run` and a built server run the same check.
+    if let Err(problem) = runtime.check_python_at_start() {
+        eprintln!("error: {} cannot start: {problem}", file.display());
         return Ok(1);
     }
 

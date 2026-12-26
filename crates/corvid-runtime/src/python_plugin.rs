@@ -1,7 +1,8 @@
-//! Loads the `corvid_python` plugin on the first Python call (Python on
+//! Loads the `corvid_python` plugin when a program needs Python (Python on
 //! demand). The runtime links no Python: a program that never calls Python
-//! runs on a machine with none, and one that does gets a named refusal
-//! when no Python 3 is found, at that call.
+//! runs on a machine with none. One that does is checked before it starts
+//! ([`start_check`]), and refuses to start, by name, when Python, the
+//! plugin, or a module it imports is missing.
 //!
 //! On Linux and macOS, Python's shared library is opened first with global
 //! symbol visibility, so the plugin's `Py*` symbols resolve against it. It
@@ -20,7 +21,8 @@ use serde_json::Value;
 use crate::errors::RuntimeError;
 
 /// The boundary version this runtime speaks (the plugin's `ABI_VERSION`).
-const ABI_VERSION: u32 = 3;
+/// Version 4 added the `check` request the start check sends.
+const ABI_VERSION: u32 = 4;
 
 type RequestFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
@@ -28,6 +30,8 @@ type FreeFn = unsafe extern "C" fn(*mut c_char);
 struct Plugin {
     // Kept open for the process's life: the plugin and Python stay loaded.
     _python: Option<libloading::Library>,
+    /// The Python library opened, where this platform opens one by path.
+    python_library: Option<PathBuf>,
     _plugin: libloading::Library,
     request: RequestFn,
     free: FreeFn,
@@ -147,18 +151,18 @@ fn macos_framework_libraries() -> Vec<PathBuf> {
 }
 
 #[cfg(unix)]
-fn open_python() -> Result<Option<libloading::Library>, RuntimeError> {
+fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
     use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
     for candidate in python_library_candidates() {
         if let Ok(library) = unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
-            return Ok(Some(library.into()));
+            return Ok(Some((library.into(), candidate)));
         }
     }
     Err(no_python())
 }
 
 #[cfg(windows)]
-fn open_python() -> Result<Option<libloading::Library>, RuntimeError> {
+fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
     // The plugin links `python3.dll`; Windows finds it when the plugin loads.
     Ok(None)
 }
@@ -187,7 +191,10 @@ fn python_install_hint() -> &'static str {
 }
 
 fn load() -> Result<Plugin, RuntimeError> {
-    let python = open_python()?;
+    let (python, python_library) = match open_python()? {
+        Some((library, path)) => (Some(library), Some(path)),
+        None => (None, None),
+    };
     let candidates = plugin_candidates();
     let Some(path) = candidates.iter().find(|path| path.is_file()).cloned() else {
         let looked: Vec<String> = candidates.iter().map(|path| path.display().to_string()).collect();
@@ -225,7 +232,7 @@ fn load() -> Result<Plugin, RuntimeError> {
         }
         let request: RequestFn = *plugin.get::<RequestFn>(b"corvid_python_request\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
         let free: FreeFn = *plugin.get::<FreeFn>(b"corvid_python_free\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
-        Ok(Plugin { _python: python, _plugin: plugin, request, free })
+        Ok(Plugin { _python: python, python_library, _plugin: plugin, request, free })
     }
 }
 
@@ -249,8 +256,21 @@ fn how_to_match_the_plugin(path: &std::path::Path) -> String {
 }
 
 fn plugin() -> Result<&'static Plugin, RuntimeError> {
+    // Never unloaded, on purpose. A static is never dropped, so the plugin
+    // and Python's library stay open until the process is gone, and
+    // nothing here may take them out of it. A built program ends through
+    // C's `exit`, whose `atexit` handlers (`corvid_runtime_shutdown`) run
+    // while the thread Python calls run on still exists: closing either
+    // library then could crash or hang the process after it has answered.
     static PLUGIN: OnceLock<Result<Plugin, RuntimeError>> = OnceLock::new();
     PLUGIN.get_or_init(load).as_ref().map_err(Clone::clone)
+}
+
+/// Opens Python and the plugin, as the first call would, and says which
+/// Python library was opened where this platform opens one by path. The
+/// first two steps of the start check, in the words a call would use.
+pub(crate) fn open() -> Result<Option<PathBuf>, RuntimeError> {
+    Ok(plugin()?.python_library.clone())
 }
 
 /// A failed request, as the plugin described it.
