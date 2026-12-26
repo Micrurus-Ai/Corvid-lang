@@ -22,4 +22,4 @@ Why the pins are there: a program loads a package's files from the registry, and
 
 A pin you wrote yourself is kept when it is the digest of the file it names, as you wrote it or as published. Any other pin is refused.
 
-Not covered yet: the same as for [a package of several files](2026-12-25-a-package-summary-follows-its-own-files.md): a package cannot depend on another package, and only the entry file is kept in the project's package cache.
+Not covered yet: the same as for [a package of several files](2026-12-25-a-package-summary-follows-its-own-files.md): a package cannot depend on another package, and a web bundle carries only the entry file.

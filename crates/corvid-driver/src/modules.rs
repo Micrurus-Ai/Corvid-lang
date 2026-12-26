@@ -246,7 +246,7 @@ pub fn summarize_module_file(path: &Path) -> Result<ModuleSemanticSummary> {
 
 mod package_files;
 mod package_pins;
-pub(crate) use package_files::{summarize_package, PackageFiles, PackageSummary};
+pub(crate) use package_files::{artifact_folder, summarize_package, PackageFiles, PackageSummary};
 
 pub fn render_import_semantic_summaries(summaries: &[NamedModuleSemanticSummary]) -> String {
     if summaries.is_empty() {
@@ -911,7 +911,15 @@ fn load_target_bytes(
                 return std::fs::read(path).map_err(|e| fetch_error(e.to_string()));
             }
             if crate::package_cache::offline() {
-                return Err(fetch_error("artifact unavailable offline (CORVID_OFFLINE=1)".into()));
+                return Err(fetch_error(match package_cache {
+                    Some(cache) => format!(
+                        "this package file is not in the project's package cache (`{}`), and CORVID_OFFLINE=1 \
+                         fetches nothing. Build once without CORVID_OFFLINE, or run `corvid add` for the \
+                         package again, to cache it",
+                        cache.display()
+                    ),
+                    None => "artifact unavailable offline (CORVID_OFFLINE=1)".into(),
+                }));
             }
             fetch_remote_bytes(url).map_err(fetch_error)
         }
@@ -1014,7 +1022,11 @@ fn dfs_collect(
     // Load and verify the module source. Hash verification runs on
     // the exact bytes before parsing, so a pinned import cannot drift
     // into the compiler under a stale trust boundary.
-    let cache = package_lock.filter(|_| requested_module.starts_with("corvid://"))
+    // Every file of a locked package (its entry and each file of its own
+    // it imports by a pin) is kept in the project's package cache by its
+    // digest, so a build with CORVID_OFFLINE=1 needs no registry.
+    let cache = package_lock
+        .filter(|lock| matches!(&target, ImportTarget::Remote { url, .. } if lock.lock.serves(url)))
         .and_then(|lock| lock.path.parent())
         .zip(expected_hash)
         .map(|(dir, pin)| crate::package_cache::artifact(dir, &pin.hex));
