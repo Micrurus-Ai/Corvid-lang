@@ -4,6 +4,7 @@ use corvid_syntax::{lex, parse_file};
 
 mod regex_methods;
 mod branch_bindings;
+mod value_before_read;
 mod builtin_type_names;
 mod expected_type_names;
 mod decimal;
@@ -40,6 +41,7 @@ mod variant_status;
 mod exported_agent_names;
 mod approval_step_rules;
 mod runtime_approval_steps;
+mod mcp_servers_declared;
 mod method_call_effects;
 mod served_questions;
 mod irreversible_effect_trust;

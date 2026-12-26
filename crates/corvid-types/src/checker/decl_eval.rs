@@ -249,10 +249,11 @@ impl<'a> Checker<'a> {
         let prev_in_agent = std::mem::replace(&mut self.in_agent_body, false);
         self.untrusted_branch = None;
         let prev_saw_stream_output = self.saw_stream_output;
-        self.check_block(body);
-        for assertion in assertions {
-            self.check_eval_assert(assertion);
-        }
+        self.check_block_then(body, |checker| {
+            for assertion in assertions {
+                checker.check_eval_assert(assertion);
+            }
+        });
         self.current_return = prev_ret;
         self.in_agent_body = prev_in_agent;
         self.saw_stream_output = prev_saw_stream_output;

@@ -19,6 +19,18 @@ pub(super) fn is_std_ui(path: &std::path::Path) -> bool {
 }
 
 impl<'a> Checker<'a> {
+    /// `other.Red`, `other.Shade(3)`, `other.LIMIT`, `mock other.lookup`
+    /// with `other` declared nowhere: only an import could stand there,
+    /// so the file lacks it, and each such use is told so once. The
+    /// resolver gathers them and does not report them itself; where the
+    /// checker meets one later, the alias has no binding and nothing
+    /// more is said.
+    pub(super) fn report_aliases_declared_nowhere(&mut self, uses: &[(String, Span)]) {
+        for (alias, span) in uses {
+            self.errors.push(TypeError::new(TypeErrorKind::UnknownImportAlias { alias: alias.clone() }, *span));
+        }
+    }
+
     pub(super) fn validate_python_import_effects(&mut self, file: &corvid_ast::File) {
         for decl in &file.decls {
             let Decl::Import(import) = decl else { continue };

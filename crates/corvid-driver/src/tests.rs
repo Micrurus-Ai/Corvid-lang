@@ -1954,6 +1954,74 @@ agent load(id: String) -> String:
         }
     }
 
+    /// A standard function that runs on the interpreter only is refused by
+    /// name, with its module and what runs it, before a `match` on what it
+    /// answers is judged. It is never given the advice for a tool of the
+    /// program's own (`--with-tools-lib`), which cannot help.
+    #[test]
+    fn native_ability_names_the_standard_module_a_build_cannot_run() {
+        let cases = [
+            (
+                "import \"std:io\" use io_read_text\n\nagent main() -> String:\n    return match io_read_text(\"notes.txt\"):\n        Ok(file) -> file.contents\n        Err(reason) -> reason\n",
+                "program calls `io_read_text` from std:io, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot read or write files yet",
+            ),
+            (
+                "import \"std:db\" use db_open\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> \"opened\"\n        Err(reason) -> reason\n",
+                "program calls `db_open` from std:db, which runs on the interpreter only - `corvid run` and `corvid serve` run it; in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
+            ),
+            (
+                "import \"std:json\" use json_parse\n\nagent main() -> String:\n    return match json_parse(\"{}\"):\n        Ok(value) -> \"parsed\"\n        Err(reason) -> reason\n",
+                "program calls `json_parse` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively",
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (source, expected) in cases {
+            let ir = compile_to_ir(source).expect("compile");
+            let reason = native_ability(&ir).expect_err("a build refuses it").to_string();
+            if reason != expected {
+                wrong.push(format!("{source}\n  said: {reason}\n  want: {expected}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    }
+
+    /// Every standard function a build refuses is refused by its module's
+    /// name: each tool the standard library declares either runs natively
+    /// (the runtime implements it for native code) or its refusal says
+    /// which module it comes from and that it runs on the interpreter.
+    #[test]
+    fn every_standard_tool_a_build_refuses_names_its_module() {
+        let mut refused = Vec::new();
+        for (name, module) in crate::standard_tools::standard_tools() {
+            if corvid_runtime::runtime::is_native_runtime_tool(name) {
+                continue;
+            }
+            let reason = NotNativeReason::StandardToolNotNative { name: name.to_string(), module }.to_string();
+            assert!(reason.contains(&format!("`{name}` from std:{module}")), "{reason}");
+            assert!(reason.contains("interpreter only") && !reason.contains("--with-tools-lib"), "{reason}");
+            refused.push(format!("std:{module}"));
+        }
+        // The modules a build refuses today; a module that becomes native
+        // leaves this list on purpose.
+        refused.dedup();
+        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:io", "std:json", "std:path", "std:rag"]);
+    }
+
+    /// A standard tool's refusal is placed at its call, in its agent.
+    #[test]
+    fn a_standard_refusal_is_placed_at_its_call() {
+        let source = "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"a\", \"b\")\n";
+        let ir = compile_to_ir(source).expect("compile");
+        let refusal = crate::native_ability::native_refusal(&ir, false).expect_err("a build refuses it");
+        assert_eq!(
+            refusal.reason.to_string(),
+            "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
+        );
+        assert_eq!(refusal.agent.as_deref(), Some("main"));
+        assert!(refusal.span.is_some());
+    }
+
+
     #[test]
     fn native_ability_accepts_prompt_calls() {
         // Prompt calls compile and run natively against the runtime's

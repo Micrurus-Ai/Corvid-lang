@@ -93,6 +93,8 @@ mod live_listen_exports;
 pub use live_listen_exports::{LIVE_LISTEN_ENV, SESSION_LINE};
 mod ready_check_exports;
 pub use ready_check_exports::READY_CHECK_ENV;
+mod contract_check_exports;
+pub use contract_check_exports::CONTRACT_CHECK_ENV;
 mod action_caller_exports;
 mod action_endpoint_exports;
 mod retried_call_exports;

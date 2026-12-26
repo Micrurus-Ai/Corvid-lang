@@ -119,6 +119,19 @@ pub fn compile_to_application_contract_with_config(
     generated_at: &str,
     config: Option<&CorvidConfig>,
 ) -> Result<corvid_abi::app_contract::ApplicationContract, Vec<Diagnostic>> {
+    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, &|_| {}).map(|(contract, _)| contract)
+}
+
+/// [`compile_to_application_contract_with_config`], priced with the
+/// source's declared prices, with the plan that priced it: a built server
+/// carries both, and its program prices the contract again with its
+/// runtime's prices when it starts (`corvid_abi::contract_cost::reprice`).
+pub fn compile_to_application_contract_and_plan(
+    source: &str,
+    source_path_for_contract: &str,
+    generated_at: &str,
+    config: Option<&CorvidConfig>,
+) -> Result<(corvid_abi::app_contract::ApplicationContract, corvid_abi::contract_cost::ContractPlan), Vec<Diagnostic>> {
     compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, &|_| {})
 }
 
@@ -134,7 +147,7 @@ pub fn compile_to_application_contract_priced(
     config: Option<&CorvidConfig>,
     price: &dyn Fn(&mut corvid_abi::contract_cost::ContractPricing),
 ) -> Result<corvid_abi::app_contract::ApplicationContract, Vec<Diagnostic>> {
-    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, price)
+    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, price).map(|(contract, _)| contract)
 }
 
 /// [`compile_to_application_contract_with_config`], with each imported
@@ -148,7 +161,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&std::path::Path) -> Option<Vec<u8>>,
     price: &dyn Fn(&mut corvid_abi::contract_cost::ContractPricing),
-) -> Result<corvid_abi::app_contract::ApplicationContract, Vec<Diagnostic>> {
+) -> Result<(corvid_abi::app_contract::ApplicationContract, corvid_abi::contract_cost::ContractPlan), Vec<Diagnostic>> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let tokens = match lex(source) {
         Ok(t) => t,
@@ -199,7 +212,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     let mut pricing = corvid_abi::contract_cost::ContractPricing::declared(&file);
     pricing.count_reply_schemas(&ir);
     price(&mut pricing);
-    Ok(corvid_abi::app_contract::emit_application_contract(
+    Ok(corvid_abi::app_contract::emit_application_contract_and_plan(
         &file,
         &resolved,
         &checked,

@@ -12,7 +12,9 @@
 //!   (`corvid_structural_eq`, with the layout code generation emits for
 //!   the key's type), never by a text of it, so `0.0` and `-0.0` are one
 //!   group and each `NaN` is a group of its own, as a map key is on the
-//!   interpreter. A key is compared with one key per group.
+//!   interpreter. A key is found among the groups by a hash that agrees
+//!   with `==` (`equality::structural_hash`), so splitting costs one
+//!   lookup per item, however many groups there are.
 //! - A sorted stream is sorted by the sort `list.sort()` uses
 //!   (`list_sort::sort_slots`), stable, so equal items keep their order.
 //! - A source that fails while it is read fails the whole call: the items
@@ -20,9 +22,12 @@
 //!   the call answers null, which the test compiled code makes after it
 //!   unwinds before anything reads.
 
+use std::collections::hash_map::RandomState;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::hash::{BuildHasher, Hasher};
 
-use super::equality::read_slot;
+use super::equality::{read_slot, structural_hash};
 use super::prompt_stream_object::{stream_next_checked, stream_of_list, Failed};
 use crate::merge_order::MergeOrder;
 
@@ -105,16 +110,29 @@ pub unsafe extern "C" fn corvid_stream_split_by(
     // Each group's key, read from its first record, which the group keeps
     // alive, and its records.
     let mut groups: Vec<(u64, Vec<i64>)> = Vec::new();
+    // The groups whose key has each hash. A hash that agrees with `==`
+    // finds the few groups a key can belong to, and `==` picks among them.
+    // The seed is new for each split, so no stream can choose keys that
+    // all share one hash.
+    let seed = RandomState::new();
+    let mut by_hash: HashMap<u64, Vec<usize>> = HashMap::new();
     for item in items {
         // SAFETY: a record's field slots are eight bytes apart, and the
         // field at `field_offset` has the layout `key_layout`.
         let key = unsafe { read_slot(key_layout, (item as *const u8).add(field_offset as usize).cast()) };
-        let found = groups
-            .iter_mut()
-            .find(|(first, _)| unsafe { corvid_structural_eq(key_layout, *first, key) } != 0);
+        let mut hasher = seed.build_hasher();
+        unsafe { structural_hash(key_layout, key, &mut hasher) };
+        let candidates = by_hash.entry(hasher.finish()).or_default();
+        let found = candidates
+            .iter()
+            .copied()
+            .find(|&group| unsafe { corvid_structural_eq(key_layout, groups[group].0, key) } != 0);
         match found {
-            Some((_, records)) => records.push(item),
-            None => groups.push((key, vec![item])),
+            Some(group) => groups[group].1.push(item),
+            None => {
+                candidates.push(groups.len());
+                groups.push((key, vec![item]));
+            }
         }
     }
     let streams = groups

@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 mod models_beside;
 pub(crate) use models_beside::place_models_beside;
 mod answers_beside;
+mod trust_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
@@ -269,6 +270,10 @@ fn build_native_entry(
             }
             .map_err(native_build_failure)?;
             carry_config_beside(source_path, &produced)?;
+            // And the certificate authorities that `corvid.toml` trusts.
+            for placed in trust_beside::place_trust_beside(source_path, &produced)? {
+                eprintln!("placed certificate authority `{}` beside the binary", placed.display());
+            }
             // And the recordings it answers from, when its project says so.
             if let Some(placed) = answers_beside::place_answers_beside(source_path, &produced)? {
                 eprintln!("placed answers `{}` beside the binary", placed.display());
@@ -696,8 +701,11 @@ pub fn build_server_to_disk(
     // The script that sends a page's forms, written from the program's
     // contract as `corvid serve` writes it, so both send the same bytes.
     let config = load_corvid_config_for(source_path);
-    let contract = match crate::compile_to_application_contract_with_config(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
-        Ok(contract) => contract,
+    // The contract says when it was made, as `corvid serve`'s does: at the
+    // build, `SOURCE_DATE_EPOCH` when it is set.
+    let generated_at = crate::contract_generated_at().map_err(anyhow::Error::msg)?;
+    let (contract, plan) = match crate::compile_to_application_contract_and_plan(&native.source, &source_path.display().to_string(), &generated_at, config.as_ref()) {
+        Ok(contract_and_plan) => contract_and_plan,
         Err(diagnostics) => {
             return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics, warnings: native.warnings });
         }
@@ -709,6 +717,10 @@ pub fn build_server_to_disk(
     // The OpenAPI document, made from the same contract by the function
     // `corvid serve` serves its own from, at the same address.
     let openapi = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))?;
+    // The contract, at the source's declared prices, with the plan that
+    // priced it: the server's runner prices it with its runtime when the
+    // server starts, as `corvid serve` prices its own.
+    let contract_asked = serde_json::to_string(&serde_json::json!({ "contract": &contract, "plan": &plan }))?;
     // The live socket, for a program with a `live` route, with the live
     // client's modules written from the same contract.
     let live = live_socket_render::LiveSocket::of(&native.server_routes, &contract.live)?;
@@ -745,7 +757,7 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &openapi, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &openapi, &contract_asked, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

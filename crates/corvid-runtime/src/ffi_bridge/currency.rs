@@ -106,3 +106,18 @@ pub(crate) unsafe fn currency_slots_equal(left: u64, right: u64) -> bool {
 pub(crate) unsafe fn locale_slots_equal(left: u64, right: u64) -> bool {
     unsafe { locale_of(&slot_string(left)) == locale_of(&slot_string(right)) }
 }
+
+/// A native Currency (`currency` true) or Locale slot's hash, by value, as
+/// the slot's equality above compares it.
+///
+/// # Safety
+/// The slot must hold a live native string of that type.
+pub(crate) unsafe fn currency_or_locale_slot_hash(currency: bool, slot: u64, mut state: &mut dyn std::hash::Hasher) {
+    use std::hash::Hash;
+    let text = unsafe { slot_string(slot) };
+    if currency {
+        unsafe { currency_of(&text) }.hash(&mut state);
+    } else {
+        unsafe { locale_of(&text) }.hash(&mut state);
+    }
+}
