@@ -153,6 +153,86 @@ fn a_local_bound_inside_the_nested_block_of_the_call_is_not_guessed() {
 }
 
 #[test]
+fn a_call_of_a_calc_gives_its_declared_answer() {
+    let checked = check(
+        "calc greeting() -> String:
+    return \"a\"
+
+agent main() -> String:
+    loud = text -> text + \"!\"
+    return loud(greeting())
+",
+    );
+    assert!(checked.errors.is_empty(), "got {:?}", checked.errors);
+    assert!(has_function_taking(&checked, &[Type::String]), "got {:?}", checked.types);
+}
+
+#[test]
+fn a_call_of_an_agent_gives_its_declared_answer() {
+    let checked = check(
+        "agent measure(word: String) -> Int:
+    return word.length()
+
+agent main() -> Int:
+    twice = n -> n * 2
+    return twice(measure(\"ab\"))
+",
+    );
+    assert!(checked.errors.is_empty(), "got {:?}", checked.errors);
+    assert!(has_function_taking(&checked, &[Type::Int]), "got {:?}", checked.types);
+}
+
+#[test]
+fn a_lambda_typed_from_a_call_answer_is_still_checked_with_that_type() {
+    // `greeting()` answers `String`, so `n * 2` is an error the checker
+    // says, not one the program meets when it runs.
+    let checked = check(
+        "calc greeting() -> String:
+    return \"a\"
+
+agent main() -> Int:
+    twice = n -> n * 2
+    return twice(greeting())
+",
+    );
+    assert!(!checked.errors.is_empty(), "expected an error, got none");
+}
+
+#[test]
+fn a_call_answer_and_a_literal_that_disagree_leave_the_parameter_unknown() {
+    let checked = check(
+        "calc greeting() -> String:
+    return \"a\"
+
+agent main() -> Int:
+    same = x -> x
+    a = same(greeting())
+    b = same(1)
+    return 1
+",
+    );
+    assert!(checked.errors.is_empty(), "got {:?}", checked.errors);
+    assert!(!has_function_taking(&checked, &[Type::String]), "got {:?}", checked.types);
+    assert!(!has_function_taking(&checked, &[Type::Int]), "got {:?}", checked.types);
+}
+
+#[test]
+fn a_call_whose_answer_depends_on_its_arguments_is_not_guessed() {
+    // A prompt's answer depends on its arguments (a tainted argument taints
+    // it), so it is not read before the call is checked: `x` stays unknown.
+    let checked = check(
+        "prompt shout(word: String) -> String:
+    \"Shout {word}\"
+
+agent main() -> String:
+    echo = x -> x
+    return echo(shout(\"a\"))
+",
+    );
+    assert!(!has_function_taking(&checked, &[Type::String]), "got {:?} {:?}", checked.errors, checked.types);
+}
+
+#[test]
 fn a_lambda_is_not_checked_past_a_binding_its_body_reads() {
     // `mark` changes between the lambda and its call, so checking the
     // lambda at the call would read a `mark` it never meant: it is checked
