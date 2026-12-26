@@ -70,6 +70,63 @@ pub struct CorvidConfig {
     /// Native durable jobs ND-3: `[jobs] run`, the tier a worker runs the
     /// project's durable jobs on.
     pub jobs: JobsConfig,
+    /// `[python] library`: which Python a built program that imports Python
+    /// uses. Read by [`python_library`].
+    pub python: PythonConfig,
+}
+
+/// `[python]`: the Python a built program uses. An unknown key is an error,
+/// so a misspelled `library` never leaves a built program on a Python
+/// nobody chose.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PythonConfig {
+    /// `"found"`, or the path of a Python shared library; read by
+    /// [`python_library`].
+    pub library: Option<String>,
+}
+
+/// Which Python a built program opens when it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PythonLibrary {
+    /// The first Python 3 shared library found where the program starts,
+    /// looked up as `corvid run` looks it up.
+    Found,
+    /// This library, as `corvid.toml` writes it: absolute, or relative to
+    /// the folder `corvid.toml` is in.
+    Path(PathBuf),
+}
+
+impl std::fmt::Display for PythonLibrary {
+    /// The line of `corvid.toml` that declares it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Found => write!(f, "`[python] library = \"found\"`"),
+            Self::Path(path) => write!(f, "`[python] library = \"{}\"`", path.display()),
+        }
+    }
+}
+
+/// The Python a built program that imports Python uses, as the project's
+/// `corvid.toml` declares it, or why it cannot be built. Which Python runs
+/// decides which code and which installed packages run, on a machine the
+/// author may never see, so it is never picked by default: a build of a
+/// program that imports Python stops until the line is written.
+/// `corvid run` and `corvid serve` do not ask for it; they use the Python
+/// on the developer's own machine.
+pub fn python_library(config: Option<&CorvidConfig>) -> Result<PythonLibrary, String> {
+    const HOW: &str = "write `library = \"found\"` under `[python]` in `corvid.toml` to use the first Python 3 found where \
+                       the program starts, as `corvid run` does, or `library = \"<path>\"` to name one Python's shared \
+                       library, such as `/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0`";
+    match config.and_then(|config| config.python.library.as_deref()) {
+        None => Err(format!(
+            "Python library required: this program imports Python, and a built program runs the Python its \
+             `corvid.toml` declares; {HOW}"
+        )),
+        Some("found") => Ok(PythonLibrary::Found),
+        Some(path) if path.trim().is_empty() => Err(format!("`[python] library = \"\"` names no Python; {HOW}")),
+        Some(path) => Ok(PythonLibrary::Path(PathBuf::from(path))),
+    }
 }
 
 /// `[jobs]`: how a worker runs the project's durable jobs. An unknown key
@@ -960,5 +1017,38 @@ mod unrecorded_model_tests {
         let read: ModelsConfig = toml::from_str("answers = \"recorded\"\nunrecorded = \"ollama:llama3.2\"\n").unwrap();
         assert_eq!(read.unrecorded_model(), Ok(Some("ollama:llama3.2")));
         assert!(toml::from_str::<ModelsConfig>("unrecoded = \"ollama:llama3.2\"\n").is_err(), "a misspelt key is refused");
+    }
+}
+
+#[cfg(test)]
+mod python_library_tests {
+    use super::{python_library, CorvidConfig, PythonLibrary};
+    use std::path::PathBuf;
+
+    /// A built program's Python is declared, never picked: with no
+    /// `[python] library`, or no `corvid.toml` at all, the refusal names the
+    /// missing line and both of its values.
+    #[test]
+    fn a_missing_python_library_is_refused_naming_the_line_and_its_values() {
+        let without: CorvidConfig = toml::from_str("[llm]\n").unwrap();
+        for config in [Some(&without), None] {
+            let said = python_library(config).unwrap_err();
+            assert!(said.starts_with("Python library required: this program imports Python"), "{said}");
+            assert!(said.contains("`library = \"found\"` under `[python]` in `corvid.toml`"), "{said}");
+            assert!(said.contains("`library = \"<path>\"`"), "{said}");
+        }
+        let empty: CorvidConfig = toml::from_str("[python]\nlibrary = \"\"\n").unwrap();
+        assert!(python_library(Some(&empty)).unwrap_err().starts_with("`[python] library = \"\"` names no Python"));
+    }
+
+    #[test]
+    fn a_declared_python_library_is_read_as_written() {
+        let found: CorvidConfig = toml::from_str("[python]\nlibrary = \"found\"\n").unwrap();
+        assert_eq!(python_library(Some(&found)), Ok(PythonLibrary::Found));
+        let path: CorvidConfig = toml::from_str("[python]\nlibrary = \"/opt/python3.12/lib/libpython3.12.so.1.0\"\n").unwrap();
+        let library = python_library(Some(&path)).unwrap();
+        assert_eq!(library, PythonLibrary::Path(PathBuf::from("/opt/python3.12/lib/libpython3.12.so.1.0")));
+        assert_eq!(library.to_string(), "`[python] library = \"/opt/python3.12/lib/libpython3.12.so.1.0\"`");
+        assert!(toml::from_str::<CorvidConfig>("[python]\nlibary = \"found\"\n").is_err(), "a misspelt key is refused");
     }
 }

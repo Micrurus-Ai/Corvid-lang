@@ -38,21 +38,7 @@ pub(crate) fn start_check<'a>(calls: impl IntoIterator<Item = &'a PythonCallSpec
         return Ok(());
     }
     let library = python_plugin::open()?;
-    for file in files.values() {
-        let contents = std::fs::read(&file.path).map_err(|error| refused(format!(
-            "this program calls Python in `{}`, and that file cannot be read here ({error}). Put it back where the program \
-             imports it from",
-            file.path.display()
-        )))?;
-        if let Some(recorded) = &file.sha256 {
-            if crate::python_calls::sha256_hex(&contents) != *recorded {
-                return Err(refused(format!(
-                    "`{}` changed after this program was built; build it again",
-                    file.path.display()
-                )));
-            }
-        }
-    }
+    crate::python_calls::check_project_files(files.values().copied())?;
     let request = json!({
         "op": "check",
         "modules": modules,

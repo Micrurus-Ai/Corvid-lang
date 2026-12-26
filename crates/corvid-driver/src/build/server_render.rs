@@ -107,6 +107,7 @@ pub(super) fn render_axum_server_source(
     grants: bool,
     assistants: bool,
     checks_tables: bool,
+    checks_python: bool,
     forms_script: &str,
     openapi: &str,
     contract_asked: &str,
@@ -188,6 +189,9 @@ pub(super) fn render_axum_server_source(
     // a stopped server left in it.
     let keeps_uploads = routes.iter().any(|route| route.approval.is_some() && matches!(&route.body, Some(corvid_codegen_cl::route_runner::RunnerBody::Upload(_))));
     let kept_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::KEPT_UPLOADS_CHECK_ENV);
+    // A program that imports Python: the server asks its runner once, before
+    // it listens, whether the machine has what the Python calls need.
+    let python_check_env = format!("{:?}", super::python_beside::PYTHON_CHECK_ENV);
     let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
     // What says a page script fetched a page, for the runner's one rule
     // (`corvid_runtime::page_part`), and the `Vary` a page answers with.
@@ -404,6 +408,10 @@ const ASSISTANTS: bool = {assistants};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
+/// Whether the runner checks, before this server listens, that the machine
+/// has what the program's Python calls need, as `corvid serve` does.
+const CHECKS_PYTHON: bool = {checks_python};
+const PYTHON_CHECK_ENV: &str = {python_check_env};
 const ANSWER_EXIT: i32 = {answer_exit};
 /// The exit status of a runner that asks this server to run an action for
 /// an assistant (`corvid_runtime::ffi_bridge::RUN_ACTION_EXIT`).
@@ -743,6 +751,7 @@ async fn serve() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
+    check_python()?;
     check_webhooks()?;
     check_held_uploads()?;
     check_kept_uploads()?;
@@ -2530,6 +2539,25 @@ fn check_tables() -> std::io::Result<()> {{
 /// Whether this server's runners can hold a large upload on disk, in a
 /// directory made private: one that cannot be refuses to start, naming
 /// why, as `corvid serve` refuses, never a silent fallback to memory.
+/// Whether this machine has what the program's Python calls need: Python,
+/// the plugin, each module and each of the program's files, unchanged. The
+/// runner runs the start check `corvid serve` runs and exits 1 with its
+/// refusal, which stops the server here, before it listens, never at the
+/// first request that calls Python. A runner does not check again for each
+/// request.
+fn check_python() -> std::io::Result<()> {{
+    if !CHECKS_PYTHON {{
+        return Ok(());
+    }}
+    let out = Command::new(HANDLER).env(PYTHON_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
+    if out.status.success() {{
+        pass_on(&String::from_utf8_lossy(&out.stderr));
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
+}}
+
 fn check_held_uploads() -> std::io::Result<()> {{
     if !HOLDS_UPLOADS {{
         return Ok(());
