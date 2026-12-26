@@ -436,6 +436,10 @@ impl<'a> Checker<'a> {
                         continue;
                     };
                     let fty = self.type_ref_to_type(&field.ty);
+                    // The field as it is read here, grounded or uncertain
+                    // as a name bound to it is: lowering reads it to give
+                    // each destructured name its path of typed field reads.
+                    self.types.insert(fp.span, bound(&fty));
                     match &fp.pattern {
                         Some(sub) => self.check_pattern_in(sub, &fty, grounded),
                         None => {

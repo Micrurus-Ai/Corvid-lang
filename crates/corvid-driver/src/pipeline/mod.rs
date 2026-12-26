@@ -29,6 +29,7 @@ pub use python_files::{python_files_imported_by, python_project_root};
 mod abi;
 mod contract_types;
 mod compile;
+mod connector_names;
 #[cfg(test)]
 mod cost_plan_tests;
 mod constant_calls;
@@ -310,6 +311,19 @@ pub(crate) fn lower_driver_file_with_notes(
     ir.import_fingerprint = typechecked.import_fingerprint;
     // A native binary names the line of a run-time error from these.
     ir.line_starts = corvid_ir::line_starts_of(source);
+    // The text each file was compiled from, so a failed call's place is
+    // shown from it on both engines.
+    ir.sources = source_path.and_then(|path| {
+        let project = crate::config_loader::project_dir_for(path)?;
+        let shown = |file: &std::path::Path, text: &str| corvid_ir::ShownSource { shown: crate::config_loader::shown_path(&project, file), text: text.to_string() };
+        let modules = typechecked
+            .modules
+            .iter()
+            .flat_map(|modules| modules.all_modules.values())
+            .map(|module| (module.path.clone(), shown(&module.path, &module.source)))
+            .collect();
+        Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules }))
+    });
     // Native code keys a module's models by its path from here (NL-6).
     ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
     ir.source_path = source_path.map(|path| path.canonicalize().unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())));
@@ -479,6 +493,11 @@ fn typecheck_imported_modules(
         }
         said_before.insert(module.path.clone(), diagnostics);
         module_models_by_path.insert(module.path.clone(), module_models);
+    }
+    // A connector and its operations are known by their names across the
+    // program, as a model is (E0345).
+    for (path, clash) in connector_names::connector_name_clashes(root_file, root_path, &loaded) {
+        said_before.entry(path).or_default().push(clash);
     }
 
     // Each module is checked once, after the modules it imports, with what
