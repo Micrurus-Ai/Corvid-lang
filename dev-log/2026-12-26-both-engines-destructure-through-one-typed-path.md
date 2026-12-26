@@ -32,7 +32,10 @@ No program's answer changes on the interpreter or in a built program. What a per
 
 - `cargo test -p corvid-ir -p corvid-vm -p corvid-syntax -p corvid-repl --lib`: 55, 349 (1 ignored), 287 and 41 passed.
 - The new REPL test `destructured_names_persist_across_turns` failed before the fix (first at the parse, then, with the parse fixed, with "undefined name `x`") and passes after.
-- See the pull request for the driver and parity runs.
+- `cargo test -p corvid-driver --test builtin_methods_e2e destructuring`: 1 passed.
+- `cargo test -p corvid-codegen-cl --test parity destructur`: 2 passed (`destructuring_records_matches_the_interpreter`, `destructuring_a_grounded_record_reads_its_fields_grounded_on_both_engines`); they linked and ran in WSL.
+- `cargo check -p corvid-codegen-wasm -p corvid-cli -p corvid-lsp`: builds.
+- `cargo check --workspace --tests` did not finish cleanly: the shared build cache gave missing-`.rmeta` and `foldhash` errors unrelated to this change, and main's test targets do not compile until #1441 merges. CI's `full-ci` run is the full check.
 
 ## Not tested
 
