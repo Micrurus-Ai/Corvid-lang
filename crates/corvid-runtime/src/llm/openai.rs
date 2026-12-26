@@ -102,13 +102,13 @@ impl LlmAdapter for OpenAiAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "openai".into(),
-                    message: format!("HTTP send failed: {e}"),
+                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(e)),
                 })?;
 
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "openai".into(),
-                message: format!("reading response body failed: {e}"),
+                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
             })?;
 
             if !status.is_success() {
@@ -198,7 +198,7 @@ async fn stream_chat_text(
     body["stream"] = json!(true);
     body["stream_options"] = json!({"include_usage":true});
     let fail = move |message: String| RuntimeError::AdapterFailed { adapter: name.into(), message };
-    let response = request.json(&super::written_order::NameBeforeContents(&body)).send().await.map_err(|e| fail(e.to_string()))?;
+    let response = request.json(&super::written_order::NameBeforeContents(&body)).send().await.map_err(|e| fail(crate::http_redact::redacted(e).to_string()))?;
     if !response.status().is_success() {
         return Err(fail(format!("HTTP {}: {}", response.status(), response.text().await.unwrap_or_default())));
     }
