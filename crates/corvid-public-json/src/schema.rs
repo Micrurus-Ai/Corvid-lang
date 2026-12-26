@@ -99,6 +99,16 @@ pub fn plain_choice_names(schema: &Value) -> Option<Vec<&str>> {
         .collect()
 }
 
+/// The type's name when `schema` is a [`sum`] whose every [`variant`]
+/// names the same type; `None` for any other schema. It reads back the
+/// name `variant` writes, so whoever holds only a schema (a recorded
+/// model call, for one) can say which type it is.
+pub fn sum_type_name(schema: &Value) -> Option<&str> {
+    let mut names = schema.get("oneOf")?.as_array()?.iter().map(|one| one.pointer("/properties/type/const").and_then(Value::as_str));
+    let first = names.next()??;
+    names.all(|name| name == Some(first)).then_some(first)
+}
+
 /// One field of a record: its name, its schema, and whether it may be
 /// left out (an `Option` field).
 pub struct RecordField {
@@ -200,6 +210,18 @@ mod tests {
         // No other shape is one: a `Result`, a record, text.
         for other in [result(int(), int()), record(vec![]), json!({"type": "string"}), json!({"oneOf": []})] {
             assert_eq!(plain_choice_names(&other), None, "{other}");
+        }
+    }
+
+    /// A sum type's schema says the type's name, read back from what
+    /// `variant` writes; no other shape names one.
+    #[test]
+    fn a_sum_types_schema_names_its_type() {
+        let course = sum(vec![variant("Course", "Starter", vec![]), variant("Course", "Main", vec![int()])]);
+        assert_eq!(sum_type_name(&course), Some("Course"));
+        let mixed = sum(vec![variant("Course", "Starter", vec![]), variant("Dish", "Soup", vec![])]);
+        for other in [mixed, result(int(), int()), record(vec![]), json!({"type": "string"}), json!({"oneOf": []})] {
+            assert_eq!(sum_type_name(&other), None, "{other}");
         }
     }
 

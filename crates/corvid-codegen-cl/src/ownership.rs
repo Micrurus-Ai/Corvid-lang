@@ -582,6 +582,7 @@ fn transform_agent(
         idempotency_key_param: None,
         body,
         span: agent.span,
+        source_hash: agent.source_hash.clone(),
         borrow_sig: Some(borrow_sig),
     };
 

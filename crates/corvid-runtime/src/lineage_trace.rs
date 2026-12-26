@@ -547,6 +547,7 @@ mod tests {
                 rendered: None,
                 args: vec![],
                 sampling: None,
+                output_schema: None,
             },
             TraceEvent::LlmResult {
                 ts_ms: 9,
@@ -593,6 +594,7 @@ mod tests {
             rendered: None,
             args: vec![],
             sampling: None,
+            output_schema: None,
         };
         // On a fallback the runtime records the fallback model on the
         // result and on the usage, as here.

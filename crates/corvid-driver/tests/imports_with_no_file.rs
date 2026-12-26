@@ -117,3 +117,49 @@ fn a_missing_import_in_a_child_module_is_reported_once() {
     let found = corvid_driver::compile_to_ir_with_config_at_path(source, &path, None).unwrap_err();
     assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0330"], "{found:?}");
 }
+
+/// `other` is never imported. The author is told once, by the error that
+/// names the import statements, never also "undefined name `other`"; a
+/// name that is undefined for its own reason is still reported.
+const AN_ALIAS_NEVER_IMPORTED: &str = r#"import "std:ui" as ui
+
+calc total(a: other.Amount) -> Int:
+    return nowhere
+"#;
+
+fn codes_about(found: &[(&'static str, String)], name: &str) -> Vec<&'static str> {
+    found.iter().filter(|(_, message)| message.contains(&format!("`{name}`"))).map(|(code, _)| *code).collect()
+}
+
+fn assert_alias_reported_once(found: &[(&'static str, String)]) {
+    assert_eq!(codes_about(found, "other"), ["E0304"], "{found:#?}");
+    assert_eq!(codes_about(found, "nowhere"), ["E0301"], "{found:#?}");
+}
+
+#[test]
+fn an_alias_never_imported_is_reported_once_in_text() {
+    let found: Vec<_> = errors(AN_ALIAS_NEVER_IMPORTED).into_iter().map(|(code, message, _)| (code, message)).collect();
+    assert_alias_reported_once(&found);
+    let without_imports = AN_ALIAS_NEVER_IMPORTED.replace("import \"std:ui\" as ui\n", "");
+    let found: Vec<_> = errors(&without_imports).into_iter().map(|(code, message, _)| (code, message)).collect();
+    assert_alias_reported_once(&found);
+}
+
+#[test]
+fn an_alias_never_imported_is_reported_once_in_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    let check = |text: &str| -> Vec<(&'static str, String)> {
+        std::fs::write(&path, text).unwrap();
+        corvid_driver::compile_to_ir_with_config_at_path(text, &path, None)
+            .unwrap_err()
+            .into_iter()
+            .map(|d| (d.code, d.message))
+            .collect()
+    };
+    assert_alias_reported_once(&check(AN_ALIAS_NEVER_IMPORTED));
+    assert_alias_reported_once(&check(&AN_ALIAS_NEVER_IMPORTED.replace("import \"std:ui\" as ui\n", "")));
+    // A name that is declared, but is not an import, is not an alias either.
+    let local = AN_ALIAS_NEVER_IMPORTED.replace("other.Amount", "total.Amount");
+    assert_eq!(codes_about(&check(&local), "total"), ["E0304"]);
+}

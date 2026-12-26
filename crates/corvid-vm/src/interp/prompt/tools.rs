@@ -8,7 +8,7 @@ use crate::value::{ClosureValue, Value};
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
 use corvid_runtime::llm::{LlmRequest, LlmResponse};
-use corvid_runtime::prompt_functions::{self, ConversationStop, PromptFunctions, RunsAwaiting, MUST_RETURN_STRING};
+use corvid_runtime::prompt_functions::{self, journal_name, ConversationStop, JournalNames, PromptFunctions, RunsAwaiting, MUST_RETURN_STRING};
 use corvid_types::Type;
 
 impl<'ir> Interpreter<'ir> {
@@ -98,12 +98,17 @@ impl PromptFunctions for InterpreterFunctions<'_, '_> {
         &self.definitions
     }
 
-    fn journal_names(&self) -> Result<Vec<String>, String> {
-        // A restored result cannot reproduce writes to a captured outer variable.
-        if self.functions.iter().any(|f| !f.closure.env_cloned().is_empty()) {
-            return Err("durable prompt tools must be capture-free functions".into());
-        }
-        Ok(self.functions.iter().map(|f| format!("{:?}", f.closure.body())).collect())
+    fn journal_names(&self) -> Result<JournalNames, String> {
+        // A restored result cannot reproduce writes to a captured outer
+        // variable. A capture is a local the body reads and does not bind,
+        // the rule native code asks too (`corvid_ir::free_locals`).
+        let names = self
+            .functions
+            .iter()
+            .map(|f| journal_name(f.closure.source_hash(), captures(f.closure)))
+            .collect::<Result<_, _>>()?;
+        let earlier = self.functions.iter().map(|f| earlier_name(f.closure.body())).collect();
+        Ok(JournalNames { names, earlier: Some(earlier) })
     }
 
     fn read_argument(&self, function: &str, index: usize, raw: &serde_json::Value) -> Result<Value, String> {
@@ -140,4 +145,47 @@ impl RunsAwaiting for InterpreterFunctions<'_, '_> {
             .map_err(ConversationStop::Engine)?;
         super::to_model_text(&value, ret, &self.interp.types_by_id).map_err(ConversationStop::Refused)
     }
+}
+
+/// Whether `closure` reads a local it does not bind: one its body reads
+/// that is neither bound inside it nor one of its own parameters.
+fn captures(closure: &ClosureValue) -> bool {
+    corvid_ir::free_locals(closure.body())
+        .keys()
+        .any(|local| !closure.params().iter().any(|(param, _)| param == local))
+}
+
+/// The name an earlier release gave a function in a durable job's
+/// journal: the debug text of its body, as that release wrote it. A lambda
+/// inside the body now carries its source hash, which that text never
+/// held, so it is taken out again; a conversation saved under the old
+/// name goes on under it (`crate::prompt_functions`'s journal).
+///
+/// This is a read fallback only, never a format to rely on. It matches an
+/// old journal only while nothing else in the IR's debug output has
+/// changed since that journal was written, which was already true of the
+/// old name itself. New conversations are named by the source hash alone
+/// (`prompt_functions::journal_name`).
+fn earlier_name(body: &corvid_ir::IrExpr) -> String {
+    let text = format!("{body:?}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    const FIELD: &str = ", source_hash: ";
+    while let Some(at) = rest.find(FIELD) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + FIELD.len()..];
+        let skip = if after.starts_with("None") {
+            "None".len()
+        } else if let Some(hash) = after.strip_prefix("Some(\"") {
+            hash.find("\")").map_or(0, |end| "Some(\"".len() + end + "\")".len())
+        } else {
+            0
+        };
+        if skip == 0 {
+            out.push_str(FIELD);
+        }
+        rest = &after[skip..];
+    }
+    out.push_str(rest);
+    out
 }

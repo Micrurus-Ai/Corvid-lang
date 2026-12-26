@@ -21,6 +21,7 @@ mod cells;
 mod display;
 mod heap;
 mod map_key;
+pub(crate) use map_key::MapKey;
 mod object_ref;
 mod stream;
 mod weak;

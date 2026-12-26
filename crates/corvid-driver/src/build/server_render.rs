@@ -219,6 +219,8 @@ pub(super) fn render_axum_server_source(
     let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
+    let body_too_large_error = format!("{:?}", crate::request_limits::BODY_TOO_LARGE_ERROR);
+    let body_too_large_detail = format!("{:?}", crate::request_limits::BODY_TOO_LARGE_DETAIL);
     let admitted_line = format!("{:?}", corvid_runtime::ffi_bridge::ADMITTED_LINE);
     let progress_line = format!("{:?}", corvid_runtime::run_receipts::PROGRESS_LINE);
     let private_dir_env = format!("{:?}", corvid_runtime::ffi_bridge::PRIVATE_DIR_ENV);
@@ -417,6 +419,9 @@ const ANSWER_LINE: &str = {answer_line};
 // The line on the runner's standard error that names an action call's entry
 // in the activity store, which this server ends when it stops the run.
 const ACTIVITY_LINE: &str = {activity_line};
+// What a request larger than the server takes is answered, in the words
+// `corvid serve` uses (`corvid_driver::request_limits`).
+const BODY_TOO_LARGE: [&str; 2] = [{body_too_large_error}, {body_too_large_detail}];
 // The line a route runner writes when it admits a run that answers with a
 // receipt (`corvid_runtime::ffi_bridge::ADMITTED_LINE`).
 const ADMITTED_LINE: &str = {admitted_line};
@@ -1384,8 +1389,8 @@ async fn handle_app(
             413,
             &method_text,
             &path,
-            "body_too_large",
-            "request exceeds server body limit",
+            BODY_TOO_LARGE[0],
+            BODY_TOO_LARGE[1],
             request_id,
             started,
         );
@@ -1422,7 +1427,7 @@ async fn handle_app(
             if route == "dev" && method == Method::POST {{
                 match read_body(request.into_body()).await {{
                     Ok(bytes) => sign_in["body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
-                    Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                    Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
                 }}
             }}
             let payload = format!("{{sign_in}}\n").into_bytes();
@@ -1456,7 +1461,7 @@ async fn handle_app(
             if form {{
                 match read_body(request.into_body()).await {{
                     Ok(bytes) => asked["form_body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
-                    Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                    Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
                 }}
             }}
             let payload = format!("{{asked}}\n").into_bytes();
@@ -1488,7 +1493,7 @@ async fn handle_app(
             let mut payload = format!("{{asked}}\n").into_bytes();
             match read_body(request.into_body()).await {{
                 Ok(bytes) => payload.extend_from_slice(&bytes),
-                Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
             }}
             return runner_answer(state, method_text, path, request_id, started, Run::Delegations(payload), true).await;
         }}
@@ -1519,7 +1524,7 @@ async fn handle_app(
         let mut payload = format!("{{asked}}\n").into_bytes();
         match read_body(request.into_body()).await {{
             Ok(bytes) => payload.extend_from_slice(&bytes),
-            Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+            Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
         }}
         return assistant_answer(state, method_text, path, request_id, started, payload, credentials).await;
     }}
@@ -1593,27 +1598,6 @@ async fn handle_app(
     let body_kind = matched.as_ref().map_or("", |(index, _)| ROUTES[*index].3);
     // The route that reads a form, marked on its answer for a browser.
     let form_route = matched.as_ref().filter(|_| body_kind == "form").map(|(index, _)| *index);
-    if body_kind == "form" {{
-        let media_type = request
-            .headers()
-            .get(axum::http::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next())
-            .unwrap_or("")
-            .trim();
-        if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {{
-            return error_response(
-                state,
-                415,
-                &method_text,
-                &path,
-                "unsupported_media_type",
-                "expected application/x-www-form-urlencoded",
-                request_id,
-                started,
-            );
-        }}
-    }}
     let request_headers = request.headers().clone();
     // A page's call over the live socket, which its record names.
     let live_call = request.extensions().get::<LiveCall>().is_some();
@@ -1670,9 +1654,17 @@ async fn handle_app(
         }});
         Some(Given::Streamed(format!("{{media_type}}\n").into_bytes(), chunks))
     }} else {{
+        // A form goes to the runner after a line with the request's media
+        // type, as an upload does: the runner refuses any other type with
+        // `415` inside the request's run, which records why, as `corvid
+        // serve` refuses it.
+        let media_line = (body_kind == "form").then(|| {{
+            let media_type = request_headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("");
+            format!("{{}}\n", media_type.replace(['\r', '\n'], " "))
+        }});
         match read_body(request.into_body()).await {{
-            Ok(bytes) => Some(Given::Whole(bytes.to_vec())),
-            Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+            Ok(bytes) => Some(Given::Whole(media_line.map(String::into_bytes).unwrap_or_default().into_iter().chain(bytes.iter().copied()).collect())),
+            Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
         }}
     }};
     // A route that reads who is signed in has its credentials go to the

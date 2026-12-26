@@ -50,6 +50,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
             IrAgent {
@@ -76,6 +77,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
             IrAgent {
@@ -96,6 +98,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
             IrAgent {
@@ -122,6 +125,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
         ],

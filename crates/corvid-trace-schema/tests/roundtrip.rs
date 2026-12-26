@@ -61,6 +61,7 @@ fn sample_trace() -> Vec<TraceEvent> {
             rendered: Some("Classify: ticket-42".into()),
             args: vec![],
             sampling: Some(json!({"temperature": 0.2, "max_tokens": 512})),
+            output_schema: Some(json!({"oneOf": [{"type": "object", "properties": {"type": {"const": "Category"}}}]})),
         },
         TraceEvent::PromptCache {
             ts_ms: 6,

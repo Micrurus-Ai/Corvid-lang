@@ -8,6 +8,7 @@ mod mutation;
 mod mutation_session;
 mod mutation_validate;
 mod redrawn_tokens;
+pub(crate) mod reply_type;
 mod result_factory;
 mod scrubbed_results;
 mod substitute;
@@ -778,6 +779,7 @@ impl ReplaySource {
         recorded_model_version: Option<&str>,
         rendered: &str,
         args: &[serde_json::Value],
+        output_schema: Option<&serde_json::Value>,
     ) -> bool {
         matches!(
             event,
@@ -787,13 +789,24 @@ impl ReplaySource {
                 model_version: expected_model_version,
                 rendered: expected_rendered,
                 args: expected_args,
+                output_schema: expected_output_schema,
                 ..
             } if expected_prompt == prompt
                 && expected_model.as_deref() == recorded_model
                 && expected_model_version.as_deref() == recorded_model_version
                 && Self::rendered_matches(expected_rendered.as_deref(), rendered)
                 && Self::args_match_grounded_timestamp(expected_args, args)
+                && reply_type::matches(expected_output_schema.as_ref(), output_schema)
         )
+    }
+
+    /// A divergence at a model call, told as a changed return type when
+    /// that is what changed.
+    fn llm_call_divergence(mut divergence: ReplayDivergence, prompt: &str, output_schema: Option<&serde_json::Value>) -> RuntimeError {
+        if let Some(changed) = reply_type::change(&divergence.expected, prompt, output_schema) {
+            divergence.got_description = changed;
+        }
+        RuntimeError::ReplayDivergence(divergence)
     }
 
     /// A call's text matches the recording's: the same text, or, for a
@@ -956,6 +969,7 @@ impl ReplaySource {
                                     recorded_model_version,
                                     rendered,
                                     args,
+                                    live_req.output_schema,
                                 )
                             },
                             "llm_call",
@@ -965,7 +979,7 @@ impl ReplaySource {
                                 serde_json::Value::Array(args.to_vec())
                             ),
                         )
-                        .map_err(RuntimeError::ReplayDivergence)?;
+                        .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema))?;
                     let result_step = display_step(cursor.next_event_step(&self.events));
                     let recorded_result = match next_result(&mut cursor) {
                         TraceEvent::LlmResult {
@@ -1012,6 +1026,7 @@ impl ReplaySource {
                                         recorded_model_version,
                                         rendered,
                                         args,
+                                        live_req.output_schema,
                                     )
                                 },
                                 "llm_call",
@@ -1021,7 +1036,7 @@ impl ReplaySource {
                                     serde_json::Value::Array(args.to_vec())
                                 ),
                             )
-                            .map_err(RuntimeError::ReplayDivergence)?
+                            .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema))?
                     } else {
                         let recorded = cursor.next_event(&self.events);
                         if !Self::llm_call_matches(
@@ -1031,6 +1046,7 @@ impl ReplaySource {
                             recorded_model_version,
                             rendered,
                             args,
+                            live_req.output_schema,
                         ) {
                             self.record_mutation_divergence(MutationDivergence {
                                 step,
@@ -1042,6 +1058,7 @@ impl ReplaySource {
                                     "model_version": recorded_model_version,
                                     "rendered": rendered,
                                     "args": args,
+                                    "output_schema": reply_type::recorded(live_req.output_schema),
                                 }),
                             });
                         }
@@ -1065,12 +1082,18 @@ impl ReplaySource {
             }
             ReplayMode::Differential { .. } => {
                 let live = llms.call(&live_req).await?;
-                if live.value != recorded_result {
+                // The live answer is compared, and kept in the report, in
+                // the form the record holds it: an answer that quotes a
+                // secret matches a record with `<redacted>` there, and no
+                // divergence carries the secret. The program still gets
+                // the live answer as it came.
+                let live_as_recorded = self.redaction.redact_within_value(live.value.clone());
+                if live_as_recorded != recorded_result {
                     self.record_llm_divergence(LlmDivergence {
                         step: result_step,
                         prompt: prompt.to_string(),
                         recorded: recorded_result,
-                        live: live.value.clone(),
+                        live: live_as_recorded,
                     });
                 }
                 Ok(live)
@@ -1386,6 +1409,7 @@ mod tests {
             rendered: Some("Context: {\"timestamp_ms\":10}".into()),
             args: expected_args,
         sampling: None,
+        output_schema: None,
         };
         assert!(ReplaySource::llm_call_matches(
             &event,
@@ -1393,7 +1417,8 @@ mod tests {
             None,
             None,
             "Context: {\"timestamp_ms\":99}",
-            &actual_args
+            &actual_args,
+            None
         ));
     }
 
@@ -1407,11 +1432,12 @@ mod tests {
             rendered: Some(rendered.into()),
             args: vec![serde_json::json!("the oldest")],
             sampling: None,
+            output_schema: None,
         }
     }
 
     fn matches_recorded(recorded: &str, live: &str) -> bool {
-        ReplaySource::llm_call_matches(&recorded_call(recorded), "guess", None, None, live, &[serde_json::json!("the oldest")])
+        ReplaySource::llm_call_matches(&recorded_call(recorded), "guess", None, None, live, &[serde_json::json!("the oldest")], None)
     }
 
     /// A retry recorded with an earlier release's words for the refusal

@@ -19,7 +19,7 @@ use corvid_types::{
     typecheck_with_models, Checked, CorvidConfig, ModelTable,
 };
 
-use corvid_ir::{lower, lower_with_modules, IrFile};
+use corvid_ir::{lower_with_modules, IrFile};
 
 use crate::diagnostic::Diagnostic;
 use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
@@ -302,8 +302,9 @@ pub(crate) fn lower_driver_file_with_notes(
             &typechecked.checked,
             modules,
             &typechecked.module_checked,
+            Some(source),
         ),
-        None => lower(file, resolved, &typechecked.checked),
+        None => corvid_ir::lower_from_source(file, resolved, &typechecked.checked, source),
     };
     ir.import_fingerprint = typechecked.import_fingerprint;
     // A native binary names the line of a run-time error from these.

@@ -135,7 +135,7 @@ fn shared_map_choice_and_closure_hold_their_captured_values() {
         span: corvid_ast::Span::new(0, 0),
     };
     let handler = Value::Closure(ClosureValue::new(
-        vec![], body, vec![(corvid_resolve::LocalId(0), choice)],
+        vec![], body, vec![(corvid_resolve::LocalId(0), choice)], None,
     ));
     let map = MapValue::new([(Value::Int(1), handler)]);
     list.push(Value::Map(map.clone()));

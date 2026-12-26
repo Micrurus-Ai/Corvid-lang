@@ -558,6 +558,7 @@ fn write_classify_trace(
             rendered: None,
             args: vec![serde_json::json!(text)],
         sampling: None,
+        output_schema: None,
         },
         TraceEvent::LlmResult {
             ts_ms: 4,

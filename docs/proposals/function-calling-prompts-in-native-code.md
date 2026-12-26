@@ -103,6 +103,26 @@ Today a durable job names a conversation partly by `format!("{:?}", f.body())`, 
 
 The identity becomes engine-neutral: each function's declared name, or the source span of a lambda, plus a hash of that declaration's source text. Both engines can compute it from what the compiler already knows. This is a change to what a saved journal is called, so [the stability promise](../stability.md) applies. A job saved by an earlier release is still read: the runtime tries the new identity first, then the old one when the caller can give it. The interpreter can give the old one, and native code has none, so only native code meets a job it cannot resume. It refuses that job by name and does not start the conversation again.
 
+#### Decided for slice 3 (2026-12-25)
+
+The IR's spans carry no file, and an imported module's spans point into its own file, so the hash cannot be taken after lowering from the root file alone. Three ways were weighed:
+
+- **(a) Lowering takes each file's source** and stores the hash on what it lowers. A module's source is already kept on its `ResolvedModule`; the root file's is passed to `lower_with_modules` by the driver, which has it.
+- (b) A driver pass after lowering that maps each declaration back to its module's source. It needs the same source, later, and a second walk that must find every lambda again.
+- (c) A hash of a canonical IR form with spans and local ids removed. No source needed, but it is a new serializer of the whole IR that must be kept in step with every IR change. That is the instability the debug text had.
+
+**(a) is built.** The rules:
+
+1. **One hash function.** `corvid_ir::source_hash(text)` is SHA-256 over the text with every `\r\n` read as `\n`, so a file checked out on Windows names its jobs as on any other system. Nothing else hashes source for this.
+2. **What is hashed.** For a declaration (`agent`, `fn`): the source text of the whole declaration, so its name, signature and body. For a lambda: its own text. The hash is stored on `IrAgent.source_hash` and on `IrExprKind::Lambda`'s `source_hash`, both `Option<String>`. Lowering without source (`corvid_ir::lower`, used by tools and tests) leaves them `None`.
+3. **The identity is the hash alone.** The declared name is in a declaration's text already. A lambda's position is left out on purpose: a line added above a lambda must not make a job ask its model again. Two functions with the same text are the same function, and the list is positional, beside the definitions the model sees, which carry the names.
+4. **Native code reads it from the names table.** Each row's JSON gains `"source"` (the hash, or `null`) and `"captures"`. The interpreter reads it from the function value: a lambda's closure carries its hash, and a declaration used as a value carries its declaration's hash.
+5. **Never a guessed name.** A function with no hash, in a durable job, refuses the prompt by name: "this function has no source to name it by in a durable job". A function that captures a value refuses as before, on both engines, in the same words.
+6. **Old names are a read fallback, on the interpreter.** The interpreter also gives the debug-text name it gave before. The journal opens under the new name. When the new name holds nothing and the old one holds turns, the conversation goes on under the old name to its end, reading and writing, so a resumed job never splits one conversation across two names.
+7. **Native code meets an old-name job by refusing it.** A turn written under the new name carries `"named": "source"` in its payload; one written under an old name, by rule 6, does not. When native code finds nothing under the new name, but the job holds a conversation turn without that mark, it refuses: "this job was saved by an earlier release; resume it on the interpreter". The check can refuse a job whose old turns belong to another prompt. That is a refusal, never a second model call.
+
+What the hash does not cover: a function the hashed function calls. Changing a helper's body does not rename a job that uses a caller of it, as the debug text did not either. It is filed on the readiness list.
+
 ### What stays refused
 
 | Refused | Why |
@@ -127,7 +147,7 @@ The identity becomes engine-neutral: each function's declared name, or the sourc
 
 1. **Lift the loop.** `converse`, `PromptFunctions` and `ConversationJournal` move to `corvid-runtime`. The interpreter calls them. No behaviour changes, and the interpreter's tests for function-calling prompts and their journal still pass. The journal's identity stays as it is in this slice. *The interpreter's side is Desktop's area: Mac asks first, and builds it only on Desktop's answer.*
 2. **Native code runs it.** The table argument, the adapters, the compiler's schema, and the refusal for a type with no native form. Proof: one test runs the program above, and one with a record argument and two functions, on the interpreter and as a built binary, against the same scripted model replies. It compares the answer, the trace's calls and the refusals: an unknown function, a repeated id, and nine calls.
-3. **The journal's engine-neutral name.** The new identity, reading old names on the interpreter. Proof: a durable job resumed on each engine makes no new model call, and a job saved under the old name resumes on the interpreter.
+3. **The journal's engine-neutral name.** The new identity, reading old names on the interpreter. Proof: a durable job started on the interpreter and resumed as a built binary makes no new model call, and the other way round; a job saved under the old name resumes on the interpreter, and is refused by name in native code.
 
 ## Out of scope
 

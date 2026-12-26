@@ -682,6 +682,9 @@ mod analyze;
 mod compose;
 mod cost;
 mod grounded;
+/// The one walk of the names a pattern binds, which the checker's rule
+/// for names read in a later `match` arm uses too.
+pub(crate) use grounded::bind_pattern_locals;
 mod method_calls;
 mod person_question;
 mod trust;

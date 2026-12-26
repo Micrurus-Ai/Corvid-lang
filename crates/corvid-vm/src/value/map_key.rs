@@ -1,6 +1,7 @@
 //! A map key: a `Value` whose hash agrees with Corvid's `==`, so a map
 //! finds a key in constant time and still finds exactly the keys `==`
-//! finds.
+//! finds. A stream's `split_by` groups by the same key, so two elements
+//! share a group exactly when their fields are `==`.
 //!
 //! Equal values hash alike:
 //!
@@ -30,6 +31,15 @@ pub(crate) struct MapKey(pub(crate) Value);
 impl PartialEq for MapKey {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
+    }
+}
+
+impl MapKey {
+    /// A key as a map, or a stream's `split_by` group, stores it: a
+    /// snapshot of a compound key, so a later change to the program's
+    /// value cannot reach inside.
+    pub(crate) fn stored(key: Value) -> MapKey {
+        MapKey(if is_compound_key(&key) { snapshot_key(&key) } else { key })
     }
 }
 

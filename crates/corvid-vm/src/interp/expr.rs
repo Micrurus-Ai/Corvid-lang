@@ -161,6 +161,19 @@ fn float_arith(op: BinaryOp, a: f64, b: f64, span: Span) -> Result<f64, InterpEr
     }
 }
 
+/// The order `list.sort()` and a stream's `ordered_by("sorted")` put
+/// values in, the one native code sorts by too (`list_order`). Values of
+/// a type with no order keep their places; the checker lets only the
+/// types `has_an_order` names reach a sort.
+pub(super) fn sort_order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => corvid_runtime::list_order::ints(*x, *y),
+        (Value::Float(x), Value::Float(y)) => corvid_runtime::list_order::floats(*x, *y),
+        (Value::String(x), Value::String(y)) => corvid_runtime::list_order::texts(x, y),
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
 fn eval_ordering(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Value, InterpError> {
     use BinaryOp::*;
     let ordering_result = |a: f64, b: f64| -> bool {
@@ -976,15 +989,7 @@ fn eval_list_method(
             Ok(Value::Nothing)
         }
         ListSort => {
-            // The order native code sorts by too (`list_order`).
-            lv.sort_in_place_by(|a, b| match (a, b) {
-                (Value::Int(x), Value::Int(y)) => corvid_runtime::list_order::ints(*x, *y),
-                (Value::Float(x), Value::Float(y)) => corvid_runtime::list_order::floats(*x, *y),
-                (Value::String(x), Value::String(y)) => corvid_runtime::list_order::texts(x, y),
-                // Mixed/unsupported elements keep their order; the
-                // checker gates sort() to Int/Float/String lists.
-                _ => std::cmp::Ordering::Equal,
-            });
+            lv.sort_in_place_by(sort_order);
             Ok(Value::Nothing)
         }
         ListJoin => {

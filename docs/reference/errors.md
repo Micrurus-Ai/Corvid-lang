@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**240 of 274** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**241 of 275** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -131,9 +131,11 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0269` | `constant evaluation` | An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range). | Yes |
 | `E0270` | `TypeErrorKind::ExternCNameTaken` | `pub extern "c" agent read(...)`: an exported agent named for a C library function, `main`, or a `corvid_` runtime entry point. Exported under that name, it would replace that function in the host's process. Rename the agent. | Yes |
 | `E0271` | `TypeErrorKind::LocalChangesTypeInBlock` | A name that held a value before an `if`, an `else`, a loop or a match arm is given a value of another type inside it. When that block does not run, or stops part way, or on the loop's next pass, the name still holds the first value, so code reading it as the new type would get the old one. Inside such a block such a name keeps its type; the new value takes a new name. Outside every block, and for a name first bound inside the block in that block's own straight-line code, binding a name again to another type is allowed, since nothing can skip the first binding. | Yes |
-| `E0272` | `TypeErrorKind::LocalTypeDependsOnArm` | A name that the arms of a `match` bind with different types (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after the `match`, or in an arm reached when an earlier arm's guard failed. There it could hold either value. Inside each arm that binds it, the name is that arm's own and has that arm's type. | Yes |
+| `E0272` | `TypeErrorKind::LocalTypeDependsOnArm` | A name that the arms of a `match` bind with different types (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after the `match`, or in a later arm when the earlier arms whose guard can fail (`Ok(v) if v > 0`) bound it with different types. There it could hold either value. Inside each arm that binds it, the name is that arm's own and has that arm's type. | Yes |
 | `E0273` | `TypeErrorKind::LocalTypeDependsOnLoopExit` | A name first bound in a loop body is read after the loop, and a `break` or `continue` in the body left it holding a value of another type than the body's end gives it. After the loop it could hold either. Bound again after the loop, it holds one type. | Yes |
+| `E0274` | `TypeErrorKind::LocalMayHaveNoValueInArm` | A `match` arm reads a name that only an earlier arm's pattern gives a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can run when that pattern did not match (with `Err(...)`), so the name would have no value. It is allowed where every value this arm takes passed through an earlier arm whose pattern binds the name and whose guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`). | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
+| `E0284` | `TypeErrorKind::ScheduleTargetNotAnAgent` | A `schedule` whose target names something other than an agent: a tool, a prompt, a calc, a type. Each run of a schedule is a job, and a job runs an agent. `what` says what the name is. | Yes |
 
 ## E03xx: Names and imports
 

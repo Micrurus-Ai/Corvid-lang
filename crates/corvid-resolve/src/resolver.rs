@@ -620,9 +620,19 @@ impl Resolver {
                     // The agent the schedule runs, bound as a call's callee
                     // is, so the analyses follow it into this file or into
                     // the module a `use` name comes from. A target that names
-                    // nothing is left unbound, as before.
+                    // nothing is refused as any unknown name is, with the
+                    // agent it is nearest to.
                     if let Some(def_id) = self.symbols.lookup_def(&schedule.target.name) {
                         self.bindings.insert(schedule.target.span, Binding::Decl(def_id));
+                    } else {
+                        let entries = self.symbols.entries();
+                        let agents = entries
+                            .iter()
+                            .filter(|entry| matches!(entry.kind, DeclKind::Agent | DeclKind::ImportedUse))
+                            .map(|entry| entry.name.as_str());
+                        let hint = corvid_ast::spelling::nearest_name(&schedule.target.name, agents)
+                            .map(|nearest| format!("did you mean `{nearest}`?"));
+                        self.undefined(&schedule.target, hint);
                     }
                     for arg in &schedule.args {
                         self.resolve_expr(arg);
@@ -1046,7 +1056,13 @@ impl Resolver {
     fn resolve_type_ref(&mut self, ty: &TypeRef) {
         match ty {
             TypeRef::Named { name, .. } => self.resolve_type_name(name),
-            TypeRef::Qualified { alias, .. } => self.resolve_ident(alias),
+            // `other.Amount`: an alias nothing declares is not reported
+            // here. The checker says "no import alias `other` in scope",
+            // which names what is wrong and where to fix it; an
+            // "undefined name" here as well told the author twice.
+            TypeRef::Qualified { alias, .. } => {
+                self.bind_name(alias);
+            }
             TypeRef::Generic { name, args, .. } => {
                 self.resolve_type_name(name);
                 // `Upload<Format>` (slice 51f): the argument is a
