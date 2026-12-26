@@ -487,8 +487,11 @@ fn typecheck_imported_modules(
     for path in modules.modules_in_import_order() {
         let Some(module) = modules.all_modules.get(&path) else { continue };
         let module_models = module_models_by_path.remove(&module.path).unwrap_or_default();
+        // A remote module (a package's file) has no folder of its own: its
+        // packages come from the program's lock and package cache.
+        let lock_from = if corvid_resolve::remote_import_url(&module.path).is_some() { root_path } else { &module.path };
         let (mut module_resolution, load_errors, _) =
-            resolve_module_graph(&module.file, &module.path, open_source);
+            crate::modules::resolve_module_graph_in_program(&module.file, &module.path, lock_from, open_source);
         module_resolution.record_method_calls(&method_calls);
         // The root walk already reported load errors throughout the graph.
         // This walk gives the child its own alias scope.

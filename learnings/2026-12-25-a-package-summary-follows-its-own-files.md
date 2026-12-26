@@ -29,4 +29,4 @@ How a package of several files works:
 Not covered yet:
 
 - A package cannot depend on another package.
-- Only a package's entry file is kept in the project's package cache; with a registry served over HTTP(S), a build with `CORVID_OFFLINE=1` cannot load the files beside it.
+- `corvid build --target web` bundles only a package's entry file. (Every file of a package is kept in the project's package cache since [a package of several files builds offline](2026-12-25-a-package-of-several-files-builds-offline.md).)
