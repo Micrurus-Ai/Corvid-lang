@@ -71,6 +71,12 @@ pub fn for_each_local_mut(stmt: &mut IrStmt, visit: &mut dyn FnMut(&mut LocalId)
     }
 }
 
+/// Call `visit` on every local slot in `expr`, as [`for_each_local_mut`]
+/// visits a statement's.
+pub fn for_each_local_in_expr_mut(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut LocalId)) {
+    visit_expr(expr, visit);
+}
+
 fn visit_block(block: &mut IrBlock, visit: &mut dyn FnMut(&mut LocalId)) {
     for stmt in &mut block.stmts {
         for_each_local_mut(stmt, visit);

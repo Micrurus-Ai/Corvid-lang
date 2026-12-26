@@ -2,7 +2,7 @@
 //! (`docs/proposals/run-receipts-on-a-built-server.md`): the generated
 //! module, filled from the runtime's own words, and the route it adds.
 
-use corvid_runtime::{ffi_bridge, kept_answer, run_receipts};
+use corvid_runtime::{ffi_bridge, kept_answer, run_receipts, streamed_result};
 
 /// The words around the size in `kept_answer::answer_not_kept`, so the
 /// generated server says it in the runtime's words.
@@ -29,6 +29,12 @@ pub(super) fn render_module() -> String {
         ("__CANCEL_LINE__", format!("{:?}", run_receipts::CANCEL_LINE)),
         ("__CANCELLED_STATUS__", run_receipts::CANCELLED_STATUS.to_string()),
         ("__CANCELLED_RESULT__", format!("{:?}", run_receipts::cancelled_result().to_string())),
+        ("__STREAM_CHUNK__", format!("{:?}", corvid_runtime::route_stream_events::CHUNK)),
+        ("__STREAM_COMPLETED__", format!("{:?}", corvid_runtime::route_stream_events::COMPLETED)),
+        ("__STREAM_FAILED__", format!("{:?}", corvid_runtime::route_stream_events::FAILED)),
+        ("__ITEMS_KEPT_LIMIT_BYTES__", streamed_result::ITEMS_KEPT_LIMIT_BYTES.to_string()),
+        ("__ITEMS_NOT_KEPT__", format!("{:?}", streamed_result::ITEMS_NOT_KEPT)),
+        ("__STREAM_ENDED_UNSAID__", format!("{:?}", streamed_result::STREAM_ENDED_UNSAID)),
     ];
     let mut module = include_str!("run_receipts_template.rs").to_string();
     for (name, value) in filled {

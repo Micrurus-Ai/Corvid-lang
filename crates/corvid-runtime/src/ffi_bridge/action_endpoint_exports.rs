@@ -612,11 +612,6 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         };
         // A receipt answered once per `Idempotency-Key` is not built here
         // yet: the store keeps a call's final answer, not its receipt.
-        // A streamed action's run ends with its stream, which a built
-        // server's runs do not follow yet.
-        if entry.stream {
-            not_built("run_receipts_not_built", "a built server gives a run receipt (`Prefer: respond-async`), but not yet for an action that answers a stream, which is given under `corvid serve` only for now");
-        }
         if call.head.idempotency_key.is_some() {
             not_built("run_receipts_not_built", "a built server gives a run receipt (`Prefer: respond-async`), but not yet for a call that carries an `Idempotency-Key`, which is given under `corvid serve` only for now");
         }
@@ -860,7 +855,11 @@ pub(super) fn answers_a_stream() {
 /// The action's stream ended `ended` after `items_sent` items: its call's
 /// record says so, by the store's one rule ([`Execution::streamed`]).
 pub(super) fn stream_ended(ended: &crate::activity::StreamEnded, items_sent: u64) {
-    end_activity(|| Execution::streamed(ended, items_sent, now_ms()));
+    // A stream its run's person stopped part-way is recorded as their stop,
+    // with the items sent, never as the failure it surfaced as, by the rule
+    // `corvid serve` records it by.
+    let cancel_requested = super::run_progress_exports::cancel_requested();
+    end_activity(|| Execution::stream_ended(ended, items_sent, cancel_requested, now_ms()));
 }
 
 /// Tell the server the answer is a returned error, answered `error_status`

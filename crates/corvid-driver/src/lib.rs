@@ -147,7 +147,7 @@ pub use pipeline::{
     compile, compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config,
     compile_to_ir, compile_to_ir_with_config,
     analyze_with_config_at_path, analyze_with_open_sources, compile_checked_at_path, compile_to_ir_with_config_at_path, compile_with_config,
-    compile_program_at_path, compile_to_ir_for_replay_at_path, python_files_imported_by, CompileResult, CompiledProgram,
+    compile_program_at_path, compile_to_ir_for_replay_at_path, python_files_imported_by, python_project_root, CompileResult, CompiledProgram,
 };
 pub(crate) use pipeline::{lower_driver_file_with_notes, program_warnings, typecheck_driver_file, PythonFiles};
 pub use replay::{
@@ -160,7 +160,7 @@ pub use build::{
     build_catalog_descriptor_for_source, build_job_runner_to_disk, declared_tables, build_native_to_disk, build_target_to_disk,
     build_server_to_disk, server_build_toolchain_status, SERVER_BUILD_NEEDS_RUST, build_wasm_to_disk, build_wasm_with_component_locations, component_location, wasm_output_dir_for, AbiBuildOutput,
     BuildTarget, NativeBuildOutput, ServerBuildOutput, SigningRequest, TargetBuildOutput,
-    WasmBuildOutput,
+    WasmBuildOutput, PythonNeeds,
 };
 pub use diagnostic::{summarize_diagnostics, Diagnostic};
 pub use law::{
