@@ -296,6 +296,12 @@ pub struct HttpConfig {
     /// (private / loopback / link-local) runs regardless and
     /// rejects RFC1918 + 127.0.0.0/8 + 169.254.0.0/16 unilaterally.
     pub allow: Vec<String>,
+    /// The certificate authorities outgoing HTTPS trusts besides the
+    /// built-in web roots: PEM files, relative to the directory holding
+    /// `corvid.toml` or absolute. Empty means the built-in roots only;
+    /// nothing else (no `SSL_CERT_FILE`, no system store) is ever read.
+    /// Loaded and checked by `corvid_runtime::http_trust::HttpTrust`.
+    pub trust: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

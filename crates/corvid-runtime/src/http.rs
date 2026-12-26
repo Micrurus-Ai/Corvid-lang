@@ -288,6 +288,13 @@ impl HttpClient {
         }
     }
 
+    /// The transport a runtime uses: the built-in web roots and the
+    /// certificate authorities `[http] trust` names. Both engines make
+    /// their client here, from `RuntimeBuilder::build`.
+    pub fn trusting(trust: &crate::http_trust::HttpTrust) -> Self {
+        Self::with_reqwest_builder(trust.apply(reqwest::Client::builder()))
+    }
+
     /// Install the project's egress policy, used for redirects under
     /// `redirects: allowed_hosts`. Called by `RuntimeBuilder::build`.
     pub fn set_egress_policy(&mut self, policy: HttpEgressPolicy) {
@@ -519,7 +526,12 @@ impl HttpClient {
             let response = match builder.send().await {
                 Ok(response) => response,
                 Err(err) => {
-                    let failure = AttemptFailure::transient(err.to_string());
+                    // A certificate no trusted authority signed fails the
+                    // same way on every try, so it is not retried.
+                    let failure = match crate::http_trust::refused_certificate(&err, method.as_str(), &url) {
+                        Some(message) => AttemptFailure::refused(message),
+                        None => AttemptFailure::transient(err.to_string()),
+                    };
                     exchange.finish(None, &[], 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
                     return Err(failure);
                 }
