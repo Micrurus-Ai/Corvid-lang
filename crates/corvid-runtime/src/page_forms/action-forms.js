@@ -120,10 +120,12 @@ async function submit(form, button, destination, region, status, output, agentIn
             status.textContent = response.corvidFormError;
             return status.textContent;
         }
-        // An action that ran and returned an error answers 409 or 422 with the
-        // page that says so; that page is read below, as a success's is.
-        const returnedError = (response.status === 409 || response.status === 422) &&
-            response.headers.get("Content-Type")?.split(";")[0] === "text/html";
+        // An action that ran and returned an error answers with the page
+        // that says so, under whatever status its error's case names; the
+        // page is marked, and read below as a success's is.
+        const returnedError = !response.ok && response.headers.get("Content-Type")?.split(";")[0] === "text/html" &&
+            new DOMParser().parseFromString(await response.clone().text(), "text/html")
+                .querySelector("[data-corvid-returned-error]") !== null;
         if (!response.ok && !returnedError) {
             status.textContent = response.status === 403 ? "Permission denied. Check your access." :
                 response.status === 401 ? "Sign in to continue." : "Request failed. Try again.";

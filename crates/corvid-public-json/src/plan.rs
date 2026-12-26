@@ -444,7 +444,15 @@ fn write_decl(decl: &IrType) -> Result<J, String> {
     let variants = decl
         .variants
         .iter()
-        .map(|variant| Ok(json!({ "name": variant.name, "fields": write_fields(&variant.fields)? })))
+        .map(|variant| {
+            let mut written = json!({ "name": variant.name, "fields": write_fields(&variant.fields)? });
+            // Written only when a case names a status, so a program that
+            // marks none writes the plan it wrote before.
+            if let Some(status) = variant.status {
+                written["status"] = json!(status);
+            }
+            Ok(written)
+        })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(json!({ "id": decl.id.0, "name": decl.name, "fields": write_fields(&decl.fields)?, "variants": variants }))
 }
@@ -457,6 +465,12 @@ fn read_decl(json: &J) -> Result<IrType, String> {
             Ok(IrEnumVariant {
                 name: text(variant, "name")?.to_string(),
                 fields: read_fields(member(variant, "fields")?)?,
+                status: match variant.get("status") {
+                    None => None,
+                    Some(status) => Some(
+                        status.as_u64().and_then(|status| u16::try_from(status).ok()).ok_or("a case's `status` is not a status")?,
+                    ),
+                },
                 span,
             })
         })

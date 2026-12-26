@@ -428,6 +428,10 @@ pub struct IrType {
 pub struct IrEnumVariant {
     pub name: String,
     pub fields: Vec<IrField>,
+    /// The status a returned error of this case is answered with, from
+    /// `@status(code)`; `None` when the case names none. The checker has
+    /// refused any status a case may not name.
+    pub status: Option<u16>,
     pub span: Span,
 }
 

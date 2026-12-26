@@ -43,7 +43,7 @@ impl Runtime {
         name: &str,
         args: Vec<serde_json::Value>,
     ) -> Result<serde_json::Value, RuntimeError> {
-        self.dispatch_tool(name, args, None, None).await
+        self.dispatch_tool(name, args, None).await
     }
 
     /// Call a tool whose declared parameters hold a `Secret`. `args` is
@@ -57,26 +57,13 @@ impl Runtime {
         args: Vec<serde_json::Value>,
         revealed: crate::RevealedToolArguments,
     ) -> Result<serde_json::Value, RuntimeError> {
-        self.dispatch_tool(name, args, None, Some(revealed)).await
-    }
-
-    /// Call an imported Python tool. `revealed` is set when its declared
-    /// parameters hold a `Secret`, as for [`Self::call_tool_revealing_secrets`].
-    pub async fn call_imported_python(
-        &self,
-        call: crate::ImportedPython<'_>,
-        args: Vec<serde_json::Value>,
-        revealed: Option<crate::RevealedToolArguments>,
-    ) -> Result<serde_json::Value, RuntimeError> {
-        let name = format!("python:{}.{}", call.module, call.member);
-        self.dispatch_tool(&name, args, Some(call), revealed).await
+        self.dispatch_tool(name, args, Some(revealed)).await
     }
 
     async fn dispatch_tool(
         &self,
         name: &str,
         args: Vec<serde_json::Value>,
-        python: Option<crate::ImportedPython<'_>>,
         revealed: Option<crate::RevealedToolArguments>,
     ) -> Result<serde_json::Value, RuntimeError> {
         // `args` is what every record of the call holds; the
@@ -143,34 +130,11 @@ impl Runtime {
             super::crypto_tools::random_token(implementation_args)
         } else if let Some(replay) = self.replay_source()? {
             replay.replay_tool_call(name, &args)
-        } else if let Some(call) = python {
-            #[cfg(feature = "python")]
-            {
-                let policy = crate::PythonSandboxProfile::new(call.effects.iter().cloned());
-                let module = call.module.to_owned();
-                let member = call.member.to_owned();
-                let file = call.file.map(std::path::Path::to_path_buf);
-                let args = implementation_args.to_vec();
-                let called = tokio::task::spawn_blocking(move || {
-                    crate::PythonRuntime::new().call(&module, file.as_deref(), &member, &args, &policy, true)
-                }).await.map_err(|e| RuntimeError::ToolFailed { tool: name.into(), message: e.to_string() })?;
-                match called {
-                    Ok(Ok(value)) => Ok(call.returns.answer(value)),
-                    // The program receives these words, so a secret the
-                    // function was given is taken out of them, as it is
-                    // from a failure.
-                    Ok(Err(raised)) if call.returns == crate::PythonReturns::ResultWithText => {
-                        let line = revealed.as_ref().map_or(raised.line.clone(), |revealed| revealed.scrub_text(&raised.line));
-                        Ok(serde_json::json!({ "tag": "err", "err": line }))
-                    }
-                    Ok(Err(raised)) => Err(raised.failure),
-                    Err(failure) => Err(failure),
-                }
-            }
-            #[cfg(not(feature = "python"))]
-            {
-                let _ = call;
-                Err(RuntimeError::ToolFailed { tool: name.into(), message: "this runtime was built without Python support".into() })
+        } else if crate::python_calls::is_python_call(name) {
+            // An imported Python function, the one path both engines take.
+            match self.python_call(name) {
+                Some(spec) => self.dispatch_python_call(name, spec, implementation_args, revealed.as_ref()).await,
+                None => Err(super::python_dispatch::not_installed(name)),
             }
         } else if is_stdlib_cache_tool(name) {
             self.dispatch_stdlib_cache_tool(name, implementation_args)
@@ -2364,9 +2328,14 @@ pub fn is_mcp_call_tool(name: &str) -> bool {
 /// `hash_password(secret, cost)`, whose secret argument the runtime call
 /// records as `<redacted>` and reveals only to the implementation.
 /// `mcp_call` is on the list: native code asks the same approval and
-/// reaches the same servers through this dispatch.
+/// reaches the same servers through this dispatch. So is every call to an
+/// imported Python function (`python:<module>.<function>`): the runtime
+/// makes it from its installed spec, so no host links a `#[tool]` for it,
+/// and native lowering, the native ability scan and the job workers all
+/// treat it as runtime-owned through this one rule.
 pub fn is_native_runtime_tool(name: &str) -> bool {
-    is_stdlib_time_tool(name)
+    crate::python_calls::is_python_call(name)
+        || is_stdlib_time_tool(name)
         || is_mcp_call_tool(name)
         || is_stdlib_random_tool(name)
         || super::uuid::is_uuid_tool(name)

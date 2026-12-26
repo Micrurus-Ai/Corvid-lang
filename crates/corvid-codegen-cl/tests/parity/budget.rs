@@ -8,7 +8,7 @@
 //! and a thousand out, at $150 a million each way, so $0.30 a call.
 
 use super::{ir_of, native_command, test_tools_lib_path};
-use corvid_codegen_cl::build_native_to_disk;
+use super::build_native_to_disk;
 
 const PROMPT: &str = "model priced:\n    input_cost_per_million: $150\n    output_cost_per_million: $150\n\n\
                       prompt answer(q: String) -> String:\n    \"Answer {q}.\"\n\n";

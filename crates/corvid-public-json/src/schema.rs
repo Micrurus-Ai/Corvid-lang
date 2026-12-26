@@ -194,7 +194,7 @@ mod tests {
         let option = |name: &str, data: bool| IrEnumVariant {
             name: name.into(),
             fields: if data { vec![IrField { name: "to".into(), ty: Type::Int, refinement: None, json_key: None, label: None, span }] } else { vec![] },
-            span,
+            status: None, span,
         };
         let choice = |variants: Vec<IrEnumVariant>| IrType { id: DefId(1), name: "Course".into(), fields: vec![], variants, span };
         let schema_of = |ty: &IrType| {

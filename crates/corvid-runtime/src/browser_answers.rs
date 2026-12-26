@@ -318,6 +318,11 @@ pub fn returned_error_detail(json: &serde_json::Value) -> String {
     }
 }
 
+/// The attribute on the page that says an action ran and returned its
+/// error. The forms script reads it, not the status, which may be any a
+/// case of the error names (`@status(404)`).
+pub const RETURNED_ERROR_MARK: &str = "data-corvid-returned-error";
+
 /// What a browser's form posted to `action` is answered: the action
 /// answered `status` with the JSON body `json`, and `returned_error` says
 /// whether that answer is a declared error it returned. A run that
@@ -340,7 +345,12 @@ pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, return
     let name = crate::readable_label::readable_label(action);
     let mut steps: Vec<(String, String)> = Vec::new();
     let (heading, detail) = if returned_error {
-        (format!("{name} returned an error"), returned_error_detail(&json))
+        // Marked, so the forms script reads it as the action's own answer
+        // whatever status its error's case names, never as the server's
+        // refusal (`RETURNED_ERROR_MARK`).
+        let page = page_with_steps(&format!("{name} returned an error"), &returned_error_detail(&json), &[], Some(&back))
+            .replacen("<main>", &format!("<main {RETURNED_ERROR_MARK}>"), 1);
+        return BrowserAnswer { status, location: None, page: Some(page) };
     } else if status == 202 {
         return sent_for_approval(&json, &name, back);
     } else if status == 401 {
@@ -663,6 +673,17 @@ mod tests {
     fn a_failure_page_for_a_returned_error_says_the_error() {
         let page = failure_page(422, &serde_json::json!({ "tag": "err", "err": "too much <for now>" }), true, &[], Some("/"), None);
         assert!(page.contains("<h1>Unprocessable Entity</h1>") && page.contains("too much &lt;for now&gt;"), "{page}");
+    }
+
+    /// The page for an error the action returned carries the mark the forms
+    /// script reads, under a status its case named; a refusal's does not.
+    #[test]
+    fn a_returned_errors_page_carries_its_mark_whatever_its_status() {
+        let facts = ActionFacts { permissions: &[], ways: &[] };
+        let returned = action_form(503, || serde_json::json!({ "tag": "err", "err": { "tag": "variant", "variant": "BoardOffline" } }), true, "move_card", "/".into(), &facts);
+        assert!(returned.page.as_deref().is_some_and(|page| page.contains(&format!("<main {RETURNED_ERROR_MARK}>"))), "{returned:?}");
+        let refused = action_form(422, || serde_json::json!({ "error": "bad_input" }), false, "move_card", "/".into(), &facts);
+        assert!(!refused.page.as_deref().unwrap_or_default().contains(RETURNED_ERROR_MARK), "{refused:?}");
     }
 
     #[test]

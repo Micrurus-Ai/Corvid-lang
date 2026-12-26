@@ -584,7 +584,10 @@ fn interpreter_only_standard_tool(name: &str) -> Option<NotNativeReason> {
     Some(NotNativeReason::StandardToolNotNative { name: name.to_string(), module })
 }
 
-pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
+/// [`native_ability`], for a program built with a compiled tools library
+/// (`corvid build --with-tools-lib`) when `has_tools_lib` is true: a call
+/// to a `#[tool]` the library may hold is then not a refusal.
+pub fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
     scan_program(ir, has_tools_lib, &RefusalPlace::default(), false)
 }
 

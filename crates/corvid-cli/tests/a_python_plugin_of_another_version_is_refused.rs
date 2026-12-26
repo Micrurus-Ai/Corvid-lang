@@ -52,6 +52,10 @@ fn refusal(corvid: &Path, dir: &Path, plugin: Option<&Path>) -> String {
     let said = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
     assert_eq!(output.status.code(), Some(1), "a refusal, not a crash: {said}");
     assert!(said.contains("is from another version of Corvid: it speaks plugin version 2, and this `corvid` needs version "), "{said}");
+    // The refusal is the last thing said: nothing crashed on the way out.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let after: Vec<&str> = stderr.lines().skip_while(|line| !line.contains("is from another version of Corvid")).skip(1).filter(|line| !line.trim().is_empty()).collect();
+    assert!(after.is_empty(), "nothing after the refusal: {stderr}");
     said
 }
 
