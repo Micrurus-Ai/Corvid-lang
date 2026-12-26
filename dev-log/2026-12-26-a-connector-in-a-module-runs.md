@@ -37,8 +37,18 @@ No change in `corvid-codegen-cl` or `ffi_bridge` was needed: codegen embeds `con
 
 ## Tested
 
-(filled below)
+In WSL, against the shared target:
+
+- `crates/corvid-cli/tests/a_connector_in_a_module_runs_alike_on_both_engines.rs`: a project whose module declares a connector and a public agent calling it runs under `corvid run` on the interpreter and with `--target native` (the test checks the build did not fall back to the interpreter); both print `200 <p>ok</p>` and send the loopback provider the same one request, `GET http://api.example.com/status HTTP/1.1`. `test result: ok. 1 passed` (546 s, most of it the native build).
+- `crates/corvid-driver/tests/connectors_across_modules.rs`: the module's connector is in the program's IR and the runtime's specs; four clash cases give E0345 (two connectors, two operations, a module operation against a root tool, a module tool against a module operation); a module imported by two files is no clash. `test result: ok. 6 passed`. With the one line in `lower.rs` taken out, `a_modules_connector_is_in_the_program_that_runs` fails (`test result: FAILED. 5 passed; 1 failed`), so it holds the fix. The clash cases did not exist before this change.
+- `corvid-driver --lib error_reference` (7 tests) after regenerating `docs/reference/errors.md` with `CORVID_UPDATE_SNAPSHOTS=1`, then again without it.
+- Existing connector tests in `corvid-driver`: `connector_any_host` (8), `connector_modes` (12), `connector_responses` (4), `connector_json_bodies` (7), `connector_secret_names` (1), `connector_contract_sync` (2), `embeddings_across_modules` (4), `book_snippets_compile` (7): all pass.
+- `cargo check --workspace --tests`: finished; its two warnings are in files this change does not touch.
+- `corvid check` on the examples that declare connectors (`code_maintenance_agent`, `customer_support_agent`, `finance_operations_agent`, `personal_executive_agent`, `personal_knowledge_agent`, `orders_api`): no errors, no E0345.
 
 ## Not tested
 
-(filled below)
+- The native connector tests (`corvid-driver/tests/native_connectors.rs`, `corvid-cli/tests/native_connectors_run.rs`, the two-server route test) were not run here; CI runs them under `full-ci`.
+- `connector_user_credentials` printed no result line in the local run and was not looked into.
+- A module connector with `real` credentials (`secret(...)`) or in `replay` mode was not run; both read `ir.connectors`, which now holds it, but no test shows it.
+- `corvid serve` and a built server with a module connector were not run.
