@@ -483,6 +483,10 @@ pub enum TypeErrorKind {
     /// type, which promises it does not, is required: passed to an agent or
     /// `calc`, kept in a field, or returned.
     FunctionValueHasEffects { expected: String, context: String, what: Option<String> },
+    /// A case of an error type written with `@status(code)` naming a
+    /// status a returned error cannot be answered with: one below `400`,
+    /// above `599`, or `401` or `407`.
+    VariantStatusNotAllowed { type_name: String, variant: String, status: u64 },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -1127,6 +1131,7 @@ impl TypeErrorKind {
             Self::ShowEachNeedsView { .. } => "E0746",
             Self::PersonQuestionWithNoOneToAnswer { .. } => "E0747",
             Self::FunctionValueHasEffects { .. } => "E0748",
+            Self::VariantStatusNotAllowed { .. } => "E0749",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1628,6 +1633,14 @@ impl TypeErrorKind {
                     "a job has no person waiting on it"
                 };
                 format!("{entry} asks a person at the terminal ({path}), and no one can answer: {why}")
+            }
+            Self::VariantStatusNotAllowed { type_name, variant, status } => {
+                let why = match status {
+                    401 | 407 => "it needs a challenge header the program does not write, and signing in is answered by the server's own `identity` handling",
+                    100..=399 => "a returned error is a request that ran and was refused, so it is never answered as a success or a redirect",
+                    _ => "it is not a status an error can be answered with",
+                };
+                format!("`{type_name}.{variant}` is answered with `{status}`, which a returned error cannot be: {why}")
             }
             Self::FunctionValueHasEffects { expected, context, what } => {
                 let place = if context.is_empty() { String::new() } else { format!(" in {context}") };
@@ -2701,6 +2714,9 @@ impl TypeErrorKind {
             ),
             Self::PersonQuestionWithNoOneToAnswer { served: false, .. } => Some(
                 "give the job the answer as an argument in its `schedule` line, or let a person give it through an action that takes it as an input. `ask` and `choose` are for a program run at a terminal with `corvid run`".into(),
+            ),
+            Self::VariantStatusNotAllowed { .. } => Some(
+                "name a status from 400 to 599, other than 401 and 407, such as `@status(404)` for a case meaning not found, or remove `@status` so the case is answered with 422".into(),
             ),
             Self::FunctionValueHasEffects { .. } => Some(
                 "make the call where the function would be passed and pass its result, or make it in the agent that receives the function, where its effects count toward that agent's limits. A lambda that makes calls may be given to a built-in method such as `map`, or to an agent with no limits of its own, or kept in a local in the body that wrote it, since its calls count where it is written. A function type cannot yet say what its value may do".into(),

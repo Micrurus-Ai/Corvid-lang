@@ -1,4 +1,5 @@
 import { withCsrf } from "./csrf.js";
+import { isReturnedError } from "./returned-error.js";
 
 // The signed-in person's activity (agent activity AA-3): what was done in
 // their name, by them or by an assistant, read from `GET /__activity`.
@@ -221,6 +222,11 @@ async function decide(control) {
         body: "{}"
     });
     const what = humanize(record.action);
+    // An action the confirmation ran may return its error under any status
+    // its case names, a 404 too, so the body is read before the server's
+    // own refusals are told by their status.
+    const reply = await response.clone().json().catch(() => undefined);
+    if (decision === "confirm" && isReturnedError(reply)) return what + " confirmed, but it was not done: " + errorText(reply.err) + ".";
     if (response.status === 401) return "Sign in to decide this.";
     if (response.status === 403) return "Permission denied.";
     if (response.status === 404) return "That request was already decided.";
@@ -235,14 +241,10 @@ async function decide(control) {
         return response.ok ? what + " undone." : "Undo failed.";
     }
     if (decision === "decline") return response.ok ? what + " declined." : "Decline failed.";
-    // An action that ran and returned its error answers 409 or 422 with that
-    // error, read below as a success is, so the reason is shown.
-    if (!response.ok && response.status !== 409 && response.status !== 422) return "Confirm failed.";
+    if (!response.ok) return "Confirm failed.";
     // A confirmation is the person's; a reviewer's approval is separate and
     // may still be needed (202 with the queued approval).
     if (response.status === 202) return what + " confirmed. It now waits for a reviewer's approval.";
-    const reply = await response.json().catch(() => ({}));
-    if (reply.tag === "err") return what + " confirmed, but it failed: " + errorText(reply.err) + ".";
     return what + " confirmed and done.";
 }
 

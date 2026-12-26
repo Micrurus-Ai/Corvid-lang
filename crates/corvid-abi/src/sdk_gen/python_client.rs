@@ -159,6 +159,21 @@ server board:
         assert!(call("/spend/{amount}").ends_with(", returned_error_status=422)"), "{client}");
         assert!(!call("/actions/ping").contains("returned_error_status"), "{client}");
     }
+
+    #[test]
+    fn a_call_whose_error_cases_name_their_statuses_names_each() {
+        let mut contract = contract_for(
+            r#"action lend(days: Int) -> Result<Int, String> requires anyone:
+    return Err("too long")
+
+traces: none
+"#,
+        );
+        contract.actions[0].returned_error_status_by_case = Some(std::collections::BTreeMap::from([("NotFound".to_string(), 404)]));
+        let client = emit(&contract).unwrap();
+        let call = client.lines().find(|line| line.contains("self._call(") && line.contains("/actions/lend")).unwrap_or_default();
+        assert!(call.ends_with(", returned_error_status=(404, 422))"), "{client}");
+    }
 }
 
 fn route_method(route: &ContractRoute, name: &str) -> String {
@@ -196,7 +211,7 @@ fn route_method(route: &ContractRoute, name: &str) -> String {
         args.push(format!("body: {ty}"));
         call.push_str(&format!(", body={value}, media={media:?}"));
     }
-    call.push_str(&returned_error(route.returned_error_status));
+    call.push_str(&returned_error(route.returned_error_status, route.returned_error_status_by_case.as_ref()));
     method(
         name,
         args,
@@ -209,8 +224,15 @@ fn route_method(route: &ContractRoute, name: &str) -> String {
 
 /// The status a returned `Err` is answered with, from the contract, as the
 /// call's argument: that answer is read as the typed `Err`.
-fn returned_error(status: Option<u16>) -> String {
-    status.map(|status| format!(", returned_error_status={status}")).unwrap_or_default()
+/// The statuses a returned `Err` is answered with, as the client is given
+/// them: one number when there is one, so a program that names no case's
+/// status is generated as before, or a tuple when a case names its own.
+fn returned_error(status: Option<u16>, by_case: Option<&std::collections::BTreeMap<String, u16>>) -> String {
+    match crate::action_status::listed_statuses(status, by_case).as_slice() {
+        [] => String::new(),
+        [one] => format!(", returned_error_status={one}"),
+        many => format!(", returned_error_status=({})", many.iter().map(u16::to_string).collect::<Vec<_>>().join(", ")),
+    }
 }
 
 fn action_method(action: &ContractAction, name: &str) -> String {
@@ -238,7 +260,7 @@ fn action_method(action: &ContractAction, name: &str) -> String {
         "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}{}",
         action.path(),
         callable.output_type,
-        returned_error(action.returned_error_status)
+        returned_error(action.returned_error_status, action.returned_error_status_by_case.as_ref())
     );
     let reply = callable.capabilities.streaming.then_some(STREAM);
     method(
