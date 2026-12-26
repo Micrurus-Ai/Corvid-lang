@@ -47,8 +47,8 @@ pub enum TypeErrorKind {
 
     /// A name is read where some path to the read gave it no value: it is
     /// bound in only one side of an `if`, in only some arms of a `match`,
-    /// only in a loop body (which may run zero times), or only before a
-    /// `break` out of a `while true` loop. `path` says which path leaves it
+    /// only in a loop body (which may run zero times), or in a `while true`
+    /// loop only on some paths to a `break`. `path` says which path leaves it
     /// without one, and `before` what to give it a value before. A branch
     /// that ends with `return`, `break` or `continue` does not count, since
     /// nothing after it runs on that path.
