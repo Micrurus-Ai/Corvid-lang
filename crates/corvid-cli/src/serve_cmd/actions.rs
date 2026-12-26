@@ -403,7 +403,7 @@ async fn settled(ran: Ran) -> JobRun {
             }
             drop(events);
             let heard = std::mem::replace(&mut *heard.lock().unwrap(), StreamHeard { kept: StreamedResult::new(), ended: None });
-            let (end, items_sent) = heard.ended.unwrap_or((StreamEnded::Failed { detail: "the stream ended without saying how".into() }, 0));
+            let (end, items_sent) = heard.ended.unwrap_or((StreamEnded::Failed { detail: corvid_runtime::streamed_result::STREAM_ENDED_UNSAID.into() }, 0));
             let ended = end.run_state();
             parts.headers.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/json"));
             parts.headers.remove(axum::http::header::CONTENT_LENGTH);

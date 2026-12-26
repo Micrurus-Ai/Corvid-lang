@@ -518,6 +518,12 @@ impl ArmSlots {
         self.held.as_ref().is_some_and(Held::cancelled)
     }
 
+    /// What the arm's gate stopped it with, when it ended unwinding a
+    /// cancellation: what was not done, and why.
+    pub(crate) fn cancellation(&self) -> Option<&str> {
+        self.held.as_ref().filter(|held| held.cancelled()).map(|held| held.message.as_str())
+    }
+
     /// Takes the outage the arm ended unwinding, whole, so its group can
     /// raise it in the code that started the group. A cancellation is not
     /// one and stays.

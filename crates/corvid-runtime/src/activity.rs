@@ -138,6 +138,13 @@ pub const CALLER_LEFT: &str = "the caller left before the stream ended";
 pub const PERSON_STOPPED: &str = "the person who started the run stopped it";
 
 impl StreamEnded {
+    /// Whether a stream that ended so was stopped by the person who started
+    /// its run: they asked (`cancel_requested`), and it did not complete
+    /// first. The one rule both servers record and log by.
+    pub fn stopped_by_person(&self, cancel_requested: bool) -> bool {
+        cancel_requested && *self != StreamEnded::Completed
+    }
+
     /// The state a run of an action that answered this stream ends in: the
     /// same end its record has ([`Execution::streamed`]), in a run's words.
     /// Both servers end a streamed run through this.
@@ -180,6 +187,18 @@ impl Execution {
     /// (cancel a run CR-1): not a failure, and what it did before is kept.
     pub fn stopped_by_person(at_ms: u64) -> Self {
         Execution::Cancelled { at_ms, reason: PERSON_STOPPED.into(), items_sent: None }
+    }
+
+    /// The record of a call whose stream ended `ended` after `items_sent`
+    /// items, its person having asked to cancel its run or not: cancelled
+    /// by them when they stopped it ([`StreamEnded::stopped_by_person`]),
+    /// and otherwise as the stream ended. Both servers record it so.
+    pub fn stream_ended(ended: &StreamEnded, items_sent: u64, cancel_requested: bool, at_ms: u64) -> Self {
+        if ended.stopped_by_person(cancel_requested) {
+            Execution::stream_stopped_by_person(items_sent, at_ms)
+        } else {
+            Execution::streamed(ended, items_sent, at_ms)
+        }
     }
 
     /// A run whose stream the person who started it cancelled after

@@ -64,12 +64,22 @@ pub(crate) struct GeneratorStream {
     /// What the body had spent when it was last charged to its reader.
     charged: crate::observation_handles::Spend,
     handle: tokio::runtime::Handle,
+    /// Whether the stream is being let go: its body unwinds from its own
+    /// cancellation, which is never raised in its reader.
+    letting_go: bool,
 }
 
 impl GeneratorStream {
-    /// A stream whose items `body` yields, the body not started yet.
+    /// A stream whose items `body` yields, the body not started yet. The
+    /// body runs inside the gate of the code that opened the stream: a run
+    /// its person cancels, or an arm its group cancels, stops the stream's
+    /// next call as it stops its own, as on the interpreter.
     pub(crate) fn new(handle: tokio::runtime::Handle, counted: bool, body: impl FnOnce() + 'static) -> Self {
-        Self { body: Some(Arm::new(ArmBody::new(body))), item: Rc::new(Cell::new(None)), counted, charged: Default::default(), handle }
+        let body = match super::arm_scheduler::current_gate() {
+            Some(gate) => ArmBody::new(body).with_gate(gate),
+            None => ArmBody::new(body),
+        };
+        Self { body: Some(Arm::new(body)), item: Rc::new(Cell::new(None)), counted, charged: Default::default(), handle, letting_go: false }
     }
 
     /// Runs the body from where it is suspended, with `input`, until it
@@ -103,6 +113,14 @@ impl GeneratorStream {
                 }
                 CoroutineResult::Return(()) => {
                     let mut ended = self.body.take().expect("a body that returned exists");
+                    // A body its gate stopped at a call (its run's person
+                    // cancelled, or its arm's group did) stops its reader
+                    // there too, as the call would have outside the stream:
+                    // the stream did not complete.
+                    if let Some(stopped) = ended.stopped().filter(|_| !self.letting_go) {
+                        super::arm_scheduler::stop_call(stopped);
+                        return Step::Failed;
+                    }
                     // Its spend was charged as it resumed.
                     let (failure, _) = ended.ended();
                     return match failure {
@@ -132,6 +150,7 @@ impl Drop for GeneratorStream {
         // ordinary returns, and the cancellation is the body's own, never
         // raised in its reader.
         let outer = super::outage::swap_arm_slots(super::outage::ArmSlots::inherited());
+        self.letting_go = true;
         let mut input: Answer = Box::new(Cancel);
         loop {
             match self.drive(input) {
