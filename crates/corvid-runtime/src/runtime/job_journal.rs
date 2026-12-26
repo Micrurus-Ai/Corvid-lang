@@ -8,7 +8,7 @@
 //! before it in this attempt (`call/<kind>/<fingerprint>/<occurrence>`), so
 //! a reordering of other calls does not move it. Two layers never journal
 //! one call: a function-calling prompt journals its own turns and functions
-//! (`interp/prompt/journal.rs`), and runs the functions inside
+//! (`crate::prompt_functions`), and runs the functions inside
 //! [`already_journaled`], which this journal skips; a request carrying a tool
 //! turn is that prompt's, and is skipped too. Calls whose values are never
 //! recorded anywhere (secrets, random tokens) are never journaled, and a
@@ -28,6 +28,12 @@ tokio::task_local! {
 /// because the caller journals their results itself.
 pub async fn already_journaled<F: std::future::Future>(future: F) -> F::Output {
     ALREADY_JOURNALED.scope((), future).await
+}
+
+/// [`already_journaled`] for code that runs on this thread and blocks on
+/// each call itself, as native code does.
+pub fn already_journaled_blocking<T>(run: impl FnOnce() -> T) -> T {
+    ALREADY_JOURNALED.sync_scope((), run)
 }
 
 /// The names one call goes by in a job's journal and in a held request's

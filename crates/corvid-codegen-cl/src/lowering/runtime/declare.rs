@@ -1096,6 +1096,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(F64));
     // Then whether the reply is a typed stream's whole answer.
     prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then the functions the model may call: the table and its rows.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -1507,6 +1510,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         ir_prompts: HashMap::new(),
         prompt_pins: HashMap::new(),
         agent_borrow_sigs: HashMap::new(),
+        agent_param_names: HashMap::new(),
+        function_value_names: std::cell::RefCell::new(Vec::new()),
+        function_names_table: std::cell::Cell::new(None),
         stack_maps: std::cell::RefCell::new(HashMap::new()),
     })
 }

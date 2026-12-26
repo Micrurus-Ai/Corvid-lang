@@ -98,7 +98,11 @@ Each dimension drives a real compiler behavior:
   call carries `latency: medium` or `latency: slow` — a static latency
   SLA, checked the same way `@budget` checks money.
 - `reversible: false` — the call is treated as committed at the moment of
-  invocation; replay does not re-execute it by default.
+  invocation; replay does not re-execute it by default. An effect that
+  cannot be undone also says who may perform it: write a `trust:` line
+  (`human_required`, `supervisor_required` or `autonomous`) next to it.
+  Leaving it out is warning W0104 today and stops compiling in a release
+  on or after 2027-06-25.
 - `data: grounded` — the return value must be wrapped in `Grounded<T>`.
   See **[Grounded](/docs/grounded)**.
 - `data: external_action` — the call is recorded in the audit log with

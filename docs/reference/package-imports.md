@@ -181,6 +181,35 @@ The signature covers:
 `corvid add` verifies a version's detached Ed25519 signature against the registry's root signing key when both are present. If `require-package-signatures = true`, unsigned entries are
 rejected before the lockfile changes.
 
+### A package of several files
+
+A package is its entry file and the files in that file's folder that it imports by a relative path. Each such import carries its `hash:sha256:` pin, because a program loads a package's files from the registry, and Corvid fetches nothing from a registry without a pin:
+
+```corvid-fragment
+# pkg/desk.cor, the entry file
+import "./helpers" hash:sha256:<digest of helpers.cor> as helpers
+
+public agent clerk(amount: Int) -> Int:
+    return helpers.pay(amount)
+```
+
+`corvid package publish pkg/desk.cor ...` publishes such a package as a folder, `<scope>-<name>-<version>/`, holding `desk.cor` and `helpers.cor`. A package of one file is still published as `<scope>-<name>-<version>.cor`.
+
+The package's summary is made from all of its files: at publish from the folder on disk, and at `corvid add` and `corvid package verify-registry` from where the registry serves the package, which is where a program that imports it loads it from. So `clerk` is summarised as reaching what `helpers.pay` reaches, and a policy that forbids it refuses the package, naming the effect and the file:
+
+```text
+package export `clerk` requires approval (it reaches effect `needs_person`, which needs a person, through the package's file `helpers.cor`), but package-policy.allow-approval-required=false
+```
+
+Publishing, `corvid package metadata`, `corvid add` and `verify-registry` refuse a package that:
+
+- imports a file outside its entry file's folder (`import "../shared"`); move the file into the folder;
+- imports one of its own files with no pin; the refusal gives the line to write, with the file's digest;
+- imports another package (`corvid://...`). A program finds that package through its own `Corvid.lock`, so what it does would be chosen by each project that installs this one, and no summary made where the package is published could say it. Packages that depend on packages are not built yet; copy what the package needs into its own files;
+- has a file that does not load.
+
+Not built yet: only a package's entry file is kept in the project's package cache. For a registry served over HTTP(S), a program fetches the files beside it each time it loads the package, and a build with `CORVID_OFFLINE=1` cannot load them. A registry on disk (`file://`) works offline.
+
 ## Registry Contract Verification
 
 `corvid package verify-registry <index>` checks that a registry is a stateless

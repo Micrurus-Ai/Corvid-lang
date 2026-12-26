@@ -653,7 +653,7 @@ fn collect_stmt_effects(
     }
 }
 
-fn collect_expr_effects(
+pub(super) fn collect_expr_effects(
     expr: &corvid_ast::Expr,
     file: &corvid_ast::File,
     resolved: &corvid_resolve::Resolved,

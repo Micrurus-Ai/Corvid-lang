@@ -617,6 +617,13 @@ impl Resolver {
                     // config; slice 51h wires the auth routes.
                 }
                 Decl::Schedule(schedule) => {
+                    // The agent the schedule runs, bound as a call's callee
+                    // is, so the analyses follow it into this file or into
+                    // the module a `use` name comes from. A target that names
+                    // nothing is left unbound, as before.
+                    if let Some(def_id) = self.symbols.lookup_def(&schedule.target.name) {
+                        self.bindings.insert(schedule.target.span, Binding::Decl(def_id));
+                    }
                     for arg in &schedule.args {
                         self.resolve_expr(arg);
                     }

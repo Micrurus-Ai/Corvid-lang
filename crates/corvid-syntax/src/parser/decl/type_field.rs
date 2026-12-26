@@ -145,8 +145,10 @@ impl<'a> Parser<'a> {
     fn parse_sum_variant(&mut self, choice: bool) -> Result<corvid_ast::SumVariant, ParseError> {
         let start = self.peek_span();
         let mut status = None;
+        let mut status_span = None;
         let mut ui = Vec::new();
         while matches!(self.peek(), TokKind::At) {
+            let at_span = self.peek_span();
             self.bump(); // @
             let (attr, attr_span) = self.expect_ident()?;
             match attr.as_str() {
@@ -155,6 +157,7 @@ impl<'a> Parser<'a> {
                     let (code, _) = self.expect_positive_int_literal("an HTTP status code")?;
                     self.expect(TokKind::RParen, "`)` after `@status`")?;
                     status = Some(code);
+                    status_span = Some(at_span.merge(self.prev_span()));
                 }
                 "ui" => {
                     self.expect(TokKind::LParen, "`(` after `@ui`")?;
@@ -263,6 +266,7 @@ impl<'a> Parser<'a> {
             name: Ident::new(name, name_span),
             fields,
             status,
+            status_span,
             ui,
             span: start.merge(end),
         })
