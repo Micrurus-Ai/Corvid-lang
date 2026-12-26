@@ -440,6 +440,14 @@ pub fn remote_import_path(url: &str) -> PathBuf {
     PathBuf::from(format!("<remote:{}>", corvid_hex::encode(url.as_bytes())))
 }
 
+/// The URL a [`remote_import_path`] key stands for, or `None` for any
+/// other path. A remote module checked on its own resolves its imports
+/// against this URL, as the loader did when it fetched it.
+pub fn remote_import_url(path: &Path) -> Option<String> {
+    let hex = path.to_str()?.strip_prefix("<remote:")?.strip_suffix('>')?;
+    String::from_utf8(corvid_hex::decode(hex).ok()?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,6 +495,13 @@ mod tests {
         let other = remote_import_path("https://example.com/other.cor");
         assert_eq!(first, second);
         assert_ne!(first, other);
+    }
+
+    #[test]
+    fn a_remote_import_key_gives_back_its_url() {
+        let url = "https://example.com/pkg/helpers.cor";
+        assert_eq!(remote_import_url(&remote_import_path(url)).as_deref(), Some(url));
+        assert_eq!(remote_import_url(Path::new("/proj/src/main.cor")), None);
     }
 
     #[test]
