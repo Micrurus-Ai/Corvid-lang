@@ -204,6 +204,34 @@ impl DurableQueueRuntime {
         failure_fingerprint: impl Into<String>,
         delay: &dyn Fn(u64) -> u64,
     ) -> Result<QueueJob, RuntimeError> {
+        self.finish_failed(id, worker_id, failure_kind.into(), failure_fingerprint.into(), Some(delay))
+    }
+
+    /// Fail the leased job `id` for good: it is dead-lettered now, whatever
+    /// retries it has left, because no further attempt can succeed (its
+    /// task names no agent of the program). It runs again only when
+    /// someone requeues it (`corvid jobs retry`).
+    pub fn dead_letter_leased(
+        &self,
+        id: &str,
+        worker_id: &str,
+        failure_kind: impl Into<String>,
+        failure_fingerprint: impl Into<String>,
+    ) -> Result<QueueJob, RuntimeError> {
+        self.finish_failed(id, worker_id, failure_kind.into(), failure_fingerprint.into(), None)
+    }
+
+    /// Record a failed attempt at the leased job `id`: with `delay`, it
+    /// waits for its next attempt while it has retries left; without, or
+    /// with none left, it is dead-lettered.
+    fn finish_failed(
+        &self,
+        id: &str,
+        worker_id: &str,
+        failure_kind: String,
+        failure_fingerprint: String,
+        delay: Option<&dyn Fn(u64) -> u64>,
+    ) -> Result<QueueJob, RuntimeError> {
         let mut job = self
             .get(id)?
             .ok_or_else(|| RuntimeError::Other(format!("std.queue job `{id}` not found")))?;
@@ -214,14 +242,17 @@ impl DurableQueueRuntime {
         }
         let now = now_ms();
         job.attempts = job.attempts.saturating_add(1);
-        job.failure_kind = Some(failure_kind.into());
-        job.failure_fingerprint = Some(failure_fingerprint.into());
-        if job.attempts <= job.max_retries {
-            job.status = QueueJobStatus::RetryWait;
-            job.next_run_ms = Some(now.saturating_add(delay(job.attempts)));
-        } else {
-            job.status = QueueJobStatus::DeadLettered;
-            job.next_run_ms = None;
+        job.failure_kind = Some(failure_kind);
+        job.failure_fingerprint = Some(failure_fingerprint);
+        match delay {
+            Some(delay) if job.attempts <= job.max_retries => {
+                job.status = QueueJobStatus::RetryWait;
+                job.next_run_ms = Some(now.saturating_add(delay(job.attempts)));
+            }
+            _ => {
+                job.status = QueueJobStatus::DeadLettered;
+                job.next_run_ms = None;
+            }
         }
         let updated = self
             .conn

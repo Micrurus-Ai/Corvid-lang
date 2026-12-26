@@ -235,6 +235,21 @@ pub(crate) async fn job_worker(
     Ok(into_pool_executor(executor, runtime_handle))
 }
 
+/// What a worker says of each job it dead-letters, when it does: the job,
+/// its failure kind and the reason, such as a job whose agent the program
+/// no longer declares. `corvid jobs run` and `corvid schedule run` both
+/// print it, so a job that will not run again is never only a count.
+pub(crate) fn dead_letter_lines() -> corvid_runtime::worker_pool::DeadLetterReport {
+    std::sync::Arc::new(|job: &corvid_runtime::queue::QueueJob| {
+        println!(
+            "job {} failed and will not run again ({}): {}",
+            job.id,
+            job.failure_kind.as_deref().unwrap_or("failed"),
+            job.failure_fingerprint.as_deref().unwrap_or("")
+        );
+    })
+}
+
 pub(crate) fn cmd_jobs_run(
     state: &Path,
     source: Option<&Path>,
@@ -286,6 +301,7 @@ pub(crate) fn cmd_jobs_run(
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
+        .with_dead_letter_report(dead_letter_lines())
         .with_lease_ttl_ms(lease_ttl_ms)
         .with_idle_poll_ms(idle_poll_ms);
     let drain = pool.drain_handle();
@@ -325,10 +341,10 @@ pub(crate) fn cmd_jobs_run(
     });
 
     println!(
-        "result: succeeded={} failed={} skipped={} total={}",
+        "result: succeeded={} failed={} waiting={} total={}",
         counters.succeeded(),
         counters.failed(),
-        counters.skipped(),
+        counters.waiting(),
         counters.total()
     );
     Ok(0)

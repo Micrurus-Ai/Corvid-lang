@@ -1440,3 +1440,60 @@ fn jobs_refuse_a_dollar_amount_that_is_not_zero_or_more() {
     let limits: i64 = conn.query_row("select count(*) from queue_job_loop_limits", [], |row| row.get(0)).unwrap();
     assert_eq!((jobs, schedules, limits), (1, 0, 0));
 }
+
+/// A job stored for an agent the program no longer declares (here added by
+/// hand, as a job stored before a rename would be) is reported by
+/// `corvid jobs run` as failed, with the reason, while the worker runs, and
+/// is not run again: its record is dead-lettered with the reason, and a
+/// second run leaves it alone. It was once counted as `skipped` and nothing
+/// more, and taken again every time its lease ran out.
+#[test]
+fn jobs_run_reports_a_job_whose_agent_is_gone_and_does_not_run_it_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("jobs.sqlite");
+    let source_path = dir.path().join("jobs.cor");
+    std::fs::write(&source_path, "agent noop() -> String:\n    return \"ok\"\n").expect("write jobs.cor");
+
+    let enqueue = Command::new(corvid_bin())
+        .args(["jobs", "enqueue", "--state", state.to_str().unwrap(), "--task", "nightly", "--payload", "[]", "--max-retries", "3"])
+        .output()
+        .expect("run jobs enqueue");
+    assert!(enqueue.status.success(), "{}", String::from_utf8_lossy(&enqueue.stderr));
+    let job_id: String = Connection::open(&state)
+        .unwrap()
+        .query_row("select id from queue_jobs", [], |row| row.get(0))
+        .unwrap();
+
+    let run = || {
+        let output = Command::new(corvid_bin())
+            .args([
+                "jobs", "run", "--state", state.to_str().unwrap(), "--source", source_path.to_str().unwrap(),
+                "--lease-ttl-ms", "50", "--idle-poll-ms", "20", "--max-runtime-ms", "1000",
+            ])
+            .output()
+            .expect("run jobs run");
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let first = run();
+    assert!(
+        first.contains(&format!(
+            "job {job_id} failed and will not run again (AgentNotDeclared): the program declares no agent or action named `nightly`"
+        )),
+        "the worker says which job failed and why: {first}"
+    );
+    assert!(first.contains(&format!("corvid jobs retry --job {job_id}")), "{first}");
+    assert!(first.contains("result: succeeded=0 failed=1 waiting=0 total=1"), "{first}");
+
+    let inspect = Command::new(corvid_bin())
+        .args(["jobs", "inspect", "--state", state.to_str().unwrap(), "--job", &job_id])
+        .output()
+        .expect("run jobs inspect");
+    let record = String::from_utf8_lossy(&inspect.stdout);
+    assert!(record.contains("dead_lettered"), "{record}");
+    assert!(record.contains("AgentNotDeclared"), "{record}");
+    assert!(record.contains("no agent or action named `nightly`"), "{record}");
+
+    let second = run();
+    assert!(second.contains("result: succeeded=0 failed=0 waiting=0 total=0"), "the job is not run again: {second}");
+}

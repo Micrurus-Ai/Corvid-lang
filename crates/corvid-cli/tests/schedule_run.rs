@@ -204,7 +204,7 @@ fn schedule_run_fires_an_agent_imported_under_another_name() {
     assert!(output.status.success(), "stdout={stdout} stderr={}", String::from_utf8_lossy(&output.stderr));
     assert!(stdout.contains("-> nightly(1 arg)"), "the job names the agent itself: {stdout}");
     assert!(
-        !stdout.contains("succeeded=0") && stdout.contains("failed=0") && stdout.contains("skipped=0"),
+        !stdout.contains("succeeded=0") && stdout.contains("failed=0") && stdout.contains("waiting=0"),
         "every fire ran the imported agent: {stdout}"
     );
 }

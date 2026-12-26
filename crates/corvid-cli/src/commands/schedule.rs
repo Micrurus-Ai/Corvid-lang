@@ -132,6 +132,7 @@ pub(crate) fn cmd_schedule_run(
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
+        .with_dead_letter_report(super::jobs::dead_letter_lines())
         .with_lease_ttl_ms(lease_ttl_ms)
         .with_idle_poll_ms(poll_ms.min(200).max(50));
     let drain = pool.drain_handle();
@@ -194,10 +195,10 @@ pub(crate) fn cmd_schedule_run(
     let _ = ticker.join();
 
     println!(
-        "result: succeeded={} failed={} skipped={} total={}",
+        "result: succeeded={} failed={} waiting={} total={}",
         counters.succeeded(),
         counters.failed(),
-        counters.skipped(),
+        counters.waiting(),
         counters.total()
     );
     Ok(0)

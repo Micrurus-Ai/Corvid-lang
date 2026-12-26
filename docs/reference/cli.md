@@ -113,13 +113,13 @@ The runner reads the job's task and arguments from the queue and refuses a job t
 - an argument its parameter's type does not accept, read strictly by the [public JSON mapping](stdlib/json.md#public-json-mapping) (`PayloadType`);
 - an action's body (`ActionNotRunAsAgent`).
 
-A task the program does not declare is skipped. Otherwise the runner runs the agent with every model and tool call journaled in the job's rows, prints the result's public JSON, and exits 0.
+A task the program does not declare (a job added by hand, or stored before the program renamed or removed its agent) is recorded as `skip`, as the interpreter's executor answers it, and the worker fails that job for good: it is dead-lettered as `AgentNotDeclared`, with a reason that names the task and says to restore it and run `corvid jobs retry --job <id>`, or `corvid jobs cancel --job <id>`. `corvid jobs run` and `corvid schedule run` print a line for each job they dead-letter, as it happens, and the job is not tried again. Otherwise the runner runs the agent with every model and tool call journaled in the job's rows, prints the result's public JSON, and exits 0.
 
 The outcome goes to the file `CORVID_JOB_OUTCOME` names, or to standard error without one, as JSON tagged by `"outcome"`:
 - `success`, with `output_kind` and `output_fingerprint`, the result's fingerprint as the interpreter computes it;
 - `failure`, with `failure_kind` and `failure_fingerprint`;
 - `wait`, with `until_ms` and `reason`. A run waiting for a provider's batch exits 75;
-- `skip`.
+- `skip`, for a task the program does not declare; the worker dead-letters the job.
 
 A refusal exits 1. An agent that fails while it runs exits non-zero with its message on standard error and leaves no record; the worker records that as the job's failure. An agent whose parameters or result have no native JSON form is refused as `NativeUnsupported`, naming the type. A runner started outside a job stops before it runs.
 
