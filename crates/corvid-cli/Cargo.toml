@@ -74,6 +74,10 @@ hex = "0.4"
 base64 = "0.22"
 tungstenite = "0.24"
 rand_core = { version = "0.6", features = ["getrandom"] }
+# A certificate authority and a server certificate a test makes, and the
+# TLS server that presents them, for `[http] trust` on both engines.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [features]
 # Local model files run in-process (B51); release builds turn it on.

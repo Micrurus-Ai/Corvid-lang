@@ -54,6 +54,17 @@ fn carried_mcp_servers() -> Result<std::collections::HashMap<String, crate::mcp:
     Ok(declared.map(|config| crate::mcp::servers_from_config(&config.mcp)).unwrap_or_default())
 }
 
+/// The certificate authorities `[http] trust` names in the configuration
+/// `config`, read from that file's directory, as `corvid run` reads them
+/// from the project's. No configuration means the built-in roots only; a
+/// named file that cannot be used stops the program, by name.
+fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_trust::HttpTrust, String> {
+    match config {
+        Some(config) => crate::http_trust::HttpTrust::from_config_file(&config).map_err(|refusal| format!("corvid: {refusal}")),
+        None => Ok(crate::http_trust::HttpTrust::built_in_only()),
+    }
+}
+
 /// The runtime a native executable runs on, or the configuration it
 /// refuses, as the line the binary prints before it stops.
 pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
@@ -71,6 +82,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
         b = b.model_catalog_file(dir.join("corvid.toml"));
     }
     b = b.mcp_servers(carried_mcp_servers()?);
+    b = b.http_trust(carried_http_trust(crate::llm::answer_source::carried_config())?);
 
     // Approver: interactive stdin by default; programmatic-yes if the
     // user has opted into auto-approve (useful for batch / CI runs).
@@ -281,6 +293,8 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
         .approver(Arc::new(ProgrammaticApprover::new(|req| {
             crate::catalog_c_api::decide_registered_approval(req)
         })));
+    // A library reads only the configuration its host names (CL-1).
+    b = b.http_trust(carried_http_trust(crate::llm::answer_source::named_config())?);
 
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {

@@ -56,6 +56,10 @@ pub struct RuntimeBuilder {
     /// fail closed with the missing-config diagnostic; SSRF
     /// block is always on regardless of allowlist contents.
     http_policy: HttpEgressPolicy,
+    /// The certificate authorities `[http] trust` names, added to the
+    /// built-in roots of the client `build()` makes. Defaults to the
+    /// built-in roots only.
+    http_trust: crate::http_trust::HttpTrust,
     /// Slice 33S2b: optional caller-supplied `HttpClient`. `None`
     /// (the default) means `build()` constructs a fresh
     /// `HttpClient::new()` with a standard reqwest backend. End-to-
@@ -103,6 +107,7 @@ impl Default for RuntimeBuilder {
             rag_embedder: None,
             mcp: crate::mcp::McpRuntime::default(),
             http_policy: HttpEgressPolicy::default(),
+            http_trust: crate::http_trust::HttpTrust::built_in_only(),
             http_client_override: None,
             connector_mode: None,
             connector_calls: std::collections::HashMap::new(),
@@ -228,6 +233,16 @@ impl RuntimeBuilder {
     /// diagnostic — the 33S0 security model.
     pub fn http_policy(mut self, policy: HttpEgressPolicy) -> Self {
         self.http_policy = policy;
+        self
+    }
+
+    /// Install the certificate authorities `[http] trust` names, read and
+    /// checked by [`crate::http_trust::HttpTrust::load`]. The client
+    /// `build()` makes trusts them besides the built-in roots. A client
+    /// given with [`Self::http_client`] is the caller's own and keeps its
+    /// own roots.
+    pub fn http_trust(mut self, trust: crate::http_trust::HttpTrust) -> Self {
+        self.http_trust = trust;
         self
     }
 
@@ -479,7 +494,7 @@ impl RuntimeBuilder {
         let mut llms = self.llms;
         // Every client, including a test's override, checks redirect
         // destinations against the same egress policy as first requests.
-        let mut http = self.http_client_override.unwrap_or_default();
+        let mut http = self.http_client_override.unwrap_or_else(|| HttpClient::trusting(&self.http_trust));
         http.set_egress_policy(self.http_policy.clone());
         let mut stores = self.stores;
         let mut io = IoRuntime::new();

@@ -125,6 +125,7 @@ pub mod ffi_bridge;
 pub mod grounded_handles;
 pub mod human;
 pub mod http;
+pub mod http_trust;
 pub mod http_events;
 pub mod browser;
 pub mod io;
