@@ -119,7 +119,7 @@ fn a_confirmed_request_that_failed_is_kept_apart_and_survives_a_restart() {
     assert_eq!(assistant["confirmation"]["by"], "ana");
     assert_eq!(assistant["confirmation"].get("id"), None, "a decided request is no longer named: {assistant}");
     assert_eq!(assistant["approval"], Value::Null, "no reviewer was needed");
-    assert_eq!(assistant["execution"]["status"], "failed", "confirmed, and still failed: {assistant}");
+    assert_eq!(assistant["execution"]["status"], "returned", "confirmed, and the action returned its declared error: {assistant}");
     assert_eq!(assistant["execution"]["error"], json!({"card": 7, "revision": 4}), "the declared error, as the reply carries it: {assistant}");
     let own = &entries[1];
     assert_eq!(own["requested_by"], json!({"kind": "person"}));
@@ -129,7 +129,7 @@ fn a_confirmed_request_that_failed_is_kept_apart_and_survives_a_restart() {
     // One entry by its ID, then the same history after a restart.
     let id = assistant["id"].as_str().unwrap().to_string();
     let (status, one) = call(&served, "GET", &format!("/__activity/{id}"), json!(null), &ana);
-    assert_eq!((status, &one["execution"]["status"]), (200, &json!("failed")));
+    assert_eq!((status, &one["execution"]["status"]), (200, &json!("returned")));
     drop(served);
     let served = start(dir.path());
     let (status, again) = call(&served, "GET", "/__activity", json!(null), &ana);

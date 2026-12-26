@@ -309,7 +309,7 @@ fn a_native_build_compares_secrets_and_keys_cryptography_with_them() {
     ] {
         let ir = ir_of(src);
         let tmp = tempfile::tempdir().expect("tempdir");
-        corvid_codegen_cl::build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[])
+        super::build_native_to_disk(&ir, "corvid_parity_test", &tmp.path().join("prog"), &[])
             .unwrap_or_else(|error| panic!("{error}; src=\n{src}"));
     }
 }
