@@ -10,8 +10,6 @@ Each pull request was confirmed merged before its item was ticked. The summary o
 - 267: #1377, one function gives every server, the contract, OpenAPI and both clients a returned error's status.
 - 497: #1381, `@status` is warned (W0703) until a server answers it.
 - 333: #1375, one writer for a `Float` and one stop for the four `Float`-to-`Int` conversions.
-- 495: #1385, which carried #1378's commits; #1378 was closed as included. Groups follow `==`.
-- 523: #1385, a sorted stream sorts by value.
 - 467: #1386, replay warns for a served result whose secret was replaced.
 - 529: #1387, filed and ticked at once, as #1387 asked: differential replay compares the live answer in its redacted form.
 - 419: #1391, replay notices a prompt's changed return type.
@@ -19,7 +17,12 @@ Each pull request was confirmed merged before its item was ticked. The summary o
 - 517: #1388, `corvid package publish` pins a package's own files.
 - 477: #1360, a schedule of an imported agent is checked.
 
-495 and 523 run on the interpreter only; a built program refuses stream fan-out by name, and 344 holds the native half. Their tick text says so.
+## Interpreter half done, left open
+
+- 495: #1385, which carried #1378's commits; #1378 was closed as included. Groups follow `==`.
+- 523: #1385, a sorted stream sorts by value.
+
+Both stay `- [ ]` under "Done means the interpreter and native code": a built program refuses stream fan-out by name, and 344 ("Stream fan-out (`split_by`, `merge`, `ordered_by`) has no native half") holds the native half. Each note says "Interpreter half done 2026-12-25 (#1385)" and "Native is open with 344".
 
 ## Filed
 
