@@ -248,6 +248,7 @@ Every call to an executing file-I/O tool (io.read_text / io.write_text / io.list
 
 - `crates/corvid-runtime/src/io.rs::io_tool_policy_relative_root_resolves_against_corvid_toml_dir`
 - `crates/corvid-runtime/tests/executing_io_tools.rs::executing_io_tools_resolve_both_absolute_and_relative_roots`
+- `crates/corvid-driver/tests/a_built_program_reads_and_writes_files.rs::a_built_program_reads_writes_and_lists_files_as_the_interpreter_does`
 
 **Adversarial tests:**
 
@@ -256,6 +257,7 @@ Every call to an executing file-I/O tool (io.read_text / io.write_text / io.list
 - `crates/corvid-runtime/src/io.rs::io_tool_policy_unconfigured_fails_closed_on_resolve`
 - `crates/corvid-runtime/tests/executing_io_tools.rs::executing_io_tools_reject_path_traversal_with_clear_diagnostic`
 - `crates/corvid-runtime/tests/executing_io_tools.rs::executing_io_tools_fail_closed_without_io_root_configured`
+- `crates/corvid-driver/tests/a_built_program_reads_and_writes_files.rs::with_no_root_both_engines_refuse_every_call_alike`
 
 #### `io_source.fs_write_quarantine_on_replay`
 - **class**: runtime_checked
@@ -271,6 +273,7 @@ A Substitute-mode replay runtime refuses every executing file-write call. Both t
 
 - `crates/corvid-runtime/tests/replay_quarantine_corpus.rs::replay_quarantines_io_writes`
 - `crates/corvid-runtime/tests/replay_quarantine_corpus.rs::replay_blocks_executing_io_write_tool_dispatch_from_escaping_to_filesystem`
+- `crates/corvid-driver/tests/a_built_program_reads_and_writes_files.rs::a_recording_from_one_engine_replays_on_the_other_without_the_files`
 
 #### `io_source.fs_read_quarantine_on_replay`
 - **class**: runtime_checked
@@ -281,6 +284,7 @@ A Substitute-mode replay runtime gates every executing file-read call (read_text
 **Positive tests:**
 
 - `crates/corvid-runtime/tests/replay_quarantine_corpus.rs::replay_passes_through_io_reads`
+- `crates/corvid-driver/tests/a_built_program_reads_and_writes_files.rs::a_recording_from_one_engine_replays_on_the_other_without_the_files`
 
 **Adversarial tests:**
 
