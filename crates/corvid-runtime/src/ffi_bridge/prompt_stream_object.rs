@@ -196,6 +196,9 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     // lists the items (empty for a stream of text), and the plan that
     // decodes one item.
     schema_json: CorvidString,
+    // The name of the type the stream's answer is read as; empty for a
+    // stream of text.
+    reply_type: CorvidString,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -225,6 +228,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
+    let reply_type = unsafe { read_corvid_string(reply_type) };
     let conversation = unsafe {
         super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
     };
@@ -247,6 +251,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     };
     let streams_items = schema.is_some();
     let request = crate::llm::LlmRequest {
+        output_type: (!reply_type.is_empty()).then_some(reply_type),
         cache_point,
         declared_in: None,
         prompt: prompt_name.clone(),

@@ -146,6 +146,13 @@ pub enum TraceEvent {
         /// which replay as they always did.
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "recorded_even_when_null")]
         output_schema: Option<serde_json::Value>,
+        /// The name of the type the reply was read as, as its author
+        /// wrote it (`Order`, `List<Order>`), beside `output_schema`.
+        /// Replay names both types with it when a prompt's return type
+        /// changed; it is part of no match. Absent for a reply in plain
+        /// text and in traces written before it was recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_type: Option<String>,
     },
     LlmResult {
         ts_ms: u64,
@@ -591,6 +598,7 @@ mod accessor_tests {
 
         for recorded in [None, Some(serde_json::Value::Null), Some(schema)] {
             let event = TraceEvent::LlmCall {
+                output_type: None,
                 ts_ms: 1,
                 run_id: "r".into(),
                 prompt: "classify".into(),

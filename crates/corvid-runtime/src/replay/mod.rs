@@ -802,8 +802,8 @@ impl ReplaySource {
 
     /// A divergence at a model call, told as a changed return type when
     /// that is what changed.
-    fn llm_call_divergence(mut divergence: ReplayDivergence, prompt: &str, output_schema: Option<&serde_json::Value>) -> RuntimeError {
-        if let Some(changed) = reply_type::change(&divergence.expected, prompt, output_schema) {
+    fn llm_call_divergence(mut divergence: ReplayDivergence, prompt: &str, output_schema: Option<&serde_json::Value>, output_type: Option<&str>) -> RuntimeError {
+        if let Some(changed) = reply_type::change(&divergence.expected, prompt, output_schema, output_type) {
             divergence.got_description = changed;
         }
         RuntimeError::ReplayDivergence(divergence)
@@ -992,7 +992,7 @@ impl ReplaySource {
                                 serde_json::Value::Array(args.to_vec())
                             ),
                         )
-                        .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema))?;
+                        .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema, live_req.output_type))?;
                     let result_step = display_step(cursor.next_event_step(&self.events));
                     let recorded_result = match next_result(&mut cursor) {
                         TraceEvent::LlmResult {
@@ -1049,7 +1049,7 @@ impl ReplaySource {
                                     serde_json::Value::Array(args.to_vec())
                                 ),
                             )
-                            .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema))?
+                            .map_err(|divergence| Self::llm_call_divergence(divergence, prompt, live_req.output_schema, live_req.output_type))?
                     } else {
                         let recorded = cursor.next_event(&self.events);
                         if !Self::llm_call_matches(
@@ -1414,6 +1414,7 @@ mod tests {
             "sources": [{"kind": "retrieval", "name": "lookup", "timestamp_ms": 99}]
         })];
         let event = TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 1,
             run_id: "run".into(),
             prompt: "answer".into(),
@@ -1449,6 +1450,7 @@ mod tests {
             ]})]
         };
         let recorded = TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 1,
             run_id: "run".into(),
             prompt: "triage".into(),
@@ -1466,6 +1468,7 @@ mod tests {
 
     fn recorded_call(rendered: &str) -> TraceEvent {
         TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 1,
             run_id: "run".into(),
             prompt: "guess".into(),

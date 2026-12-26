@@ -55,6 +55,7 @@ pub fn llm_events(run_id: &str, writer: &str, agent: &str, prompt: &str, result:
             args: vec![],
         },
         TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 3,
             run_id: run_id.into(),
             prompt: prompt.into(),

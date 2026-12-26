@@ -58,6 +58,7 @@ mod tests {
         let args = vec![json!("ord_42")];
         let schema = json!({"type": "string"});
         let req = LlmRequestRef {
+            output_type: None,
             cache_point: None,
             declared_in: None,
             tool_turn: None,
@@ -75,5 +76,27 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(first.len(), 64);
         assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn the_reply_types_name_is_part_of_no_fingerprint() {
+        // A cache filled before names were carried still answers: the
+        // name only lets replay name a changed type.
+        let schema = json!({"type": "object"});
+        let unnamed = LlmRequestRef {
+            output_type: None,
+            cache_point: None,
+            declared_in: None,
+            tool_turn: None,
+            prompt: "extract",
+            model: "mock",
+            rendered: "Read the document",
+            args: &[],
+            output_schema: Some(&schema),
+            sampling: Default::default(),
+            messages: &[],
+        };
+        let named = LlmRequestRef { output_type: Some("Invoice"), ..unnamed };
+        assert_eq!(PromptCache::fingerprint(named), PromptCache::fingerprint(unnamed));
     }
 }

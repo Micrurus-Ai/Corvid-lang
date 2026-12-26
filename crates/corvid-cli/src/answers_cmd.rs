@@ -92,6 +92,7 @@ mod tests {
 
     fn call(prompt: &str, rendered: &str) -> TraceEvent {
         TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 1,
             run_id: "r".into(),
             prompt: prompt.into(),
