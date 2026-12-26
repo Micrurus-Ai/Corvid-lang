@@ -59,7 +59,7 @@ pub mod conversation;
 pub mod prompt_stream;
 pub mod prompt_functions;
 mod prompt_repair;
-pub use prompt_repair::{prompt_repair_rendered, RefusedBy};
+pub use prompt_repair::{prompt_repair_feedback, prompt_repair_rendered, RefusedBy};
 pub mod route_stream_events;
 pub mod public_failure_text;
 pub mod route_policy;
