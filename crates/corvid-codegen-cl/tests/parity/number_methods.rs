@@ -44,7 +44,7 @@ fn each_method_that_can_stop_stops_both_engines_with_one_sentence() {
     assert_parity_stop("agent main() -> Int:\n    base = 2\n    return base.pow(64)\n", "pow() overflows: 2^64 does not fit in Int");
     assert_parity_stop(
         "agent main() -> Float:\n    x = 0.0 - 4.0\n    return x.sqrt()\n",
-        "sqrt() of a negative number (-4) — a silent NaN would poison downstream arithmetic",
+        "sqrt() of a negative number (-4.0) — a silent NaN would poison downstream arithmetic",
     );
     // `pow` on a `Float` with no finite answer: it was NaN or an infinity.
     assert_parity_stop(
@@ -59,4 +59,23 @@ fn each_method_that_can_stop_stops_both_engines_with_one_sentence() {
         "agent main() -> Float:\n    ten = 10.0\n    return ten.pow(400.0)\n",
         "pow() overflows: `10.0.pow(400.0)` does not fit in a Float",
     );
+}
+
+/// Each way a `Float` becomes an `Int` stops both engines with one
+/// sentence on a value past the `Int` range, an arithmetic error on both.
+/// The interpreter called it a type mismatch and wrote the value's 301
+/// digits; native code said "expected a finite Float within Int range".
+#[test]
+fn a_float_past_the_int_range_stops_every_conversion_with_one_sentence() {
+    let sentence = corvid_runtime::number_methods::FLOAT_TO_INT_FAILURE;
+    assert_eq!(sentence, "a Float outside the Int range, or not a finite number, cannot become an Int");
+    for (value, method) in [
+        ("1e300", "to_int_truncated"),
+        ("1e300", "floor"),
+        ("0.0 - 1e300", "ceil"),
+        ("9223372036854775808.0", "round"),
+    ] {
+        let src = format!("agent main() -> Int:\n    big = {value}\n    return big.{method}()\n");
+        super::scalar_harness::assert_parity_trap(&src, sentence);
+    }
 }
