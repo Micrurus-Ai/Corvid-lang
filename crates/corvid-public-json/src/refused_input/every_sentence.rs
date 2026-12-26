@@ -62,14 +62,14 @@ const SENT: DefId = DefId(9);
 /// `Course = Starter | Main | Dessert`, `Payment = Card(String) | Cash`,
 /// `Address { street: String }`, and `Sent { it: <the row's type> }`.
 fn types(it: IrField) -> Vec<IrType> {
-    let plain = |name: &str| IrEnumVariant { name: name.into(), fields: vec![], span: span() };
+    let plain = |name: &str| IrEnumVariant { name: name.into(), fields: vec![], status: None, span: span() };
     vec![
         IrType { id: DefId(1), name: "Course".into(), fields: vec![], variants: vec![plain("Starter"), plain("Main"), plain("Dessert")], span: span() },
         IrType {
             id: DefId(2),
             name: "Payment".into(),
             fields: vec![],
-            variants: vec![IrEnumVariant { name: "Card".into(), fields: vec![field("number", Type::String, None)], span: span() }, plain("Cash")],
+            variants: vec![IrEnumVariant { name: "Card".into(), fields: vec![field("number", Type::String, None)], status: None, span: span() }, plain("Cash")],
             span: span(),
         },
         IrType { id: DefId(3), name: "Address".into(), fields: vec![field("street", Type::String, None)], variants: vec![], span: span() },

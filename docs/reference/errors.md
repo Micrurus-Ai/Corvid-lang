@@ -134,8 +134,10 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0272` | `TypeErrorKind::LocalTypeDependsOnArm` | A name that the arms of a `match` bind with different types (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after the `match`, or in a later arm when the earlier arms whose guard can fail (`Ok(v) if v > 0`) bound it with different types. There it could hold either value. Inside each arm that binds it, the name is that arm's own and has that arm's type. | Yes |
 | `E0273` | `TypeErrorKind::LocalTypeDependsOnLoopExit` | A name first bound in a loop body is read after the loop, and a `break` or `continue` in the body left it holding a value of another type than the body's end gives it. After the loop it could hold either. Bound again after the loop, it holds one type. | Yes |
 | `E0274` | `TypeErrorKind::LocalMayHaveNoValueInArm` | A `match` arm reads a name that only an earlier arm's pattern gives a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can run when that pattern did not match (with `Err(...)`), so the name would have no value. It is allowed where every value this arm takes passed through an earlier arm whose pattern binds the name and whose guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`). | Yes |
+| `E0275` | `TypeErrorKind::LocalMayHaveNoValue` | A name is read where some path to the read gave it no value: it is bound in only one side of an `if`, in only some arms of a `match`, only in a loop body (which may run zero times), or in a `while true` loop only on some paths to a `break`. `path` says which path leaves it without one, and `before` what to give it a value before. A branch that ends with `return`, `break` or `continue` does not count, since nothing after it runs on that path. | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
 | `E0284` | `TypeErrorKind::ScheduleTargetNotAnAgent` | A `schedule` whose target names something other than an agent: a tool, a prompt, a calc, a type. Each run of a schedule is a job, and a job runs an agent. `what` says what the name is. | Yes |
+| `E0290` | `TypeErrorKind::McpServerNotDeclared` | A call to `mcp_call` that names, with a literal, an MCP server the project's `corvid.toml` does not declare. Such a call answers "not configured" every time it runs. Checked only when a `corvid.toml` is found; a server named at run time is checked when the call runs. | Yes |
 
 ## E03xx: Names and imports
 
@@ -283,6 +285,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0746` | `TypeErrorKind::ShowEachNeedsView` | `items.show_each(draw)` whose calc gives something that is not drawn, a `View` or a table's row (`List<View>`). | Yes |
 | `E0747` | `TypeErrorKind::PersonQuestionWithNoOneToAnswer` | An action, a route or a scheduled job that can reach `ask` or `choose`, which ask the person at a terminal: where it runs, no one is at one. | Yes |
 | `E0748` | `TypeErrorKind::FunctionValueHasEffects` | A function value that does something outside itself (calls a tool, prompt or agent, asks a person, uses the database) where a function type, which promises it does not, is required: passed to an agent or `calc`, kept in a field, or returned. | Yes |
+| `E0749` | `TypeErrorKind::VariantStatusNotAllowed` | A case of an error type written with `@status(code)` naming a status a returned error cannot be answered with: one below `400`, above `599`, or `401` or `407`. | Yes |
 
 ## E08xx: Connectors
 
@@ -367,7 +370,6 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true`. Allowed, but never silent: the weakened posture surfaces in review and audit. | Yes |
 | `W0702` | `TypeWarningKind::PagesSayNoLanguage` | A server whose routes answer `html` and that does not say what language its pages are written in, so a page with no `lang` of its own leaves a screen reader to guess the voice. A warning, not an error, for the period `docs/stability.md` gives. | Yes |
-| `W0703` | `TypeWarningKind::VariantStatusNotAnswered` | An error variant written with `@status(code)`. No server answers a returned error with that status yet: both answer it with the status every returned error gets, so an author who wrote `@status(404)` would otherwise believe callers see a `404`. A warning, not an error, for the period `docs/stability.md` gives; it goes away when the servers answer `@status`. | Yes |
 
 ## W09xx: Warnings: streams and schedules
 
@@ -383,3 +385,4 @@ No error gives these codes any more. Each keeps its number, which is never given
 | Code | Was | What it refused |
 | --- | --- | --- |
 | `E0062` | `ParseErrorKind::MockOfModuleMember` | Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does. |
+| `W0703` | `TypeWarningKind::VariantStatusNotAnswered` | Warned that no server answered a returned error with its case's `@status(code)`. Both servers now do. |

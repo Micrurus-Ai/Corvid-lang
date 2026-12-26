@@ -45,6 +45,15 @@ pub enum TypeErrorKind {
     /// The two values of `a if condition else b` do not agree.
     ConditionalSides { then_type: String, else_type: String },
 
+    /// A name is read where some path to the read gave it no value: it is
+    /// bound in only one side of an `if`, in only some arms of a `match`,
+    /// only in a loop body (which may run zero times), or in a `while true`
+    /// loop only on some paths to a `break`. `path` says which path leaves it
+    /// without one, and `before` what to give it a value before. A branch
+    /// that ends with `return`, `break` or `continue` does not count, since
+    /// nothing after it runs on that path.
+    LocalMayHaveNoValue { name: String, path: String, before: String },
+
     /// A name that held a value before an `if`, an `else`, a loop or a
     /// match arm is given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
@@ -474,6 +483,10 @@ pub enum TypeErrorKind {
     /// type, which promises it does not, is required: passed to an agent or
     /// `calc`, kept in a field, or returned.
     FunctionValueHasEffects { expected: String, context: String, what: Option<String> },
+    /// A case of an error type written with `@status(code)` naming a
+    /// status a returned error cannot be answered with: one below `400`,
+    /// above `599`, or `401` or `407`.
+    VariantStatusNotAllowed { type_name: String, variant: String, status: u64 },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -848,6 +861,12 @@ pub enum TypeErrorKind {
     /// failed one. `missing` names each line.
     SchedulePolicyRequired { target: String, missing: String },
 
+    /// A call to `mcp_call` that names, with a literal, an MCP server the
+    /// project's `corvid.toml` does not declare. Such a call answers "not
+    /// configured" every time it runs. Checked only when a `corvid.toml`
+    /// is found; a server named at run time is checked when the call runs.
+    McpServerNotDeclared { server: String, config_file: String, declared: Vec<String> },
+
     /// A `schedule` whose target names something other than an agent: a
     /// tool, a prompt, a calc, a type. Each run of a schedule is a job, and
     /// a job runs an agent. `what` says what the name is.
@@ -1010,6 +1029,7 @@ impl TypeErrorKind {
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
+            Self::LocalMayHaveNoValue { .. } => "E0275",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
@@ -1111,6 +1131,7 @@ impl TypeErrorKind {
             Self::ShowEachNeedsView { .. } => "E0746",
             Self::PersonQuestionWithNoOneToAnswer { .. } => "E0747",
             Self::FunctionValueHasEffects { .. } => "E0748",
+            Self::VariantStatusNotAllowed { .. } => "E0749",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1186,6 +1207,7 @@ impl TypeErrorKind {
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::SchedulePolicyRequired { .. } => "E0283",
+            Self::McpServerNotDeclared { .. } => "E0290",
             Self::ScheduleTargetNotAnAgent { .. } => "E0284",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
@@ -1249,6 +1271,9 @@ impl TypeErrorKind {
             }
             Self::ConditionalSides { then_type, else_type } => {
                 format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
+            }
+            Self::LocalMayHaveNoValue { name, path, .. } => {
+                format!("`{name}` may have no value here: {path}")
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
@@ -1609,6 +1634,14 @@ impl TypeErrorKind {
                 };
                 format!("{entry} asks a person at the terminal ({path}), and no one can answer: {why}")
             }
+            Self::VariantStatusNotAllowed { type_name, variant, status } => {
+                let why = match status {
+                    401 | 407 => "it needs a challenge header the program does not write, and signing in is answered by the server's own `identity` handling",
+                    100..=399 => "a returned error is a request that ran and was refused, so it is never answered as a success or a redirect",
+                    _ => "it is not a status an error can be answered with",
+                };
+                format!("`{type_name}.{variant}` is answered with `{status}`, which a returned error cannot be: {why}")
+            }
             Self::FunctionValueHasEffects { expected, context, what } => {
                 let place = if context.is_empty() { String::new() } else { format!(" in {context}") };
                 let expected = if expected == "<unknown>" { "a value whose type is not known".to_string() } else { format!("`{expected}`") };
@@ -1863,6 +1896,17 @@ impl TypeErrorKind {
                 format!("verified route `{path}`: {problem}")
             }
             Self::TracesPolicyInvalid { problem } => problem.clone(),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let declares = if declared.is_empty() {
+                    "it declares no MCP server".to_string()
+                } else {
+                    let names: Vec<String> = declared.iter().map(|name| format!("`{name}`")).collect();
+                    format!("it declares {}", names.join(", "))
+                };
+                format!(
+                    "this calls the MCP server `{server}`, which `{config_file}` does not declare, so the call would answer \"not configured\" every time it runs; {declares}"
+                )
+            }
             Self::SchedulePolicyRequired { target, missing } => format!(
                 "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
             ),
@@ -2028,6 +2072,9 @@ impl TypeErrorKind {
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
+            Self::LocalMayHaveNoValue { name, before, .. } => Some(format!(
+                "give `{name}` a value before {before}, such as `{name} = ...` with the value it should have otherwise, so every path to this line gives it one"
+            )),
             Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
                 "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
             )),
@@ -2498,6 +2545,14 @@ impl TypeErrorKind {
             Self::SchedulePolicyRequired { .. } => Some(
                 "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
             ),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let meant = crate::builtin_methods::closest_declared_method(declared.iter().map(String::as_str), server)
+                    .map(|name| format!("if you meant `{name}`, write that name; otherwise "))
+                    .unwrap_or_default();
+                Some(format!(
+                    "{meant}declare the server: run `corvid add mcp {server} --url <address>` (or `--cmd <program>` for one started as a process), which writes its entry and a typed module, or add `[mcp.servers.{server}]` to `{config_file}` with `url = \"<address>\"` or `command = [\"<program>\"]` under it"
+                ))
+            }
             Self::ScheduleTargetNotAnAgent { .. } => Some(
                 "declare an agent that does the work, calling this from its body, and schedule that agent: `agent nightly() -> Nothing:`".into(),
             ),
@@ -2659,6 +2714,9 @@ impl TypeErrorKind {
             ),
             Self::PersonQuestionWithNoOneToAnswer { served: false, .. } => Some(
                 "give the job the answer as an argument in its `schedule` line, or let a person give it through an action that takes it as an input. `ask` and `choose` are for a program run at a terminal with `corvid run`".into(),
+            ),
+            Self::VariantStatusNotAllowed { .. } => Some(
+                "name a status from 400 to 599, other than 401 and 407, such as `@status(404)` for a case meaning not found, or remove `@status` so the case is answered with 422".into(),
             ),
             Self::FunctionValueHasEffects { .. } => Some(
                 "make the call where the function would be passed and pass its result, or make it in the agent that receives the function, where its effects count toward that agent's limits. A lambda that makes calls may be given to a built-in method such as `map`, or to an agent with no limits of its own, or kept in a local in the body that wrote it, since its calls count where it is written. A function type cannot yet say what its value may do".into(),

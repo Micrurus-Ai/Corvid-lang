@@ -2345,6 +2345,35 @@ p.x\n",
         assert!(!repl.session.text_with(None).contains("fn two"));
     }
 
+    /// Inside one turn (one statement, which may hold a block) a name has
+    /// a value before it is read, as in a file.
+    #[test]
+    fn a_turn_reading_a_name_an_if_may_not_bind_is_refused() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("flag = false", &mut output, false).unwrap();
+        repl.process_source("for n in [1, 2]:\n    if flag:\n        y = n\n    z = y + 1\n", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(repl.failed_turns.get(), 1, "{text}");
+        assert!(text.contains("`y` may have no value here"), "{text}");
+        assert!(text.contains("<input>:4:9"), "the read is shown at the turn's own line: {text}");
+    }
+
+    /// Across turns only a name that holds a value is kept: a skipped `if`
+    /// leaves none, and a later turn is told the name is not declared.
+    #[test]
+    fn a_name_a_skipped_if_would_have_bound_is_not_kept_for_later_turns() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("flag = false", &mut output, false).unwrap();
+        repl.process_source("if flag:\n    y = 1\n", &mut output, false).unwrap();
+        assert_eq!(repl.failed_turns.get(), 0, "{}", String::from_utf8_lossy(&output));
+        repl.process_source("y", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(repl.failed_turns.get(), 1, "{text}");
+        assert!(text.contains("undefined name"), "{text}");
+    }
+
     #[test]
     fn an_error_in_a_later_turn_is_shown_at_the_turns_own_line() {
         let mut repl = Repl::new().expect("repl init");

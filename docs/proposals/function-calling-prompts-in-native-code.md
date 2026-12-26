@@ -145,7 +145,7 @@ The retry is now one more turn of the same conversation:
 
 Alternatives weighed: **keep the fresh call and paste the results into its text**, which duplicates the conversation's shape in a second place, and loses the functions, so the retry still cannot look anything up again; **a new conversation with the old history copied in**, which splits one conversation across two journal names, and would count calls twice or not at all. Continuing the one conversation is the only form where the limit, the journal and the trace each have one rule.
 
-Native code is the second half: `prompt_exports.rs` keeps the conversation from its first attempt and calls `converse_blocking_again` for each retry. Until it does, a built program retries the old way, and a job whose conversation holds retry turns, resumed as a built binary, asks its retry again.
+Native code is the second half, as built: `prompt_exports.rs` keeps the conversation from its first attempt, holding the request and the functions for every attempt at a stage, and calls `converse_blocking_again` for each retry. Proof: `a_repair_retry_continues_the_conversation_on_both_engines` runs one program with a judge that refuses the first answer, on both engines, and compares the answer and every model call.
 
 ### What stays refused
 

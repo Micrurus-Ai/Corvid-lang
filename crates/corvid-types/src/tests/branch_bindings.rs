@@ -194,12 +194,16 @@ fn a_name_retyped_around_a_break_checks_when_no_read_sees_the_other_type() {
 ",
     );
     // A `break` before the name is retyped leaves the type the end gives.
+    // (A `while true` loop: after a loop that may run zero times, the name
+    // may have no value at all, which `E0275` refuses.)
     checks(
         "agent last(items: List<String>) -> String:
-    for item in items:
+    n = 0
+    while true:
         word = 0
-        word = item
-        if item == \"\":
+        word = \"pass \" + n.to_string()
+        n = n + 1
+        if n > items.length():
             break
     return word
 ",

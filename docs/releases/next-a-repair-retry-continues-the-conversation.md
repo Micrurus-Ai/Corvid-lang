@@ -16,7 +16,7 @@ prompt triage(text: String, lookup: (String) -> String) -> String:
 - **Before,** the retry was a new request: the prompt's text, the refused answer and why it was refused, with no functions and none of the conversation. The model could not see what `lookup` had told it.
 - **Now,** the retry is one more turn of the same conversation. The model is sent every turn so far, every function result included, then its refused answer, then a message saying what refused it, in the same words as before ("A judge refused it: …" / "It failed schema validation: …", then "Respond again, …"). The functions are still offered. Calls made during the retry count toward the same limit of eight calls; once that is spent, the retry may only answer.
 
-This is on the interpreter (`corvid run`, `corvid serve`, `corvid test`). A program built with `corvid build` still retries the old way until its half lands.
+This is the same on the interpreter (`corvid run`, `corvid serve`, `corvid test`) and in a program built with `corvid build`.
 
 What is accepted or refused, and how many retries are made, are unchanged. The model reads more, so a retry costs more input tokens than before, and is likelier to be right.
 

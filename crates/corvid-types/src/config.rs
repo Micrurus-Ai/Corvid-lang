@@ -235,6 +235,17 @@ impl McpConfig {
         self.servers.get(server).is_some_and(|entry| !entry.is_autonomous())
     }
 
+    /// The declared servers, by name, sorted: every server a call can
+    /// reach. The runtime knows the same names (`servers_from_config`
+    /// keeps every entry), so a call to any other answers that it is not
+    /// configured, and the checker refuses one that names it with a
+    /// literal.
+    pub fn declared_servers(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.servers.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
     /// The declared servers a call asks a person about, by name, sorted:
     /// the servers a call whose server is named at run time may reach and
     /// be asked about.
@@ -296,6 +307,12 @@ pub struct HttpConfig {
     /// (private / loopback / link-local) runs regardless and
     /// rejects RFC1918 + 127.0.0.0/8 + 169.254.0.0/16 unilaterally.
     pub allow: Vec<String>,
+    /// The certificate authorities outgoing HTTPS trusts besides the
+    /// built-in web roots: PEM files, relative to the directory holding
+    /// `corvid.toml` or absolute. Empty means the built-in roots only;
+    /// nothing else (no `SSL_CERT_FILE`, no system store) is ever read.
+    /// Loaded and checked by `corvid_runtime::http_trust::HttpTrust`.
+    pub trust: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

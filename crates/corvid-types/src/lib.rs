@@ -36,7 +36,7 @@ mod scheduled_agent;
 pub use scheduled_agent::{scheduled_agent, ScheduledAgent};
 
 pub use checker::{
-    FAN_OUT_MAX_LIMIT, STATUS_OF_A_RETURNED_ERROR,
+    FAN_OUT_MAX_LIMIT,
     approve_label_for, approver_agent_for_label, effect_registry_for, effect_registry_from, module_effect_registry,
     record_imported_method_calls, typecheck_with_models,
     typecheck, typecheck_with_config, typecheck_with_config_and_modules, typecheck_with_modules,

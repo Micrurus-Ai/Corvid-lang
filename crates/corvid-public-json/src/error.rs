@@ -296,6 +296,7 @@ pub fn conflict_decl(row: &corvid_types::Type) -> corvid_ir::IrType {
                     .map(|name| corvid_ir::IrField { name: name.into(), ty: row.clone(), refinement: None, label: None, json_key: None, span })
                     .into_iter()
                     .collect(),
+                status: None,
                 span,
             })
             .collect(),
@@ -334,7 +335,7 @@ pub fn failure_kind_decl() -> corvid_ir::IrType {
         fields: Vec::new(),
         variants: corvid_ast::FailureKind::ALL
             .into_iter()
-            .map(|kind| corvid_ir::IrEnumVariant { name: kind.name().into(), fields: Vec::new(), span })
+            .map(|kind| corvid_ir::IrEnumVariant { name: kind.name().into(), fields: Vec::new(), status: None, span })
             .collect(),
         span,
     }

@@ -1230,6 +1230,7 @@ impl<'a> Lowerer<'a> {
                         }
                     })
                     .collect(),
+                status: v.status.and_then(|status| u16::try_from(status).ok()),
                 span: v.span,
             })
             .collect();
