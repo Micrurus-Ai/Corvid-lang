@@ -13,4 +13,4 @@ agent by_kind() -> Stream<Event>:
 - Each one reads its streams to their end before it hands over the first item.
 - A stream that fails while it is read fails the call, and a `try` around it catches the failure.
 
-One thing still runs only on the interpreter: under a `try`, a built program refuses a streaming agent that yields a call that can fail, as in `yield lookup(x)`. Write `n = lookup(x)`, then `yield n`.
+A streaming agent may yield a call that can fail, as in `yield lookup(x)`, and a `try` around the loop that reads its stream catches the failure, in a built program as on `corvid run`.

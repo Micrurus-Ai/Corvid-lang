@@ -720,3 +720,40 @@ agent main() -> String:
     );
     assert_eq!(out, "-1 -2 -3 -4");
 }
+
+/// A streaming agent that yields a call that can fail, as written, with no
+/// name bound first: a `try` around the loop that reads it catches the
+/// failure, and the items before it were read, on both engines.
+#[test]
+fn a_yielded_call_that_fails_is_caught_by_a_try_around_its_reader() {
+    let out = assert_parity(
+        r#"
+agent numbers() -> Stream<Int>:
+    yield 3
+    yield echo_string("x" + "")
+    yield 1
+
+agent total() -> Int:
+    sum = 0
+    for n in numbers():
+        sum = sum + n
+    return sum
+
+agent words() -> Stream<String>:
+    yield greet_string("a")
+    yield greet_string("b")
+
+agent joined() -> String:
+    text = ""
+    for word in words():
+        text = text + word + ";"
+    return text
+
+agent main() -> String:
+    a = try total() else -1
+    b = try joined() else "none"
+    return a.to_string() + " " + b
+"#,
+    );
+    assert_eq!(out, "-1 hi a;hi b;");
+}

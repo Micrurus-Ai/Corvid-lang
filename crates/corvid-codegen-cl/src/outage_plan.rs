@@ -485,7 +485,10 @@ impl OutagePlan {
             IrStmt::Let { value, .. }
             | IrStmt::Expr { expr: value, .. }
             | IrStmt::Return { value: Some(value), .. }
-            | IrStmt::Destructure { value, .. } => self.expr_reason(value, true),
+            | IrStmt::Destructure { value, .. }
+            // A yielded item is expanded before it is handed over, as a
+            // returned one is (`dup_drop::propagation`).
+            | IrStmt::Yield { value, .. } => self.expr_reason(value, true),
             IrStmt::Approve { args, .. } => args.iter().find_map(|arg| self.expr_reason(arg, true)),
             IrStmt::Assign { value, path, .. } => path
                 .iter()
@@ -508,7 +511,7 @@ impl OutagePlan {
             // cannot (recoverable failures TE-3g).
             IrStmt::Parallel { arms, .. } => arms.iter().find_map(|arm| self.expr_reason(&arm.call, true)),
             other => {
-                // `atomic` and `yield`: nothing in them is hoisted from.
+                // `atomic`: nothing in it is hoisted from.
                 let mut reason = None;
                 corvid_ir::for_each_stmt_expr(other, &mut |e| {
                     if reason.is_none() {

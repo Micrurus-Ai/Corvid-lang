@@ -27,7 +27,7 @@ Readiness item 344, the native half of stream fan-out. `split_by`, `merge` and `
 
 ## Filed
 
-- **356:** native code refuses `yield echo(x)` under a `try`, because the expansion pass takes nothing out of a `yield`. `n = echo(x)` then `yield n` runs.
+- **356, fixed here too:** native code refused `yield echo(x)` under a `try`. The expansion pass already took a failing call out of a `yield` and tested after it, but the outage plan still said nothing in a `yield` is hoisted from. It now reads a `yield` as it reads a `return`. `outages::a_yielded_call_that_fails_is_caught_by_a_try_around_its_reader` runs it on both engines; without the fix it is refused.
 - **358:** `split_by` compares each key with one key per group, where the interpreter hashes the key.
 
 ## Tested

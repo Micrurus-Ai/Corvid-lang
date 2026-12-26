@@ -135,7 +135,9 @@ keep it.
   hoists and tests each, as it does a failing call.
 - A `try` around a stream whose agent writes `yield echo(x)` is refused in a
   built program, because nothing is taken out of a `yield`'s expression.
-  Filed as readiness item 356. Grouping by comparison is filed as 358.
+  Filed as readiness item 356, and fixed in the same pull request: the
+  expansion already hoisted from a `yield`, and only the outage plan said
+  it did not. Grouping by comparison is filed as 358.
 
 The order codes the runtime reads are one table
 (`corvid_runtime::merge_order::MergeOrder`), which code generation passes
