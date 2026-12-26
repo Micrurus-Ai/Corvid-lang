@@ -836,6 +836,11 @@ pub enum TypeErrorKind {
     /// failed one. `missing` names each line.
     SchedulePolicyRequired { target: String, missing: String },
 
+    /// A `schedule` whose target names something other than an agent: a
+    /// tool, a prompt, a calc, a type. Each run of a schedule is a job, and
+    /// a job runs an agent. `what` says what the name is.
+    ScheduleTargetNotAnAgent { target: String, what: String },
+
     /// A connector `Response` outside the program that made the call.
     ResponseOutsideCaller { place: String },
 
@@ -1168,6 +1173,7 @@ impl TypeErrorKind {
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::SchedulePolicyRequired { .. } => "E0283",
+            Self::ScheduleTargetNotAnAgent { .. } => "E0284",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
             Self::RolloutPercentOutOfRange { .. } => "E0233",
@@ -1844,6 +1850,9 @@ impl TypeErrorKind {
             Self::SchedulePolicyRequired { target, missing } => format!(
                 "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
             ),
+            Self::ScheduleTargetNotAnAgent { target, what } => {
+                format!("a schedule runs an agent, and `{target}` is {what}")
+            }
             Self::RouteMethodAnsweredByServer { server, method, path } => {
                 format!("route `{method} {path}` in server `{server}` declares a method the server answers itself")
             }
@@ -2469,6 +2478,9 @@ impl TypeErrorKind {
             ),
             Self::SchedulePolicyRequired { .. } => Some(
                 "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
+            ),
+            Self::ScheduleTargetNotAnAgent { .. } => Some(
+                "declare an agent that does the work, calling this from its body, and schedule that agent: `agent nightly() -> Nothing:`".into(),
             ),
             Self::TracesPolicyInvalid { .. } => Some(
                 "at the top level, record each request with a `traces:` block naming where and for how long (`traces:` then, indented, `location: env(\"TRACE_DIR\")` and `keep: 720 hours`), or record nothing with `traces: none`".into(),

@@ -32,6 +32,8 @@ pub mod traces;
 pub mod text_parameters;
 pub mod type_receiver;
 pub mod types;
+mod scheduled_agent;
+pub use scheduled_agent::{scheduled_agent, ScheduledAgent};
 
 pub use checker::{
     FAN_OUT_MAX_LIMIT, STATUS_OF_A_RETURNED_ERROR,

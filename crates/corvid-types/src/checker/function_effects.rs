@@ -18,7 +18,7 @@ use super::Checker;
 use crate::errors::TypeErrorKind;
 use crate::types::Type;
 use corvid_ast::{AgentAttribute, AgentDecl, Decl, Expr, Span, Visibility};
-use corvid_resolve::DefId;
+use corvid_resolve::{Binding, DefId};
 use std::collections::HashSet;
 
 impl<'a> Checker<'a> {
@@ -129,11 +129,13 @@ impl<'a> Checker<'a> {
     /// outside the file runs it: an action, a scheduled agent, an exported
     /// or `extern "c"` agent.
     pub(super) fn agent_takes_functions_that_do_things(&self, agent: &AgentDecl) -> bool {
-        let scheduled = self
-            .file
-            .decls
-            .iter()
-            .any(|decl| matches!(decl, Decl::Schedule(s) if s.target.name == agent.name.name));
+        // A schedule of this file that the resolver bound to this agent. An
+        // agent another file can schedule is one it can import, so it is
+        // `public`, which limits it below.
+        let scheduled = self.file.decls.iter().any(|decl| {
+            matches!(decl, Decl::Schedule(s) if matches!(self.bindings.get(&s.target.span),
+                Some(Binding::Decl(id)) if self.agents_by_id.get(id).is_some_and(|bound| std::ptr::eq(*bound, agent))))
+        });
         agent.constraints.is_empty()
             && agent.attributes.iter().all(|attr| matches!(attr, AgentAttribute::Wrapping { .. }))
             && agent.effect_row.effects.is_empty()

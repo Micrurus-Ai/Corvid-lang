@@ -177,3 +177,34 @@ fn a_scheduled_job_has_the_projects_model_wiring() {
     assert!(succeeded >= 1, "the scheduled prompt call must be answered: stdout={stdout} stderr={stderr}");
     assert!(stdout.contains("failed=0"), "no fire may fail: stdout={stdout} stderr={stderr}");
 }
+
+/// A schedule of an agent another file declares, imported under a name of
+/// this file's own (`use nightly as overnight`), runs that agent at each
+/// fire. The job names the agent the compiler bound the target to; it once
+/// named `overnight`, which no agent has, and every fire was skipped.
+#[test]
+fn schedule_run_fires_an_agent_imported_under_another_name() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("counting.cor"),
+        "public agent nightly(label: String) -> String:\n    return label + \"-fired\"\n",
+    )
+    .expect("write module");
+    std::fs::write(
+        dir.path().join("sched.cor"),
+        "import \"./counting\" use nightly as overnight\n\nschedule \"* * * * * *\" zone \"UTC\" -> overnight(\"tick\"):\n    missed: run once\n    retries: 0\n",
+    )
+    .expect("write source");
+
+    let output = run_corvid(
+        &["schedule", "run", "--source", "sched.cor", "--state", "jobs.sqlite", "--max-runtime-ms", "3500", "--poll-ms", "250"],
+        dir.path(),
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "stdout={stdout} stderr={}", String::from_utf8_lossy(&output.stderr));
+    assert!(stdout.contains("-> nightly(1 arg)"), "the job names the agent itself: {stdout}");
+    assert!(
+        !stdout.contains("succeeded=0") && stdout.contains("failed=0") && stdout.contains("skipped=0"),
+        "every fire ran the imported agent: {stdout}"
+    );
+}
