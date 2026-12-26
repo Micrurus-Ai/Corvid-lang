@@ -21,9 +21,9 @@ A built program reads the same `corvid.toml`, which the build puts beside it, an
 
 The contract is priced where the prices are known: by the runtime, when the server starts, on both servers, through one function.
 
-- **One pricing function, in the runtime.** The closure in `serve_cmd.rs` moves into `corvid-runtime` as `Runtime::contract_pricing(&self, declared: ContractPricing) -> ContractPricing`. `corvid serve` calls it. A built program calls it too, because it links the same runtime.
-- **The build keeps what pricing needs.** `corvid build --target=server` writes, beside the program, the contract emitted with the source's declared prices plus each callable's `CostEstimate`, as one JSON document (`contract_plan.json`, embedded in the built server like the OpenAPI document). `CostEstimate` gains `Serialize`/`Deserialize`. It is the compiler's own value, not a copy.
-- **One function reprices a contract.** `corvid_abi::contract_cost::reprice(contract, estimates, pricing)` sets each callable's `cost` from its estimate with `ContractPricing::bound`, the call emission makes today, and sets `models` from the pricing. `corvid serve` emits once with declared prices and calls it as well, so the two servers cannot price differently.
+- **One pricing function, in the runtime.** The closure in `serve_cmd.rs` moves into `corvid-runtime` as `Runtime::price_contract(&self, &mut ContractPricing)`. `corvid serve` calls it. A built program calls it too, because it links the same runtime.
+- **The build keeps what pricing needs.** `corvid build --target=server` writes, beside the program, the contract emitted with the source's declared prices, the declared `ContractPricing`, and each callable's cost plan, as one JSON document (`contract_plan.json`, embedded in the built server like the OpenAPI document). A cost plan (`corvid_types::effects::CostPlan`) is the part of the compiler's cost tree that pricing reads: each step's name, file, kind (branch, loop and its count, tool and its declared cost), model calls and children, and whether the whole is bounded. The full tree is not serializable (it holds spans and `&'static str` names) and carries what pricing never reads. `cost_bound` is rewritten to price a plan, and the plan is made from the tree, so there is one pricing walk, not two.
+- **One function prices a contract.** `corvid_abi::contract_cost::reprice(contract, plans, pricing)` sets each callable's `cost` from its plan and sets `models` from the pricing. Emission itself fills costs through it, so `corvid serve`'s contract comes from the same function a built program calls, and the two cannot price differently.
 - **The built server asks its program once, when it starts.** It already runs its program at start with an environment variable for each check it must make before taking a request (`CORVID_READY_CHECK`, `CORVID_WEBHOOKS_CHECK` and others). A new `CORVID_CONTRACT_CHECK` hands the program the plan. The program prices it with its runtime and writes the contract to standard output. The server keeps the bytes and answers `GET /.well-known/corvid` with them. If the program cannot price it, the server refuses to start and says why: it never serves a contract priced with prices it will not charge.
 - **`generated_at` follows `corvid serve`'s rule**, read from one function both servers call: `CORVID_BUILD_DATE` from the environment when the server starts, else `"unknown"`. This work changes no answer under `corvid serve`, so the rule stays as it is here and is fixed for both at once under item 354.
 
@@ -48,7 +48,7 @@ The contract's shape does not change. `contract_plan.json` is a build artifact r
 
 ## Slices
 
-1. Move the pricing closure into `Runtime::contract_pricing`; add `contract_cost::reprice` and serializable `CostEstimate`; `corvid serve` uses both. No answer under `corvid serve` changes; its contract tests hold that.
+1. Move the pricing closure into `Runtime::price_contract`; add `CostPlan` with `cost_bound` pricing it, and `contract_cost::reprice`, which emission uses. No answer under `corvid serve` changes; its contract tests and the cost tests hold that.
 2. The build writes the plan; the program answers `CORVID_CONTRACT_CHECK`; the built server serves the contract and refuses to start when it cannot price it. The both-servers test above.
 
 ## Out of scope
