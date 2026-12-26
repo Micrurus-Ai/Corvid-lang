@@ -4,12 +4,16 @@
 //! default model (`Runtime::price_contract`), through one function
 //! (`corvid_abi::contract_cost::reprice`), so an assistant reading a
 //! deployed built server is told what `corvid serve` would tell it, at the
-//! prices the server charges.
+//! prices the server charges. Each says when its contract was made, which
+//! is the build for a built server and the start for `corvid serve`, so
+//! that one field is compared as a time and left out of the rest.
 
 mod serve_support;
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use time::format_description::well_known::Rfc3339;
+use time::OffsetDateTime;
 
 const PROGRAM: &str = r#"traces: none
 
@@ -62,8 +66,10 @@ impl Drop for Running {
     }
 }
 
+/// The contract a server serves, with `generated_at` taken out after it
+/// is checked to be an RFC 3339 time.
 fn contract(mut command: Command, model: &str) -> serde_json::Value {
-    command.env("CORVID_MODEL", model).env_remove("CORVID_BUILD_DATE");
+    command.env("CORVID_MODEL", model).env_remove("SOURCE_DATE_EPOCH");
     let (child, port) = serve_support::serve_on_its_own_port(command.stderr(Stdio::inherit()));
     let running = Running(child);
     let (status, headers, body) = serve_support::request(port, "GET", "/.well-known/corvid", "", &[]).expect("an answer");
@@ -71,6 +77,10 @@ fn contract(mut command: Command, model: &str) -> serde_json::Value {
     assert_eq!(status, 200, "{body:#}");
     let content_type = headers.iter().find(|(name, _)| name == "content-type").map(|(_, value)| value.as_str()).unwrap_or_default();
     assert!(content_type.starts_with("application/json"), "{content_type}");
+    let mut body = body;
+    let made = body.as_object_mut().and_then(|fields| fields.remove("generated_at")).unwrap_or_default();
+    let made = made.as_str().unwrap_or_else(|| panic!("generated_at is text: {made}"));
+    OffsetDateTime::parse(made, &Rfc3339).unwrap_or_else(|error| panic!("`{made}` is not an RFC 3339 time: {error}"));
     body
 }
 
@@ -105,7 +115,7 @@ fn both_servers_serve_the_same_contract_priced_as_they_charge() {
         assert_eq!(
             serde_json::to_string(&from_built).unwrap(),
             serde_json::to_string(&from_serve).unwrap(),
-            "with {model} the default, the built server serves the contract corvid serve does"
+            "with {model} the default, the built server serves the contract corvid serve does, but for when each was made"
         );
         // The prices are the deployment's: haiku at its `corvid.toml` price.
         let haiku = from_serve["models"].as_array().unwrap().iter().find(|m| m["name"] == "haiku").cloned().unwrap();

@@ -4,7 +4,8 @@
 //! (`corvid_abi::contract_cost::ContractPlan`) to the runner's input. The
 //! runner prices it with this runtime's prices and default model
 //! (`Runtime::price_contract`), as `corvid serve` prices the contract it
-//! serves, and writes the contract to its output. When it cannot, it says
+//! serves, and writes the contract to its output, which keeps the time
+//! the build made it (`generated_at`). When it cannot, it says
 //! why and exits 1, and the server does not start: it never serves a
 //! contract priced at prices it would not charge.
 
@@ -47,6 +48,5 @@ fn priced() -> Result<String, String> {
     let mut pricing = plan.pricing;
     super::state::bridge().with_corvid_runtime(|runtime| runtime.price_contract(&mut pricing));
     reprice(&mut contract, &plan.costs, &pricing);
-    contract.generated_at = corvid_abi::app_contract::served_generated_at();
     serde_json::to_string(&contract).map_err(|error| error.to_string())
 }

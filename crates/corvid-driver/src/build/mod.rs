@@ -696,7 +696,10 @@ pub fn build_server_to_disk(
     // The script that sends a page's forms, written from the program's
     // contract as `corvid serve` writes it, so both send the same bytes.
     let config = load_corvid_config_for(source_path);
-    let (contract, plan) = match crate::compile_to_application_contract_and_plan(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
+    // The contract says when it was made, as `corvid serve`'s does: at the
+    // build, `SOURCE_DATE_EPOCH` when it is set.
+    let generated_at = crate::contract_generated_at().map_err(anyhow::Error::msg)?;
+    let (contract, plan) = match crate::compile_to_application_contract_and_plan(&native.source, &source_path.display().to_string(), &generated_at, config.as_ref()) {
         Ok(contract_and_plan) => contract_and_plan,
         Err(diagnostics) => {
             return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics, warnings: native.warnings });
