@@ -88,7 +88,7 @@ impl RagEmbedder for OpenAiEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.openai".to_string(),
-                    message: format!("reading response body failed: {err}"),
+                    message: format!("reading response body failed: {}", crate::http_redact::redacted(err)),
                 })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {
@@ -178,7 +178,7 @@ impl RagEmbedder for OllamaEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.ollama".to_string(),
-                    message: format!("reading response body failed: {err}"),
+                    message: format!("reading response body failed: {}", crate::http_redact::redacted(err)),
                 })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {

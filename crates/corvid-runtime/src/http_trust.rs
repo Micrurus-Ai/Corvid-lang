@@ -145,32 +145,24 @@ impl HttpTrust {
 /// address without its query or credentials (a provider's key can ride in
 /// the query). `None` when `error` is not a certificate refusal.
 pub(crate) fn refused_send(error: &reqwest::Error, method: &str) -> Option<String> {
-    refused_certificate(error, method, &without_secrets(error.url()?))
+    refused_certificate(error, method, &crate::http_redact::address_without_secrets(error.url()?))
 }
 
 /// The message for a request that could not be sent: the certificate
 /// refusal's sentence when that is why, otherwise `HTTP send failed: ...`.
-/// Either way the address is shown without its query or credentials, so
-/// a key a provider takes in the query (Gemini's `?key=`) is never printed.
 pub(crate) fn send_failure(error: reqwest::Error, method: &str) -> String {
-    if let Some(refused) = refused_send(&error, method) {
-        return refused;
-    }
-    let error = match error.url().map(without_secrets) {
-        Some(url) => error.with_url(url),
-        None => error,
-    };
-    format!("HTTP send failed: {error}")
+    refused_or(error, method, |error| format!("HTTP send failed: {error}"))
 }
 
-/// `url` without its query, fragment or credentials.
-fn without_secrets(url: &reqwest::Url) -> reqwest::Url {
-    let mut url = url.clone();
-    url.set_query(None);
-    url.set_fragment(None);
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url
+/// The certificate refusal's sentence when that is why a request was not
+/// sent, otherwise `other` of the error. Either way the address is shown
+/// without its query or credentials (`http_redact`), so a key a provider
+/// takes in the query (Gemini's `?key=`) is never printed.
+pub(crate) fn refused_or(error: reqwest::Error, method: &str, other: impl FnOnce(reqwest::Error) -> String) -> String {
+    match refused_send(&error, method) {
+        Some(refused) => refused,
+        None => other(crate::http_redact::redacted(error)),
+    }
 }
 
 /// The relative entries of `[http] trust`, as paths from the configuration's

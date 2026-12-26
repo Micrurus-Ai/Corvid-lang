@@ -28,7 +28,7 @@ A built program builds its runtime through `RuntimeBuilder` (`ffi_bridge/tokio_h
 
 ## Found and fixed on the way
 
-- **Gemini's key was printed in a failed send's error.** Gemini takes its key in the address's query, and reqwest's error text includes the address. `http_trust::send_failure` now shows the address without query or credentials. Test: `crates/corvid-runtime/tests/gemini_integration.rs::a_failed_send_does_not_print_the_key`, seen failing before the fix ("the error printed the key") and passing after.
+- **Gemini's key was printed in a failed send's error.** Split out as #1434 (`http_redact`, every model, embedding and MCP error path), merged into this branch; `http_trust::refused_or` gives the refusal sentence or the redacted error. Gemini takes its key in the address's query, and reqwest's error text includes the address. `http_trust::send_failure` now shows the address without query or credentials. Test: `crates/corvid-runtime/tests/gemini_integration.rs::a_failed_send_does_not_print_the_key`, seen failing before the fix ("the error printed the key") and passing after.
 - **A model provider's or MCP server's refused certificate said "error sending request for url".** It now gives the same sentence as a connector's (`http_trust::refused_send`).
 
 ## Decisions

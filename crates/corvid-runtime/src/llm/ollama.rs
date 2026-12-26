@@ -172,16 +172,15 @@ impl LlmAdapter for OllamaAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "ollama".into(),
-                    message: match crate::http_trust::refused_send(&e, "POST") {
-                        Some(refused) => refused,
-                        None => format!("HTTP send failed (is Ollama running at {}?): {e}", self.base_url),
-                    },
+                    message: crate::http_trust::refused_or(e, "POST", |e| {
+                        format!("HTTP send failed (is Ollama running at {}?): {e}", crate::http_redact::printable_address(&self.base_url))
+                    }),
                 })?;
 
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "ollama".into(),
-                message: format!("reading response body failed: {e}"),
+                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
             })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {

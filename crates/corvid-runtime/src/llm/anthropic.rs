@@ -203,7 +203,7 @@ impl LlmAdapter for AnthropicAdapter {
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "anthropic".into(),
-                message: format!("reading response body failed: {e}"),
+                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
             })?;
 
             if !status.is_success() {

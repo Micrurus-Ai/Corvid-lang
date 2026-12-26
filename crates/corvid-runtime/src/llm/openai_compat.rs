@@ -120,21 +120,20 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "openai-compat".into(),
-                    message: match crate::http_trust::refused_send(&e, "POST") {
-                        Some(refused) => refused,
-                        None => format!("HTTP send failed (server `{base_url}`): {e}"),
-                    },
+                    message: crate::http_trust::refused_or(e, "POST", |e| {
+                        format!("HTTP send failed (server `{}`): {e}", crate::http_redact::printable_address(base_url))
+                    }),
                 })?;
 
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "openai-compat".into(),
-                message: format!("reading response body failed: {e}"),
+                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
             })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {
                     adapter: "openai-compat".into(),
-                    message: format!("HTTP {status} from `{base_url}`: {body_text}"),
+                    message: format!("HTTP {status} from `{}`: {body_text}", crate::http_redact::printable_address(base_url)),
                 });
             }
 
