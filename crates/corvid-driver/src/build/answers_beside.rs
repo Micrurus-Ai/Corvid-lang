@@ -17,11 +17,11 @@ use corvid_types::config::AnswerSource;
 /// says live, so a stale folder beside the binary is never read.
 pub(crate) fn place_answers_beside(source_path: &Path, binary: &Path) -> anyhow::Result<Option<PathBuf>> {
     let Some(beside) = binary.parent() else { return Ok(None) };
-    let Some((_, config)) = crate::config_loader::load_corvid_config_with_path_for(source_path) else { return Ok(None) };
+    let Some((_, config)) = crate::config_loader::project_config_for(source_path)? else { return Ok(None) };
     if config.models.source().map_err(anyhow::Error::msg)? != AnswerSource::Recorded {
         return Ok(None);
     }
-    let from = crate::answers_dir_for(source_path);
+    let from = crate::answers_dir_for(source_path).map_err(anyhow::Error::msg)?;
     let to = beside.join("answers");
     if same_folder(&from, &to) {
         return Ok(Some(to));

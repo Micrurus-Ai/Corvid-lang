@@ -20,7 +20,7 @@ pub(crate) fn record_from_last_run(source: &Path) -> Result<()> {
     let trace = latest_trace(&corvid_driver::trace_dir_for(source))
         .context("`--record` found no trace of the run; the run must write one")?;
     let events = read_events_from_path(&trace).with_context(|| format!("reading `{}`", trace.display()))?;
-    let dir = corvid_driver::answers_dir_for(source);
+    let dir = corvid_driver::answers_dir_for(source).map_err(anyhow::Error::msg)?;
     let recorded = record_answers(&events, &dir)?;
     match recorded {
         0 => println!("no new model answers to record"),

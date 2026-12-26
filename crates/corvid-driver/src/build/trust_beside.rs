@@ -19,7 +19,7 @@ use corvid_runtime::http_trust::{relative_trust_files, HttpTrust};
 /// it, a declared file the program could not use.
 pub(crate) fn place_trust_beside(source_path: &Path, binary: &Path) -> anyhow::Result<Vec<PathBuf>> {
     let Some(beside) = binary.parent() else { return Ok(Vec::new()) };
-    let Some((toml_path, config)) = crate::config_loader::load_corvid_config_with_path_for(source_path) else {
+    let Some((toml_path, config)) = crate::config_loader::project_config_for(source_path)? else {
         return Ok(Vec::new());
     };
     let project = toml_path.parent().unwrap_or_else(|| Path::new("."));
