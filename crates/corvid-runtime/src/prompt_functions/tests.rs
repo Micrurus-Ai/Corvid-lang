@@ -66,13 +66,16 @@ impl PromptFunctions for Adding {
     fn read_argument(&self, _function: &str, _index: usize, raw: &Value) -> Result<i64, String> {
         raw.as_i64().ok_or_else(|| format!("expected an integer, got {raw}"))
     }
-    async fn run(&mut self, _function: &str, arguments: Vec<i64>) -> Result<String, ConversationStop<String>> {
-        self.ran.push(arguments.clone());
-        Ok(arguments.iter().sum::<i64>().to_string())
-    }
     fn charge_turn(&mut self, _response: &LlmResponse) -> Result<(), String> {
         self.charged += 1;
         Ok(())
+    }
+}
+
+impl RunsAwaiting for Adding {
+    async fn run(&mut self, _function: &str, arguments: Vec<i64>) -> Result<String, ConversationStop<String>> {
+        self.ran.push(arguments.clone());
+        Ok(arguments.iter().sum::<i64>().to_string())
     }
 }
 
@@ -159,4 +162,49 @@ async fn each_rule_of_the_conversation_is_refused_in_its_words() {
     ])
     .await;
     assert_eq!(refusal(answer), "invalid or repeated function call c1");
+}
+
+impl RunsBlocking for Adding {
+    fn run(&mut self, _function: &str, arguments: Vec<i64>) -> Result<String, ConversationStop<String>> {
+        self.ran.push(arguments.clone());
+        Ok(arguments.iter().sum::<i64>().to_string())
+    }
+}
+
+#[test]
+fn the_blocking_driver_runs_each_function_between_turns() {
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let histories = Arc::new(Mutex::new(Vec::new()));
+    let runtime = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .llm(Arc::new(Scripted {
+            replies: Mutex::new(
+                vec![calls(vec![call("c1", "add", r#"{"a": 2, "b": 3}"#), call("c2", "add", r#"{"a": 4, "b": 4}"#)]), json!("5 and 8.")]
+                    .into(),
+            ),
+            histories: histories.clone(),
+        }))
+        .build();
+    let request = LlmRequest {
+        prompt: "sum".into(),
+        model: "scripted".into(),
+        rendered: "Add.".into(),
+        args: Vec::new(),
+        output_schema: None,
+        sampling: SamplingParams::default(),
+        messages: Vec::new(),
+        cache_point: None,
+        declared_in: None,
+    };
+    let mut adding = Adding::new();
+    // Each turn is waited for on its own; no function runs inside it.
+    let answer = converse_blocking(&runtime, &request, "scripted", false, (0, 0), &mut adding, |conversation| {
+        tokio.block_on(conversation.ask())
+    })
+    .unwrap();
+    assert_eq!(answer.value, json!("5 and 8."));
+    assert_eq!(adding.ran, vec![vec![2, 3], vec![4, 4]]);
+    let sent = histories.lock().unwrap();
+    assert_eq!(sent[1][1]["content"], json!("5"));
+    assert_eq!(sent[1][2]["content"], json!("8"));
 }

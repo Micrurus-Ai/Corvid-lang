@@ -363,7 +363,7 @@ fn arithmetic_failure(kind: i64) -> &'static str {
         1 => "integer overflow",
         2 => "division by zero",
         3 => "modulo by zero",
-        4 => "expected a finite Float within Int range",
+        4 => crate::number_methods::FLOAT_TO_INT_FAILURE,
         _ => "integer arithmetic failed",
     }
 }

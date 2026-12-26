@@ -138,9 +138,9 @@ fn import_inspection_follows_a_call_into_a_further_import() {
     assert!(summaries[0].summary.exports["clerk"].approval_required);
 }
 
-/// A package can only follow an import its source names in full: a
-/// pinned remote module. Its agent is published as reaching what the
-/// module's agent reaches.
+/// A package that imports a pinned remote module: its agent is published
+/// as reaching what the module's agent reaches. (A package's own second
+/// file is followed too: `package_summary_follows_its_own_files.rs`.)
 #[test]
 fn a_published_package_names_what_an_agent_in_a_further_import_reaches() {
     let flow_url = serve("/flow.cor", FLOW_BY_NAME, 1);

@@ -12,7 +12,7 @@
 //! What can be reached is the effect analyzer's answer
 //! (`effects::person_question_in_block`), not a walk of its own.
 
-use crate::effects::{person_question_in_agent, person_question_in_block, CostImports};
+use crate::effects::{person_question_in_agent, person_question_in_block, person_question_in_call, CostImports};
 use crate::errors::{TypeError, TypeErrorKind};
 use corvid_ast::Decl;
 use corvid_resolve::Resolved;
@@ -55,7 +55,9 @@ pub(crate) fn check_served_person_questions(
                 }
             }
             Decl::Schedule(schedule) if named.insert(schedule.target.name.as_str()) => {
-                if let Some(question) = person_question_in_agent(&schedule.target.name, file, resolved, imports, methods) {
+                // The call each run makes, so an agent a `use` name brings
+                // in from another module is followed as one of this file is.
+                if let Some(question) = person_question_in_call(&schedule.target_call(), file, resolved, imports, methods) {
                     refuse(format!("the scheduled job `{}`", schedule.target.name), false, question, schedule.target.span);
                 }
             }

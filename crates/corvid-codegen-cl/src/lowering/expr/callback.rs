@@ -9,7 +9,7 @@ use super::*;
 /// (docs/proposals/function-values-in-native-code.md): each counted
 /// argument is given, so the code behind the value releases it or passes
 /// it on; a counted result is given back; the value itself is lent.
-pub(super) fn signature(module: &ObjectModule, ty: &Type, span: Span) -> Result<Signature, CodegenError> {
+pub(in crate::lowering) fn signature(module: &ObjectModule, ty: &Type, span: Span) -> Result<Signature, CodegenError> {
     let Type::Function { params, ret, .. } = ty else {
         return Err(CodegenError::cranelift("a function value's type is not a function type", span));
     };
@@ -43,6 +43,17 @@ pub(super) fn create(
     let func = module
         .declare_anonymous_function(&sig)
         .map_err(|e| CodegenError::cranelift(e.to_string(), expr.span))?;
+    // What this value's parameters are called, by its code, as the
+    // interpreter's value remembers them: a lambda's as written, a named
+    // function's as declared.
+    let names = match &expr.kind {
+        IrExprKind::Lambda { params, .. } => Some(params.iter().map(|param| param.name.clone()).collect()),
+        IrExprKind::Decl { def_id, .. } => runtime.agent_param_names.get(def_id).cloned(),
+        _ => None,
+    };
+    if let Some(names) = names {
+        runtime.function_value_names.borrow_mut().push((func, names));
+    }
     let mut ctx = Context::new();
     ctx.func = Function::with_name_signature(UserFuncName::user(0, func.as_u32()), sig);
     let mut builder_ctx = FunctionBuilderContext::new();

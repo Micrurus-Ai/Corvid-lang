@@ -199,7 +199,7 @@ pub fn verify_package_lock(project_dir: &Path) -> Result<PackageConflictReport> 
                 continue;
             };
             if let Some(reason) =
-                package_policy_violation(summary, &policy, entry.signature.as_deref())
+                package_policy_violation(summary, &policy, entry.signature.as_deref(), &|_| None)
             {
                 report.failures.push(failure(
                     dep.name.clone(),
