@@ -29,6 +29,8 @@ pub use python_files::python_files_imported_by;
 mod abi;
 mod contract_types;
 mod compile;
+#[cfg(test)]
+mod cost_plan_tests;
 mod constant_calls;
 mod ir;
 mod local_prompts;
