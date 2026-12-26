@@ -11,7 +11,7 @@ A call whose action returns one of the error cases it declares (`return Err(Miss
 
 `error` holds the same value as before. `failed` now means only that the call did not answer: a fault, a passed limit, a stop or a stream that failed. Its `error` is `{"public": ...}`, the sentence the caller was given, as before.
 
-The activity panel a page shows says "Not done: Missing" (the case) for such a call, where it said "Failed: Missing".
+The activity panel a page shows says "Not done: <case>" for such a call, where it said "Failed: <case>". It names the case when the error is a choice's variant (`Not found`, written as words); for an error that is a record, such as `Missing { card }`, it says "Not done: the action's declared error".
 
 A run started with `Prefer: respond-async` says the same. Its state (`GET /runs/<run>`, its progress stream at `/runs/<run>/progress`, a durable run's stored record) ends `returned` for a returned error, on `corvid serve` and in a built server alike:
 
