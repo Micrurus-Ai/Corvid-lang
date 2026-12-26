@@ -4772,6 +4772,60 @@ agent fanout() -> Stream<Event>:
     );
 }
 
+/// A record has no order (`list.sort()` refuses a list of them), so a
+/// sorted stream of records is refused before the program runs, not
+/// sorted by a text of its fields.
+#[test]
+fn a_sorted_stream_of_records_is_refused() {
+    let src = "\
+type Event:
+    kind: String
+    n: Int
+
+agent source() -> Stream<Event>:
+    yield Event(\"a\", 10)
+
+agent fanout() -> Stream<Event>:
+    return merge(source().split_by(\"kind\")).ordered_by(\"sorted\")
+";
+    let c = check(src);
+    assert!(
+        c.errors.iter().any(|e| matches!(
+            &e.kind,
+            TypeErrorKind::TypeMismatch { context, got, .. }
+                if context.starts_with("ordered_by(\"sorted\")") && got == "Stream<Event>"
+        )),
+        "got: {:?}",
+        c.errors
+    );
+}
+
+/// The element types a list can sort are the ones a stream can.
+#[test]
+fn a_sorted_stream_of_numbers_or_text_is_accepted() {
+    let src = "\
+agent counts() -> Stream<Int>:
+    yield 9
+
+agent levels() -> Stream<Float>:
+    yield 2.5
+
+agent names() -> Stream<String>:
+    yield \"a\"
+
+agent sorted_counts() -> Stream<Int>:
+    return merge([counts()]).ordered_by(\"sorted\")
+
+agent sorted_levels() -> Stream<Float>:
+    return merge([levels()]).ordered_by(\"sorted\")
+
+agent sorted_names() -> Stream<String>:
+    return names().ordered_by(\"sorted\")
+";
+    let c = check(src);
+    assert!(c.errors.is_empty(), "got: {:?}", c.errors);
+}
+
 #[test]
 fn pull_based_backpressure_constraint_typechecks() {
     let src = "\

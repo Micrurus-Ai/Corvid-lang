@@ -93,7 +93,7 @@ agent source() -> Stream<Event>:
     yield Event(\"a\", \"one\")
 
 agent fanout() -> Stream<Event>:
-    return merge(source().split_by(\"kind\")).ordered_by(\"sorted\")
+    return merge(source().split_by(\"kind\")).ordered_by(\"fair_round_robin\")
 ";
         let ir = lower_src(src);
         let fanout = ir
@@ -106,7 +106,7 @@ agent fanout() -> Stream<Event>:
                 value: Some(value), ..
             } => match &value.kind {
                 IrExprKind::StreamMerge { groups, policy } => {
-                    assert_eq!(*policy, StreamMergePolicy::Sorted);
+                    assert_eq!(*policy, StreamMergePolicy::FairRoundRobin);
                     assert!(matches!(groups.kind, IrExprKind::StreamSplitBy { .. }));
                 }
                 other => panic!("expected stream merge, got {other:?}"),

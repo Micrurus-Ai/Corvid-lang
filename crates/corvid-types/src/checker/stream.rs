@@ -138,7 +138,11 @@ impl<'a> Checker<'a> {
             Expr::Literal {
                 value: Literal::String(policy),
                 ..
-            } if matches!(policy.as_str(), "fifo" | "fair_round_robin" | "sorted") => {}
+            } if policy == "sorted" => self.require_an_order(&recv_ty, args[0].span()),
+            Expr::Literal {
+                value: Literal::String(policy),
+                ..
+            } if matches!(policy.as_str(), "fifo" | "fair_round_robin") => {}
             Expr::Literal {
                 value: Literal::String(policy),
                 ..
@@ -179,6 +183,26 @@ impl<'a> Checker<'a> {
                 Type::Unknown
             }
         }
+    }
+
+    /// `ordered_by("sorted")` sorts what `list.sort()` can sort, by the
+    /// same order. A stream of anything else (a record has no order) is
+    /// refused here, not sorted by some text of its values.
+    fn require_an_order(&mut self, recv_ty: &Type, span: Span) {
+        let Type::Stream(inner) = recv_ty else {
+            return;
+        };
+        if matches!(**inner, Type::Unknown) || crate::builtin_methods::has_an_order(inner) {
+            return;
+        }
+        self.errors.push(TypeError::new(
+            TypeErrorKind::TypeMismatch {
+                expected: "Stream<Int>, Stream<Float> or Stream<String>".into(),
+                got: self.type_name(recv_ty),
+                context: "ordered_by(\"sorted\"), which sorts only what a list can sort".into(),
+            },
+            span,
+        ));
     }
 
     fn validate_split_key(&mut self, inner: &Type, key: Option<&str>, span: Span) {
