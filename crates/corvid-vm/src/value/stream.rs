@@ -18,6 +18,7 @@ use tokio::sync::{mpsc, Mutex as AsyncMutex};
 use corvid_ast::BackpressurePolicy;
 use corvid_runtime::ProvenanceChain;
 
+use super::run_producers::RunProducers;
 use super::{
     value_confidence, InterpError, ResumeTokenValue, StreamResumeContext, Value,
     UNBOUNDED_STREAM_WARN_THRESHOLD,
@@ -25,45 +26,16 @@ use super::{
 
 pub struct StreamValue(Arc<StreamInner>);
 
-/// The producers of streams dropped before their end.
-///
-/// Aborting a task only asks it to stop. What it held is dropped when the
-/// scheduler next reaches it, and for a streamed prompt that is where the
-/// call it left is recorded: its `llm.usage` and its result. A run that
-/// returned first had a trace without that call, which then could not be
-/// replayed. So a dropped stream leaves its producer here, and a run waits
-/// for these before it completes ([`settle_abandoned_producers`]).
-///
-/// One list for the process: a run may also wait for a producer another
-/// run abandoned, which has been told to stop and ends as soon as it is
-/// reached.
-static ABANDONED_PRODUCERS: Mutex<Vec<tokio::task::JoinHandle<()>>> = Mutex::new(Vec::new());
-
-/// Wait until every producer of a stream dropped so far has stopped and
-/// released what it held. Called before a run completes.
-pub(crate) async fn settle_abandoned_producers() {
-    loop {
-        let waiting = std::mem::take(&mut *ABANDONED_PRODUCERS.lock().expect("abandoned producers poisoned"));
-        if waiting.is_empty() {
-            return;
-        }
-        for producer in waiting {
-            // An aborted task ends with a cancellation, which is the point.
-            let _ = producer.await;
-        }
-    }
-}
-
 impl Drop for StreamInner {
     fn drop(&mut self) {
-        if let Some(task) = self.producer.take() {
-            task.abort();
-            let mut waiting = ABANDONED_PRODUCERS.lock().expect("abandoned producers poisoned");
-            // Outside a run nothing drains the list, so it keeps only
-            // producers still stopping.
-            waiting.retain(|producer| !producer.is_finished());
-            if !task.is_finished() {
-                waiting.push(task);
+        // A stream dropped before its end stops its producer. The run that
+        // spawned it waits for it to stop before it completes, since that
+        // is where a streamed prompt's call is recorded
+        // ([`RunProducers`]); outside a run nothing waits.
+        if let Some((task, owner)) = self.producer.take() {
+            match owner {
+                Some(run) => run.leave(task),
+                None => task.abort(),
             }
         }
         // A stream dropped before its end still ends what waited on it.
@@ -78,7 +50,8 @@ impl Drop for StreamInner {
 pub(crate) type StreamEnd = Box<dyn FnOnce(Option<String>) -> Result<(), InterpError> + Send>;
 
 struct StreamInner {
-    producer: std::sync::OnceLock<tokio::task::JoinHandle<()>>,
+    /// The producer task, and the run it belongs to.
+    producer: std::sync::OnceLock<(tokio::task::JoinHandle<()>, Option<Arc<RunProducers>>)>,
     receiver: AsyncMutex<StreamReceiver>,
     backpressure: BackpressurePolicy,
     provenance: Mutex<ProvenanceChain>,
@@ -160,8 +133,7 @@ impl StreamValue {
     }
 
     pub(crate) fn spawn_producer(&self, future: impl std::future::Future<Output = ()> + Send + 'static) {
-        let task = tokio::spawn(future);
-        self.0.producer.set(task).expect("one producer per stream");
+        self.0.producer.set(RunProducers::spawn(future)).expect("one producer per stream");
     }
 
     pub async fn next(&self) -> Option<Result<Value, InterpError>> {

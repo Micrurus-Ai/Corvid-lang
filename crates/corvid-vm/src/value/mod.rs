@@ -23,13 +23,15 @@ mod heap;
 mod map_key;
 pub(crate) use map_key::MapKey;
 mod object_ref;
+mod run_producers;
 mod stream;
 mod weak;
 pub use cells::{BoxedValue, ClosureValue, EnumValue, ListValue, MapValue, StructValue};
 pub use display::value_confidence;
 pub(crate) use heap::Color;
 pub(crate) use object_ref::{ObjectRef, WeakObjectRef};
-pub(crate) use stream::{settle_abandoned_producers, StreamChunk, StreamSender};
+pub(crate) use run_producers::RunProducers;
+pub(crate) use stream::{StreamChunk, StreamSender};
 pub use stream::StreamValue;
 pub use weak::{ListWeakValue, StructWeakValue, WeakValue};
 

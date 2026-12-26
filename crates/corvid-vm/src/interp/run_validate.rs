@@ -94,9 +94,10 @@ async fn run_configured(
     let mut interp = Interpreter::new(ir, runtime);
     interp.written_keys = written_keys;
     let bind_result = interp.bind_params(agent, args);
+    let producers = crate::value::RunProducers::new();
     let outcome = match bind_result {
-        Ok(()) => interp
-            .run_body(agent)
+        Ok(()) => producers
+            .scope(interp.run_body(agent))
             .await
             .map(|value| (value, interp.env.clone())),
         Err(e) => Err(e),
@@ -106,7 +107,7 @@ async fn run_configured(
 
     // A stream the body left early is recorded when its producer stops;
     // the run is not complete until it has.
-    crate::value::settle_abandoned_producers().await;
+    producers.settle().await;
     end_run(ir, agent, runtime, outcome).map(|(value, env)| (value, env, page_status))
 }
 
@@ -148,9 +149,10 @@ pub async fn run_agent_stepping(
     let mut interp = Interpreter::new(ir, runtime);
     interp.stepper = Some(StepController::new(hook, mode));
     let bind_result = interp.bind_params(agent, args);
+    let producers = crate::value::RunProducers::new();
     let outcome = match bind_result {
-        Ok(()) => interp
-            .run_body(agent)
+        Ok(()) => producers
+            .scope(interp.run_body(agent))
             .await
             .map(|value| (value, interp.env.clone())),
         Err(e) => Err(e),
@@ -168,7 +170,7 @@ pub async fn run_agent_stepping(
 
     // A stream the body left early is recorded when its producer stops;
     // the run is not complete until it has.
-    crate::value::settle_abandoned_producers().await;
+    producers.settle().await;
     end_run(ir, agent, runtime, outcome)
 }
 
