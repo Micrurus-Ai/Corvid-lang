@@ -42,6 +42,7 @@ mod package_registry;
 mod package_version;
 mod native_ability;
 mod native_cache;
+mod standard_tools;
 mod render;
 pub mod spec_check;
 pub mod spec_site;
