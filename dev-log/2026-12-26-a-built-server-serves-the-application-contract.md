@@ -17,13 +17,14 @@ Pricing at build time was rejected: a built program started with another `CORVID
 ## Found
 
 - **A served contract says it was generated at `"unknown"`.** `corvid serve` reads `CORVID_BUILD_DATE` from its environment, which only the compiler's own build sets. Fixing it changes what `corvid serve` answers, so it is item 354, which Desktop took.
+- **A server whose runner cannot run at all no longer starts.** Before, it started and answered each request `500`; now its contract check fails first and it says why. `build_server`'s test that swaps the runner for a script that always fails, to check what a failed request's body leaks, now has that script answer the contract check. I missed this before pushing: that test was not in the set I ran, and CI's built-programs run caught it.
 - Desktop's finding from its replay work, that a replay divergence over a changed record type shows its schema and not its name, is filed as item 352 with the next readiness change.
 
 ## Tested
 
 - `corvid-cli --test a_built_server_serves_the_application_contract` (1): one program with two priced models, a `corvid.toml` price for one, a prompt that names its model and one that names none. Both servers are started with `CORVID_MODEL=haiku`, then with `sonnet`, and their contracts are compared byte for byte. It also checks that the `corvid.toml` price is the one listed, that the prompt with no model is priced at each default, and that the two defaults give different bounds. With the route taken out of the built server, the test fails on its `404`.
 - `corvid-driver --lib cost_plan` (1): the plan of every agent in the 25 examples that declare a budget (278 agents) reads back from its JSON and prices the same under the declared and the measured prices (518 known bounds). This holds the round trip. The values are held by `corvid-types`' cost tests: with the projection's loop count broken, one of them failed.
-- `corvid-types` (749), `corvid-abi` (319), `corvid-driver --lib` (319), `corvid-runtime --lib` (1080), the driver's `contract_cost`, `connector_contract_sync` and `exact_money_ir`, `serve_smoke` (35), `a_built_server_serves_its_openapi_document`, `a_built_server_starts_as_corvid_serve_does` (2), `cargo check --workspace --all-targets`.
+- `corvid-types` (749), `corvid-abi` (319), `corvid-driver --lib` (319), `corvid-runtime --lib` (1080), the driver's `contract_cost`, `connector_contract_sync` and `exact_money_ir`, `serve_smoke` (35), `a_built_server_serves_its_openapi_document`, `a_built_server_starts_as_corvid_serve_does` (2), `build_server` (5), `cargo check --workspace --all-targets`.
 
 ## Not tested
 
