@@ -39,8 +39,6 @@ pub enum NotNativeReason {
     GroundedOption {
         found: String,
     },
-    /// A destructuring statement (`Decision { refund, amount } = d`).
-    Destructure,
     /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
     PageResponse,
     PythonImport {
@@ -253,10 +251,6 @@ impl std::fmt::Display for NotNativeReason {
             Self::GroundedOption { found } => write!(
                 f,
                 "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter"
-            ),
-            Self::Destructure => write!(
-                f,
-                "program destructures a value (`Decision {{ refund, amount }} = d`) - destructuring runs on the interpreter only"
             ),
             Self::PageResponse => write!(
                 f,
@@ -599,6 +593,10 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // other build still refuses one: its host could pass any caller.
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
+    // Destructuring statements as the plain bindings native code lowers
+    // them to (`destructure_lets`).
+    let expanded = corvid_codegen_cl::destructure_lets::expanded(ir);
+    let ir = expanded.as_ref().unwrap_or(ir);
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
     let ir = routes_lifted.as_ref().unwrap_or(ir);
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
@@ -806,8 +804,9 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             scan_expr(iter, current_return_ty, context)?;
             scan_block(body, current_return_ty, context)
         }
-        // Destructuring is interpreter-only in 45n.
-        IrStmt::Destructure { .. } => Err(NotNativeReason::Destructure),
+        // Rewritten into plain bindings before the scan
+        // (`destructure_lets`); the value is judged as a binding's is.
+        IrStmt::Destructure { value, .. } => scan_expr(value, current_return_ty, context),
         // Parallel blocks are interpreter-only in 46e.
         // A `parallel:` block runs natively when its arms' calls do (native
         // parallel arms NP-3c): each arm is lifted into an agent of its own.
@@ -2148,20 +2147,18 @@ agent main() -> Float:
         assert!(refusal.contains("Stream"), "{refusal}");
     }
 
-    /// Each form native code does not run yet is named for what it is. These
-    /// all once said "place assignment", which sent the reader looking for an
-    /// `x.field = v` that was not there.
+    /// Forms that once ran on the interpreter only, and were refused by name,
+    /// now build: a `parallel:` block, destructuring, and a record built
+    /// with named fields.
     #[test]
-    fn each_interpreter_only_form_is_refused_by_its_own_name() {
-        let reason = |src: &str| native_ability(&crate::compile_to_ir(src).expect("valid program")).unwrap_err();
+    fn forms_that_once_ran_on_the_interpreter_only_now_build() {
         let pair = "type Pair:\n    left: Int\n    right: Int\n\n";
         // A `parallel:` block is no longer one of them (NP-3c).
         let parallel = "agent one() -> Int:\n    return 1\n\nagent main() -> Int:\n    parallel:\n        a = one()\n        b = one()\n    return a + b\n";
         assert!(native_ability(&crate::compile_to_ir(parallel).expect("valid program")).is_ok());
-        assert_eq!(
-            reason(&format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n")),
-            NotNativeReason::Destructure
-        );
+        // Nor is destructuring: it is lowered as plain bindings.
+        let destructured = format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n");
+        assert!(native_ability(&crate::compile_to_ir(&destructured).expect("valid program")).is_ok());
         // A record built with named fields is native, with a spread of a
         // plain record or a grounded one.
         for built in [
@@ -2171,9 +2168,6 @@ agent main() -> Float:
         ] {
             let program = format!("{pair}{built}");
             assert!(native_ability(&crate::compile_to_ir(&program).expect("valid program")).is_ok(), "{built}");
-        }
-        for reason in [NotNativeReason::Destructure] {
-            assert!(!reason.to_string().contains("place assignment"), "{reason}");
         }
     }
 
