@@ -1127,6 +1127,7 @@ dependencies = [
  "corvid-ast",
  "corvid-c-header",
  "corvid-decimal",
+ "corvid-driver",
  "corvid-ir",
  "corvid-models",
  "corvid-native-runtime",

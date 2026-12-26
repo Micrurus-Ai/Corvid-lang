@@ -9,7 +9,7 @@
 //! with `ToolFailed`, also an outage.
 
 use super::{assert_no_leaks, entry_name, ir_of, run_with_leak_detector, test_tools_lib_path};
-use corvid_codegen_cl::build_native_to_disk;
+use super::build_native_to_disk;
 use corvid_runtime::{ProgrammaticApprover, Runtime, RuntimeError};
 use std::sync::Arc;
 

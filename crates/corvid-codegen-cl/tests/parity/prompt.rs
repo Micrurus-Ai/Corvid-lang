@@ -1,5 +1,5 @@
 use super::{assert_no_leaks, entry_name, ir_of, test_tools_lib_path};
-use corvid_codegen_cl::build_native_to_disk;
+use super::build_native_to_disk;
 use corvid_runtime::{ProgrammaticApprover, Runtime};
 use corvid_vm::Value;
 use std::sync::Arc;
