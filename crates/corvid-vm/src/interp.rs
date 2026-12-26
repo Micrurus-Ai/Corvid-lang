@@ -1127,7 +1127,7 @@ impl<'ir> Interpreter<'ir> {
             // Lambda (slice 45j): evaluate to a closure that
             // snapshots the visible environment BY VALUE. Values
             // clone; heap cells share.
-            IrExprKind::Lambda { params, body } => {
+            IrExprKind::Lambda { params, body, source_hash } => {
                 Ok(ExprFlow::Value(Value::Closure(ClosureValue::new(
                     params
                         .iter()
@@ -1135,6 +1135,7 @@ impl<'ir> Interpreter<'ir> {
                         .collect(),
                     (**body).clone(),
                     self.env.entries_snapshot(),
+                    source_hash.clone(),
                 ))))
             },
 
@@ -1165,7 +1166,7 @@ impl<'ir> Interpreter<'ir> {
                     span: expr.span,
                 };
                 let params = f.params.iter().map(|p| (p.local_id, p.name.clone())).collect();
-                Ok(ExprFlow::Value(Value::Closure(ClosureValue::forwarding(params, call))))
+                Ok(ExprFlow::Value(Value::Closure(ClosureValue::forwarding(params, call, f.source_hash.clone()))))
             },
             IrExprKind::Decl { .. } => Err(InterpError::new(
                 InterpErrorKind::NotImplemented(

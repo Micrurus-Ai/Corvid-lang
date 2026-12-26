@@ -161,7 +161,7 @@ fn visit_expr(expr: &mut IrExpr, visit: &mut dyn FnMut(&mut LocalId)) {
                 visit_expr(spread, visit);
             }
         }
-        IrExprKind::Lambda { params, body } => {
+        IrExprKind::Lambda { params, body, .. } => {
             for param in params {
                 visit(&mut param.local_id);
             }

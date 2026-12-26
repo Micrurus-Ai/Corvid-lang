@@ -597,7 +597,7 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         // not handed over where the lambda is made.
         // The lambda's own parameters are not this function's: they are
         // bound when the lambda is called, in its own function.
-        IrExprKind::Lambda { params, body } => {
+        IrExprKind::Lambda { params, body, .. } => {
             out.extend(
                 collect_reads(body, false)
                     .into_iter()

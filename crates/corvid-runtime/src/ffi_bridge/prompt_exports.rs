@@ -402,6 +402,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // that takes no function.
     functions: *const i64,
     function_count: i64,
+    // Where the call is written, in its source file: a function-calling
+    // prompt's conversation is named by it in a durable job's journal, as
+    // on the interpreter.
+    call_start: i64,
+    call_end: i64,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
@@ -634,9 +639,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 }
             };
             let runtime = state.corvid_runtime();
-            // The span names a conversation only in a durable job's journal,
-            // which native code refuses until journals are named alike.
-            let span = (0, 0);
+            let span = (usize::try_from(call_start).unwrap_or(0), usize::try_from(call_end).unwrap_or(0));
             match crate::prompt_functions::converse_blocking(&runtime, &request, &model, batch != 0, span, &mut called, |conversation| {
                 super::outage::within_deadline(&state.tokio_handle(), conversation.ask())
             }) {

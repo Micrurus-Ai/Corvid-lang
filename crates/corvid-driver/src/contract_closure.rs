@@ -274,6 +274,7 @@ mod tests {
             idempotency_key_param: None,
             body: empty_block(),
             span: span(),
+            source_hash: None,
             borrow_sig: None,
         }
     }

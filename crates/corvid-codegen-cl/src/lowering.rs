@@ -207,7 +207,11 @@ pub(crate) fn lower_file(
         if let Some(sig) = &agent.borrow_sig {
             runtime.agent_borrow_sigs.insert(agent.id, sig.clone());
         }
-        runtime.agent_param_names.insert(agent.id, agent.params.iter().map(|param| param.name.clone()).collect());
+        runtime.agent_function_values.insert(agent.id, runtime::FunctionValueName {
+            names: agent.params.iter().map(|param| param.name.clone()).collect(),
+            source: agent.source_hash.clone(),
+            captures: false,
+        });
     }
 
     // Emit per-type metadata in dependency order:

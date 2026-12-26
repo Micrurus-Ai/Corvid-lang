@@ -9,9 +9,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 /// Answers each turn with the next reply, and keeps what each turn sent.
-struct Scripted {
-    replies: Mutex<VecDeque<Value>>,
-    histories: Arc<Mutex<Vec<Value>>>,
+pub(super) struct Scripted {
+    pub(super) replies: Mutex<VecDeque<Value>>,
+    pub(super) histories: Arc<Mutex<Vec<Value>>>,
 }
 
 impl LlmAdapter for Scripted {
@@ -28,22 +28,36 @@ impl LlmAdapter for Scripted {
         Box::pin(async move {
             let history = req.tool_turn.map(|turn| json!(turn.history)).unwrap_or(Value::Null);
             self.histories.lock().unwrap().push(history);
-            let reply = self.replies.lock().unwrap().pop_front().expect("a reply for every turn");
+            // A model out of replies fails the call, as a lost connection
+            // would: a durable job stops there and is resumed.
+            let reply = self.replies.lock().unwrap().pop_front().ok_or_else(|| RuntimeError::Other("the scripted model has no reply left".into()))?;
             Ok(LlmResponse::new(reply, Default::default()))
         })
     }
 }
 
 /// `add(a: Int, b: Int) -> Int`.
-#[derive(Default)]
-struct Adding {
+pub(super) struct Adding {
     definitions: Vec<Value>,
-    ran: Vec<Vec<i64>>,
+    pub(super) ran: Vec<Vec<i64>>,
     charged: usize,
+    /// What names `add` in a durable job's journal.
+    pub(super) names: JournalNames,
+}
+
+impl Default for Adding {
+    fn default() -> Self {
+        Self {
+            definitions: Vec::new(),
+            ran: Vec::new(),
+            charged: 0,
+            names: JournalNames { names: vec!["add".into()], earlier: None },
+        }
+    }
 }
 
 impl Adding {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             definitions: vec![json!({"type": "function", "function": {"name": "add", "parameters": {
                 "type": "object",
@@ -60,8 +74,8 @@ impl PromptFunctions for Adding {
     fn definitions(&self) -> &[Value] {
         &self.definitions
     }
-    fn journal_names(&self) -> Result<Vec<String>, String> {
-        Ok(vec!["add".into()])
+    fn journal_names(&self) -> Result<JournalNames, String> {
+        Ok(self.names.clone())
     }
     fn read_argument(&self, _function: &str, _index: usize, raw: &Value) -> Result<i64, String> {
         raw.as_i64().ok_or_else(|| format!("expected an integer, got {raw}"))
@@ -79,11 +93,11 @@ impl RunsAwaiting for Adding {
     }
 }
 
-fn call(id: &str, name: &str, arguments: &str) -> Value {
+pub(super) fn call(id: &str, name: &str, arguments: &str) -> Value {
     json!({"id": id, "type": "function", "function": {"name": name, "arguments": arguments}})
 }
 
-fn calls(list: Vec<Value>) -> Value {
+pub(super) fn calls(list: Vec<Value>) -> Value {
     json!({"role": "assistant", "tool_calls": list})
 }
 

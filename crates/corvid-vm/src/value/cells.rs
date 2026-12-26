@@ -109,6 +109,11 @@ pub(crate) struct ClosureInner {
     /// Whether this closure only passes its arguments on to a named
     /// function: a declaration used as a value. Its body is that call.
     pub(super) forwards: bool,
+    /// The hash of the function's source text, which names it in a
+    /// durable job's journal (`corvid_ir::source_hash`): a lambda's own,
+    /// or the declaration's it forwards to. `None` when the program was
+    /// lowered without its source.
+    pub(super) source_hash: Option<String>,
 }
 
 impl ClosureValue {
@@ -116,6 +121,7 @@ impl ClosureValue {
         params: Vec<(LocalId, String)>,
         body: IrExpr,
         env: Vec<(LocalId, Value)>,
+        source_hash: Option<String>,
     ) -> Self {
         Self(Arc::new(ClosureInner {
             meta: HeapMeta::new(),
@@ -123,19 +129,27 @@ impl ClosureValue {
             body,
             env: Mutex::new(Some(env)),
             forwards: false,
+            source_hash,
         }))
     }
 
     /// A named function used as a value: a closure whose body calls it
     /// with the closure's own arguments, and captures nothing.
-    pub fn forwarding(params: Vec<(LocalId, String)>, call: IrExpr) -> Self {
+    pub fn forwarding(params: Vec<(LocalId, String)>, call: IrExpr, source_hash: Option<String>) -> Self {
         Self(Arc::new(ClosureInner {
             meta: HeapMeta::new(),
             params,
             body: call,
             env: Mutex::new(Some(Vec::new())),
             forwards: true,
+            source_hash,
         }))
+    }
+
+    /// What names this function in a durable job's journal, on both
+    /// engines: the hash of its source text.
+    pub fn source_hash(&self) -> Option<&str> {
+        self.0.source_hash.as_deref()
     }
 
     /// Whether this closure only passes its arguments on to a named
