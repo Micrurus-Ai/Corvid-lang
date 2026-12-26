@@ -1945,12 +1945,24 @@ agent load(id: String) -> String:
         }
     }
 
+    /// A program that imports Python builds: its calls are runtime calls,
+    /// as on the interpreter. One whose call needs approval is refused by
+    /// name until approval of a Python call moves into the runtime.
     #[test]
-    fn native_ability_rejects_python_import() {
+    fn native_ability_builds_a_python_call_and_refuses_one_that_needs_approval() {
         let ir = compile_to_ir(PYTHON_IMPORT_SRC).expect("compile");
+        assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
+        let called = "import python \"statistics\" as stats effects: pure:\n    fn median(values: List<Float>) -> Float\n\nagent main() -> Float:\n    return stats.median([1.0, 2.0, 3.0])\n";
+        let ir = compile_to_ir(called).expect("compile");
+        assert!(native_ability(&ir).is_ok(), "{:?}", native_ability(&ir));
+        let approved = "effect reviewed_call:\n    cost: $0.30\n    trust: human_required\n\nimport python \"reviewed\" as host effects: reviewed_call:\n    fn echo(value: String) -> String\n\n@budget($0.30)\nagent main() -> String:\n    approve host.echo(\"hello\")\n    return host.echo(\"hello\")\n";
+        let ir = compile_to_ir(approved).expect("compile");
         match native_ability(&ir) {
-            Err(NotNativeReason::PythonImport { module }) => assert_eq!(module, "math"),
-            other => panic!("expected PythonImport rejection, got {other:?}"),
+            Err(reason @ NotNativeReason::PythonApprovalNotNative { .. }) => assert_eq!(
+                reason.to_string(),
+                "`echo` from the Python module `reviewed` needs approval before it runs; a Python call that needs approval runs on the interpreter for now, and native support is planned"
+            ),
+            other => panic!("expected the approval refusal, got {other:?}"),
         }
     }
 

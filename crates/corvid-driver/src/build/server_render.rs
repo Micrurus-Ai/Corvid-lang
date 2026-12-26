@@ -191,7 +191,7 @@ pub(super) fn render_axum_server_source(
     let kept_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::KEPT_UPLOADS_CHECK_ENV);
     // A program that imports Python: the server asks its runner once, before
     // it listens, whether the machine has what the Python calls need.
-    let python_check_env = format!("{:?}", super::python_beside::PYTHON_CHECK_ENV);
+    let python_check_env = format!("{:?}", corvid_runtime::ffi_bridge::PYTHON_CHECK_ENV);
     let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
     // What says a page script fetched a page, for the runner's one rule
     // (`corvid_runtime::page_part`), and the `Vary` a page answers with.

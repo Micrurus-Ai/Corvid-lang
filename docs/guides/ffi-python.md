@@ -10,7 +10,7 @@ agent main() -> Int:
     return numbers.gcd(18, 12)
 ```
 
-Run `corvid run main.cor` with a Python-enabled CLI and a compatible Python installation. The example prints `6`. Direct imports run on the interpreter: `corvid run`, `corvid serve` and `corvid test`. A built program cannot call Python yet. `corvid build` refuses a program with `import python`, naming the module, and `corvid build --target=wasm` refuses it too. Until a build can call Python, keep the program on the interpreter, or write the function as a tool in Rust and link it with `corvid build --with-tools-lib` (see [Calling Corvid from C or Rust](ffi-c-rust.md)). Install third-party modules on the deployment machine in the embedded interpreter's import path. Before the program does any work, `corvid run` and `corvid serve` check that Python, Corvid's Python plugin and every module the program imports (and every module its own Python files import at their top level) can be found, and refuse to start otherwise, naming what is missing and how to install it. The check runs none of the modules' code, and a replay skips it. Direct imports use synchronous Python functions. Values cross the boundary by copying, and Corvid checks the returned data against the declared type. A Python exception includes the function name and traceback. The import effect list applies to each member. Replay can supply the recorded result even when the module is absent. For an operation whose declared trust level requires approval, use the imported function's qualified name.
+Run `corvid run main.cor` with a Python-enabled CLI and a compatible Python installation. The example prints `6`. Direct imports run on the interpreter (`corvid run`, `corvid serve` and `corvid test`) and in a built program or built server (`corvid build`, `corvid build --target=server`), with the same answers, the same refusals and the same trace; see [Which Python a built program uses](#which-python-a-built-program-uses). Three builds still refuse a program that imports Python, by name: a library (`--target=cdylib` or `staticlib`), whose host calls it with no start of its own to check Python first; a call whose effects need approval, which runs on the interpreter until approval of a Python call moves into the runtime; and `--target=wasm`, because a browser has no Python to load. Install third-party modules on the deployment machine in the embedded interpreter's import path. Before the program does any work, `corvid run`, `corvid serve`, a built program and a built server check that Python, Corvid's Python plugin and every module the program imports (and every module its own Python files import at their top level) can be found, and refuse to start otherwise, naming what is missing and how to install it. The check runs none of the modules' code, and a replay skips it. Direct imports use synchronous Python functions. Values cross the boundary by copying, and Corvid checks the returned data against the declared type. A Python exception includes the function name and traceback. The import effect list applies to each member. Replay can supply the recorded result even when the module is absent. For an operation whose declared trust level requires approval, use the imported function's qualified name.
 
 ```corvid interp
 effect reviewed:
@@ -28,8 +28,6 @@ The approval statement shows the module, function and argument values to the rev
 
 ## Which Python a built program uses
 
-A built program cannot call Python yet: `corvid build` still refuses `import python`. The parts below are built and wait for native code to call Python; this section says what `corvid build` will do then.
-
 A built program runs on a machine you may never see, so which Python it opens is written in `corvid.toml`, never picked for you:
 
 ```toml
@@ -39,11 +37,14 @@ library = "found"          # the first Python 3 found where the program starts, 
 library = "/opt/python3.12/lib/libpython3.12.so.1.0"
 ```
 
-- `corvid build` of a program that imports Python stops without this line, with "Python library required", and names both values.
-- `corvid run`, `corvid serve` and `corvid test` do not ask for it. They use the Python on your own machine.
+- `corvid build` of a program that imports Python stops without this line, with "Python library required", and names both values. `corvid run --target native` does too; `corvid run` without `--target` then runs the program on the interpreter and says why.
+- `corvid run`, `corvid serve` and `corvid test` do not ask for it. They use the Python on your own machine, or the one the line names when you write it.
+- A path is that library and no other, on both engines. A relative path is read from the folder `corvid.toml` is in, which for a built program is `bin/`, beside the binary. A library that does not open stops the program before it does any work, naming the path: "the Python library `corvid.toml` declares, `…`, did not open".
+- `CORVID_PYTHON_LIBRARY`, set where the program runs, overrides the line. It is the deployment's own choice, written down at the deployment.
+- On Windows a path names `python3.dll`. It is opened by its whole path before the plugin, so Windows uses that one and searches for no other.
 - An unknown key under `[python]` is refused, so a misspelt `library` is never ignored.
 
-`corvid build` will put what the program needs beside the binary, so the folder runs wherever it is copied:
+`corvid build` puts what the program needs beside the binary, so the folder runs wherever it is copied. `corvid run --target native` places the same files beside its cached binary, by the same function:
 
 ```text
 target/
@@ -55,6 +56,8 @@ target/
 ```
 
 The binary records each file's SHA-256. A file changed after the build is refused when the program starts: "`python/forecast.py` changed after this program was built; build it again". The build then prints what the machine that runs it needs: the Python declared, the plugin, each installed module the program imports, and each of its files with its checksum.
+
+A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses. It runs each request in its own process, so a request that calls Python starts Python and imports its modules each time. On one machine (4-core Xeon Silver 4208 under WSL2, Python 3.12, a debug build of Corvid, 2026-12-26, three requests each) a request that called `statistics.median` took 0.19 to 0.22 seconds, and one that called no Python 0.03 seconds. Keeping Python warm across requests is planned.
 
 ## Your project's own Python file
 

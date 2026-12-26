@@ -5,33 +5,17 @@
 //! and a module this machine does not have, refused before the program
 //! does any work, in the same words.
 //!
-//! These are not parity tests. A parity test builds only what `corvid
-//! build` builds, and `corvid build` still refuses a program that imports
-//! Python, until the build places the plugin and the program's files beside
-//! the binary. So the feature is not done: these tests build the binary
-//! with the code generator directly and name the plugin cargo built. When
-//! `corvid build` builds such a program, they move into the parity suite.
+//! Each binary is built through the suite's gate (`super::build_native_to_disk`),
+//! which refuses what `corvid build` refuses, so what passes here is what a
+//! developer can build.
 
-use corvid_ir::lower;
-use corvid_resolve::resolve;
 use corvid_runtime::{ProgrammaticApprover, Runtime};
-use corvid_syntax::{lex, parse_file};
-use corvid_types::typecheck;
 use corvid_vm::Value;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 
-fn ir_of(src: &str) -> corvid_ir::IrFile {
-    let tokens = lex(src).expect("lex");
-    let (file, perr) = parse_file(&tokens);
-    assert!(perr.is_empty(), "parse: {perr:?}");
-    let resolved = resolve(&file);
-    assert!(resolved.errors.is_empty(), "resolve: {:?}", resolved.errors);
-    let checked = typecheck(&file, &resolved);
-    assert!(checked.errors.is_empty(), "typecheck: {:?}", checked.errors);
-    lower(&file, &resolved, &checked)
-}
+use super::ir_of;
 
 fn entry_name(ir: &corvid_ir::IrFile) -> &str {
     ir.agents[0].name.as_str()
@@ -78,7 +62,7 @@ fn interpreted(src: &str) -> Result<Value, String> {
 fn built(src: &str) -> (bool, String, String) {
     let ir = ir_of(src);
     let tmp = tempfile::tempdir().expect("tempdir");
-    let produced = corvid_codegen_cl::build_native_to_disk(&ir, "corvid_python_calls", &tmp.path().join("prog"), &[corvid_test_paths::linked_test_tools_staticlib().as_path()])
+    let produced = super::build_native_to_disk(&ir, "corvid_python_calls", &tmp.path().join("prog"), &[])
         .expect("a program that imports Python builds");
     let output = native_command(&produced).env("CORVID_PYTHON_PLUGIN", plugin()).output().expect("run the built binary");
     (
