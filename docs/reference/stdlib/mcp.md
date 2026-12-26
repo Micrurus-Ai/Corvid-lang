@@ -78,12 +78,48 @@ start.
 
 ## Decoding structured output
 
-MCP tools return text content; pair with `std/json`'s typed
-accessors or `T.from_json(text)` to decode structured payloads.
+MCP tools return text content. Read structured content with
+`T.from_json(text)` into a type you declare, which runs on the
+interpreter and in a built program. `std:json`'s `JsonValue`
+accessors also read it, on the interpreter only.
 
-## Non-scope (v1)
+## A typed function for each tool
 
-Client only — serving Corvid tools over MCP is post-v1.0. No
-compile-time tool introspection (per-tool typed imports); no SSE
-server-transport streaming; `tools/list` discovery is a CLI
-follow-up.
+```sh
+corvid add mcp search --url https://mcp.example.com/rpc --trusted
+```
+
+`corvid add mcp` asks the server for its tools (`tools/list`), adds
+`[mcp.servers.search]` to `corvid.toml`, and writes `src/mcp/search.cor`
+with one typed function for each tool, built from the server's own
+schemas. Each function calls `mcp_call`, so it is governed exactly as
+above, and it runs on the interpreter and in a built program. When the
+server changes, `corvid mcp regen search` writes the module again.
+[Skills, MCP and connectors](../../guides/capabilities.md#mcp--typed-modules-in-one-command)
+shows a generated module.
+
+## The other direction: your app as an MCP server
+
+`std:mcp` calls other servers. Your app answers MCP too: an action
+with an `assistants:` line is offered to AI assistants at `POST /mcp`,
+on `corvid serve` and on a server built with
+`corvid build --target=server`, and an action without one is never
+shown. A person gives an assistant a grant that says what it may do.
+[Let an assistant use your app](../../guides/other-languages.md#let-an-assistant-use-your-app)
+and [An assistant acting for a person](../../guides/auth.md#an-assistant-acting-for-a-person)
+show how.
+
+`corvid mcp serve` is a third use: it runs the compiler as an MCP
+server over standard input, so a coding assistant can read a project's
+diagnostics, error codes and actions. It never writes a file, runs a
+program or calls a model.
+
+## Not covered
+
+- **Tools only.** `mcp_call` calls a server's tools. MCP resources and
+  prompts are not read.
+- **One request per call over HTTP.** A `url` server gets one JSON-RPC
+  POST per call. An answer streamed as server-sent events is not read.
+- **Tools are written into source, not read at compile time.** The
+  compiler does not ask a server what tools it has. `corvid add mcp`
+  writes them once, and `corvid mcp regen` brings them up to date.
