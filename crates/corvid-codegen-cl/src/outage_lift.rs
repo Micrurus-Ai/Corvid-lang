@@ -256,6 +256,10 @@ impl Lifter<'_> {
             | UnOp { operand: inner, .. }
             | WrappingUnOp { operand: inner, .. }
             | FieldAccess { target: inner, .. }
+            // The same wrappers the outage plan hoists through
+            // (`outage_plan::hoisted_children`), so a lambda or a failing arm
+            // under one is lifted as anywhere else.
+            | UnwrapGrounded { value: inner }
             | TrustBoundary { inner } => self.expr(inner, owner),
             BinOp { left, right, .. } | WrappingBinOp { left, right, .. } | Index { target: left, index: right } => {
                 self.expr(left, owner);

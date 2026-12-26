@@ -36,11 +36,13 @@ mod mock_targets;
 mod test_callers;
 mod refusal_pages;
 mod page_language;
+mod variant_status;
 mod exported_agent_names;
 mod approval_step_rules;
 mod runtime_approval_steps;
 mod method_call_effects;
 mod served_questions;
+mod irreversible_effect_trust;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");

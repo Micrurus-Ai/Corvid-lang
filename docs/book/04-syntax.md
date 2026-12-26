@@ -103,6 +103,7 @@ model output as. Decoding failure is a typed error, not a panic.
 effect email_effect:
     cost: $0.001
     reversible: false
+    trust: autonomous
 
 tool send_email(to: String, body: String) -> Nothing uses email_effect
 ```
