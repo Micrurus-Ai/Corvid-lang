@@ -108,10 +108,12 @@ pub(super) fn lower_runtime_call(
     // stops a cancelled arm before a reversible call, never past a
     // non-reversible one (native parallel arms NP-3b).
     let reversible = builder.ins().iconst(I64, i64::from(tool.effect_reversible));
+    let (place, place_len) = emit_call_place(builder, module, runtime, expr.span)?;
     let call_ref = module.declare_func_in_func(runtime.runtime_call, builder.func);
-    builder
-        .ins()
-        .call(call_ref, &[name, args_ptr, arg_count, plan, plan_len, table, payload, revealed_ptr, reversible]);
+    builder.ins().call(
+        call_ref,
+        &[name, args_ptr, arg_count, plan, plan_len, table, payload, revealed_ptr, reversible, place, place_len],
+    );
 
     for text in encoded.into_iter().chain(revealed) {
         emit_release(builder, module, runtime, text);
@@ -127,4 +129,34 @@ pub(super) fn lower_runtime_call(
         F64 => builder.ins().bitcast(F64, MemFlags::new(), bits),
         _ => bits,
     })
+}
+
+/// The lines that show where the call at `span` is written, as static text
+/// in the binary, and their length: the interpreter's lines for the same
+/// call (`ProgramSources::place_of`), so a failure nothing catches reads
+/// alike on both engines. Null and 0 when the compiler has no sources, or
+/// the agent is one the compiler made, whose spans belong to another.
+fn emit_call_place(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    span: Span,
+) -> Result<(ClValue, ClValue), CodegenError> {
+    let agent = runtime.current_agent.borrow().clone();
+    let place = runtime.sources.as_ref().filter(|_| !agent.starts_with("__corvid_")).and_then(|sources| {
+        sources.place_of(runtime.agent_sources.get(&agent).map(|path| path.as_path()), span)
+    });
+    let Some(place) = place else {
+        let null = builder.ins().iconst(I64, 0);
+        return Ok((null, null));
+    };
+    let error = |e: cranelift_module::ModuleError| CodegenError::cranelift(e.to_string(), span);
+    let mut data = DataDescription::new();
+    data.define(place.clone().into_bytes().into_boxed_slice());
+    let id = module.declare_anonymous_data(false, false).map_err(error)?;
+    module.define_data(id, &data).map_err(error)?;
+    let global = module.declare_data_in_func(id, builder.func);
+    let address = builder.ins().symbol_value(I64, global);
+    let length = builder.ins().iconst(I64, place.len() as i64);
+    Ok((address, length))
 }

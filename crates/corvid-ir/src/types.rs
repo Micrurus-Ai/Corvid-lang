@@ -9,6 +9,24 @@ use corvid_ast::{
 use corvid_resolve::{DefId, LocalId};
 use corvid_types::Type;
 
+/// The files a program was compiled from ([`IrFile::sources`]).
+#[derive(Debug, Clone, Default)]
+pub struct ProgramSources {
+    /// The root file.
+    pub root: ShownSource,
+    /// Each imported module's file, by the path `IrFile::agent_sources`
+    /// names it with.
+    pub modules: std::collections::HashMap<std::path::PathBuf, ShownSource>,
+}
+
+/// One source file: the path a person is shown for it, relative to the
+/// project and never the build machine's own, and its text.
+#[derive(Debug, Clone, Default)]
+pub struct ShownSource {
+    pub shown: String,
+    pub text: String,
+}
+
 /// A full `.cor` file in IR form.
 #[derive(Debug, Clone)]
 pub struct IrFile {
@@ -44,6 +62,16 @@ pub struct IrFile {
     /// is not at hand (a native binary's run-time error). Empty when the
     /// program was not compiled from source text.
     pub line_starts: Vec<u32>,
+    /// The text of each file the program was compiled from, with the path
+    /// a person is shown for it, so a failed call's place is shown from
+    /// the text that was compiled ([`Self::place_of`]): by the interpreter,
+    /// and by a built program, which has the lines written in when it is
+    /// built. `None` when the program was not compiled from files.
+    ///
+    /// Never part of a program's identity: nothing serializes, hashes or
+    /// compares an `IrFile`, so a comment edited in the source changes no
+    /// cache key, job identity or trace fingerprint through this field.
+    pub sources: Option<std::sync::Arc<ProgramSources>>,
     pub agents: Vec<IrAgent>,
     pub evals: Vec<IrEval>,
     pub tests: Vec<IrTest>,
@@ -2016,6 +2044,31 @@ pub enum IrCallKind {
 /// Where each line of `source` starts, for [`IrFile::line_starts`].
 pub fn line_starts_of(source: &str) -> Vec<u32> {
     std::iter::once(0).chain(source.match_indices('\n').map(|(at, _)| at as u32 + 1)).collect()
+}
+
+impl IrFile {
+    /// Where `span` is in the file of `agent`, as a person reads it
+    /// ([`corvid_ast::place_lines`]): an agent from an imported module is
+    /// shown in that module, as `IrFile::agent_sources` names it, and any
+    /// other in the root file. `None` when the program has no sources or
+    /// the span names nothing in them.
+    pub fn place_of(&self, agent: Option<&str>, span: corvid_ast::Span) -> Option<String> {
+        let module = agent.and_then(|agent| self.agent_sources.get(agent));
+        self.sources.as_ref()?.place_of(module.map(|path| path.as_path()), span)
+    }
+}
+
+impl ProgramSources {
+    /// Where `span` is in the imported module at `module`, or in the root
+    /// file when `module` is `None`: the one rule both engines show a place
+    /// by ([`IrFile::place_of`]).
+    pub fn place_of(&self, module: Option<&std::path::Path>, span: corvid_ast::Span) -> Option<String> {
+        let file = match module {
+            Some(path) => self.modules.get(path)?,
+            None => &self.root,
+        };
+        corvid_ast::place_lines(&file.shown, &file.text, span)
+    }
 }
 
 /// The 1-based line of `offset` given `line_starts`, or 0 when there are

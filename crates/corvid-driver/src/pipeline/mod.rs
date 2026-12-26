@@ -310,6 +310,19 @@ pub(crate) fn lower_driver_file_with_notes(
     ir.import_fingerprint = typechecked.import_fingerprint;
     // A native binary names the line of a run-time error from these.
     ir.line_starts = corvid_ir::line_starts_of(source);
+    // The text each file was compiled from, so a failed call's place is
+    // shown from it on both engines.
+    ir.sources = source_path.and_then(|path| {
+        let project = crate::config_loader::project_dir_for(path)?;
+        let shown = |file: &std::path::Path, text: &str| corvid_ir::ShownSource { shown: crate::config_loader::shown_path(&project, file), text: text.to_string() };
+        let modules = typechecked
+            .modules
+            .iter()
+            .flat_map(|modules| modules.all_modules.values())
+            .map(|module| (module.path.clone(), shown(&module.path, &module.source)))
+            .collect();
+        Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules }))
+    });
     // Native code keys a module's models by its path from here (NL-6).
     ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
     ir.source_path = source_path.map(|path| path.canonicalize().unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())));

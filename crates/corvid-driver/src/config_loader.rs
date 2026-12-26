@@ -38,6 +38,38 @@ pub fn load_corvid_config_with_path_for(source_path: &Path) -> Option<(PathBuf, 
     None
 }
 
+/// The project a source file belongs to: the nearest directory above it
+/// holding a `corvid.toml`, or the file's own directory when there is none.
+pub(crate) fn project_dir_for(source_path: &Path) -> Option<PathBuf> {
+    // A path given from the working directory, `src/main.cor`, is made
+    // whole first: its parent's ancestors end at an empty path, which is
+    // no directory and would hold every file.
+    let source_path = source_path.canonicalize().or_else(|_| std::path::absolute(source_path)).ok()?;
+    let start = source_path.parent()?;
+    let project = start.ancestors().find(|dir| dir.join("corvid.toml").exists()).unwrap_or(start);
+    Some(project.to_path_buf())
+}
+
+/// The path a person is shown for `file`: its way from the project
+/// directory `project`, with `/` between its parts, as `src/main.cor`. A
+/// file outside the project is shown by its name alone, so the build
+/// machine's own directories never appear in what a program shows.
+pub(crate) fn shown_path(project: &Path, file: &Path) -> String {
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let (project, file) = (canonical(project), canonical(file));
+    match file.strip_prefix(&project) {
+        Ok(within) if !project.as_os_str().is_empty() => within
+            .components()
+            .filter_map(|part| match part {
+                std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("/"),
+        Ok(_) | Err(_) => file.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
 /// The project's `corvid.toml`, found as [`load_corvid_config_with_path_for`]
 /// finds it, when it exists but cannot be read or parsed: its path and why.
 pub fn unreadable_config_for(source_path: &Path) -> Option<(PathBuf, String)> {
@@ -50,4 +82,45 @@ pub fn unreadable_config_for(source_path: &Path) -> Option<(PathBuf, String)> {
         cur = dir.parent();
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A file is shown by its way from the project, whether the path was
+    /// given whole or from the working directory, and never by the build
+    /// machine's own directories.
+    #[test]
+    fn a_file_is_shown_from_its_project_never_from_the_machine() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("corvid.toml"), "").unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        let file = dir.path().join("src").join("main.cor");
+        std::fs::write(&file, "").unwrap();
+        let project = project_dir_for(&file).unwrap();
+        assert_eq!(shown_path(&project, &file), "src/main.cor");
+
+        // Given from the working directory, as `corvid run src/main.cor`.
+        let here = std::env::current_dir().unwrap();
+        let relative = pathdiff(&file, &here);
+        let project = project_dir_for(&relative).unwrap();
+        assert_eq!(shown_path(&project, &relative), "src/main.cor");
+
+        // A file outside the project is shown by its name alone.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let outside = elsewhere.path().join("helpers.cor");
+        std::fs::write(&outside, "").unwrap();
+        assert_eq!(shown_path(&project, &outside), "helpers.cor");
+    }
+
+    /// `path` from `base`, with `..` up to their common ancestor.
+    fn pathdiff(path: &Path, base: &Path) -> PathBuf {
+        let (path, base) = (path.canonicalize().unwrap(), base.canonicalize().unwrap());
+        let common = path.ancestors().find(|ancestor| base.starts_with(ancestor)).unwrap();
+        let ups = base.strip_prefix(common).unwrap().components().count();
+        let mut relative: PathBuf = std::iter::repeat("..").take(ups).collect();
+        relative.push(path.strip_prefix(common).unwrap());
+        relative
+    }
 }

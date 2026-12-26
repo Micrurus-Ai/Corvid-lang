@@ -463,6 +463,19 @@ fn wait_for_job(until_ms: u64, reason: &str) -> ! {
     super::process_end::end_process(JOB_WAIT_EXIT)
 }
 
+/// [`fail_error`] for a call whose place in the source is known: a
+/// failure that ends the program is shown as the interpreter shows it,
+/// `error: <what failed>` and the lines that point at the call. A failure
+/// a library's host reads, or a row holds, keeps `message`, the words its
+/// reader has always had.
+pub(crate) fn fail_error_at(message: String, error: &crate::RuntimeError, call: &str, place: Option<&str>) {
+    let message = match place {
+        Some(place) if !super::library_lock::holds_stops() => format!("error: {error}\n{}", place.trim_end_matches('\n')),
+        _ => message,
+    };
+    fail_error(message, error, call);
+}
+
 pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &str) {
     if let crate::RuntimeError::JobWaiting { until_ms, reason } = error {
         wait_for_job(*until_ms, reason);

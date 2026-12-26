@@ -629,6 +629,7 @@ pub(super) fn define_agent(
     // offsets into the root file: not an imported module's agent, and
     // not one the compiler lifted out of another.
     runtime.line_known.set(!runtime.module_agents.contains(&agent.name) && !agent.name.starts_with("__corvid_"));
+    *runtime.current_agent.borrow_mut() = agent.name.clone();
     // Whether a stop in this agent is held is answered for it alone.
     let _within = runtime.outage_plan.within(agent.id);
     let mut ctx = Context::new();
