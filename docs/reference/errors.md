@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**243 of 277** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+`Yes` in the Help column means the code can show a fix on a `help:` line, for some or all of what you might write.
 
 ## E00xx: Lexer and parser
 
@@ -142,10 +142,10 @@ This page is generated from the compiler's diagnostic kinds by
 
 | Code | Error | Meaning | Help |
 | --- | --- | --- | --- |
-| `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. Its help says what to write where that is known: for a type other languages have (`Date`, `Number`, `string`), what Corvid has; for a misspelt type of the program, the type; and in a route's body, for a word that means the request (`form`, `request`, `params`), the names the route gives the values it reads. | No |
+| `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. Its help says what to write where that is known: for a type other languages have (`Date`, `Number`, `string`), what Corvid has; for a misspelt type of the program, the type; and in a route's body, for a word that means the request (`form`, `request`, `params`), the names the route gives the values it reads; and for a call `name.member(...)`, the import that would make `name` a module. A name before a capitalized member (`other.Red`) is not reported here: only a module has such a member, so it is E0304. | No |
 | `E0302` | `ResolveErrorKind::DuplicateDecl` | Two top-level declarations share the same name. `first_span` points to the first declaration; `span` (on the outer `ResolveError`) points to the duplicate. Every declaration in a file shares one set of names, so the two may be of different kinds: `first_kind` is what the first one is and `kind` what the duplicate is. | No |
 | `E0303` | `TypeErrorKind::ImportsNotLoaded` | `alias.Name` names something in an imported Corvid module, but the file was checked alone, without the modules it imports. Imports are read by the compiler's driver (`corvid check`, `corvid run`, and its compile functions, with or without a file); the type checker called on one file has nothing to look the name up in. | Yes |
-| `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. | Yes |
+| `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. Given wherever only an import can stand before the dot: a qualified type, a capitalized member in an expression (`other.Red`, `other.Shade(x)`, `other.LIMIT`), a variant in a pattern, and the module of a `mock`. | Yes |
 | `E0305` | `TypeErrorKind::ImportedDeclIsPrivate` | `alias.Name` references an imported file that exists, but the declaration `Name` in that file is `Private` (no `public` / `public(package)` modifier). The `lang-pub-toplevel` private-by-default rule means imports only see declarations their owner opted to expose. | Yes |
 | `E0306` | `TypeErrorKind::UnknownImportMember` | `alias.Name` references a name that isn't declared in the imported file at all (publicly or privately). | Yes |
 | `E0307` | `TypeErrorKind::UnknownGenericHead` | A generic type application whose head is not a known generic type: `Lst<Int>`, `option<T>`. Unknown heads used to silently resolve to `Type::Unknown`. | Yes |

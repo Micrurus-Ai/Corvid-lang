@@ -374,7 +374,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether this file has an `import ... as alias`.
-    fn file_imports_alias(&self, alias: &str) -> bool {
+    pub(super) fn file_imports_alias(&self, alias: &str) -> bool {
         self.symbols
             .lookup_def(alias)
             .is_some_and(|id| self.symbols.get(id).kind == corvid_resolve::DeclKind::Import)

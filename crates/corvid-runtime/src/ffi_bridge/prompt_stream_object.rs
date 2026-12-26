@@ -106,6 +106,18 @@ pub(super) unsafe fn release_item(item: i64) {
     unsafe { corvid_release(item as *const u8) };
 }
 
+/// A new stream of the items of `list`, a native list it takes, read one
+/// at a time as a typed stream answered whole is. `counted` says an item
+/// is a counted heap value.
+pub(super) fn stream_of_list(list: i64, counted: bool) -> *mut c_void {
+    new_stream_object(NativeStream {
+        prompt: String::new(),
+        chunks: None,
+        reading: Reading::WholeItems { list, next: 0, counted, stop: None },
+        over: false,
+    })
+}
+
 /// A new native stream object holding `stream`, with one reference.
 fn new_stream_object(stream: NativeStream) -> *mut c_void {
     let boxed = Box::into_raw(Box::new(stream));
@@ -359,7 +371,7 @@ fn limit_reason(stop: StreamStop) -> String {
 }
 
 /// A stream failed; the failure is already raised.
-struct Failed;
+pub(super) struct Failed;
 
 impl NativeStream {
     /// Fail the stream for `stop`: a broken limit stops the program, and
@@ -522,24 +534,38 @@ impl NativeStream {
 /// writable slot.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_stream_next(stream: *mut c_void, item: *mut i64) -> i64 {
+    // SAFETY: as this function's.
+    match unsafe { stream_next_checked(stream, item) } {
+        Ok(true) | Err(Failed) => 1,
+        Ok(false) => 0,
+    }
+}
+
+/// The stream's next item, written to `item`: `Ok(true)` with an item
+/// (a new value the caller owns, or a scalar's bits), `Ok(false)` at the
+/// end, and `Err` when the stream failed, its failure held. A `for` loop
+/// and a fan-out (`stream_fan_out`) read a stream through this.
+///
+/// # Safety
+/// As [`corvid_stream_next`]'s.
+pub(super) unsafe fn stream_next_checked(stream: *mut c_void, item: *mut i64) -> Result<bool, Failed> {
     unsafe { item.write(0) };
     if stream.is_null() {
-        return 0;
+        return Ok(false);
     }
     let boxed = unsafe { stream.cast::<*mut NativeStream>().read() };
     if boxed.is_null() {
-        return 0;
+        return Ok(false);
     }
     // SAFETY: native code runs one thread of control at a time, and the
     // object stays alive while its loop holds a reference.
     let native = unsafe { &mut *boxed };
-    match native.next_item(bridge()) {
-        Ok(Some(bits)) => {
+    match native.next_item(bridge())? {
+        Some(bits) => {
             unsafe { item.write(bits) };
-            1
+            Ok(true)
         }
-        Ok(None) => 0,
-        Err(Failed) => 1,
+        None => Ok(false),
     }
 }
 

@@ -14,6 +14,7 @@ mod operand;
 mod overflow;
 mod refinement;
 mod scalar_call;
+mod stream_fan_out;
 mod try_propagate;
 mod try_retry;
 mod unwrap_or;
@@ -2379,10 +2380,16 @@ pub(super) fn lower_expr(
             "`replay` expressions require runtime pattern-dispatch over a recorded trace; they are not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
             expr.span,
         )),
-        IrExprKind::StreamSplitBy { .. }
-        | IrExprKind::StreamMerge { .. }
-        | IrExprKind::StreamOrderedBy { .. }
-        | IrExprKind::StreamResumeToken { .. }
+        IrExprKind::StreamSplitBy { stream, key } => stream_fan_out::lower_split_by(
+            builder, expr, stream, key, current_return_ty, env, func_ids_by_def, module, runtime,
+        ),
+        IrExprKind::StreamMerge { groups, policy } => stream_fan_out::lower_merge(
+            builder, expr, groups, *policy, current_return_ty, env, func_ids_by_def, module, runtime,
+        ),
+        IrExprKind::StreamOrderedBy { stream, policy } => stream_fan_out::lower_ordered_by(
+            builder, expr, stream, *policy, current_return_ty, env, func_ids_by_def, module, runtime,
+        ),
+        IrExprKind::StreamResumeToken { .. }
         | IrExprKind::ResumeStream { .. }
         | IrExprKind::Ask { .. }
         | IrExprKind::Choose { .. } => {

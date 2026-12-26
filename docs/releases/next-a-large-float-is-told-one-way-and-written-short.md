@@ -23,7 +23,7 @@ The REPL showed a whole `Float` without its point (`2`); it now shows `2.0`, as 
 
 JSON is unchanged: a value in a prompt, a trace or a JSON body is the JSON number (`1e+300`).
 
-**A `Float` too large for an `Int` is told one way.** `to_int_truncated()`, `floor()`, `ceil()` and `round()` on a value past the `Int` range stop with an arithmetic error on both engines, saying `a Float outside the Int range, or not a finite number, cannot become an Int`. The interpreter called it a type mismatch (`expected a Float within Int range for `floor`, got …` with every digit of the value), and a built program said `expected a finite Float within Int range`. Which values stop is unchanged.
+**A `Float` too large for an `Int` is told one way.** `to_int_truncated()`, `floor()`, `ceil()` and `round()` on a value past the `Int` range stop with an arithmetic error on both engines, naming the call and the value, then saying `a Float outside the Int range, or not a finite number, cannot become an Int`: for example `` `1.0e300.round()`: a Float outside the Int range, or not a finite number, cannot become an Int ``. The interpreter called it a type mismatch (`expected a Float within Int range for `floor`, got …` with every digit of the value), and a built program said `expected a finite Float within Int range`. Which values stop is unchanged.
 
 ## Who is affected
 

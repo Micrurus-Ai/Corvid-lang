@@ -29,6 +29,19 @@ pub use resolver::{
 };
 pub use scope::{Binding, BuiltIn, DeclEntry, DeclKind, DefId, LocalId, LocalScope, SymbolTable};
 
+/// Whether `root.member`, with `root` declared nowhere, can only be a
+/// use of an import alias: the member is capitalized, so it names a
+/// type, a variant or a constant of a module (`other.Red`,
+/// `other.Shade(3)`, `other.LIMIT`), never a field or method of a value.
+/// Such a use is reported once, by the checker, as an alias the file
+/// does not import; the resolver leaves it alone. A lowercase member
+/// (`point.x`, `point.area()`, `other.thing(x)`) reads the same whether
+/// `root` was meant as a value or a module, so it stays an undefined
+/// name. `actor` is never an alias: it has its own error.
+pub fn names_a_module_member(root: &str, member: &str) -> bool {
+    root != "actor" && member.chars().next().is_some_and(char::is_uppercase)
+}
+
 /// Methods the type checker's built-in table offers on every type, so
 /// an `extend T:` method may not reuse the name. `corvid-types` tests
 /// that each name here resolves in its table.

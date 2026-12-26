@@ -163,3 +163,97 @@ fn an_alias_never_imported_is_reported_once_in_a_file() {
     let local = AN_ALIAS_NEVER_IMPORTED.replace("other.Amount", "total.Amount");
     assert_eq!(codes_about(&check(&local), "total"), ["E0304"]);
 }
+
+/// The same alias, never imported, where only an import can stand: a
+/// variant used as a value, a variant built with fields, a constant, a
+/// variant in a pattern, and the module of a mock. Each is reported once,
+/// by the error that names the import to add, never also as "undefined
+/// name `other`"; a name undefined for its own reason still is.
+const ALIAS_ONLY_USES: [(&str, &str); 5] = [
+    ("a variant", "calc total(x: Int) -> Int:\n    shade = other.Red\n    return nowhere\n"),
+    ("a variant with fields", "calc total(x: Int) -> Int:\n    shade = other.Shade(x)\n    return nowhere\n"),
+    ("a constant", "calc total(x: Int) -> Int:\n    return other.LIMIT + nowhere\n"),
+    (
+        "a variant in a pattern",
+        "calc total(x: Int) -> Int:\n    return match x:\n        other.Red -> 1\n        _ -> nowhere\n",
+    ),
+    ("the module of a mock", "mock other.lookup(id: String) -> String:\n    return nowhere\n"),
+];
+
+fn with_an_unrelated_import(body: &str) -> String {
+    format!("import \"std:ui\" as ui\n\n{body}")
+}
+
+/// Every use, with and without an unrelated import in the file; every
+/// case that is wrong is named at once.
+fn assert_each_alias_use_reported_once(mut check: impl FnMut(&str) -> Vec<(&'static str, String)>) {
+    let mut wrong = Vec::new();
+    for (what, body) in ALIAS_ONLY_USES {
+        for source in [body.to_string(), with_an_unrelated_import(body)] {
+            let found = check(&source);
+            if codes_about(&found, "other") != ["E0304"] || codes_about(&found, "nowhere") != ["E0301"] {
+                wrong.push(format!("{what}:\n{source}{found:#?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+#[test]
+fn an_alias_never_imported_in_an_expression_is_reported_once_in_text() {
+    assert_each_alias_use_reported_once(|source| {
+        errors(source).into_iter().map(|(code, message, _)| (code, message)).collect()
+    });
+}
+
+#[test]
+fn an_alias_never_imported_in_an_expression_is_reported_once_in_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    let check = |text: &str| -> Vec<(&'static str, String)> {
+        std::fs::write(&path, text).unwrap();
+        corvid_driver::compile_to_ir_with_config_at_path(text, &path, None)
+            .unwrap_err()
+            .into_iter()
+            .map(|d| (d.code, d.message))
+            .collect()
+    };
+    assert_each_alias_use_reported_once(check);
+}
+
+/// `other.thing(x)` and `point.area()` read the same whether the name
+/// before the dot was meant as a module or a value, so the name declared
+/// nowhere is reported once, as undefined, and the help names the import
+/// too. `point.x` reads a field, so it is a plain undefined name.
+#[test]
+fn a_lowercase_member_of_a_name_declared_nowhere_is_one_undefined_name() {
+    let calls = [
+        ("other", "calc total(x: Int) -> Int:\n    return other.thing(x) + nowhere\n"),
+        ("point", "calc total(x: Int) -> Int:\n    return point.area() + nowhere\n"),
+    ];
+    for (name, body) in calls {
+        for source in [body.to_string(), with_an_unrelated_import(body)] {
+            let found = errors(&source);
+            let about: Vec<_> = found.iter().filter(|(_, message, _)| message.contains(&format!("`{name}`"))).collect();
+            assert_eq!(about.len(), 1, "{source}\n{found:#?}");
+            assert_eq!(about[0].0, "E0301", "{source}\n{found:#?}");
+            let import = format!("add `import \"./path\" as {name}` at the top of the file");
+            assert!(about[0].2.as_deref().is_some_and(|hint| hint.contains(&import)), "{source}\n{found:#?}");
+            assert_eq!(found.iter().filter(|(_, message, _)| message.contains("`nowhere`")).count(), 1, "{found:#?}");
+        }
+    }
+    let found = errors("calc total(x: Int) -> Int:\n    return point.x\n");
+    assert_eq!(found, [("E0301", "undefined name `point`".to_string(), None)], "{found:#?}");
+}
+
+/// An alias whose import failed is explained by the import's own error,
+/// never again where it is used.
+#[test]
+fn an_alias_whose_import_failed_is_not_reported_again_in_an_expression() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("main.cor");
+    let source = "import \"./missing\" as rates\n\ncalc total(x: Int) -> Int:\n    shade = rates.Red\n    return rates.thing(x) + rates.LIMIT\n";
+    std::fs::write(&path, source).unwrap();
+    let found = corvid_driver::compile_to_ir_with_config_at_path(source, &path, None).unwrap_err();
+    assert_eq!(found.iter().map(|d| d.code).collect::<Vec<_>>(), ["E0330"], "{found:?}");
+}

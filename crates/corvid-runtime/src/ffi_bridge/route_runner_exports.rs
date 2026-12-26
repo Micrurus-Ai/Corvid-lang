@@ -498,6 +498,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     }
     // The server's `/readyz`.
     super::ready_check_exports::answer_when_asked(&table);
+    // The contract the server serves at `/.well-known/corvid`.
+    super::contract_check_exports::answer_when_asked();
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }

@@ -1,0 +1,236 @@
+//! Stream fan-out in native code: `split_by`, `merge` and
+//! `ordered_by("sorted")`, as the interpreter runs them
+//! (`corvid-vm/src/interp/stream_ops.rs`).
+//!
+//! Each reads its source streams to their end with the `next` a `for` loop
+//! uses (`prompt_stream_object::stream_next_checked`), so a streaming
+//! agent's body, a prompt's stream and a stream made here are read alike,
+//! with the deadlines, budgets and held failures a loop has. What each
+//! makes is a stream of a native list's items, read one at a time.
+//!
+//! - Groups are told apart by Corvid's `==` on the key
+//!   (`corvid_structural_eq`, with the layout code generation emits for
+//!   the key's type), never by a text of it, so `0.0` and `-0.0` are one
+//!   group and each `NaN` is a group of its own, as a map key is on the
+//!   interpreter. A key is compared with one key per group.
+//! - A sorted stream is sorted by the sort `list.sort()` uses
+//!   (`list_sort::sort_slots`), stable, so equal items keep their order.
+//! - A source that fails while it is read fails the whole call: the items
+//!   read so far and the sources are let go, the failure stays held, and
+//!   the call answers null, which the test compiled code makes after it
+//!   unwinds before anything reads.
+
+use std::ffi::c_void;
+
+use super::equality::read_slot;
+use super::prompt_stream_object::{stream_next_checked, stream_of_list, Failed};
+use crate::merge_order::MergeOrder;
+
+extern "C" {
+    fn corvid_list_new(capacity: i64, typeinfo: *const c_void) -> *mut c_void;
+    fn corvid_list_append(list: *mut c_void, slot: i64);
+    fn corvid_list_slots(payload: u64) -> *const u64;
+    fn corvid_release(payload: *const u8);
+    fn corvid_structural_eq(layout: *const u32, left: u64, right: u64) -> u8;
+}
+
+/// Lets go of each item, when items are counted heap values.
+fn release_items(items: Vec<i64>, counted: bool) {
+    if counted {
+        for item in items.into_iter().filter(|item| *item != 0) {
+            unsafe { corvid_release(item as *const u8) };
+        }
+    }
+}
+
+/// Lets go of a reference the caller gave, if there is one.
+fn release(value: *const c_void) {
+    if !value.is_null() {
+        unsafe { corvid_release(value.cast()) };
+    }
+}
+
+/// A new native list of the type `info` holding `items`, which it takes.
+fn list_of(items: Vec<i64>, info: *const c_void) -> *mut c_void {
+    let list = unsafe { corvid_list_new(items.len() as i64, info) };
+    for item in items {
+        unsafe { corvid_list_append(list, item) };
+    }
+    list
+}
+
+/// Every item of `stream`, borrowed, in the order it gives them, after
+/// `items`; `Err` when it fails, with what was read.
+fn read_all(stream: *mut c_void, mut items: Vec<i64>) -> Result<Vec<i64>, Vec<i64>> {
+    loop {
+        let mut item = 0;
+        // SAFETY: the caller holds `stream`, a live native stream or null.
+        match unsafe { stream_next_checked(stream, &mut item) } {
+            Ok(true) => items.push(item),
+            Ok(false) => return Ok(items),
+            Err(Failed) => return Err(items),
+        }
+    }
+}
+
+/// `stream.split_by(field)`: the stream's items grouped by the value of
+/// the field `field_offset` bytes into each record, under `==` for the
+/// field's layout `key_layout`. The answer is a new list (of the type
+/// `groups_info`) of new streams, one per group in the order its first
+/// item arrived, each a list (of the type `items_info`) of the group's
+/// items in arrival order. The stream, which the call takes, is let go.
+///
+/// # Safety
+/// `stream` must be a live native stream of records the caller owns, or
+/// null; `key_layout` the equality layout of the field at `field_offset`;
+/// `items_info` and `groups_info` the typeinfos of a list of the records
+/// and of a list of streams of them.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_stream_split_by(
+    stream: *mut c_void,
+    field_offset: i64,
+    key_layout: *const u32,
+    items_info: *const c_void,
+    groups_info: *const c_void,
+) -> *mut c_void {
+    let read = read_all(stream, Vec::new());
+    release(stream);
+    let items = match read {
+        Ok(items) => items,
+        Err(read) => {
+            release_items(read, true);
+            return std::ptr::null_mut();
+        }
+    };
+    // Each group's key, read from its first record, which the group keeps
+    // alive, and its records.
+    let mut groups: Vec<(u64, Vec<i64>)> = Vec::new();
+    for item in items {
+        // SAFETY: a record's field slots are eight bytes apart, and the
+        // field at `field_offset` has the layout `key_layout`.
+        let key = unsafe { read_slot(key_layout, (item as *const u8).add(field_offset as usize).cast()) };
+        let found = groups
+            .iter_mut()
+            .find(|(first, _)| unsafe { corvid_structural_eq(key_layout, *first, key) } != 0);
+        match found {
+            Some((_, records)) => records.push(item),
+            None => groups.push((key, vec![item])),
+        }
+    }
+    let streams = groups
+        .into_iter()
+        .map(|(_, records)| stream_of_list(list_of(records, items_info) as i64, true) as i64)
+        .collect();
+    list_of(streams, groups_info)
+}
+
+/// `merge(streams)` in the order `order` (a [`MergeOrder`] code), and
+/// `merge(streams).ordered_by(order)`: a new stream of every item of the
+/// list of streams `streams`, which the call takes. A sorted merge sorts
+/// by `sort_kind`, the items' equality layout.
+///
+/// # Safety
+/// `streams` must be a live native list of native streams the caller
+/// owns, or null; `items_info` the typeinfo of a list of their items;
+/// `counted` whether an item is a counted heap value.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_stream_merge(
+    streams: *mut c_void,
+    order: i64,
+    sort_kind: i64,
+    items_info: *const c_void,
+    counted: i64,
+) -> *mut c_void {
+    let order = MergeOrder::of_code(order)
+        .unwrap_or_else(|| panic!("internal compiler error: a stream merge in the order {order}"));
+    let sources: Vec<*mut c_void> = if streams.is_null() {
+        Vec::new()
+    } else {
+        // SAFETY: a native list's first word is its length, and its slots
+        // are that many words; the list keeps each stream alive.
+        unsafe {
+            let length = (*(streams as *const i64)).max(0) as usize;
+            std::slice::from_raw_parts(corvid_list_slots(streams as u64), length)
+                .iter()
+                .map(|slot| *slot as *mut c_void)
+                .collect()
+        }
+    };
+    let read = match order {
+        MergeOrder::Fifo | MergeOrder::Sorted => sources.iter().try_fold(Vec::new(), |items, source| read_all(*source, items)),
+        MergeOrder::FairRoundRobin => fair_round_robin(&sources),
+    };
+    release(streams);
+    // SAFETY: as this function's.
+    unsafe { finish(read, order, sort_kind, items_info, counted != 0) }
+}
+
+/// `stream.ordered_by("sorted")` on a stream that is not a merge: a new
+/// stream of its items in the order `list.sort()` uses, by `sort_kind`,
+/// the items' equality layout. The stream, which the call takes, is let
+/// go.
+///
+/// # Safety
+/// `stream` must be a live native stream the caller owns, or null;
+/// `items_info` the typeinfo of a list of its items; `counted` whether an
+/// item is a counted heap value.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_stream_sorted(stream: *mut c_void, sort_kind: i64, items_info: *const c_void, counted: i64) -> *mut c_void {
+    let read = read_all(stream, Vec::new());
+    release(stream);
+    // SAFETY: as this function's.
+    unsafe { finish(read, MergeOrder::Sorted, sort_kind, items_info, counted != 0) }
+}
+
+/// One item from each source that still has items, in turn, until every
+/// source has ended, as the interpreter takes them.
+fn fair_round_robin(sources: &[*mut c_void]) -> Result<Vec<i64>, Vec<i64>> {
+    let mut active: Vec<bool> = vec![true; sources.len()];
+    let mut remaining = sources.len();
+    let mut items = Vec::new();
+    while remaining > 0 {
+        for (source, open) in sources.iter().zip(active.iter_mut()) {
+            if !*open {
+                continue;
+            }
+            let mut item = 0;
+            // SAFETY: the list of sources keeps each alive.
+            match unsafe { stream_next_checked(*source, &mut item) } {
+                Ok(true) => items.push(item),
+                Ok(false) => {
+                    *open = false;
+                    remaining -= 1;
+                }
+                Err(Failed) => return Err(items),
+            }
+        }
+    }
+    Ok(items)
+}
+
+/// The stream of what was read, sorted when `order` says so, or null with
+/// what was read let go when a source failed.
+///
+/// # Safety
+/// Each item read must be of the kind `sort_kind` when `order` sorts.
+unsafe fn finish(
+    read: Result<Vec<i64>, Vec<i64>>,
+    order: MergeOrder,
+    sort_kind: i64,
+    items_info: *const c_void,
+    counted: bool,
+) -> *mut c_void {
+    let mut items = match read {
+        Ok(items) => items,
+        Err(read) => {
+            release_items(read, counted);
+            return std::ptr::null_mut();
+        }
+    };
+    if order == MergeOrder::Sorted {
+        // SAFETY: a slot holds an item's bits, of the kind `sort_kind`.
+        let slots = unsafe { std::slice::from_raw_parts_mut(items.as_mut_ptr().cast::<u64>(), items.len()) };
+        unsafe { super::list_sort::sort_slots(slots, sort_kind) };
+    }
+    stream_of_list(list_of(items, items_info) as i64, counted)
+}

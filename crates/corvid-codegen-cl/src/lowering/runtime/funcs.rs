@@ -125,6 +125,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub job_argument_without_form: FuncId,
     /// `corvid_stream_generate`: opens a streaming agent's stream (NS-6b).
     pub stream_generate: FuncId,
+    /// `corvid_stream_split_by`: `stream.split_by(field)`.
+    pub stream_split_by: FuncId,
+    /// `corvid_stream_merge`: `merge(streams)`, in an order.
+    pub stream_merge: FuncId,
+    /// `corvid_stream_sorted`: `stream.ordered_by("sorted")`.
+    pub stream_sorted: FuncId,
     /// `corvid_stream_yield`: hands a streaming agent's item to its reader.
     pub stream_yield: FuncId,
     /// A built server's route runner: the
@@ -288,6 +294,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// operation whose answer is not a finite number says why and stops,
     /// or is held in a library.
     pub float_arith_failed: FuncId,
+    /// `corvid_float_to_int_failed(method, value, line, held)`: a `Float`
+    /// that a method cannot make an `Int` names the call and the value and
+    /// stops, or is held in a library.
+    pub float_to_int_failed: FuncId,
     /// `corvid_float_tree_failed(program, leaves, count)`: a tree of
     /// `Float` arithmetic whose one test failed is worked out again by the
     /// runtime, which names the first operation that failed and stops.

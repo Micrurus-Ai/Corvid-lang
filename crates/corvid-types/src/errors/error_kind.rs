@@ -335,7 +335,10 @@ pub enum TypeErrorKind {
 
     /// `alias.Name` references an import alias that isn't declared
     /// in the current file's `import` statements. Either a typo or
-    /// a missing `import` line.
+    /// a missing `import` line. Given wherever only an import can stand
+    /// before the dot: a qualified type, a capitalized member in an
+    /// expression (`other.Red`, `other.Shade(x)`, `other.LIMIT`), a
+    /// variant in a pattern, and the module of a `mock`.
     UnknownImportAlias { alias: String },
 
     /// `alias.Name` references an imported file that exists, but

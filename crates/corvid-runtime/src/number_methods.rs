@@ -74,10 +74,54 @@ pub fn float_sqrt(x: f64) -> Result<f64, String> {
 
 /// What a run stops with when a `Float` cannot become an `Int`:
 /// `to_int_truncated()`, `floor()`, `ceil()` and `round()` on a value past
-/// the `Int` range, or one that is not a finite number. The one sentence
-/// for the interpreter and a built program, which stops with it as an
-/// arithmetic failure (`ffi_bridge::outage`, kind 4).
+/// the `Int` range, or one that is not a finite number. The call itself is
+/// named before it ([`float_to_int_failure`]).
 pub const FLOAT_TO_INT_FAILURE: &str = "a Float outside the Int range, or not a finite number, cannot become an Int";
+
+/// A method that makes a `Float` an `Int`. A built program passes its
+/// [`FloatToInt::code`] to the failure it stops with
+/// (`ffi_bridge::number_method_exports`), so both engines name it alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FloatToInt {
+    Truncated,
+    Floor,
+    Ceil,
+    Round,
+}
+
+impl FloatToInt {
+    pub const ALL: [FloatToInt; 4] = [Self::Truncated, Self::Floor, Self::Ceil, Self::Round];
+
+    /// The method's name as a program writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Truncated => "to_int_truncated",
+            Self::Floor => "floor",
+            Self::Ceil => "ceil",
+            Self::Round => "round",
+        }
+    }
+
+    /// The number a built program passes for it.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Truncated => 1,
+            Self::Floor => 2,
+            Self::Ceil => 3,
+            Self::Round => 4,
+        }
+    }
+
+    pub fn of_code(code: i64) -> Option<Self> {
+        Self::ALL.into_iter().find(|method| method.code() == code)
+    }
+}
+
+/// The sentence a run stops with when `method` on `value` gives no `Int`:
+/// the call, as written, then [`FLOAT_TO_INT_FAILURE`].
+pub fn float_to_int_failure(method: FloatToInt, value: f64) -> String {
+    format!("`{}.{}()`: {FLOAT_TO_INT_FAILURE}", operand_text(value), method.name())
+}
 
 /// A whole `Float` (already truncated, floored, ceiled or rounded) as an
 /// `Int`, or [`FLOAT_TO_INT_FAILURE`]. `2^63` is a `Float` while the
@@ -115,6 +159,17 @@ mod tests {
         assert_eq!(float_to_int(i64::MIN as f64), Ok(i64::MIN));
         for refused in [9223372036854775808.0, -9223372036854777856.0, 1e300, f64::NAN, f64::INFINITY] {
             assert_eq!(float_to_int(refused), Err(FLOAT_TO_INT_FAILURE), "{refused:?}");
+        }
+        assert_eq!(
+            float_to_int_failure(FloatToInt::Round, 1e300),
+            format!("`1.0e300.round()`: {FLOAT_TO_INT_FAILURE}")
+        );
+        assert_eq!(
+            float_to_int_failure(FloatToInt::Truncated, -f64::INFINITY),
+            format!("`{}.to_int_truncated()`: {FLOAT_TO_INT_FAILURE}", operand_text(-f64::INFINITY))
+        );
+        for method in FloatToInt::ALL {
+            assert_eq!(FloatToInt::of_code(method.code()), Some(method));
         }
         assert_eq!(float_sqrt(-4.0).unwrap_err(), "sqrt() of a negative number (-4.0) — a silent NaN would poison downstream arithmetic");
     }
