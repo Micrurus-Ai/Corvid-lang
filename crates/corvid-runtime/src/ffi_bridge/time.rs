@@ -452,3 +452,29 @@ pub(crate) unsafe fn time_zone_slots_equal(left: u64, right: u64) -> bool {
 pub(crate) unsafe fn zoned_time_slots_equal(left: u64, right: u64) -> bool {
     unsafe { zoned_of(&slot_string(left)) == zoned_of(&slot_string(right)) }
 }
+
+/// A native time slot's hash, by value, as the slot's own equality above
+/// compares it: an instant hashes alike however its text writes the
+/// fraction. `kind` names which of the four the slot holds.
+///
+/// # Safety
+/// The slot must hold a live native string of that kind.
+pub(crate) unsafe fn time_slot_hash(kind: TimeSlot, slot: u64, mut state: &mut dyn std::hash::Hasher) {
+    use std::hash::Hash;
+    let text = unsafe { slot_string(slot) };
+    match kind {
+        TimeSlot::Duration => unsafe { duration_of(&text) }.hash(&mut state),
+        TimeSlot::Instant => unsafe { instant_of(&text) }.hash(&mut state),
+        TimeSlot::TimeZone => unsafe { zone_of(&text) }.hash(&mut state),
+        TimeSlot::ZonedTime => unsafe { zoned_of(&text) }.hash(&mut state),
+    }
+}
+
+/// Which time type a native slot holds, for [`time_slot_hash`].
+#[derive(Clone, Copy)]
+pub(crate) enum TimeSlot {
+    Duration,
+    Instant,
+    TimeZone,
+    ZonedTime,
+}
