@@ -234,7 +234,7 @@ Both already happen in `dispatch_tool`, before the Python branch, so they need n
 - **Not read from the project.** That would put a machine's absolute path into the binary, so the build is not reproducible, and a binary moved to a server finds nothing.
 - **Copied.** This keeps the paths relative, so the binary and its folder are one bundle that runs from anywhere. It matches what the interpreter's package already carries (`python_files_imported_by`, used by `corvid build --target web` and `corvid deploy package`). The checksum means a file changed after the build is refused, never run silently.
 
-**`corvid deploy package`** already copies the Python files for an image that runs `corvid serve`. When it packages a built server, it carries the same folder. The image must also install the declared Python with its shared library, and the program's installed modules. What `corvid build` prints as needed is the list the Dockerfile writer reads, so there is one list. Shipping a Python inside Corvid's own images is a question for the owner (below).
+**`corvid deploy package`** already copies the Python files for an image that runs `corvid serve`. When it packages a built server, it carries the same folder. The image must also install the declared Python with its shared library, and the program's installed modules. What `corvid build` prints as needed is the list the Dockerfile writer reads, so there is one list. The image starts from the official Python image and installs the program's packages from a locked file with hashes, as the owner decided (below).
 
 ## The three tiers
 
@@ -323,7 +323,10 @@ Read against [what may change, and how you will be told](../stability.md):
 - Requiring `[python] library` on `corvid serve` would come only after a release of warnings, if adopted.
 - The plugin's version changes from 3 to 4. The runtime already refuses a plugin of another version by name and says how to get a matching one.
 
-## Questions for the owner
+## Decided by the owner (2026-12-26)
 
-1. **Shipping a Python with Corvid.** Should Corvid's release, or the images `corvid deploy package` writes, bundle a Python runtime (for example a standalone CPython build), so a built program needs nothing on the machine? This is a business decision: download size, a bundled third-party runtime, and keeping it patched. The PSF licence allows redistribution, but the build also carries OpenSSL, SQLite and others, each with its own notice. This proposal works without it: the machine provides Python, declared and checked at start.
-2. **Python packages in deploy images.** Should `corvid deploy package` install the program's installed modules from a requirements file, which would download from PyPI during the image build, or only check for them at start?
+1. **Corvid does not ship a Python.** The `corvid` release does not bundle one: a developer who imports Python already has the Python their packages are installed in, and a second, bundled one would not see them. Corvid would also have to patch CPython, OpenSSL and SQLite on its own schedule.
+2. **A deployment image starts from the official Python image.** When a program imports Python, `corvid deploy package` builds on the official Python base image for the version `corvid.toml` declares (for example `python:3.12-slim`). Python's maintainers keep that image patched, and its licence notices come with it.
+3. **A deployment image installs the program's packages from a locked file with hashes, at build time.** `corvid.toml` names the file (for example `[python] packages = "requirements.lock"`), installed with hashes required (`pip --require-hashes`, or a `uv.lock`). `corvid deploy package` refuses to build when the program imports a module the locked file does not cover, and names the module. Nothing is installed that the source did not ask for, every build gets the same packages, and a missing package fails the build, not the first request. The start check stays as the backstop on any machine.
+
+Still open, for later: whether `corvid deploy package` should also print what a plain server or virtual machine needs installed (for deployments without containers), and whether an offline or air-gapped deployment should be able to choose a bundled standalone Python. Neither is in the slices above.
