@@ -814,6 +814,10 @@ pub(super) fn lower_prompt_call(
     } else {
     let (function_table, function_count) =
         super::prompt_functions::lower_table(builder, module, runtime, &prompt, &arg_vals, span)?;
+    // Where the call is written: a function-calling prompt's conversation
+    // is named by it in a durable job's journal, as on the interpreter.
+    let call_start = builder.ins().iconst(I64, span.start as i64);
+    let call_end = builder.ins().iconst(I64, span.end as i64);
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -858,6 +862,8 @@ pub(super) fn lower_prompt_call(
             items_answer,
             function_table,
             function_count,
+            call_start,
+            call_end,
         ],
     );
     }

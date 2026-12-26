@@ -158,7 +158,7 @@ pub struct ContractSchedule {
 }
 
 /// The program's schedules as the contract lists them.
-fn contract_schedules(file: &File) -> Vec<ContractSchedule> {
+fn contract_schedules(file: &File, resolved: &Resolved, checked: &Checked) -> Vec<ContractSchedule> {
     let schedules: Vec<&corvid_ast::ScheduleDecl> = file
         .decls
         .iter()
@@ -167,11 +167,13 @@ fn contract_schedules(file: &File) -> Vec<ContractSchedule> {
             _ => None,
         })
         .collect();
+    // The actions the contract lists: this file's, an action being an agent
+    // declared with `action`. A module's actions are not served, so a
+    // schedule of one names no action here.
     let actions: std::collections::HashSet<&str> = file
         .decls
         .iter()
         .filter_map(|decl| match decl {
-            // An action is an agent declared with `action`.
             Decl::Agent(agent) if agent.action.is_some() => Some(agent.name.name.as_str()),
             _ => None,
         })
@@ -184,7 +186,14 @@ fn contract_schedules(file: &File) -> Vec<ContractSchedule> {
             cron: schedule.cron.clone(),
             zone: schedule.zone.clone(),
             runs: schedule.target.name.clone(),
-            action: actions.contains(schedule.target.name.as_str()).then(|| schedule.target.name.clone()),
+            // The agent the compiler bound the target to, never the name
+            // looked up again.
+            action: match corvid_types::scheduled_agent(schedule, resolved, checked) {
+                Some(agent @ corvid_types::ScheduledAgent::Local(_)) => {
+                    Some(agent.agent_name(resolved)).filter(|name| actions.contains(name.as_str()))
+                }
+                _ => None,
+            },
             missed: schedule.missed.map(corvid_ast::MissedRuns::describe),
             retries: schedule.retries,
             effects: schedule.effect_row.effects.iter().map(|effect| effect.name.name.clone()).collect(),
@@ -1145,7 +1154,7 @@ pub fn emit_application_contract(
         identities,
         connectors,
         models,
-        schedules: contract_schedules(file),
+        schedules: contract_schedules(file, resolved, checked),
         retries,
         connector_wire,
     }

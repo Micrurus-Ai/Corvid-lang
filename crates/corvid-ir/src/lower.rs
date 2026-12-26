@@ -30,6 +30,15 @@ pub fn lower(file: &File, resolved: &Resolved, checked: &Checked) -> IrFile {
     l.lower_file(file)
 }
 
+/// [`lower`], given the file's text, so each declaration and lambda
+/// carries its [`crate::source_hash`]: what names it in a durable job.
+pub fn lower_from_source(file: &File, resolved: &Resolved, checked: &Checked, source: &str) -> IrFile {
+    let imported_def_ids = HashMap::new();
+    let mut l = Lowerer::new(file, resolved, checked, None, None, &imported_def_ids);
+    l.source = Some(source);
+    l.lower_file(file)
+}
+
 /// Lower with cross-file module metadata. This is the file-backed
 /// counterpart to [`lower`]: it preserves successful `alias.Type`
 /// resolutions as `Type::ImportedStruct` in IR signatures instead
@@ -40,9 +49,11 @@ pub fn lower_with_modules(
     checked: &Checked,
     modules: &ModuleResolution,
     checked_modules: &HashMap<PathBuf, Checked>,
+    root_source: Option<&str>,
 ) -> IrFile {
     let imported_def_ids = build_imported_def_ids(resolved, modules);
     let mut l = Lowerer::new(file, resolved, checked, Some(modules), None, &imported_def_ids);
+    l.source = root_source;
     let mut ir = l.lower_file(file);
 
     let mut loaded = modules.all_modules.values().collect::<Vec<_>>();
@@ -235,6 +246,10 @@ struct Lowerer<'a> {
     effect_registry: EffectRegistry,
     module_resolution: Option<&'a ModuleResolution>,
     current_module: Option<&'a ResolvedModule>,
+    /// The text of the file being lowered, from which each declaration's
+    /// and lambda's [`crate::source_hash`] is taken. A module's own source;
+    /// the root file's when the caller gives it.
+    source: Option<&'a str>,
     imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
     stream_views: &'a HashMap<Span, String>,
     blank_forms: &'a HashMap<Span, Type>,
@@ -342,6 +357,7 @@ impl<'a> Lowerer<'a> {
             effect_registry: EffectRegistry::default(),
             module_resolution,
             current_module,
+            source: current_module.map(|module| module.source.as_str()),
             imported_def_ids,
             stream_views: &checked.stream_views,
             blank_forms: &checked.blank_forms,
@@ -1027,6 +1043,7 @@ impl<'a> Lowerer<'a> {
             idempotency_key_param: None,
             body: ir_route.body.clone(),
             span: ast_route.span,
+            source_hash: None,
             borrow_sig: None,
         })
     }
@@ -1547,6 +1564,7 @@ impl<'a> Lowerer<'a> {
             }),
             body,
             span: a.span,
+            source_hash: crate::source_hash::source_hash_of(self.source, a.span),
             // Populated by corvid-codegen-cl's ownership pass. `None`
             // at lowering time means "every parameter is
             // Owned" at codegen (matches pre-17b semantics).
@@ -1577,6 +1595,7 @@ impl<'a> Lowerer<'a> {
             idempotency_key_param: None,
             body: self.lower_block(&f.body),
             span: f.span,
+            source_hash: crate::source_hash::source_hash_of(self.source, f.span),
             borrow_sig: None,
         }
     }
@@ -1946,6 +1965,7 @@ impl<'a> Lowerer<'a> {
                     })
                     .collect(),
                 body: Box::new(self.lower_expr(body)),
+                source_hash: crate::source_hash::source_hash_of(self.source, e.span()),
             },
             Expr::Call { callee, args, .. } => {
                 if let Some(initial) = e.browser_state_initializer().filter(|value|

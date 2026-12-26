@@ -229,6 +229,7 @@ async fn if_non_bool_condition_is_defensive_runtime_error() {
             span: sp,
         },
         span: sp,
+        source_hash: None,
         borrow_sig: None,
     };
     let ir = IrFile {

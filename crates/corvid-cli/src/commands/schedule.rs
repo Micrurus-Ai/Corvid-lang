@@ -25,7 +25,7 @@ pub(crate) fn cmd_schedule_run(
     max_missed_per_schedule: usize,
     tools_cdylib: Option<&Path>,
 ) -> Result<u8> {
-    use corvid_driver::compile_to_ir_with_config_at_path;
+    use corvid_driver::compile_program_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
@@ -34,7 +34,8 @@ pub(crate) fn cmd_schedule_run(
         .with_context(|| format!("failed to read schedule source `{}`", source.display()))?;
 
     // Schedules live in the AST only (they are audit/runtime
-    // manifests, not executable IR) — parse the file to collect them.
+    // manifests, not executable IR). A file with none is told so before
+    // anything is compiled.
     let tokens = corvid_syntax::lex(&source_text).map_err(|errors| {
         anyhow::anyhow!("cannot lex `{}`: {errors:?}", source.display())
     })?;
@@ -42,15 +43,7 @@ pub(crate) fn cmd_schedule_run(
     if !parse_errors.is_empty() {
         anyhow::bail!("cannot parse `{}`: {parse_errors:?}", source.display());
     }
-    let schedules: Vec<&ScheduleDecl> = file
-        .decls
-        .iter()
-        .filter_map(|decl| match decl {
-            Decl::Schedule(schedule) => Some(schedule),
-            _ => None,
-        })
-        .collect();
-    if schedules.is_empty() {
+    if !file.decls.iter().any(|decl| matches!(decl, Decl::Schedule(_))) {
         anyhow::bail!(
             "`{}` declares no `schedule` blocks — nothing to run.\n\
              Declare one like:\n\
@@ -63,8 +56,9 @@ pub(crate) fn cmd_schedule_run(
     }
 
     // The executor resolves agent bodies from the compiled IR — the
-    // same pipeline `corvid jobs run` uses.
-    let ir = compile_to_ir_with_config_at_path(&source_text, source, None).map_err(|diags| {
+    // same pipeline `corvid jobs run` uses. The checked program says which
+    // agent each schedule runs.
+    let program = compile_program_at_path(&source_text, source, None).map_err(|diags| {
         let rendered = diags
             .into_iter()
             .map(|d| format!("- {d}"))
@@ -76,6 +70,32 @@ pub(crate) fn cmd_schedule_run(
             rendered
         )
     })?;
+    // Each schedule with the agent a job of it names: the one the compiler
+    // bound its target to, so an agent a `use ... as` name brings in is run
+    // by its own name, the one the program has it by.
+    let mut manifests = Vec::new();
+    for (index, schedule) in program
+        .file
+        .decls
+        .iter()
+        .filter_map(|decl| match decl {
+            Decl::Schedule(schedule) => Some(schedule),
+            _ => None,
+        })
+        .enumerate()
+    {
+        let Some(agent) = corvid_types::scheduled_agent(schedule, &program.resolved, &program.checked) else {
+            anyhow::bail!(
+                "schedule \"{}\" -> {}(...): `{}` is not an agent this program can run",
+                schedule.cron,
+                schedule.target.name,
+                schedule.target.name,
+            );
+        };
+        let task = agent.agent_name(&program.resolved);
+        manifests.push((manifest_for(schedule, index, task)?, schedule.args.len()));
+    }
+    let ir = program.ir;
 
     let queue = Arc::new(DurableQueueRuntime::open(state)?);
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -97,8 +117,7 @@ pub(crate) fn cmd_schedule_run(
     // Upsert keyed on a stable id, so re-running the command after an
     // edit updates the cron/args in place and the fire cursor
     // (`last_checked_ms` / dedup table) carries over.
-    for (index, schedule) in schedules.iter().enumerate() {
-        let manifest = manifest_for(schedule, index)?;
+    for (manifest, args) in manifests {
         let stored = queue.upsert_schedule(manifest)?;
         println!(
             "schedule registered: {} — \"{}\" zone \"{}\" -> {}({} arg{})",
@@ -106,8 +125,8 @@ pub(crate) fn cmd_schedule_run(
             stored.cron,
             stored.zone,
             stored.task,
-            schedule.args.len(),
-            if schedule.args.len() == 1 { "" } else { "s" },
+            args,
+            if args == 1 { "" } else { "s" },
         );
     }
 
@@ -185,9 +204,10 @@ pub(crate) fn cmd_schedule_run(
 }
 
 /// Build the durable-queue manifest for one language `schedule`
-/// declaration. The manifest id is stable across runs (target name +
-/// declaration position) so upsert updates in place.
-fn manifest_for(schedule: &ScheduleDecl, index: usize) -> Result<QueueScheduleManifest> {
+/// declaration, whose jobs run the agent `task`. The manifest id is stable
+/// across runs (target name as written + declaration position) so upsert
+/// updates in place.
+fn manifest_for(schedule: &ScheduleDecl, index: usize, task: String) -> Result<QueueScheduleManifest> {
     let payload = serde_json::Value::Array(
         schedule
             .args
@@ -228,7 +248,7 @@ fn manifest_for(schedule: &ScheduleDecl, index: usize) -> Result<QueueScheduleMa
         id: id.clone(),
         cron: schedule.cron.clone(),
         zone: schedule.zone.clone(),
-        task: schedule.target.name.clone(),
+        task,
         payload,
         max_retries: u64::from(retries),
         budget_usd: 0.0,
