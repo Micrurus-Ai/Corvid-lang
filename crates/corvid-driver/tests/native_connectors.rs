@@ -312,6 +312,64 @@ agent main() -> String uses model_read:
     assert!(reason.contains("Stream"), "{reason}");
 }
 
+/// An operation that sends a multipart body stays on the interpreter,
+/// which builds the parts; native dispatch sends JSON-shaped calls.
+#[test]
+fn a_multipart_operation_stays_on_the_interpreter() {
+    let src = PROGRAM.replace("POST \"/v1/charges\" body new", "POST \"/v1/charges\" multipart new");
+    let reason = native_refusal(&src);
+    assert_eq!(
+        reason,
+        "program calls connector operation `charge`, which sends a file or multipart body - it runs on the interpreter until native dispatch covers it"
+    );
+}
+
+/// An operation that runs a provider protocol stays on the interpreter,
+/// which drives the protocol's durable lifecycle.
+#[test]
+fn a_provider_protocol_operation_stays_on_the_interpreter() {
+    let src = r#"
+effect http_write:
+    cost: 1.0
+
+type Shipment:
+    id: String
+    status: String
+
+connector shipping:
+    base_url: "http://api.shipping.example"
+    timeout: 10s
+    redirects: never
+    published: no
+    modes: [real]
+    operation submit_shipment(order: String) -> Shipment dangerous uses http_write:
+        POST "/shipments" body order
+        async:
+            statuses: [queued, completed, failed]
+            initial: queued
+            terminal: [completed, failed]
+            deadline: 600s
+            deadline_target: failed
+            idempotency: intent via header "Idempotency-Key"
+            poll GET "/shipments/{id}"
+            every: 1s
+            on_protocol_change: refuse
+            state queued:
+                on queued -> queued
+                on completed -> completed
+                on failed -> failed
+
+agent main() -> Shipment uses http_write:
+    approve SubmitShipment("order-1")
+    return submit_shipment("order-1")
+"#;
+    let reason = native_refusal(src);
+    assert_eq!(
+        reason,
+        "program calls connector operation `submit_shipment`, which runs a provider protocol, whose durable lifecycle the interpreter drives - it runs on the interpreter until native dispatch covers it"
+    );
+}
+
 /// `--mode mock` evaluates the connector's `mock:` expressions, which
 /// only the interpreter can; asking for native code then is refused
 /// rather than silently run another way.
