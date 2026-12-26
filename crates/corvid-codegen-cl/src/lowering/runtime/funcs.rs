@@ -428,6 +428,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Where each line of the root file starts (`IrFile::line_starts`),
     /// to give the handler the line of a failing operation.
     pub line_starts: Vec<u32>,
+    /// The text the program was compiled from (`IrFile::sources`), to show
+    /// where a failing call is written, as the interpreter shows it.
+    pub sources: Option<std::sync::Arc<corvid_ir::ProgramSources>>,
+    /// Each imported module's agents, by the file their spans are in
+    /// (`IrFile::agent_sources`).
+    pub agent_sources: HashMap<String, std::path::PathBuf>,
+    /// The agent being lowered, whose file a span is an offset into.
+    pub current_agent: std::cell::RefCell<String>,
     /// The agents whose spans are in another file (`IrFile::agent_sources`).
     pub module_agents: std::collections::HashSet<String>,
     /// Each action agent's name and `requires`, as JSON, for the check an

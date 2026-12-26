@@ -618,6 +618,7 @@ impl<'ir> Interpreter<'ir> {
                 pattern,
                 value,
                 span,
+                ..
             } => {
                 let v = match self.eval_expr(value).await?.into_value() {
                     Ok(v) => v,

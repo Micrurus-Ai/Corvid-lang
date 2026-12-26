@@ -1,0 +1,53 @@
+choice Priority:
+    Low
+    High
+
+type Money:
+    amount: Int
+    currency: String
+
+type Decision:
+    refund: Bool
+    cost: Money
+    note: String
+    priority: Priority
+
+type Pair:
+    left: Int
+    right: Int
+
+agent ranked(priority: Priority) -> Int:
+    return match priority:
+        Low -> 1
+        High -> 2
+
+agent main() -> Bool:
+    decision = Decision(true, Money(1200, "US" + "D"), "late " + "delivery", High)
+
+    # A flat record, with `..` for the fields left out.
+    Decision { refund, note, .. } = decision
+    flat = refund and note == "late delivery"
+
+    # A field that is itself a record, taken apart in turn, and a field
+    # whose type is a choice, under a new name.
+    Decision { cost, priority: urgency, .. } = decision
+    Money { amount, currency } = cost
+    nested = amount == 1200 and currency == "USD" and ranked(urgency) == 2
+
+    # A destructured name that shadows an outer one of another type.
+    left = "an outer " + "name"
+    Pair { left, right } = Pair(3, 4)
+    shadowed = left + right == 7
+
+    # The names keep their values after the value is given a new one.
+    decision = Decision(false, Money(1, "EUR"), "changed", Low)
+    kept = note == "late delivery" and amount == 1200 and currency == "USD" and decision.note == "changed"
+
+    # In a loop, each pass binds afresh.
+    total = 0
+    for pair in [Pair(1, 2), Pair(10, 20)]:
+        Pair { left: a, right: b } = pair
+        total = total + a + b
+    looped = total == 33
+
+    return flat and nested and shadowed and kept and looped

@@ -238,6 +238,7 @@ async fn if_non_bool_condition_is_defensive_runtime_error() {
         agent_sources: Default::default(),
         declaration_sources: Default::default(),
             line_starts: Default::default(),
+            sources: None,
         import_fingerprint: None,
         imports: vec![],
         types: vec![],

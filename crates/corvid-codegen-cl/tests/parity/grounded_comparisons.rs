@@ -32,7 +32,7 @@ prompt describe(ctx: Grounded<String>) -> Grounded<Shade>:
 const SHADE: &str = r#"{"name": "red", "warm": true}"#;
 
 /// The printed answer on each engine; the binary must leak nothing.
-fn run_both(main: &str) -> (String, String) {
+pub(super) fn run_both(main: &str) -> (String, String) {
     let src = format!("{DECLARATIONS}{main}");
     let ir = ir_of(&src);
     let runtime = Runtime::builder()
