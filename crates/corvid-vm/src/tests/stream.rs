@@ -663,6 +663,7 @@ async fn stream_budget_termination_fires_before_over_budget_yield() {
                 span: sp,
             },
             span: sp,
+            source_hash: None,
             borrow_sig: None,
         }],
         evals: vec![],

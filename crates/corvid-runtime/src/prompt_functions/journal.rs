@@ -27,29 +27,53 @@ pub(crate) struct ConversationJournal {
     next: u64,
     steps: Option<u64>,
     calls: Option<u64>,
+    /// Whether turns are written under the name both engines give
+    /// (`"named": "source"` in each payload), or go on under a name an
+    /// earlier release gave.
+    named_by_source: bool,
 }
 
+/// The mark each turn written under the name both engines give carries, so
+/// native code can tell a conversation an earlier release saved.
+const NAMED_BY_SOURCE: &str = "source";
+
 impl ConversationJournal {
-    pub(crate) fn open(job: &DurableJobContext, fingerprint: String) -> Result<Self, String> {
+    /// Open the conversation named `fingerprint`. When it holds nothing and
+    /// `earlier` (the name an earlier release gave it) holds turns, it goes
+    /// on under that name to its end, reading and writing, so one
+    /// conversation is never split across two names. With no `earlier`
+    /// (native code, which cannot give one), a job that holds a turn an
+    /// earlier release wrote is refused: resuming it here would ask the
+    /// model again.
+    pub(crate) fn open(job: &DurableJobContext, fingerprint: String, earlier: Option<String>) -> Result<Self, String> {
         let label = job.conversation_label(fingerprint);
+        let earlier_label = earlier.map(|fingerprint| job.conversation_label(fingerprint));
         let snapshot = job
             .queue
             .resume_state(&job.job_id)
             .map_err(|e| e.to_string())?;
         let steps = snapshot.remaining_steps();
         let calls = snapshot.remaining_tool_calls();
-        Ok(Self {
-            job: job.clone(),
-            steps,
-            calls,
-            next: snapshot.next_sequence,
-            saved: snapshot
-                .checkpoints
-                .into_iter()
-                .filter(|c| c.label == label)
-                .collect(),
-            label,
-        })
+        let under = |name: &str| snapshot.checkpoints.iter().filter(|c| c.label == name).cloned().collect::<VecDeque<_>>();
+        let mut saved = under(&label);
+        let mut opened = (label, true);
+        if saved.is_empty() {
+            match earlier_label {
+                Some(earlier_label) => {
+                    let earlier_saved = under(&earlier_label);
+                    if !earlier_saved.is_empty() {
+                        saved = earlier_saved;
+                        opened = (earlier_label, false);
+                    }
+                }
+                None if snapshot.checkpoints.iter().any(saved_by_an_earlier_release) => {
+                    return Err(super::SAVED_BY_AN_EARLIER_RELEASE.into());
+                }
+                None => {}
+            }
+        }
+        let (label, named_by_source) = opened;
+        Ok(Self { job: job.clone(), steps, calls, next: snapshot.next_sequence, saved, label, named_by_source })
     }
 
     pub(crate) fn response(&mut self) -> Result<Option<LlmResponse>, String> {
@@ -156,7 +180,11 @@ impl ConversationJournal {
                 &self.job.job_id,
                 kind,
                 &self.label,
-                json!({"response": response.value, "usage":response.usage, "result":result}),
+                if self.named_by_source {
+                    json!({"response": response.value, "usage":response.usage, "result":result, "named": NAMED_BY_SOURCE})
+                } else {
+                    json!({"response": response.value, "usage":response.usage, "result":result})
+                },
                 None,
                 self.next,
             )
@@ -168,4 +196,18 @@ impl ConversationJournal {
         }
         Ok(())
     }
+}
+
+/// Whether `checkpoint` is a conversation's turn written by an earlier
+/// release: labelled `prompt/<fingerprint>/<occurrence>` (a `with batch`
+/// turn's label has more after it), a turn or a function's result, without
+/// the mark the name both engines give carries.
+fn saved_by_an_earlier_release(checkpoint: &JobCheckpoint) -> bool {
+    let conversation = checkpoint
+        .label
+        .strip_prefix("prompt/")
+        .is_some_and(|rest| rest.split('/').count() == 2);
+    conversation
+        && matches!(checkpoint.kind, JobCheckpointKind::AgentStep | JobCheckpointKind::ToolResult)
+        && checkpoint.payload.get("named").and_then(Value::as_str) != Some(NAMED_BY_SOURCE)
 }

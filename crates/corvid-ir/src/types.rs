@@ -829,6 +829,11 @@ pub struct IrAgent {
     pub idempotency_key_param: Option<String>,
     pub body: IrBlock,
     pub span: Span,
+    /// The hash of the declaration's whole source text, which names it in
+    /// a durable job's journal on both engines when it is given to a
+    /// prompt ([`crate::source_hash`]). `None` when lowering was not given
+    /// the source, or for an agent the compiler made.
+    pub source_hash: Option<String>,
     /// Per-parameter ownership at the callee ABI.
     /// `None` = ownership analysis hasn't run on this agent (every
     /// parameter is treated as Owned, matching pre-17b semantics).
@@ -1435,6 +1440,10 @@ pub enum IrExprKind {
     Lambda {
         params: Vec<IrLambdaParam>,
         body: Box<IrExpr>,
+        /// The hash of the lambda's own source text, which names it in a
+        /// durable job's journal on both engines ([`crate::source_hash`]).
+        /// `None` when lowering was not given the source.
+        source_hash: Option<String>,
     },
 
     /// Dynamic fan-out (B46): `body` evaluated for each item of

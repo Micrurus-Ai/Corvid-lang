@@ -36,9 +36,9 @@
 //! are an ordinary agent's.
 
 use crate::outage_plan::OutagePlan;
-use corvid_ir::{IrAgent, IrBlock, IrCallKind, IrExpr, IrExprKind, IrFile, IrParam, IrPattern, IrStmt};
+use corvid_ir::{free_locals, IrAgent, IrBlock, IrCallKind, IrExpr, IrExprKind, IrFile, IrParam, IrStmt};
 use corvid_resolve::{DefId, LocalId};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 /// `ir` with every liftable failing `match` arm lifted, or `None` when
 /// there is nothing to lift.
@@ -292,7 +292,7 @@ impl Lifter<'_> {
                 // checked is still lifted first, below.
                 let written_in = list_transform(*kind)
                     && args.last().is_some_and(|function| matches!((&function.kind, &function.ty),
-                        (Lambda { params, body }, corvid_types::Type::Function { params: takes, .. })
+                        (Lambda { params, body, .. }, corvid_types::Type::Function { params: takes, .. })
                             if params.len() == takes.len() && !self.checked_lift(body)));
                 let last = args.len().saturating_sub(1);
                 for (index, arg) in args.iter_mut().enumerate() {
@@ -320,7 +320,7 @@ impl Lifter<'_> {
                 // which the expansion hoists and tests as any call, so its
                 // outage unwinds out of the loop at the item that failed.
                 let inline = match &function.kind {
-                    IrExprKind::Lambda { params, body } => {
+                    IrExprKind::Lambda { params, body, .. } => {
                         let body = match &body.kind {
                             Outage(corvid_ir::IrOutage::Checked(call)) => call.as_ref(),
                             _ => body.as_ref(),
@@ -480,44 +480,11 @@ impl Lifter<'_> {
             idempotency_key_param: None,
             body,
             span,
+            source_hash: None,
             borrow_sig: None,
         });
         (id, name)
     }
-}
-
-/// The locals `expr` reads that it does not bind itself, with their
-/// names and types, in a stable order.
-fn free_locals(expr: &IrExpr) -> BTreeMap<LocalId, (String, corvid_types::Type)> {
-    let mut bound = HashSet::new();
-    corvid_ir::for_each_subexpr(expr, &mut |e| match &e.kind {
-        IrExprKind::Match { arms, .. } => {
-            for arm in arms {
-                pattern_binds(&arm.pattern, &mut bound);
-            }
-        }
-        IrExprKind::Lambda { params, .. } => {
-            for param in params {
-                bound.insert(param.local_id);
-            }
-        }
-        _ => {}
-    });
-    let mut free = BTreeMap::new();
-    corvid_ir::for_each_subexpr(expr, &mut |e| {
-        if let IrExprKind::Local { local_id, name } = &e.kind {
-            if !bound.contains(local_id) {
-                free.entry(*local_id).or_insert_with(|| (name.clone(), e.ty.clone()));
-            }
-        }
-    });
-    free
-}
-
-fn pattern_binds(pattern: &IrPattern, out: &mut HashSet<LocalId>) {
-    let mut ids = Vec::new();
-    pattern.bound_locals(&mut ids);
-    out.extend(ids);
 }
 
 /// The name of the agent an arm of `owner` is lifted into.

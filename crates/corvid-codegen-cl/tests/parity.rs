@@ -130,6 +130,8 @@ mod outages;
 mod tensors;
 #[path = "parity/rebinding.rs"]
 mod rebinding;
+#[path = "parity/later_arms.rs"]
+mod later_arms;
 
 /// Path to the `corvid-test-tools` staticlib. The parity harness links
 /// this into every compiled Corvid binary so `#[tool]`-declared mocks

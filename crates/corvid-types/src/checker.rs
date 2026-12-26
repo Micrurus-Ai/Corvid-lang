@@ -1607,6 +1607,7 @@ impl<'a> Checker<'a> {
         }
         self.check_traces(file);
         self.check_schedule_policies(file);
+        self.check_schedule_targets(file);
         self.check_amounts_fit_their_currency();
     }
 
@@ -1737,6 +1738,7 @@ mod decl;
 mod decl_eval;
 mod traces;
 mod schedule_policy;
+mod schedule_target;
 mod decl_extern_c;
 mod decimal;
 mod amount_places;

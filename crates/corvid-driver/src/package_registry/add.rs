@@ -136,6 +136,14 @@ pub(super) fn add_resolved(
         &crate::package_cache::artifact(project_dir, &actual),
         source.as_bytes(),
     )?;
+    // The package's other files, each verified against its pin as the
+    // summary loaded it, so a build with CORVID_OFFLINE=1 finds every file.
+    for (_, file) in &package.files {
+        crate::package_cache::store(
+            &crate::package_cache::artifact(project_dir, &sha256_hex(file.as_bytes())),
+            file.as_bytes(),
+        )?;
+    }
     let lockfile = lock_path_for_project(project_dir);
     let mut lock = load_or_empty_at(&lockfile).map_err(|message| anyhow!(message))?;
     remove_packages_by_name(&mut lock, &spec.name);

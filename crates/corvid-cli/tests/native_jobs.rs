@@ -195,3 +195,34 @@ action claim(card: Int, by: Caller) -> Int requires permission(\"cards.edit\"):
         assert_eq!(done.status, QueueJobStatus::Succeeded, "{done:?}\n{}", said(&run));
     }
 }
+
+/// A schedule of an agent imported under another name runs that agent
+/// natively too: the job names the agent the compiler bound, which the
+/// built job runner has by its own name.
+#[test]
+fn a_scheduled_agent_imported_under_another_name_runs_natively() {
+    let project = project("run = \"native\"");
+    std::fs::write(
+        project.dir.path().join("counting.cor"),
+        "public agent nightly(label: String) -> String:\n    return label + \"-fired\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.dir.path().join("sched.cor"),
+        "import \"./counting\" use nightly as overnight\n\nschedule \"* * * * * *\" zone \"UTC\" -> overnight(\"tick\"):\n    missed: run once\n    retries: 0\n",
+    )
+    .unwrap();
+    let run = Command::new(PathBuf::from(env!("CARGO_BIN_EXE_corvid")))
+        .current_dir(project.dir.path())
+        .args(["schedule", "run", "--source", "sched.cor", "--state", "jobs.sqlite", "--max-runtime-ms", "3500", "--poll-ms", "250"])
+        .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", &project.staticlib)
+        .output()
+        .expect("corvid runs");
+    let text = said(&run);
+    assert!(run.status.success(), "{text}");
+    assert!(text.contains("jobs run: native"), "{text}");
+    assert!(
+        !text.contains("succeeded=0") && text.contains("failed=0") && text.contains("skipped=0"),
+        "every fire ran the imported agent natively: {text}"
+    );
+}
