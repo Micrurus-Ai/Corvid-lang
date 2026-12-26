@@ -10,8 +10,9 @@
 //! A lambda bound to a name, `f = fn (n) -> n * 2`, has no context where
 //! it is written, so its parameters take their types from how the same
 //! body calls it: `f(2)` makes `n` an `Int`. The types are read from what
-//! is known before the call is checked (a literal, or a local with the
-//! type the checker gives it at the call), and only when every call
+//! is known before the call is checked (a literal, a local with the
+//! type the checker gives it at the call, or a call of an `agent` or a
+//! `calc`, `f(greeting())`, with its declared answer), and only when every call
 //! agrees. A local bound after the lambda and before its first use,
 //! `word = "b"` between `f = fn (s) -> s` and `f(word)`, counts: the
 //! lambda is checked just before that first use. A local bound again
@@ -134,19 +135,28 @@ impl<'a> Checker<'a> {
         }
         let from = first.span().start;
         let uses = names_used(rest);
-        let inferred: Vec<Option<Type>> = (0..params.len())
-            .map(|i| {
-                let mut agreed: Option<Type> = None;
-                for (args, at) in &calls {
-                    let ty = args.get(i).and_then(|arg| self.type_known_before_checking(arg, from, *at, &uses))?;
-                    match &agreed {
-                        Some(seen) if *seen != ty => return None,
-                        _ => agreed = Some(ty),
+        let mut inferred: Vec<Option<Type>> = Vec::with_capacity(params.len());
+        'params: for i in 0..params.len() {
+            let mut agreed: Option<Type> = None;
+            for (args, at) in &calls {
+                let ty = match args.get(i) {
+                    Some(arg) => self.type_known_before_checking(arg, from, *at, &uses),
+                    None => None,
+                };
+                match (ty, &agreed) {
+                    (None, _) => {
+                        inferred.push(None);
+                        continue 'params;
                     }
+                    (Some(ty), Some(seen)) if *seen != ty => {
+                        inferred.push(None);
+                        continue 'params;
+                    }
+                    (Some(ty), _) => agreed = Some(ty),
                 }
-                agreed
-            })
-            .collect();
+            }
+            inferred.push(agreed);
+        }
         if inferred.iter().any(Option::is_some) {
             self.bound_lambda_params.insert(span, inferred);
         }
@@ -246,8 +256,11 @@ impl<'a> Checker<'a> {
     /// `at`, when it is known before `arg` is checked: a literal, a
     /// negated number, or a local the checker has typed and that nothing
     /// binds again between `from` and the call, so its type at the call
-    /// is the one it has now. `None` otherwise.
-    fn type_known_before_checking(&self, arg: &Expr, from: usize, at: usize, uses: &HashSet<Span>) -> Option<Type> {
+    /// is the one it has now, or a call of an `agent` or a `calc`, whose
+    /// type is its declared answer whatever its arguments are
+    /// (`call_type_known_without_its_arguments`, the type the call is
+    /// checked to have). `None` otherwise.
+    fn type_known_before_checking(&mut self, arg: &Expr, from: usize, at: usize, uses: &HashSet<Span>) -> Option<Type> {
         let ty = match arg {
             Expr::Literal { value, .. } => match value {
                 Literal::Int(_) => Type::Int,
@@ -267,6 +280,16 @@ impl<'a> Checker<'a> {
                 }
                 self.local_types.get(&id)?.clone()
             }
+            Expr::Call { callee, .. } => match &**callee {
+                Expr::Ident { name, .. } => match self.bindings.get(&name.span) {
+                    Some(Binding::Decl(def_id)) => {
+                        let def_id = *def_id;
+                        self.call_type_known_without_its_arguments(def_id)?
+                    }
+                    _ => return None,
+                },
+                _ => return None,
+            },
             _ => return None,
         };
         (!ty.did_not_resolve()).then_some(ty)
