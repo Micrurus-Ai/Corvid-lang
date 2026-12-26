@@ -269,3 +269,15 @@ fn an_unused_parameter_is_let_go_on_an_early_return() {
         true,
     );
 }
+
+/// A string first bound in both arms of an `if` inside a loop and read
+/// after the `if`: each pass's value is released when the next pass binds
+/// it, on whichever arm. Before, the first arm's binding replaced the
+/// previous pass's value without releasing it, and the binary leaked it.
+#[test]
+fn a_string_first_bound_in_both_arms_inside_a_loop_is_released_each_pass() {
+    let said = assert_parity_text(
+        "agent f() -> String:\n    said = \"\"\n    for n in [1, 22, 333, 4]:\n        if n > 5:\n            piece = n.to_string() + \"!\"\n        else:\n            piece = \"-\"\n        said = said + piece\n    return said\n",
+    );
+    assert!(said.contains("-22!333!-"), "{said}");
+}
