@@ -353,6 +353,7 @@ mod tests {
                 rendered: None,
                 args: vec![],
         sampling: None,
+        output_schema: None,
             });
             events.push(TraceEvent::LlmResult {
                 ts_ms: shape.ts_ms + 4,

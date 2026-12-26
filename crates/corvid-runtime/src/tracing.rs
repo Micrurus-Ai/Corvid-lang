@@ -364,6 +364,7 @@ mod tests {
             rendered: Some("Send the request with tok-in-prompt".into()),
             args: vec![json!("tok-in-prompt")],
             sampling: None,
+            output_schema: None,
         });
         tracer.emit(TraceEvent::RunCompleted {
             ts_ms: 2,

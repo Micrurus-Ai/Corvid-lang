@@ -63,6 +63,7 @@ pub fn llm_events(run_id: &str, writer: &str, agent: &str, prompt: &str, result:
             rendered: Some("rendered".into()),
             args: vec![],
             sampling: None,
+            output_schema: None,
         },
         TraceEvent::LlmResult {
             ts_ms: 4,

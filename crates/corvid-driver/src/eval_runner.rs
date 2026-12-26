@@ -701,6 +701,7 @@ eval math:
                     rendered: Some("draft body".into()),
                     args: vec![],
         sampling: None,
+        output_schema: None,
                 },
                 TraceEvent::ToolCall {
                     ts_ms: 30,

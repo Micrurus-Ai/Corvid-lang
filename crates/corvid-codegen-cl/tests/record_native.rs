@@ -147,6 +147,7 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             rendered: rendered.clone(),
             args: args.clone(),
         sampling: None,
+        output_schema: None,
         },
         TraceEvent::LlmResult {
             prompt,

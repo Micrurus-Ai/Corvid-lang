@@ -100,6 +100,7 @@ mod tests {
             rendered: Some(rendered.into()),
             args: vec![],
             sampling: None,
+            output_schema: None,
         }
     }
 
