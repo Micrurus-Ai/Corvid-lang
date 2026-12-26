@@ -24,7 +24,7 @@ use corvid_ir::{lower_with_modules, IrFile};
 use crate::diagnostic::Diagnostic;
 use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
 pub(crate) use python_files::PythonFiles;
-pub use python_files::python_files_imported_by;
+pub use python_files::{python_files_imported_by, python_project_root};
 
 mod abi;
 mod contract_types;

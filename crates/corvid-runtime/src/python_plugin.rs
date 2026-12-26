@@ -49,8 +49,19 @@ pub fn plugin_file_name() -> &'static str {
     }
 }
 
-/// Where the plugin is looked for, in order.
-fn plugin_candidates() -> Vec<PathBuf> {
+/// The plugin a Python call in this process would load: the first of
+/// [`plugin_candidates`] that is there. `corvid build` copies this one beside
+/// a built program, so the plugin a build places is the plugin `corvid run`
+/// uses.
+pub fn plugin_path() -> Option<PathBuf> {
+    plugin_candidates().into_iter().find(|path| path.is_file())
+}
+
+/// Where the plugin is looked for, in order: `CORVID_PYTHON_PLUGIN`, then
+/// the running binary's `../lib/`, then beside it. A built program, and a
+/// built server's route runner beside it in `bin/`, finds the plugin
+/// `corvid build` placed in `../lib/` second.
+pub fn plugin_candidates() -> Vec<PathBuf> {
     let mut found = Vec::new();
     if let Some(path) = std::env::var_os("CORVID_PYTHON_PLUGIN") {
         found.push(PathBuf::from(path));
@@ -377,7 +388,7 @@ pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, Run
 /// lookup the first Python call makes.
 pub fn python_status() -> Result<PathBuf, String> {
     on_python_thread(|| plugin().map(drop)).map_err(|e| e.to_string())?;
-    Ok(plugin_candidates().into_iter().find(|path| path.is_file()).unwrap_or_default())
+    Ok(plugin_path().unwrap_or_default())
 }
 
 

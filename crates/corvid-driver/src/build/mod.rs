@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 
 mod models_beside;
 pub(crate) use models_beside::place_models_beside;
+mod python_beside;
+pub use python_beside::PythonNeeds;
 mod answers_beside;
 mod catalog_descriptor;
 mod claim_coverage;
@@ -101,6 +103,7 @@ fn build_native_entry(
             output_path: None,
             server_routes: Vec::new(),
             checks_tables: false,
+            checks_python: false,
             diagnostics,
             warnings,
         }),
@@ -116,7 +119,7 @@ fn build_native_entry(
             let (durable, assistant_tools) = if serves_routes && !ir.actions.is_empty() {
                 match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
                     Ok(contract) => (contract.durable_action_names(), corvid_abi::assistant_tools::offered(&contract)),
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 Default::default()
@@ -147,6 +150,7 @@ fn build_native_entry(
                             output_path: None,
                             server_routes: Vec::new(),
                             checks_tables: false,
+                            checks_python: false,
                             diagnostics: refused
                                 .into_iter()
                                 .map(|reason| Diagnostic {
@@ -204,6 +208,7 @@ fn build_native_entry(
                     output_path: None,
                     server_routes: Vec::new(),
                     checks_tables: false,
+                    checks_python: false,
                     diagnostics: vec![Diagnostic {
                         origin: place.as_ref().and_then(|located| Some((located.module.clone()?, located.source.clone()))),
                         span: place.map_or(corvid_ast::Span::new(0, 0), |located| located.span),
@@ -216,6 +221,10 @@ fn build_native_entry(
                     warnings,
                 });
             }
+            // A program that imports Python declares which Python it runs,
+            // and this `corvid` has the plugin to put beside it, or the
+            // build stops here, before anything is compiled.
+            let python = python_beside::PythonBuild::of(source_path, &ir, config.as_ref(), python_beside::installed_plugin)?;
             let bin_dir = native_output_dir_for(source_path);
             let stem = source_path
                 .file_stem()
@@ -243,7 +252,7 @@ fn build_native_entry(
             let declared_schemas = if checks_at_start {
                 match crate::declared_schemas(&source, source_path) {
                     Ok(declared) => declared,
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 corvid_runtime::tables::DeclaredSchemas::default()
@@ -277,10 +286,25 @@ fn build_native_entry(
             for placed in place_models_beside(source_path, &ir, &produced)? {
                 eprintln!("placed model `{}` beside the binary", placed.display());
             }
+            // And its Python: the project's files, the plugin, and what the
+            // machine that runs it needs.
+            if let Some(python) = &python {
+                let placed = python.place(&produced)?;
+                for file in &placed.files {
+                    eprintln!("placed Python file `{}` beside the binary", file.display());
+                }
+                eprintln!("placed the Python plugin `{}` beside the binary", placed.plugin.display());
+                for line in python.needs.lines() {
+                    eprintln!("{line}");
+                }
+            }
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),
                 checks_tables: !checked.is_empty(),
+                // A route runner answers the Python start check, which its
+                // server asks once before it listens.
+                checks_python: python.is_some() && serves_routes,
                 server_routes,
                 diagnostics: Vec::new(),
                 warnings,
@@ -298,6 +322,10 @@ pub struct NativeBuildOutput {
     /// Whether a server build's runner checks the program's tables before
     /// the server listens: it serves routes and declares a table.
     pub checks_tables: bool,
+    /// Whether a server build's runner checks, before the server listens,
+    /// that the machine has what the program's Python calls need: it
+    /// serves routes and imports Python.
+    pub checks_python: bool,
     pub diagnostics: Vec<Diagnostic>,
     /// The warnings `corvid check` shows for the program, whether or not
     /// it built.
@@ -752,7 +780,7 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &openapi, &contract_asked, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

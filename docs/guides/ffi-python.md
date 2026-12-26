@@ -26,6 +26,36 @@ agent main() -> Int:
 
 The approval statement shows the module, function and argument values to the reviewer. The following call executes after acceptance. Each approval covers one invocation with those argument values in the enclosing block. Bind computed arguments to locals first when both statements should use the same result.
 
+## Which Python a built program uses
+
+A built program cannot call Python yet: `corvid build` still refuses `import python`. The parts below are built and wait for native code to call Python; this section says what `corvid build` will do then.
+
+A built program runs on a machine you may never see, so which Python it opens is written in `corvid.toml`, never picked for you:
+
+```toml
+[python]
+library = "found"          # the first Python 3 found where the program starts, as `corvid run` finds it
+# or
+library = "/opt/python3.12/lib/libpython3.12.so.1.0"
+```
+
+- `corvid build` of a program that imports Python stops without this line, with "Python library required", and names both values.
+- `corvid run`, `corvid serve` and `corvid test` do not ask for it. They use the Python on your own machine.
+- An unknown key under `[python]` is refused, so a misspelt `library` is never ignored.
+
+`corvid build` will put what the program needs beside the binary, so the folder runs wherever it is copied:
+
+```text
+target/
+  bin/main                 the program, or a built server's route runner
+  bin/corvid.toml          with its [python] line
+  bin/python/forecast.py   each of your project's Python files, at its path from the project
+  lib/libcorvid_python.so  Corvid's Python plugin (corvid_python.dll on Windows, .dylib on macOS)
+  server/main              a built server, which starts bin/main for each request
+```
+
+The binary records each file's SHA-256. A file changed after the build is refused when the program starts: "`python/forecast.py` changed after this program was built; build it again". The build then prints what the machine that runs it needs: the Python declared, the plugin, each installed module the program imports, and each of its files with its checksum.
+
 ## Your project's own Python file
 
 Write the path to import a Python file that belongs to your project:

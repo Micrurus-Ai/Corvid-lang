@@ -133,6 +133,30 @@ pub fn sha256_hex(contents: &[u8]) -> String {
     corvid_hex::encode(&Sha256::digest(contents))
 }
 
+/// The start check's step for the project's own files: each is there, and
+/// unchanged when a build recorded its checksum. It needs no Python, so a
+/// build can test the files it placed against the same rule the program
+/// applies when it starts.
+pub fn check_project_files<'a>(files: impl IntoIterator<Item = &'a ProjectFile>) -> Result<(), crate::RuntimeError> {
+    for file in files {
+        let contents = std::fs::read(&file.path).map_err(|error| crate::RuntimeError::PythonUnavailable {
+            reason: format!(
+                "this program calls Python in `{}`, and that file cannot be read here ({error}). Put it back where the \
+                 program imports it from",
+                file.path.display()
+            ),
+        })?;
+        if let Some(recorded) = &file.sha256 {
+            if sha256_hex(&contents) != *recorded {
+                return Err(crate::RuntimeError::PythonUnavailable {
+                    reason: format!("`{}` changed after this program was built; build it again", file.path.display()),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Checks, before a program does any work, that everything its Python
 /// calls need is on this machine: Python, the plugin, each installed
 /// module, and each project file with the modules it imports. Stops at

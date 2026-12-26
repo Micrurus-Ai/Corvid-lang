@@ -38,6 +38,7 @@ Additional configuration tables include:
   policy (see the effect-registry reference).
 - `[package-policy]` — package import policy for the package manager.
 - `[run]` — run-time defaults for `corvid run`.
+- `[python]` — `library = "found"`, or the path of a Python shared library: which Python a built program that imports Python opens. A build of such a program will require it; a built program cannot call Python yet. See [which Python a built program uses](../guides/ffi-python.md#which-python-a-built-program-uses).
 
 The top-level `version` identifies your application. The installed compiler determines which language syntax the project accepts. Run `corvid --version` to see the compiler version, source revision and build date. When testing an upgrade, run `corvid upgrade check .` and your application tests with the candidate compiler.
 
