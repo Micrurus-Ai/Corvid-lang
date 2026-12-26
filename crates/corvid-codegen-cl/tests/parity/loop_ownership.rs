@@ -209,7 +209,8 @@ agent main() -> String:
 }
 
 /// A reference-counted local first bound inside a loop body and read after
-/// the loop: each iteration's value is released when the next one
+/// the loop (the second program is a `while true` loop, which ends only at
+/// a `break`, so the name has a value after it): each iteration's value is released when the next one
 /// replaces it, and the last one after its read.
 #[test]
 fn a_string_first_bound_inside_a_loop_and_read_after_it_is_released_each_time() {
@@ -221,31 +222,33 @@ fn a_string_first_bound_inside_a_loop_and_read_after_it_is_released_each_time() 
     );
     assert_eq!(
         assert_parity_text(
-            "agent f() -> Int:\n    for word in \"a,bb,ccc\".split(\",\"):\n        last = word + \"!\"\n    return last.length()\n"
+            "agent f() -> Int:\n    words = \"a,bb,ccc\".split(\",\")\n    i = 0\n    while true:\n        last = words[i] + \"!\"\n        i = i + 1\n        if i == words.length():\n            break\n    return last.length()\n"
         ),
         "4"
     );
 }
 
-/// The same rule in a nested loop, a `while` loop, for a record, and
-/// across a `break`.
+/// The same rule in a nested loop, a loop that counts, for a record, and
+/// across an early `break`. Each is a `while true` loop, which ends only
+/// at a `break`: after a loop that may run zero times, a name first bound
+/// in its body may have no value, which the checker refuses (E0275).
 #[test]
 fn locals_carried_out_of_loops_are_released_each_time_in_every_loop_shape() {
     for (src, expected) in [
         (
-            "agent f() -> Int:\n    for row in \"a b,cc dd\".split(\",\"):\n        for word in row.split(\" \"):\n            last = word + \"!\"\n    return last.length()\n",
+            "agent f() -> Int:\n    rows = \"a b,cc dd\".split(\",\")\n    r = 0\n    while true:\n        words = rows[r].split(\" \")\n        i = 0\n        while true:\n            last = words[i] + \"!\"\n            i = i + 1\n            if i == words.length():\n                break\n        r = r + 1\n        if r == rows.length():\n            break\n    return last.length()\n",
             "3",
         ),
         (
-            "agent f() -> Int:\n    n = 0\n    while n < 3:\n        label = \"n\" + \"x\"\n        n = n + 1\n    return label.length() + n\n",
+            "agent f() -> Int:\n    n = 0\n    while true:\n        label = \"n\" + \"x\"\n        n = n + 1\n        if n == 3:\n            break\n    return label.length() + n\n",
             "5",
         ),
         (
-            "type Pair:\n    left: String\n    right: String\n\nagent f() -> String:\n    for word in \"a,bb\".split(\",\"):\n        pair = Pair(word + \"<\", word + \">\")\n    return pair.left + pair.right\n",
+            "type Pair:\n    left: String\n    right: String\n\nagent f() -> String:\n    words = \"a,bb\".split(\",\")\n    i = 0\n    while true:\n        pair = Pair(words[i] + \"<\", words[i] + \">\")\n        i = i + 1\n        if i == words.length():\n            break\n    return pair.left + pair.right\n",
             "bb<bb>",
         ),
         (
-            "agent f() -> Int:\n    for word in \"a,bb,ccc,dddd\".split(\",\"):\n        last = word + \"!\"\n        if word == \"ccc\":\n            break\n    return last.length()\n",
+            "agent f() -> Int:\n    words = \"a,bb,ccc,dddd\".split(\",\")\n    i = 0\n    while true:\n        last = words[i] + \"!\"\n        if words[i] == \"ccc\":\n            break\n        i = i + 1\n    return last.length()\n",
             "4",
         ),
     ] {
