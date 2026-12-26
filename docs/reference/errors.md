@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**240 of 274** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+**241 of 275** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
 
 ## E00xx: Lexer and parser
 
@@ -134,6 +134,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0272` | `TypeErrorKind::LocalTypeDependsOnArm` | A name that the arms of a `match` bind with different types (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after the `match`, or in an arm reached when an earlier arm's guard failed. There it could hold either value. Inside each arm that binds it, the name is that arm's own and has that arm's type. | Yes |
 | `E0273` | `TypeErrorKind::LocalTypeDependsOnLoopExit` | A name first bound in a loop body is read after the loop, and a `break` or `continue` in the body left it holding a value of another type than the body's end gives it. After the loop it could hold either. Bound again after the loop, it holds one type. | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
+| `E0290` | `TypeErrorKind::McpServerNotDeclared` | A call to `mcp_call` that names, with a literal, an MCP server the project's `corvid.toml` does not declare. Such a call answers "not configured" every time it runs. Checked only when a `corvid.toml` is found; a server named at run time is checked when the call runs. | Yes |
 
 ## E03xx: Names and imports
 

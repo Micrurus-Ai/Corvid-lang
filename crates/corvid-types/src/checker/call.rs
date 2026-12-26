@@ -24,6 +24,7 @@ impl<'a> Checker<'a> {
         span: Span,
         expected: Option<&Type>,
     ) -> Type {
+        self.refuse_undeclared_mcp_server(callee, args);
         // A callee of shape `target.field` is a method call.
         // Lower it: typecheck the receiver, look up the method by
         // (receiver_type_def_id, method_name), validate args (with

@@ -836,6 +836,12 @@ pub enum TypeErrorKind {
     /// failed one. `missing` names each line.
     SchedulePolicyRequired { target: String, missing: String },
 
+    /// A call to `mcp_call` that names, with a literal, an MCP server the
+    /// project's `corvid.toml` does not declare. Such a call answers "not
+    /// configured" every time it runs. Checked only when a `corvid.toml`
+    /// is found; a server named at run time is checked when the call runs.
+    McpServerNotDeclared { server: String, config_file: String, declared: Vec<String> },
+
     /// A connector `Response` outside the program that made the call.
     ResponseOutsideCaller { place: String },
 
@@ -1168,6 +1174,7 @@ impl TypeErrorKind {
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::SchedulePolicyRequired { .. } => "E0283",
+            Self::McpServerNotDeclared { .. } => "E0290",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
             Self::RolloutPercentOutOfRange { .. } => "E0233",
@@ -1841,6 +1848,17 @@ impl TypeErrorKind {
                 format!("verified route `{path}`: {problem}")
             }
             Self::TracesPolicyInvalid { problem } => problem.clone(),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let declares = if declared.is_empty() {
+                    "it declares no MCP server".to_string()
+                } else {
+                    let names: Vec<String> = declared.iter().map(|name| format!("`{name}`")).collect();
+                    format!("it declares {}", names.join(", "))
+                };
+                format!(
+                    "this calls the MCP server `{server}`, which `{config_file}` does not declare, so the call would answer \"not configured\" every time it runs; {declares}"
+                )
+            }
             Self::SchedulePolicyRequired { target, missing } => format!(
                 "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
             ),
@@ -2470,6 +2488,14 @@ impl TypeErrorKind {
             Self::SchedulePolicyRequired { .. } => Some(
                 "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
             ),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let meant = crate::builtin_methods::closest_declared_method(declared.iter().map(String::as_str), server)
+                    .map(|name| format!("if you meant `{name}`, write that name; otherwise "))
+                    .unwrap_or_default();
+                Some(format!(
+                    "{meant}declare the server: run `corvid add mcp {server} --url <address>` (or `--cmd <program>` for one started as a process), which writes its entry and a typed module, or add `[mcp.servers.{server}]` to `{config_file}` with `url = \"<address>\"` or `command = [\"<program>\"]` under it"
+                ))
+            }
             Self::TracesPolicyInvalid { .. } => Some(
                 "at the top level, record each request with a `traces:` block naming where and for how long (`traces:` then, indented, `location: env(\"TRACE_DIR\")` and `keep: 720 hours`), or record nothing with `traces: none`".into(),
             ),

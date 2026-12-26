@@ -281,6 +281,7 @@ fn typecheck_knowing_quiet_agents(
     c.module_registries = Some(&module_registries);
     c.root_imports = root_imports.as_ref();
     c.mcp = config.map(|config| &config.mcp);
+    c.config_file = config.and_then(|config| config.source.as_deref());
     c.models = models;
     c.quiet_agents = std::cell::RefCell::new(quiet_agents.unwrap_or_default());
     c.warnings.extend(early_warnings);
@@ -679,6 +680,9 @@ struct Checker<'a> {
     /// them ask a person to approve each call, so such a call counts as an
     /// approval step of the entry point that reaches it.
     mcp: Option<&'a crate::config::McpConfig>,
+    /// The `corvid.toml` the configuration was read from, to name in a
+    /// message about what it does not declare.
+    config_file: Option<&'a std::path::Path>,
 
     /// The model files the program imports, opened (B51).
     models: Option<&'a crate::model_table::ModelTable>,
@@ -1271,6 +1275,7 @@ impl<'a> Checker<'a> {
             grounded_imported_calls: HashSet::new(),
             root_imports: None,
             mcp: None,
+            config_file: None,
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
@@ -1718,6 +1723,7 @@ mod actions;
 mod approval_steps;
 mod branch_bindings;
 mod runtime_approvals;
+mod mcp_servers_declared;
 mod call;
 mod test_caller;
 mod media_routes;
