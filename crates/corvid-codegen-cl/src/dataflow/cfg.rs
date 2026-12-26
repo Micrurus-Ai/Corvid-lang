@@ -745,9 +745,11 @@ fn walk_expr(expr: &IrExpr, consumed: bool, out: &mut Vec<LocalRead>) {
         }
         IrExprKind::WeakNew { strong } => walk_expr(strong, true, out),
         IrExprKind::WeakUpgrade { weak } => walk_expr(weak, false, out),
-        IrExprKind::StreamSplitBy { stream, .. } => walk_expr(stream, false, out),
-        IrExprKind::StreamMerge { groups, .. } => walk_expr(groups, false, out),
-        IrExprKind::StreamOrderedBy { stream, .. } => walk_expr(stream, false, out),
+        // Stream fan-out takes its stream or list of streams
+        // (`stream_fan_out`), as `ownership` reads it.
+        IrExprKind::StreamSplitBy { stream, .. } => walk_expr(stream, true, out),
+        IrExprKind::StreamMerge { groups, .. } => walk_expr(groups, true, out),
+        IrExprKind::StreamOrderedBy { stream, .. } => walk_expr(stream, true, out),
         IrExprKind::StreamResumeToken { stream } => walk_expr(stream, false, out),
         IrExprKind::ResumeStream { token, .. } => walk_expr(token, false, out),
         IrExprKind::ResultOk { inner }

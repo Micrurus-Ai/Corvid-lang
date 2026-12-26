@@ -235,6 +235,40 @@ pub(crate) async fn job_worker(
     Ok(into_pool_executor(executor, runtime_handle))
 }
 
+/// What a worker says of each job it dead-letters, when it does: the job,
+/// its failure kind and the reason, such as a job whose agent the program
+/// no longer declares. `corvid jobs run` and `corvid schedule run` both
+/// print it, so a job that will not run again is never only a count. Every
+/// secret the environment names is replaced in the reason, as the pool
+/// replaces it before storing it.
+pub(crate) fn dead_letter_lines() -> corvid_runtime::worker_pool::DeadLetterReport {
+    let redaction = corvid_runtime::RedactionSet::from_env();
+    std::sync::Arc::new(move |job: &corvid_runtime::queue::QueueJob| {
+        println!(
+            "job {} failed and will not run again ({}): {}",
+            job.id,
+            job.failure_kind.as_deref().unwrap_or("failed"),
+            redaction.redact_within(job.failure_fingerprint.as_deref().unwrap_or(""))
+        );
+    })
+}
+
+/// The last line `corvid jobs run` and `corvid schedule run` print: each
+/// count by name. `skipped=` is the old name of `waiting=`, printed with the
+/// same number while a script that reads it is given time to move: for at
+/// least two releases and six months from 2026-12-26 (`docs/stability.md`,
+/// output meant for programs keeps its field names). Then it goes.
+pub(crate) fn result_line(counters: &corvid_runtime::worker_pool::WorkerPoolCounters) -> String {
+    format!(
+        "result: succeeded={} failed={} waiting={} skipped={} total={}",
+        counters.succeeded(),
+        counters.failed(),
+        counters.waiting(),
+        counters.waiting(),
+        counters.total()
+    )
+}
+
 pub(crate) fn cmd_jobs_run(
     state: &Path,
     source: Option<&Path>,
@@ -286,6 +320,7 @@ pub(crate) fn cmd_jobs_run(
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
+        .with_dead_letter_report(dead_letter_lines())
         .with_lease_ttl_ms(lease_ttl_ms)
         .with_idle_poll_ms(idle_poll_ms);
     let drain = pool.drain_handle();
@@ -324,13 +359,7 @@ pub(crate) fn cmd_jobs_run(
         }
     });
 
-    println!(
-        "result: succeeded={} failed={} skipped={} total={}",
-        counters.succeeded(),
-        counters.failed(),
-        counters.skipped(),
-        counters.total()
-    );
+    println!("{}", result_line(&counters));
     Ok(0)
 }
 
@@ -729,6 +758,9 @@ pub(crate) fn cmd_jobs_dlq(state: &Path) -> Result<u8> {
     println!("corvid jobs dlq");
     println!("state: {}", state.display());
     println!("dead_lettered_count: {}", jobs.len());
+    // A record written before its worker replaced secrets can still quote
+    // one: every secret this environment names is replaced on the way out.
+    let redaction = corvid_runtime::RedactionSet::from_env();
     for job in jobs {
         println!(
             "dead_lettered: {} task:{} attempts:{} failure_kind:{} failure_fingerprint:{} replay_key:{}",
@@ -736,7 +768,7 @@ pub(crate) fn cmd_jobs_dlq(state: &Path) -> Result<u8> {
             job.task,
             job.attempts,
             job.failure_kind.as_deref().unwrap_or(""),
-            job.failure_fingerprint.as_deref().unwrap_or(""),
+            redaction.redact_within(job.failure_fingerprint.as_deref().unwrap_or("")),
             job.replay_key.as_deref().unwrap_or("")
         );
     }

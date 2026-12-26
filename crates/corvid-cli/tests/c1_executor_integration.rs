@@ -4,9 +4,9 @@
 //! - A persisted job whose task matches a compiled agent runs through the
 //!   real `Runtime` + `WorkerPool` stack and reaches `Succeeded` with the
 //!   expected `output_fingerprint`.
-//! - A persisted job whose task does not match any compiled agent is
-//!   skipped by the executor; the lease releases and the job is still
-//!   eligible for another (per-task) worker pool.
+//! - A persisted job whose task does not match any compiled agent fails
+//!   for good: dead-lettered with a reason naming the agent and what to do,
+//!   and never leased again.
 //!
 //! Lives in `corvid-cli/tests` because the test compiles `.cor` source
 //! through `corvid-driver`. corvid-vm cannot depend on corvid-driver
@@ -92,10 +92,10 @@ agent noop() -> String:
         }
         if start.elapsed().as_millis() as u64 > timeout_ms {
             panic!(
-                "timed out waiting for job (succeeded={}, failed={}, skipped={})",
+                "timed out waiting for job (succeeded={}, failed={}, waiting={})",
                 counters.succeeded(),
                 counters.failed(),
-                counters.skipped()
+                counters.waiting()
             );
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -121,12 +121,15 @@ agent noop() -> String:
     assert_eq!(counters.failed(), 0);
 }
 
-/// Adversarial: the job's task name does not appear in the compiled
-/// source, so the executor reports Skip. The pool releases the lease
-/// without finalising the job. The job is still eligible (pending or
-/// retry_wait) for another worker pool to claim.
+/// A stored job whose agent the program no longer declares (renamed,
+/// removed, or a job added by hand) fails at once through the real executor
+/// and pool: dead-lettered with a reason that names the agent and the
+/// commands that requeue or cancel it, counted as failed, and never leased
+/// again, though it has retries left and its lease is short. It was once
+/// answered `Skip`, counted as skipped, held until its lease ran out, and
+/// taken again, forever, with no word.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn c1_unknown_task_skips_and_leaves_job_eligible() {
+async fn c1_a_job_whose_agent_is_gone_fails_for_good_and_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let source_path = dir.path().join("noop.cor");
     std::fs::write(
@@ -152,15 +155,15 @@ agent noop() -> String:
     );
 
     let queue = Arc::new(DurableQueueRuntime::open(&dir.path().join("queue.db")).unwrap());
-    queue
+    let job = queue
         .enqueue_typed(
-            "not_declared",
+            "nightly",
             serde_json::json!([]),
             None,
-            1,
+            3,
             0.0,
             Some("test".to_string()),
-            Some("rk:c1-skip".to_string()),
+            Some("rk:c1-gone".to_string()),
         )
         .unwrap();
 
@@ -170,51 +173,30 @@ agent noop() -> String:
 
     let pool = WorkerPool::new(queue.clone(), 1)
         .with_executor(job_executor)
-        .with_lease_ttl_ms(5_000)
+        .with_lease_ttl_ms(1)
         .with_idle_poll_ms(10);
     let drain = pool.drain_handle();
     let counters = pool.counters();
     let handles = pool.spawn();
 
-    // Let the pool try the job at least once.
-    let start = std::time::Instant::now();
-    while counters.total() < 1 {
-        if start.elapsed().as_millis() > 2_000 {
-            panic!(
-                "timed out waiting for at least one skip (succeeded={}, failed={}, skipped={})",
-                counters.succeeded(),
-                counters.failed(),
-                counters.skipped()
-            );
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    // Give the pool time to take the job again, were it ever let go.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     drain.store(true, Ordering::SeqCst);
     for h in handles {
         let _ = h.await;
     }
 
-    assert!(
-        counters.skipped() >= 1,
-        "unknown task counted as skip (succeeded={}, failed={}, skipped={})",
-        counters.succeeded(),
-        counters.failed(),
-        counters.skipped()
+    assert_eq!(
+        (counters.succeeded(), counters.failed(), counters.waiting()),
+        (0, 1, 0),
+        "the job is one failure, never a skip, and is not tried again"
     );
-    assert_eq!(counters.succeeded(), 0);
-    assert_eq!(counters.failed(), 0);
-
-    // The job did not reach a terminal state. It is still pending /
-    // retry_wait / leased so another per-task pool can claim it.
-    let jobs = queue.list().unwrap();
-    assert_eq!(jobs.len(), 1);
-    let job = &jobs[0];
-    assert!(
-        !matches!(
-            job.status,
-            QueueJobStatus::Succeeded | QueueJobStatus::DeadLettered | QueueJobStatus::Canceled
-        ),
-        "skipped job must not be in a terminal state, got {:?}",
-        job.status
-    );
+    let stored = queue.get(&job.id).unwrap().unwrap();
+    assert_eq!(stored.status, QueueJobStatus::DeadLettered, "{stored:?}");
+    assert_eq!(stored.attempts, 1, "{stored:?}");
+    assert_eq!(stored.failure_kind.as_deref(), Some("AgentNotDeclared"));
+    let reason = stored.failure_fingerprint.unwrap_or_default();
+    assert!(reason.contains("no agent or action named `nightly`"), "{reason}");
+    assert!(reason.contains(&format!("corvid jobs retry --job {}", job.id)), "{reason}");
+    assert!(reason.contains(&format!("corvid jobs cancel --job {}", job.id)), "{reason}");
 }

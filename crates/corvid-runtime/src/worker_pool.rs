@@ -44,11 +44,16 @@ use tokio::time::sleep;
 pub const GUARANTEE_ID_LEASE_EXCLUSIVITY: &str = "jobs.lease_exclusivity";
 
 /// Outcome the executor reports for a single leased job. The
-/// pool decides whether to call `complete_leased` (Success),
-/// `fail_leased` (Failure / RetryAfter), or release the lease
-/// without persisting (Skip — used when the executor decides the
-/// job is not its responsibility, e.g. wrong task name in a
-/// per-task pool).
+/// pool calls `complete_leased` (Success), `fail_leased` (Failure),
+/// `wait_leased` (Wait) or `dead_letter_leased` (Skip).
+///
+/// `Skip` means the job's task names no agent and no action of the
+/// program: a job added by hand, or one stored before the program renamed
+/// or removed the agent. No attempt can run it, so the pool fails it at
+/// once, dead-lettered with the reason
+/// [`crate::job_arguments::task_not_declared`] gives, and it is never
+/// leased again until someone requeues it. A queue belongs to one program;
+/// such a job is never left for another worker to find.
 ///
 /// Its JSON form, tagged by `"outcome"` (`success`, `failure`, `wait`,
 /// `skip`), is the record a compiled program run as a durable job writes
@@ -92,6 +97,12 @@ impl JobOutcome {
 pub type JobExecutor =
     Arc<dyn Fn(&QueueJob) -> Result<JobOutcome, RuntimeError> + Send + Sync>;
 
+/// Told of each job the pool dead-letters, as it happens, with the job as
+/// recorded: its id, task, `failure_kind` and `failure_fingerprint`. The
+/// CLI prints a line for each, so a job that will not run again is said
+/// while the worker runs, not found later in `corvid jobs dlq`.
+pub type DeadLetterReport = Arc<dyn Fn(&QueueJob) + Send + Sync>;
+
 /// Multi-worker pool over a `DurableQueueRuntime`. Each worker is
 /// a tokio task that loops:
 ///
@@ -109,7 +120,8 @@ pub struct WorkerPool {
     drain: Arc<AtomicBool>,
     counter_succeeded: Arc<AtomicU64>,
     counter_failed: Arc<AtomicU64>,
-    counter_skipped: Arc<AtomicU64>,
+    counter_waiting: Arc<AtomicU64>,
+    dead_letter_report: Option<DeadLetterReport>,
 }
 
 impl WorkerPool {
@@ -140,12 +152,19 @@ impl WorkerPool {
             drain: Arc::new(AtomicBool::new(false)),
             counter_succeeded: Arc::new(AtomicU64::new(0)),
             counter_failed: Arc::new(AtomicU64::new(0)),
-            counter_skipped: Arc::new(AtomicU64::new(0)),
+            counter_waiting: Arc::new(AtomicU64::new(0)),
+            dead_letter_report: None,
         }
     }
 
     pub fn with_executor(mut self, executor: JobExecutor) -> Self {
         self.executor = executor;
+        self
+    }
+
+    /// Tell `report` of each job this pool dead-letters, when it does.
+    pub fn with_dead_letter_report(mut self, report: DeadLetterReport) -> Self {
+        self.dead_letter_report = Some(report);
         self
     }
 
@@ -173,7 +192,7 @@ impl WorkerPool {
         WorkerPoolCounters {
             succeeded: self.counter_succeeded.clone(),
             failed: self.counter_failed.clone(),
-            skipped: self.counter_skipped.clone(),
+            waiting: self.counter_waiting.clone(),
         }
     }
 
@@ -181,6 +200,11 @@ impl WorkerPool {
     /// caller `join_all`s them after flipping the drain flag.
     pub fn spawn(&self) -> Vec<JoinHandle<()>> {
         let mut handles = Vec::with_capacity(self.workers);
+        // Every secret the worker's environment names, replaced in what a
+        // failed run said before it is stored or reported: an agent's error
+        // can quote a value it was given, and a job's record is read by
+        // `corvid jobs dlq`, `inspect` and the line the CLI prints.
+        let redaction = Arc::new(crate::redact::RedactionSet::from_env());
         for worker_index in 0..self.workers {
             let worker_id = format!("worker-{worker_index}");
             let queue = self.queue.clone();
@@ -190,7 +214,9 @@ impl WorkerPool {
             let idle_poll_ms = self.idle_poll_ms;
             let succeeded = self.counter_succeeded.clone();
             let failed = self.counter_failed.clone();
-            let skipped = self.counter_skipped.clone();
+            let waiting = self.counter_waiting.clone();
+            let report = self.dead_letter_report.clone();
+            let redaction = redaction.clone();
             handles.push(tokio::spawn(async move {
                 worker_loop(
                     worker_id,
@@ -201,7 +227,9 @@ impl WorkerPool {
                     idle_poll_ms,
                     succeeded,
                     failed,
-                    skipped,
+                    waiting,
+                    report,
+                    redaction,
                 )
                 .await;
             }));
@@ -224,21 +252,25 @@ impl WorkerPool {
 pub struct WorkerPoolCounters {
     pub succeeded: Arc<AtomicU64>,
     pub failed: Arc<AtomicU64>,
-    pub skipped: Arc<AtomicU64>,
+    /// Runs released to wait for something outside the program, such as a
+    /// provider's batch (`JobOutcome::Wait`).
+    pub waiting: Arc<AtomicU64>,
 }
 
 impl WorkerPoolCounters {
     pub fn succeeded(&self) -> u64 {
         self.succeeded.load(Ordering::SeqCst)
     }
+    /// Failed attempts, those retried and those dead-lettered, a job whose
+    /// task the program does not declare among them.
     pub fn failed(&self) -> u64 {
         self.failed.load(Ordering::SeqCst)
     }
-    pub fn skipped(&self) -> u64 {
-        self.skipped.load(Ordering::SeqCst)
+    pub fn waiting(&self) -> u64 {
+        self.waiting.load(Ordering::SeqCst)
     }
     pub fn total(&self) -> u64 {
-        self.succeeded() + self.failed() + self.skipped()
+        self.succeeded() + self.failed() + self.waiting()
     }
 }
 
@@ -252,7 +284,9 @@ async fn worker_loop(
     idle_poll_ms: u64,
     succeeded: Arc<AtomicU64>,
     failed: Arc<AtomicU64>,
-    skipped: Arc<AtomicU64>,
+    waiting: Arc<AtomicU64>,
+    report: Option<DeadLetterReport>,
+    redaction: Arc<crate::redact::RedactionSet>,
 ) {
     loop {
         if drain.load(Ordering::SeqCst) {
@@ -302,6 +336,8 @@ async fn worker_loop(
         let queue_for_finalise = queue.clone();
         let worker_id_for_finalise = worker_id.clone();
         let job_id = job.id.clone();
+        let task = job.task.clone();
+        let redaction = redaction.clone();
         let finalise = tokio::task::spawn_blocking(move || match outcome {
             Ok(JobOutcome::Success {
                 output_kind,
@@ -320,14 +356,23 @@ async fn worker_loop(
                     &job_id,
                     &worker_id_for_finalise,
                     failure_kind,
-                    failure_fingerprint,
+                    redaction.redact_within(&failure_fingerprint),
                     base_delay_ms,
                 )
-                .map(|_| WorkerOutcome::Failed),
+                .map(WorkerOutcome::Failed),
             Ok(JobOutcome::Wait { until_ms, reason }) => queue_for_finalise
-                .wait_leased(&job_id, &worker_id_for_finalise, until_ms, reason)
-                .map(|_| WorkerOutcome::Skipped),
-            Ok(JobOutcome::Skip) => Ok(WorkerOutcome::Skipped),
+                .wait_leased(&job_id, &worker_id_for_finalise, until_ms, redaction.redact_within(&reason))
+                .map(|_| WorkerOutcome::Waiting),
+            // The task names no agent of the program: no attempt can run
+            // it, so it fails now, for good, saying why and what to do.
+            Ok(JobOutcome::Skip) => queue_for_finalise
+                .dead_letter_leased(
+                    &job_id,
+                    &worker_id_for_finalise,
+                    crate::job_arguments::TASK_NOT_DECLARED,
+                    redaction.redact_within(&crate::job_arguments::task_not_declared(&task, &job_id)),
+                )
+                .map(WorkerOutcome::Failed),
             Err(err) => Err(err),
         })
         .await
@@ -340,11 +385,16 @@ async fn worker_loop(
             Ok(WorkerOutcome::Succeeded) => {
                 succeeded.fetch_add(1, Ordering::SeqCst);
             }
-            Ok(WorkerOutcome::Failed) => {
+            Ok(WorkerOutcome::Failed(recorded)) => {
                 failed.fetch_add(1, Ordering::SeqCst);
+                if recorded.status == crate::queue::QueueJobStatus::DeadLettered {
+                    if let Some(report) = &report {
+                        report(&recorded);
+                    }
+                }
             }
-            Ok(WorkerOutcome::Skipped) => {
-                skipped.fetch_add(1, Ordering::SeqCst);
+            Ok(WorkerOutcome::Waiting) => {
+                waiting.fetch_add(1, Ordering::SeqCst);
             }
             Err(_) => {
                 // Lease will expire on its own; the next worker
@@ -355,11 +405,12 @@ async fn worker_loop(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum WorkerOutcome {
     Succeeded,
-    Failed,
-    Skipped,
+    /// The job as recorded after the failed attempt.
+    Failed(QueueJob),
+    Waiting,
 }
 
 #[cfg(test)]
@@ -423,10 +474,10 @@ mod tests {
             }
             if start.elapsed().as_millis() as u64 > timeout_ms {
                 panic!(
-                    "timed out waiting for 16 successes (succeeded={}, failed={}, skipped={})",
+                    "timed out waiting for 16 successes (succeeded={}, failed={}, waiting={})",
                     counters.succeeded(),
                     counters.failed(),
-                    counters.skipped()
+                    counters.waiting()
                 );
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -581,6 +632,97 @@ mod tests {
         let observed: Vec<String> = observed.lock().unwrap().clone();
         assert_eq!(observed.len(), 1, "exactly one execution: {observed:?}");
         assert_eq!(counters.succeeded(), 1);
+    }
+
+    /// A job whose task names no agent of the program (an executor answers
+    /// it `Skip`) fails at once, dead-lettered with a reason that names the
+    /// task and the commands that requeue or cancel it, whatever retries it
+    /// has left, and is told to the report. It is never leased again: once
+    /// it was held until its lease ran out and then taken again, forever,
+    /// counted only as "skipped".
+    #[tokio::test]
+    async fn a_job_whose_task_names_no_agent_fails_for_good_and_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let queue = open_queue(&dir.path().join("queue.db"));
+        let job = queue
+            .enqueue_typed("nightly", json!([]), None, 3, 0.0, None, None)
+            .unwrap();
+        let runs = Arc::new(AtomicU64::new(0));
+        let runs_ref = runs.clone();
+        let executor: JobExecutor = Arc::new(move |_| {
+            runs_ref.fetch_add(1, Ordering::SeqCst);
+            Ok(JobOutcome::Skip)
+        });
+        let told: Arc<Mutex<Vec<QueueJob>>> = Arc::new(Mutex::new(Vec::new()));
+        let told_ref = told.clone();
+        let pool = WorkerPool::new(queue.clone(), 1)
+            .with_executor(executor)
+            // A lease this short ran out between polls, so the old Skip
+            // took the job again and again.
+            .with_lease_ttl_ms(1)
+            .with_idle_poll_ms(5)
+            .with_dead_letter_report(Arc::new(move |job| told_ref.lock().unwrap().push(job.clone())));
+        let drain = pool.drain_handle();
+        let counters = pool.counters();
+        let handles = pool.spawn();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        drain.store(true, Ordering::SeqCst);
+        for h in handles {
+            let _ = h.await;
+        }
+
+        assert_eq!(runs.load(Ordering::SeqCst), 1, "the job is tried once, never again");
+        assert_eq!((counters.succeeded(), counters.failed(), counters.waiting()), (0, 1, 0));
+        let stored = queue.get(&job.id).unwrap().unwrap();
+        assert_eq!(stored.status, crate::queue::QueueJobStatus::DeadLettered, "retries left do not matter: {stored:?}");
+        assert_eq!(stored.failure_kind.as_deref(), Some("AgentNotDeclared"));
+        let reason = stored.failure_fingerprint.clone().unwrap();
+        assert!(reason.contains("no agent or action named `nightly`"), "{reason}");
+        assert!(reason.contains(&format!("corvid jobs retry --job {}", job.id)), "{reason}");
+        assert!(reason.contains(&format!("corvid jobs cancel --job {}", job.id)), "{reason}");
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "the dead-lettered job is told once");
+        assert_eq!(told[0].failure_fingerprint.as_deref(), Some(reason.as_str()));
+    }
+
+    /// A failed run's message can quote a value it was given. Every secret
+    /// the worker's environment names is replaced before the reason is
+    /// stored or told to the report. No assertion message shows the reason.
+    #[tokio::test]
+    async fn a_failed_jobs_reason_is_stored_and_told_with_secrets_replaced() {
+        const FAKE: &str = "fake-secret-for-pool-test";
+        std::env::set_var("CORVID_POOL_TEST_FAKE_SECRET", FAKE);
+        let dir = tempfile::tempdir().unwrap();
+        let queue = open_queue(&dir.path().join("queue.db"));
+        let job = queue.enqueue_typed("remember", json!([]), None, 0, 0.0, None, None).unwrap();
+        let executor: JobExecutor = Arc::new(|_| {
+            Ok(JobOutcome::Failure {
+                failure_kind: "AgentInterpreter".into(),
+                failure_fingerprint: format!("the value \"{FAKE}\" breaks the rule"),
+                base_delay_ms: 1,
+            })
+        });
+        let told: Arc<Mutex<Vec<QueueJob>>> = Arc::new(Mutex::new(Vec::new()));
+        let told_ref = told.clone();
+        let pool = WorkerPool::new(queue.clone(), 1)
+            .with_executor(executor)
+            .with_idle_poll_ms(5)
+            .with_dead_letter_report(Arc::new(move |job| told_ref.lock().unwrap().push(job.clone())));
+        let drain = pool.drain_handle();
+        let handles = pool.spawn();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        drain.store(true, Ordering::SeqCst);
+        for h in handles {
+            let _ = h.await;
+        }
+        std::env::remove_var("CORVID_POOL_TEST_FAKE_SECRET");
+
+        let stored = queue.get(&job.id).unwrap().unwrap().failure_fingerprint.unwrap_or_default();
+        assert!(!stored.contains(FAKE), "the stored reason holds the secret");
+        assert!(stored.contains("<redacted>") && stored.ends_with("breaks the rule"), "the stored reason keeps the rest");
+        let told = told.lock().unwrap();
+        assert_eq!(told.len(), 1, "the dead-lettered job is told once");
+        assert!(!told[0].failure_fingerprint.as_deref().unwrap_or("").contains(FAKE), "the told reason holds the secret");
     }
 
     /// The record a compiled job run leaves for its worker is the outcome's

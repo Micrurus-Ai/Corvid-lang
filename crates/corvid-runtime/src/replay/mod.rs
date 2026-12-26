@@ -795,7 +795,7 @@ impl ReplaySource {
                 && expected_model.as_deref() == recorded_model
                 && expected_model_version.as_deref() == recorded_model_version
                 && Self::rendered_matches(expected_rendered.as_deref(), rendered)
-                && Self::args_match_grounded_timestamp(expected_args, args)
+                && Self::llm_args_match(expected_args, args)
                 && reply_type::matches(expected_output_schema.as_ref(), output_schema)
         )
     }
@@ -824,6 +824,19 @@ impl ReplaySource {
                 |recorded, live| Self::args_match_grounded_timestamp(std::slice::from_ref(recorded), std::slice::from_ref(live)),
             )
         })
+    }
+
+    /// A model call's arguments match the recording's: the same, or, for a
+    /// function-calling prompt's retry turn, the same conversation with the
+    /// same refused reply, whatever words said why it was refused
+    /// (`prompt_repair::args_by_what_they_answer`), as a retry's text is
+    /// matched in [`Self::rendered_matches`].
+    fn llm_args_match(expected: &[serde_json::Value], actual: &[serde_json::Value]) -> bool {
+        Self::args_match_grounded_timestamp(expected, actual)
+            || match (crate::prompt_repair::args_by_what_they_answer(expected), crate::prompt_repair::args_by_what_they_answer(actual)) {
+                (Some(expected), Some(actual)) => Self::args_match_grounded_timestamp(&expected, &actual),
+                _ => false,
+            }
     }
 
     fn rendered_matches_grounded_timestamp(expected: Option<&str>, actual: &str) -> bool {
@@ -1420,6 +1433,35 @@ mod tests {
             &actual_args,
             None
         ));
+    }
+
+    /// A function-calling prompt's retry turn recorded with an earlier
+    /// release's words for the refusal matches the same turn told in
+    /// today's; a turn that retries another reply does not.
+    #[test]
+    fn a_function_calling_retry_turn_matches_by_its_conversation_not_its_words() {
+        let turn = |reply: &str, words: &str| {
+            vec![serde_json::json!("order 7"), serde_json::json!({"tools": [], "history": [
+                {"role": "assistant", "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "lookup", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": "c1", "content": "shipped"},
+                {"role": "assistant", "content": reply},
+                {"role": "user", "content": crate::prompt_repair_feedback(crate::RefusedBy::Judge, words)},
+            ]})]
+        };
+        let recorded = TraceEvent::LlmCall {
+            ts_ms: 1,
+            run_id: "run".into(),
+            prompt: "triage".into(),
+            model: None,
+            model_version: None,
+            rendered: Some("Triage order 7".into()),
+            args: turn("draft", "score 0.10 is below min 0.5"),
+            sampling: None,
+            output_schema: None,
+        };
+        let live = |args: &[serde_json::Value]| ReplaySource::llm_call_matches(&recorded, "triage", None, None, "Triage order 7", args, None);
+        assert!(live(&turn("draft", "the score 0.10 is under the floor 0.5")));
+        assert!(!live(&turn("another draft", "score 0.10 is below min 0.5")));
     }
 
     fn recorded_call(rendered: &str) -> TraceEvent {

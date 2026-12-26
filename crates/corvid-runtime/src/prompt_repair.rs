@@ -10,6 +10,11 @@
 //! record through [`RepairRetry::answers`]
 //! ([proposal](../../../docs/proposals/replay-matches-a-repair-retry-by-what-it-answers.md)).
 //!
+//! A function-calling prompt's retry is a turn of its conversation, not a
+//! text: its feedback turn says the same words ([`prompt_repair_feedback`]),
+//! and records compare that turn by what it answers too
+//! ([`args_by_what_they_answer`]).
+//!
 //! The fixed text below is in every trace of a repaired call. If it ever
 //! changes, `read` must keep reading the text earlier releases wrote, or
 //! their traces stop replaying at the retry; the test
@@ -55,6 +60,53 @@ const EVERY_KIND: [RefusedBy; 2] = [RefusedBy::Type, RefusedBy::Judge];
 pub fn prompt_repair_rendered(rendered: &str, failed_reply: &serde_json::Value, refused_by: RefusedBy, feedback: &str) -> String {
     let (before_refusal, closing) = refused_by.wording();
     format!("{rendered}{BEFORE_REPLY}{failed_reply}{before_refusal}{feedback}{closing}")
+}
+
+/// What a function-calling prompt's retry tells the model, as the turn
+/// after its refused reply in the same conversation: what refused the
+/// reply, why, and to answer again. The same words a retry's text carries
+/// after the refused reply, so both kinds of retry say one thing.
+pub fn prompt_repair_feedback(refused_by: RefusedBy, feedback: &str) -> String {
+    let (before_refusal, closing) = refused_by.wording();
+    format!("{}{feedback}{closing}", before_refusal.trim_start_matches('\n'))
+}
+
+/// Whether `text` is a [`prompt_repair_feedback`] turn, of any kind.
+fn is_repair_feedback(text: &str) -> bool {
+    EVERY_KIND.into_iter().any(|refused_by| {
+        let (before_refusal, closing) = refused_by.wording();
+        text.strip_prefix(before_refusal.trim_start_matches('\n')).is_some_and(|rest| rest.ends_with(closing))
+    })
+}
+
+/// What stands in for a feedback turn when two calls are compared by what
+/// they answer: the turn is there, its words are not.
+const FEEDBACK_TURN: &str = "repair feedback";
+
+/// A function-calling turn's arguments with each retry's feedback turn put
+/// as what it answers, or `None` when they hold none. The refused reply
+/// stays, as the assistant turn before it; why it was refused is left out,
+/// as [`RepairRetry::ask_the_same`] leaves it out of a retry's text, since
+/// its words belong to the release that wrote them. Replay and every
+/// record that names a turn by its arguments compare them through this.
+pub(crate) fn args_by_what_they_answer(args: &[serde_json::Value]) -> Option<Vec<serde_json::Value>> {
+    let mut changed = false;
+    let out = args
+        .iter()
+        .map(|arg| {
+            let mut arg = arg.clone();
+            if let Some(history) = arg.get_mut("history").and_then(serde_json::Value::as_array_mut) {
+                for turn in history {
+                    if turn["role"] == "user" && turn["content"].as_str().is_some_and(is_repair_feedback) {
+                        turn["content"] = serde_json::Value::String(FEEDBACK_TURN.into());
+                        changed = true;
+                    }
+                }
+            }
+            arg
+        })
+        .collect();
+    changed.then_some(out)
 }
 
 /// A retry's text read back into its parts.
@@ -195,6 +247,38 @@ mod tests {
         assert_eq!(RepairRetry::read("A\n\nYour previous response was:\n{not json\n\nIt failed schema validation: x\nRespond again, matching the required schema exactly."), None);
         // A refusal's opening with another kind's closing is not a retry.
         assert_eq!(RepairRetry::read("A\n\nYour previous response was:\n7\n\nA judge refused it: x\nRespond again, matching the required schema exactly."), None);
+    }
+
+    /// A function-calling prompt's retry turn says what its text says
+    /// after the refused reply, and two turns that differ only in why the
+    /// reply was refused answer the same thing.
+    #[test]
+    fn a_feedback_turn_is_compared_by_what_it_answers() {
+        let feedback = prompt_repair_feedback(RefusedBy::Judge, "score 0.10 is below min 0.5");
+        assert_eq!(feedback, "A judge refused it: score 0.10 is below min 0.5\nRespond again, with an answer the judge will accept.");
+        let reply = serde_json::json!("draft");
+        assert!(prompt_repair_rendered("Triage", &reply, RefusedBy::Judge, "score 0.10 is below min 0.5").ends_with(&format!("\n\n{feedback}")));
+
+        let turn = |words: &str| {
+            vec![serde_json::json!("order 7"), serde_json::json!({"tools": [], "history": [
+                {"role": "assistant", "content": "draft"},
+                {"role": "user", "content": prompt_repair_feedback(RefusedBy::Type, words)},
+            ]})]
+        };
+        let old = args_by_what_they_answer(&turn("at `$`: expected a number")).expect("holds a feedback turn");
+        let new = args_by_what_they_answer(&turn("`$`: Write a number")).expect("holds a feedback turn");
+        assert_eq!(old, new);
+        assert_eq!(old[1]["history"][0], serde_json::json!({"role": "assistant", "content": "draft"}), "the refused reply stays");
+
+        let other_reply = {
+            let mut args = turn("x");
+            args[1]["history"][0]["content"] = serde_json::json!("another draft");
+            args_by_what_they_answer(&args).unwrap()
+        };
+        assert_ne!(old, other_reply);
+        // A turn a person or the program wrote is not feedback.
+        let plain = vec![serde_json::json!({"history": [{"role": "user", "content": "It failed schema validation: nothing"}]})];
+        assert_eq!(args_by_what_they_answer(&plain), None);
     }
 
     /// A reply a judge refused is retried saying a judge refused it, never

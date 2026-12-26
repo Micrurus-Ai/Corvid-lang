@@ -123,6 +123,30 @@ The IR's spans carry no file, and an imported module's spans point into its own 
 
 What the hash does not cover: a function the hashed function calls. Changing a helper's body does not rename a job that uses a caller of it, as the debug text did not either. It is filed on the readiness list.
 
+### A repair retry continues the conversation (readiness 433, 2026-12-26)
+
+A function-calling prompt with `with repair N` used to retry after its conversation had returned: the retry was a fresh model call with the prompt's text, the refused reply and why it was refused, and no functions. The model could not see what it had looked up, so the retry answered without the facts the first answer was built on.
+
+```corvid
+prompt triage(text: String, lookup: (String) -> String) -> String:
+    with repair 1
+    with judged "names when the order shipped" min 0.5
+    """Triage {text}"""
+```
+
+The retry is now one more turn of the same conversation:
+
+1. **The turns.** The refused answer goes on as the model's turn (`{"role": "assistant", "content": <reply>}`), and what refused it as the next (`{"role": "user", "content": prompt_repair_feedback(refused_by, why)}`). The words are the ones a retry's text has always carried after the refused reply ("It failed schema validation: …" or "A judge refused it: …", then "Respond again, …"), from one function in `corvid-runtime/src/prompt_repair.rs`, for both engines. The turn's own text stays the prompt's.
+2. **The functions stay.** Every turn of the retry offers them. Calls made in the retry count toward the same limit of eight, and once it is spent the turn may only answer (`final_answer_only`); a call asked for after that is refused as on any turn.
+3. **One loop, both engines.** `corvid_runtime::prompt_functions` gains `converse_and_keep` / `converse_again` (awaiting, the interpreter's) and `converse_blocking_and_keep` / `converse_blocking_again` (blocking, native code's). `converse` and `converse_blocking` keep their signatures and call the new ones.
+4. **The journal.** The retry's turns are written under the conversation's own name. The first one written after a retry begins carries `"retry_of": <refused reply>`, so a resumed conversation knows the answer it holds was refused and goes on past it. No saved turn holds the words saying why. A job saved before this change holds its retry outside the conversation, as an ordinary model call named in the call journal by what it answers; a resumed conversation with no turns left reads it there, under that name.
+5. **Replay and records.** The retry turn's arguments carry the conversation, with the feedback turn. Replay, and every record that names a model call by its arguments (a held request's), compare that turn by what it answers: the feedback's words are left out, the refused reply stays (`args_by_what_they_answer`), as a retry's text is compared.
+6. **Adapters.** Chat-completions providers take the two turns as they are. Anthropic's adapter turns the user turn into a user message of one text block; the roles still alternate.
+
+Alternatives weighed: **keep the fresh call and paste the results into its text**, which duplicates the conversation's shape in a second place, and loses the functions, so the retry still cannot look anything up again; **a new conversation with the old history copied in**, which splits one conversation across two journal names, and would count calls twice or not at all. Continuing the one conversation is the only form where the limit, the journal and the trace each have one rule.
+
+Native code is the second half: `prompt_exports.rs` keeps the conversation from its first attempt and calls `converse_blocking_again` for each retry. Until it does, a built program retries the old way, and a job whose conversation holds retry turns, resumed as a built binary, asks its retry again.
+
 ### What stays refused
 
 | Refused | Why |
