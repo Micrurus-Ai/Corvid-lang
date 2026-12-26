@@ -142,7 +142,7 @@ mod test_runner;
 mod trace_fresh;
 /// The tools a host must implement for a program (worker tools WT-2).
 pub use corvid_codegen_cl::host_tools::host_tool_names;
-pub use config_loader::{load_corvid_config_for, load_corvid_config_with_path_for, unreadable_config_for};
+pub use config_loader::{load_corvid_config_for, load_corvid_config_with_path_for, project_config_for, unreadable_config_for, UnreadableConfig};
 pub use pipeline::{
     compile, compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config,
     compile_to_ir, compile_to_ir_with_config,
