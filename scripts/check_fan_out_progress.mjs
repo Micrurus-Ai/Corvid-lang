@@ -38,7 +38,7 @@ function snapshot(id, state, groups) {
 }
 for (const [state, code, body] of [
     ["failed", 500, {detail: "Model unavailable"}],
-    ["failed", 200, {err: "Review required"}],
+    ["returned", 422, {err: "Review required"}],
     ["succeeded", 200, [1, 2]],
     ["cancelled", 499, {error: "cancelled"}],
 ]) {

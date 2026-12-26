@@ -13,14 +13,19 @@ A call whose action returns one of the error cases it declares (`return Err(Miss
 
 The activity panel a page shows says "Not done: Missing" (the case) for such a call, where it said "Failed: Missing".
 
-A run started with `Prefer: respond-async` still ends with the state `failed` for a returned error (`GET /runs/<run>`); that changes in a later release, on both servers together.
+A run started with `Prefer: respond-async` says the same. Its state (`GET /runs/<run>`, its progress stream at `/runs/<run>/progress`, a durable run's stored record) ends `returned` for a returned error, on `corvid serve` and in a built server alike:
+
+- before: `{"state": "failed", "result": {"status": 422, "body": ...}, ...}`
+- now: `{"state": "returned", "result": {"status": 422, "body": ...}, ...}`
+
+`result` is unchanged. A run that did not answer still ends `failed`. `corvid act` on a durable action stops following a run that ended `returned`, prints its error with the word `returned`, and exits 1, as it does for `failed`: the action did not do the work asked. A page's run progress says "Action returned (HTTP 422)." where it said "Action failed (HTTP 422).".
 
 ## Who is affected
 
-A page script, tool or dashboard that reads `execution.status` from `/__activity` and counts `failed`, or that matches the panel's words "Failed:".
+A page script, tool or dashboard that reads `execution.status` from `/__activity` and counts `failed`, or that matches the panel's words "Failed:". A client that reads a run's `state` and waits until it is `succeeded`, `failed` or `cancelled` must add `returned`, or it waits on a run that has ended.
 
 ## What to do
 
 Read `returned` as an answer the action gave, not a failure. To count every call that did not succeed as before, count `returned` and `failed` together.
 
-Records written before this release are read as they were written: a returned error recorded then still says `failed`. They are not rewritten.
+Records written before this release are read as they were written: a returned error recorded then still says `failed`, in a person's activity and in a durable run's stored state alike. They are not rewritten.

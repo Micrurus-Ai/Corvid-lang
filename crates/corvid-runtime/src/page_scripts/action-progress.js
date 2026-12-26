@@ -1,4 +1,4 @@
-const terminalStates = new Set(["succeeded", "failed", "cancelled"]);
+const terminalStates = new Set(["succeeded", "returned", "failed", "cancelled"]);
 const activeStates = new Set(["queued", "running", "waiting"]);
 
 // Both read URLs come from this invocation's authorized POST receipt.

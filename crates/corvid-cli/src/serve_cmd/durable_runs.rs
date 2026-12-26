@@ -35,6 +35,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use corvid_runtime::queue::{DurableQueueRuntime, JobCheckpointKind, QueueJob, QueueJobStatus};
+use corvid_runtime::run_progress::RunState;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::actions::ActionEndpoint;
@@ -63,7 +64,7 @@ pub(super) struct DurableRun {
 
 #[derive(Debug, Clone)]
 struct Ended {
-    state: &'static str,
+    state: RunState,
     status: u16,
     body: serde_json::Value,
     expires_at_ms: u64,
@@ -152,11 +153,11 @@ impl DurableRuns {
             .query_row(&sql, params![value], |row| {
                 let ended = match row.get::<_, Option<String>>(6)? {
                     Some(state) => Some(Ended {
-                        state: match state.as_str() {
-                            "succeeded" => "succeeded",
-                            "cancelled" => "cancelled",
-                            _ => "failed",
-                        },
+                        // Read as written: a record from before `returned`
+                        // existed says `failed` for a returned error, and
+                        // stays `failed`. A word no release wrote is read
+                        // `failed`, as it always was.
+                        state: RunState::ended_from_word(&state).unwrap_or(RunState::Failed),
                         status: row.get::<_, i64>(7)? as u16,
                         body: serde_json::from_str(&row.get::<_, String>(8)?).unwrap_or_default(),
                         expires_at_ms: row.get::<_, i64>(9)? as u64,
@@ -195,11 +196,11 @@ impl DurableRuns {
     }
 
     /// Record how the run ended; its expiry is fixed now, once.
-    fn end(&self, run: &str, state: &'static str, status: u16, body: &serde_json::Value) {
+    fn end(&self, run: &str, state: RunState, status: u16, body: &serde_json::Value) {
         let expires = super::epoch_ms().saturating_add(self.kept_ms);
         let _ = self.store.lock().unwrap().execute(
             "update durable_runs set ended_state = ?2, result_status = ?3, result_body = ?4, expires_at_ms = ?5, revision = revision + 1 where run = ?1 and ended_state is null",
-            params![run, state, status as i64, body.to_string(), expires as i64],
+            params![run, state.word(), status as i64, body.to_string(), expires as i64],
         );
     }
 
@@ -299,7 +300,7 @@ fn read(runs: &DurableRuns, run: &DurableRun, with_result: bool) -> serde_json::
     let mut body = serde_json::json!({ "run": run.run, "action": run.action, "groups": runs.groups(&run.run) });
     match &run.ended {
         Some(ended) => {
-            body["state"] = ended.state.into();
+            body["state"] = ended.state.word().into();
             if with_result {
                 body["result"] = serde_json::json!({ "status": ended.status, "body": ended.body });
                 body["expires_at_ms"] = ended.expires_at_ms.into();
@@ -463,7 +464,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     }
     let _busy = Forget(runs, run.run.clone());
     let Some(endpoint) = state.action_catalog.iter().find(|action| action.name == run.action).cloned() else {
-        runs.end(&run.run, "failed", 500, &serde_json::json!({ "error": "unknown_action", "detail": format!("no action `{}`", run.action) }));
+        runs.end(&run.run, RunState::Failed, 500, &serde_json::json!({ "error": "unknown_action", "detail": format!("no action `{}`", run.action) }));
         return release(format!("no action `{}`", run.action));
     };
     // The person's authority, read afresh before every run.
@@ -472,7 +473,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
         Err(_) => {
             runs.end(
                 &run.run,
-                "failed",
+                RunState::Failed,
                 403,
                 &serde_json::json!({ "error": "access_revoked", "detail": "the person who started this run can no longer call this action, so it stopped" }),
             );
@@ -483,7 +484,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     let inputs = match crate::action_calls::decode_json_input(&endpoint, &job.payload, &types_by_id, crate::action_calls::Rules { ir: &state.ir, runtime: Some(&state.runtime) }) {
         Ok(inputs) => inputs,
         Err(refused) => {
-            runs.end(&run.run, "failed", 400, &refused);
+            runs.end(&run.run, RunState::Failed, 400, &refused);
             return release("the stored input no longer reads as the action's input".into());
         }
     };
@@ -511,11 +512,11 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     // A run asked to stop ends cancelled, unless it finished first (cancel
     // a run CR-1): it neither waits again nor retries. Its record and log
     // were written where it stopped (`actions::run_with`).
-    let finished_first = matches!(&admitted, super::actions::JobRun::Ended { ended: corvid_runtime::run_progress::RunState::Succeeded, .. });
+    let finished_first = matches!(&admitted, super::actions::JobRun::Ended { ended: RunState::Succeeded, .. });
     if progress.cancel_requested() && !finished_first {
         runs.record_groups(&run.run, &progress.snapshot().groups, true);
-        runs.end(&run.run, "cancelled", super::action_runs::CANCELLED_STATUS, &super::action_runs::cancelled_result());
-        let _ = runs.queue.complete_leased(&job.id, &worker, Some("cancelled".into()), None);
+        runs.end(&run.run, RunState::Cancelled, super::action_runs::CANCELLED_STATUS, &super::action_runs::cancelled_result());
+        let _ = runs.queue.complete_leased(&job.id, &worker, Some(RunState::Cancelled.word().into()), None);
         return;
     }
     // A run that waits or retries keeps its groups open; one that ended
@@ -546,9 +547,11 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
         }
         super::actions::JobRun::Ended { response, ended, .. } => {
             let (status, body) = super::action_runs::reply_result(response).await;
-            let state_name = if ended == corvid_runtime::run_progress::RunState::Succeeded { "succeeded" } else { "failed" };
-            runs.end(&run.run, state_name, status, &body);
-            let _ = runs.queue.complete_leased(&job.id, &worker, Some(state_name.into()), None);
+            // Stored in the run's own words: `succeeded`, `returned` for a
+            // declared error it answered, `failed` for one that did not
+            // answer, as a run that is not durable ends.
+            runs.end(&run.run, ended, status, &body);
+            let _ = runs.queue.complete_leased(&job.id, &worker, Some(ended.word().into()), None);
         }
     }
 }
@@ -591,7 +594,7 @@ pub(super) fn cancel(state: &ServeState, runs: &DurableRuns, run: &DurableRun) -
             }
             None => {
                 let _ = runs.queue.cancel(&run.job);
-                runs.end(&run.run, "cancelled", super::action_runs::CANCELLED_STATUS, &super::action_runs::cancelled_result());
+                runs.end(&run.run, RunState::Cancelled, super::action_runs::CANCELLED_STATUS, &super::action_runs::cancelled_result());
                 super::activity_log::stopped_by_person(state, run.activity.as_deref());
             }
         }
@@ -613,4 +616,56 @@ fn refusal(status: StatusCode, error: &str, detail: String) -> Response {
 fn retry_policy(state: &Arc<ServeState>, endpoint: &ActionEndpoint) -> Option<(u64, Option<(bool, u64)>)> {
     let agent = state.ir.agents.iter().find(|agent| agent.name == endpoint.agent)?;
     agent.retry_max_attempts.map(|attempts| (attempts, agent.retry_backoff_ms))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stored(runs: &DurableRuns, run: &str) -> DurableRun {
+        let admitted = DurableRun {
+            revision: 1,
+            run: run.into(),
+            job: format!("job-{run}"),
+            action: "look".into(),
+            actor_id: "ana".into(),
+            tenant_id: "public".into(),
+            activity: None,
+            ended: None,
+        };
+        runs.admit(&admitted).unwrap();
+        admitted
+    }
+
+    /// A durable run ends in its own state's word, `returned` among them,
+    /// and reads back as it was stored. A record written before `returned`
+    /// existed says `failed` for a returned error, and reads back `failed`,
+    /// never reinterpreted.
+    #[test]
+    fn a_durable_runs_end_reads_back_as_it_was_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let runs = DurableRuns::open(dir.path(), 60_000, 1, &[]).unwrap();
+        for (run, state) in [("r1", RunState::Succeeded), ("r2", RunState::Returned), ("r3", RunState::Failed), ("r4", RunState::Cancelled)] {
+            stored(&runs, run);
+            runs.end(run, state, 200, &serde_json::json!(null));
+            let read_back = runs.by_run(run).unwrap();
+            assert_eq!(read_back.ended.as_ref().map(|ended| ended.state), Some(state), "{run}");
+            assert_eq!(read(&runs, &read_back, true)["state"], state.word(), "{run}");
+            let word: String = runs.store.lock().unwrap().query_row("select ended_state from durable_runs where run = ?1", params![run], |row| row.get(0)).unwrap();
+            assert_eq!(word, state.word(), "stored in the run's own word");
+        }
+        // An older release's record of a run that returned its declared
+        // error, as that release wrote it.
+        stored(&runs, "old");
+        runs.store
+            .lock()
+            .unwrap()
+            .execute(
+                "update durable_runs set ended_state = 'failed', result_status = 422, result_body = ?2, expires_at_ms = ?3 where run = ?1",
+                params!["old", serde_json::json!({"tag": "err", "err": {"card": 0}}).to_string(), (super::super::epoch_ms() + 60_000) as i64],
+            )
+            .unwrap();
+        let old = runs.by_run("old").unwrap();
+        assert_eq!(read(&runs, &old, true)["state"], "failed", "an older record is read as it was written");
+    }
 }

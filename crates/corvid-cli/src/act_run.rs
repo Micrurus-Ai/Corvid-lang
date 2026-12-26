@@ -50,12 +50,21 @@ pub(crate) fn follow(client: &reqwest::blocking::Client, base: &str, bearer: &st
             eprintln!("{line}");
             shown = line;
         }
+        if has_ended(&snapshot) {
+            return Ok(print_result(&snapshot));
+        }
         match snapshot["state"].as_str() {
-            Some("succeeded") | Some("failed") | Some("cancelled") => return Ok(print_result(&snapshot)),
             Some("queued") | Some("waiting") => std::thread::sleep(WAITING),
             _ => std::thread::sleep(WORKING),
         }
     }
+}
+
+/// Whether a snapshot's run has ended: every ended state, `returned` among
+/// them, read by the runtime's own words, so following never waits forever
+/// on a run that ended in a state this command did not list.
+fn has_ended(snapshot: &serde_json::Value) -> bool {
+    snapshot["state"].as_str().and_then(corvid_runtime::run_progress::RunState::ended_from_word).is_some()
 }
 
 /// One line for a snapshot: its state, why it waits, and each fan-out's
@@ -75,7 +84,11 @@ fn describe(snapshot: &serde_json::Value) -> String {
 }
 
 /// Print an ended run's result as the synchronous call would have answered;
-/// the command's exit status.
+/// the command's exit status. Only `succeeded` exits 0. A run that
+/// `returned` its declared error exits 1 like a failure: it is not one, but
+/// the action did not do the work it was asked to, and a script that
+/// chains on `corvid act` must not go on as if it had; the error is printed
+/// with the state's own word, so a reader tells the two apart.
 fn print_result(snapshot: &serde_json::Value) -> u8 {
     let result = &snapshot["result"];
     let status = result["status"].as_u64().unwrap_or(0);
@@ -105,5 +118,17 @@ mod tests {
         assert_eq!(print_result(&json!({"state": "succeeded", "result": {"status": 200, "body": "done"}})), 0);
         assert_eq!(print_result(&json!({"state": "failed", "result": {"status": 422, "body": {"error": "invalid"}}})), 1);
         assert_eq!(print_result(&json!({"state": "cancelled", "result": {"status": 499, "body": {"error": "cancelled"}}})), 1);
+        assert_eq!(print_result(&json!({"state": "returned", "result": {"status": 422, "body": {"tag": "err", "err": {"card": 0}}}})), 1);
+    }
+
+    /// `returned` is an ended state: following stops on it, never waits on.
+    #[test]
+    fn following_stops_on_every_ended_state() {
+        for word in ["succeeded", "returned", "failed", "cancelled"] {
+            assert!(has_ended(&json!({"state": word})), "{word}");
+        }
+        for word in ["queued", "waiting", "running"] {
+            assert!(!has_ended(&json!({"state": word})), "{word}");
+        }
     }
 }

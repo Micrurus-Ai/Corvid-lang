@@ -815,6 +815,9 @@ mod tests {
         let id = store.record(&request("ana", RequestedBy::Person)).unwrap();
         store.set_execution(&id, &Execution::answered(serde_json::json!({"tag": "err", "err": "gone"}), true, 4)).unwrap();
         assert_eq!(store.get(&id, "public", "ana").unwrap().unwrap().execution, Execution::Returned { at_ms: 4, error: serde_json::json!("gone") });
+        // A run's state says it in the same word as the person's record.
+        let returned = json(Execution::answered(serde_json::json!("gone"), true, 4));
+        assert_eq!(returned["status"], crate::run_progress::RunState::Returned.word());
     }
 
     /// A streamed run ends as its record does: succeeded, failed or

@@ -81,9 +81,11 @@ Which actions take a key is in the application contract: an action that does has
 }
 ```
 
-- **`state`:** `running`, or for a durable run `queued` or `waiting` (with `waiting: {reason, finished, total, next_check_ms}` while its provider's batch runs). It ends as `succeeded`, `failed` or `cancelled`.
+- **`state`:** `running`, or for a durable run `queued` or `waiting` (with `waiting: {reason, finished, total, next_check_ms}` while its provider's batch runs). It ends as `succeeded`, `returned`, `failed` or `cancelled`.
+  - `returned`: the action answered with one of the error cases it declares (`return Err(Missing(card))`). It did what it was written to do and did not do the work asked, which is not a failure. Its `result` is the reply the call would have had, the error case with its status. The person's record of the call (`GET /__activity`) says `returned` too.
+  - `failed`: the run did not answer: a fault, a passed limit, a provider that stayed down.
+  - A durable run recorded by an earlier release says `failed` for a returned error, and is read as it was written.
   - A run of an action that returns `Stream<T>` is `running` until its stream ends, and then ends as the stream did: `succeeded` after its `completed` event, `failed` after its `failed` event, and `cancelled` when its person cancels it.
-  - A run whose action returns one of the error cases it declares still ends `failed` here, with that error as its `result`, while the person's record of the call (`GET /__activity`) says `returned`. A run's own `returned` state is not built yet; it comes with the built server's half, so both servers say it alike.
 - **`groups`:** one entry per fan-out. Pending items are `total` minus `running` and the three ended counts. A nested fan-out names its `parent` group and branch.
 - **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered. A reply that is not a stream is kept up to 8 MB. A larger one is not kept: the run still ends as its action did, with the status it answered, and `body` says so, with the answer's size in bytes, never an empty or cut-off answer:
 
