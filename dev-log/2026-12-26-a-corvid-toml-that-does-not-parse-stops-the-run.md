@@ -36,6 +36,23 @@ Already refusing, unchanged: the built program's loaders in `corvid-runtime` (`f
 
 - `load_io_tool_policy` still reads a broken file as no file when called directly, outside `apply_project_config`. Its callers in the tree all go through `apply_project_config`. Make it return a `Result` after #1433.
 
+- `crates/corvid-cli/src/commands/misc.rs` `named_local_model` (used by `corvid new`) reads the freshly written template's `corvid.toml` with `.ok()?`. The file is Corvid's own, just written, so it is left.
+- `corvid-runtime`'s model catalog (`ModelCatalog::load_walking`, `models.rs`) walks for `corvid.toml` on its own and parses it as a `toml::Value`. It refuses a broken file (`model_catalog_error`), so nothing is dropped, but it is a second walk. The runtime cannot call the driver; it could call `CorvidConfig::load_walking_with_path` in `corvid-types`.
+
 ## Tested
 
-See the pull request for the commands and their `test result:` lines.
+In WSL against the shared target, on this branch:
+
+- `cargo check -p corvid-types -p corvid-driver -p corvid-cli --tests`: finished, no new warnings.
+- `cargo test -p corvid-types --lib`: `test result: ok. 798 passed; 0 failed`. Includes the two new tests (a file that does not parse is an error naming its line and column; line and column count from one, in characters).
+- `cargo test -p corvid-driver --lib`: `341 passed; 1 failed`. The failure was `tests::native_cache_hits_on_second_call`, whose native runtime build collided with another session's build in the shared target; run alone it passed (`1 passed; 0 failed`). The two new `run.rs` tests (every settings loader refuses a broken file; no file is still the unset policy) pass.
+- `cargo test -p corvid-driver --test config_errors --test custom_dimensions --test native_mcp_calls`: `1 passed`, `9 passed`, `2 passed`.
+- `cargo test -p corvid-cli --test a_corvid_toml_that_does_not_parse_stops_the_program`: `3 passed; 0 failed`. `corvid check`, `run`, `build`, `test` and `serve` refuse, naming `corvid.toml`, line 2 and the column; `corvid test dimensions` refuses and no longer says "no corvid.toml found"; with no file, `check` and `run --target=interpreter` succeed.
+- By hand, before the change, with a `corvid` built from `main`: `check`, `run`, `test`, `build` and `serve` already exited 1 with `E0245`.
+
+Not tested:
+
+- That the new tests fail before the change was not run. The `run.rs` loader test cannot compile against `main` (three loaders changed their return type); `corvid test dimensions` printing "no corvid.toml found" on `main` is read from the code, not run.
+- The full `corvid-cli` suite and the native shards were not run locally; CI runs them (`full-ci`).
+- `corvid mcp regen`, `corvid run --record`, `corvid import-summary`, `corvid audit` and the jobs commands on a broken file were not run; each goes through `project_config_for`, which the tests above hold.
+- macOS and Windows.
