@@ -486,8 +486,10 @@ Task branches use descriptive names such as `backend/typed-json` and `ai/model-r
 - [ ] Slice 1: one Python path for both engines. The runtime knows each Python call by name, the interpreter calls through it, and a start check is shared with `corvid serve`. Backend and AI session.
 - [ ] Slice 2: native code registers its Python calls and runs the start check, and a built server's runner answers that check. Native session.
 - [ ] Slice 3: `corvid build` builds it. The Python to use is declared, and the plugin and the program's own files go beside the binary. One test runs the program on both engines and both servers. Backend and AI session.
-- [ ] Slice 4: an approved Python call in a built program. The record of approved calls moves into the runtime. Until then, `corvid build` refuses the case by name.
-- [ ] Slice 5: a built server keeps Python warm, if slice 3's measurement shows the cost matters.
+- [ ] Slice 4: the build fetches a standalone Python when the source asks for it (`[python] bundle = "<version>"`), checked by hash and placed beside the binary, so the folder runs on a machine with no Python; an offline build takes the file given. Backend and AI session.
+- [ ] Slice 5: an approved Python call in a built program. The record of approved calls moves into the runtime. Until then, `corvid build` refuses the case by name.
+- [ ] Slice 6: a built server keeps Python warm, if slice 3's measurement shows the cost matters.
+- [ ] Deployment: `corvid deploy package` prints what a plain machine needs (a list and a manifest, from the one list the image writer reads), the built program checks itself with `--check`, and an image installs hash-locked packages from a declared local folder for offline sites (`[python] wheels`). Backend and AI session.
 
 **Native memory safety** (found 2026-11-27, macOS session; brought to the front because it crashes ordinary programs)
 
