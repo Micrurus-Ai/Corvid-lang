@@ -159,3 +159,21 @@ A stream rechecks access before every event and every second while idle. When ac
 
 - **An in-memory run** stays readable for 15 minutes after it ends, and a server restart loses it.
 - **A durable run** is kept for the server's declared `runs kept:`, from the time it ended, and survives restarts, its fan-out counts included.
+
+## When a call never answers
+
+A person's record of a call (`GET /__activity`) says `pending` only while something can still end it: the person has yet to confirm it, a reviewer has yet to decide it, it is a durable run in the queue, or a server that is running is working on it. A call whose request never answered is ended, in a status its readers already know:
+
+| What happened | The record's `execution` |
+| --- | --- |
+| The server stopped, and the call was still running when its 30-second drain deadline passed | `{"status": "failed", "at_ms": ..., "error": {"public": "the server stopped before this call answered"}}`, written before the server exits |
+| The server's process was killed, lost power or crashed | the same record, written when a server next starts on that data directory |
+| The caller closed its connection to a plain action | `{"status": "cancelled", "at_ms": ..., "reason": "the caller left before this call answered"}`, written when the server notices |
+
+**A plain call belongs to its caller's connection.** When the caller leaves, the call is stopped at its next step. What it did before is kept and nothing is undone, as for a cancelled run. **A run belongs to the person who started it**, so a caller that leaves changes nothing: start the action as a run when it must finish whether or not anyone waits. A run still going when the server stops is recorded `failed` as above; an in-memory run is lost with the server, and a durable run is taken again by a worker.
+
+`at_ms` is when the server recorded it: for a killed server, when the next one started.
+
+Several servers may share one data directory. Each start of a server holds a lock in `server-starts/` there for as long as it runs, and each record says which start is working on it, so a server that starts ends only the calls of servers that have ended.
+
+This is `corvid serve` today. A built server leaves such a call `pending`; it will record the same statuses in the same words.

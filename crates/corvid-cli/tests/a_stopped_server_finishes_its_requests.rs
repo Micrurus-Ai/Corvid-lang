@@ -130,14 +130,27 @@ async fn a_server_stopped_mid_request_finishes_it_on_both_servers() {
 }
 
 /// What one server did when its deadline passed: the call's answer, how
-/// the process ended, what it said about the deadline, and the person's
-/// record of the call once the server started again.
+/// the process ended, what it said about the deadline, and what the
+/// person's record says of the call: in the store once the server has
+/// stopped, and as a server that starts again answers it.
 #[derive(Debug, PartialEq)]
 struct Cut {
     answer: Option<(u16, Value)>,
     exit_code: Option<i32>,
     said: Vec<String>,
+    execution_at_stop: Value,
     record_after: Value,
+}
+
+/// What the store under `data` says of the person's one call, with no
+/// server running, without its time.
+fn execution_in_the_store(data: &Path) -> Value {
+    let store = corvid_runtime::activity::ActivityStore::open(data.join("activity.sqlite")).expect("open the activity store");
+    let calls = store.list("public", "ana", 10, None).expect("read the person's calls");
+    assert_eq!(calls.len(), 1, "{calls:#?}");
+    let mut execution = serde_json::to_value(&calls[0].execution).unwrap();
+    execution.as_object_mut().unwrap().remove("at_ms");
+    execution
 }
 
 /// The person's record of their calls, without the times and ids each
@@ -156,25 +169,6 @@ fn record(port: u16, person: &[(String, String)]) -> Value {
     feed
 }
 
-/// A `POST` that waits as long as the server takes, so the server, not
-/// the caller, decides how the call ends: its status and body, or `None`
-/// when the connection closed with no answer.
-fn patient_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
-    use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(120))).ok()?;
-    let mut head = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n");
-    for (name, value) in headers {
-        head.push_str(&format!("{name}: {value}\r\n"));
-    }
-    write!(stream, "{head}\r\n{{}}").ok()?;
-    let mut raw = String::new();
-    stream.read_to_string(&mut raw).ok()?;
-    let (top, body) = raw.split_once("\r\n\r\n")?;
-    let status = top.split_whitespace().nth(1)?.parse().ok()?;
-    Some((status, serde_json::from_str(body).unwrap_or(Value::String(body.to_string()))))
-}
-
 /// Start `ponder`, stop the server while the model thinks, let the deadline
 /// pass, then start the server again and read the person's record.
 async fn cut_at_the_deadline(start: impl Fn() -> Command, data: &Path, asked: &tokio::sync::Notify) -> Cut {
@@ -184,7 +178,7 @@ async fn cut_at_the_deadline(start: impl Fn() -> Command, data: &Path, asked: &t
     command.stderr(Stdio::piped());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
     let person = ana.clone();
-    let request = std::thread::spawn(move || patient_post(port, "/actions/ponder", &person));
+    let request = std::thread::spawn(move || serve_support::patient_post(port, "/actions/ponder", &person));
     tokio::time::timeout(Duration::from_secs(60), asked.notified()).await.expect("the model is asked");
     assert!(Command::new("kill").args(["-TERM", &child.id().to_string()]).status().unwrap().success());
     let answer = tokio::task::spawn_blocking(move || request.join().unwrap()).await.unwrap();
@@ -194,13 +188,14 @@ async fn cut_at_the_deadline(start: impl Fn() -> Command, data: &Path, asked: &t
         .filter(|line| line.contains("drain"))
         .map(|line| line.split_once(": ").map_or(line, |(_, words)| words).to_string())
         .collect();
+    let execution_at_stop = execution_in_the_store(data);
     let mut again = start();
     let (child, port) = serve_support::serve_on_its_own_port(&mut again);
     let record_after = record(port, &ana);
     let mut child = child;
     let _ = child.kill();
     let _ = child.wait();
-    Cut { answer, exit_code: ended.status.code(), said, record_after }
+    Cut { answer, exit_code: ended.status.code(), said, execution_at_stop, record_after }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -247,8 +242,24 @@ async fn a_request_past_the_deadline_is_ended_alike_on_both_servers() {
 
     assert_eq!(from_serve.said, vec![corvid_runtime::server_stop::DRAINING.to_string(), corvid_runtime::server_stop::deadline_passed()]);
     assert_eq!((&from_serve.answer, from_serve.exit_code), (&None, Some(0)), "{from_serve:#?}");
-    // Both servers leave the call `pending` in the person's record when it
-    // is cut off, even once they start again; it should read as stopped
-    // (readiness 424). Held alike here, so the fix lands on both.
-    assert_eq!(from_built, from_serve, "the built server ends a call past the deadline as corvid serve does");
+    // `corvid serve` records the call it cut off as stopped before it
+    // exits, and a server that starts again answers the same record.
+    let stopped = json!({"status": "failed", "error": {"public": corvid_runtime::activity::SERVER_STOPPED}});
+    assert_eq!(from_serve.execution_at_stop, stopped, "recorded at the deadline, before the server exits");
+    assert_eq!(from_serve.record_after["activity"][0]["execution"], stopped, "{:#}", from_serve.record_after);
+    assert_eq!(
+        (&from_built.answer, from_built.exit_code, &from_built.said),
+        (&from_serve.answer, from_serve.exit_code, &from_serve.said),
+        "the built server ends a call past the deadline as corvid serve does"
+    );
+    // Not yet alike: a built server still leaves the call `pending`, until
+    // it calls `corvid_runtime::unanswered_calls` as `corvid serve` does
+    // (readiness 424, the native half). When it does, this becomes
+    // `assert_eq!(from_built, from_serve)`.
+    let pending = json!({"status": "pending"});
+    assert_eq!(
+        (&from_built.execution_at_stop, &from_built.record_after["activity"][0]["execution"]),
+        (&pending, &pending),
+        "the built server now records the call it cut off: hold it to `from_serve` here"
+    );
 }

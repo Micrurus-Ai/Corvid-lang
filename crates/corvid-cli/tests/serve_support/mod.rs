@@ -384,3 +384,28 @@ pub fn built_server_of(dir: &Path, entry: &str) -> std::process::Command {
     command.env("CORVID_PORT", "0").current_dir(dir);
     command
 }
+
+/// A `POST` that waits as long as the server takes, so the server, not
+/// the caller, decides how the call ends: its status and body, or `None`
+/// when the connection closed with no answer.
+pub fn patient_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
+    let mut stream = open_post(port, path, headers)?;
+    stream.set_read_timeout(Some(Duration::from_secs(120))).ok()?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    let (top, body) = raw.split_once("\r\n\r\n")?;
+    let status = top.split_whitespace().nth(1)?.parse().ok()?;
+    Some((status, serde_json::from_str(body).unwrap_or(Value::String(body.to_string()))))
+}
+
+/// Send a `POST` with the body `{}` and return its connection with the
+/// answer unread, for a caller that goes on to wait, or to leave.
+pub fn open_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<TcpStream> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let mut head = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    write!(stream, "{head}\r\n{{}}").ok()?;
+    Some(stream)
+}
