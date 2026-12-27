@@ -43,6 +43,7 @@ library = "/opt/python3.12/lib/libpython3.12.so.1.0"
 - `CORVID_PYTHON_LIBRARY`, set where the program runs, overrides the line. It is the deployment's own choice, written down at the deployment.
 - On Windows a path names `python3.dll`. It is opened by its whole path before the plugin, so Windows uses that one and searches for no other.
 - An unknown key under `[python]` is refused, so a misspelt `library` is never ignored.
+- For a machine with no Python, `bundle = "<version>"` carries one beside the program instead; see [A built program that carries its own Python](#a-built-program-that-carries-its-own-python).
 
 `corvid build` puts what the program needs beside the binary, so the folder runs wherever it is copied. `corvid run --target native` places the same files beside its cached binary, by the same function:
 
@@ -58,6 +59,37 @@ target/
 The binary records each file's SHA-256. A file changed after the build is refused when the program starts: "`python/forecast.py` changed after this program was built; build it again". The build then prints what the machine that runs it needs: the Python declared, the plugin, each installed module the program imports, and each of its files with its checksum.
 
 A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses. It runs each request in its own process, so a request that calls Python starts Python and imports its modules each time. On one machine (4-core Xeon Silver 4208 under WSL2, Python 3.12, a debug build of Corvid, 2026-12-26, three requests each) a request that called `statistics.median` took 0.19 to 0.22 seconds, and one that called no Python 0.03 seconds. Keeping Python warm across requests is planned.
+
+## A built program that carries its own Python
+
+For a machine with no Python at all, `corvid.toml` can ask the build to carry one:
+
+```toml
+[python]
+bundle = "3.12.8"
+```
+
+`corvid build` then fetches that exact standalone CPython (the python-build-standalone build `uv` installs), checks it against the SHA-256 Corvid pins for it, and unpacks it beside the binary:
+
+```text
+target/
+  bin/main
+  bin/corvid.toml          with bundle = "3.12.8"
+  bin/python/forecast.py
+  lib/libcorvid_python.so
+  python-3.12.8/           the standalone Python, about 78 MB unpacked on Linux
+```
+
+Copy the whole `target/` folder to the machine and run `bin/main`. The program opens the Python beside it and no other: it does not ask `python3`, and it reads its standard library from the bundle, not from a Python installed on that machine.
+
+- **Which versions.** Corvid pins each version it offers. Today that is 3.12.8, for Linux (x86-64 and ARM64) and macOS (x86-64 and ARM64). Another version is refused, listing the versions there are. Only Linux x86-64 has been run end to end so far.
+- **Windows is not built yet.** A bundle on Windows is refused by name; use `library` there for now.
+- **The standard library only, for now.** The bundle carries Python's standard library and your project's own files. Installing your project's locked packages into it is planned. Until then, a program that imports an installed package, such as `numpy`, is refused when it is built, naming the module, and you use `library` for a Python that has the package installed.
+- **No network.** The file is fetched over HTTPS once and kept in your cache folder (`CORVID_PYTHON_CACHE_DIR` moves it). With `CORVID_OFFLINE=1`, or on a machine with no network, download the file the error names, then build with `corvid build --python-from <file>`. That file is checked against the same pin; a different file is refused.
+- **`corvid run` keeps your own Python**, where your packages are installed: it runs the program on the interpreter and says so. `corvid run --target native` places the same bundle beside its cached binary, as `corvid build` does, and runs that.
+- `library` and `bundle` together are refused: declare one. A `bundle` line in a project whose program imports no Python is a warning, and nothing is fetched.
+- The build checks the bundle against the program by running the built program's own start check (`CORVID_PYTHON_CHECK=1`, which ends a built program after the check), so a module the bundle cannot serve stops the build, not the machine you copy it to.
+- A security fix to Python reaches your program by building it again with a newer pinned version.
 
 ## Your project's own Python file
 

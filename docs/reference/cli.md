@@ -64,6 +64,7 @@ corvid build <file> --target=server     # a server that runs the program's route
 corvid build <file> --target=jobs       # a job runner: runs the agent its durable job names
 corvid build src/main.cor --target web  # package routes and browser assets in target/web.tar
 corvid build <file> --target=cdylib --sign <key>   # sign the library's ABI descriptor (docs/operations/receipts-and-signing.md)
+corvid build <file> --python-from <file>   # offline: the standalone Python `[python] bundle` asks for (docs/guides/ffi-python.md)
 corvid run <file>                       # build and run an agent
 corvid check [file]                     # typecheck file or project src/main.cor
 corvid test <file>                      # run its test declarations; prompts answer from answers/
