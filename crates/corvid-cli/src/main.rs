@@ -145,7 +145,7 @@ fn main_impl() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("error: {e:#}");
-            ExitCode::from(2)
+            ExitCode::from(corvid_driver::refused::exit_status(&e))
         }
     }
 }
