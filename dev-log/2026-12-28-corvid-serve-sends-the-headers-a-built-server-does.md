@@ -2,7 +2,7 @@
 
 **What.** Slice 3 of [the two servers send the same headers](../docs/proposals/the-two-servers-send-the-same-headers.md), `corvid serve`'s half of readiness 671. It is stacked on the built server's half (#1492).
 
-**State when this entry was written: the code is written and has not been compiled.** The build machine's disk fell under the limit the sessions share before the first build with these changes could run. See "Not tested".
+**State when this entry was written:** the unit tests, the header comparison's rows and six both-servers tests pass. The header test file's own last run failed on one assertion of the test's, since corrected and not yet rerun; the wider serve tests and the workspace check have not run, because the build machine's disk fell under the limit the sessions share. See "Not tested".
 
 **How, on `corvid serve`.**
 - `serve_cmd/answer_headers.rs` holds no rule. A middleware reads whether the request carries a sign-in (`answer_headers::carries_sign_in`, with the session cookie's name from `route_policy::SESSION_COOKIE`) and whether the answer is a fixed file, asks `answer_headers::is_private`, and sets `answer_headers::PRIVATE` unless the answer already carries a `Cache-Control`. It marks the answer for the compression layer.
@@ -27,7 +27,21 @@
 ## Tested
 
 - `the_two_servers_send_the_same_headers` before the change: failed on all 17 rows, as above.
+- `cargo check -p corvid-runtime -p corvid-cli --tests`: finished, no warning from this change.
+- `corvid-runtime` unit tests `request_id` and `answer_headers`: 9 passed.
+- `corvid-cli` unit tests `answer_headers`, `request_log`, `browser_form`: 9 passed.
+- With the built server's half merged in, both-servers tests, each comparing every header:
+  - `a_get_route_answers_head_alike_on_both_servers`: 1 passed;
+  - `a_built_server_serves_assets`: 2 passed;
+  - `a_refused_entry_names_its_field_alike_on_both_servers`: 1 passed;
+  - `a_ruled_parameter_is_refused_alike_on_both_servers` (and the form test beside it): 2 passed;
+  - `a_run_receipt_is_given_alike_on_both_servers`, with the native session's stopgap list removed: 1 passed;
+  - `native_routes` `a_routes_form_sent_for_approval_is_shown_a_page_by_both_servers`, with its stopgap lines removed: 1 passed.
+- `the_two_servers_send_the_same_headers.rs`, with the change: 3 failed, all three at one assertion of the test's own. It read the first `vary` header of a page, which is the page's own (`Sec-Fetch-Dest, HX-Request`), where the page carries `accept-encoding` in a second. In `the_two_servers_send_the_same_headers` that assertion comes after the comparison of all 19 rows, which passed: the two servers sent the same headers for every row. The assertion is corrected.
 
 ## Not tested
 
-- Everything else. With `corvid serve`'s half in place, nothing has been compiled or run: not the unit tests in `answer_headers.rs`, `request_log.rs` and `request_id.rs`, not `the_two_servers_send_the_same_headers`, not `corvid_serve_decides_its_headers_by_the_shared_rule`, not the five `*_alike_on_both_servers` tests that gained the header comparison, not `serve_smoke` or any other serve test, not `cargo check --workspace --tests`. The pull request stays a draft until they run.
+- `the_two_servers_send_the_same_headers.rs` after the assertion was corrected. It has not been seen to pass.
+- `serve_smoke`, the activity, approvals, actions, failure-page, media, held-request and stream tests of `corvid serve`. A stream through the compression layer and the live socket through it are therefore not checked.
+- `cargo check --workspace --tests`.
+- A browser, and a server behind a real proxy.
