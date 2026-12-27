@@ -324,8 +324,15 @@ pub(crate) fn lower_driver_file_with_notes(
             .collect();
         Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules, project: project.clone() }))
     });
-    // Native code keys a module's models by its path from here (NL-6).
-    ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
+    // Native code keys a module's models by its path from here (NL-6), and
+    // a job names an imported agent by it. A file named without a folder
+    // (`app.cor`) has the empty path as its parent, which is the current
+    // directory: the empty path names no directory, so no module path is
+    // found under it.
+    ir.root_dir = source_path
+        .and_then(|path| path.parent())
+        .map(|dir| if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir })
+        .map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
     ir.source_path = source_path.map(|path| path.canonicalize().unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())));
     // Each model import carries the file the driver opened (B51), so the
     // run uses the same model or tokenizer the program was checked against.

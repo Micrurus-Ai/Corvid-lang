@@ -2425,6 +2425,7 @@ agent main() -> String:
             root_dir: None,
             source_path: None,
             agent_sources: Default::default(),
+            agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
             sources: None,

@@ -111,7 +111,10 @@ The runner reads the job's task and arguments from the queue and refuses a job t
 - a payload that is not an array (`PayloadShape`);
 - the wrong number of arguments (`PayloadArity`);
 - an argument its parameter's type does not accept, read strictly by the [public JSON mapping](stdlib/json.md#public-json-mapping) (`PayloadType`);
-- an action's body (`ActionNotRunAsAgent`).
+- an action's body (`ActionNotRunAsAgent`);
+- the plain name of agents of two or more imported modules, which the program's own file does not declare (`AgentAmbiguous`), with each name the job could use.
+
+A job names an agent of the program's own file by its name (`nightly`), and an agent of an imported module by the module's path from the program's directory, without `.cor`, and the agent's name (`counting.nightly`, `lib/counting.nightly`, `std:ui.button`). So a module may declare an agent of the same name as one in the program's file, and each job runs the one it names. `corvid schedule run` names a schedule's agent this way. A plain name that the program's file does not declare still finds the one imported agent of that name, as jobs stored by earlier releases name it.
 
 A task the program does not declare (a job added by hand, or stored before the program renamed or removed its agent) is recorded as `skip`, as the interpreter's executor answers it, and the worker fails that job for good: it is dead-lettered as `AgentNotDeclared`, with a reason that names the task and says to restore it and run `corvid jobs retry --job <id>`, or `corvid jobs cancel --job <id>`. `corvid jobs run` and `corvid schedule run` print a line for each job they dead-letter, as it happens, and the job is not tried again. Otherwise the runner runs the agent with every model and tool call journaled in the job's rows, prints the result's public JSON, and exits 0.
 

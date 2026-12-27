@@ -4,7 +4,7 @@ use crate::errors::{InterpError, InterpErrorKind};
 use crate::step::{StepController, StepEvent, StepMode};
 use crate::value::{value_confidence, StructValue, Value};
 use corvid_ast::Span;
-use corvid_ir::IrFile;
+use corvid_ir::{IrAgent, IrFile};
 use corvid_resolve::{DefId, LocalId};
 use corvid_runtime::{Runtime, RuntimeError, TraceEvent};
 use std::sync::Arc;
@@ -60,6 +60,19 @@ pub async fn run_agent_reading_written_rows(
         .map(|(value, _env, _)| value)
 }
 
+/// Run `agent`, one of `ir`'s agents, with `args`: for a caller that has
+/// already found the agent by more than its name, as a durable job's
+/// executor finds an imported agent by its module, where another file may
+/// declare an agent of the same name.
+pub async fn run_this_agent(
+    ir: &IrFile,
+    agent: &IrAgent,
+    args: Vec<Value>,
+    runtime: &Runtime,
+) -> Result<Value, InterpError> {
+    run_found(ir, agent, args, runtime, None).await.map(|(value, _env, _)| value)
+}
+
 async fn run_configured(
     ir: &IrFile,
     agent_name: &str,
@@ -77,7 +90,17 @@ async fn run_configured(
                 Span::new(0, 0),
             )
         })?;
+    run_found(ir, agent, args, runtime, written_keys).await
+}
 
+async fn run_found(
+    ir: &IrFile,
+    agent: &IrAgent,
+    args: Vec<Value>,
+    runtime: &Runtime,
+    written_keys: Option<Arc<super::tables::WrittenKeys>>,
+) -> Result<(Value, Env, Option<u16>), InterpError> {
+    let agent_name = agent.name.as_str();
     let json_args = recorded_run_args(ir, agent, &args)?;
     runtime
         .prepare_run(agent_name, &json_args)

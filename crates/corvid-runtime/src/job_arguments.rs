@@ -33,6 +33,29 @@ pub fn job_arguments(payload: &Value) -> Result<&[Value], JobOutcome> {
     }
 }
 
+/// The failure kind of a job whose task is the bare name of agents of two
+/// or more imported modules, and of no agent of the root file.
+pub const TASK_AMBIGUOUS: &str = "AgentAmbiguous";
+
+/// What a job of `task` gets when [`corvid_ir::job_target`] found no one
+/// agent for it: `Skip` for a task no agent has, which the worker pool
+/// dead-letters (`task_not_declared`); for a bare name of agents of two or
+/// more modules, a failure naming each, since running either could be the
+/// wrong one.
+pub fn no_one_agent(task: &str, target: corvid_ir::JobTarget) -> JobOutcome {
+    match target {
+        corvid_ir::JobTarget::Ambiguous(names) => JobOutcome::Failure {
+            failure_kind: TASK_AMBIGUOUS.to_string(),
+            failure_fingerprint: format!(
+                "`{task}` is an agent of more than one module ({}); enqueue the job by one of those names",
+                names.iter().map(|name| format!("`{name}`")).collect::<Vec<_>>().join(", ")
+            ),
+            base_delay_ms: REFUSED_DELAY_MS,
+        },
+        corvid_ir::JobTarget::Found(_) | corvid_ir::JobTarget::NotDeclared => JobOutcome::Skip,
+    }
+}
+
 /// `agent` expects `expected` arguments and the payload supplied `supplied`
 /// (`PayloadArity`).
 pub fn arity_refused(agent: &str, expected: usize, supplied: usize) -> JobOutcome {
