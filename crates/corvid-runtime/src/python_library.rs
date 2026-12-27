@@ -10,11 +10,18 @@
 //! - A path: that library and no other. A relative path is read from the
 //!   folder the `corvid.toml` is in. One that does not open refuses the
 //!   start, naming it.
+//! - `bundle = "<version>"`: in a built program, the standalone Python
+//!   `corvid build` placed beside it ([`crate::python_bundle`]), with its
+//!   home set to the bundle. The interpreter keeps the developer's own
+//!   Python, where their packages are installed, and looks it up as for
+//!   `"found"`.
 //!
-//! `CORVID_PYTHON_LIBRARY`, set where the program runs, overrides either:
-//! the deployment's own choice, written down at the deployment.
+//! `CORVID_PYTHON_LIBRARY`, set where the program runs, overrides any of
+//! these: the deployment's own choice, written down at the deployment.
 
 use std::path::{Path, PathBuf};
+
+use crate::python_bundle::DeclaredPython;
 
 /// The `corvid.toml` a runtime reads: the one `CORVID_CONFIG` names, else
 /// `file` (a built program's own), else the nearest above `root`. The same
@@ -29,26 +36,39 @@ pub(crate) fn config_file(configured: Option<PathBuf>, file: Option<&Path>, root
     root?.ancestors().map(|dir| dir.join("corvid.toml")).find(|candidate| candidate.exists())
 }
 
-/// The library `[python] library` names in `config`: `None` for `"found"`,
-/// no line, or no file, and the reason when the line cannot be used. A file
-/// that cannot be read as TOML is the model catalog's refusal to report,
-/// which stops the program before any Python runs.
-pub(crate) fn declared_in(config: Option<&Path>) -> Result<Option<PathBuf>, String> {
+/// The Python `[python] library` or `[python] bundle` names in `config`:
+/// `None` for `"found"`, no line, or no file, and the reason when a line
+/// cannot be used. `built_program` is the folder of the built binary that
+/// runs, `None` on the interpreter: a bundle is opened beside the binary,
+/// and the interpreter keeps the developer's own Python. A file that cannot
+/// be read as TOML is the model catalog's refusal to report, which stops
+/// the program before any Python runs.
+pub(crate) fn declared_in(config: Option<&Path>, built_program: Option<&Path>) -> Result<Option<DeclaredPython>, String> {
     let Some(config) = config else { return Ok(None) };
     let Ok(body) = std::fs::read_to_string(config) else { return Ok(None) };
     let Ok(value) = toml::from_str::<toml::Value>(&body) else { return Ok(None) };
-    let declared = match value.get("python").and_then(|python| python.get("library")) {
-        None => return Ok(None),
-        Some(line) => line.as_str().ok_or_else(|| {
-            format!("`[python] library` in `{}` must be text: `\"found\"`, or the path of a Python shared library", config.display())
-        })?,
-    };
-    match corvid_types::declared_python_library(Some(declared))? {
-        corvid_types::PythonLibrary::Found => Ok(None),
-        corvid_types::PythonLibrary::Path(path) if path.is_relative() => {
-            Ok(Some(config.parent().map_or_else(|| path.clone(), |folder| folder.join(&path))))
+    let python = value.get("python");
+    let line = |key: &str, what: &str| -> Result<Option<String>, String> {
+        match python.and_then(|python| python.get(key)) {
+            None => Ok(None),
+            Some(line) => line
+                .as_str()
+                .map(|text| Some(text.to_string()))
+                .ok_or_else(|| format!("`[python] {key}` in `{}` must be text: {what}", config.display())),
         }
-        corvid_types::PythonLibrary::Path(path) => Ok(Some(path)),
+    };
+    let library = line("library", "`\"found\"`, or the path of a Python shared library")?;
+    let bundle = line("bundle", "a Python version, such as `\"3.12.8\"`")?;
+    if library.is_none() && bundle.is_none() {
+        return Ok(None);
+    }
+    match corvid_types::declared_python_library(library.as_deref(), bundle.as_deref())? {
+        corvid_types::PythonLibrary::Found => Ok(None),
+        corvid_types::PythonLibrary::Path(path) => {
+            let library = if path.is_relative() { config.parent().map_or_else(|| path.clone(), |folder| folder.join(&path)) } else { path };
+            Ok(Some(DeclaredPython { library, home: None }))
+        }
+        corvid_types::PythonLibrary::Bundled(version) => Ok(built_program.map(|binary_dir| DeclaredPython::bundled(binary_dir, &version))),
     }
 }
 
@@ -63,16 +83,21 @@ mod tests {
         (dir, file)
     }
 
+    /// The library a line names, on the interpreter.
+    fn library_in(config: Option<&Path>) -> Result<Option<PathBuf>, String> {
+        declared_in(config, None).map(|declared| declared.map(|declared| declared.library))
+    }
+
     #[test]
     fn found_or_no_line_looks_python_up_and_a_path_names_one() {
         let (_dir, found) = written("[python]\nlibrary = \"found\"\n");
-        assert_eq!(declared_in(Some(&found)), Ok(None));
+        assert_eq!(library_in(Some(&found)), Ok(None));
         let (_dir, none) = written("[llm]\n");
-        assert_eq!(declared_in(Some(&none)), Ok(None));
-        assert_eq!(declared_in(None), Ok(None));
+        assert_eq!(library_in(Some(&none)), Ok(None));
+        assert_eq!(library_in(None), Ok(None));
         let absolute = if cfg!(windows) { "C:/Python312/python3.dll" } else { "/opt/python3.12/lib/libpython3.12.so.1.0" };
         let (_dir, named) = written(&format!("[python]\nlibrary = \"{absolute}\"\n"));
-        assert_eq!(declared_in(Some(&named)), Ok(Some(PathBuf::from(absolute))));
+        assert_eq!(declared_in(Some(&named), None), Ok(Some(DeclaredPython { library: PathBuf::from(absolute), home: None })));
     }
 
     /// A relative path is read from the folder `corvid.toml` is in: for a
@@ -80,15 +105,31 @@ mod tests {
     #[test]
     fn a_relative_path_is_read_from_the_folder_of_corvid_toml() {
         let (dir, file) = written("[python]\nlibrary = \"python/libpython3.12.so.1.0\"\n");
-        assert_eq!(declared_in(Some(&file)), Ok(Some(dir.path().join("python/libpython3.12.so.1.0"))));
+        assert_eq!(library_in(Some(&file)), Ok(Some(dir.path().join("python/libpython3.12.so.1.0"))));
     }
 
     #[test]
     fn an_empty_or_non_text_line_is_refused_by_name() {
         let (_dir, empty) = written("[python]\nlibrary = \"\"\n");
-        assert!(declared_in(Some(&empty)).unwrap_err().starts_with("`[python] library = \"\"` names no Python"));
+        assert!(library_in(Some(&empty)).unwrap_err().starts_with("`[python] library = \"\"` names no Python"));
         let (_dir, number) = written("[python]\nlibrary = 3\n");
-        assert!(declared_in(Some(&number)).unwrap_err().contains("must be text"));
+        assert!(library_in(Some(&number)).unwrap_err().contains("must be text"));
+        let (_dir, number) = written("[python]\nbundle = 3.12\n");
+        assert!(library_in(Some(&number)).unwrap_err().contains("`[python] bundle`"));
+    }
+
+    /// A built program opens the bundle beside its binary, with the bundle
+    /// as Python's home; the interpreter keeps the developer's own Python.
+    #[test]
+    fn a_bundle_is_opened_beside_a_built_program_and_never_by_the_interpreter() {
+        let (dir, file) = written("[python]\nbundle = \"3.12.8\"\n");
+        let bin = dir.path().join("bin");
+        let built = declared_in(Some(&file), Some(&bin)).unwrap().expect("a built program opens the bundle");
+        assert_eq!(built, DeclaredPython::bundled(&bin, "3.12.8"));
+        assert_eq!(built.home, Some(dir.path().join("python-3.12.8")));
+        assert_eq!(declared_in(Some(&file), None), Ok(None), "the interpreter looks its Python up");
+        let (_dir, both) = written("[python]\nbundle = \"3.12.8\"\nlibrary = \"found\"\n");
+        assert!(declared_in(Some(&both), Some(&bin)).unwrap_err().contains("declares both"));
     }
 
     #[test]

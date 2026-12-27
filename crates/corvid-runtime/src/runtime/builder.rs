@@ -237,10 +237,12 @@ impl RuntimeBuilder {
     }
 
     /// Install the certificate authorities `[http] trust` names, read and
-    /// checked by [`crate::http_trust::HttpTrust::load`]. The client
-    /// `build()` makes trusts them besides the built-in roots. A client
-    /// given with [`Self::http_client`] is the caller's own and keeps its
-    /// own roots.
+    /// checked by [`crate::http_trust::HttpTrust::load`]. Every client
+    /// `build()` makes or is given an adapter for trusts them besides the
+    /// built-in roots: connectors, model providers, the embedder, MCP
+    /// servers over HTTP, and the models the program declares later. It
+    /// may be given before or after them. A client given with
+    /// [`Self::http_client`] is the caller's own and keeps its own roots.
     pub fn http_trust(mut self, trust: crate::http_trust::HttpTrust) -> Self {
         self.http_trust = trust;
         self
@@ -414,9 +416,13 @@ impl RuntimeBuilder {
         // the interpreter and in a built program alike. Read whether or not
         // calls are installed yet: the interpreter may install them later
         // (`install_python_calls`), and it is used only when one is made.
+        // A built program's runtime is given its own `corvid.toml` beside
+        // the binary; that folder is where a bundled Python is opened from.
+        let built_program = self.model_catalog_file.as_deref().and_then(std::path::Path::parent);
         let python_library = crate::python_library::declared_in(
             crate::python_library::config_file(configured_catalog_file(), self.model_catalog_file.as_deref(), self.model_catalog_root.as_deref())
                 .as_deref(),
+            built_program,
         );
         // Where the configuration lives is named, never discovered from the
         // working directory (config location CL-1): `CORVID_CONFIG` names a
@@ -501,6 +507,19 @@ impl RuntimeBuilder {
         //   `write_text*`. Reads pass through. Trace emission uses
         //   `JsonlTraceWriter` directly and is unaffected.
         let mut llms = self.llms;
+        // Every client the runtime makes trusts the authorities `[http]
+        // trust` names, however the builder was put together: the model
+        // providers registered before `http_trust` was given, the
+        // embedder, and the MCP servers over HTTP. A client a test gives
+        // with `http_client` is its own. With no authority named, each was
+        // made with the built-in roots already, so none is made again.
+        let mut rag_embedder = self.rag_embedder;
+        let mut mcp = self.mcp;
+        if !self.http_trust.is_built_in_only() {
+            llms.trust_all(&self.http_trust);
+            rag_embedder = rag_embedder.map(|embedder| embedder.trusting(&self.http_trust).unwrap_or(embedder));
+            mcp = mcp.trusting(&self.http_trust);
+        }
         // Every client, including a test's override, checks redirect
         // destinations against the same egress policy as first requests.
         let mut http = self.http_client_override.unwrap_or_else(|| HttpClient::trusting(&self.http_trust));
@@ -562,10 +581,11 @@ impl RuntimeBuilder {
             data_keys: crate::data_keys::DataKeys::default(),
             http,
             http_policy: self.http_policy,
+            http_trust: self.http_trust,
             io,
             io_policy: self.io_policy,
-            rag_embedder: self.rag_embedder,
-            mcp: self.mcp,
+            rag_embedder,
+            mcp,
             db_registry,
             table_databases: crate::tables::TableDatabases::default(),
             secrets: SecretRuntime::new(),

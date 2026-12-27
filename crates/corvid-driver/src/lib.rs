@@ -160,7 +160,7 @@ pub use build::{
     build_catalog_descriptor_for_source, build_job_runner_to_disk, declared_tables, build_native_to_disk, build_target_to_disk,
     build_server_to_disk, server_build_toolchain_status, SERVER_BUILD_NEEDS_RUST, build_wasm_to_disk, build_wasm_with_component_locations, component_location, wasm_output_dir_for, AbiBuildOutput,
     BuildTarget, NativeBuildOutput, ServerBuildOutput, SigningRequest, TargetBuildOutput,
-    WasmBuildOutput, PythonNeeds,
+    WasmBuildOutput, PythonNeeds, NativeBuildOptions, build_native_to_disk_with, build_job_runner_to_disk_with, build_server_to_disk_with,
 };
 pub use diagnostic::{summarize_diagnostics, Diagnostic};
 pub use law::{

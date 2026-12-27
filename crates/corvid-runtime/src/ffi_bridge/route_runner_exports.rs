@@ -665,7 +665,10 @@ pub(super) fn sign_in_context(table: &RouteTable) -> Result<crate::sign_in::cont
         .ok_or_else(|| "this program declares no `identity` block, so it signs no one in".to_string())?;
     let data_dir = crate::data_dir::from_environment()?
         .ok_or_else(|| "signing in keeps sessions under CORVID_SERVE_DATA_DIR, which is not set".to_string())?;
-    crate::sign_in::context::AuthContext::from_identity(identity, Some(&data_dir), crate::sign_in::dev::asked_by_the_server())
+    // Signing in trusts what the carried configuration's `[http] trust`
+    // names, as the server's runtime does.
+    let trust = super::tokio_handle::carried_http_trust(crate::llm::answer_source::carried_config())?;
+    crate::sign_in::context::AuthContext::from_identity(identity, Some(&data_dir), crate::sign_in::dev::asked_by_the_server(), &trust)
 }
 
 /// The server's check as it starts with `--dev-sign-in`: refused, with

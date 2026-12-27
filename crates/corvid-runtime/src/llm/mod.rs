@@ -368,6 +368,14 @@ pub trait LlmAdapter: Send + Sync {
     /// none, so a `with batch` call is refused rather than sent ordinarily.
     fn batch(&self) -> Option<&dyn batch::BatchApi> { None }
 
+    /// This adapter again, its HTTPS client made to trust the certificate
+    /// authorities `[http] trust` names besides the built-in roots, or
+    /// `None` for one that makes no HTTPS call of its own (a stand-in, a
+    /// local model). `RuntimeBuilder::build` calls it on every registered
+    /// adapter, so the declaration reaches every provider however the
+    /// runtime was put together.
+    fn trusting(&self, _trust: &crate::http_trust::HttpTrust) -> Option<Arc<dyn LlmAdapter>> { None }
+
     /// Perform the call. Implementations may take however long they need;
     /// the interpreter awaits.
     fn call<'a>(
@@ -474,6 +482,16 @@ impl LlmRegistry {
             })
             .collect();
         *local = wrapped;
+    }
+
+    /// Make every registered adapter that calls a provider over HTTPS
+    /// trust the authorities `trust` names, besides the built-in roots.
+    /// Called by `RuntimeBuilder::build` before any call is made.
+    pub fn trust_all(&mut self, trust: &crate::http_trust::HttpTrust) {
+        let trusting = |adapter: &Arc<dyn LlmAdapter>| adapter.trusting(trust).unwrap_or_else(|| Arc::clone(adapter));
+        self.adapters = self.adapters.iter().map(trusting).collect();
+        let mut local = self.local.write().unwrap();
+        *local = local.iter().map(trusting).collect();
     }
 
     /// Add a local model the program imports, replacing one of the same

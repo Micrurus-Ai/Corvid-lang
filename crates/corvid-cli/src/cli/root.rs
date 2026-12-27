@@ -170,6 +170,11 @@ pub enum Command {
         /// `--sign` is used.
         #[arg(long, value_name = "ID")]
         key_id: Option<String>,
+        /// A standalone Python already downloaded, for a build with no
+        /// network: the file `[python] bundle` in `corvid.toml` asks for,
+        /// checked against the same pinned SHA-256 as a download.
+        #[arg(long, value_name = "FILE")]
+        python_from: Option<PathBuf>,
     },
     /// Build and run a Corvid source file. Picks the native AOT tier
     /// when the program stays within the current native command-line

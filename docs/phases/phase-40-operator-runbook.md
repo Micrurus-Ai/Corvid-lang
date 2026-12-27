@@ -154,7 +154,9 @@ let batch = build_otel_export_batch(&events, &config)?;
 OTLP/HTTP delivery:
 
 ```rust
-let exporter = OtelHttpExporter::new(config)?;
+// The collector is reached trusting the authorities `[http] trust` names.
+let trust = HttpTrust::from_config_file(Path::new("corvid.toml"))?;
+let exporter = OtelHttpExporter::new(config, &trust)?;
 let report = exporter.export_lineage(&events).await?;
 ```
 

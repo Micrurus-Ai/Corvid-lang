@@ -13,8 +13,8 @@
 
 use anyhow::{Context, Result};
 use corvid_driver::{
-    build_job_runner_to_disk, build_native_to_disk, build_server_to_disk, build_target_to_disk,
-    build_wasm_to_disk, render_all_pretty, BuildTarget,
+    build_job_runner_to_disk_with, build_native_to_disk_with, build_server_to_disk_with, build_target_to_disk,
+    build_wasm_to_disk, render_all_pretty, BuildTarget, NativeBuildOptions,
 };
 use std::path::Path;
 
@@ -34,6 +34,7 @@ pub(crate) fn cmd_build(
     all_artifacts: bool,
     sign_key_path: Option<&Path>,
     key_id: Option<&str>,
+    python_from: Option<&Path>,
 ) -> Result<u8> {
     let header = header || all_artifacts;
     let abi_descriptor = abi_descriptor || all_artifacts;
@@ -63,6 +64,15 @@ pub(crate) fn cmd_build(
         );
     }
     let extra_libs_owned: Vec<&Path> = tools_lib.iter().copied().collect();
+    // A standalone Python goes beside a native program, job runner or
+    // server; no other target places one, so the flag is refused there.
+    if python_from.is_some() && !matches!(target, BuildTargetName::Native | BuildTargetName::Jobs | BuildTargetName::Server) {
+        anyhow::bail!(
+            "`--python-from` gives the standalone Python placed beside a native program, job runner or server; it is not valid for `{}`",
+            target.name()
+        );
+    }
+    let options = NativeBuildOptions { python_from: python_from.map(Path::to_path_buf) };
     match target {
         BuildTargetName::Native => {
             if header || abi_descriptor {
@@ -70,7 +80,7 @@ pub(crate) fn cmd_build(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
                 );
             }
-            let out = build_native_to_disk(file, &extra_libs_owned)
+            let out = build_native_to_disk_with(file, &extra_libs_owned, &options)
                 .with_context(|| format!("failed to build `{}` (native)", file.display()))?;
             show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
@@ -89,7 +99,7 @@ pub(crate) fn cmd_build(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
                 );
             }
-            let out = build_job_runner_to_disk(file, &extra_libs_owned)
+            let out = build_job_runner_to_disk_with(file, &extra_libs_owned, &options)
                 .with_context(|| format!("failed to build `{}` (jobs)", file.display()))?;
             show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
@@ -107,7 +117,7 @@ pub(crate) fn cmd_build(
                     "`--header`, `--abi-descriptor`, and `--all-artifacts` are only valid for library targets"
                 );
             }
-            let out = build_server_to_disk(file, &extra_libs_owned)
+            let out = build_server_to_disk_with(file, &extra_libs_owned, &options)
                 .with_context(|| format!("failed to build `{}` (server)", file.display()))?;
             show_warnings(&out.warnings, file, &out.source);
             if let Some(path) = out.output_path {
