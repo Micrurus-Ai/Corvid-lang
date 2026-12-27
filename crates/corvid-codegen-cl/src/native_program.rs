@@ -53,28 +53,41 @@ pub fn rewritten_for_native(ir: &IrFile) -> Result<NativeProgram, CodegenError> 
     // describes them, before a pass below changes a record's field types.
     let tables = NativeTables::of(ir);
     let mut ir = ir.clone();
+    rewrite_types(&mut ir);
+    // A local bound again with a value native code holds differently
+    // becomes a local of its own, so every pass below sees one type per
+    // local.
+    crate::retyped_locals::rename(&mut ir).map_err(|refused| CodegenError::not_supported(refused.message(), refused.span))?;
+    Ok(NativeProgram { file: ir, connector_specs, python_calls, caller_params, tables })
+}
+
+/// Rewrite the language's own types in `ir` into the ordinary records and
+/// sum types native code lowers, and the statements lowering does not take
+/// into ones it does. The check of what native code runs judges the
+/// program after this, so it and lowering read one program.
+pub fn rewrite_types(ir: &mut IrFile) {
     // A record named from an imported file becomes the record it is in the
     // merged program, first, so every pass and every lowering below reads
     // one spelling of a record.
-    crate::imported_record::represent_imported_records_as_records(&mut ir);
-    crate::json_error_record::represent_json_error_as_record(&mut ir);
+    crate::imported_record::represent_imported_records_as_records(ir);
+    crate::json_error_record::represent_json_error_as_record(ir);
     // `Response<Body>` becomes a record per body type, after `JsonError`
     // so a body holding one already names its record (native dispatch N4).
-    crate::response_record::represent_responses_as_records(&mut ir);
+    crate::response_record::represent_responses_as_records(ir);
     // An `Upload<Format>` becomes one record for every format.
-    crate::upload_record::represent_uploads_as_records(&mut ir);
-    crate::regex_match_record::represent_regex_match_as_record(&mut ir);
+    crate::upload_record::represent_uploads_as_records(ir);
+    crate::regex_match_record::represent_regex_match_as_record(ir);
     // A model's `Outputs` becomes a record per model (native local models
     // NL-2c).
-    crate::model_outputs_record::represent_model_outputs_as_records(&mut ir);
-    crate::text_chunk_record::represent_text_chunk_as_record(&mut ir);
+    crate::model_outputs_record::represent_model_outputs_as_records(ir);
+    crate::text_chunk_record::represent_text_chunk_as_record(ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
-    crate::failure_record::represent_failure_as_record(&mut ir);
+    crate::failure_record::represent_failure_as_record(ir);
     // A `Conflict<Row>` becomes a sum type per row type.
-    crate::conflict_record::represent_conflicts_as_sum_types(&mut ir);
+    crate::conflict_record::represent_conflicts_as_sum_types(ir);
     // A search result `Ranked<Row>` becomes a record per row type.
-    crate::ranked_record::represent_ranked_as_records(&mut ir);
-    crate::route_parameter_record::represent_route_parameters_as_records(&mut ir);
+    crate::ranked_record::represent_ranked_as_records(ir);
+    crate::route_parameter_record::represent_route_parameters_as_records(ir);
     // `total += price` on a `Decimal` or time local becomes the rebinding
     // `total = total + price`, and `bill.amount += price` on such a field
     // becomes `bill.amount = bill.amount + price`; ownership and lowering
@@ -82,11 +95,6 @@ pub fn rewritten_for_native(ir: &IrFile) -> Result<NativeProgram, CodegenError> 
     // A destructuring statement becomes the value bound once and a `let`
     // per name it binds, read from it with the checker's types, before
     // the renaming below and ownership see it.
-    crate::destructure_lets::expand(&mut ir);
-    crate::scalar_compound::rewrite_scalar_compound_assignments(&mut ir);
-    // A local bound again with a value native code holds differently
-    // becomes a local of its own, so every pass below sees one type per
-    // local.
-    crate::retyped_locals::rename(&mut ir).map_err(|refused| CodegenError::not_supported(refused.message(), refused.span))?;
-    Ok(NativeProgram { file: ir, connector_specs, python_calls, caller_params, tables })
+    crate::destructure_lets::expand(ir);
+    crate::scalar_compound::rewrite_scalar_compound_assignments(ir);
 }

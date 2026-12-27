@@ -86,7 +86,7 @@ pub use scalar_compound::{native_field_compound, native_scalar_compound};
 mod map_support;
 mod native_tables;
 pub mod native_program;
-pub use native_program::{rewritten_for_native, NativeProgram};
+pub use native_program::{rewrite_types, rewritten_for_native, NativeProgram};
 pub use map_support::{grounded_map_read, native_map_refusal, native_map_remove, native_string_map, native_string_map_lookup};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
