@@ -1,0 +1,14 @@
+# Programs the two engines disagree on, each with the kind of difference.
+# Each is a defect. Held by scripts/both_engines.py: this list may only shrink.
+docs/book/15-testing.md program 8: their traces differ at event 7: the interpreter recorded `agent_finished`, native code nothing
+examples/project_board/src/main.cor: they stop with different words: the interpreter with `database `projects`: table `Card` does not exist in its database yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`; the d`, native code with ``table:Card.query`: database `projects`: table `Card` does not exist in its database yet; run `corvid migrate plan`, review the migration it writes, then `corvi`
+examples/reading_list/src/extract.cor: they stop with different words: the interpreter with `database `reading_storage`: the database has no file at `<project>/examples/reading_list/reading.sqlite`: its location `reading.sqlite` is read from the directo`, native code with ``table:reading_storage.begin`: database `reading_storage`: the database has no file at `<project>/examples/reading_list/reading.sqlite`: its location `reading.s`
+tests/both_engines/programs/division_by_zero.cor: they stop with different words: the interpreter with `arithmetic error: division by zero`, native code with `division by zero, at line 2`
+tests/both_engines/programs/float_division_by_zero.cor: they stop with different words: the interpreter with `arithmetic error: division by zero: `1.0 / 0.0``, native code with `division by zero: `1.0 / 0.0`, at line 2`
+tests/both_engines/programs/int_overflow.cor: they stop with different words: the interpreter with `arithmetic error: integer overflow`, native code with `integer overflow, at line 2`
+tests/both_engines/programs/remainder_by_zero.cor: they stop with different words: the interpreter with `arithmetic error: modulo by zero`, native code with `modulo by zero, at line 2`
+tests/corpus/combined_all.cor: they print different answers
+tests/corpus/confidence_high.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing
+tests/corpus/float_prompt.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing
+tests/corpus/int_prompt.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing
+tests/corpus/trust_bool.cor: their traces differ at event 6: the interpreter recorded `run_completed`, native code nothing

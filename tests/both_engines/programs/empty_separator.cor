@@ -1,0 +1,2 @@
+agent main(n: Int) -> Int:
+    return "a,b".split("x".substring(n, n)).length()

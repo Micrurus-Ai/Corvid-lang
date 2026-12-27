@@ -1,0 +1,4 @@
+agent main(n: Int) -> Int:
+    counts = {"a": 1}
+    counts["b"] += n
+    return counts.length()
