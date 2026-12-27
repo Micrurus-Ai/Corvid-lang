@@ -20,6 +20,6 @@
   - With the check broken to treat an imported record as holding nothing, this test fails.
 - Library tests of corvid-ir (65), corvid-vm (349), corvid-codegen-cl (79), corvid-runtime (1152) and corvid-driver (359).
 
-**Not tested.** A record imported from a package, not a file. It goes through the same id lookup but has no test of its own.
+**Not tested.** A record imported from a package, not a file. It goes through the same id lookup but has no test of its own. Filed as readiness 442.
 
-**Found on the way.** A local record whose declaration is missing from the table still counts as holding nothing (the `Type::Struct` arm). A well-formed program cannot reach it, because every local record is in the table. It is left as it is.
+**Found on the way, and made stronger.** A local record whose declaration was missing from the table counted as holding nothing (the `Type::Struct` arm), next to the imported arm that fails closed. A well-formed program cannot reach it. But a pass that asks before declarations are complete, or an IR built by a tool, could. It now counts as holding a secret too, held by `a_local_record_not_in_hand_counts_as_holding_one`. Desktop asked for this in review.

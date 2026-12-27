@@ -19,7 +19,8 @@ pub fn holds_secret(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> bool {
 
 /// Whether a value of type `ty` can hold a part `found` matches, looking
 /// through records and variants. An imported record is judged by its
-/// declaration; one whose declaration is not in hand counts as holding one.
+/// declaration; a record, local or imported, whose declaration is not in
+/// hand counts as holding one.
 pub fn holds(ty: &Type, types_by_id: &HashMap<DefId, &IrType>, found: &dyn Fn(&Type) -> bool) -> bool {
     walk(ty, types_by_id, found, &mut Vec::new())
 }
@@ -33,7 +34,11 @@ fn walk(ty: &Type, types_by_id: &HashMap<DefId, &IrType>, found: &dyn Fn(&Type) 
             if seen.contains(id) {
                 return false;
             }
-            let Some(decl) = types_by_id.get(id) else { return false };
+            // A record whose declaration is not in hand counts as holding
+            // one, as an imported one does: this check fails closed, so a
+            // pass that asks before declarations are complete, or an IR
+            // built by a tool, never shows a secret's text.
+            let Some(decl) = types_by_id.get(id) else { return true };
             seen.push(*id);
             let held = decl
                 .fields
@@ -108,6 +113,18 @@ mod tests {
         let plain = record(1, imported(9));
         let types: HashMap<DefId, &IrType> = [(plain.id, &plain)].into_iter().collect();
         assert!(holds_secret(&imported(1), &types), "a known record whose field is an unknown import");
+    }
+
+    /// A local record whose declaration is missing counts as holding one,
+    /// as an imported one does, and the same record in hand is judged by
+    /// its fields.
+    #[test]
+    fn a_local_record_not_in_hand_counts_as_holding_one() {
+        assert!(holds_secret(&Type::Struct(DefId(7)), &HashMap::new()));
+        assert!(holds_secret(&Type::List(Box::new(Type::Struct(DefId(7)))), &HashMap::new()));
+        let plain = record(7, Type::Int);
+        let types: HashMap<DefId, &IrType> = [(plain.id, &plain)].into_iter().collect();
+        assert!(!holds_secret(&Type::Struct(DefId(7)), &types));
     }
 
     /// Two files deep: an imported record whose field is another imported
