@@ -136,6 +136,85 @@ fn a_python_module_keeps_its_state_between_requests_on_both_servers() {
     assert_eq!(built.1, serde_json::json!(4), "the built server after the replay");
 }
 
+/// The counter program with an action that counts too, for a person who
+/// signed in, so a call that asks for a receipt runs as a durable run.
+const PROGRAM_WITH_A_RUN: &str = r#"effect counts_calls:
+    cost: $0.0001
+
+import python "./python/counter" as counter effects: counts_calls:
+    fn next() -> Int
+
+identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        counter: "count"
+
+action count_once() -> Int requires authenticated:
+    return counter.next()
+
+traces: none
+
+server counting:
+    retries answered for: 24 hours
+    route GET "/next" -> json Int:
+        return counter.next()
+"#;
+
+/// A durable run, started by `Prefer: respond-async`, reaches the same
+/// Python as the routes on both servers: a request, a run and a request
+/// count 1, 2, 3, where a run with a Python of its own would count 1.
+#[test]
+fn a_durable_run_shares_the_routes_python_on_both_servers() {
+    let dir = project();
+    let root = dir.path();
+    fs::write(root.join("main.cor"), PROGRAM_WITH_A_RUN).unwrap();
+    let mut answered = Vec::new();
+    for built in [false, true] {
+        let data = root.join(if built { "built-data" } else { "served-data" });
+        fs::create_dir_all(&data).unwrap();
+        let person = serve_support::seed_actor(&data, "ana", "counter");
+        let mut command = if built {
+            serve_support::built_server(root)
+        } else {
+            let mut command = Command::new(corvid());
+            command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(root);
+            command
+        };
+        without_named_python(&mut command);
+        command
+            .stdin(Stdio::null())
+            .env("CORVID_SERVE_DATA_DIR", &data)
+            .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
+        let (mut server, port) = serve_support::serve_on_its_own_port(&mut command);
+
+        let first = serve_support::request(port, "GET", "/next", "", &[]).expect("an answer").2;
+        let asked = serve_support::with(&person, ("Prefer", "respond-async"));
+        let (status, _, receipt) = serve_support::request(port, "POST", "/actions/count_once", "{}", &asked).expect("a receipt");
+        assert_eq!(status, 202, "a call that asks for a receipt is given one: {receipt}");
+        let run = receipt["run"].as_str().expect("the run's ID").to_string();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let ran = loop {
+            let read = serve_support::request(port, "GET", &format!("/runs/{run}"), "", &person).expect("the run").2;
+            if read["state"] != "running" || std::time::Instant::now() > deadline {
+                break read;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        let last = serve_support::request(port, "GET", "/next", "", &[]).expect("an answer").2;
+        let _ = server.kill();
+        let _ = server.wait();
+        answered.push((first, ran["state"].clone(), ran["result"]["body"].clone(), last));
+    }
+    let counted = (serde_json::json!(1), serde_json::json!("succeeded"), serde_json::json!(2), serde_json::json!(3));
+    assert_eq!(answered[0], counted, "corvid serve");
+    assert_eq!(answered[1], counted, "the built server");
+}
+
 /// A program that imports no Python starts no host: it builds and serves
 /// as before, with no Python on the machine at all.
 #[test]
