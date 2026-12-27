@@ -283,12 +283,19 @@ pub(crate) fn cmd_serve(
         }
         None => None,
     };
-    let activity = Arc::new(match &data_dir {
-        Some(dir) => corvid_runtime::activity::ActivityStore::open(dir.join("activity.sqlite"))
-            .context("open the durable activity store for `corvid serve`")?,
-        None => corvid_runtime::activity::ActivityStore::in_memory()
-            .context("open the in-memory activity store for `corvid serve`")?,
-    });
+    // This start of the server holds the calls it runs, so a later start
+    // can tell a call still running from one that was never answered.
+    let server_start = corvid_runtime::unanswered_calls::ServerStart::begin(data_dir.as_deref())
+        .map_err(|why| anyhow::anyhow!("cannot mark this start of `corvid serve` as running: {why}"))?;
+    let activity = Arc::new(
+        match &data_dir {
+            Some(dir) => corvid_runtime::activity::ActivityStore::open(dir.join("activity.sqlite"))
+                .context("open the durable activity store for `corvid serve`")?,
+            None => corvid_runtime::activity::ActivityStore::in_memory()
+                .context("open the in-memory activity store for `corvid serve`")?,
+        }
+        .held_by(server_start.id()),
+    );
     // Tool registry composition (slices 33Q1a + 33Q1b):
     //
     // - `tools.py` autoloader (33Q1b) runs FIRST. If a `tools.py`
@@ -504,6 +511,25 @@ pub(crate) fn cmd_serve(
         },
         _ => None,
     };
+    // A call left `pending` by a server that has ended was never answered:
+    // it is recorded as stopped now, before this server takes a request. A
+    // durable run's record is the queue's, which runs it again, so it is
+    // handed there first, also when an earlier release admitted it.
+    if let Some(runs) = &durable_runs {
+        for id in runs.unended_activities() {
+            if let Err(problem) = activity.hand_to_queue(&id) {
+                eprintln!("corvid serve: the activity store failed: {problem}");
+            }
+        }
+    }
+    match corvid_runtime::unanswered_calls::end_calls_of_ended_starts(&activity, data_dir.as_deref(), epoch_ms()) {
+        Ok(ended) => {
+            if let Some(said) = corvid_runtime::unanswered_calls::said_at_start(ended) {
+                eprintln!("corvid serve: {said}");
+            }
+        }
+        Err(problem) => eprintln!("corvid serve: the activity store failed: {problem}"),
+    }
     let contract_json =
         serde_json::to_string(&contract).context("serialize live Corvid Application Contract")?;
     let openapi_json = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))
@@ -663,6 +689,7 @@ pub(crate) fn cmd_serve(
         action_runs: Arc::default(),
         durable_runs: durable_runs.clone(),
         activity,
+        server_start,
         answered_calls,
         contract_json,
         openapi_json,
@@ -1045,13 +1072,26 @@ pub(crate) fn cmd_serve(
             }
             result
         };
-        match tokio::time::timeout(std::time::Duration::from_secs(corvid_runtime::server_stop::DRAIN_SECONDS), drain).await {
+        let drained = match tokio::time::timeout(std::time::Duration::from_secs(corvid_runtime::server_stop::DRAIN_SECONDS), drain).await {
             Ok(outcome) => outcome.context("drain server"),
             Err(_) => {
                 eprintln!("corvid serve: {}", corvid_runtime::server_stop::deadline_passed());
                 Ok(())
             }
+        };
+        // Whatever is still running is cut off when this returns: a request
+        // past the deadline, or a run no connection was waiting on. Each is
+        // recorded as stopped now, so nothing is left `pending` for the
+        // next start to tidy.
+        match corvid_runtime::unanswered_calls::end_calls_of(&state_for_banner.activity, &state_for_banner.server_start, epoch_ms()) {
+            Ok(ended) => {
+                if let Some(said) = corvid_runtime::unanswered_calls::said_at_stop(ended) {
+                    eprintln!("corvid serve: {said}");
+                }
+            }
+            Err(problem) => eprintln!("corvid serve: the activity store failed: {problem}"),
         }
+        drained
     })?;
     Ok(0)
 }

@@ -25,13 +25,42 @@ impl LiveProcess {
     /// share.
     pub fn open(dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
-        let name = random_name()?;
-        let path = lock_path(dir, &name).expect("a random name is a plain name");
-        let lock = process_lock::hold(&path).map_err(|e| match e {
-            CannotHold::Create(e) => format!("cannot create `{}`: {e}", path.display()),
-            CannotHold::Lock(e) => format!("cannot lock `{}`: {e}", path.display()),
-        })?;
-        Ok(Self { name, held: Some((path, lock)) })
+        // A name is new each time, so its lock is free unless
+        // [`LiveProcess::forget_ended`], run by another process, took the
+        // file between its making and its locking here. Then the file is
+        // gone, or the lock is the other's for a moment, and the next name
+        // is taken.
+        let mut refused = String::new();
+        for _ in 0..8 {
+            let name = random_name()?;
+            let path = lock_path(dir, &name).expect("a random name is a plain name");
+            match process_lock::hold(&path) {
+                Ok(lock) if path.exists() => return Ok(Self { name, held: Some((path, lock)) }),
+                Ok(_) => refused = format!("`{}` was removed as it was locked", path.display()),
+                Err(CannotHold::Lock(e)) => refused = format!("cannot lock `{}`: {e}", path.display()),
+                Err(CannotHold::Create(e)) => return Err(format!("cannot create `{}`: {e}", path.display())),
+            }
+        }
+        Err(refused)
+    }
+
+    /// Remove from `dir` the lock file of each process that ended without
+    /// removing its own: one that was killed. Each file's lock is taken
+    /// first and held while the file is removed, so a process that is
+    /// alive keeps its file, and one just beginning sees that its file is
+    /// gone and takes another ([`LiveProcess::open`]).
+    pub fn forget_ended(dir: &Path) {
+        let Ok(files) = std::fs::read_dir(dir) else { return };
+        for file in files.flatten() {
+            let path = file.path();
+            let is_a_lock = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_suffix(".lock")).is_some_and(|name| lock_path(dir, name).is_some());
+            if !is_a_lock {
+                continue;
+            }
+            if let Ok(_held) = process_lock::hold(&path) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
     }
 
     /// A process whose work is kept in its own memory, which no other
@@ -105,6 +134,24 @@ mod tests {
         let _held = process_lock::hold(&dir.path().join("outside.lock")).unwrap();
         assert!(!LiveProcess::is_alive(&locks, "../outside"));
         assert!(!LiveProcess::is_alive(&locks, ""));
+    }
+
+    /// A killed process leaves its file. Forgetting the ended removes it,
+    /// and leaves the file of a process still alive and any file that is
+    /// no process's lock.
+    #[test]
+    fn forgetting_the_ended_removes_only_their_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let alive = LiveProcess::open(dir.path()).unwrap();
+        let mut killed = LiveProcess::open(dir.path()).unwrap();
+        let (killed_path, lock) = killed.held.take().unwrap();
+        drop(lock);
+        std::fs::write(dir.path().join("notes.txt"), b"kept").unwrap();
+        LiveProcess::forget_ended(dir.path());
+        assert!(!killed_path.exists(), "the killed process's file is removed");
+        assert!(LiveProcess::is_alive(dir.path(), alive.name()), "a live process keeps its lock");
+        assert!(dir.path().join("notes.txt").exists());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
     #[test]

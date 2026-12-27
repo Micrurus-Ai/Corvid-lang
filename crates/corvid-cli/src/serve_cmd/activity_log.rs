@@ -136,9 +136,60 @@ pub(super) fn stream_ends(
         let at_ms = super::epoch_ms();
         let cancel_requested = run.as_deref().is_some_and(corvid_runtime::run_progress::RunProgress::cancel_requested);
         let execution = Execution::stream_ended(&ended, items_sent, cancel_requested, at_ms);
-        logged(state.activity.set_execution(&id, &execution));
+        // Only while the record is pending: a stream cut off by the server
+        // stopping is dropped as one whose caller left, after the record
+        // already says the server stopped.
+        logged(state.activity.end_if_pending(&id, &execution));
         charge(&state, Some(&id), &spent);
     }))
+}
+
+/// The record `id` belongs to a durable run: the queue holds it, and runs
+/// it again after a restart (`ActivityStore::hand_to_queue`).
+pub(super) fn handed_to_queue(state: &ServeState, id: Option<&str>) {
+    let Some(id) = id else { return };
+    logged(state.activity.hand_to_queue(id));
+}
+
+/// A plain call's record, from when its run begins until it is answered.
+/// A plain call belongs to its caller's connection: when the caller leaves
+/// first, the server drops the call's work at its next step, and this, the
+/// call's run being dropped with it, records the call as stopped because
+/// its caller left (`Execution::caller_left`). A run started with `Prefer:
+/// respond-async`, and a durable job's, are bound to no connection and
+/// carry none.
+pub(super) struct UntilAnswered {
+    state: Arc<ServeState>,
+    id: Option<String>,
+    route: String,
+}
+
+impl UntilAnswered {
+    /// Watch the plain call recorded as `id`, of `route`.
+    pub(super) fn watch(state: &Arc<ServeState>, id: Option<&str>, route: &str) -> Self {
+        Self { state: Arc::clone(state), id: id.map(str::to_string), route: route.to_string() }
+    }
+
+    /// The call was answered, or its answer is a stream that ends its own
+    /// record: nothing more to record here.
+    pub(super) fn answered(mut self) {
+        self.id = None;
+    }
+}
+
+impl Drop for UntilAnswered {
+    fn drop(&mut self) {
+        let Some(id) = self.id.take() else { return };
+        // A run that panicked did not lose its caller.
+        if std::thread::panicking() {
+            return;
+        }
+        // Only while the record is pending: a server past its drain
+        // deadline has already recorded that it stopped the call.
+        if logged(self.state.activity.end_if_pending(&id, &Execution::caller_left(super::epoch_ms()))) == Some(true) {
+            eprintln!("corvid serve: {}: stopped, because {}", self.route, corvid_runtime::activity::CALLER_LEFT_UNANSWERED);
+        }
+    }
 }
 
 /// A succeeded reversible run's change: the rows it wrote, kept for undo,

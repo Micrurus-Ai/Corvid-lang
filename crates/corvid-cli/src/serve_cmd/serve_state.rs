@@ -66,6 +66,11 @@ pub(super) struct ServeState {
     /// approval and execution kept apart (agent activity AA-1). Durable in
     /// the data directory.
     pub(super) activity: Arc<corvid_runtime::activity::ActivityStore>,
+    /// This start of the server, which the calls it runs are held by, so a
+    /// later start can tell a call still running from one this server never
+    /// answered (`corvid_runtime::unanswered_calls`). Alive for as long as
+    /// the server runs.
+    pub(super) server_start: corvid_runtime::unanswered_calls::ServerStart,
     /// Kept answers for retried action calls (RA-1), opened only when a
     /// server declares `retries answered for:`.
     pub(super) answered_calls: Option<Arc<corvid_runtime::answered_calls::AnsweredCalls>>,

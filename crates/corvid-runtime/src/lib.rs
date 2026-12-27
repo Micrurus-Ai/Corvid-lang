@@ -237,6 +237,7 @@ pub mod tools;
 pub mod run_export;
 pub mod trace_directory;
 pub mod tracing;
+pub mod unanswered_calls;
 pub mod usage;
 
 // Re-exports consumed by `corvid-macros`-expanded code. The proc-macro
