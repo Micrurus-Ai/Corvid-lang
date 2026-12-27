@@ -130,6 +130,11 @@ pub(super) fn render_axum_server_source(
     let python_host_module = super::python_host_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
+    // How long a stopped server gives its requests in flight: the one
+    // deadline both servers keep (`corvid_runtime::server_stop`).
+    let drain_seconds = corvid_runtime::server_stop::DRAIN_SECONDS;
+    let draining = corvid_runtime::server_stop::DRAINING;
+    let deadline_passed = corvid_runtime::server_stop::deadline_passed();
     // Where a server that keeps sessions keeps them is chosen by its
     // operator, in the runtime's words (`corvid_runtime::data_dir`).
     let data_dir_env = format!("{:?}", corvid_runtime::data_dir::DATA_DIR_ENV);
@@ -670,10 +675,10 @@ fn remove_kept_nothing() {{
     }}
 }}
 
-/// The stop signals of a server that keeps nothing past its run, listened
-/// for from before it says it is listening. Listened for later, a stop sent
-/// as soon as the server is ready would meet the default action, which
-/// ends the process without removing its directory.
+/// The stop signals, listened for from before the server says it is
+/// listening. Listened for later, a stop sent as soon as the server is
+/// ready would meet the default action, which ends the process mid-request
+/// and, for a server that keeps nothing, without removing its directory.
 #[cfg(unix)]
 struct StopSignals {{
     interrupt: Option<tokio::signal::unix::Signal>,
@@ -682,10 +687,10 @@ struct StopSignals {{
 #[cfg(not(unix))]
 struct StopSignals;
 
-/// The stop signals to listen for, or `None` for a server with no
-/// directory of its own, which stops as it always has.
+/// The stop signals to listen for: an interruption and the termination
+/// signal a service manager sends, whatever the server keeps, as
+/// `corvid serve` listens for them.
 fn stop_signals() -> Option<StopSignals> {{
-    KEPT_NOTHING.get()?;
     #[cfg(unix)]
     {{
         use tokio::signal::unix::{{signal, SignalKind}};
@@ -708,10 +713,10 @@ async fn received(signal: &mut Option<tokio::signal::unix::Signal>) {{
     }}
 }}
 
-/// Resolves when the operator stops a server that keeps nothing past its
-/// run (Ctrl-C, or SIGTERM where there is one), so it stops gracefully and
-/// removes its directory. A server with no such directory stops as it
-/// always has, and this never resolves.
+/// Resolves when the operator stops the server (Ctrl-C, or SIGTERM where
+/// there is one), so it finishes the requests in flight before it stops,
+/// as `corvid serve` does, and a server that keeps nothing removes its
+/// directory.
 async fn stop_asked(signals: Option<StopSignals>) {{
     let Some(signals) = signals else {{
         return std::future::pending::<()>().await;
@@ -736,10 +741,13 @@ async fn stop_asked(signals: Option<StopSignals>) {{
         let StopSignals = signals;
         let _ = tokio::signal::ctrl_c().await;
     }}
-    // Requests in flight are finished; one still open after ten seconds,
-    // such as a page's event stream, does not keep the server running.
+    // Requests in flight are finished, within the deadline `corvid serve`
+    // gives them; one still open after it, such as a page's event stream,
+    // does not keep the server running.
+    eprintln!("corvid server: {draining}");
     std::thread::spawn(|| {{
-        std::thread::sleep(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs({drain_seconds}));
+        eprintln!("corvid server: {deadline_passed}");
         remove_kept_nothing();
         std::process::exit(0);
     }});
