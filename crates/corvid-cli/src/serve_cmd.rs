@@ -728,14 +728,13 @@ pub(crate) fn cmd_serve(
         .route(action_runs::CANCEL_ROUTE, on(MethodFilter::POST, action_runs::cancel))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))
         .route(live::PATH, on(MethodFilter::GET, live::upgrade))
-        .route("/.well-known/corvid/stream.js", on(MethodFilter::GET, || async {
-            ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                concat!(include_str!("serve_cmd/stream_renderer.js"), "\n", include_str!("serve_cmd/stream.js")))
+        .route(corvid_runtime::page_stream::SCRIPT_PATH, on(MethodFilter::GET, || async {
+            ([(axum::http::header::CONTENT_TYPE, corvid_runtime::page_stream::SCRIPT_TYPE)], corvid_runtime::page_stream::SCRIPT)
         }))
         .route("/openapi.json", on(MethodFilter::GET, serve_openapi));
 
-    if let Some(root) = file.parent().filter(|p| p.ends_with("src")).and_then(|src| src.parent()) {
-        for (name, mime) in crate::web_assets::list(root)? {
+    if let Some(root) = corvid_runtime::web_assets::project_root(file) {
+        for (name, mime) in corvid_runtime::web_assets::list(root)? {
             let route = format!("/assets/{name}");
             if state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == route && r.method == HttpMethod::Get) {
                 anyhow::bail!("GET {route} is already declared and cannot serve a public asset");
@@ -778,7 +777,7 @@ pub(crate) fn cmd_serve(
                 .find(|a| a.name == route.handler_agent)
                 .map(|a| a.params.iter().map(|p| p.name.clone()).collect())
                 .unwrap_or_default();
-            if route.method == HttpMethod::Get && route.path == "/.well-known/corvid/stream.js" {
+            if route.method == HttpMethod::Get && route.path == corvid_runtime::page_stream::SCRIPT_PATH {
                 anyhow::bail!("route path `{}` is reserved for the browser streaming module", route.path);
             }
             if route.method == HttpMethod::Get && route.path == live::PATH {

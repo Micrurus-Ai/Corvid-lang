@@ -35,6 +35,10 @@ mod durable_basics_tests;
 mod leases_tests;
 
 #[cfg(test)]
+#[path = "tests/concurrency_under_contention.rs"]
+mod concurrency_under_contention_tests;
+
+#[cfg(test)]
 #[path = "tests/checkpoints.rs"]
 mod checkpoints_tests;
 

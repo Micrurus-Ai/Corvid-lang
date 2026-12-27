@@ -71,7 +71,7 @@ fn last_of(stderr: &[u8]) -> String {
 }
 
 impl JobRuntimeExecutor for NativeJobExecutor {
-    fn execute(&self, _runtime: &Runtime, job: &QueueJob) -> Result<JobOutcome, RuntimeError> {
+    fn execute(&self, runtime: &Runtime, job: &QueueJob) -> Result<JobOutcome, RuntimeError> {
         // A job id is the queue's own text; the file is named by its hash
         // so no id can name a path outside the directory.
         let digest = sha2::Digest::finalize(<sha2::Sha256 as sha2::Digest>::new_with_prefix(job.id.as_bytes()));
@@ -97,7 +97,9 @@ impl JobRuntimeExecutor for NativeJobExecutor {
                 .env(corvid_runtime::TRACE_RUN_ID_ENV, &job.id)
                 .env(corvid_runtime::TRACE_SOURCE_ENV, &traces.source);
         }
-        let run = command.output();
+        let Some(run) = output_while_leased(command, runtime) else {
+            return Err(RuntimeError::Other(format!("the worker no longer holds job `{}`, so its run was stopped", job.id)));
+        };
         let output = match run {
             Ok(output) => output,
             Err(error) => {
@@ -120,4 +122,20 @@ impl JobRuntimeExecutor for NativeJobExecutor {
         let _ = std::fs::remove_file(&record);
         Ok(outcome)
     }
+}
+
+/// Run the job's process to its end and give what it wrote, or `None`
+/// when the worker lost the job's lease first (`corvid_runtime::held_lease`):
+/// the job is then another worker's, and this run's process is killed so
+/// the work is not done twice to the end.
+fn output_while_leased(command: Command, runtime: &Runtime) -> Option<std::io::Result<std::process::Output>> {
+    let mut command = tokio::process::Command::from(command);
+    // Dropping the wait kills the process.
+    command.kill_on_drop(true);
+    tokio::runtime::Handle::current().block_on(async {
+        tokio::select! {
+            output = command.output() => Some(output),
+            _ = runtime.job_lease_lost() => None,
+        }
+    })
 }

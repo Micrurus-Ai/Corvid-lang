@@ -34,6 +34,8 @@ pub use stream_answer::streamed_item;
 mod sampling;
 pub use provider_cache::IrCachePoint;
 pub use sampling::IrSampling;
+mod declared_type;
+pub use declared_type::{declared_type, declared_type_id};
 mod plain_variants;
 pub use plain_variants::has_plain_variants;
 mod type_names;
