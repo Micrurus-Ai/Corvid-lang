@@ -17,6 +17,13 @@ Like `asset_cache`, the module is written into each built server as text (`ANSWE
 
 **A decision made on the way.** "Signed in" means the request carries a sign-in, not that the sign-in is still good. An answer to a caller whose session has just ended is kept out of caches too. This costs nothing and cannot leak, and both servers can decide it from the request alone, the same way, without asking their session stores.
 
+**After Desktop's review.**
+- Every answer now names its request. A fixed file, the contract and the API document did not go through `complete`, so they had no id. The middleware now gives one to any answer without it.
+- The page stream script is marked as a fixed file, since it is the same for everyone.
+- The proposal now says that a run receipt and its reads are one caller's whoever asks.
+
+**Two tests hold one header on the built server alone for now.** `native_routes`' "Sent for approval" page and `a_run_receipt_is_given_alike_on_both_servers`' row "a stream's call with a key" are both answers to a signed-in caller. `corvid serve` does not mark either private yet, so for those rows each test asserts the private header on the built server and compares the rest of the answer. Desktop removes the exception when its half lands.
+
 **Found on the way.** Every answer of a built server carried `connection: close`, so each request opened a new connection. Behind a proxy that does not pool connections, that is a TLS handshake per request. It is fixed here (rule 5).
 
 ## Tested
@@ -33,6 +40,9 @@ Like `asset_cache`, the module is written into each built server as text (`ANSWE
   - `a_built_server_opens_no_cross_origin_access`;
   - `the_starter_board_serves_from_both_servers`;
   - `a_built_server_answers_approvals_for_a_program_that_holds_none`.
+
+- After the review fixes: `native_routes` 29 tests, `a_run_receipt_is_given_alike_on_both_servers`, `the_two_servers_send_the_same_headers` (the built server's test, which now asserts request ids on an asset, the API document and a JSON answer, and a compressed page script for a signed-in caller), `a_built_server_compiles_without_warnings`, `a_built_server_serves_assets` and `a_built_server_says_which_methods_a_path_allows`.
+- Before them, every both-servers and built-server test file: 49 of 50 passed, and the one that failed is the run receipt row above.
 
 ## Not tested
 

@@ -150,6 +150,8 @@ fn asked(state: &Path) -> Vec<(&'static str, &'static str, &'static str, Vec<(St
         ("an asset fetched signed in", "GET", "/assets/notice.txt", reviewer.clone()),
         ("an asset fetched signed in, compressed", "GET", "/assets/notice.txt", gzip(&reviewer)),
         ("a POST to an asset", "POST", "/assets/notice.txt", vec![]),
+        ("the API document", "GET", "/openapi.json", vec![]),
+        ("the page stream script, signed in and compressed", "GET", corvid_runtime::page_stream::SCRIPT_PATH, gzip(&reviewer)),
     ]
 }
 
@@ -216,6 +218,10 @@ fn a_built_server_decides_its_headers_by_the_shared_rule() {
     assert_eq!(header("an asset fetched signed in", "cache-control"), header("an asset", "cache-control"), "{answers:#?}");
     assert_eq!(header("a reviewer's approvals", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
     assert!(keeps_the_connection(port), "the connection stays open after an answer");
+    for what in ["an asset", "the API document", "a public JSON answer", "a signed-in page"] {
+        assert_eq!(header(what, "x-corvid-request-id").as_deref(), Some("(an id)"), "{what} names its request: {answers:#?}");
+    }
+    assert_eq!(header("the page stream script, signed in and compressed", "content-encoding").as_deref(), Some("gzip"), "the page script is the same for everyone: {answers:#?}");
     assert_eq!(status("a POST to an asset"), Some(405), "{answers:#?}");
     assert_eq!(header("a POST to an asset", "content-type").as_deref(), Some("application/json"), "{answers:#?}");
     assert!(header("a POST to an asset", "allow").is_some_and(|allow| allow.contains("GET")), "{answers:#?}");
