@@ -46,3 +46,57 @@ pub fn list(root: &Path) -> Result<Vec<(String, &'static str)>> {
     }
     Ok(assets)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::list;
+
+    fn project(files: &[&str]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+        for file in files {
+            std::fs::write(dir.path().join("assets").join(file), b"x").unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn each_file_is_listed_with_its_media_type() {
+        let dir = project(&["logo.png", "font.woff2"]);
+        let mut listed = list(dir.path()).unwrap();
+        listed.sort();
+        assert_eq!(listed, vec![("font.woff2".to_string(), "font/woff2"), ("logo.png".to_string(), "image/png")]);
+    }
+
+    #[test]
+    fn a_project_without_assets_lists_none() {
+        assert!(list(tempfile::tempdir().unwrap().path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_hidden_file_and_an_unknown_type_are_refused() {
+        assert!(list(project(&[".secret.png"]).path()).unwrap_err().to_string().contains("invalid public asset filename"));
+        assert!(list(project(&["page.html"]).path()).unwrap_err().to_string().contains("unsupported public asset type"));
+    }
+
+    #[test]
+    fn a_folder_inside_assets_is_refused() {
+        let dir = project(&[]);
+        std::fs::create_dir_all(dir.path().join("assets").join("nested")).unwrap();
+        assert!(list(dir.path()).unwrap_err().to_string().contains("expected a regular asset file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_could_lead_outside_the_project_is_refused() {
+        // A link as a file in `assets/`, and `assets/` itself as a link.
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.png"), b"x").unwrap();
+        let dir = project(&[]);
+        std::os::unix::fs::symlink(outside.path().join("secret.png"), dir.path().join("assets").join("secret.png")).unwrap();
+        assert!(list(dir.path()).unwrap_err().to_string().contains("expected a regular asset file"));
+        let linked = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), linked.path().join("assets")).unwrap();
+        assert!(list(linked.path()).unwrap_err().to_string().contains("expected a directory"));
+    }
+}
