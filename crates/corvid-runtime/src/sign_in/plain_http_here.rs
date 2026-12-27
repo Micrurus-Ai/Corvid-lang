@@ -20,7 +20,7 @@
 
 use std::net::SocketAddr;
 
-use super::dev_sign_in::is_this_computer;
+use super::dev::is_this_computer;
 
 /// What `corvid serve` prints when it leaves the mark off.
 pub const NOTE: &str = "corvid serve: this server is reached over plain HTTP on this computer, so its session cookie is not marked `Secure` (Safari returns a `Secure` cookie only over HTTPS). Behind HTTPS, set CORVID_PUBLIC_URL to the https address and the cookie is marked.";
