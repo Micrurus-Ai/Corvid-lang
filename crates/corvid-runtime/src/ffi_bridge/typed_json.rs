@@ -572,7 +572,7 @@ pub unsafe extern "C" fn corvid_runtime_call(
             // caller `202`, as an `approve` statement's does.
             let err = crate::ffi_bridge::approval_exports::answered_in_a_request(err);
             runtime.record_connector_call(&name, false);
-            crate::ffi_bridge::panic_if_replay_runtime_error(&format!("corvid: `{name}`"), &err);
+            crate::ffi_bridge::stop_if_replay_failed(&format!("corvid: `{name}`"), &err);
             let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
             crate::ffi_bridge::outage::fail_error_at(format!("corvid: `{name}`: {err}"), &err, &name, place);
             unsafe { payload.write(0) };

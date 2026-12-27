@@ -443,6 +443,26 @@ impl IoToolPolicy {
         Self { root }
     }
 
+    /// The policy a program runs under, by the one rule both engines
+    /// follow: `CORVID_IO_ROOT` when it is set (relative to the working
+    /// directory), otherwise the `[io] root` of the configuration file
+    /// `config` (relative to that file's folder), otherwise none, so
+    /// every call fails closed. `corvid run` and `corvid serve` pass the
+    /// project's `corvid.toml`; a built program passes the configuration
+    /// it carries.
+    pub fn from_environment_or_config(config: Option<(&Path, Option<&str>)>) -> Self {
+        if let Ok(env_root) = std::env::var("CORVID_IO_ROOT") {
+            let env_root = env_root.trim();
+            if !env_root.is_empty() {
+                return Self::new(Some(env_root), None);
+            }
+        }
+        match config {
+            Some((file, root)) => Self::new(root, file.parent()),
+            None => Self::unset(),
+        }
+    }
+
     /// Empty policy — no `[io] root` configured. Every call to
     /// `resolve` returns the missing-config error. Convenience
     /// for tests + the default Runtime construction path that

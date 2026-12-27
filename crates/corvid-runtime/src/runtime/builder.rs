@@ -411,6 +411,15 @@ impl RuntimeBuilder {
 
     pub fn build(self) -> Runtime {
         let mut model_catalog = self.model_catalog;
+        // The Python the program's calls run on, as the `corvid.toml` it runs
+        // with declares it: the same file the model catalog is read from, on
+        // the interpreter and in a built program alike. Read whether or not
+        // calls are installed yet: the interpreter may install them later
+        // (`install_python_calls`), and it is used only when one is made.
+        let python_library = crate::python_library::declared_in(
+            crate::python_library::config_file(configured_catalog_file(), self.model_catalog_file.as_deref(), self.model_catalog_root.as_deref())
+                .as_deref(),
+        );
         // Where the configuration lives is named, never discovered from the
         // working directory (config location CL-1): `CORVID_CONFIG` names a
         // file that must exist; otherwise the runner's own file or root.
@@ -583,6 +592,7 @@ impl RuntimeBuilder {
             connector_mode: self.connector_mode,
             connector_calls: std::sync::Arc::new(self.connector_calls),
             python_calls: std::sync::Arc::new(std::sync::RwLock::new(self.python_calls)),
+            python_library,
             connector_rate_state: std::sync::Arc::new(std::sync::Mutex::new(
                 std::collections::HashMap::new(),
             )),

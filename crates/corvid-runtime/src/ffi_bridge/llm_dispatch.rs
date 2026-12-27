@@ -53,7 +53,7 @@ pub(super) fn call_llm_structured(
     match resp {
         Ok(r) => Ok(r),
         Err(e) => {
-            panic_if_replay_runtime_error(
+            stop_if_replay_failed(
                 &format!("corvid prompt `{prompt_name}` (model `{model}`) replay failed"),
                 &e,
             );
