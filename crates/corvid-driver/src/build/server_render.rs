@@ -1569,7 +1569,7 @@ async fn handle_app(
         }}
     }}
     let matched = if ROUTES.is_empty() {{
-        if method != Method::GET {{
+        if method != Method::GET && method != Method::HEAD {{
             return method_not_allowed(state, &method_text, &path, &["GET"], request_id, started);
         }}
         None
@@ -1579,7 +1579,10 @@ async fn handle_app(
             return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started);
         }}
         let declared: Vec<&str> = candidates.iter().map(|(index, _)| ROUTES[*index].0).collect();
-        match candidates.into_iter().find(|(index, _)| ROUTES[*index].0 == method.as_str()) {{
+        // A `GET` route answers `HEAD` too, as `corvid serve`'s does: the
+        // handler runs and the answer goes back without its body.
+        let answers = |declared: &str| declared == method.as_str() || (method == Method::HEAD && declared == "GET");
+        match candidates.into_iter().find(|(index, _)| answers(ROUTES[*index].0)) {{
             Some(matched) => Some(matched),
             None => return method_not_allowed(state, &method_text, &path, &declared, request_id, started),
         }}

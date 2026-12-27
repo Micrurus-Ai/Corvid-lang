@@ -279,6 +279,13 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let runtime_call_id = module
         .declare_function("corvid_runtime_call", Linkage::Import, &runtime_call_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare runtime_call: {e}"), Span::new(0, 0)))?;
+    // corvid_db_call(name, args, count, plan, plan_len, typeinfos, payload,
+    // handle, reversible, place, place_len) -> tag: a `std:db` call, with
+    // `corvid_runtime_call`'s contract and the handle object passed apart
+    // (null for `db_open`), never as JSON.
+    let db_call_id = module
+        .declare_function("corvid_db_call", Linkage::Import, &runtime_call_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare db_call: {e}"), Span::new(0, 0)))?;
     // corvid_table_get(table, args, arg_count, plan, plan_len, typeinfos,
     // payload) -> tag: one row read by its key, decoded by the runtime.
     let mut table_get_sig = module.make_signature();
@@ -452,6 +459,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let tensor_typeinfo = module
         .declare_data("corvid_typeinfo_Tensor", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare Tensor typeinfo: {e}"), Span::new(0, 0)))?;
+    // std:db in a built program — the runtime's `DbHandle` object.
+    let db_handle_typeinfo = module
+        .declare_data("corvid_typeinfo_DbHandle", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare DbHandle typeinfo: {e}"), Span::new(0, 0)))?;
     // Native streamed prompts NS-2 — the runtime's `Stream` object.
     let stream_typeinfo = module
         .declare_data("corvid_typeinfo_Stream", Linkage::Import, false, false)
@@ -803,6 +814,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let secret_eq = module
         .declare_function("corvid_secret_eq", Linkage::Import, &secret_eq_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare secret_eq: {e}"), Span::new(0, 0)))?;
+    // `a == b` on two database handles: whether they hold one connection.
+    let db_handle_eq = module
+        .declare_function("corvid_db_handle_eq", Linkage::Import, &secret_eq_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare db_handle_eq: {e}"), Span::new(0, 0)))?;
 
     let runtime_shutdown_sig = module.make_signature();
     let runtime_shutdown_id = module
@@ -1371,6 +1386,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         action_answered,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
+        db_call: db_call_id,
         register_tables: register_tables_id,
         table_get: table_get_id,
         table_insert: table_insert_id,
@@ -1405,6 +1421,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         outage_flag,
         runtime_may_hold,
         tensor_typeinfo,
+        db_handle_typeinfo,
         stream_typeinfo,
         prompt_stream_open: prompt_stream_open_id,
         stream_next: stream_next_id,
@@ -1445,6 +1462,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         draw: draw_id,
         traces_declaration: None,
         secret_eq,
+        db_handle_eq,
         int_to_string,
         float_to_string,
         float_min,

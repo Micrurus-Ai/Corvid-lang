@@ -558,10 +558,9 @@ pub(crate) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             "`TraceId` - `replay` expressions are not compiled to native code yet; use the interpreter (`corvid run --target interpreter`)",
             span,
         )),
-        Type::DbHandle => Err(CodegenError::not_supported(
-            "`DbHandle` - the executing SQLite surface (`db_open` / `db_query` / `db_execute` from std/db.cor) runs on the interpreter only: a database handle is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
-            span,
-        )),
+        // std:db in a built program — the runtime's reference-counted
+        // handle object.
+        Type::DbHandle => Ok(I64),
         Type::JsonValue => Err(CodegenError::not_supported(
             "`JsonValue` - the executing JSON surface (`json_parse` / `json_get_*` from std/json.cor) runs on the interpreter only: a JSON value is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
             span,

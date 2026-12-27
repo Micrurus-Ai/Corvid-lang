@@ -49,20 +49,31 @@ mod python_host {
         };
         let mut child = command.spawn().map_err(|error| format!("this server cannot start: its Python host did not start: {error}"))?;
         // The host's first line holds the token. It is read here and kept
-        // only in the environment runners inherit; it is never printed, and
-        // the host's output is read for nothing else.
+        // only in the environment runners inherit; it is never printed.
         let mut line = String::new();
-        let read = child.stdout.take().map(|out| std::io::BufReader::new(out).read_line(&mut line));
+        let mut output = child.stdout.take().map(std::io::BufReader::new);
+        let read = output.as_mut().map(|out| out.read_line(&mut line));
         let Some((address, token)) = line.trim().split_once(' ').filter(|_| matches!(read, Some(Ok(n)) if n > 0)) else {
             let _ = child.kill();
             let out = child.wait_with_output().map(|out| String::from_utf8_lossy(&out.stderr).trim().to_string()).unwrap_or_default();
             return Err(if out.is_empty() { "this server cannot start: its Python host stopped before it listened".to_string() } else { out });
         };
         let (address, token) = (address.to_string(), token.to_string());
-        // The host's error stream is read and dropped, so a full pipe never
-        // stops it; it never carries a request's text.
-        if let Some(err) = child.stderr.take() {
-            std::thread::spawn(move || for _ in std::io::BufReader::new(err).lines() {});
+        // What Python prints after that line reaches the server's own
+        // output, and what it writes to its error stream the server's error
+        // stream, as under `corvid serve`, where Python runs inside the
+        // server. Both are passed on as they come, so a full pipe never
+        // stops the host, and the host's output stays open: closed, a
+        // `print()` in Python would fail the call it was in.
+        if let Some(mut out) = output {
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut out, &mut std::io::stdout());
+            });
+        }
+        if let Some(mut err) = child.stderr.take() {
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut err, &mut std::io::stderr());
+            });
         }
         *INPUT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = child.stdin.take();
         Ok((child, address, token))
