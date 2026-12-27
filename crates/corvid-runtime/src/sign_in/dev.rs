@@ -174,19 +174,16 @@ pub fn page(ctx: &AuthContext, next: Option<&str>, host: Option<&str>, origin: O
             format!("<label>Tenant <select name=\"tenant\">{options}</select></label>")
         }
     };
-    let mut page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Development sign-in</title>\
-</head><body><main>\
-<h1>Development sign-in</h1>\
+    let main = format!(
+        "<h1>Development sign-in</h1>\
 <p><strong>This page signs you in as anyone, with any role. It is served only by a server started with <code>--dev-sign-in</code>, and only on this computer.</strong> Apart from real sign-ins, {kept}.</p>\
 <form method=\"post\" action=\"{DEV_SIGN_IN_PATH}\">\
 <label>Name <input name=\"name\" value=\"dev\" required maxlength=\"40\" pattern=\"[A-Za-z0-9_.\\-]+\" autofocus></label>\
 <fieldset><legend>Roles</legend>{role_rows}</fieldset>{tenant}\
 <p><button type=\"submit\">Sign in</button></p></form>\
-<p><small>Sign in under another name to be a second person, for example to review an approval you asked for.</small></p>\
-</main></body></html>"
+<p><small>Sign in under another name to be a second person, for example to review an approval you asked for.</small></p>"
     );
-    crate::page_look::with_look(&mut page);
+    let page = crate::page_look::built_in_page("Development sign-in", &main);
     SignInAnswer {
         status: 200,
         location: None,

@@ -151,10 +151,7 @@ pub fn sign_in(ways: &[String], loading_a_page: bool, next: Option<&str>) -> Opt
                     format!("<p><a href=\"{}\">{}</a></p>", escape(&with_next(way)), escape(&label))
                 })
                 .collect();
-            let mut page = format!(
-                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Sign in</title></head><body><main><h1>Sign in</h1><p>You need to sign in to do that.</p>{links}</main></body></html>"
-            );
-            crate::page_look::with_look(&mut page);
+            let page = crate::page_look::built_in_page("Sign in", &format!("<h1>Sign in</h1><p>You need to sign in to do that.</p>{links}"));
             Some(BrowserAnswer { status: 401, location: None, page: Some(page) })
         }
     }
@@ -176,13 +173,7 @@ fn page_with_a_note(heading: &str, detail: &str, steps: &[(String, String)], bac
     let steps: String = steps.iter().map(|(to, words)| format!("<p><a href=\"{}\">{}</a></p>", escape(to), escape(words))).collect();
     let back = back.map(|to| format!("<p><a href=\"{}\">Back</a></p>", escape(to))).unwrap_or_default();
     let note = note.map(|note| format!("<details><summary>For the app's developer</summary><p>{}</p></details>", escape(note))).unwrap_or_default();
-    let mut page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p>{steps}{back}{note}</main></body></html>",
-        h = escape(heading),
-        d = escape(detail),
-    );
-    crate::page_look::with_look(&mut page);
-    page
+    crate::page_look::built_in_page(heading, &format!("<h1>{h}</h1><p>{d}</p>{steps}{back}{note}", h = escape(heading), d = escape(detail)))
 }
 
 /// The start of a refused field's `id`, followed by the field's name: what
@@ -591,16 +582,23 @@ mod tests {
     /// Every page the server writes in its own words says they are
     /// English, so a screen reader reads them in the right voice. Before,
     /// none of them said, and a reader fell back to its own language.
+    /// Each says its viewport too, so a phone draws it at its own width: a
+    /// tester found none of them did (readiness items 234 and 705).
     #[test]
-    fn every_page_the_server_writes_itself_says_its_language() {
+    fn every_page_the_server_writes_itself_says_its_language_and_its_viewport() {
         let ways = ["/auth/google/login".to_string(), "/auth/github/login".to_string()];
         let pages = [
             sign_in(&ways, false, None).and_then(|answer| answer.page).expect("a sign-in page"),
             page_with_steps("Not found", "Nothing is here.", &[], Some("/")),
             refused_form_page("Place", "<form></form>", &[("sku".to_string(), "Sku: Use the format SKU-123456".to_string())], "/"),
+            approval_page(&serde_json::json!({"action": "write_off", "status": "pending"}), true),
+            action_form(202, || serde_json::json!({"poll": "/__approvals/a-1"}), false, "write_off", "/".to_string(), &ActionFacts::default()).page.expect("a page"),
+            action_form(409, || serde_json::json!({"tag": "err", "err": "Taken"}), true, "hold", "/".to_string(), &ActionFacts::default()).page.expect("a page"),
+            failure_page(404, &serde_json::json!({"error": "not_found"}), true, &[], Some("/"), None),
         ];
         for page in pages {
             assert!(page.starts_with("<!doctype html><html lang=\"en\">"), "{page}");
+            assert!(page.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"), "{page}");
         }
     }
 

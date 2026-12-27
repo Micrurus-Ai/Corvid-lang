@@ -14,6 +14,33 @@ pub const LOOK_PATH: &str = "/target/wasm/page-look.css";
 /// The element that links a page to the stylesheet.
 pub const LOOK_LINK: &str = r#"<link rel="stylesheet" data-corvid-look href="/target/wasm/page-look.css">"#;
 
+/// How every page Corvid writes begins its head: the character set, and
+/// the viewport, so a phone draws the page at its own width and not as a
+/// desk's page made small. A page Corvid writes itself ([`built_in_page`])
+/// and a part of a page sent as a page (`crate::page_part`) both begin with
+/// it; `ui.page` in `std/ui.cor` writes the same two elements, held equal
+/// by `ui_page_begins_its_head_as_a_built_in_page_does`.
+pub const HEAD_START: &str = "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+
+/// A page Corvid writes itself, in its own words: the sign-in pages, the
+/// approver's pages, a refused form, a failure. `title` is text and is
+/// escaped here; `main` is markup, already escaped by its writer.
+///
+/// The one place such a page's head is written, so none can leave out the
+/// viewport or the language. The words of these pages are English, and the
+/// page says so.
+pub fn built_in_page(title: &str, main: &str) -> String {
+    built_in_page_with(title, "<main>", main)
+}
+/// [`built_in_page`] whose `main` element is opened as `main_open` (`<main
+/// data-…>`), for a page a script tells apart by a mark on it.
+pub fn built_in_page_with(title: &str, main_open: &str, main: &str) -> String {
+    let title = title.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
+    let mut page = format!("<!doctype html><html lang=\"en\"><head>{HEAD_START}<title>{title}</title></head><body>{main_open}{main}</main></body></html>");
+    with_look(&mut page);
+    page
+}
+
 /// Whether a page brings styling of its own: a `style` element anywhere,
 /// or a stylesheet it links. Its author has taken the look over. Both are
 /// read as a browser reads the page's tags (`crate::page_tags`): in any
@@ -138,6 +165,30 @@ mod tests {
     fn the_link_names_the_address_the_stylesheet_is_sent_at() {
         assert!(LOOK_LINK.contains(&format!("href=\"{LOOK_PATH}\"")), "{LOOK_LINK}");
         assert!(LOOK_PATH.ends_with(&format!("/{LOOK_NAME}")), "{LOOK_PATH}");
+    }
+
+    /// A phone draws a page with no viewport as a desk's page made small.
+    /// Seven pages were each written by a `format!` of their own and had
+    /// none; every one is now written here.
+    #[test]
+    fn a_built_in_page_says_its_language_its_viewport_and_its_title() {
+        let page = built_in_page("Fish & <chips>", "<h1>Fish &amp; chips</h1>");
+        assert!(page.starts_with(&format!("<!doctype html><html lang=\"en\"><head>{HEAD_START}<title>Fish &amp; &lt;chips&gt;</title>")), "{page}");
+        assert!(page.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"), "{page}");
+        assert!(page.contains(LOOK_LINK), "{page}");
+        assert!(page.ends_with("<h1>Fish &amp; chips</h1></main></body></html>"), "{page}");
+        let marked = built_in_page_with("Done", "<main data-mark>", "<p>x</p>");
+        assert!(marked.contains("<body><main data-mark>"), "{marked}");
+    }
+
+    /// `ui.page` is Corvid source and cannot call [`built_in_page`], so it
+    /// writes the head's first two elements itself. This holds the copies
+    /// equal: a page from `ui.page` and a page Corvid writes begin alike.
+    #[test]
+    fn ui_page_begins_its_head_as_a_built_in_page_does() {
+        let ui = include_str!("../../../std/ui.cor");
+        let as_corvid_writes_it = format!("<head>{}<title>", HEAD_START.replace('"', "\\\""));
+        assert!(ui.contains(&as_corvid_writes_it), "std/ui.cor's `document_page` no longer begins its head with {HEAD_START}");
     }
 
     fn finished(page: &str) -> String {
