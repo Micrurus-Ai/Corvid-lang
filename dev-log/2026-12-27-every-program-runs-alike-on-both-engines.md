@@ -73,10 +73,11 @@ Each defect is a `- [ ]` item on the backend and AI roadmap. Those in `corvid-co
 - `scripts/test_both_engines.py`, 11 tests, no program run: what counts as a difference and its words; a trace compared without times, ids, paths and moments; a stop read without each engine's prefix; a new entry, a stale line and a changed reason each fail; the book's programs are the ones the book's check yields; an example is laid out at its own depth with `std/` beside it.
 - `scripts/test_book_runs.py` (5), `scripts/test_launch_check.py` (44) and `scripts/test_merge_queue_checks.py` (5) pass after the refactor and the new job.
 - The `split` sentence: `tests/both_engines/programs/empty_separator.cor` was in `known_differences.txt` with the two old sentences when run with a `corvid` built before the fix, and is in `no_answer.txt` with the one sentence when run with this branch's.
+- `string_search_split_and_replace_agree_across_targets` (`corvid-cli`) and `split_with_empty_separator_traps` (`corvid-driver`) pass on Linux with the fix.
 
 ## Not tested
 
-- `string_search_split_and_replace_agree_across_targets` (`corvid-cli`) and `split_with_empty_separator_traps` (`corvid-driver`) were not run on this machine when this was written: the shared build was held by other sessions. CI runs both; the pull request says what they did.
+- The `corvid-cli` test was not run before the fix to see it fail. That it would have is known from the check: before the fix the interpreter's stop did not hold the sentence the test now asks both engines for.
 - The rest of the workspace's tests, locally. CI runs them.
 - macOS and Windows: the check has run on Linux only.
 - A library build (`--target=cdylib`) that splits on an empty separator: the held error now carries the new sentence, by the same call as before; no test runs it.

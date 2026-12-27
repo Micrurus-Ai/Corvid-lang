@@ -31,7 +31,7 @@ Two slices. Each ships alone.
 - `tests/corpus`;
 - `tests/both_engines/programs/`, twelve programs written for this check: nine that stop on purpose (a division by zero, an overflow, an index past the end, a missing map key, a value outside its rule, calls nested too deep), and three that print many values of text, numbers, lists and maps, on input that is not ASCII, negative, or at the ends of `Int`. These are the operations each engine has its own code for.
 
-Each program is run with `corvid run --target interp` and `corvid run --target native`, offline, with the stand-in model the book uses (`CORVID_TEST_MOCK_LLM`). Each engine gets its own fresh copy of the project, so a row one engine wrote is not there for the other. `--target native` asks the native scan, builds the program once and runs the binary.
+Each program is run with `corvid run --target interp` and `corvid run --target native`, offline, with the stand-in model the book uses (`CORVID_TEST_MOCK_LLM`). Each engine gets its own fresh copy of the project, so a row one engine wrote is not there for the other. `--target native` asks the native scan, builds the program once and runs the binary. A program with a connector is run with `--mode mock`, the mode an offline run can choose; native code refuses that mode by name, so those programs are refusals.
 
 It compares:
 
