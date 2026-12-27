@@ -76,10 +76,12 @@ fn the_contract_declares_a_chunk_and_native_code_holds_it_as_a_record() {
     let chunk = contract.types.iter().find(|ty| ty.name == "TextChunk").expect("the contract declares TextChunk");
     let fields: Vec<(&str, &str)> = chunk.fields.iter().map(|f| (f.name.as_str(), f.type_name.as_str())).collect();
     assert_eq!(fields, [("text", "String"), ("start", "Int"), ("end", "Int")]);
-    // Native code rewrites a chunk as an ordinary record before lowering,
-    // so a program that cuts text compiles natively.
-    assert!(corvid_codegen_cl::is_native_value_type_for(&corvid_types::Type::TextChunk, corvid_codegen_cl::NativeTypeQuestion::Program));
-    assert!(!corvid_codegen_cl::is_native_value_type_for(&corvid_types::Type::TextChunk, corvid_codegen_cl::NativeTypeQuestion::Lowering));
+    // Native code rewrites a chunk as an ordinary record before the check
+    // of what it runs reads the program, so a program that cuts text
+    // compiles natively.
+    let program = "agent cut(text: String) -> List<TextChunk>:\n    return text.chunks(4)\n";
+    let ir = corvid_driver::compile_to_ir(program).unwrap_or_else(|d| panic!("{d:#?}"));
+    corvid_driver::native_ability(&ir).expect("a program that cuts text is native");
 }
 
 /// The pattern the retrieval reference shows: a document cut into chunks,
