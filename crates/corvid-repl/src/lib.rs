@@ -2076,6 +2076,24 @@ fn collect_turn_locals(
                     }
                 }
             }
+            // Each name a destructuring statement binds, with the type
+            // the checker gave it, as a plain binding is kept.
+            IrStmt::Destructure { bindings, .. } => {
+                for binding in bindings {
+                    if Some(binding.name.as_str()) == result_name || !seen_names.insert(binding.name.clone()) {
+                        continue;
+                    }
+                    if let Some(value) = env.lookup(binding.local_id) {
+                        committed.push(StoredLocal {
+                            name: binding.name.clone(),
+                            ty: binding.ty.clone(),
+                            ty_source: String::new(),
+                            value,
+                            source: None,
+                        });
+                    }
+                }
+            }
             IrStmt::If {
                 then_block,
                 else_block,
@@ -2175,19 +2193,42 @@ mod tests {
 
     #[test]
     fn persists_values_across_turns() {
-        let input = Cursor::new(
-            "\
-type Point:\n\
-    x: Int\n\
-    y: Int\n\
-\n\
-p = Point(1, 2)\n\
-p.x\n",
-        );
+        // Each line is its own literal: a `\` line continuation would eat
+        // the field lines' indentation, and the type would not declare.
+        let input = Cursor::new(concat!(
+            "type Point:\n",
+            "    x: Int\n",
+            "    y: Int\n",
+            "\n",
+            "p = Point(17, 2)\n",
+            "p.x\n",
+        ));
         let mut output = Vec::new();
         Repl::run(input, &mut output).expect("repl run succeeds");
         let text = String::from_utf8(output).expect("valid utf8");
-        assert!(text.contains("2"), "missing expression result in: {text}");
+        assert!(text.contains("17"), "missing expression result in: {text}");
+        assert!(!text.to_lowercase().contains("error"), "no error: {text}");
+    }
+
+    /// The names a destructuring turn binds are kept for the turns after
+    /// it, as a plain binding's are, renamed ones under their new name.
+    /// They were once dropped at the end of the turn, so the next line
+    /// could not find them.
+    #[test]
+    fn destructured_names_persist_across_turns() {
+        let input = Cursor::new(concat!(
+            "type Point:\n",
+            "    x: Int\n",
+            "    y: Int\n",
+            "\n",
+            "Point { x, y: down } = Point(40, 2)\n",
+            "x + down\n",
+        ));
+        let mut output = Vec::new();
+        Repl::run(input, &mut output).expect("repl run succeeds");
+        let text = String::from_utf8(output).expect("valid utf8");
+        assert!(text.contains("42"), "the destructured names reach the next turn: {text}");
+        assert!(!text.to_lowercase().contains("error"), "no error: {text}");
     }
 
     /// `:quit`, `:q` and `:exit` leave the REPL outside a replay; they once

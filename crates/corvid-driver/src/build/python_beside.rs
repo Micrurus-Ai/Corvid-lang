@@ -32,14 +32,6 @@ use std::path::{Path, PathBuf};
 use corvid_runtime::python_calls::{check_project_files, python_calls_from_json, python_calls_json, ProjectFile};
 use corvid_types::{CorvidConfig, PythonLibrary};
 
-/// The setting a built server starts its route runner with, once before it
-/// listens, to have it run the Python start check: the runner exits 0, or 1
-/// with the refusal on its error stream.
-// The runner reads `corvid_runtime::ffi_bridge::PYTHON_CHECK_ENV`, which
-// arrives with native Python calls on their own branch. When that merges,
-// this name is replaced by that constant, so there is one copy.
-pub(crate) const PYTHON_CHECK_ENV: &str = "CORVID_PYTHON_CHECK";
-
 /// What a built program that calls Python needs on the machine it runs on:
 /// the one list. `corvid build` prints it, and a deployment's packaging
 /// reads the same list, so what is printed and what is installed are not
@@ -93,10 +85,10 @@ pub(crate) struct PythonBuild {
     pub needs: PythonNeeds,
     /// The program's Python calls in the form a built binary embeds
     /// (`python_calls_json`), written from the same folder the files are
-    /// placed from.
-    // Read once native code embeds the calls; until then the driver still
-    // refuses a program that imports Python before it builds.
-    #[allow(dead_code)]
+    /// placed from: the project the code generator writes them from too
+    /// (`IrFile::sources`), so what is placed and what is embedded agree.
+    // The build reads the needs from it; the tests hold it to the placed files.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub embedded: String,
     /// The folder the project's Python files are written from.
     project: PathBuf,
@@ -160,6 +152,38 @@ impl PythonBuild {
         copy(&self.plugin, &plugin).map_err(|error| anyhow::anyhow!("place the Python plugin `{}` in `{}`: {error}", self.plugin.display(), lib.display()))?;
         Ok(PlacedPython { files, plugin })
     }
+}
+
+/// Place the Python of the program in `source_path` beside `binary`, by the
+/// one placement a build uses: `corvid build` places it after it compiles,
+/// and `corvid run --target native` before every start of its cached
+/// binary, so the two layouts cannot differ. Nothing for a program that
+/// imports no Python.
+pub(crate) fn place_python_beside(source_path: &Path, ir: &corvid_ir::IrFile, binary: &Path) -> anyhow::Result<Option<PlacedPython>> {
+    let config = crate::load_corvid_config_for(source_path);
+    match PythonBuild::of(source_path, ir, config.as_ref(), installed_plugin)? {
+        Some(python) => python.place(binary).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Why the program cannot run as native code here: it imports Python and
+/// its `corvid.toml` declares no `[python] library`, in the words `corvid
+/// build` refuses it with. `None` when it imports no Python or declares one.
+pub(crate) fn undeclared_python(ir: &corvid_ir::IrFile, config: Option<&CorvidConfig>) -> Option<String> {
+    if !ir.tools.iter().any(|tool| tool.python.is_some()) {
+        return None;
+    }
+    corvid_types::python_library(config).err()
+}
+
+/// A short digest of the Python calls the program's binary embeds, with
+/// each project file's checksum, or `None` when it imports no Python. A
+/// cached binary is keyed by it, so a changed Python file builds anew.
+pub(crate) fn python_calls_fingerprint(source_path: &Path, ir: &corvid_ir::IrFile) -> Option<String> {
+    let project = crate::python_project_root(source_path);
+    let embedded = python_calls_json(ir, &project).ok()??;
+    Some(corvid_runtime::python_calls::sha256_hex(embedded.as_bytes())[..16].to_string())
 }
 
 /// Where a build placed a program's Python.
@@ -310,7 +334,7 @@ mod tests {
         };
         let source = render(true);
         assert!(source.contains("const CHECKS_PYTHON: bool = true;"));
-        assert!(source.contains(&format!("const PYTHON_CHECK_ENV: &str = {PYTHON_CHECK_ENV:?};")));
+        assert!(source.contains(&format!("const PYTHON_CHECK_ENV: &str = {:?};", corvid_runtime::ffi_bridge::PYTHON_CHECK_ENV)));
         let check = source.find("if let Err(error) = check_python()").expect("the server checks Python at start");
         let host = source.find("if let Err(error) = python_host::start()").expect("the server starts its Python host at start");
         let bind = source.find("TcpListener::bind(&address)").expect("the server binds its address");

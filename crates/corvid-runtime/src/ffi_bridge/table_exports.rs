@@ -381,7 +381,7 @@ unsafe fn table_write(
     let answer = match answer {
         Ok(answer) => answer,
         Err(err) => {
-            super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
+            super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
             unsafe { payload.write(0) };
             return 0;
@@ -484,7 +484,7 @@ pub unsafe extern "C" fn corvid_table_get(
     let answer = match answer {
         Ok(answer) => answer,
         Err(err) => {
-            super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
+            super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
             unsafe { payload.write(0) };
             return 0;
@@ -543,7 +543,7 @@ pub unsafe extern "C" fn corvid_table_query(
         Ok(answer) => answer,
         // A database that fails is an outage, as for every table call.
         Err(AggregateFailure::Database(err)) => {
-            super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
+            super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
             unsafe { payload.write(0) };
             return 0;

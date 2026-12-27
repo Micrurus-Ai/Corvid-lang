@@ -76,7 +76,7 @@ pub unsafe extern "C" fn corvid_atomic_begin(database: CorvidString) {
     match begun {
         Ok(transaction) => OPEN.with(|open| *open.borrow_mut() = Some(Arc::new(transaction))),
         Err(err) => {
-            super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
+            super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
             super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
         }
     }
@@ -98,7 +98,7 @@ pub extern "C" fn corvid_atomic_commit() {
     let committed = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.table_commit(transaction).await });
     if let Err(err) = committed {
         let call = format!("table:{database}.commit");
-        super::panic_if_replay_runtime_error(&format!("corvid: `{call}`"), &err);
+        super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);
         super::outage::fail_error(format!("corvid: `{call}`: {err}"), &err, &call);
     }
 }

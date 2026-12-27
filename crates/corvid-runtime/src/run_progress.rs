@@ -54,11 +54,14 @@ pub struct GroupParent {
 }
 
 /// The state of a whole run, as a snapshot reports it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunState {
     Running,
     Succeeded,
+    /// The action answered with one of the errors it declares: it did what
+    /// it was written to do, and did not do the work asked. Not a failure.
+    Returned,
+    /// The run did not answer: a fault, a passed limit, a provider down.
     Failed,
     Cancelled,
 }
@@ -66,6 +69,35 @@ pub enum RunState {
 impl RunState {
     pub fn is_terminal(self) -> bool {
         self != RunState::Running
+    }
+
+    /// The word a run's state is read as, in `GET /runs/<run>`, its
+    /// progress stream and a durable run's stored record. The one place
+    /// the words are written: a snapshot serializes through it, `corvid
+    /// serve` stores and reads a durable run's end by it, and a built
+    /// server's run module calls it rather than repeat a word.
+    pub fn word(self) -> &'static str {
+        match self {
+            RunState::Running => "running",
+            RunState::Succeeded => "succeeded",
+            RunState::Returned => "returned",
+            RunState::Failed => "failed",
+            RunState::Cancelled => "cancelled",
+        }
+    }
+
+    /// The ended state a stored word names, read exactly as it was written:
+    /// a record from before `returned` existed says `failed` for a returned
+    /// error, and is read `failed`, never guessed at. A word no release
+    /// wrote is `None`.
+    pub fn ended_from_word(word: &str) -> Option<Self> {
+        [RunState::Succeeded, RunState::Returned, RunState::Failed, RunState::Cancelled].into_iter().find(|state| state.word() == word)
+    }
+}
+
+impl Serialize for RunState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.word())
     }
 }
 
@@ -396,5 +428,22 @@ mod tests {
         assert_eq!(json["state"], "succeeded");
         assert_eq!(json["groups"][0]["completed"], 1);
         assert!(json.get("id").is_none(), "the event id travels as the SSE id, not in the data");
+    }
+
+    #[test]
+    fn a_run_state_is_read_and_written_in_one_set_of_words() {
+        for (state, word) in [
+            (RunState::Running, "running"),
+            (RunState::Succeeded, "succeeded"),
+            (RunState::Returned, "returned"),
+            (RunState::Failed, "failed"),
+            (RunState::Cancelled, "cancelled"),
+        ] {
+            assert_eq!(state.word(), word);
+            assert_eq!(serde_json::to_value(state).unwrap(), serde_json::json!(word), "a snapshot says the same word");
+            let ended = (state != RunState::Running).then_some(state);
+            assert_eq!(RunState::ended_from_word(word), ended, "{word} reads back as written");
+        }
+        assert_eq!(RunState::ended_from_word("errored"), None);
     }
 }

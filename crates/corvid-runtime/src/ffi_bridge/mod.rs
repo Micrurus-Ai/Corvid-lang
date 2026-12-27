@@ -266,7 +266,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
             }
         },
         Err(e) => {
-            panic_if_replay_runtime_error(
+            stop_if_replay_failed(
                 &format!("corvid_tool_call_sync_int: tool `{name}` failed"),
                 &e,
             );
@@ -282,14 +282,19 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
 // consumed by compile-time-generated code.
 // ------------------------------------------------------------
 
-pub(crate) fn panic_if_replay_runtime_error(context: &str, err: &RuntimeError) {
+/// Stops the program when `err` is a replay that cannot go on (a trace
+/// that does not load, a divergence, a mutation that does not fit),
+/// through the same failure path as every other native failure: the
+/// message on standard error and the failure exit. A panic here would
+/// cross the C boundary and abort with the toolchain's own line.
+pub(crate) fn stop_if_replay_failed(context: &str, err: &RuntimeError) {
     if matches!(
         err,
         RuntimeError::ReplayTraceLoad { .. }
             | RuntimeError::ReplayDivergence(_)
             | RuntimeError::InvalidReplayMutation { .. }
     ) {
-        panic!("{context}: {err}");
+        outage::stop_program(&format!("{context}: {err}"), None);
     }
 }
 

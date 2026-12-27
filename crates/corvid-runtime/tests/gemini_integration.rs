@@ -91,6 +91,7 @@ async fn a_failed_send_does_not_print_the_key() {
     drop(closed);
     let adapter = GeminiAdapter::new("fake-gemini-key-for-a-test").with_base_url(base);
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "judge".into(),

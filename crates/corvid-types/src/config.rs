@@ -113,12 +113,19 @@ impl std::fmt::Display for PythonLibrary {
 /// author may never see, so it is never picked by default: a build of a
 /// program that imports Python stops until the line is written.
 /// `corvid run` and `corvid serve` do not ask for it; they use the Python
-/// on the developer's own machine.
+/// on the developer's own machine, or the one the line names when it is
+/// written.
 pub fn python_library(config: Option<&CorvidConfig>) -> Result<PythonLibrary, String> {
+    declared_python_library(config.and_then(|config| config.python.library.as_deref()))
+}
+
+/// [`python_library`], from the `[python] library` value alone: the runtime
+/// reads it from the `corvid.toml` a program runs with, on both engines.
+pub fn declared_python_library(declared: Option<&str>) -> Result<PythonLibrary, String> {
     const HOW: &str = "write `library = \"found\"` under `[python]` in `corvid.toml` to use the first Python 3 found where \
                        the program starts, as `corvid run` does, or `library = \"<path>\"` to name one Python's shared \
                        library, such as `/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0`";
-    match config.and_then(|config| config.python.library.as_deref()) {
+    match declared {
         None => Err(format!(
             "Python library required: this program imports Python, and a built program runs the Python its \
              `corvid.toml` declares; {HOW}"

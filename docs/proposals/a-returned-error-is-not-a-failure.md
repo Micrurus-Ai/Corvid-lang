@@ -66,6 +66,8 @@ A run started with `Prefer: respond-async` has its own `state` (`GET /runs/<run>
 
 `docs/reference/action-runs.md` says the run's state is still `failed` until then.
 
+**Built** as readiness item 615 (`dev-log/2026-12-26-a-run-that-returned-an-error-says-so.md`): `RunState::Returned`, its word from `RunState::word` and read back by `RunState::ended_from_word`, both in `run_progress.rs`; `corvid serve`'s half and the built server's half land in the one pull request. A durable run stored before then says `failed` and is read as written.
+
 ## Out of scope
 
 - The case's own HTTP status (340, #1409).

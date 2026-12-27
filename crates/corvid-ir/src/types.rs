@@ -1142,11 +1142,10 @@ pub enum IrStmt {
     /// Destructuring binding: `Decision { refund, .. } = value`. The
     /// pattern is irrefutable (the checker holds it to names, `_`,
     /// `name @ pattern` and record patterns of those), so each name it
-    /// binds is a path of field reads from the value. The interpreter
-    /// binds `pattern` through the pattern machinery `match` uses; native
-    /// code reads `bindings`, which carry the checker's types.
+    /// binds is a path of field reads from the value. Both engines bind
+    /// the names from `bindings`, which carry the checker's types, so
+    /// the interpreter and native code read one statement the same way.
     Destructure {
-        pattern: IrPattern,
         value: IrExpr,
         bindings: Vec<IrDestructureBinding>,
         span: Span,

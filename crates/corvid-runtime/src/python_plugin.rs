@@ -6,9 +6,12 @@
 //!
 //! On Linux and macOS, Python's shared library is opened first with global
 //! symbol visibility, so the plugin's `Py*` symbols resolve against it. It
-//! is found through `CORVID_PYTHON_LIBRARY`, then the library `python3`
-//! reports, then the usual `libpython3.N` names. On Windows the plugin
-//! links `python3.dll`, the stable-ABI library every Python 3 installs.
+//! is found through `CORVID_PYTHON_LIBRARY`, then the library the program's
+//! `corvid.toml` declares (`[python] library`, [`declare_library`]), and
+//! only when neither names one, the library `python3` reports, then the
+//! usual `libpython3.N` names. On Windows the plugin links `python3.dll`,
+//! the stable-ABI library every Python 3 installs; a named one is opened by
+//! its whole path first.
 //! The plugin is found through `CORVID_PYTHON_PLUGIN`, then the binary's
 //! `../lib/`, then beside the binary.
 
@@ -96,11 +99,30 @@ fn cargo_profile_dir(exe: &std::path::Path) -> Option<PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
+/// The Python library the program's `corvid.toml` declares
+/// (`[python] library = "<path>"`), handed over before Python is opened.
+static DECLARED_LIBRARY: OnceLock<PathBuf> = OnceLock::new();
+
+/// Open `path`, and no other Python, when Python is first opened: the
+/// library the program's `corvid.toml` declares (`crate::python_library`).
+/// One program runs in a process, so the first declaration holds;
+/// `CORVID_PYTHON_LIBRARY`, set where the program runs, still overrides it.
+pub(crate) fn declare_library(path: PathBuf) {
+    let _ = DECLARED_LIBRARY.set(path);
+}
+
+/// The one library the program must open, when one is named: by
+/// `CORVID_PYTHON_LIBRARY`, else by its `corvid.toml`.
+fn named_library() -> Option<PathBuf> {
+    std::env::var_os("CORVID_PYTHON_LIBRARY").map(PathBuf::from).or_else(|| DECLARED_LIBRARY.get().cloned())
+}
+
 /// Python 3 shared libraries to try, in order (Linux and macOS).
+#[cfg_attr(windows, allow(dead_code))]
 fn python_library_candidates() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    if let Some(path) = std::env::var_os("CORVID_PYTHON_LIBRARY") {
-        found.push(PathBuf::from(path));
+    if let Some(path) = named_library() {
+        found.push(path);
         return found;
     }
     // On macOS, the frameworks python.org and Homebrew install, newest
@@ -165,18 +187,42 @@ fn macos_framework_libraries() -> Vec<PathBuf> {
 #[cfg(unix)]
 fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
     use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
+    let mut last_error = None;
     for candidate in python_library_candidates() {
-        if let Ok(library) = unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
-            return Ok(Some((library.into(), candidate)));
+        match unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
+            Ok(library) => return Ok(Some((library.into(), candidate))),
+            Err(error) => last_error = Some(error.to_string()),
         }
     }
-    Err(no_python())
+    Err(named_library().map_or_else(no_python, |named| named_python_not_opened(&named, last_error.unwrap_or_default())))
 }
 
 #[cfg(windows)]
 fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
-    // The plugin links `python3.dll`; Windows finds it when the plugin loads.
-    Ok(None)
+    // The plugin links `python3.dll`, which Windows finds when the plugin
+    // loads. A named library is opened first, by its whole path, so
+    // Windows uses that one for the plugin and searches for no other.
+    match named_library() {
+        Some(named) => match unsafe { libloading::Library::new(&named) } {
+            Ok(library) => Ok(Some((library, named))),
+            Err(error) => Err(named_python_not_opened(&named, error.to_string())),
+        },
+        None => Ok(None),
+    }
+}
+
+/// The refusal for a named Python library that did not open, saying who
+/// named it.
+fn named_python_not_opened(named: &std::path::Path, error: String) -> RuntimeError {
+    let by = if std::env::var_os("CORVID_PYTHON_LIBRARY").is_some() { "`CORVID_PYTHON_LIBRARY` names" } else { "`corvid.toml` declares" };
+    RuntimeError::PythonUnavailable {
+        reason: format!(
+            "this program calls Python, and the Python library {by}, `{}`, did not open ({error}). Install Python 3.8 or \
+             newer with its shared library there ({}), or name the library this machine has",
+            named.display(),
+            python_install_hint()
+        ),
+    }
 }
 
 fn no_python() -> RuntimeError {
