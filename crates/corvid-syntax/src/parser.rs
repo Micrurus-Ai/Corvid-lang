@@ -381,7 +381,15 @@ impl<'a> Parser<'a> {
             return self.parse_stmt().map(ReplItem::Stmt);
         }
 
+        let start = self.pos;
         let expr = self.parse_value_line()?;
+        // A record followed by `=` is a destructuring statement,
+        // `Point { x, y } = p`: parse it again as the statement a block
+        // reads, so the REPL takes every statement a program can hold.
+        if matches!(expr, Expr::StructLiteral { .. }) && matches!(self.peek(), TokKind::Assign) {
+            self.pos = start;
+            return self.parse_stmt().map(ReplItem::Stmt);
+        }
         self.expect_newline()?;
         Ok(ReplItem::Expr(expr))
     }

@@ -45,8 +45,10 @@ pub fn for_each_local_mut(stmt: &mut IrStmt, visit: &mut dyn FnMut(&mut LocalId)
                 visit_expr(&mut arm.call, visit);
             }
         }
-        IrStmt::Destructure { pattern, value, .. } => {
-            visit_pattern(pattern, visit);
+        IrStmt::Destructure { value, bindings, .. } => {
+            for binding in bindings {
+                visit(&mut binding.local_id);
+            }
             visit_expr(value, visit);
         }
         IrStmt::Atomic { body, .. } => visit_block(body, visit),
