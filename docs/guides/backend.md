@@ -209,6 +209,8 @@ rule refused it and however it was sent:
 {
   "error": "invalid_body",
   "path": "lines[0].quantity",
+  "rule": "Int",
+  "message": "Write a whole number.",
   "expected": "Int",
   "found": "a string",
   "detail": "`lines[0].quantity`: Write a whole number. (1 more value was refused.)",
@@ -276,22 +278,46 @@ first value. It names the field as a program does, by its path; a page
 names it by `label`. When the whole body is refused there is no path,
 and `detail` is the sentence alone: `Send an object.`
 
-The other keys outside the list describe its first entry, as they did
-before the list was added, and stay. Which keys they are depends on what
-refused that first value:
+Beside the list, three keys say what its first entry says: `path`,
+`rule` and `message` are that entry's own, value for value. They are
+there whenever a value is named, whatever refused it (its type, a
+built-in rule, a `calc` rule of your own) and however it was sent (JSON,
+a form, a query, one of an action's several inputs). A caller that reads
+only the top of an answer finds the field to mark and the sentence to
+show; one that wants every refused value reads the list.
 
-| The first value was refused by | Keys outside the list |
+Four more keys outside the list are older than it. Each is written only
+for one kind of refusal, with the value it always had:
+
+| Key | Written when the first value was refused by | What it holds |
+| --- | --- | --- |
+| `expected`, `found` | its type or a built-in rule, in JSON | what was expected there and what was found, in words: `a number between 1 and 6`, `0`, `a string`, `no value (the field is missing)` |
+| `parameter` | the same, in an action with several inputs | the input's name. `path` is the place in what was sent, `line.quantity`; `parameter` is `line` |
+| `field` | a `calc` rule of your own | the field by the type that declares it: `Order.sku` |
+
+Do not rely on the older keys being there: read `path`, `rule` and
+`message`, or the list. An answer never mixes kinds: when a `calc` rule
+refused the first value and a later value is of the wrong kind, there is
+no `expected`, `found` or `parameter` outside the list, because they
+would describe the later value.
+
+A refusal of the whole request names no value: an action's input that is
+not an object or has a key that is none of its inputs, text that is not
+form data, a value in the route's own path. It has `error` and `detail`
+and nothing else.
+
+**The `error` code** says how the refused values were sent. Key on a
+`400` with a `refused` list, as above; the code is for a log.
+
+| The values were sent in | `error` |
 | --- | --- |
-| its type or a built-in rule | `detail`, `path`, `expected` and `found`; an action with several inputs adds `parameter` |
-| a `calc` rule of your own | `detail`, `field` (`Order.sku`), `rule`, and `message` when the rule has `else "..."` |
-
-Read the list, not these: every refused value is in it, in one shape.
-
-A form or a query has `detail` alone for a value its type refused. An
-answer never mixes the two rows: when a `calc` rule refused the first
-value and a later value is of the wrong kind, there is no `path`,
-`expected` or `found` outside the list, because they would describe the
-later value. Every refused value's `path` and `found` are in the list.
+| a route's path | `invalid_path_param` |
+| a route's query | `invalid_query` |
+| a route's JSON body | `invalid_body` |
+| a form, to a route or an action | `invalid_form` |
+| JSON to an action that takes several inputs, or one input that is not a record | `invalid_input` |
+| JSON to an action that takes one record, when its type or a built-in rule refuses any value | `invalid_body` |
+| JSON to an action that takes one record, when only `calc` rules of your own refuse | `invalid_input` |
 
 Route types do not need to be `public` to appear in the published
 schema. The [JSON reference](../reference/stdlib/json.md#public-json-mapping)
