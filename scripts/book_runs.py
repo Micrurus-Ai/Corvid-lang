@@ -98,6 +98,12 @@ def serve(cli, source, options):
             reader.join(timeout=5)
 
 
+def warnings_in(output):
+    """The warning codes `corvid check` printed, each once, in order."""
+    codes = re.findall(r"\[(W\d{4})\]", output.decode("utf-8", errors="replace"))
+    return list(dict.fromkeys(codes))
+
+
 def run_example(cli, body, chapter):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -132,6 +138,13 @@ def run_example(cli, body, chapter):
             (root / "corvid.toml").write_text('[io]\nroot = "."\n', encoding="utf-8")
             (root / "note.txt").write_text("A local note.", encoding="utf-8")
         (root / "main.cor").write_text(body, encoding="utf-8")
+        # A program a reader copies from the book starts with no warning.
+        # Three testers copied the first application's shape and were
+        # warned (W0702) about pages the chapter itself had written.
+        checked = subprocess.run([cli, "check", "main.cor"], timeout=45, capture_output=True, **options)
+        warned = warnings_in((checked.stdout or b"") + (checked.stderr or b""))
+        if warned:
+            raise ValueError(f"`corvid check` warns about it: {', '.join(warned)}")
         if "database " in body:
             run("migrate", "plan", "main.cor")
             run("migrate", "up", "--program", "main.cor")

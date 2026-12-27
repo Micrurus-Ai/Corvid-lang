@@ -31,7 +31,7 @@ program. `corvid build` prints the paths it writes.
 |---|---|---|
 | Native executable (the default) | `corvid build src/main.cor` | `target/bin/main` (`main.exe` on Windows) |
 | WebAssembly | `corvid build src/main.cor --target wasm` | `target/wasm/main.wasm`, JavaScript loader, TypeScript declarations and a manifest |
-| HTTP wrapper for a native entry agent | `corvid build src/main.cor --target server` | Server executable under `target/server/` and handler under `target/bin/` |
+| A server that runs the program's routes and actions | `corvid build src/main.cor --target server` | `target/server/main_server` (`main_server.exe` on Windows), and the route runner it starts, under `target/bin/` |
 | Portable web application | `corvid build src/main.cor --target web` | `target/web.tar` |
 | Shared library | `corvid build src/api.cor --target cdylib --header` | Platform shared library and C header under `target/release/` |
 | Static library | `corvid build src/api.cor --target staticlib --header` | Platform static library and C header under `target/release/` |
@@ -42,11 +42,61 @@ Native executables, servers and libraries link with a C compiler: `cc` on macOS 
 
 The WebAssembly target produces a standard module that a browser or Node.js can instantiate. The generated JavaScript loader handles Corvid strings and host imports. Contributors can run `cargo test --locked -p corvid-codegen-wasm` to exercise the allocator, string ABI and interpreter parity with Wasmtime.
 
-Use `corvid serve src/main.cor` for a source application with typed `server`
-routes, forms and streaming handlers. Use the web target to distribute that
-application with its compiled browser handlers. The server build target wraps
-a native entry agent in an HTTP server and uses Cargo to build the wrapper.
-The wrapper forwards application requests to the compiled entry agent. A file can also declare HTTP routes. The compiler checks those routes before building the entry agent. Cargo can use a shared compilation cache through `CARGO_TARGET_DIR`. Corvid copies the finished wrapper into the application's `target/server/` directory. Use `corvid serve` to dispatch requests to declared routes.
+A program with a `server` block or actions runs two ways. `corvid serve src/main.cor` runs it from its source, and is what you use while you write it. `corvid build src/main.cor --target server` builds it into a server of its own, described in the next section. The web target packages the source with its compiled browser handlers, to be served with `corvid serve` somewhere else.
+
+## Building and starting a server
+
+`corvid build --target server` builds a program's routes and actions into a server that runs without `corvid` on the machine. The server listens, matches each request to the route or action that declares it, and runs that handler as native code. It answers the addresses `corvid serve` answers: the program's routes, `/actions/<name>`, sign-in, approvals, a person's activity, and `/mcp` for an assistant. The [CLI reference](../reference/cli.md#built-servers) lists each one, and the few kinds of route a server build still refuses, by name.
+
+Build it, then start it, from the project's directory:
+
+<!-- run as written by crates/corvid-cli/tests/reading_club.rs -->
+```sh
+corvid build src/main.cor --target server
+CORVID_SERVE_STATE=memory CORVID_PORT=8080 ./target/server/main_server --dev-sign-in
+```
+
+A test runs these two lines on the [reading club](../../examples/reading_club/README.md) example, then signs in and uses the club's page. On Windows the server is `target\server\main_server.exe`, and each setting is set first, as `$env:CORVID_PORT = "8080"`.
+
+### The build
+
+**It needs Rust.** The build writes a small Rust program around your handlers and compiles it with `cargo`. Without Rust it stops before any work and prints the line that installs Rust. A plain `corvid build`, and the server once built, need no Rust.
+
+**The first build takes minutes.** It compiles the Rust libraries the server is made of, and the first time on a machine it downloads them from crates.io. Later builds of the same project reuse what was compiled.
+
+**What it writes.** The server is named for the source file: `src/shop.cor` gives `shop_server`.
+
+| File | What it is |
+| --- | --- |
+| `target/server/main_server` | The server. This is the file you start. |
+| The route runner, in `target/bin/` | Your program's handlers as native code. The server starts it for each request. |
+| `target/bin/corvid.toml` | The project's `corvid.toml`, which the built program reads in place of the project's. |
+| `target/bin/answers/` | A copy of the project's `answers/` folder, when `corvid.toml` says `answers = "recorded"`. The server answers prompts from this copy, so an answer added to the project's folder later is used after the next build. See [recorded answers](../reference/recorded-answers.md#a-built-program-or-server). |
+| `target/server/Cargo.toml`, `target/server/src/main.rs` | The Rust program the build wrote, to read if you want to see what the server is made of. |
+
+To run the server on another machine, copy `target/server/main_server` and the whole `target/bin/` folder, keeping them where they are under `target/`: the server finds its route runner from where its own file is.
+
+### Starting it
+
+The server checks its settings before it listens. If one is missing or not valid it does not start, and names every one, all at once. Nothing is defaulted that decides where people's data is kept or who may sign in.
+
+| Setting | Needed when | What it decides |
+| --- | --- | --- |
+| `CORVID_SERVE_DATA_DIR=<directory>` or `CORVID_SERVE_STATE=memory` | The program has a route or an action that needs a signed-in person | Where sign-ins, approvals and held requests are kept: in that directory, across restarts, or only while the server runs. One of the two, never both. |
+| `CORVID_OAUTH_<PROVIDER>_CLIENT_ID` and `CORVID_OAUTH_<PROVIDER>_CLIENT_SECRET` | The program has an `identity` block, and the server is not started with `--dev-sign-in` | The account your application has with each provider it names, such as `CORVID_OAUTH_GOOGLE_CLIENT_ID`. |
+| `--dev-sign-in` | You are trying the server on your own computer | Adds the page at `/auth/dev` where you sign in as any name with any declared role, as `corvid serve --dev-sign-in` does, and asks for no provider settings. The server refuses the flag unless it listens on this computer only. |
+| `CORVID_PORT`, `CORVID_HOST` | You want another address than `127.0.0.1:8080` | Where the server listens. `CORVID_HOST=0.0.0.0` listens on every interface. |
+| `CORVID_MODEL` and the provider's key | The program has a prompt and does not answer from recorded answers | Which model answers. The server says at start where model answers come from. |
+
+`--dev-sign-in` is the one argument a built server takes. Everything else is set in its environment. The [authentication guide](../guides/auth.md) has the rest of sign-in.
+
+**It takes a few seconds to listen.** When it is ready it prints its address:
+
+```text
+listening: http://127.0.0.1:8080
+```
+
+A script that starts the server waits for that line, or asks `GET /readyz` until it answers `200`. A request sent before then finds nothing listening.
 
 ## Comparing execution tiers
 

@@ -15,7 +15,18 @@ corvid serve --dev-sign-in
 
 Open [local sign-in](http://127.0.0.1:8080/auth/dev), enter a name and choose **member**. Open the [club](http://127.0.0.1:8080/), choose **Dracula** and press **Nominate**. The question asks how the letters change what we believe. Refresh the page to see that the nomination stays.
 
-Development sign-in is for your computer only. The native server build currently refuses `form_for` in `reading_list`, so use the interpreter as shown above.
+Development sign-in is for your computer only.
+
+## Build it as a server
+
+The same program builds into a server of its own, which draws the same page and takes the same flag. The build needs Rust, and the first one takes a few minutes.
+
+```sh
+corvid build src/main.cor --target server
+CORVID_SERVE_STATE=memory CORVID_PORT=8080 ./target/server/main_server --dev-sign-in
+```
+
+`CORVID_SERVE_STATE=memory` keeps sign-ins only while the server runs; a built server does not choose that for you. It answers from the copy of `answers/` the build placed in `target/bin/answers/`. [Building and starting a server](../../docs/book/16-building.md#building-and-starting-a-server) explains each setting.
 
 ## Follow one nomination
 

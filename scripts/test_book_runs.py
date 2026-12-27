@@ -10,14 +10,14 @@ import launch_check
 
 
 class BookRuns(unittest.TestCase):
-    def check(self, source, status):
+    def check(self, source, status, stderr=b""):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             book = root / "docs/book"
             book.mkdir(parents=True)
             (book / "chapter.md").write_text(source, encoding="utf-8")
             with patch.dict(os.environ, {"OPENAI_API_KEY": ""}), patch(
-                "subprocess.run", return_value=subprocess.CompletedProcess([], status, stdout=b'{"tag":"err","err":"refused"}')
+                "subprocess.run", return_value=subprocess.CompletedProcess([], status, stdout=b'{"tag":"err","err":"refused"}', stderr=stderr)
             ) as run:
                 gate = launch_check.check_book_examples(root, Path("corvid"))
                 return gate, run
@@ -49,7 +49,17 @@ class BookRuns(unittest.TestCase):
     def test_each_complete_entry_is_run(self):
         gate, run = self.check("```corvid\nagent main() -> Int:\n    return 1\n```\n" * 2, 0)
         self.assertTrue(gate.passed)
-        self.assertEqual(2, run.call_count)
+        # Each program is checked for warnings, then run.
+        self.assertEqual(4, run.call_count)
+        self.assertEqual(["check", "run", "check", "run"], [call.args[0][1] for call in run.call_args_list])
+
+    def test_a_program_corvid_check_warns_about_fails_the_check_and_names_the_warning(self):
+        # The first application's own program was warned about (W0702) and
+        # the book's check passed it, because a warning exits zero.
+        warning = b"[W0702] warning: the pages of server `shelf` do not say their language\n\n1 warning(s).\n"
+        gate, _ = self.check("```corvid\nagent main() -> Int:\n    return 1\n```\n", 0, stderr=warning)
+        self.assertFalse(gate.passed)
+        self.assertIn("chapter.md:1: `corvid check` warns about it: W0702", gate.detail)
 
 
 if __name__ == "__main__":
