@@ -206,6 +206,14 @@ pub fn run_with_target(
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode.to_string());
     }
+    // A Python bundled for the built program is a deployment's choice:
+    // `corvid run` keeps the developer's own Python, where their packages
+    // are, unless `--target native` asks for the built form.
+    if scan.is_ok() && target == RunTarget::Auto {
+        if let Some(reason) = crate::build::bundled_for_the_built_program(&ir, config.as_ref()) {
+            scan = Err(reason);
+        }
+    }
 
     match target {
         RunTarget::Native => match &scan {

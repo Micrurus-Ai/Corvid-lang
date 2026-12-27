@@ -272,6 +272,14 @@ fn check_python(runtime: Runtime) -> Result<Runtime, String> {
         return Ok(runtime);
     }
     match runtime.check_python_at_start() {
+        // Asked of a built program or a job runner, the check is the whole
+        // run, as it is for a route runner (which ends in its route
+        // selection): `corvid build` asks it of a program it placed a
+        // bundled Python beside.
+        Ok(()) if asked && *check_at_start => {
+            super::state::not_a_run();
+            super::process_end::end_process(0)
+        }
         Ok(()) => Ok(runtime),
         Err(problem) => Err(format!("error: {program} cannot start: {problem}")),
     }

@@ -50,7 +50,8 @@ pub(crate) fn start_check<'a>(calls: impl IntoIterator<Item = &'a PythonCallSpec
             return Err(RuntimeError::PythonFailed { module: error.module, function: error.function, traceback: error.traceback })
         }
     };
-    match what_is_missing(&answer, library.as_deref()) {
+    let bundled = library.as_deref().is_some_and(python_plugin::is_bundled);
+    match what_is_missing(&answer, library.as_deref(), bundled) {
         Some(reason) => Err(refused(reason)),
         None => Ok(()),
     }
@@ -61,8 +62,10 @@ fn refused(reason: String) -> RuntimeError {
 }
 
 /// The refusal the plugin's answer to `check` stands for, or `None` when
-/// nothing is missing. `library` is the Python library the runtime opened.
-fn what_is_missing(answer: &Value, library: Option<&std::path::Path>) -> Option<String> {
+/// nothing is missing. `library` is the Python library the runtime opened,
+/// and `bundled` says it is the standalone Python `[python] bundle` placed
+/// beside a built program, which has only the standard library for now.
+fn what_is_missing(answer: &Value, library: Option<&std::path::Path>, bundled: bool) -> Option<String> {
     let text = |value: &Value, key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let version = text(&answer["python"], "version");
     let mut problems: Vec<String> = Vec::new();
@@ -94,7 +97,13 @@ fn what_is_missing(answer: &Value, library: Option<&std::path::Path>) -> Option<
         None => version.clone(),
     };
     let mut reason = format!("this program calls Python, and the Python it uses ({which}) has {}", problems.join("; "));
-    if !to_install.is_empty() {
+    if !to_install.is_empty() && bundled {
+        reason.push_str(
+            ". The Python bundled with this program has only Python's standard library for now; installing the \
+             program's locked packages into it is planned. Until then, use `library = \"found\"` or `library = \"<path>\"` \
+             under `[python]` in `corvid.toml` for a Python that has them installed",
+        );
+    } else if !to_install.is_empty() {
         let minor = version.split('.').take(2).collect::<Vec<_>>().join(".");
         let python = if cfg!(windows) { format!("py -{minor}") } else { format!("python{minor}") };
         reason.push_str(&format!(
@@ -122,7 +131,7 @@ mod tests {
                 {"module": "yaml", "imported_by": null},
             ],
         });
-        let reason = what_is_missing(&answer, Some(std::path::Path::new("/usr/lib/libpython3.12.so.1.0"))).unwrap();
+        let reason = what_is_missing(&answer, Some(std::path::Path::new("/usr/lib/libpython3.12.so.1.0")), false).unwrap();
         assert!(reason.starts_with("this program calls Python, and the Python it uses (3.12.3, /usr/lib/libpython3.12.so.1.0) has "), "{reason}");
         assert!(reason.contains("no module `numpy`, which `python/forecast.py` imports"), "{reason}");
         assert!(reason.contains("no module `yaml`, which the program imports"), "{reason}");
@@ -130,16 +139,28 @@ mod tests {
         assert!(reason.contains(&format!("`{python} -m pip install numpy yaml`")), "{reason}");
     }
 
+    /// A bundled Python is not told to `pip install`: it has only the
+    /// standard library until locked packages can be installed into it.
+    #[test]
+    fn a_module_missing_from_a_bundled_python_names_the_narrowing_not_pip() {
+        let answer = json!({"python": {"version": "3.12.8"}, "missing": [{"module": "numpy", "imported_by": "python/forecast.py"}]});
+        let library = std::path::Path::new("/srv/bakery/python-3.12.8/lib/libpython3.12.so.1.0");
+        let reason = what_is_missing(&answer, Some(library), true).unwrap();
+        assert!(reason.contains("no module `numpy`, which `python/forecast.py` imports"), "{reason}");
+        assert!(reason.contains("The Python bundled with this program has only Python's standard library for now"), "{reason}");
+        assert!(reason.contains("`library = \"found\"`") && !reason.contains("pip install"), "{reason}");
+    }
+
     #[test]
     fn nothing_missing_is_no_refusal() {
-        assert_eq!(what_is_missing(&json!({"python": {"version": "3.12.3"}, "missing": [], "unreadable": []}), None), None);
+        assert_eq!(what_is_missing(&json!({"python": {"version": "3.12.3"}, "missing": [], "unreadable": []}), None, false), None);
     }
 
     #[test]
     fn a_file_beside_a_project_file_is_named_in_the_loaders_own_words() {
         let sentence = "forecast.py imports `helpers`, a file beside it. Put both in one file, or install them as a package.";
         let answer = json!({"python": {"version": "3.12.3"}, "missing": [{"module": "helpers", "imported_by": "forecast.py", "beside": sentence}]});
-        let reason = what_is_missing(&answer, None).unwrap();
+        let reason = what_is_missing(&answer, None, false).unwrap();
         assert!(reason.contains(sentence) && !reason.contains("pip install"), "{reason}");
     }
 }

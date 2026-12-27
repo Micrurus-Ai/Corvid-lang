@@ -36,6 +36,11 @@ impl BuildTargetName {
         Self::ALL.iter().find(|(known, _)| *known == name).map(|(_, target)| *target)
     }
 
+    /// The name `--target` takes for this target.
+    pub(crate) fn name(self) -> &'static str {
+        Self::ALL.iter().find(|(_, target)| *target == self).map_or("native", |(name, _)| name)
+    }
+
     /// The refusal of a target the build does not take, listing those it does.
     pub(crate) fn unknown(name: &str) -> String {
         let valid: Vec<String> = Self::ALL

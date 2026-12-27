@@ -84,6 +84,9 @@ pub struct PythonConfig {
     /// `"found"`, or the path of a Python shared library; read by
     /// [`python_library`].
     pub library: Option<String>,
+    /// A standalone Python version, such as `"3.12.8"`, that `corvid build`
+    /// fetches and places beside the binary; read by [`python_library`].
+    pub bundle: Option<String>,
 }
 
 /// Which Python a built program opens when it starts.
@@ -95,6 +98,10 @@ pub enum PythonLibrary {
     /// This library, as `corvid.toml` writes it: absolute, or relative to
     /// the folder `corvid.toml` is in.
     Path(PathBuf),
+    /// The standalone Python of this version, such as `3.12.8`, which
+    /// `corvid build` places beside the binary and the built program opens
+    /// from there. `corvid run` keeps the developer's own Python.
+    Bundled(String),
 }
 
 impl std::fmt::Display for PythonLibrary {
@@ -103,6 +110,7 @@ impl std::fmt::Display for PythonLibrary {
         match self {
             Self::Found => write!(f, "`[python] library = \"found\"`"),
             Self::Path(path) => write!(f, "`[python] library = \"{}\"`", path.display()),
+            Self::Bundled(version) => write!(f, "`[python] bundle = \"{version}\"`"),
         }
     }
 }
@@ -116,23 +124,48 @@ impl std::fmt::Display for PythonLibrary {
 /// on the developer's own machine, or the one the line names when it is
 /// written.
 pub fn python_library(config: Option<&CorvidConfig>) -> Result<PythonLibrary, String> {
-    declared_python_library(config.and_then(|config| config.python.library.as_deref()))
+    let python = config.map(|config| &config.python);
+    declared_python_library(python.and_then(|python| python.library.as_deref()), python.and_then(|python| python.bundle.as_deref()))
 }
 
-/// [`python_library`], from the `[python] library` value alone: the runtime
-/// reads it from the `corvid.toml` a program runs with, on both engines.
-pub fn declared_python_library(declared: Option<&str>) -> Result<PythonLibrary, String> {
+/// [`python_library`], from the `[python] library` and `[python] bundle`
+/// values alone: the runtime reads them from the `corvid.toml` a program
+/// runs with, on both engines. They answer one question, so declaring both
+/// is refused.
+pub fn declared_python_library(library: Option<&str>, bundle: Option<&str>) -> Result<PythonLibrary, String> {
     const HOW: &str = "write `library = \"found\"` under `[python]` in `corvid.toml` to use the first Python 3 found where \
-                       the program starts, as `corvid run` does, or `library = \"<path>\"` to name one Python's shared \
-                       library, such as `/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0`";
-    match declared {
-        None => Err(format!(
+                       the program starts, as `corvid run` does, `library = \"<path>\"` to name one Python's shared \
+                       library, such as `/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0`, or `bundle = \"<version>\"`, \
+                       such as `bundle = \"3.12.8\"`, to carry a standalone Python beside the program";
+    match (library, bundle) {
+        (Some(_), Some(_)) => Err(
+            "`[python]` declares both `library` and `bundle`; declare one: `bundle` carries its own Python beside the \
+             program, and `library` uses a Python installed where it runs"
+                .into(),
+        ),
+        (None, Some(version)) => bundled_python_version(version).map(PythonLibrary::Bundled),
+        (None, None) => Err(format!(
             "Python library required: this program imports Python, and a built program runs the Python its \
              `corvid.toml` declares; {HOW}"
         )),
-        Some("found") => Ok(PythonLibrary::Found),
-        Some(path) if path.trim().is_empty() => Err(format!("`[python] library = \"\"` names no Python; {HOW}")),
-        Some(path) => Ok(PythonLibrary::Path(PathBuf::from(path))),
+        (Some("found"), None) => Ok(PythonLibrary::Found),
+        (Some(path), None) if path.trim().is_empty() => Err(format!("`[python] library = \"\"` names no Python; {HOW}")),
+        (Some(path), None) => Ok(PythonLibrary::Path(PathBuf::from(path))),
+    }
+}
+
+/// A `[python] bundle` version as written, or why it is not one: three
+/// numbers, such as `3.12.8`, naming one exact Python 3 release. Which
+/// releases Corvid can fetch is the build's own table; this is only the form.
+fn bundled_python_version(version: &str) -> Result<String, String> {
+    let parts: Vec<&str> = version.split('.').collect();
+    let exact = parts.len() == 3 && parts[0] == "3" && parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+    if exact {
+        Ok(version.to_string())
+    } else {
+        Err(format!(
+            "`[python] bundle = \"{version}\"` is not a Python version; name one exact Python 3 release, such as `bundle = \"3.12.8\"`"
+        ))
     }
 }
 
@@ -1127,5 +1160,25 @@ mod python_library_tests {
         assert_eq!(library, PythonLibrary::Path(PathBuf::from("/opt/python3.12/lib/libpython3.12.so.1.0")));
         assert_eq!(library.to_string(), "`[python] library = \"/opt/python3.12/lib/libpython3.12.so.1.0\"`");
         assert!(toml::from_str::<CorvidConfig>("[python]\nlibary = \"found\"\n").is_err(), "a misspelt key is refused");
+    }
+
+    /// `bundle` names one exact release; anything else, or `bundle` and
+    /// `library` together, is refused by name.
+    #[test]
+    fn a_bundled_python_is_one_exact_version_and_never_beside_a_library() {
+        let bundled: CorvidConfig = toml::from_str("[python]\nbundle = \"3.12.8\"\n").unwrap();
+        let library = python_library(Some(&bundled)).unwrap();
+        assert_eq!(library, PythonLibrary::Bundled("3.12.8".into()));
+        assert_eq!(library.to_string(), "`[python] bundle = \"3.12.8\"`");
+        for loose in ["3.12", "3", "latest", "3.12.x", "2.7.18", "3.12.8 ", ""] {
+            let config: CorvidConfig = toml::from_str(&format!("[python]\nbundle = \"{loose}\"\n")).unwrap();
+            let said = python_library(Some(&config)).unwrap_err();
+            assert!(said.contains("is not a Python version") && said.contains("`bundle = \"3.12.8\"`"), "{loose}: {said}");
+        }
+        let both: CorvidConfig = toml::from_str("[python]\nlibrary = \"found\"\nbundle = \"3.12.8\"\n").unwrap();
+        let said = python_library(Some(&both)).unwrap_err();
+        assert!(said.starts_with("`[python]` declares both `library` and `bundle`; declare one"), "{said}");
+        let none: CorvidConfig = toml::from_str("[llm]\n").unwrap();
+        assert!(python_library(Some(&none)).unwrap_err().contains("`bundle = \"<version>\"`"), "the missing line names `bundle` too");
     }
 }

@@ -1224,6 +1224,59 @@ jobs:
           python -m pip install mypy==2.5.0 pyright==1.1.414
           cargo test -p corvid-abi --test generated_python_passes_type_checkers
 
+  python-bundle:
+    # A built program that carries its own Python (`[python] bundle`):
+    # built with the pinned standalone Python given as a file, copied, and
+    # run with nothing else to find. The 21 MB file is downloaded once and
+    # cached by its SHA-256, which the step checks before the test uses it,
+    # so the test itself never touches the network.
+    name: python-bundle
+    runs-on: ubuntu-latest
+    needs: [changes, workspace-tests]
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' && needs.workspace-tests.result == 'success' }}
+    env:
+      BUNDLE_FILE: cpython-3.12.8+20241219-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+      BUNDLE_URL: https://github.com/astral-sh/python-build-standalone/releases/download/20241219/cpython-3.12.8%2B20241219-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+      BUNDLE_SHA256: 698e53b264a9bcd35cfa15cd680c4d78b0878fa529838844b5ffd0cd661d6bc2
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-py-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-py-
+
+      - name: Cache the pinned standalone Python
+        uses: actions/cache@v6
+        with:
+          path: ~/python-bundle
+          key: python-bundle-${{ env.BUNDLE_SHA256 }}
+
+      - name: Fetch and check the pinned standalone Python
+        run: |
+          mkdir -p ~/python-bundle
+          [ -f ~/python-bundle/"$BUNDLE_FILE" ] || curl -fsSL --proto '=https' -o ~/python-bundle/"$BUNDLE_FILE" "$BUNDLE_URL"
+          echo "$BUNDLE_SHA256  $HOME/python-bundle/$BUNDLE_FILE" | sha256sum -c -
+
+      - name: Build the Python plugin
+        run: cargo build -p corvid-python
+
+      # With CORVID_REQUIRE_PYTHON_BUNDLE the test fails, never skips,
+      # when the file is not there.
+      - name: A built program runs its bundled Python
+        run: |
+          export CORVID_TEST_PYTHON_BUNDLE="$HOME/python-bundle/$BUNDLE_FILE"
+          export CORVID_REQUIRE_PYTHON_BUNDLE=1
+          cargo test -p corvid-cli --test a_built_program_carries_its_own_python -- --nocapture
+
   market-watchlist:
     # One app used from Python, TypeScript and an assistant: one renamed
     # field is caught by mypy, pyright and tsc, and every recording

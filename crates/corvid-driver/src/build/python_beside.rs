@@ -14,6 +14,8 @@
 //!                              binary's `../lib/`
 //!   server/<program>           a built server, which starts `bin/<program>`
 //!                              for each request
+//!   python-<version>/          a standalone Python, when `[python] bundle`
+//!                              declares one (slice 4, `python_bundle`)
 //! ```
 //!
 //! A built server's route runner is the program in `bin/`, so the server,
@@ -31,6 +33,8 @@ use std::path::{Path, PathBuf};
 
 use corvid_runtime::python_calls::{check_project_files, python_calls_from_json, python_calls_json, ProjectFile};
 use corvid_types::{CorvidConfig, PythonLibrary};
+
+use super::python_bundle::{cache_dir, fetch_over_https, obtain, pinned_for, platform_of_build, unpack, PinnedPython};
 
 /// What a built program that calls Python needs on the machine it runs on:
 /// the one list. `corvid build` prints it, and a deployment's packaging
@@ -63,10 +67,18 @@ impl PythonNeeds {
             PythonLibrary::Path(path) => {
                 format!("  Python 3.8 or newer with its shared library at `{}` ({})", path.display(), self.library)
             }
+            PythonLibrary::Bundled(version) => format!(
+                "  nothing installed: Python {version} is placed beside `bin/` in `{}/` ({})",
+                corvid_runtime::python_bundle::bundle_folder_name(version),
+                self.library
+            ),
         });
         lines.push(format!("  the Python plugin `lib/{}`, placed beside `bin/`", self.plugin));
         for module in &self.modules {
-            lines.push(format!("  the installed module `{module}`"));
+            lines.push(match &self.library {
+                PythonLibrary::Bundled(_) => format!("  the module `{module}`, from the bundled Python's standard library"),
+                _ => format!("  the installed module `{module}`"),
+            });
         }
         for file in &self.files {
             lines.push(format!(
@@ -94,22 +106,34 @@ pub(crate) struct PythonBuild {
     project: PathBuf,
     /// The plugin copied into `lib/`.
     plugin: PathBuf,
+    /// The standalone Python placed beside `bin/`, when `[python] bundle`
+    /// declares one, and the file `--python-from` names for it.
+    bundle: Option<(&'static PinnedPython, Option<PathBuf>)>,
 }
 
 impl PythonBuild {
     /// The Python a build of the program in `source_path` needs, or `None`
     /// when it imports none. Refused, before anything is built, when
-    /// `corvid.toml` does not declare `[python] library`, or when
-    /// `find_plugin` finds no plugin to put beside the binary.
+    /// `corvid.toml` does not declare `[python] library` or `[python]
+    /// bundle`, when it bundles a version or platform Corvid has no pinned
+    /// Python for, or when `find_plugin` finds no plugin to put beside the
+    /// binary. `python_from` is the file `--python-from` names.
     pub(crate) fn of(
         source_path: &Path,
         ir: &corvid_ir::IrFile,
         config: Option<&CorvidConfig>,
+        python_from: Option<&Path>,
         find_plugin: impl FnOnce() -> anyhow::Result<PathBuf>,
     ) -> anyhow::Result<Option<Self>> {
         let project = crate::python_project_root(source_path);
         let Some(embedded) = python_calls_json(ir, &project).map_err(anyhow::Error::msg)? else { return Ok(None) };
         let library = corvid_types::python_library(config).map_err(anyhow::Error::msg)?;
+        let bundle = match &library {
+            PythonLibrary::Bundled(version) => {
+                Some((pinned_for(version, platform_of_build()).map_err(anyhow::Error::msg)?, python_from.map(Path::to_path_buf)))
+            }
+            _ => None,
+        };
         let plugin = find_plugin()?;
         let calls = python_calls_from_json(&embedded, Path::new("")).map_err(anyhow::Error::msg)?;
         let mut modules: Vec<String> = calls.values().filter(|spec| spec.file.is_none()).map(|spec| spec.module.clone()).collect();
@@ -126,7 +150,39 @@ impl PythonBuild {
             );
         }
         let plugin_name = plugin.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-        Ok(Some(Self { needs: PythonNeeds { library, plugin: plugin_name, modules, files }, embedded, project, plugin }))
+        Ok(Some(Self { needs: PythonNeeds { library, plugin: plugin_name, modules, files }, embedded, project, plugin, bundle }))
+    }
+
+    /// Whether this build places a standalone Python beside the binary.
+    pub(crate) fn bundles_python(&self) -> bool {
+        self.bundle.is_some()
+    }
+
+    /// Check the bundled Python against the program, after everything is
+    /// placed beside `binary`: the binary's own start check, run against
+    /// what was placed (`CORVID_PYTHON_CHECK=1`, which ends it after the
+    /// check), with nothing in this machine's environment naming another
+    /// Python, plugin or configuration. A program whose imports the bundle
+    /// cannot serve is refused here, in the start check's words, not on
+    /// the machine it is copied to. Nothing for a build with no bundle.
+    pub(crate) fn check_bundle(&self, binary: &Path) -> anyhow::Result<()> {
+        if !self.bundles_python() {
+            return Ok(());
+        }
+        let mut command = std::process::Command::new(binary);
+        command.env(corvid_runtime::ffi_bridge::PYTHON_CHECK_ENV, "1").stdin(std::process::Stdio::null());
+        for named in ["CORVID_PYTHON_LIBRARY", "CORVID_PYTHON_PLUGIN", "CORVID_CONFIG", "CORVID_REPLAY_TRACE_PATH", "PYTHONHOME", "PYTHONPATH"] {
+            command.env_remove(named);
+        }
+        let checked = command
+            .output()
+            .map_err(|error| anyhow::anyhow!("start `{}` to check its bundled Python: {error}", binary.display()))?;
+        if checked.status.success() {
+            return Ok(());
+        }
+        let said = String::from_utf8_lossy(&checked.stderr);
+        let why = said.split_once("cannot start: ").map_or(said.trim(), |(_, why)| why.trim());
+        anyhow::bail!("the bundled Python cannot run this program: {why}")
     }
 
     /// Place the plugin in the build's `lib/` and each project file beside
@@ -150,8 +206,50 @@ impl PythonBuild {
         }
         let plugin = lib.join(&self.needs.plugin);
         copy(&self.plugin, &plugin).map_err(|error| anyhow::anyhow!("place the Python plugin `{}` in `{}`: {error}", self.plugin.display(), lib.display()))?;
-        Ok(PlacedPython { files, plugin })
+        // The standalone Python, at the place the built program opens it
+        // from (`corvid_runtime::python_bundle`): fetched, or taken from
+        // `--python-from`, checked against its pin, and unpacked.
+        let bundle = match &self.bundle {
+            Some((pin, from)) => {
+                let offline = std::env::var("CORVID_OFFLINE").ok().as_deref() == Some("1");
+                let archive = obtain(pin, from.as_deref(), cache_dir(), offline, fetch_over_https).map_err(anyhow::Error::msg)?;
+                let build = lib.parent().map_or_else(|| beside.join(".."), Path::to_path_buf);
+                Some(unpack(pin, &archive, &build).map_err(anyhow::Error::msg)?)
+            }
+            None => None,
+        };
+        Ok(PlacedPython { files, plugin, bundle })
     }
+}
+
+/// Why `--python-from` cannot be used with this project: its `corvid.toml`
+/// declares no `[python] bundle` for the file to be. A flag the source did
+/// not ask for is refused, never ignored.
+pub(crate) fn python_from_without_bundle(config: Option<&CorvidConfig>, python_from: Option<&Path>) -> Option<String> {
+    let from = python_from?;
+    if config.is_some_and(|config| config.python.bundle.is_some()) {
+        return None;
+    }
+    Some(format!(
+        "`--python-from {}` gives a standalone Python, and `corvid.toml` declares no `[python] bundle` for it to be; add \
+         `bundle = \"<version>\"` under `[python]`, such as `bundle = \"3.12.8\"`, or leave the flag out",
+        from.display()
+    ))
+}
+
+/// What the build says when `corvid.toml` bundles a Python and the program
+/// imports none: a warning, never an error, because one `corvid.toml`
+/// serves every entry file of a project, and one that imports no Python
+/// must still build. Nothing is fetched for it.
+pub(crate) fn unused_bundle(ir: &corvid_ir::IrFile, config: Option<&CorvidConfig>) -> Option<String> {
+    let version = config?.python.bundle.as_deref()?;
+    if ir.tools.iter().any(|tool| tool.python.is_some()) {
+        return None;
+    }
+    Some(format!(
+        "warning: `corvid.toml` bundles Python {version} (`[python] bundle`), and this program imports no Python, so no \
+         Python is placed beside it"
+    ))
 }
 
 /// Place the Python of the program in `source_path` beside `binary`, by the
@@ -161,7 +259,7 @@ impl PythonBuild {
 /// imports no Python.
 pub(crate) fn place_python_beside(source_path: &Path, ir: &corvid_ir::IrFile, binary: &Path) -> anyhow::Result<Option<PlacedPython>> {
     let config = crate::load_corvid_config_for(source_path);
-    match PythonBuild::of(source_path, ir, config.as_ref(), installed_plugin)? {
+    match PythonBuild::of(source_path, ir, config.as_ref(), None, installed_plugin)? {
         Some(python) => python.place(binary).map(Some),
         None => Ok(None),
     }
@@ -175,6 +273,24 @@ pub(crate) fn undeclared_python(ir: &corvid_ir::IrFile, config: Option<&CorvidCo
         return None;
     }
     corvid_types::python_library(config).err()
+}
+
+/// Why `corvid run`, choosing its tier, runs the program on the
+/// interpreter: it imports Python and `corvid.toml` bundles a standalone
+/// Python, which is for the built program. `corvid run` keeps the
+/// developer's own Python, where their packages are installed; `corvid run
+/// --target native` runs the built form with its bundle. `None` otherwise.
+pub(crate) fn bundled_for_the_built_program(ir: &corvid_ir::IrFile, config: Option<&CorvidConfig>) -> Option<String> {
+    if !ir.tools.iter().any(|tool| tool.python.is_some()) {
+        return None;
+    }
+    match corvid_types::python_library(config) {
+        Ok(PythonLibrary::Bundled(version)) => Some(format!(
+            "this program bundles Python {version} for its built form, and `corvid run` uses your own Python; \
+             `corvid run --target native` runs it with the bundle"
+        )),
+        _ => None,
+    }
 }
 
 /// A short digest of the Python calls the program's binary embeds, with
@@ -193,6 +309,9 @@ pub(crate) struct PlacedPython {
     pub files: Vec<PathBuf>,
     /// The plugin, in the build's `lib/`.
     pub plugin: PathBuf,
+    /// The standalone Python, in the build's `python-<version>/`, when
+    /// `[python] bundle` declares one.
+    pub bundle: Option<PathBuf>,
 }
 
 /// The plugin this `corvid` loads for a Python call, found as `corvid run`
@@ -271,7 +390,7 @@ mod tests {
     #[test]
     fn a_build_of_a_program_that_imports_python_is_refused_without_its_python_library() {
         let (_dir, source, ir, config) = project("[llm]\n");
-        let said = match PythonBuild::of(&source, &ir, config.as_ref(), || panic!("the plugin is not looked for first")) {
+        let said = match PythonBuild::of(&source, &ir, config.as_ref(), None, || panic!("the plugin is not looked for first")) {
             Ok(_) => panic!("built without `[python] library`"),
             Err(error) => error.to_string(),
         };
@@ -286,7 +405,7 @@ mod tests {
         let text = "agent main() -> Int:\n    return 1\n";
         std::fs::write(&source, text).unwrap();
         let ir = crate::compile_to_ir_with_config_at_path(text, &source, None).unwrap();
-        assert!(PythonBuild::of(&source, &ir, None, || panic!("no plugin is looked for")).unwrap().is_none());
+        assert!(PythonBuild::of(&source, &ir, None, None, || panic!("no plugin is looked for")).unwrap().is_none());
     }
 
     /// The plugin goes in `lib/` next to `bin/`, where the runtime looks
@@ -297,14 +416,14 @@ mod tests {
     fn the_plugin_and_files_are_placed_with_their_checksums_and_a_changed_file_is_refused() {
         let (dir, source, ir, config) = project("[python]\nlibrary = \"found\"\n");
         let plugin = fake_plugin(dir.path());
-        let build = PythonBuild::of(&source, &ir, config.as_ref(), || Ok(plugin.clone())).unwrap().unwrap();
+        let build = PythonBuild::of(&source, &ir, config.as_ref(), None, || Ok(plugin.clone())).unwrap().unwrap();
         let bin = dir.path().join("target").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
         let placed = build.place(&bin.join("main")).unwrap();
 
         let placed_file = bin.join("python").join("forecast.py");
         let placed_plugin = dir.path().join("target").join("lib").join("libcorvid_python.so");
-        assert_eq!(placed, PlacedPython { files: vec![placed_file.clone()], plugin: placed_plugin.clone() });
+        assert_eq!(placed, PlacedPython { files: vec![placed_file.clone()], plugin: placed_plugin.clone(), bundle: None });
         assert_eq!(std::fs::read_to_string(&placed_file).unwrap(), FORECAST);
         assert_eq!(std::fs::read(&placed_plugin).unwrap(), b"the plugin");
 
@@ -348,7 +467,7 @@ mod tests {
     fn the_needs_list_names_the_python_the_plugin_the_modules_and_the_files() {
         let (dir, source, ir, config) = project("[python]\nlibrary = \"found\"\n");
         let plugin = fake_plugin(dir.path());
-        let build = PythonBuild::of(&source, &ir, config.as_ref(), || Ok(plugin.clone())).unwrap().unwrap();
+        let build = PythonBuild::of(&source, &ir, config.as_ref(), None, || Ok(plugin.clone())).unwrap().unwrap();
         assert_eq!(build.needs.modules, ["statistics"]);
         assert_eq!(build.needs.files.len(), 1);
         let sha = corvid_runtime::python_calls::sha256_hex(FORECAST.as_bytes());
@@ -365,10 +484,99 @@ mod tests {
         );
 
         let (_dir, source, ir, config) = project("[python]\nlibrary = \"/opt/python3.12/lib/libpython3.12.so.1.0\"\n");
-        let build = PythonBuild::of(&source, &ir, config.as_ref(), || Ok(plugin.clone())).unwrap().unwrap();
+        let build = PythonBuild::of(&source, &ir, config.as_ref(), None, || Ok(plugin.clone())).unwrap().unwrap();
         assert_eq!(
             build.needs.lines()[1],
             "  Python 3.8 or newer with its shared library at `/opt/python3.12/lib/libpython3.12.so.1.0` (`[python] library = \"/opt/python3.12/lib/libpython3.12.so.1.0\"`)"
         );
+    }
+
+    /// A bundle of a version Corvid has no pinned Python for stops the build
+    /// before anything is looked for, fetched or compiled.
+    #[test]
+    fn a_bundle_of_an_unknown_version_is_refused_before_anything_is_built() {
+        let (_dir, source, ir, config) = project("[python]\nbundle = \"3.12.7\"\n");
+        let said = match PythonBuild::of(&source, &ir, config.as_ref(), None, || panic!("the plugin is not looked for first")) {
+            Ok(_) => panic!("built with an unknown bundle"),
+            Err(error) => error.to_string(),
+        };
+        if platform_of_build().is_some_and(|platform| !platform.contains("windows")) {
+            assert!(said.starts_with("Corvid has no standalone Python 3.12.7; it has 3.12.8."), "{said}");
+        } else {
+            assert!(said.contains("`[python] bundle = \"3.12.7\"`"), "{said}");
+        }
+    }
+
+    /// The needs list says nothing has to be installed, and where the
+    /// bundle is placed; a file `--python-from` names that is not the
+    /// pinned one is refused when it is placed, by name.
+    #[test]
+    fn a_bundled_python_needs_nothing_installed_and_a_wrong_file_is_refused() {
+        let (dir, source, ir, config) = project("[python]\nbundle = \"3.12.8\"\n");
+        let plugin = fake_plugin(dir.path());
+        let wrong = dir.path().join("python.tar.gz");
+        std::fs::write(&wrong, b"not a Python").unwrap();
+        let build = match PythonBuild::of(&source, &ir, config.as_ref(), Some(&wrong), || Ok(plugin.clone())) {
+            Ok(build) => build.unwrap(),
+            // This platform has no pinned Python (Windows, for now): the
+            // refusal is held by `python_bundle`'s own tests.
+            Err(error) => return assert!(error.to_string().contains("`[python] bundle = \"3.12.8\"`"), "{error}"),
+        };
+        assert!(build.bundles_python());
+        assert_eq!(
+            build.needs.lines()[1],
+            "  nothing installed: Python 3.12.8 is placed beside `bin/` in `python-3.12.8/` (`[python] bundle = \"3.12.8\"`)"
+        );
+        assert_eq!(build.needs.lines()[3], "  the module `statistics`, from the bundled Python's standard library");
+        let bin = dir.path().join("target").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let said = build.place(&bin.join("main")).unwrap_err().to_string();
+        assert!(said.contains("is not Python 3.12.8 for") && said.contains("Corvid pins"), "{said}");
+    }
+
+    #[test]
+    fn python_from_without_a_declared_bundle_is_refused_never_ignored() {
+        let file = Path::new("python.tar.gz");
+        let library: CorvidConfig = toml::from_str("[python]\nlibrary = \"found\"\n").unwrap();
+        let said = python_from_without_bundle(Some(&library), Some(file)).expect("refused");
+        assert!(said.starts_with("`--python-from python.tar.gz` gives a standalone Python, and `corvid.toml` declares no `[python] bundle`"), "{said}");
+        assert!(python_from_without_bundle(None, Some(file)).is_some());
+        let bundled: CorvidConfig = toml::from_str("[python]\nbundle = \"3.12.8\"\n").unwrap();
+        assert_eq!(python_from_without_bundle(Some(&bundled), Some(file)), None);
+        assert_eq!(python_from_without_bundle(Some(&library), None), None);
+    }
+
+    /// A bundle declared for a program that imports no Python is a warning,
+    /// because one `corvid.toml` serves every entry of a project.
+    #[test]
+    fn a_bundle_for_a_program_without_python_is_a_warning_not_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("main.cor");
+        let text = "agent main() -> Int:\n    return 1\n";
+        std::fs::write(&source, text).unwrap();
+        let ir = crate::compile_to_ir_with_config_at_path(text, &source, None).unwrap();
+        let bundled: CorvidConfig = toml::from_str("[python]\nbundle = \"3.12.8\"\n").unwrap();
+        let said = unused_bundle(&ir, Some(&bundled)).expect("a warning");
+        assert!(said.starts_with("warning: `corvid.toml` bundles Python 3.12.8"), "{said}");
+        assert!(said.ends_with("so no Python is placed beside it"), "{said}");
+        assert!(PythonBuild::of(&source, &ir, Some(&bundled), None, || panic!("no plugin is looked for")).unwrap().is_none(), "and nothing is fetched");
+        assert_eq!(unused_bundle(&ir, None), None);
+
+        let (_dir, _source, python_ir, _config) = project("[python]\nbundle = \"3.12.8\"\n");
+        assert_eq!(unused_bundle(&python_ir, Some(&bundled)), None, "a program that imports Python uses it");
+    }
+
+    /// `corvid run`, choosing its tier, keeps the developer's own Python
+    /// for a program that bundles one; a `library` line goes native.
+    #[test]
+    fn corvid_run_keeps_its_own_python_when_the_build_bundles_one() {
+        let (_dir, _source, ir, config) = project("[python]\nbundle = \"3.12.8\"\n");
+        let said = bundled_for_the_built_program(&ir, config.as_ref()).expect("the interpreter");
+        assert_eq!(
+            said,
+            "this program bundles Python 3.12.8 for its built form, and `corvid run` uses your own Python; `corvid run --target native` runs it with the bundle"
+        );
+        let (_dir, _source, ir, config) = project("[python]\nlibrary = \"found\"\n");
+        assert_eq!(bundled_for_the_built_program(&ir, config.as_ref()), None);
     }
 }

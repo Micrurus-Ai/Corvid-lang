@@ -60,8 +60,8 @@ impl Runtime {
             Err(reason) => Err(RuntimeError::PythonUnavailable { reason: reason.clone() }),
             Ok(None) => Ok(()),
             #[cfg(feature = "python")]
-            Ok(Some(path)) => {
-                crate::python_plugin::declare_library(path.clone());
+            Ok(Some(declared)) => {
+                crate::python_plugin::declare_library(declared.clone());
                 Ok(())
             }
             #[cfg(not(feature = "python"))]
