@@ -28,6 +28,8 @@ corvid-hex = { workspace = true }
 async-stream = "0.3"
 serde = { workspace = true }
 serde_json = { workspace = true }
+# One pass over a trace line for every secret the environment holds.
+aho-corasick = "1"
 toml = { workspace = true }
 tokio = { workspace = true }
 futures = "0.3"
@@ -133,6 +135,8 @@ argon2 = "0.5"
 corvid-test-paths = { workspace = true }
 tempfile = "3"
 wiremock = "0.6"
+# A certificate authority a test makes, for `[http] trust`.
+rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
 criterion = "0.5"
 corvid-vm = { workspace = true }
 corvid-codegen-cl = { workspace = true }

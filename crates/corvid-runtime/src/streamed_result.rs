@@ -16,6 +16,10 @@ pub const ITEMS_KEPT_LIMIT_BYTES: usize = 8 * 1024 * 1024;
 /// What a run's result says when its items outgrew what it keeps.
 pub const ITEMS_NOT_KEPT: &str = "the items came to more than 8 MB, more than a run keeps, so only their count is kept";
 
+/// Why a run's stream failed when it ended without saying how: its last
+/// event was neither the stream's completion nor its failure.
+pub const STREAM_ENDED_UNSAID: &str = "the stream ended without saying how";
+
 /// The items of a stream a run keeps, while the stream is sent.
 #[derive(Debug, Default)]
 pub struct StreamedResult {

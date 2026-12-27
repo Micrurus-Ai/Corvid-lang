@@ -16,4 +16,4 @@ This was already true of `corvid run` and of a built program. It is now true of 
 
 The shadow daemon also replaces these values in every alert it writes to its log or sends.
 
-Not covered yet: an argument or result that holds the value inside a longer string, such as `"Bearer abc123"`, is still written as it is. Only a string that is the whole value is replaced.
+A value inside a longer string, such as `"Bearer abc123"`, is replaced too; see [a secret inside a longer value is replaced](2026-12-25-a-secret-inside-a-longer-value-is-replaced.md).

@@ -117,7 +117,7 @@ pub(crate) fn floats(output: &crate::tensor::TensorValue) -> Result<Vec<f32>, St
     use crate::tensor::TensorData;
     match &output.data {
         TensorData::Float32(values) => Ok(values.clone()),
-        TensorData::Float64(values) => Ok(values.iter().map(|v| *v as f32).collect()),
+        TensorData::Float64(values) => values.iter().map(|v| crate::tensor::float32_of(*v)).collect(),
         _ => Err("the model's output is not a number".to_string()),
     }
 }

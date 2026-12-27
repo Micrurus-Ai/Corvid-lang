@@ -53,6 +53,7 @@ fn sample_trace() -> Vec<TraceEvent> {
             result: json!({"id": "ticket-42", "amount": 99.0}),
         },
         TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 6,
             run_id: "r-roundtrip".into(),
             prompt: "classify".into(),
@@ -61,6 +62,7 @@ fn sample_trace() -> Vec<TraceEvent> {
             rendered: Some("Classify: ticket-42".into()),
             args: vec![],
             sampling: Some(json!({"temperature": 0.2, "max_tokens": 512})),
+            output_schema: Some(json!({"oneOf": [{"type": "object", "properties": {"type": {"const": "Category"}}}]})),
         },
         TraceEvent::PromptCache {
             ts_ms: 6,

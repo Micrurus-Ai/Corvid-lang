@@ -274,6 +274,43 @@ A browser that asks for the answer as a page is shown the error's own
 words with the same status. The author writes nothing for this: the
 status comes from the declared error type, which the compiler knows.
 
+Everything that describes the app says the same, because it reads the
+same rule:
+
+- **The application contract** (`corvid contract app`) gives each such
+  route and action its `returned_error_status`, `422` or `409`.
+- **The OpenAPI document** (`corvid contract openapi`, and
+  `/openapi.json` on `corvid serve`) lists `200` with the `Ok` case,
+  `{"tag": "ok", "ok": ...}`, and the error's status with the `Err` case,
+  `{"tag": "err", "err": ...}`. A route or an action that cannot return
+  an error lists neither status.
+- **The generated clients** read that answer as the typed `Err`, not
+  as a failure. In TypeScript the call resolves to the `Err`
+  (`if ("err" in answer) ...`); in Python it returns the `Err` value.
+  Any other refusal, such as input that does not fit (`400`) or a
+  caller who may not (`403`), is thrown: a `CorvidError` in TypeScript,
+  a `CorvidHTTPError` in Python.
+
+A case of an error choice can name its own status:
+
+```corvid
+type LendError:
+    @status(404)
+    | NotFound
+    @status(503)
+    | CatalogueDown
+    | Banned
+```
+
+A route or an action that returns `Err(NotFound)` is answered `404`,
+`Err(CatalogueDown)` `503`, and `Err(Banned)`, which names none, `422`.
+The body is the same `{"tag": "err", ...}` in every case. OpenAPI lists
+each status, and the generated clients read each as the typed `Err`,
+telling the cases apart by the body, not by the status. A case may name a
+status from `400` to `599`, other than `401` and `407`. Any other is the
+error `E0749`. A case can't set a header yet, so a `429` or `503` is sent
+without `Retry-After`.
+
 ## Runtime traps
 
 Integer overflow, division by zero, and modulo by zero are checked in

@@ -7,7 +7,7 @@
 //! (`imported_target`), so the two can never disagree. This only keeps the
 //! way there, so a refusal can name it.
 
-use super::analyze::{collect_body_effects, find_agent, imported_target, BodyEffects, ImportedCall};
+use super::analyze::{collect_body_effects, collect_expr_effects, find_agent, imported_target, BodyEffects, ImportedCall};
 use super::cost::CostImports;
 use corvid_resolve::{DeclKind, DefId, Resolved, ResolvedModule};
 use std::collections::{HashSet, VecDeque};
@@ -55,6 +55,22 @@ pub fn person_question_in_block(
 ) -> Option<PersonQuestion> {
     let mut body = BodyEffects::default();
     collect_body_effects(block, file, resolved, methods, &mut body);
+    reach(body, Vec::new(), file, resolved, imports, methods)
+}
+
+/// The question to a person the call `call` can reach: the agent it calls,
+/// in this file or in the module a `use` name comes from, and what its
+/// arguments call. A schedule is followed through this, as the call each of
+/// its runs makes (`ScheduleDecl::target_call`).
+pub fn person_question_in_call(
+    call: &corvid_ast::Expr,
+    file: &corvid_ast::File,
+    resolved: &Resolved,
+    imports: Option<&CostImports<'_>>,
+    methods: &super::MethodCalls,
+) -> Option<PersonQuestion> {
+    let mut body = BodyEffects::default();
+    collect_expr_effects(call, file, resolved, methods, &mut body);
     reach(body, Vec::new(), file, resolved, imports, methods)
 }
 

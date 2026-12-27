@@ -140,7 +140,7 @@ pub enum Command {
         /// Source file. Defaults to `src/main.cor` when run from a Corvid project directory.
         file: Option<PathBuf>,
         /// Output target. `native` (default), `jobs`, `server`, `web`, `wasm`, `cdylib`, or `staticlib`.
-        #[arg(long, default_value = "native")]
+        #[arg(long, default_value = crate::build_cmd::target::BuildTargetName::DEFAULT)]
         target: String,
         /// Path to a compiled `#[tool]` staticlib. When provided,
         /// tool-using native/library builds link `__corvid_tool_<name>`

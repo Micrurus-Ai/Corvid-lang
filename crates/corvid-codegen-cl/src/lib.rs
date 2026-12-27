@@ -26,6 +26,7 @@ pub mod route_runner;
 pub mod bytes_methods;
 pub mod tensor_methods;
 pub mod prompt_support;
+pub mod prompt_functions_support;
 pub use bytes_methods::is_native_bytes_method;
 pub mod cdylib;
 pub mod dataflow;
@@ -48,6 +49,7 @@ mod rule_rounds;
 pub mod outage_lift;
 pub mod outage_plan;
 pub mod route_lift;
+pub mod destructure_lets;
 pub mod errors;
 pub mod latency_rc;
 pub mod host_compiler;
@@ -79,6 +81,7 @@ mod regex_match_record;
 mod model_outputs_record;
 mod text_chunk_record;
 mod scalar_compound;
+pub mod retyped_locals;
 pub use scalar_compound::{native_field_compound, native_scalar_compound};
 mod map_support;
 mod native_tables;
@@ -166,8 +169,10 @@ fn compile_object(
         _ => None,
     };
     let ir = runner_program.as_ref().unwrap_or(ir);
-    if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some()) {
-        return Err(CodegenError::not_supported("typed Python imports (use the interpreter)", tool.span));
+    // A library's host calls it with no runtime start of its own to check
+    // Python first, so a library that imports Python is not built yet.
+    if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some() && matches!(entry, ObjectEntry::Library)) {
+        return Err(CodegenError::not_supported("a library that imports Python (build a program or a server)", tool.span));
     }
     // An action that takes a `Caller` holds it against its `requires` on
     // entry. In a built program a caller comes only from where it is
@@ -215,19 +220,20 @@ fn compile_object(
     // says whether its operation returns a `Response`, which the rewrite
     // turns into a record.
     let connector_specs = corvid_runtime::connectors::connector_calls_json(ir);
+    // A program that imports Python embeds its calls the same way, read
+    // from the program as checked: what a declared return type makes of
+    // Python's answer. Each project file is named from the project, with
+    // its checksum, so the binary holds no machine's path and refuses a
+    // file changed after the build.
+    let python_calls = match ir.sources.as_ref() {
+        Some(sources) => corvid_runtime::python_calls::python_calls_json(ir, &sources.project),
+        None => corvid_runtime::python_calls::python_calls_json(ir, ir.root_dir.as_deref().unwrap_or(std::path::Path::new("."))),
+    }
+    .map_err(|reason| CodegenError::not_supported(reason, span_zero()))?;
     // Which parameters are callers is read from the program as checked: the
     // passes below give a `Caller` a record of its own, which no longer
     // reads as one.
     let caller_params = route_parameter_record::caller_parameters(ir);
-    // The status an action's returned error is answered with is read from
-    // the program as checked too, by the rule every server answers from:
-    // the passes below turn a `Conflict` into a record, which no longer
-    // reads as one.
-    let returned_error_statuses = ir
-        .agents
-        .iter()
-        .filter_map(|agent| corvid_runtime::action_status::of_returned_error(&agent.return_ty).map(|status| (agent.id, status)))
-        .collect();
     // The tables the program reaches, described as the interpreter
     // describes them, before a pass below changes a record's field types.
     let tables = native_tables::NativeTables::of(ir);
@@ -258,12 +264,20 @@ fn compile_object(
     // `total = total + price`, and `bill.amount += price` on such a field
     // becomes `bill.amount = bill.amount + price`; ownership and lowering
     // already handle both.
+    // A destructuring statement becomes the value bound once and a `let`
+    // per name it binds, read from it with the checker's types, before
+    // the renaming below and ownership see it.
+    destructure_lets::expand(&mut ir);
     scalar_compound::rewrite_scalar_compound_assignments(&mut ir);
+    // A local bound again with a value native code holds differently
+    // becomes a local of its own, so every pass below sees one type per
+    // local.
+    retyped_locals::rename(&mut ir).map_err(|refused| CodegenError::not_supported(refused.message(), refused.span))?;
     let (ir_analyzed, _summaries) = ownership::analyze(ir);
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, returned_error_statuses, tables)?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), python_calls, job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, tables)?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }

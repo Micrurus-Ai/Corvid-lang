@@ -255,6 +255,7 @@ async fn prompt_mismatch_is_a_replay_divergence_not_a_model_swap_diff() {
             args,
             ..
         } => TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: *ts_ms,
             run_id: run_id.clone(),
             prompt: "mutated_prompt".into(),
@@ -263,6 +264,7 @@ async fn prompt_mismatch_is_a_replay_divergence_not_a_model_swap_diff() {
             rendered: rendered.clone(),
             args: args.clone(),
         sampling: None,
+        output_schema: None,
         },
         other => panic!("expected llm call, got {other:?}"),
     };

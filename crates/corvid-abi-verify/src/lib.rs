@@ -120,7 +120,7 @@ pub fn rebuild_descriptor_json(source_path: &Path) -> Result<String> {
         .collect::<Vec<_>>();
     let effect_registry = EffectRegistry::from_decls_with_config(&effect_decls, config.as_ref());
     let ir = match &modules {
-        Some(modules) => lower_with_modules(&file, &resolved, &checked, modules, &module_checked),
+        Some(modules) => lower_with_modules(&file, &resolved, &checked, modules, &module_checked, None),
         None => lower(&file, &resolved, &checked),
     };
     let generated_at = "1970-01-01T00:00:00Z".to_string();

@@ -18,12 +18,17 @@ use std::path::{Path, PathBuf};
 
 mod models_beside;
 pub(crate) use models_beside::place_models_beside;
+mod python_beside;
+pub use python_beside::PythonNeeds;
+pub(crate) use python_beside::{place_python_beside, python_calls_fingerprint, undeclared_python};
 mod answers_beside;
+mod trust_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
 mod server_render;
 mod live_socket_render;
+mod run_receipts_render;
 pub use catalog_descriptor::build_catalog_descriptor_for_source;
 use catalog_descriptor::emit_catalog_descriptor;
 use claim_coverage::validate_signed_claim_coverage;
@@ -100,6 +105,7 @@ fn build_native_entry(
             output_path: None,
             server_routes: Vec::new(),
             checks_tables: false,
+            checks_python: false,
             diagnostics,
             warnings,
         }),
@@ -115,7 +121,7 @@ fn build_native_entry(
             let (durable, assistant_tools) = if serves_routes && !ir.actions.is_empty() {
                 match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
                     Ok(contract) => (contract.durable_action_names(), corvid_abi::assistant_tools::offered(&contract)),
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 Default::default()
@@ -146,6 +152,7 @@ fn build_native_entry(
                             output_path: None,
                             server_routes: Vec::new(),
                             checks_tables: false,
+                            checks_python: false,
                             diagnostics: refused
                                 .into_iter()
                                 .map(|reason| Diagnostic {
@@ -203,6 +210,7 @@ fn build_native_entry(
                     output_path: None,
                     server_routes: Vec::new(),
                     checks_tables: false,
+                    checks_python: false,
                     diagnostics: vec![Diagnostic {
                         origin: place.as_ref().and_then(|located| Some((located.module.clone()?, located.source.clone()))),
                         span: place.map_or(corvid_ast::Span::new(0, 0), |located| located.span),
@@ -215,6 +223,10 @@ fn build_native_entry(
                     warnings,
                 });
             }
+            // A program that imports Python declares which Python it runs,
+            // and this `corvid` has the plugin to put beside it, or the
+            // build stops here, before anything is compiled.
+            let python = python_beside::PythonBuild::of(source_path, &ir, config.as_ref(), python_beside::installed_plugin)?;
             let bin_dir = native_output_dir_for(source_path);
             let stem = source_path
                 .file_stem()
@@ -242,7 +254,7 @@ fn build_native_entry(
             let declared_schemas = if checks_at_start {
                 match crate::declared_schemas(&source, source_path) {
                     Ok(declared) => declared,
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 corvid_runtime::tables::DeclaredSchemas::default()
@@ -268,6 +280,10 @@ fn build_native_entry(
             }
             .map_err(native_build_failure)?;
             carry_config_beside(source_path, &produced)?;
+            // And the certificate authorities that `corvid.toml` trusts.
+            for placed in trust_beside::place_trust_beside(source_path, &produced)? {
+                eprintln!("placed certificate authority `{}` beside the binary", placed.display());
+            }
             // And the recordings it answers from, when its project says so.
             if let Some(placed) = answers_beside::place_answers_beside(source_path, &produced)? {
                 eprintln!("placed answers `{}` beside the binary", placed.display());
@@ -276,10 +292,25 @@ fn build_native_entry(
             for placed in place_models_beside(source_path, &ir, &produced)? {
                 eprintln!("placed model `{}` beside the binary", placed.display());
             }
+            // And its Python: the project's files, the plugin, and what the
+            // machine that runs it needs.
+            if let Some(python) = &python {
+                let placed = python.place(&produced)?;
+                for file in &placed.files {
+                    eprintln!("placed Python file `{}` beside the binary", file.display());
+                }
+                eprintln!("placed the Python plugin `{}` beside the binary", placed.plugin.display());
+                for line in python.needs.lines() {
+                    eprintln!("{line}");
+                }
+            }
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),
                 checks_tables: !checked.is_empty(),
+                // A route runner answers the Python start check, which its
+                // server asks once before it listens.
+                checks_python: python.is_some() && serves_routes,
                 server_routes,
                 diagnostics: Vec::new(),
                 warnings,
@@ -297,6 +328,10 @@ pub struct NativeBuildOutput {
     /// Whether a server build's runner checks the program's tables before
     /// the server listens: it serves routes and declares a table.
     pub checks_tables: bool,
+    /// Whether a server build's runner checks, before the server listens,
+    /// that the machine has what the program's Python calls need: it
+    /// serves routes and imports Python.
+    pub checks_python: bool,
     pub diagnostics: Vec<Diagnostic>,
     /// The warnings `corvid check` shows for the program, whether or not
     /// it built.
@@ -520,6 +555,19 @@ pub fn build_wasm_to_disk(source_path: &Path) -> anyhow::Result<WasmBuildOutput>
     build_wasm_with_component_locations(source_path, 0, &[])
 }
 
+/// The author's `path:line:column` for a 1-based `line` of a staged
+/// `src/events.cor`, when that line is one of the component handlers the web
+/// build appended starting at `first_component_line`. The one reading of the
+/// mapping: a running handler's location and a compile error in a generated
+/// handler both go through it.
+pub fn component_location<'a>(
+    line: usize,
+    first_component_line: usize,
+    component_locations: &'a [String],
+) -> Option<&'a String> {
+    line.checked_sub(first_component_line).and_then(|index| component_locations.get(index))
+}
+
 /// Compile a staged browser entry, mapping its appended component handler lines
 /// back to the author's project-relative file, line and column.
 pub fn build_wasm_with_component_locations(
@@ -574,7 +622,7 @@ pub fn build_wasm_with_component_locations(
                 // character of a non-ASCII line no longer loses the location.
                 let (line, column) = corvid_ast::line_column(text, span.start);
                 if !imported.contains_key(&id) {
-                    if let Some(location) = line.checked_sub(first_component_line).and_then(|i| component_locations.get(i)) {
+                    if let Some(location) = component_location(line, first_component_line, component_locations) {
                         return Some(location.clone());
                     }
                 }
@@ -682,8 +730,11 @@ pub fn build_server_to_disk(
     // The script that sends a page's forms, written from the program's
     // contract as `corvid serve` writes it, so both send the same bytes.
     let config = load_corvid_config_for(source_path);
-    let contract = match crate::compile_to_application_contract_with_config(&native.source, &source_path.display().to_string(), "", config.as_ref()) {
-        Ok(contract) => contract,
+    // The contract says when it was made, as `corvid serve`'s does: at the
+    // build, `SOURCE_DATE_EPOCH` when it is set.
+    let generated_at = crate::contract_generated_at().map_err(anyhow::Error::msg)?;
+    let (contract, plan) = match crate::compile_to_application_contract_and_plan(&native.source, &source_path.display().to_string(), &generated_at, config.as_ref()) {
+        Ok(contract_and_plan) => contract_and_plan,
         Err(diagnostics) => {
             return Ok(ServerBuildOutput { source: native.source, output_path: None, handler_path: None, diagnostics, warnings: native.warnings });
         }
@@ -692,6 +743,13 @@ pub fn build_server_to_disk(
     // `corvid serve`.
     let assistants = !corvid_abi::assistant_tools::offered(&contract).is_empty();
     let forms_script = crate::forms_script::forms_script_for(&contract);
+    // The OpenAPI document, made from the same contract by the function
+    // `corvid serve` serves its own from, at the same address.
+    let openapi = serde_json::to_string(&corvid_abi::openapi::emit_openapi(&contract))?;
+    // The contract, at the source's declared prices, with the plan that
+    // priced it: the server's runner prices it with its runtime when the
+    // server starts, as `corvid serve` prices its own.
+    let contract_asked = serde_json::to_string(&serde_json::json!({ "contract": &contract, "plan": &plan }))?;
     // The live socket, for a program with a `live` route, with the live
     // client's modules written from the same contract.
     let live = live_socket_render::LiveSocket::of(&native.server_routes, &contract.live)?;
@@ -728,7 +786,7 @@ pub fn build_server_to_disk(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, &forms_script, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref()))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
@@ -935,7 +993,9 @@ pub fn wasm_output_dir_for(source_path: &Path) -> PathBuf {
 fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> {
     let Some(dir) = binary.parent() else { return Ok(()) };
     let beside = dir.join("corvid.toml");
-    match crate::config_loader::load_corvid_config_with_path_for(source_path) {
+    // A project file that does not parse is refused, never taken for no
+    // file, which would remove the copy beside the binary.
+    match crate::config_loader::project_config_for(source_path)? {
         Some((project_file, _)) => {
             std::fs::copy(&project_file, &beside).map_err(|error| {
                 anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())

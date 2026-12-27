@@ -28,6 +28,10 @@ pub fn parameter_refusals(parameter: &str, error: &JsonDecodeError) -> Vec<Refus
 /// answers any other.
 pub const EXPECTED_MEDIA_TYPES: &str = "expected application/json or application/x-www-form-urlencoded";
 
+/// The media type a route's form arrives in, for the `415` that answers
+/// any other, on both servers.
+pub const EXPECTED_FORM_MEDIA_TYPE: &str = "expected application/x-www-form-urlencoded";
+
 /// The header a caller names an attempt with, so its retries answer once.
 pub const IDEMPOTENCY_KEY: &str = "idempotency-key";
 

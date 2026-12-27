@@ -121,8 +121,7 @@ fn build_console_documents(
     let source = std::fs::read_to_string(&source_path)
         .with_context(|| format!("cannot read `{}`", source_path.display()))?;
     let config = corvid_driver::load_corvid_config_for(&source_path);
-    let generated_at =
-        std::env::var("CORVID_BUILD_DATE").unwrap_or_else(|_| "unknown".to_string());
+    let generated_at = corvid_driver::contract_generated_at().map_err(|refused| anyhow::anyhow!("{refused}"))?;
 
     let contract = match corvid_driver::compile_to_application_contract_with_config(
         &source,

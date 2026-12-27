@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 
 mod fixes;
 
-const DRIVER_SOURCES: [&str; 7] = [
+const DRIVER_SOURCES: [&str; 8] = [
     include_str!("pipeline/mod.rs"),
+    include_str!("pipeline/connector_names.rs"),
     include_str!("pipeline/constant_calls.rs"),
     include_str!("pipeline/model_imports.rs"),
     include_str!("table_schema.rs"),
@@ -48,6 +49,7 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E0341", "model declaration", "Two files of the program declare different models under one name; a model is known by its name across the program."),
     ("E0343", "ModuleLoadError::ImportNeedsAFile", "A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file."),
     ("E0344", "ModuleLoadError::PythonFileOutsideProject", "`import python \"../...\"` names a file outside the project. The project is the nearest folder with a `corvid.toml`, or the program's own folder."),
+    ("E0345", "connector name", "Two files of the program declare connectors of one name, connector operations of one name, or a connector operation and a tool of one name; a connector operation runs by its name across the program."),
     ("E0650", "table schema", "Two modules of the program declare a table with the same name."),
     ("E0651", "table schema", "A table's indexes cannot be derived from its keys, unique rules and queries."),
     ("E0652", "table schema", "A `searched approximately` column's approximate index cannot be named within Postgres's identifier limit."),
@@ -63,6 +65,7 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
 /// stays here and `no_code_in_use_is_a_retired_one` holds the rule.
 const RETIRED_CODES: &[(&str, &str, &str)] = &[
     ("E0062", "ParseErrorKind::MockOfModuleMember", "Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does."),
+    ("W0703", "TypeWarningKind::VariantStatusNotAnswered", "Warned that no server answered a returned error with its case's `@status(code)`. Both servers now do."),
 ];
 
 /// The areas codes are grouped by, by their first three characters.
@@ -87,6 +90,7 @@ const AREAS: &[(&str, &str)] = &[
     ("W09", "Warnings: streams and schedules"),
 ];
 
+#[derive(Clone)]
 struct Entry {
     kind: String,
     meaning: String,
@@ -178,7 +182,11 @@ pub fn explain(code: &str) -> Option<(String, String)> {
 
 /// The reference, as `docs/reference/errors.md` holds it.
 pub fn error_reference() -> String {
-    let entries = entries();
+    render(&entries(), &fixes::codes())
+}
+
+/// The page for these codes and these codes with a fix.
+fn render(entries: &BTreeMap<String, Entry>, fixes: &std::collections::BTreeSet<String>) -> String {
     let mut out = String::from(
         "# Error codes\n\n\
          Every diagnostic Corvid prints carries a code, such as `[E0208] error: type mismatch`.\n\
@@ -188,12 +196,15 @@ pub fn error_reference() -> String {
          This page is generated from the compiler's diagnostic kinds by\n\
          `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.\n",
     );
-    let fixes = fixes::codes();
-    out.push_str(&format!(
-        "\n**{} of {}** error and warning codes can show a fix on a `help:` line. \
-         A code counts once, even when the advice depends on what you wrote.\n",
-        fixes.len(), entries.len()
-    ));
+    // No total of codes, or of codes with a fix, is written here: every
+    // pull request that adds a code would rewrite that one line, and two
+    // of them merged would leave it one short with no conflict to say so
+    // (`two_added_codes_merge_into_the_page_both_would_generate`). The
+    // launch check counts the rows of this page when it runs.
+    out.push_str(
+        "\n`Yes` in the Help column means the code can show a fix on a `help:` line, \
+         for some or all of what you might write.\n",
+    );
     for (prefix, title) in AREAS {
         let in_area: Vec<_> = entries.iter().filter(|(code, _)| code.starts_with(prefix)).collect();
         if in_area.is_empty() {
@@ -250,8 +261,7 @@ mod tests {
         let total = entries().len();
         println!("{count} of {total} diagnostic codes have help");
         assert!(count >= 212, "fewer diagnostic codes carry a fix");
-        assert!(page.contains(&format!("**{count} of {total}**")));
-        for (code, help) in [("E0208", "Yes"), ("E0330", "Yes"), ("E0331", "No"), ("W0213", "No")] {
+        assert_eq!(count, fixes::codes().len(), "a code with a fix whose row does not say so");        for (code, help) in [("E0208", "Yes"), ("E0330", "Yes"), ("E0331", "No"), ("W0213", "No")] {
             let row = page.lines().find(|line| line.starts_with(&format!("| `{code}` |"))).unwrap();
             assert!(row.ends_with(&format!("| {help} |")), "{row}");
         }
@@ -273,6 +283,52 @@ mod tests {
             committed == generated,
             "docs/reference/errors.md is out of date; rerun this test with CORVID_UPDATE_SNAPSHOTS=1"
         );
+    }
+
+    /// Two pull requests that each add a code, branched from the same
+    /// `main`, each regenerate the page against that `main`. Git merges
+    /// the two pages line by line, so the merged page is true only if
+    /// adding a code adds that code's own lines and changes no other
+    /// line. A line that sums over every code (a count) is rewritten by
+    /// both: to the same text, which git merges without a conflict and
+    /// leaves one code short, or to different text, which conflicts.
+    #[test]
+    fn two_added_codes_merge_into_the_page_both_would_generate() {
+        let all = entries();
+        let fixes = fixes::codes();
+        // One code with a fix and one without, in different areas, so
+        // neither pull request's rows sit next to the other's.
+        let (x, y) = ("E0002", "E0208");
+        assert!(fixes.contains(x) && fixes.contains(y), "both added codes show a fix, as a new code usually does");
+        let without = |codes: &[&str]| {
+            let mut kept = all.clone();
+            for code in codes {
+                kept.remove(*code).expect("a code in the reference");
+            }
+            kept
+        };
+        let page = |codes: &[&str]| {
+            let entries = without(codes);
+            let fixes = fixes.iter().filter(|code| entries.contains_key(*code)).cloned().collect();
+            render(&entries, &fixes).lines().map(str::to_string).collect::<Vec<_>>()
+        };
+        let base = page(&[x, y]);
+        let with_x = page(&[y]);
+        let with_y = page(&[x]);
+        let with_both = page(&[]);
+        for (added, page) in [(x, &with_x), (y, &with_y)] {
+            let changed: Vec<_> = base.iter().filter(|line| !page.contains(line)).collect();
+            assert!(changed.is_empty(), "adding {added} rewrote lines another pull request may also rewrite: {changed:?}");
+        }
+        // Merging the two insertions into the base gives what generating
+        // with both codes gives.
+        let merged: Vec<_> = with_both
+            .iter()
+            .filter(|line| base.contains(line) || with_x.contains(line) || with_y.contains(line))
+            .cloned()
+            .collect();
+        assert_eq!(merged, with_both, "the merged page is missing a line that generating with both codes writes");
+        assert_eq!(with_both.len(), base.len() + (with_x.len() - base.len()) + (with_y.len() - base.len()));
     }
 
     /// Every code is in an area the reference lists, and every kind says

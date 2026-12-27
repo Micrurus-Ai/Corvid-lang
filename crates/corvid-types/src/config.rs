@@ -70,6 +70,70 @@ pub struct CorvidConfig {
     /// Native durable jobs ND-3: `[jobs] run`, the tier a worker runs the
     /// project's durable jobs on.
     pub jobs: JobsConfig,
+    /// `[python] library`: which Python a built program that imports Python
+    /// uses. Read by [`python_library`].
+    pub python: PythonConfig,
+}
+
+/// `[python]`: the Python a built program uses. An unknown key is an error,
+/// so a misspelled `library` never leaves a built program on a Python
+/// nobody chose.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PythonConfig {
+    /// `"found"`, or the path of a Python shared library; read by
+    /// [`python_library`].
+    pub library: Option<String>,
+}
+
+/// Which Python a built program opens when it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PythonLibrary {
+    /// The first Python 3 shared library found where the program starts,
+    /// looked up as `corvid run` looks it up.
+    Found,
+    /// This library, as `corvid.toml` writes it: absolute, or relative to
+    /// the folder `corvid.toml` is in.
+    Path(PathBuf),
+}
+
+impl std::fmt::Display for PythonLibrary {
+    /// The line of `corvid.toml` that declares it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Found => write!(f, "`[python] library = \"found\"`"),
+            Self::Path(path) => write!(f, "`[python] library = \"{}\"`", path.display()),
+        }
+    }
+}
+
+/// The Python a built program that imports Python uses, as the project's
+/// `corvid.toml` declares it, or why it cannot be built. Which Python runs
+/// decides which code and which installed packages run, on a machine the
+/// author may never see, so it is never picked by default: a build of a
+/// program that imports Python stops until the line is written.
+/// `corvid run` and `corvid serve` do not ask for it; they use the Python
+/// on the developer's own machine, or the one the line names when it is
+/// written.
+pub fn python_library(config: Option<&CorvidConfig>) -> Result<PythonLibrary, String> {
+    declared_python_library(config.and_then(|config| config.python.library.as_deref()))
+}
+
+/// [`python_library`], from the `[python] library` value alone: the runtime
+/// reads it from the `corvid.toml` a program runs with, on both engines.
+pub fn declared_python_library(declared: Option<&str>) -> Result<PythonLibrary, String> {
+    const HOW: &str = "write `library = \"found\"` under `[python]` in `corvid.toml` to use the first Python 3 found where \
+                       the program starts, as `corvid run` does, or `library = \"<path>\"` to name one Python's shared \
+                       library, such as `/usr/lib/x86_64-linux-gnu/libpython3.12.so.1.0`";
+    match declared {
+        None => Err(format!(
+            "Python library required: this program imports Python, and a built program runs the Python its \
+             `corvid.toml` declares; {HOW}"
+        )),
+        Some("found") => Ok(PythonLibrary::Found),
+        Some(path) if path.trim().is_empty() => Err(format!("`[python] library = \"\"` names no Python; {HOW}")),
+        Some(path) => Ok(PythonLibrary::Path(PathBuf::from(path))),
+    }
 }
 
 /// `[jobs]`: how a worker runs the project's durable jobs. An unknown key
@@ -235,6 +299,17 @@ impl McpConfig {
         self.servers.get(server).is_some_and(|entry| !entry.is_autonomous())
     }
 
+    /// The declared servers, by name, sorted: every server a call can
+    /// reach. The runtime knows the same names (`servers_from_config`
+    /// keeps every entry), so a call to any other answers that it is not
+    /// configured, and the checker refuses one that names it with a
+    /// literal.
+    pub fn declared_servers(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.servers.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
     /// The declared servers a call asks a person about, by name, sorted:
     /// the servers a call whose server is named at run time may reach and
     /// be asked about.
@@ -296,6 +371,12 @@ pub struct HttpConfig {
     /// (private / loopback / link-local) runs regardless and
     /// rejects RFC1918 + 127.0.0.0/8 + 169.254.0.0/16 unilaterally.
     pub allow: Vec<String>,
+    /// The certificate authorities outgoing HTTPS trusts besides the
+    /// built-in web roots: PEM files, relative to the directory holding
+    /// `corvid.toml` or absolute. Empty means the built-in roots only;
+    /// nothing else (no `SSL_CERT_FILE`, no system store) is ever read.
+    /// Loaded and checked by `corvid_runtime::http_trust::HttpTrust`.
+    pub trust: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -375,8 +456,10 @@ fn default_type() -> String {
 /// Error produced when loading or validating `corvid.toml` dimensions.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DimensionConfigError {
-    /// Failed to parse the TOML file.
-    ParseError { path: PathBuf, message: String },
+    /// The file exists but could not be read, or is not TOML Corvid
+    /// accepts. `at` is the line and column (both from 1) the TOML reader
+    /// stopped at, when it names one; `message` is its one-line reason.
+    ParseError { path: PathBuf, message: String, at: Option<(usize, usize)> },
     /// Composition rule string wasn't one of the five archetypes.
     UnknownComposition { dimension: String, got: String },
     /// Type string wasn't one of the supported value kinds.
@@ -398,8 +481,12 @@ pub enum DimensionConfigError {
 impl std::fmt::Display for DimensionConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::ParseError { path, message } => {
-                write!(f, "parse error in {}: {}", path.display(), message)
+            Self::ParseError { path, message, at } => {
+                write!(f, "`{}` cannot be read", path.display())?;
+                if let Some((line, column)) = at {
+                    write!(f, " at line {line}, column {column}")?;
+                }
+                write!(f, ": {message}")
             }
             Self::UnknownComposition { dimension, got } => write!(
                 f,
@@ -439,6 +526,19 @@ pub const BUILTIN_DIMENSION_NAMES: &[&str] = &[
     "tokens",
 ];
 
+/// The line and column (both counted from 1, the column in characters) of
+/// byte `offset` in `text`, as an editor shows them.
+fn line_and_column(text: &str, offset: usize) -> (usize, usize) {
+    let mut end = offset.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let before = &text[..end];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    (line, column)
+}
+
 impl CorvidConfig {
     /// Load `corvid.toml` from an explicit path. Returns `Ok(None)` if
     /// the file doesn't exist; `Err` if it exists but fails to parse.
@@ -450,6 +550,7 @@ impl CorvidConfig {
                 return Err(DimensionConfigError::ParseError {
                     path: path.to_path_buf(),
                     message: e.to_string(),
+                    at: None,
                 })
             }
         };
@@ -457,7 +558,10 @@ impl CorvidConfig {
             .map(|config| Some(CorvidConfig { source: Some(path.to_path_buf()), ..config }))
             .map_err(|e| DimensionConfigError::ParseError {
                 path: path.to_path_buf(),
-                message: e.to_string(),
+                // The reader's reason can run over lines ("invalid array" /
+                // "expected `]`"); it is shown as one.
+                message: e.message().lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join(", "),
+                at: e.span().map(|span| line_and_column(&bytes, span.start)),
             })
     }
 
@@ -465,11 +569,21 @@ impl CorvidConfig {
     /// `.env` discovery pattern so embedded hosts (CLI, REPL, LSP) all
     /// agree on which file configures the current project.
     pub fn load_walking(start: &Path) -> Result<Option<Self>, DimensionConfigError> {
+        Self::load_walking_with_path(start).map(|found| found.map(|(_, config)| config))
+    }
+
+    /// [`Self::load_walking`], with the path of the file it read. The one
+    /// walk every tool uses: `Ok(None)` when no folder from `start` upward
+    /// holds a `corvid.toml`, `Err` when the nearest one cannot be read or
+    /// parsed. A file that does not parse is never treated as no file:
+    /// every setting in it (`[http] allow`, `[io] root`, MCP servers,
+    /// budgets) would silently read as unset.
+    pub fn load_walking_with_path(start: &Path) -> Result<Option<(PathBuf, Self)>, DimensionConfigError> {
         let mut cur: Option<&Path> = Some(start);
         while let Some(dir) = cur {
             let candidate = dir.join("corvid.toml");
             if candidate.exists() {
-                return Self::load_from_path(&candidate);
+                return Ok(Self::load_from_path(&candidate)?.map(|config| (candidate, config)));
             }
             cur = dir.parent();
         }
@@ -800,6 +914,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_does_not_parse_is_an_error_naming_its_line_and_column_never_no_file() {
+        let tmp = std::env::temp_dir().join(format!("corvid-test-unparseable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let nested = tmp.join("src");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(tmp.join("corvid.toml"), "[http]\nallow = [\"api.example.com\"\n\n[io]\nroot = \"data\n").unwrap();
+        let error = CorvidConfig::load_walking_with_path(&nested).expect_err("a file that does not parse is an error");
+        match &error {
+            DimensionConfigError::ParseError { path, at, message } => {
+                assert_eq!(path, &tmp.join("corvid.toml"));
+                assert!(at.is_some(), "the TOML reader names where it stopped: {error}");
+                assert!(!message.contains('\n'), "the reason is one line: {message:?}");
+            }
+            other => panic!("expected a parse error, got {other:?}"),
+        }
+        let shown = error.to_string();
+        assert!(shown.contains("corvid.toml` cannot be read at line "), "{shown}");
+        std::fs::remove_dir_all(&tmp).unwrap();
+    }
+
+    #[test]
+    fn line_and_column_count_from_one_in_characters() {
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 0), (1, 1));
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 6), (2, 1));
+        // `é` is two bytes and one column, so the space after it, at byte
+        // 9, is column 3; byte 8, inside `é`, is still column 2.
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 9), (2, 3));
+        assert_eq!(super::line_and_column("a = 1\nbé = \"x", 8), (2, 2));
+    }
+
+    #[test]
     fn walking_finds_config_in_parent() {
         let tmp = std::env::temp_dir().join("corvid-test-walking");
         let _ = std::fs::remove_dir_all(&tmp);
@@ -949,5 +1094,38 @@ mod unrecorded_model_tests {
         let read: ModelsConfig = toml::from_str("answers = \"recorded\"\nunrecorded = \"ollama:llama3.2\"\n").unwrap();
         assert_eq!(read.unrecorded_model(), Ok(Some("ollama:llama3.2")));
         assert!(toml::from_str::<ModelsConfig>("unrecoded = \"ollama:llama3.2\"\n").is_err(), "a misspelt key is refused");
+    }
+}
+
+#[cfg(test)]
+mod python_library_tests {
+    use super::{python_library, CorvidConfig, PythonLibrary};
+    use std::path::PathBuf;
+
+    /// A built program's Python is declared, never picked: with no
+    /// `[python] library`, or no `corvid.toml` at all, the refusal names the
+    /// missing line and both of its values.
+    #[test]
+    fn a_missing_python_library_is_refused_naming_the_line_and_its_values() {
+        let without: CorvidConfig = toml::from_str("[llm]\n").unwrap();
+        for config in [Some(&without), None] {
+            let said = python_library(config).unwrap_err();
+            assert!(said.starts_with("Python library required: this program imports Python"), "{said}");
+            assert!(said.contains("`library = \"found\"` under `[python]` in `corvid.toml`"), "{said}");
+            assert!(said.contains("`library = \"<path>\"`"), "{said}");
+        }
+        let empty: CorvidConfig = toml::from_str("[python]\nlibrary = \"\"\n").unwrap();
+        assert!(python_library(Some(&empty)).unwrap_err().starts_with("`[python] library = \"\"` names no Python"));
+    }
+
+    #[test]
+    fn a_declared_python_library_is_read_as_written() {
+        let found: CorvidConfig = toml::from_str("[python]\nlibrary = \"found\"\n").unwrap();
+        assert_eq!(python_library(Some(&found)), Ok(PythonLibrary::Found));
+        let path: CorvidConfig = toml::from_str("[python]\nlibrary = \"/opt/python3.12/lib/libpython3.12.so.1.0\"\n").unwrap();
+        let library = python_library(Some(&path)).unwrap();
+        assert_eq!(library, PythonLibrary::Path(PathBuf::from("/opt/python3.12/lib/libpython3.12.so.1.0")));
+        assert_eq!(library.to_string(), "`[python] library = \"/opt/python3.12/lib/libpython3.12.so.1.0\"`");
+        assert!(toml::from_str::<CorvidConfig>("[python]\nlibary = \"found\"\n").is_err(), "a misspelt key is refused");
     }
 }

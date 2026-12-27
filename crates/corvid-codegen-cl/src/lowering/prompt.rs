@@ -301,6 +301,11 @@ pub(super) fn lower_prompt_call(
             span,
         ));
     }
+    // A prompt the model may call functions through: which calls native
+    // code builds is decided once, with the driver's check.
+    if let Some(why) = crate::prompt_functions_support::prompt_functions_refusal(&prompt, &declared_types) {
+        return Err(CodegenError::not_supported(why, span));
+    }
     if prompt.params.len() != args.len() {
         return Err(CodegenError::cranelift(
             format!(
@@ -373,6 +378,13 @@ pub(super) fn lower_prompt_call(
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
     let mut arg_json: Vec<ClValue> = Vec::with_capacity(args.len());
     for (arg, value) in args.iter().zip(&arg_vals) {
+        // A function is given to the model as a definition, not as data:
+        // its trace argument is the interpreter's placeholder.
+        if matches!(arg.ty, Type::Function { .. }) {
+            let placeholder = super::prompt_functions::trace_placeholder(&arg.ty);
+            arg_json.push(emit_string_const(builder, module, runtime, &placeholder, arg.span)?);
+            continue;
+        }
         let shown = match &arg.ty {
             Type::Grounded(inner) => inner.as_ref(),
             other => other,
@@ -571,6 +583,10 @@ pub(super) fn lower_prompt_call(
     };
     // `.rodata`: an immortal string, never released.
     let schema_val = emit_string_const(builder, module, runtime, &schema_text, span)?;
+    // The name of the type the reply is read as, from the one rule every
+    // tier reads; empty when the reply has no schema.
+    let reply_type_text = corvid_prompt_format::prompt_reply_type_name(return_ty_shown, &types_by_id).unwrap_or_default();
+    let reply_type_val = emit_string_const(builder, module, runtime, &reply_type_text, span)?;
     let repair_attempts = builder.ins().iconst(I64, prompt.repair_attempts.unwrap_or(0) as i64);
     // The prompt's declared cost as exact decimal text, charged when its
     // model's price charges nothing, as the interpreter charges it (exact
@@ -792,6 +808,7 @@ pub(super) fn lower_prompt_call(
                 history_arg,
                 context_windows,
                 schema_val,
+                reply_type_val,
                 plan,
                 plan_len,
                 table,
@@ -800,6 +817,14 @@ pub(super) fn lower_prompt_call(
         let stream = builder.inst_results(call)[0];
         builder.ins().stack_store(stream, payload_slot, 0);
     } else {
+    let (function_table, function_count) =
+        super::prompt_functions::lower_table(builder, module, runtime, &prompt, &arg_vals, span)?;
+    // Where the call is written: a function-calling prompt's conversation
+    // is named by it in a durable job's journal, as on the interpreter.
+    let call_start = builder.ins().iconst(I64, span.start as i64);
+    let call_end = builder.ins().iconst(I64, span.end as i64);
+    // And the lines that show it, for a failure nothing catches.
+    let (place, place_len) = super::runtime_call::emit_call_place(builder, module, runtime, span)?;
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -811,6 +836,7 @@ pub(super) fn lower_prompt_call(
             trace_payload.count,
             trace_payload.values_ptr,
             schema_val,
+            reply_type_val,
             repair_attempts,
             declared_cost,
             plan,
@@ -842,6 +868,12 @@ pub(super) fn lower_prompt_call(
             escalate,
             min_confidence,
             items_answer,
+            function_table,
+            function_count,
+            call_start,
+            call_end,
+            place,
+            place_len,
         ],
     );
     }

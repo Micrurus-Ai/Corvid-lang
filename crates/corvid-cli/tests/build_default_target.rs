@@ -22,6 +22,21 @@ fn the_python_target_is_retired_with_its_reason() {
     assert!(!dir.path().join("target").join("py").exists(), "nothing is written");
 }
 
+/// An unknown target is refused with the targets the build accepts and
+/// its real default: never the retired `python`, never one it leaves out.
+#[test]
+fn an_unknown_target_lists_the_targets_the_build_accepts() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.cor"), "agent main() -> Int:\n    return 1\n").expect("write");
+    let (ok, text) = corvid(dir.path(), &["build", "main.cor", "--target", "nonesuch"]);
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("unknown target `nonesuch`; valid: `native` (default), `jobs`, `server`, `web`, `wasm`, `cdylib`, `staticlib`"),
+        "{text}"
+    );
+    assert!(!text.contains("python"), "the retired target is not offered: {text}");
+}
+
 /// A table native code cannot use yet (a `grounded` table) is refused by
 /// the default build, which names the reason,
 /// where the Python default used to write a partial translation.

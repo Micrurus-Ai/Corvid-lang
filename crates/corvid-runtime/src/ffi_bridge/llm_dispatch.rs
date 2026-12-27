@@ -13,6 +13,8 @@ pub(super) fn call_llm_structured(
     rendered: &str,
     args: &[serde_json::Value],
     schema: Option<&serde_json::Value>,
+    // The name of the type the reply is read as, beside its schema.
+    reply_type: Option<&str>,
     batch: bool,
     // Whether the answer may come from, and be kept in, the
     // prompt-response cache (`cacheable: true`).
@@ -34,6 +36,7 @@ pub(super) fn call_llm_structured(
         rendered,
         args,
         output_schema: schema,
+        output_type: reply_type,
         sampling,
         messages,
     };
@@ -50,7 +53,7 @@ pub(super) fn call_llm_structured(
     match resp {
         Ok(r) => Ok(r),
         Err(e) => {
-            panic_if_replay_runtime_error(
+            stop_if_replay_failed(
                 &format!("corvid prompt `{prompt_name}` (model `{model}`) replay failed"),
                 &e,
             );

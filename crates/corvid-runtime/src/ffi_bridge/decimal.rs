@@ -219,3 +219,12 @@ pub unsafe extern "C" fn corvid_string_parse_decimal(value: CorvidString, payloa
 pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
     unsafe { decimal_of(&slot_string(left)) == decimal_of(&slot_string(right)) }
 }
+
+/// A native Decimal slot's hash, by value: equal slots (`1.0`, `1.00`)
+/// hash alike, as [`slots_equal`] compares them.
+///
+/// # Safety
+/// The slot must hold a live native Decimal string.
+pub(crate) unsafe fn slot_hash(slot: u64, mut state: &mut dyn std::hash::Hasher) {
+    std::hash::Hash::hash(&unsafe { decimal_of(&slot_string(slot)) }, &mut state);
+}

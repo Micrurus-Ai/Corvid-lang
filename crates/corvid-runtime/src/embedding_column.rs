@@ -119,7 +119,17 @@ pub fn parse_vector_text(text: &str, model: &str, dimension: u32) -> Result<Vec<
     } else {
         inner
             .split(',')
-            .map(|number| number.trim().parse::<f32>().map_err(|_| format!("the stored vector holds `{number}`, which is not a number")))
+            // Read as a 32-bit float directly, so a value `vector_text`
+            // wrote reads back exactly; text past its range, `inf` or `NaN`
+            // reads as an infinity or NaN, which is refused.
+            .map(|number| {
+                number
+                    .trim()
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|value| value.is_finite())
+                    .ok_or_else(|| format!("the stored vector holds `{}`, which is not a finite 32-bit number", number.trim()))
+            })
             .collect::<Result<Vec<_>, _>>()?
     };
     if values.len() != dimension as usize {
@@ -190,5 +200,14 @@ mod tests {
         assert!(short.contains("holds 3 numbers") && short.contains("`embeds: 4`"), "{short}");
         assert!(decode(b"not one", "text_small", &small, 3).unwrap_err().contains("not an embedding Corvid wrote"));
         assert!(encode(&small, &[f32::NAN]).is_err());
+    }
+
+    #[test]
+    fn a_stored_vector_past_the_float32_range_is_refused_not_made_infinite() {
+        assert_eq!(parse_vector_text("[0.5,-0.25,1e-50]", "m", 3).unwrap(), vec![0.5, -0.25, 0.0]);
+        for text in ["[1e39]", "[inf]", "[NaN]"] {
+            let err = parse_vector_text(text, "m", 1).unwrap_err();
+            assert!(err.contains("not a finite 32-bit number"), "{text}: {err}");
+        }
     }
 }

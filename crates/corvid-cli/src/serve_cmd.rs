@@ -315,7 +315,10 @@ pub(crate) fn cmd_serve(
     // The project's declared choice (`[models] answers`, or the
     // `CORVID_ANSWERS` override), read as `corvid run` reads it.
     let answers = corvid_driver::load_recorded_answers(file).map_err(anyhow::Error::msg)?;
-    let answers_dir = answers.is_some().then(|| corvid_driver::answers_dir_for(file));
+    let answers_dir = match answers {
+        Some(_) => Some(corvid_driver::answers_dir_for(file).map_err(anyhow::Error::msg)?),
+        None => None,
+    };
     let runtime = corvid_driver::apply_model_wiring(
         builder
             // The process-wide runtime has no requester identity. Every
@@ -335,12 +338,20 @@ pub(crate) fn cmd_serve(
             // 52h audit found. The selected mode is validated below before
             // the server binds.
             .connector_mode(connector_mode)
-            .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir)),
+            .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir))
+            .python_calls(corvid_runtime::python_calls::python_calls_from_ir(&ir)),
         answers,
     )
     .build();
     if let Some(error) = runtime.model_catalog_error() {
         eprintln!("error: {error}");
+        return Ok(1);
+    }
+    // A program that calls Python refuses to start, naming what is
+    // missing, instead of failing its first request that calls Python.
+    // `corvid run` and a built server run the same check.
+    if let Err(problem) = runtime.check_python_at_start() {
+        eprintln!("error: {} cannot start: {problem}", file.display());
         return Ok(1);
     }
 
@@ -439,34 +450,12 @@ pub(crate) fn cmd_serve(
     // while advertising an empty or stale machine-readable contract.
     // The source already compiled to IR, so a failure here is an internal
     // pipeline disagreement and is deliberately fatal.
-    let generated_at =
-        std::env::var("CORVID_BUILD_DATE").unwrap_or_else(|_| "unknown".to_string());
-    // The contract's cost bounds are priced as this runtime charges a call:
-    // its effective prices, the `corvid.toml` override included, and its
-    // default model (model prices MP-4b).
-    let price_as_served = |pricing: &mut corvid_abi::contract_cost::ContractPricing| {
-        let default_model = runtime.default_model().to_string();
-        if !default_model.is_empty() {
-            pricing.set_default_model(&default_model, runtime.model_provider_name(&default_model).map(str::to_string));
-        }
-        for model in pricing.model_names() {
-            if let Some(prices) = runtime.model_prices(&model) {
-                let priced_by = if runtime.model_price_is_configured(&model) {
-                    corvid_abi::contract_cost::PricedBy::Configured
-                } else {
-                    corvid_abi::contract_cost::PricedBy::Declared
-                };
-                let prices = corvid_abi::contract_cost::ModelPrices {
-                    input_per_million: prices.input_per_million,
-                    output_per_million: prices.output_per_million,
-                    cache_read_per_million: prices.cache_read_per_million,
-                    cache_write_per_million: prices.cache_write_per_million,
-                    batch_per_million: prices.batch_per_million,
-                };
-                pricing.configure(&model, runtime.model_provider_name(&model).map(str::to_string), prices, priced_by);
-            }
-        }
-    };
+    // Made once, here, so every answer carries the same time: when this
+    // contract was made from the source (`SOURCE_DATE_EPOCH` when set).
+    let generated_at = corvid_driver::contract_generated_at().map_err(|refused| anyhow::anyhow!("{refused}"))?;
+    // The contract's cost bounds are priced as this runtime charges a call
+    // (`Runtime::price_contract`), as a built server prices its own.
+    let price_as_served = |pricing: &mut corvid_abi::contract_cost::ContractPricing| runtime.price_contract(pricing);
     let contract = corvid_driver::compile_to_application_contract_priced(
         &source,
         &file.display().to_string(),

@@ -161,6 +161,13 @@ impl RouteTable {
             .map(|entry| (entry.route.as_str(), entry.policy.as_ref()))
     }
 
+    /// The action served by route `index`: its label, its `requires` and
+    /// the action, when that route serves one.
+    pub(super) fn action_route_at(&self, index: usize) -> Option<(&str, Option<&PolicyEntry>, &super::action_endpoint_exports::ActionEntry)> {
+        let route = self.routes.get(index)?;
+        Some((route.route.as_str(), route.policy.as_ref(), route.action.as_ref()?))
+    }
+
     /// Every database a `live` entry's query reads, once each.
     pub(super) fn live_databases(&self) -> Vec<crate::tables::DeclaredDatabase> {
         let mut databases: Vec<crate::tables::DeclaredDatabase> = Vec::new();
@@ -284,6 +291,10 @@ pub(super) struct RouteEntry {
     /// The media a route answers with (`-> image png`), when it does.
     #[serde(default)]
     media: Option<corvid_ast::MediaName>,
+    /// What a returned `Err` is answered with, when the entry answers
+    /// `json` and its handler declares a `Result`.
+    #[serde(default)]
+    returned_error: Option<crate::action_status::ReturnedErrorStatus>,
     /// The language its server's pages are written in (`page language:`),
     /// written on a page that does not say its own.
     #[serde(default)]
@@ -342,6 +353,11 @@ impl Request {
         self.table.routes[self.route].action.as_ref()
     }
 
+    /// Whether the request's entry `requires` a signed-in caller.
+    pub(super) fn requires_sign_in(&self) -> bool {
+        self.table.routes[self.route].policy.as_ref().is_some_and(|policy| policy.as_ir().requires_auth())
+    }
+
     /// The runner's table: what the program declares beyond this entry.
     pub(super) fn table(&self) -> &RouteTable {
         &self.table
@@ -359,6 +375,15 @@ impl Request {
 }
 
 static REQUEST: OnceLock<Request> = OnceLock::new();
+
+/// The status the running entry's answer is given when it is a returned
+/// `Err`, by the rule `corvid serve` answers from: its error type's
+/// status, or the case's own. `None` when the answer is not one, or the
+/// entry cannot return one.
+pub(super) fn returned_error_status(answer: &serde_json::Value) -> Option<u16> {
+    let request = REQUEST.get()?;
+    request.table.routes[request.route].returned_error.as_ref()?.for_answer(answer)
+}
 
 pub(super) fn stop(message: String) -> ! {
     eprintln!("corvid: {message}");
@@ -416,6 +441,19 @@ fn record_refusal(status: u16, body: &[u8]) {
     }
 }
 
+/// Read the line with a form route's media type, and answer `415` when it
+/// is not a form's, recorded in the run.
+fn refuse_a_form_of_another_media_type() {
+    use std::io::BufRead;
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's media type could not be read: {error}")));
+    let media_type = line.split(';').next().unwrap_or("").trim();
+    if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
+        use corvid_public_json::action_input_refusals::{unsupported_media_type, EXPECTED_FORM_MEDIA_TYPE};
+        answer_refused_envelope(415, unsupported_media_type(EXPECTED_FORM_MEDIA_TYPE));
+    }
+}
+
 pub(super) fn request() -> &'static Request {
     REQUEST.get().unwrap_or_else(|| stop("internal compiler error: a route runner read its request before selecting its route".into()))
 }
@@ -431,6 +469,13 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
     // The private directory a server that keeps nothing asks for at start.
     super::private_dir_exports::make_when_asked();
+    // The server asked, once at start, whether this machine has what the
+    // program's Python calls need. The runtime checked as it was built and
+    // stopped this run, naming what is missing, if it does not.
+    if std::env::var(super::PYTHON_CHECK_ENV).as_deref() == Ok("1") {
+        super::state::not_a_run();
+        super::process_end::end_process(0);
+    }
     // A sign-in request, or the server's check at start, is answered here
     // and ends the run.
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {
@@ -473,6 +518,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     }
     // The server's `/readyz`.
     super::ready_check_exports::answer_when_asked(&table);
+    // The contract the server serves at `/.well-known/corvid`.
+    super::contract_check_exports::answer_when_asked();
     if std::env::var("CORVID_SIGN_IN").ok().as_deref() == Some("1") {
         answer_sign_in(&table);
     }
@@ -492,6 +539,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // The grants a person makes, lists and revokes.
     super::delegation_endpoint_exports::answer_when_asked(&table);
     super::assistant_endpoint_exports::answer_when_asked(&table);
+    // Who may read or cancel a run, answered check after check by one
+    // runner the server keeps.
+    super::run_check_exports::serve_when_asked(&table);
     // A held request run again once approved, with its held arguments.
     if let Some(route) = super::held_run_exports::select(&table) {
         ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
@@ -520,6 +570,11 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // An action's call is read whole before its caller is checked: a form
     // may carry the CSRF token the check reads.
     let mut action = table.routes[route].action.as_ref().map(|_| super::action_endpoint_exports::read_call());
+    // Whether this caller may read or cancel a run of the action is
+    // answered here, and ends the process: it is not a run.
+    if let (Some(call), Some(entry)) = (&action, &table.routes[route].action) {
+        super::run_check_exports::answer_when_asked(&table, &label, table.routes[route].policy.as_ref(), entry, call);
+    }
     // An assistant presenting a person's grant is checked by the grant,
     // whatever the action requires; any other caller by the session.
     let granted = match (&mut action, &table.routes[route].action) {
@@ -763,6 +818,13 @@ pub(super) fn authorize(table: &RouteTable, policy: &PolicyEntry, label: &str, c
     checked_session(table, policy, label, credentials, crate::route_policy::enforce_session)
 }
 
+/// [`authorize`], giving back a refusal in place of answering it and
+/// ending the process: a runner that answers many checks goes on to the
+/// next (`run_check_exports::serve_when_asked`).
+pub(super) fn authorize_or_refuse(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials) -> Result<crate::route_policy::AuthorizedCaller, crate::route_policy::PolicyRefusal> {
+    session_checked(table, policy, label, credentials, crate::route_policy::enforce_session)
+}
+
 /// Whether a route with `policy` reads the request's session: one that
 /// requires a signed-in caller always does; one that lets anyone in does
 /// when the program signs people in, to say who is signed in, if anyone.
@@ -797,6 +859,10 @@ type SessionCheck<T> = fn(
 ) -> Result<T, crate::route_policy::PolicyRefusal>;
 
 fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials, check: SessionCheck<T>) -> T {
+    session_checked(table, policy, label, credentials, check).unwrap_or_else(|refusal| answer_policy_refusal(refusal))
+}
+
+fn session_checked<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, credentials: Credentials, check: SessionCheck<T>) -> Result<T, crate::route_policy::PolicyRefusal> {
     use crate::route_policy::{cookie_value, SessionCredentials, CSRF_COOKIE, SESSION_COOKIE};
     let csrf_secret = crate::sign_in::context::deployment_csrf_secret().unwrap_or_else(|reason| stop(format!("a signed-in route cannot check CSRF tokens: {reason}")));
     let auth = session_store();
@@ -806,10 +872,7 @@ fn checked_session<T>(table: &RouteTable, policy: &PolicyEntry, label: &str, cre
     let session = cookie_value(&cookie, SESSION_COOKIE);
     let csrf_cookie = cookie_value(&cookie, CSRF_COOKIE);
     let session_credentials = SessionCredentials { session: session.as_deref(), csrf_cookie: csrf_cookie.as_deref(), csrf_header: credentials.csrf_header.as_deref() };
-    match check(&auth, &role_permissions, &csrf_secret, &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms()) {
-        Ok(caller) => caller,
-        Err(refusal) => answer_policy_refusal(refusal),
-    }
+    check(&auth, &role_permissions, &csrf_secret, &policy.as_ir(), method, route_path, session_credentials, &authorization_trace(), now_ms())
 }
 
 /// The program's session store, under `CORVID_SERVE_DATA_DIR`: the one
@@ -944,6 +1007,25 @@ fn announce_run(label: &str) {
     let (method, route) = label.split_once(' ').unwrap_or(("", label));
     runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
     eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
+}
+
+/// Record what a request that is not a route's run did, `traces`, in a run
+/// of the request, as `corvid serve` records it: the request first
+/// (`method` and the declared `route`), then each event, and tell the
+/// server the run's id so its answer names it. A request that did nothing
+/// to record leaves no run.
+pub(super) fn record_in_its_run(method: &str, route: &str, traces: Vec<(&'static str, serde_json::Value)>) {
+    if traces.is_empty() {
+        return;
+    }
+    let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) else { return };
+    runtime.emit_host_event(crate::ROUTE_REQUEST_EVENT, json!({ "method": method, "route": route }));
+    for (event, trace) in traces {
+        runtime.emit_host_event(event, trace);
+    }
+    if runtime.tracer().is_enabled() {
+        eprintln!("{RUN_LINE}{}", runtime.tracer().run_id());
+    }
 }
 
 /// Every value under each name of form-encoded `text` (a query or a form
@@ -1170,6 +1252,12 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         let record = super::upload_route_exports::upload_json(upload);
         return unsafe { super::typed_json::native_value_from_json(&record, plan, plan_len, typeinfos) };
     }
+    // A form arrives after a line with its media type; any other type is
+    // refused here, inside the run, which records why, as `corvid serve`
+    // refuses it.
+    if entry.form.is_some() {
+        refuse_a_form_of_another_media_type();
+    }
     // A verified delivery's body was read, and checked, when the route
     // was selected.
     let bytes = match super::webhook_delivery_exports::verified_body() {
@@ -1231,9 +1319,9 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`; `page` is 1 for an
 /// `html` route, whose answer is a `String`; `page_status` is the refusal
-/// the handler returned its page with (`return status 422 <page>`), or 0;
-/// `error_status` is the status an `Err` a `json` route returns is answered
-/// with (`crate::action_status`), or 0 when it cannot return one.
+/// the handler returned its page with (`return status 422 <page>`), or 0.
+/// An `Err` a `json` route returns is answered with the status its entry
+/// in the route table gives the case (`crate::action_status`).
 #[no_mangle]
 pub unsafe extern "C" fn corvid_route_answered(
     value: i64,
@@ -1242,12 +1330,12 @@ pub unsafe extern "C" fn corvid_route_answered(
     typeinfos: *const *const c_void,
     page: i64,
     page_status: i64,
-    error_status: i64,
 ) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the route's answer has no public JSON form: {reason}")));
     let page_status = u16::try_from(page_status).ok().filter(|status| *status != 0);
-    let declared_error = super::action_endpoint_exports::is_declared_error(&answer, error_status);
+    let error_status = returned_error_status(&answer);
+    let declared_error = error_status.is_some();
     // A held request's answer is its encoded result, for the runner that
     // decides its approval; a page is not dressed for a browser.
     if super::held_run_exports::running() {
@@ -1266,8 +1354,8 @@ pub unsafe extern "C" fn corvid_route_answered(
     // A route that returned a declared error is answered with its status,
     // as an action is: said before the answer is complete, which is when
     // the server answers.
-    if declared_error {
-        super::action_endpoint_exports::say_returned_error(error_status);
+    if let Some(status) = error_status {
+        super::action_endpoint_exports::say_returned_error(status);
     }
     let text = match (page != 0, answer) {
         (true, Value::String(mut document)) => {
@@ -1367,6 +1455,14 @@ static ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// nothing.
 pub(crate) fn answer_stop(typed: Option<crate::public_failure_text::TypedStop>) -> Option<i32> {
     use std::sync::atomic::Ordering;
+    // A run its person cancelled that did not finish first ended cancelled,
+    // whatever stopped it, as under `corvid serve`: its record says the
+    // person stopped it, and it answers the cancelled result.
+    if super::run_progress_exports::cancel_requested() && !STREAMING.load(Ordering::Acquire) {
+        super::action_endpoint_exports::call_stopped_by_person();
+        write_envelope(crate::run_receipts::CANCELLED_STATUS, None, crate::run_receipts::cancelled_result());
+        return Some(ANSWER_EXIT);
+    }
     // An action's call that stops is ended on its person's record first: a
     // stream's by its `failed` event (`end_stream`), any other's here.
     if !STREAMING.load(Ordering::Acquire) {

@@ -16,10 +16,15 @@ pub(crate) fn load_package_policy(project_dir: &Path) -> Result<PackagePolicyCon
     Ok(config.package_policy)
 }
 
+/// The first thing in `summary` the project's package policy forbids, as
+/// the reason to refuse the package. `reached_through` says, for an export
+/// that needs approval, what makes it need one, when the caller knows it
+/// (`corvid add` does, from the package's files; a locked summary does not).
 pub(crate) fn package_policy_violation(
     summary: &ModuleSemanticSummary,
     policy: &PackagePolicyConfig,
     signature: Option<&str>,
+    reached_through: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
     if policy.require_package_signatures && signature.is_none() {
         return Some(
@@ -32,8 +37,9 @@ pub(crate) fn package_policy_violation(
             .values()
             .find(|export| export.approval_required)
         {
+            let why = reached_through(&export.name).map(|why| format!(" ({why})")).unwrap_or_default();
             return Some(format!(
-                "package export `{}` requires approval, but package-policy.allow-approval-required=false",
+                "package export `{}` requires approval{why}, but package-policy.allow-approval-required=false",
                 export.name
             ));
         }

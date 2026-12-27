@@ -1,33 +1,76 @@
-use super::{journal::ConversationJournal, Interpreter};
+//! A function-calling prompt on the interpreter: the conversation itself is
+//! the runtime's (`corvid_runtime::prompt_functions`), and this says how the
+//! interpreter reads a function's arguments and runs it.
+
+use super::Interpreter;
 use crate::errors::{InterpError, InterpErrorKind};
-use crate::value::Value;
+use crate::value::{ClosureValue, Value};
 use corvid_ast::Span;
 use corvid_ir::IrPrompt;
-use corvid_runtime::llm::{LlmRequest, LlmResponse, ToolTurn};
+use corvid_runtime::llm::{LlmRequest, LlmResponse};
+use corvid_runtime::prompt_functions::{self, journal_name, Conversation, ConversationStop, JournalNames, PromptFunctions, RunsAwaiting, MUST_RETURN_STRING};
+use corvid_runtime::RefusedBy;
 use corvid_types::Type;
-use serde_json::{json, Map};
-use sha2::{Digest, Sha256};
-use std::collections::HashSet;
-
-use corvid_ast::MAX_PROMPT_TOOL_CALLS;
 
 impl<'ir> Interpreter<'ir> {
-    pub(super) async fn call_with_functions(
+    /// Run the prompt's conversation until the model answers, and keep the
+    /// conversation, so a `with repair N` retry goes on with it
+    /// ([`Self::retry_with_functions`]).
+    pub(super) async fn call_with_functions<'r>(
         &mut self,
         prompt: &IrPrompt,
         values: &[Value],
-        req: &LlmRequest,
-        model: &str,
+        req: &'r LlmRequest,
+        model: &'r str,
         batch: bool,
         span: Span,
+    ) -> Result<(LlmResponse, Conversation<'r>), InterpError>
+    where
+        'ir: 'r,
+    {
+        let runtime = self.runtime;
+        let mut called = self.prompt_functions(prompt, values, req, model, span)?;
+        prompt_functions::converse_and_keep(runtime, req, model, batch, (span.start, span.end), &mut called)
+            .await
+            .map_err(|stop| conversation_stopped(stop, span))
+    }
+
+    /// A `with repair N` retry of a function-calling prompt: one more turn
+    /// of its conversation, with its functions and every result they gave.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn retry_with_functions(
+        &mut self,
+        prompt: &IrPrompt,
+        values: &[Value],
+        conversation: &mut Conversation<'_>,
+        refused_reply: &serde_json::Value,
+        refused_by: RefusedBy,
+        feedback: &str,
+        span: Span,
     ) -> Result<LlmResponse, InterpError> {
+        let (req, model) = (conversation.request(), conversation.model());
+        let mut called = self.prompt_functions(prompt, values, req, model, span)?;
+        prompt_functions::converse_again(conversation, refused_reply, refused_by, feedback, &mut called)
+            .await
+            .map_err(|stop| conversation_stopped(stop, span))
+    }
+
+    /// The prompt's functions, as the interpreter runs them.
+    fn prompt_functions<'a>(
+        &'a mut self,
+        prompt: &'a IrPrompt,
+        values: &'a [Value],
+        req: &'a LlmRequest,
+        model: &'a str,
+        span: Span,
+    ) -> Result<InterpreterFunctions<'a, 'ir>, InterpError> {
         let error =
             |message: String| InterpError::new(InterpErrorKind::DispatchFailed(message), span);
         if prompt.return_ty != Type::String {
-            return Err(error("a function-calling prompt must return String".into()));
+            return Err(error(MUST_RETURN_STRING.into()));
         }
-        let mut turn = ToolTurn::default();
-        let mut functions = std::collections::HashMap::new();
+        let mut definitions = Vec::new();
+        let mut functions = Vec::new();
         for (param, value) in prompt.params.iter().zip(values) {
             let Type::Function { params, ret, .. } = &param.ty else {
                 continue;
@@ -35,152 +78,167 @@ impl<'ir> Interpreter<'ir> {
             let Value::Closure(function) = value else {
                 return Err(error(format!("expected a function for {}", param.name)));
             };
-            let mut properties = Map::new();
-            let mut required = Vec::new();
-            for ((_, name), ty) in function.params().iter().zip(params) {
-                properties.insert(
-                    name.clone(),
-                    crate::schema::schema_for(ty, &self.types_by_id),
-                );
-                required.push(name);
-            }
-            turn.definitions.push(json!({"type":"function", "function":{
-                "name":param.name, "parameters":{"type":"object","properties":properties,
-                "required":required,"additionalProperties":false}
-            }}));
-            functions.insert(param.name.as_str(), (function, (params, ret.as_ref())));
+            definitions.push(prompt_functions::definition(
+                &param.name,
+                function
+                    .params()
+                    .iter()
+                    .zip(params)
+                    .map(|((_, name), ty)| (name.clone(), crate::schema::schema_for(ty, &self.types_by_id))),
+            ));
+            functions.push(Function {
+                name: param.name.as_str(),
+                closure: function,
+                params: params.as_slice(),
+                ret: ret.as_ref(),
+            });
         }
-        let mut journal = if let Some(job) = self.runtime.durable_job() {
-            // A restored result cannot reproduce writes to a captured outer variable.
-            if functions.values().any(|(f, _)| !f.env_cloned().is_empty()) {
-                return Err(error(
-                    "durable prompt tools must be capture-free functions".into(),
-                ));
-            }
-            let callbacks: Vec<_> = prompt
-                .params
-                .iter()
-                .filter_map(|p| functions.get(p.name.as_str()))
-                .map(|(f, _)| format!("{:?}", f.body()))
-                .collect();
-            let identity = json!([
-                req.prompt,
-                span.start,
-                span.end,
-                model,
-                req.rendered,
-                req.args,
-                req.sampling.to_trace_json(),
-                turn.definitions,
-                callbacks
-            ]);
-            let key = format!("{:x}", Sha256::digest(identity.to_string().as_bytes()));
-            Some(ConversationJournal::open(job, key).map_err(error)?)
-        } else {
-            None
-        };
-        let mut ids = HashSet::new();
-        let mut turns = 0usize;
-        loop {
-            turns += 1;
-            turn.final_answer_only = ids.len() == MAX_PROMPT_TOOL_CALLS
-                || journal
-                    .as_ref()
-                    .is_some_and(ConversationJournal::final_answer_only);
-            let mut request = req.as_ref().with_model(model);
-            request.tool_turn = Some(&turn);
-            let mut args = req.args.clone();
-            args.push(json!({"tools":turn.definitions, "history":turn.history}));
-            request.args = &args;
-            let saved = match journal.as_mut() {
-                Some(j) => j.response().map_err(error)?,
-                None => None,
-            };
-            let response = if let Some(saved) = saved {
-                saved
-            } else {
-                let called = match (batch, journal.as_ref()) {
-                    // `with batch` (batch requests BR-6): each turn is its
-                    // own batch, labelled by its place in the conversation.
-                    (true, Some(j)) => self.runtime.call_llm_batch_turn(request, &format!("{}/turn{turns}", j.label())).await,
-                    (true, None) => Err(corvid_runtime::RuntimeError::BatchOutsideDurableJob { prompt: req.prompt.clone() }),
-                    (false, _) => self.runtime.call_llm_ref(request).await,
-                };
-                let response = called.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-                if response.value.is_string() {
-                    if let Some(j) = journal.as_mut() {
-                        j.commit(&response, None).map_err(error)?;
-                    }
-                }
-                response
-            };
-            if response.value.is_string() {
-                return Ok(response);
-            }
-            let cost = self.prompt_call_cost(prompt, model, &req.rendered, response.usage, super::cost::reply_text_bytes(&response.value), span)?;
-            self.charge_cost(cost, span)?;
-            let calls = response.value["tool_calls"]
-                .as_array()
-                .filter(|c| !c.is_empty())
-                .ok_or_else(|| error("expected a text answer or function calls".into()))?;
-            if calls.len() > MAX_PROMPT_TOOL_CALLS - ids.len() {
-                return Err(error(format!(
-                    "function-call limit of {MAX_PROMPT_TOOL_CALLS} exceeded"
-                )));
-            }
-            if let Some(j) = &journal {
-                j.check_batch(&response, calls.len()).map_err(error)?;
-            }
-            turn.history.push(response.value.clone());
-            let mut pending = Vec::with_capacity(calls.len());
-            for call in calls {
-                let id = call["id"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| error("missing function call id".into()))?;
-                if !ids.insert(id.to_owned()) || call["type"] != "function" {
-                    return Err(error(format!("invalid or repeated function call {id}")));
-                }
-                let name = call["function"]["name"].as_str().unwrap_or("");
-                let (function, (types, ret)) = functions
-                    .get(name)
-                    .ok_or_else(|| error(format!("unknown prompt function {name}")))?;
-                let args: Map<String, serde_json::Value> =
-                    serde_json::from_str(call["function"]["arguments"].as_str().unwrap_or(""))
-                        .map_err(|e| error(format!("invalid arguments for {name}: {e}")))?;
-                if args.len() != types.len() {
-                    return Err(error(format!("wrong argument count for {name}")));
-                }
-                let mut inputs = Vec::new();
-                for ((_, key), ty) in function.params().iter().zip(types.iter()) {
-                    let raw = args
-                        .get(key)
-                        .ok_or_else(|| error(format!("missing argument {name}.{key}")))?;
-                    inputs.push(
-                        super::from_model_json(raw.clone(), ty, &self.types_by_id)
-                            .map_err(|e| error(format!("invalid argument {name}.{key}: {e}")))?,
-                    );
-                }
-                pending.push((id, *function, *ret, inputs));
-            }
-            for (id, function, ret, inputs) in pending {
-                if let Some(j) = journal.as_mut() {
-                    if let Some(saved) = j.tool_result(&response, id).map_err(error)? {
-                        turn.history.push(saved);
-                        continue;
-                    }
-                }
-                // This prompt journals each function's result itself, so the
-                // calls inside the function are left out of the job's call
-                // journal: one layer records each call (batch requests BR-1).
-                let value = corvid_runtime::runtime::already_journaled(self.apply_closure(function, inputs, span)).await?;
-                let content = super::to_model_text(&value, ret, &self.types_by_id).map_err(error)?;
-                let result = json!({"role":"tool","tool_call_id":id,"content":content});
-                if let Some(j) = journal.as_mut() {
-                    j.commit(&response, Some(&result)).map_err(error)?;
-                }
-                turn.history.push(result);
-            }
-        }
+        Ok(InterpreterFunctions { interp: self, prompt, model, req, span, definitions, functions })
     }
+}
+
+/// What stopped a conversation, as the interpreter's error.
+fn conversation_stopped(stop: ConversationStop<InterpError>, span: Span) -> InterpError {
+    match stop {
+        ConversationStop::Refused(message) => InterpError::new(InterpErrorKind::DispatchFailed(message), span),
+        ConversationStop::Runtime(e) => InterpError::new(InterpErrorKind::Runtime(e), span),
+        ConversationStop::Engine(e) => e,
+    }
+}
+
+/// One function the model may call.
+struct Function<'a> {
+    name: &'a str,
+    closure: &'a ClosureValue,
+    params: &'a [Type],
+    ret: &'a Type,
+}
+
+/// A prompt's functions, as the interpreter runs them.
+struct InterpreterFunctions<'a, 'ir> {
+    interp: &'a mut Interpreter<'ir>,
+    prompt: &'a IrPrompt,
+    model: &'a str,
+    req: &'a LlmRequest,
+    span: Span,
+    definitions: Vec<serde_json::Value>,
+    functions: Vec<Function<'a>>,
+}
+
+impl InterpreterFunctions<'_, '_> {
+    fn function(&self, name: &str) -> Result<&Function<'_>, String> {
+        self.functions
+            .iter()
+            .find(|function| function.name == name)
+            .ok_or_else(|| format!("unknown prompt function {name}"))
+    }
+}
+
+impl PromptFunctions for InterpreterFunctions<'_, '_> {
+    type Argument = Value;
+    type Error = InterpError;
+
+    fn definitions(&self) -> &[serde_json::Value] {
+        &self.definitions
+    }
+
+    fn journal_names(&self) -> Result<JournalNames, String> {
+        // A restored result cannot reproduce writes to a captured outer
+        // variable. A capture is a local the body reads and does not bind,
+        // the rule native code asks too (`corvid_ir::free_locals`). A
+        // function is named by its own source and every declaration it can
+        // reach (`corvid_ir::function_identity`), so a changed helper renames
+        // it. A declaration used as a value forwards to it by a call, which
+        // reaches the declaration itself.
+        let agents = &self.interp.agents_by_id;
+        let reach = |id| agents.get(&id).map(|agent| corvid_ir::reach_of(agent));
+        let names = self
+            .functions
+            .iter()
+            .map(|f| {
+                let identity = corvid_ir::function_identity(f.closure.source_hash(), f.closure.body(), &reach);
+                journal_name(identity.as_deref(), captures(f.closure))
+            })
+            .collect::<Result<_, _>>()?;
+        let earlier = self.functions.iter().map(|f| earlier_name(f.closure.body())).collect();
+        Ok(JournalNames { names, earlier: Some(earlier) })
+    }
+
+    fn read_argument(&self, function: &str, index: usize, raw: &serde_json::Value) -> Result<Value, String> {
+        let ty = self.function(function)?.params.get(index).ok_or("no such argument")?;
+        super::from_model_json(raw.clone(), ty, &self.interp.types_by_id)
+    }
+
+    fn charge_turn(&mut self, response: &LlmResponse) -> Result<(), InterpError> {
+        let interp = &mut *self.interp;
+        let cost = interp.prompt_call_cost(
+            self.prompt,
+            self.model,
+            &self.req.rendered,
+            response.usage,
+            super::cost::reply_text_bytes(&response.value),
+            self.span,
+        )?;
+        interp.charge_cost(cost, self.span)
+    }
+}
+
+impl RunsAwaiting for InterpreterFunctions<'_, '_> {
+    async fn run(&mut self, function: &str, arguments: Vec<Value>) -> Result<String, ConversationStop<InterpError>> {
+        let found = self
+            .functions
+            .iter()
+            .find(|found| found.name == function)
+            .ok_or_else(|| ConversationStop::Refused(format!("unknown prompt function {function}")))?;
+        let (closure, ret) = (found.closure, found.ret);
+        let value = self
+            .interp
+            .apply_closure(closure, arguments, self.span)
+            .await
+            .map_err(ConversationStop::Engine)?;
+        super::to_model_text(&value, ret, &self.interp.types_by_id).map_err(ConversationStop::Refused)
+    }
+}
+
+/// Whether `closure` reads a local it does not bind: one its body reads
+/// that is neither bound inside it nor one of its own parameters.
+fn captures(closure: &ClosureValue) -> bool {
+    corvid_ir::free_locals(closure.body())
+        .keys()
+        .any(|local| !closure.params().iter().any(|(param, _)| param == local))
+}
+
+/// The name an earlier release gave a function in a durable job's
+/// journal: the debug text of its body, as that release wrote it. A lambda
+/// inside the body now carries its source hash, which that text never
+/// held, so it is taken out again; a conversation saved under the old
+/// name goes on under it (`crate::prompt_functions`'s journal).
+///
+/// This is a read fallback only, never a format to rely on. It matches an
+/// old journal only while nothing else in the IR's debug output has
+/// changed since that journal was written, which was already true of the
+/// old name itself. New conversations are named by the source hash alone
+/// (`prompt_functions::journal_name`).
+fn earlier_name(body: &corvid_ir::IrExpr) -> String {
+    let text = format!("{body:?}");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    const FIELD: &str = ", source_hash: ";
+    while let Some(at) = rest.find(FIELD) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + FIELD.len()..];
+        let skip = if after.starts_with("None") {
+            "None".len()
+        } else if let Some(hash) = after.strip_prefix("Some(\"") {
+            hash.find("\")").map_or(0, |end| "Some(\"".len() + end + "\")".len())
+        } else {
+            0
+        };
+        if skip == 0 {
+            out.push_str(FIELD);
+        }
+        rest = &after[skip..];
+    }
+    out.push_str(rest);
+    out
 }

@@ -119,6 +119,7 @@ pub fn analyze(ir: IrFile) -> (IrFile, HashMap<DefId, AgentSummary>) {
         agent_sources: ir.agent_sources,
         declaration_sources: ir.declaration_sources,
         line_starts: ir.line_starts,
+        sources: ir.sources,
         import_fingerprint: ir.import_fingerprint,
         imports: ir.imports,
         types: ir.types,
@@ -582,6 +583,7 @@ fn transform_agent(
         idempotency_key_param: None,
         body,
         span: agent.span,
+        source_hash: agent.source_hash.clone(),
         borrow_sig: Some(borrow_sig),
     };
 

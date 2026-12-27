@@ -8,7 +8,7 @@ Codes are grouped by area. `E` marks an error and `W` a warning.
 This page is generated from the compiler's diagnostic kinds by
 `corvid-driver/src/error_reference.rs`, and a test fails when it falls behind.
 
-**236 of 270** error and warning codes can show a fix on a `help:` line. A code counts once, even when the advice depends on what you wrote.
+`Yes` in the Help column means the code can show a fix on a `help:` line, for some or all of what you might write.
 
 ## E00xx: Lexer and parser
 
@@ -130,16 +130,23 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0268` | `TypeErrorKind::ConstantArithmeticFault` | `Int` arithmetic on constants that can never succeed: `9223372036854775807 + 1`, `total = 10 / 0`. It was found only when the line ran. | Yes |
 | `E0269` | `constant evaluation` | An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range). | Yes |
 | `E0270` | `TypeErrorKind::ExternCNameTaken` | `pub extern "c" agent read(...)`: an exported agent named for a C library function, `main`, or a `corvid_` runtime entry point. Exported under that name, it would replace that function in the host's process. Rename the agent. | Yes |
+| `E0271` | `TypeErrorKind::LocalChangesTypeInBlock` | A name that held a value before an `if`, an `else`, a loop or a match arm is given a value of another type inside it. When that block does not run, or stops part way, or on the loop's next pass, the name still holds the first value, so code reading it as the new type would get the old one. Inside such a block such a name keeps its type; the new value takes a new name. Outside every block, and for a name first bound inside the block in that block's own straight-line code, binding a name again to another type is allowed, since nothing can skip the first binding. | Yes |
+| `E0272` | `TypeErrorKind::LocalTypeDependsOnArm` | A name that the arms of a `match` bind with different types (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after the `match`, or in a later arm when the earlier arms whose guard can fail (`Ok(v) if v > 0`) bound it with different types. There it could hold either value. Inside each arm that binds it, the name is that arm's own and has that arm's type. | Yes |
+| `E0273` | `TypeErrorKind::LocalTypeDependsOnLoopExit` | A name first bound in a loop body is read after the loop, and a `break` or `continue` in the body left it holding a value of another type than the body's end gives it. After the loop it could hold either. Bound again after the loop, it holds one type. | Yes |
+| `E0274` | `TypeErrorKind::LocalMayHaveNoValueInArm` | A `match` arm reads a name that only an earlier arm's pattern gives a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can run when that pattern did not match (with `Err(...)`), so the name would have no value. It is allowed where every value this arm takes passed through an earlier arm whose pattern binds the name and whose guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`). | Yes |
+| `E0275` | `TypeErrorKind::LocalMayHaveNoValue` | A name is read where some path to the read gave it no value: it is bound in only one side of an `if`, in only some arms of a `match`, only in a loop body (which may run zero times), or in a `while true` loop only on some paths to a `break`. `path` says which path leaves it without one, and `before` what to give it a value before. A branch that ends with `return`, `break` or `continue` does not count, since nothing after it runs on that path. | Yes |
 | `E0283` | `TypeErrorKind::SchedulePolicyRequired` | A `schedule` that does not say what happens to a missed run or a failed one. `missing` names each line. | Yes |
+| `E0284` | `TypeErrorKind::ScheduleTargetNotAnAgent` | A `schedule` whose target names something other than an agent: a tool, a prompt, a calc, a type. Each run of a schedule is a job, and a job runs an agent. `what` says what the name is. | Yes |
+| `E0290` | `TypeErrorKind::McpServerNotDeclared` | A call to `mcp_call` that names, with a literal, an MCP server the project's `corvid.toml` does not declare. Such a call answers "not configured" every time it runs. Checked only when a `corvid.toml` is found; a server named at run time is checked when the call runs. | Yes |
 
 ## E03xx: Names and imports
 
 | Code | Error | Meaning | Help |
 | --- | --- | --- | --- |
-| `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. Its help says what to write where that is known: for a type other languages have (`Date`, `Number`, `string`), what Corvid has; for a misspelt type of the program, the type; and in a route's body, for a word that means the request (`form`, `request`, `params`), the names the route gives the values it reads. | No |
+| `E0301` | `ResolveErrorKind::UndefinedName` | An identifier was used but never declared in any enclosing scope. Its help says what to write where that is known: for a type other languages have (`Date`, `Number`, `string`), what Corvid has; for a misspelt type of the program, the type; and in a route's body, for a word that means the request (`form`, `request`, `params`), the names the route gives the values it reads; and for a call `name.member(...)`, the import that would make `name` a module. A name before a capitalized member (`other.Red`) is not reported here: only a module has such a member, so it is E0304. | No |
 | `E0302` | `ResolveErrorKind::DuplicateDecl` | Two top-level declarations share the same name. `first_span` points to the first declaration; `span` (on the outer `ResolveError`) points to the duplicate. Every declaration in a file shares one set of names, so the two may be of different kinds: `first_kind` is what the first one is and `kind` what the duplicate is. | No |
 | `E0303` | `TypeErrorKind::ImportsNotLoaded` | `alias.Name` names something in an imported Corvid module, but the file was checked alone, without the modules it imports. Imports are read by the compiler's driver (`corvid check`, `corvid run`, and its compile functions, with or without a file); the type checker called on one file has nothing to look the name up in. | Yes |
-| `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. | Yes |
+| `E0304` | `TypeErrorKind::UnknownImportAlias` | `alias.Name` references an import alias that isn't declared in the current file's `import` statements. Either a typo or a missing `import` line. Given wherever only an import can stand before the dot: a qualified type, a capitalized member in an expression (`other.Red`, `other.Shade(x)`, `other.LIMIT`), a variant in a pattern, and the module of a `mock`. | Yes |
 | `E0305` | `TypeErrorKind::ImportedDeclIsPrivate` | `alias.Name` references an imported file that exists, but the declaration `Name` in that file is `Private` (no `public` / `public(package)` modifier). The `lang-pub-toplevel` private-by-default rule means imports only see declarations their owner opted to expose. | Yes |
 | `E0306` | `TypeErrorKind::UnknownImportMember` | `alias.Name` references a name that isn't declared in the imported file at all (publicly or privately). | Yes |
 | `E0307` | `TypeErrorKind::UnknownGenericHead` | A generic type application whose head is not a known generic type: `Lst<Int>`, `option<T>`. Unknown heads used to silently resolve to `Type::Unknown`. | Yes |
@@ -169,6 +176,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0342` | `ResolveErrorKind::NoSignedInPerson` | `actor` is used where nobody is known to be signed in. `actor` is the signed-in person inside a route that `requires` one, and whoever is signed in, if anyone, inside a route that says `requires anyone`. A route with no `requires` line has no person to name; `in_route` says the name is in such a route. Anywhere else, an action or an agent that wants to know who called it takes a parameter of type `Caller`. | No |
 | `E0343` | `ModuleLoadError::ImportNeedsAFile` | A relative or package import in a source compiled with no file. Such an import is found from the folder of the importing file, so the program is compiled from its file; a `std:` import needs no file. | Yes |
 | `E0344` | `ModuleLoadError::PythonFileOutsideProject` | `import python "../..."` names a file outside the project. The project is the nearest folder with a `corvid.toml`, or the program's own folder. | Yes |
+| `E0345` | `connector name` | Two files of the program declare connectors of one name, connector operations of one name, or a connector operation and a tool of one name; a connector operation runs by its name across the program. | Yes |
 
 ## E04xx: JSON and records
 
@@ -278,6 +286,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0746` | `TypeErrorKind::ShowEachNeedsView` | `items.show_each(draw)` whose calc gives something that is not drawn, a `View` or a table's row (`List<View>`). | Yes |
 | `E0747` | `TypeErrorKind::PersonQuestionWithNoOneToAnswer` | An action, a route or a scheduled job that can reach `ask` or `choose`, which ask the person at a terminal: where it runs, no one is at one. | Yes |
 | `E0748` | `TypeErrorKind::FunctionValueHasEffects` | A function value that does something outside itself (calls a tool, prompt or agent, asks a person, uses the database) where a function type, which promises it does not, is required: passed to an agent or `calc`, kept in a field, or returned. | Yes |
+| `E0749` | `TypeErrorKind::VariantStatusNotAllowed` | A case of an error type written with `@status(code)` naming a status a returned error cannot be answered with: one below `400`, above `599`, or `401` or `407`. | Yes |
 
 ## E08xx: Connectors
 
@@ -328,6 +337,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0101` | `TypeWarningKind::ReplayUnreachableArm` | A replay arm duplicates an earlier arm's pattern; the later arm can never match. | Yes |
 | `W0102` | `TypeWarningKind::ReviewerRuleMissing` | An entry point behind `@approval` that can reach more than one approval step (an `approve`, or a call the runtime asks a person about: an untrusted MCP server, a confidence-gated tool) and does not say whether one person may approve every step (`reviewers:`). A warning for the period `docs/stability.md` gives, then an error: who may decide is an access decision, so it is declared, never assumed. | Yes |
 | `W0103` | `TypeWarningKind::UntrustedMcpCallWithoutApproval` | An entry point with no `@approval` that can reach a call to an MCP server `corvid.toml` does not trust. The runtime asks a person to approve each such call, and with no approval policy nobody can, so every call is refused when it runs. A warning for the period `docs/stability.md` gives, since such a program compiled before, then an error. `servers` are the untrusted servers the call can reach: the one it names, or, when it names its server only when it runs (`named_at_run_time`), every server corvid.toml does not trust. | Yes |
+| `W0104` | `TypeWarningKind::IrreversibleEffectWithoutTrust` | An effect declared `reversible: false` that does not say who may perform it (`trust:`). Until it does, it runs with nobody asked, as before. A warning for the period `docs/stability.md` gives, then an error: who may do what cannot be undone is an access decision, so it is declared, never assumed. | Yes |
 
 ## W02xx: Warnings: types
 
@@ -377,3 +387,4 @@ No error gives these codes any more. Each keeps its number, which is never given
 | Code | Was | What it refused |
 | --- | --- | --- |
 | `E0062` | `ParseErrorKind::MockOfModuleMember` | Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does. |
+| `W0703` | `TypeWarningKind::VariantStatusNotAnswered` | Warned that no server answered a returned error with its case's `@status(code)`. Both servers now do. |

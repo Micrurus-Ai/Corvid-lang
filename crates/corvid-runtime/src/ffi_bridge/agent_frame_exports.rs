@@ -11,10 +11,19 @@
 
 use super::state::bridge_if_initialized;
 
+/// Whether the run going on now records a trace, asked without a lock or
+/// a counted clone, since every agent call asks.
+fn recording() -> bool {
+    bridge_if_initialized()
+        .is_some_and(|bridge| bridge.with_corvid_runtime(|runtime| runtime.tracer().is_enabled()))
+}
+
 /// The tracer of the run recording now, if it records one.
 fn recording_tracer() -> Option<crate::tracing::Tracer> {
-    let bridge = bridge_if_initialized()?;
-    let tracer = bridge.corvid_runtime().tracer().clone();
+    if !recording() {
+        return None;
+    }
+    let tracer = bridge_if_initialized()?.corvid_runtime().tracer().clone();
     tracer.is_enabled().then_some(tracer)
 }
 
@@ -25,7 +34,7 @@ fn recording_tracer() -> Option<crate::tracing::Tracer> {
 #[no_mangle]
 pub unsafe extern "C" fn corvid_agent_enter(agent: crate::abi::CorvidString) {
     super::call_depth::enter();
-    if recording_tracer().is_some() {
+    if recording() {
         crate::agent_frames::native_enter(unsafe { agent.as_str() });
     }
 }

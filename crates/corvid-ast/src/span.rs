@@ -58,6 +58,36 @@ pub fn line_column(source: &str, offset: usize) -> (usize, usize) {
     (line, column)
 }
 
+/// Where `span` is in `source`, as a person reads it: the file `shown` as,
+/// the line and column, the line itself, and a caret under the span on that
+/// line. `None` when the span names nothing in the source (one the runtime
+/// made up, or past its end). The interpreter shows a run error's place
+/// with these lines, and a built program shows a failed call's place with
+/// the same lines, written when it was built.
+///
+/// ```text
+///   --> src/main.cor:16:12
+///    |
+/// 16 |     page = fetch(url)
+///    |            ^^^^^^^^^^
+/// ```
+pub fn place_lines(shown: &str, source: &str, span: Span) -> Option<String> {
+    if span.end == 0 || span.start >= source.len() {
+        return None;
+    }
+    let (line, column) = line_column(source, span.start);
+    let text = source.lines().nth(line - 1).unwrap_or("");
+    let line_start = source[..span.start].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line_end = line_start + text.len();
+    let marked = source[span.start..span.end.min(line_end).max(span.start)].chars().count().max(1);
+    let gutter = " ".repeat(line.to_string().len());
+    Some(format!(
+        "{gutter}--> {shown}:{line}:{column}\n{gutter} |\n{line} | {text}\n{gutter} | {}{}\n",
+        " ".repeat(column - 1),
+        "^".repeat(marked),
+    ))
+}
+
 /// An identifier — a name the user wrote in source, plus its location.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ident {

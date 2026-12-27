@@ -84,9 +84,15 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
     ) -> Type {
         // B06 — literal operands read as `Decimal` when one is expected.
-        let lt = self.check_operand(l, expected);
-        let rt = self.check_operand(r, expected);
         use BinaryOp::*;
+        let lt = self.check_operand(l, expected);
+        // The right side of `and` and `or` may not run, so a name only it
+        // gives a value has none after (`value_before_read.rs`).
+        let rt = match op {
+            And => self.flow_may_not_run(super::value_before_read::Gap::RightSide("and"), |c| c.check_operand(r, expected)),
+            Or => self.flow_may_not_run(super::value_before_read::Gap::RightSide("or"), |c| c.check_operand(r, expected)),
+            _ => self.check_operand(r, expected),
+        };
 
         // `&&` / `||` short-circuit; the Provenance Propagation design
         // (D1) scopes them out of the contagion law. Original logic,
@@ -368,6 +374,7 @@ impl<'a> Checker<'a> {
         failure: Option<&corvid_ast::Ident>,
         span: Span,
     ) -> Type {
+        let before_body = self.flow_snapshot();
         let body_ty = self.check_expr(body);
         if let Some(fallback) = fallback {
             // `else failure -> ...`: the fallback reads the caught outage
@@ -375,7 +382,15 @@ impl<'a> Checker<'a> {
             if let Some(Binding::Local(local)) = failure.and_then(|name| self.bindings.get(&name.span)) {
                 self.local_types.insert(*local, Type::Failure);
             }
-            return self.check_try_else(body, body_ty, fallback, span);
+            // The body may fail part way and the fallback run in its place:
+            // a name goes on with a value when both give it one.
+            let body_end = self.flow_snapshot();
+            self.flow_restore(before_body);
+            let ty = self.check_try_else(body, body_ty, fallback, span);
+            let fallback_end = self.flow_snapshot();
+            use super::value_before_read::Gap;
+            self.flow_join(vec![(body_end, Gap::TryBody), (fallback_end, Gap::TryElse)]);
+            return ty;
         }
         match body_ty {
             Type::Result(_, _) | Type::Option(_) | Type::Stream(_) | Type::Unknown => body_ty,

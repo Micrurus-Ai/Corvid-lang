@@ -45,6 +45,48 @@ pub enum TypeErrorKind {
     /// The two values of `a if condition else b` do not agree.
     ConditionalSides { then_type: String, else_type: String },
 
+    /// A name is read where some path to the read gave it no value: it is
+    /// bound in only one side of an `if`, in only some arms of a `match`,
+    /// only in a loop body (which may run zero times), or in a `while true`
+    /// loop only on some paths to a `break`. `path` says which path leaves it
+    /// without one, and `before` what to give it a value before. A branch
+    /// that ends with `return`, `break` or `continue` does not count, since
+    /// nothing after it runs on that path.
+    LocalMayHaveNoValue { name: String, path: String, before: String },
+
+    /// A name that held a value before an `if`, an `else`, a loop or a
+    /// match arm is given a value of another type inside it. When that
+    /// block does not run, or stops part way, or on the loop's next pass,
+    /// the name still holds the first value, so code reading it as the new
+    /// type would get the old one. Inside such a block such a name keeps
+    /// its type; the new value takes a new name. Outside every block, and
+    /// for a name first bound inside the block in that block's own
+    /// straight-line code, binding a name again to another type is
+    /// allowed, since nothing can skip the first binding.
+    LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
+
+    /// A name that the arms of a `match` bind with different types
+    /// (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after
+    /// the `match`, or in a later arm when the earlier arms whose guard can
+    /// fail (`Ok(v) if v > 0`) bound it with different types. There it
+    /// could hold either value. Inside each arm that binds it, the name is
+    /// that arm's own and has that arm's type.
+    LocalTypeDependsOnArm { name: String, types: String },
+
+    /// A name first bound in a loop body is read after the loop, and a
+    /// `break` or `continue` in the body left it holding a value of
+    /// another type than the body's end gives it. After the loop it could
+    /// hold either. Bound again after the loop, it holds one type.
+    LocalTypeDependsOnLoopExit { name: String, types: String },
+
+    /// A `match` arm reads a name that only an earlier arm's pattern gives
+    /// a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can
+    /// run when that pattern did not match (with `Err(...)`), so the name
+    /// would have no value. It is allowed where every value this arm takes
+    /// passed through an earlier arm whose pattern binds the name and whose
+    /// guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`).
+    LocalMayHaveNoValueInArm { name: String },
+
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
         expected: String,
@@ -293,7 +335,10 @@ pub enum TypeErrorKind {
 
     /// `alias.Name` references an import alias that isn't declared
     /// in the current file's `import` statements. Either a typo or
-    /// a missing `import` line.
+    /// a missing `import` line. Given wherever only an import can stand
+    /// before the dot: a qualified type, a capitalized member in an
+    /// expression (`other.Red`, `other.Shade(x)`, `other.LIMIT`), a
+    /// variant in a pattern, and the module of a `mock`.
     UnknownImportAlias { alias: String },
 
     /// `alias.Name` references an imported file that exists, but
@@ -438,6 +483,10 @@ pub enum TypeErrorKind {
     /// type, which promises it does not, is required: passed to an agent or
     /// `calc`, kept in a field, or returned.
     FunctionValueHasEffects { expected: String, context: String, what: Option<String> },
+    /// A case of an error type written with `@status(code)` naming a
+    /// status a returned error cannot be answered with: one below `400`,
+    /// above `599`, or `401` or `407`.
+    VariantStatusNotAllowed { type_name: String, variant: String, status: u64 },
     /// An action input named `corvid_csrf` or `corvid_form`, the hidden
     /// fields that carry a form's CSRF token and its own number: the two
     /// would collide in a form.
@@ -812,6 +861,17 @@ pub enum TypeErrorKind {
     /// failed one. `missing` names each line.
     SchedulePolicyRequired { target: String, missing: String },
 
+    /// A call to `mcp_call` that names, with a literal, an MCP server the
+    /// project's `corvid.toml` does not declare. Such a call answers "not
+    /// configured" every time it runs. Checked only when a `corvid.toml`
+    /// is found; a server named at run time is checked when the call runs.
+    McpServerNotDeclared { server: String, config_file: String, declared: Vec<String> },
+
+    /// A `schedule` whose target names something other than an agent: a
+    /// tool, a prompt, a calc, a type. Each run of a schedule is a job, and
+    /// a job runs an agent. `what` says what the name is.
+    ScheduleTargetNotAnAgent { target: String, what: String },
+
     /// A connector `Response` outside the program that made the call.
     ResponseOutsideCaller { place: String },
 
@@ -969,6 +1029,11 @@ impl TypeErrorKind {
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
+            Self::LocalMayHaveNoValue { .. } => "E0275",
+            Self::LocalChangesTypeInBlock { .. } => "E0271",
+            Self::LocalTypeDependsOnArm { .. } => "E0272",
+            Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
+            Self::LocalMayHaveNoValueInArm { .. } => "E0274",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1066,6 +1131,7 @@ impl TypeErrorKind {
             Self::ShowEachNeedsView { .. } => "E0746",
             Self::PersonQuestionWithNoOneToAnswer { .. } => "E0747",
             Self::FunctionValueHasEffects { .. } => "E0748",
+            Self::VariantStatusNotAllowed { .. } => "E0749",
             Self::ActionInputReservedName { .. } => "E0716",
             Self::TokenNotKept { .. } => "E0717",
             Self::KeptTokensNeedKey { .. } => "E0732",
@@ -1141,6 +1207,8 @@ impl TypeErrorKind {
             Self::WebhookVerificationInvalid { .. } => "E0718",
             Self::TracesPolicyInvalid { .. } => "E0723",
             Self::SchedulePolicyRequired { .. } => "E0283",
+            Self::McpServerNotDeclared { .. } => "E0290",
+            Self::ScheduleTargetNotAnAgent { .. } => "E0284",
             Self::ResponseOutsideCaller { .. } => "E0802",
             Self::ModelOutputFormatMismatch { .. } => "E0914",
             Self::RolloutPercentOutOfRange { .. } => "E0233",
@@ -1203,6 +1271,21 @@ impl TypeErrorKind {
             }
             Self::ConditionalSides { then_type, else_type } => {
                 format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
+            }
+            Self::LocalMayHaveNoValue { name, path, .. } => {
+                format!("`{name}` may have no value here: {path}")
+            }
+            Self::LocalChangesTypeInBlock { name, held, given, block } => {
+                format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
+            }
+            Self::LocalTypeDependsOnArm { name, types } => {
+                format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
+            }
+            Self::LocalMayHaveNoValueInArm { name } => {
+                format!("`{name}` may have no value here: only an earlier arm's pattern gives it one, and this arm can run when that pattern did not match")
+            }
+            Self::LocalTypeDependsOnLoopExit { name, types } => {
+                format!("a `break` or `continue` in the loop above leaves `{name}` with the types {types}, so here it could hold either")
             }
             Self::TypeMismatch {
                 expected,
@@ -1551,6 +1634,14 @@ impl TypeErrorKind {
                 };
                 format!("{entry} asks a person at the terminal ({path}), and no one can answer: {why}")
             }
+            Self::VariantStatusNotAllowed { type_name, variant, status } => {
+                let why = match status {
+                    401 | 407 => "it needs a challenge header the program does not write, and signing in is answered by the server's own `identity` handling",
+                    100..=399 => "a returned error is a request that ran and was refused, so it is never answered as a success or a redirect",
+                    _ => "it is not a status an error can be answered with",
+                };
+                format!("`{type_name}.{variant}` is answered with `{status}`, which a returned error cannot be: {why}")
+            }
             Self::FunctionValueHasEffects { expected, context, what } => {
                 let place = if context.is_empty() { String::new() } else { format!(" in {context}") };
                 let expected = if expected == "<unknown>" { "a value whose type is not known".to_string() } else { format!("`{expected}`") };
@@ -1805,9 +1896,23 @@ impl TypeErrorKind {
                 format!("verified route `{path}`: {problem}")
             }
             Self::TracesPolicyInvalid { problem } => problem.clone(),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let declares = if declared.is_empty() {
+                    "it declares no MCP server".to_string()
+                } else {
+                    let names: Vec<String> = declared.iter().map(|name| format!("`{name}`")).collect();
+                    format!("it declares {}", names.join(", "))
+                };
+                format!(
+                    "this calls the MCP server `{server}`, which `{config_file}` does not declare, so the call would answer \"not configured\" every time it runs; {declares}"
+                )
+            }
             Self::SchedulePolicyRequired { target, missing } => format!(
                 "the schedule that runs `{target}` does not say what happens to a missed run or a failed one: it needs {missing}"
             ),
+            Self::ScheduleTargetNotAnAgent { target, what } => {
+                format!("a schedule runs an agent, and `{target}` is {what}")
+            }
             Self::RouteMethodAnsweredByServer { server, method, path } => {
                 format!("route `{method} {path}` in server `{server}` declares a method the server answers itself")
             }
@@ -1967,6 +2072,21 @@ impl TypeErrorKind {
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
+            Self::LocalMayHaveNoValue { name, before, .. } => Some(format!(
+                "give `{name}` a value before {before}, such as `{name} = ...` with the value it should have otherwise, so every path to this line gives it one"
+            )),
+            Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
+                "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
+            )),
+            Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
+                "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
+            )),
+            Self::LocalMayHaveNoValueInArm { name } => Some(format!(
+                "bind `{name}` in this arm's own pattern, such as `Ok({name})`, or give it a value before the `match`"
+            )),
+            Self::LocalTypeDependsOnLoopExit { name, .. } => Some(format!(
+                "give the value bound after the `break` or `continue` its own name, or bind `{name}` again after the loop before reading it"
+            )),
             Self::TypeMismatch { expected, got, .. } => Some(match (expected.as_str(), got.as_str()) {
                 ("Decimal", "Int") => "convert with `.to_decimal()`, which is exact".into(),
                 ("Decimal", "Float") => "convert with `.to_decimal()`, which keeps the digits the Float shows, or declare the value as a `Decimal` from the start".into(),
@@ -2425,6 +2545,17 @@ impl TypeErrorKind {
             Self::SchedulePolicyRequired { .. } => Some(
                 "end the schedule's line with `:` and declare both, indented: `missed: run once` (one run for all that were missed), `missed: skip` or `missed: run each, up to 7`, and `retries: 0` or how many times a failed run may be retried. `corvid upgrade apply` writes today's behavior, `missed: run once` and `retries: 3`".into(),
             ),
+            Self::McpServerNotDeclared { server, config_file, declared } => {
+                let meant = crate::builtin_methods::closest_declared_method(declared.iter().map(String::as_str), server)
+                    .map(|name| format!("if you meant `{name}`, write that name; otherwise "))
+                    .unwrap_or_default();
+                Some(format!(
+                    "{meant}declare the server: run `corvid add mcp {server} --url <address>` (or `--cmd <program>` for one started as a process), which writes its entry and a typed module, or add `[mcp.servers.{server}]` to `{config_file}` with `url = \"<address>\"` or `command = [\"<program>\"]` under it"
+                ))
+            }
+            Self::ScheduleTargetNotAnAgent { .. } => Some(
+                "declare an agent that does the work, calling this from its body, and schedule that agent: `agent nightly() -> Nothing:`".into(),
+            ),
             Self::TracesPolicyInvalid { .. } => Some(
                 "at the top level, record each request with a `traces:` block naming where and for how long (`traces:` then, indented, `location: env(\"TRACE_DIR\")` and `keep: 720 hours`), or record nothing with `traces: none`".into(),
             ),
@@ -2583,6 +2714,9 @@ impl TypeErrorKind {
             ),
             Self::PersonQuestionWithNoOneToAnswer { served: false, .. } => Some(
                 "give the job the answer as an argument in its `schedule` line, or let a person give it through an action that takes it as an input. `ask` and `choose` are for a program run at a terminal with `corvid run`".into(),
+            ),
+            Self::VariantStatusNotAllowed { .. } => Some(
+                "name a status from 400 to 599, other than 401 and 407, such as `@status(404)` for a case meaning not found, or remove `@status` so the case is answered with 422".into(),
             ),
             Self::FunctionValueHasEffects { .. } => Some(
                 "make the call where the function would be passed and pass its result, or make it in the agent that receives the function, where its effects count toward that agent's limits. A lambda that makes calls may be given to a built-in method such as `map`, or to an agent with no limits of its own, or kept in a local in the body that wrote it, since its calls count where it is written. A function type cannot yet say what its value may do".into(),

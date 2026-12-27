@@ -50,6 +50,9 @@ mod number_text;
 mod number_method_exports;
 pub(crate) mod outage;
 mod durable_job;
+mod run_check_exports;
+mod run_progress_exports;
+pub use run_check_exports::RUN_CHECK_ENV;
 mod private_dir_exports;
 pub use private_dir_exports::PRIVATE_DIR_ENV;
 mod process_end;
@@ -90,6 +93,8 @@ mod live_listen_exports;
 pub use live_listen_exports::{LIVE_LISTEN_ENV, SESSION_LINE};
 mod ready_check_exports;
 pub use ready_check_exports::READY_CHECK_ENV;
+mod contract_check_exports;
+pub use contract_check_exports::CONTRACT_CHECK_ENV;
 mod action_caller_exports;
 mod action_endpoint_exports;
 mod retried_call_exports;
@@ -105,7 +110,7 @@ mod held_record_exports;
 pub use approval_wait_exports::{corvid_route_hold_argument, corvid_route_join_waiting};
 mod browser_answer_exports;
 mod form_exports;
-pub use action_endpoint_exports::{ACTIVITY_END_CALLER_LEFT_ENV, ACTIVITY_END_ITEMS_ENV, ACTIVITY_LINE, RETURNED_ERROR_LINE};
+pub use action_endpoint_exports::{ACTIVITY_END_CALLER_LEFT_ENV, ACTIVITY_END_ITEMS_ENV, ACTIVITY_LINE, ADMITTED_LINE, RETURNED_ERROR_LINE};
 pub use retried_call_exports::{KEEP_ANSWER_ENV, KEEP_LINE};
 pub use upload_route_exports::HELD_UPLOADS_CHECK_ENV;
 pub use approval_wait_exports::KEPT_UPLOADS_CHECK_ENV;
@@ -122,7 +127,7 @@ pub mod arm_scheduler;
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod parallel_run;
 mod waiting;
-pub use waiting::{before_tool_call, wait};
+pub use waiting::{before_model_call, before_tool_call, wait};
 mod secret_object;
 pub mod tensor_object;
 pub mod model_exports;
@@ -144,7 +149,9 @@ mod llm_dispatch;
 mod native_scalar;
 mod prompt_conversation;
 mod prompt_exports;
+mod prompt_functions_native;
 mod prompt_stream_object;
+mod stream_fan_out;
 mod state;
 mod refinement_hold;
 pub mod rule_budget;
@@ -179,7 +186,7 @@ pub use strings::{
     corvid_free_string, corvid_string_into_cstr, release_string, string_from_rust,
     string_from_static_str,
 };
-pub use tokio_handle::tokio_handle;
+pub use tokio_handle::{tokio_handle, PYTHON_CHECK_ENV};
 use tokio_handle::{build_corvid_runtime, build_embedded_corvid_runtime, build_tokio_runtime};
 pub use tool_iter::iter_registered_tools;
 pub(crate) use tool_iter::record_registered_tool_count;
@@ -258,7 +265,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
             }
         },
         Err(e) => {
-            panic_if_replay_runtime_error(
+            stop_if_replay_failed(
                 &format!("corvid_tool_call_sync_int: tool `{name}` failed"),
                 &e,
             );
@@ -274,14 +281,19 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
 // consumed by compile-time-generated code.
 // ------------------------------------------------------------
 
-pub(crate) fn panic_if_replay_runtime_error(context: &str, err: &RuntimeError) {
+/// Stops the program when `err` is a replay that cannot go on (a trace
+/// that does not load, a divergence, a mutation that does not fit),
+/// through the same failure path as every other native failure: the
+/// message on standard error and the failure exit. A panic here would
+/// cross the C boundary and abort with the toolchain's own line.
+pub(crate) fn stop_if_replay_failed(context: &str, err: &RuntimeError) {
     if matches!(
         err,
         RuntimeError::ReplayTraceLoad { .. }
             | RuntimeError::ReplayDivergence(_)
             | RuntimeError::InvalidReplayMutation { .. }
     ) {
-        panic!("{context}: {err}");
+        outage::stop_program(&format!("{context}: {err}"), None);
     }
 }
 

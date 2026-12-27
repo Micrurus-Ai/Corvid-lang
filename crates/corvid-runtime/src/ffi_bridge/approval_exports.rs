@@ -77,7 +77,7 @@ pub unsafe extern "C" fn corvid_approve_sync(
             false
         }
         Err(e) => {
-            panic_if_replay_runtime_error(
+            stop_if_replay_failed(
                 &format!("corvid_approve_sync: approval `{label}` failed"),
                 &e,
             );

@@ -48,21 +48,21 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     match request.action.as_str() {
         "list" => {
             let caller = authorize(table, &signed_in, &format!("GET {DELEGATIONS_PATH}"), request.credentials);
-            answered(grants::list(&store, &caller.actor.id, now_ms()), Done::default())
+            answered(("GET", DELEGATIONS_PATH.to_string()), grants::list(&store, &caller.actor.id, now_ms()), Done::default())
         }
         "create" => {
             let caller = authorize(table, &signed_in, &format!("POST {DELEGATIONS_PATH}"), request.credentials);
             let offered = table.offered_actions();
             let granter = Granter { actor_id: &caller.actor.id, tenant_id: &caller.actor.tenant_id };
             let (answer, done) = grants::create(&store, &identity.role_permissions, &offered, cap_secs, granter, &body, now_ms());
-            answered(answer, done)
+            answered(("POST", DELEGATIONS_PATH.to_string()), answer, done)
         }
         "revoke" => {
             let id = request.id.unwrap_or_else(|| stop("internal compiler error: a grant revoke names no grant".into()));
             let caller = authorize(table, &signed_in, &format!("DELETE {DELEGATIONS_PATH}/{id}"), request.credentials);
             let activity = activity_store().unwrap_or_else(|error| stop(error));
             let (answer, done) = grants::revoke(&store, &activity, &id, &caller.actor.id, now_ms());
-            answered(answer, done)
+            answered(("DELETE", format!("{DELEGATIONS_PATH}/{{id}}")), answer, done)
         }
         other => stop(format!("internal compiler error: no grant request `{other}`")),
     }
@@ -81,14 +81,11 @@ fn read_request() -> (DelegationsRequest, Vec<u8>) {
     (request, body)
 }
 
-/// Trace what the route did, report any record that could not be written,
-/// and answer.
-fn answered(answer: Answer, done: Done) -> ! {
-    if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
-        for (event, trace) in done.traces {
-            runtime.emit_host_event(event, trace);
-        }
-    }
+/// Trace what the request to `route` (its method, and the route as
+/// declared) did in a run of its own, report any record that could not be
+/// written, and answer.
+fn answered((method, route): (&str, String), answer: Answer, done: Done) -> ! {
+    super::route_runner_exports::record_in_its_run(method, &route, done.traces);
     for failure in done.store_failures {
         eprintln!("corvid server: the activity store failed: {failure}");
     }

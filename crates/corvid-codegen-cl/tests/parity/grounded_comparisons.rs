@@ -7,7 +7,7 @@
 //! (`corvid_codegen_cl::lowering::compares_structurally`).
 
 use super::{assert_no_leaks, entry_name, ir_of, test_tools_lib_path};
-use corvid_codegen_cl::build_native_to_disk;
+use super::build_native_to_disk;
 use corvid_runtime::{MockAdapter, ProgrammaticApprover, Runtime};
 use std::sync::Arc;
 
@@ -32,7 +32,7 @@ prompt describe(ctx: Grounded<String>) -> Grounded<Shade>:
 const SHADE: &str = r#"{"name": "red", "warm": true}"#;
 
 /// The printed answer on each engine; the binary must leak nothing.
-fn run_both(main: &str) -> (String, String) {
+pub(super) fn run_both(main: &str) -> (String, String) {
     let src = format!("{DECLARATIONS}{main}");
     let ir = ir_of(&src);
     let runtime = Runtime::builder()

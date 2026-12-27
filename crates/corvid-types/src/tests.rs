@@ -3,6 +3,8 @@ use corvid_resolve::{resolve, ResolveErrorKind};
 use corvid_syntax::{lex, parse_file};
 
 mod regex_methods;
+mod branch_bindings;
+mod value_before_read;
 mod builtin_type_names;
 mod expected_type_names;
 mod decimal;
@@ -35,11 +37,14 @@ mod mock_targets;
 mod test_callers;
 mod refusal_pages;
 mod page_language;
+mod variant_status;
 mod exported_agent_names;
 mod approval_step_rules;
 mod runtime_approval_steps;
+mod mcp_servers_declared;
 mod method_call_effects;
 mod served_questions;
+mod irreversible_effect_trust;
 
 fn check(src: &str) -> Checked {
     let tokens = lex(src).expect("lex failed");
@@ -4769,6 +4774,60 @@ agent fanout() -> Stream<Event>:
     );
 }
 
+/// A record has no order (`list.sort()` refuses a list of them), so a
+/// sorted stream of records is refused before the program runs, not
+/// sorted by a text of its fields.
+#[test]
+fn a_sorted_stream_of_records_is_refused() {
+    let src = "\
+type Event:
+    kind: String
+    n: Int
+
+agent source() -> Stream<Event>:
+    yield Event(\"a\", 10)
+
+agent fanout() -> Stream<Event>:
+    return merge(source().split_by(\"kind\")).ordered_by(\"sorted\")
+";
+    let c = check(src);
+    assert!(
+        c.errors.iter().any(|e| matches!(
+            &e.kind,
+            TypeErrorKind::TypeMismatch { context, got, .. }
+                if context.starts_with("ordered_by(\"sorted\")") && got == "Stream<Event>"
+        )),
+        "got: {:?}",
+        c.errors
+    );
+}
+
+/// The element types a list can sort are the ones a stream can.
+#[test]
+fn a_sorted_stream_of_numbers_or_text_is_accepted() {
+    let src = "\
+agent counts() -> Stream<Int>:
+    yield 9
+
+agent levels() -> Stream<Float>:
+    yield 2.5
+
+agent names() -> Stream<String>:
+    yield \"a\"
+
+agent sorted_counts() -> Stream<Int>:
+    return merge([counts()]).ordered_by(\"sorted\")
+
+agent sorted_levels() -> Stream<Float>:
+    return merge([levels()]).ordered_by(\"sorted\")
+
+agent sorted_names() -> Stream<String>:
+    return names().ordered_by(\"sorted\")
+";
+    let c = check(src);
+    assert!(c.errors.is_empty(), "got: {:?}", c.errors);
+}
+
 #[test]
 fn pull_based_backpressure_constraint_typechecks() {
     let src = "\
@@ -7684,7 +7743,6 @@ fn fake_module_resolution(
         resolved: Arc::new(resolved),
         file: Arc::new(file),
         exports,
-        semantic_summary: corvid_resolve::ModuleSemanticSummary::default(),
         imports: Default::default(),
         method_calls: None,
     };
@@ -7823,6 +7881,31 @@ agent local(catalog: String) -> Int:
         }
     }
     assert!(!has_effect_violation(&check(&src.replace("$0.50", "$0.60")), "cost"));
+}
+
+/// A Python function the program never calls is still lowered to a tool,
+/// which reads its signature's types. They were recorded only where a call
+/// was checked, so lowering stopped with an internal compiler error.
+#[test]
+fn an_uncalled_python_functions_signature_is_recorded() {
+    let src = r#"
+import python "statistics" as stats effects: pure:
+    fn median(values: List<Float>) -> Float
+
+agent main() -> Int:
+    return 1
+"#;
+    let checked = check(src);
+    assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+    for written in ["List<Float>", "Float\n"] {
+        let start = src.find(written).unwrap();
+        let end = start + written.trim_end().len();
+        assert!(
+            checked.type_refs.keys().any(|span| span.start == start && span.end == end),
+            "`{}` at {start}..{end} is not recorded",
+            written.trim_end()
+        );
+    }
 }
 
 #[test]
@@ -7995,6 +8078,24 @@ agent uses_qualified(r: policy.Receipt) -> String:
     assert!(message.contains("without the modules it imports"), "{message}");
 }
 
+#[test]
+fn a_qualified_type_with_an_alias_never_imported_says_so_when_checked_alone() {
+    // No module was read, but `other` is not imported at all, so reading
+    // modules would not help: the error names the missing import.
+    let src = "calc total(a: other.Amount) -> Int:\n    return 0\n";
+    let tokens = lex(src).expect("lex failed");
+    let (file, perr) = parse_file(&tokens);
+    assert!(perr.is_empty(), "parse errors: {perr:?}");
+    let resolved = resolve(&file);
+    assert!(resolved.errors.is_empty(), "the resolver leaves the alias to the checker: {:?}", resolved.errors);
+    let checked = typecheck(&file, &resolved);
+    let kinds: Vec<_> = checked.errors.iter().map(|e| &e.kind).collect();
+    assert!(
+        matches!(kinds.as_slice(), [TypeErrorKind::UnknownImportAlias { alias }] if alias == "other"),
+        "{kinds:?}"
+    );
+}
+
 // ---------------------------------------------------------------
 // Phase 35-B: tagging-coverage smoke tests.
 //
@@ -8142,43 +8243,11 @@ agent attempt(id: String) -> Grounded<String>:
 
 #[test]
 fn adversarial_source_mutator_import_boundary_underreport_is_tagged() {
-    use corvid_ast::DimensionValue;
-    use corvid_resolve::{AgentSemanticSummary, ExportSemanticSummary, ModuleSemanticSummary};
-    use std::collections::BTreeMap;
-
     let imported = "\
 public agent unsafe_export() -> Bool:
     return true
 ";
-    let mut semantic_summary = ModuleSemanticSummary::default();
-    semantic_summary.exports.insert(
-        "unsafe_export".to_string(),
-        ExportSemanticSummary {
-            name: "unsafe_export".to_string(),
-            kind: corvid_resolve::DeclKind::Agent,
-            effect_names: Vec::new(),
-            deterministic: false,
-            replayable: false,
-            approval_required: false,
-            grounded_source: false,
-            grounded_return: false,
-        },
-    );
-    semantic_summary.agents.insert(
-        "unsafe_export".to_string(),
-        AgentSemanticSummary {
-            name: "unsafe_export".to_string(),
-            deterministic: false,
-            replayable: false,
-            composed_dimensions: BTreeMap::<String, DimensionValue>::new(),
-            violations: Vec::new(),
-            cost: None,
-            approval_required: false,
-            grounded_return: false,
-        },
-    );
-    let modules =
-        module_resolution_from_source("./policy", "policy", imported, semantic_summary, &[]);
+    let modules = module_resolution_from_source("./policy", "policy", imported, &[]);
     let root = "\
 import \"./policy\" requires @deterministic as policy
 
@@ -8205,7 +8274,6 @@ public tool issue_refund(id: String) -> Receipt dangerous
         "./policy",
         "policy",
         imported,
-        corvid_resolve::ModuleSemanticSummary::default(),
         &[("issue_refund", "refund")],
     );
     let root = "\
@@ -8250,7 +8318,6 @@ fn module_resolution_from_source(
     root_import: &str,
     alias: &str,
     source: &str,
-    semantic_summary: corvid_resolve::ModuleSemanticSummary,
     imported_uses: &[(&str, &str)],
 ) -> corvid_resolve::ModuleResolution {
     use corvid_resolve::{collect_public_exports, ImportedUseTarget, ModuleResolution};
@@ -8275,7 +8342,6 @@ fn module_resolution_from_source(
         resolved: Arc::new(resolved),
         file: Arc::new(file),
         exports: exports.clone(),
-        semantic_summary,
         imports: Default::default(),
         method_calls: None,
     };

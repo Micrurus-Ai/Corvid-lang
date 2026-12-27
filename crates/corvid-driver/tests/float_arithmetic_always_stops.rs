@@ -28,7 +28,7 @@ fn checked(source: &str) -> (Vec<String>, Vec<String>) {
 fn constant_float_arithmetic_that_always_stops_is_a_warning() {
     for (body, reason) in [
         ("return 1.0 / 0.0", "division by zero: `1.0 / 0.0`"),
-        ("return 1e308 * 10.0", "Float overflow: `1e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)"),
+        ("return 1e308 * 10.0", "Float overflow: `1.0e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)"),
         ("return 5.5 % 0.0", "modulo by zero: `5.5 % 0.0`"),
         ("return 1 / 0.0", "division by zero: `1.0 / 0.0`"),
         ("return x / 0.0", "division by zero: the divisor is written as `0.0`"),
@@ -82,7 +82,7 @@ async fn the_stop_names_the_operation_its_values_and_the_line_on_both_engines() 
     let binary = build_or_get_cached_native(&source, PROGRAM, &ir, None).expect("native build").path;
     for (which, sentence, line) in [
         (1, "division by zero: `1.0 / 0.0`", 4),
-        (2, "Float overflow: `1e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)", 6),
+        (2, "Float overflow: `1.0e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)", 6),
         (3, "pow() overflows: `10.0.pow(400.0)` does not fit in a Float", 8),
     ] {
         let output = Command::new(&binary).arg(which.to_string()).output().unwrap();

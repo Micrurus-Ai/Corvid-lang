@@ -1,23 +1,16 @@
-//! What a call to an imported Python function names. A runtime built
-//! without Python knows it too: it replays such calls and refuses live ones.
+//! What a declared return type makes of what an imported Python function
+//! did. Both engines read it from the call's spec
+//! ([`crate::python_calls::PythonCallSpec`]), so there is one rule for
+//! "an exception is an `Err`". A runtime built without Python knows it
+//! too: it replays such calls and refuses live ones.
 
+use corvid_types::Type;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A typed function a program imports from Python.
-#[derive(Clone, Copy)]
-pub struct ImportedPython<'a> {
-    /// The module as the source writes it, which is how traces name it.
-    pub module: &'a str,
-    pub member: &'a str,
-    /// The project's own file, for a module written as a path.
-    pub file: Option<&'a std::path::Path>,
-    /// The effects the import declares.
-    pub effects: &'a [String],
-    pub returns: PythonReturns,
-}
-
 /// What a declared return type makes of what Python did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum PythonReturns {
     /// The value itself. An exception stops the run.
     Value,
@@ -29,6 +22,18 @@ pub enum PythonReturns {
 }
 
 impl PythonReturns {
+    /// The rule for a function declared to return `declared`. A grounded
+    /// result is read in its plain shape, as the interpreter decodes it, so
+    /// `Grounded<Result<T, String>>` and `Result<T, Grounded<String>>` hold
+    /// an exception as their `Err` too.
+    pub fn for_declared(declared: &Type) -> Self {
+        match plain(declared) {
+            Type::Result(_, error) if *plain(error) == Type::String => Self::ResultWithText,
+            Type::Result(..) => Self::Result,
+            _ => Self::Value,
+        }
+    }
+
     /// The `Result` a returned value stands for. A function may also answer
     /// as a `Result` itself, `{"err": ...}`, which is left as it is.
     pub fn answer(self, value: Value) -> Value {
@@ -36,5 +41,34 @@ impl PythonReturns {
             return value;
         }
         json!({ "tag": "ok", "ok": value })
+    }
+}
+
+/// `ty` without a `Grounded` around it.
+fn plain(ty: &Type) -> &Type {
+    match ty {
+        Type::Grounded(inner) => plain(inner),
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_result_with_text_errors_holds_an_exception() {
+        let result = |error: Type| Type::Result(Box::new(Type::Int), Box::new(error));
+        assert_eq!(PythonReturns::for_declared(&result(Type::String)), PythonReturns::ResultWithText);
+        assert_eq!(PythonReturns::for_declared(&result(Type::Int)), PythonReturns::Result);
+        assert_eq!(PythonReturns::for_declared(&Type::Float), PythonReturns::Value);
+        assert_eq!(
+            PythonReturns::for_declared(&Type::Grounded(Box::new(result(Type::String)))),
+            PythonReturns::ResultWithText
+        );
+        assert_eq!(
+            PythonReturns::for_declared(&result(Type::Grounded(Box::new(Type::String)))),
+            PythonReturns::ResultWithText
+        );
     }
 }

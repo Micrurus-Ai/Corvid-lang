@@ -47,15 +47,25 @@ pub(super) fn convert_number(
     builder.ins().brif(valid, success, &[], failure, &[]);
     builder.switch_to_block(failure);
     builder.seal_block(failure);
+    // The failure names the call and the value it was made on, in the
+    // interpreter's words (`number_methods::float_to_int_failure`).
+    let method = match kind {
+        FloatToIntTruncated => corvid_runtime::number_methods::FloatToInt::Truncated,
+        FloatFloor => corvid_runtime::number_methods::FloatToInt::Floor,
+        FloatCeil => corvid_runtime::number_methods::FloatToInt::Ceil,
+        FloatRound => corvid_runtime::number_methods::FloatToInt::Round,
+        _ => unreachable!(),
+    };
+    let failed = module.declare_func_in_func(runtime.float_to_int_failed, builder.func);
+    let method = builder.ins().iconst(I64, method.code());
+    let line = source_line(builder, span, runtime);
+    let held_flag = builder.ins().iconst(I64, i64::from(held));
+    builder.ins().call(failed, &[method, input, line, held_flag]);
     if held {
         // A conversion the expansion hoisted in a library (library failures
-        // LF-3c): hold the failure and convert 0.0 instead, since the
+        // LF-3c): the failure is held and 0.0 converted instead, since the
         // conversion itself traps on a value outside Int range; the slot
         // test after the statement unwinds before the result is used.
-        let failed = module.declare_func_in_func(runtime.library_arithmetic_failed, builder.func);
-        let kind = builder.ins().iconst(I64, 4);
-        let line = source_line(builder, span, runtime);
-        builder.ins().call(failed, &[kind, line]);
         builder.ins().jump(success, &[]);
         builder.switch_to_block(success);
         builder.seal_block(success);
@@ -63,8 +73,7 @@ pub(super) fn convert_number(
         let safe = builder.ins().select(valid, rounded, zero);
         return Ok(builder.ins().fcvt_to_sint(I64, safe));
     }
-    let kind = builder.ins().iconst(I64, 4);
-    stop(builder, kind, span, module, runtime);
+    builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
     builder.switch_to_block(success);
     builder.seal_block(success);
     Ok(builder.ins().fcvt_to_sint(I64, rounded))

@@ -67,6 +67,23 @@ pub fn action_body_refused(agent: &str) -> JobOutcome {
     }
 }
 
+/// The failure kind of a job whose task names no agent and no action of
+/// the program running it: one added by hand, or stored before the program
+/// renamed or removed the agent.
+pub const TASK_NOT_DECLARED: &str = "AgentNotDeclared";
+
+/// Why job `job_id`, whose task is `task`, can never run as the program
+/// stands, and what to do about it. Waiting cannot make the agent appear,
+/// so the job fails at once and is not tried again: every executor answers
+/// such a job `JobOutcome::Skip`, and the worker pool records this.
+pub fn task_not_declared(task: &str, job_id: &str) -> String {
+    format!(
+        "the program declares no agent or action named `{task}`, so job `{job_id}` cannot run and is not tried again; \
+         restore `{task}` and requeue the job with `corvid jobs retry --job {job_id}`, \
+         or cancel it with `corvid jobs cancel --job {job_id}`"
+    )
+}
+
 /// A job that returned `output`, its result's public JSON: the output's
 /// JSON kind and `sha256:<hex>` of its compact text, with object keys
 /// sorted.

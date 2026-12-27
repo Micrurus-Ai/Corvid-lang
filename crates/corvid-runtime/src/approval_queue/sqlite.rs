@@ -24,10 +24,9 @@ impl ApprovalQueueRuntime {
     }
 
     fn init(&self) -> Result<(), RuntimeError> {
-        self.conn
-            .lock()
-            .unwrap()
-            .execute_batch(
+        let conn = self.conn.lock().unwrap();
+        crate::sqlite_schema::prepare(&conn, |conn| {
+            conn.execute_batch(
                 "create table if not exists approval_contracts (
                     id text not null,
                     version text not null,
@@ -100,34 +99,22 @@ impl ApprovalQueueRuntime {
                     tenant_id text not null,
                     arguments text not null
                 );",
-            )
-            .map_err(sqlite_error)?;
-        self.conn.lock().unwrap().execute_batch(super::decision_in_progress::TABLE).map_err(sqlite_error)?;
-        self.conn.lock().unwrap().execute_batch(super::steps::TABLE).map_err(sqlite_error)?;
-        self.conn.lock().unwrap().execute_batch(super::running::TABLE).map_err(sqlite_error)?;
-        self.add_exact_cost_columns()
-    }
-
-    /// Exact money XM-3b: each table keeps the cost limit as its exact
-    /// decimal text in `max_cost`, beside the number `max_cost_usd`, which
-    /// a store written before keeps and an older reader reads. A row
-    /// written before has no text and reads its number exactly, as the
-    /// shortest decimal that reads back as it.
-    fn add_exact_cost_columns(&self) -> Result<(), RuntimeError> {
-        let conn = self.conn.lock().unwrap();
-        for table in ["approval_contracts", "approval_queue"] {
-            let has = conn
-                .prepare(&format!("pragma table_info({table})"))
-                .and_then(|mut info| {
-                    let names = info.query_map([], |row| row.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
-                    Ok(names.iter().any(|name| name == "max_cost"))
-                })
-                .map_err(sqlite_error)?;
-            if !has {
-                conn.execute(&format!("alter table {table} add column max_cost text"), []).map_err(sqlite_error)?;
+            )?;
+            conn.execute_batch(super::decision_in_progress::TABLE)?;
+            conn.execute_batch(super::steps::TABLE)?;
+            conn.execute_batch(super::running::TABLE)?;
+            // Exact money XM-3b: each table keeps the cost limit as its
+            // exact decimal text in `max_cost`, beside the number
+            // `max_cost_usd`, which a store written before keeps and an
+            // older reader reads. A row written before has no text and
+            // reads its number exactly, as the shortest decimal that reads
+            // back as it.
+            for table in ["approval_contracts", "approval_queue"] {
+                crate::sqlite_schema::add_column_if_missing(conn, table, "max_cost", "text")?;
             }
-        }
-        Ok(())
+            Ok(())
+        })
+        .map_err(sqlite_error)
     }
 }
 

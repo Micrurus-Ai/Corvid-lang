@@ -194,6 +194,14 @@ pub fn run_with_target(
             scan = Err(crate::native_ability::NotNativeReason::HostNotSupported { reason }.to_string());
         }
     }
+    // A built program runs the Python its `corvid.toml` declares, as
+    // `corvid build` requires; without the line, the program runs on the
+    // interpreter, which uses this machine's Python.
+    if scan.is_ok() {
+        if let Some(reason) = crate::build::undeclared_python(&ir, config.as_ref()) {
+            scan = Err(reason);
+        }
+    }
     // A connector's mock is a Corvid expression the interpreter evaluates.
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode.to_string());
@@ -434,6 +442,12 @@ pub fn apply_project_policies(builder: corvid_runtime::RuntimeBuilder, path: &Pa
 /// Browser tools are not part of it: they drive one browser per runtime,
 /// which a server's concurrent requests would share.
 pub fn apply_project_config(mut builder: corvid_runtime::RuntimeBuilder, path: &Path) -> Result<corvid_runtime::RuntimeBuilder, anyhow::Error> {
+    // A `corvid.toml` that does not parse stops every runtime here, naming
+    // the file, the line and the reason, before any setting is read: none
+    // of them may fall back to its unset behaviour. The loaders below that
+    // return a `Result` refuse it as well; `load_io_tool_policy` relies on
+    // this check.
+    project_config(path).map_err(anyhow::Error::msg)?;
     // The model catalog (`[llm.models.*]`, which overrides declared prices)
     // is the program's project's, wherever the command is started from.
     if let Some(dir) = std::fs::canonicalize(path).ok().and_then(|source| source.parent().map(Path::to_path_buf)) {
@@ -454,7 +468,10 @@ pub fn apply_project_config(mut builder: corvid_runtime::RuntimeBuilder, path: &
     // override (comma-separated host list) takes precedence over
     // the corvid.toml value — same env-override pattern as
     // CORVID_IO_ROOT / CORVID_MODEL.
-    builder = builder.http_policy(load_http_egress_policy(path));
+    builder = builder.http_policy(load_http_egress_policy(path).map_err(anyhow::Error::msg)?);
+    // The certificate authorities `[http] trust` names, besides the
+    // built-in roots; a named file that cannot be used refuses the start.
+    builder = builder.http_trust(load_http_trust(path).map_err(anyhow::Error::msg)?);
 
     // Slice 46g: install the [rag] embedder when configured. Lexical
     // search only when none is declared; a declared embedder that cannot
@@ -465,7 +482,7 @@ pub fn apply_project_config(mut builder: corvid_runtime::RuntimeBuilder, path: &
 
     // Slice 46f: configured MCP servers (untrusted by default —
     // approval-gated through the runtime's approver).
-    let mcp_servers = load_mcp_servers(path);
+    let mcp_servers = load_mcp_servers(path).map_err(anyhow::Error::msg)?;
     if !mcp_servers.is_empty() {
         builder = builder.mcp_servers(mcp_servers);
     }
@@ -503,6 +520,7 @@ pub fn interpreter_runtime(
     // Slice 52g-3c-4: install the real-mode HTTP dispatch specs derived
     // from the IR (unused in mock/replay, but installed uniformly).
     builder = builder.connector_calls(corvid_runtime::connectors::connector_calls_from_ir(ir));
+    builder = builder.python_calls(corvid_runtime::python_calls::python_calls_from_ir(ir));
 
     // B21: recorded answers come before every provider, so they answer
     // every model call and none reaches a provider.
@@ -512,6 +530,13 @@ pub fn interpreter_runtime(
     // instead of pricing calls as if it were absent (config location CL-1).
     if let Some(error) = rt.model_catalog_error() {
         anyhow::bail!("{error}");
+    }
+    // A program that calls Python refuses to start, naming what is
+    // missing, instead of stopping at its first call; `corvid serve` and a
+    // built program run the same check.
+    if let Err(problem) = rt.check_python_at_start() {
+        eprintln!("error: {} cannot start: {problem}", path.display());
+        return Ok(None);
     }
 
     // Slice 52g-3c: the connector startup closure. Prove the selected
@@ -655,7 +680,7 @@ fn run_via_native_tier(
     // project's HTTP policy (native dispatch N1).
     let mut connector_env: Vec<(&str, String)> = Vec::new();
     if !ir.connectors.is_empty() {
-        let policy = load_http_egress_policy(path);
+        let policy = load_http_egress_policy(path).map_err(anyhow::Error::msg)?;
         let secret_present = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
         let egress_refusal = |url: &str| {
             policy.check(url).err().map(|err| match err {
@@ -749,6 +774,13 @@ pub fn build_or_get_cached_native(
     let key = match ir.import_fingerprint {
         Some(digest) => format!("{base}-{}", corvid_hex::encode(&digest)),
         None => base,
+    };
+    // A binary embeds each of its Python files' checksums and refuses a
+    // changed one, so a changed file is a new binary, never a cached one
+    // that would refuse to start.
+    let key = match crate::build::python_calls_fingerprint(path, ir) {
+        Some(digest) => format!("{key}-{digest}"),
+        None => key,
     };
     let cached = native_cache::cached_binary_path(&cache_dir, &key);
     if cached.exists() {
@@ -953,8 +985,8 @@ agent main() -> String:
 pub fn load_recorded_answers(
     source_path: &Path,
 ) -> Result<Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>, String> {
-    let declared = load_corvid_config_with_path_for(source_path).map(|(_, config)| config.models).unwrap_or_default();
-    corvid_runtime::llm::answer_source::recorded_answers_for(declared, answers_dir_for(source_path))
+    let declared = project_config(source_path)?.map(|(_, config)| config.models).unwrap_or_default();
+    corvid_runtime::llm::answer_source::recorded_answers_for(declared, answers_dir_for(source_path)?)
 }
 
 /// Why a built program could not be made ready to start.
@@ -965,12 +997,15 @@ pub enum PrepareBuiltProgramError {
     Models(String),
     /// The project's `answers` line cannot be read; the message names it.
     Answers(String),
+    /// The program's Python files or the Python plugin could not be placed
+    /// beside the binary; the message names which.
+    Python(String),
 }
 
 impl std::fmt::Display for PrepareBuiltProgramError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Models(message) | Self::Answers(message) => f.write_str(message),
+            Self::Models(message) | Self::Answers(message) | Self::Python(message) => f.write_str(message),
         }
     }
 }
@@ -984,7 +1019,7 @@ impl std::error::Error for PrepareBuiltProgramError {}
 ///
 /// - Each model the program imports is placed beside the binary (NL-2b).
 ///   The build cache is shared, so this is done again before every start,
-///   cached binary or not.
+///   cached binary or not. So are its Python files and the Python plugin.
 /// - The project's recorded answers, when it chose them (first run offline
 ///   F3b), and the model on this computer it names for what nobody
 ///   recorded.
@@ -1003,6 +1038,9 @@ pub fn prepare_built_program(
 ) -> Result<Vec<(&'static str, String)>, PrepareBuiltProgramError> {
     crate::build::place_models_beside(source_path, ir, binary)
         .map_err(|error| PrepareBuiltProgramError::Models(error.to_string()))?;
+    // Its Python, by the function `corvid build` places it with: the
+    // project's files beside the binary and the plugin in its `../lib/`.
+    crate::build::place_python_beside(source_path, ir, binary).map_err(|error| PrepareBuiltProgramError::Python(error.to_string()))?;
     project_env_for_built_program(source_path).map_err(PrepareBuiltProgramError::Answers)
 }
 
@@ -1011,13 +1049,13 @@ pub fn prepare_built_program(
 fn project_env_for_built_program(source_path: &Path) -> Result<Vec<(&'static str, String)>, String> {
     let mut env = Vec::new();
     if let Some(answers) = load_recorded_answers(source_path)? {
-        env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(source_path).display().to_string()));
+        env.push((corvid_runtime::llm::providers::RECORDED_ANSWERS_DIR_ENV, answers_dir_for(source_path)?.display().to_string()));
         if let Some(model) = answers.unrecorded_model() {
             env.push((corvid_runtime::llm::providers::UNRECORDED_MODEL_ENV, model.to_string()));
         }
     }
     if std::env::var_os("CORVID_CONFIG").is_none_or(|named| named.is_empty()) {
-        if let Some((config, _)) = crate::config_loader::load_corvid_config_with_path_for(source_path) {
+        if let Some((config, _)) = project_config(source_path)? {
             env.push(("CORVID_CONFIG", config.display().to_string()));
         }
     }
@@ -1027,13 +1065,22 @@ fn project_env_for_built_program(source_path: &Path) -> Result<Vec<(&'static str
 /// B21: where a project's recorded answers live: `answers/` beside
 /// `corvid.toml`, or beside the source file when the project has none.
 /// Reading (`load_recorded_answers`) and recording (`corvid run
-/// --record`) both use this.
-pub fn answers_dir_for(source_path: &Path) -> std::path::PathBuf {
-    load_corvid_config_with_path_for(source_path)
+/// --record`) both use this. A `corvid.toml` that cannot be read is
+/// refused, naming it, rather than reading answers from beside the source.
+pub fn answers_dir_for(source_path: &Path) -> Result<std::path::PathBuf, String> {
+    Ok(project_config(source_path)?
         .and_then(|(toml, _)| toml.parent().map(Path::to_path_buf))
         .or_else(|| source_path.parent().map(Path::to_path_buf))
         .unwrap_or_default()
-        .join("answers")
+        .join("answers"))
+}
+
+/// The project's `corvid.toml` for `source_path`, or the refusal naming
+/// the file, line and reason when it cannot be read. Every setting this
+/// file's loaders read goes through it, so a file that does not parse is
+/// never taken for no file.
+fn project_config(source_path: &Path) -> Result<Option<(PathBuf, corvid_types::CorvidConfig)>, String> {
+    crate::config_loader::project_config_for(source_path).map_err(|unreadable| unreadable.to_string())
 }
 
 /// The `[rag]` embedder `corvid.toml` declares. `Ok(None)` when it
@@ -1045,7 +1092,7 @@ pub fn answers_dir_for(source_path: &Path) -> std::path::PathBuf {
 pub fn load_rag_embedder(
     source_path: &Path,
 ) -> Result<Option<std::sync::Arc<dyn corvid_runtime::rag::RagEmbedder>>, String> {
-    let Some((_, config)) = load_corvid_config_with_path_for(source_path) else { return Ok(None) };
+    let Some((_, config)) = project_config(source_path)? else { return Ok(None) };
     let Some(provider) = config.rag.embedder.as_deref() else { return Ok(None) };
     let model = config.rag.model.clone().unwrap_or_default();
     Ok(match provider {
@@ -1086,36 +1133,21 @@ pub fn load_rag_embedder(
 }
 
 /// Slice 46f: build the MCP server map from `[mcp.servers]` in
-/// corvid.toml. Servers default to UNTRUSTED (approval-gated).
+/// corvid.toml. Servers default to UNTRUSTED (approval-gated). No
+/// `corvid.toml` means no servers; one that cannot be read is refused.
 pub fn load_mcp_servers(
     source_path: &Path,
-) -> std::collections::HashMap<String, corvid_runtime::mcp::McpServerConfig> {
-    let Some((_, config)) = load_corvid_config_with_path_for(source_path) else {
-        return Default::default();
+) -> Result<std::collections::HashMap<String, corvid_runtime::mcp::McpServerConfig>, String> {
+    let Some((_, config)) = project_config(source_path)? else {
+        return Ok(Default::default());
     };
-    corvid_runtime::mcp::servers_from_config(&config.mcp)
+    Ok(corvid_runtime::mcp::servers_from_config(&config.mcp))
 }
 
 pub fn load_io_tool_policy(source_path: &Path) -> IoToolPolicy {
-    // 1. Env override.
-    if let Ok(env_root) = std::env::var("CORVID_IO_ROOT") {
-        let env_root_trimmed = env_root.trim();
-        if !env_root_trimmed.is_empty() {
-            // The env override is treated relative to the
-            // current working directory if not absolute — no
-            // corvid.toml anchor is in play here.
-            return IoToolPolicy::new(Some(env_root_trimmed), None);
-        }
-    }
-
-    // 2. corvid.toml.
-    if let Some((toml_path, config)) = load_corvid_config_with_path_for(source_path) {
-        let anchor = toml_path.parent();
-        return IoToolPolicy::new(config.io.root.as_deref(), anchor);
-    }
-
-    // 3. Unconfigured — fail-closed default.
-    IoToolPolicy::unset()
+    // The rule is the runtime's, so a built program follows it too.
+    let config = load_corvid_config_with_path_for(source_path);
+    IoToolPolicy::from_environment_or_config(config.as_ref().map(|(file, config)| (file.as_path(), config.io.root.as_deref())))
 }
 
 /// Slice 33S2b — build the `HttpEgressPolicy` for a `corvid run` /
@@ -1143,31 +1175,48 @@ pub fn load_io_tool_policy(source_path: &Path) -> IoToolPolicy {
 /// Public so the embed paths (`corvid serve`, custom embedders)
 /// can share this loading logic instead of re-implementing the
 /// precedence.
-pub fn load_http_egress_policy(source_path: &Path) -> HttpEgressPolicy {
+pub fn load_http_egress_policy(source_path: &Path) -> Result<HttpEgressPolicy, String> {
     http_egress_policy_from(std::env::var("CORVID_HTTP_ALLOW").ok().as_deref(), source_path)
+}
+
+/// The certificate authorities the project's `[http] trust` names, read
+/// from the directory holding its `corvid.toml`. No project file, or no
+/// `trust` line, means the built-in roots only. There is no environment
+/// override: whom a program trusts is said in its configuration, which
+/// `CORVID_CONFIG` can name for a built program.
+pub fn load_http_trust(source_path: &Path) -> Result<corvid_runtime::http_trust::HttpTrust, String> {
+    let Some((toml_path, config)) = project_config(source_path)? else {
+        return Ok(corvid_runtime::http_trust::HttpTrust::built_in_only());
+    };
+    let base = toml_path.parent().unwrap_or_else(|| Path::new("."));
+    corvid_runtime::http_trust::HttpTrust::load(&config.http.trust, base)
 }
 
 /// [`load_http_egress_policy`] with the `CORVID_HTTP_ALLOW` value given,
 /// so the precedence can be tested without changing the process
 /// environment, which other tests in the same process read.
-fn http_egress_policy_from(env_allow: Option<&str>, source_path: &Path) -> HttpEgressPolicy {
+fn http_egress_policy_from(env_allow: Option<&str>, source_path: &Path) -> Result<HttpEgressPolicy, String> {
+    // A `corvid.toml` that cannot be read is refused even when the
+    // environment names the hosts: the file says more than the allowlist.
+    let project = project_config(source_path)?;
+
     // 1. Env override.
     if let Some(policy) = env_allow.and_then(HttpEgressPolicy::from_allow_list) {
-        return policy;
+        return Ok(policy);
     }
 
     // 2. corvid.toml.
-    if let Some((_toml_path, config)) = load_corvid_config_with_path_for(source_path) {
+    if let Some((_toml_path, config)) = project {
         // An empty allow list is intentional: it signals "the
         // project has been configured, but no hosts are
         // approved yet" — fail-closed. The configured-vs-
         // unset distinction is preserved here by passing the
         // (possibly empty) list through `HttpEgressPolicy::new`.
-        return HttpEgressPolicy::new(Some(&config.http.allow));
+        return Ok(HttpEgressPolicy::new(Some(&config.http.allow)));
     }
 
     // 3. Unconfigured — fail-closed default.
-    HttpEgressPolicy::unset()
+    Ok(HttpEgressPolicy::unset())
 }
 
 #[cfg(test)]
@@ -1325,7 +1374,7 @@ mod http_policy_loader_tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
 
-        let policy = http_egress_policy_from(None, &source);
+        let policy = http_egress_policy_from(None, &source).expect("the project's corvid.toml parses");
 
         assert!(
             policy.is_configured(),
@@ -1362,7 +1411,7 @@ mod http_policy_loader_tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
 
-        let policy = http_egress_policy_from(None, &source);
+        let policy = http_egress_policy_from(None, &source).expect("the project's corvid.toml parses");
 
         assert!(
             !policy.is_configured(),
@@ -1386,7 +1435,7 @@ mod http_policy_loader_tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
 
-        let policy = http_egress_policy_from(None, &source);
+        let policy = http_egress_policy_from(None, &source).expect("the project's corvid.toml parses");
 
         assert!(
             !policy.is_configured(),
@@ -1411,7 +1460,7 @@ mod http_policy_loader_tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
 
-        let policy = http_egress_policy_from(Some("env-host-one.example, env-host-two.example"), &source);
+        let policy = http_egress_policy_from(Some("env-host-one.example, env-host-two.example"), &source).expect("the project's corvid.toml parses");
 
         assert!(policy.is_configured());
         let allow = policy.allow_list();
@@ -1446,7 +1495,7 @@ mod http_policy_loader_tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
 
-        let policy = http_egress_policy_from(Some("   ,, ,  "), &source);
+        let policy = http_egress_policy_from(Some("   ,, ,  "), &source).expect("the project's corvid.toml parses");
 
         assert!(
             policy.is_configured(),
@@ -1457,6 +1506,48 @@ mod http_policy_loader_tests {
             allow.contains(&"fallback.example".to_string()),
             "corvid.toml fallback should win when env is garbage; got {allow:?}"
         );
+    }
+
+    /// A `corvid.toml` that does not parse is refused by every loader of
+    /// the project's settings, naming the file and the line, never read
+    /// as no file (whose policies are the unset ones). The environment's
+    /// allowlist does not paper over it: the file says more than hosts.
+    #[test]
+    fn a_corvid_toml_that_does_not_parse_is_refused_by_every_settings_loader() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let project = tmp.path();
+        std::fs::write(project.join("corvid.toml"), "[http]\nallow = [\"api.example.com\"\n\n[mcp.servers.files]\ncommand = \"x\"\n")
+            .expect("write corvid.toml");
+        let source = project.join("src").join("main.cor");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
+
+        let refusals = [
+            http_egress_policy_from(None, &source).err(),
+            http_egress_policy_from(Some("api.example.com"), &source).err(),
+            load_mcp_servers(&source).err(),
+            load_http_trust(&source).err(),
+            load_rag_embedder(&source).err(),
+            load_recorded_answers(&source).err(),
+            answers_dir_for(&source).err(),
+            apply_project_config(corvid_runtime::Runtime::builder(), &source).err().map(|error| error.to_string()),
+        ];
+        for (index, refusal) in refusals.into_iter().enumerate() {
+            let refusal = refusal.unwrap_or_else(|| panic!("loader {index} read a file that does not parse as no file"));
+            assert!(refusal.contains("corvid.toml` cannot be read at line "), "loader {index}: {refusal}");
+            assert!(refusal.contains("Fix the file so it parses"), "loader {index}: {refusal}");
+        }
+    }
+
+    /// No `corvid.toml` at all is still the unset policy, not a refusal.
+    #[test]
+    fn no_corvid_toml_is_still_the_unset_policy() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let source = tmp.path().join("main.cor");
+        std::fs::write(&source, "agent main() -> Int:\n    return 0\n").unwrap();
+        assert!(!http_egress_policy_from(None, &source).expect("no file is not an error").is_configured());
+        assert!(load_mcp_servers(&source).expect("no file is not an error").is_empty());
+        assert!(apply_project_config(corvid_runtime::Runtime::builder(), &source).is_ok());
     }
 }
 

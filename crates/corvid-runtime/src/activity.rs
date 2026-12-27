@@ -93,9 +93,17 @@ pub enum Execution {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         items_sent: Option<u64>,
     },
-    /// A declared error result, as its JSON form, or `{"public": ...}` for
-    /// any other failure. A stream that failed says how many items it sent
-    /// first.
+    /// The action answered with one of the error cases it declares, which
+    /// the program chose to return (`return Err(NotFound(...))`): an
+    /// answer, never a failure of the program. `error` is that case alone,
+    /// as its JSON form, in the shape the reply carries it. Both servers
+    /// write it through [`Execution::answered`].
+    Returned { at_ms: u64, error: serde_json::Value },
+    /// The run did not answer: a fault, a limit, a stop, or a stream that
+    /// failed. `error` is `{"public": ...}`, the sentence the caller was
+    /// given. A stream that failed says how many items it sent first. A
+    /// record written before `returned` existed may hold a declared error
+    /// here; it is read as it was written.
     Failed {
         at_ms: u64,
         error: serde_json::Value,
@@ -138,6 +146,13 @@ pub const CALLER_LEFT: &str = "the caller left before the stream ended";
 pub const PERSON_STOPPED: &str = "the person who started the run stopped it";
 
 impl StreamEnded {
+    /// Whether a stream that ended so was stopped by the person who started
+    /// its run: they asked (`cancel_requested`), and it did not complete
+    /// first. The one rule both servers record and log by.
+    pub fn stopped_by_person(&self, cancel_requested: bool) -> bool {
+        cancel_requested && *self != StreamEnded::Completed
+    }
+
     /// The state a run of an action that answered this stream ends in: the
     /// same end its record has ([`Execution::streamed`]), in a run's words.
     /// Both servers end a streamed run through this.
@@ -166,11 +181,13 @@ impl Execution {
     }
 
     /// What a run that answered did: `reply` is the action's answer in its
-    /// public JSON form. An answer that is the action's declared error is a
-    /// failure, kept as that error alone, in the shape the reply carries it.
+    /// public JSON form. An answer that is the action's declared error is
+    /// `returned`, apart from a failure, kept as that error alone, in the
+    /// shape the reply carries it. `corvid serve` and a built server both
+    /// end a call that answered through this.
     pub fn answered(reply: serde_json::Value, declared_error: bool, at_ms: u64) -> Self {
         if declared_error {
-            Execution::Failed { at_ms, error: reply.get("err").cloned().unwrap_or(reply), items_sent: None }
+            Execution::Returned { at_ms, error: reply.get("err").cloned().unwrap_or(reply) }
         } else {
             Execution::Succeeded { at_ms, result: reply, items_sent: None }
         }
@@ -180,6 +197,18 @@ impl Execution {
     /// (cancel a run CR-1): not a failure, and what it did before is kept.
     pub fn stopped_by_person(at_ms: u64) -> Self {
         Execution::Cancelled { at_ms, reason: PERSON_STOPPED.into(), items_sent: None }
+    }
+
+    /// The record of a call whose stream ended `ended` after `items_sent`
+    /// items, its person having asked to cancel its run or not: cancelled
+    /// by them when they stopped it ([`StreamEnded::stopped_by_person`]),
+    /// and otherwise as the stream ended. Both servers record it so.
+    pub fn stream_ended(ended: &StreamEnded, items_sent: u64, cancel_requested: bool, at_ms: u64) -> Self {
+        if ended.stopped_by_person(cancel_requested) {
+            Execution::stream_stopped_by_person(items_sent, at_ms)
+        } else {
+            Execution::streamed(ended, items_sent, at_ms)
+        }
     }
 
     /// A run whose stream the person who started it cancelled after
@@ -311,57 +340,46 @@ impl ActivityStore {
     }
 
     fn with(conn: Connection) -> Result<Self, RuntimeError> {
-        conn.execute_batch(
-            "create table if not exists action_activity (
-                seq integer primary key autoincrement,
-                tenant_id text not null,
-                actor_id text not null,
-                action text not null,
-                requested_by text not null,
-                inputs text not null,
-                requested_ms integer not null,
-                confirmation text,
-                approval text,
-                execution text not null,
-                undo text
-             );
-             create index if not exists action_activity_person on action_activity (tenant_id, actor_id, seq);",
-        )
-        .map_err(store_error)?;
-        conn.execute_batch(
-            "create table if not exists waiting_confirmation (
-                id text primary key,
-                action text not null,
-                tenant_id text not null,
-                actor_id text not null,
-                inputs text not null,
-                expires_ms integer not null,
-                activity text,
-                delegation text
-             );
-             create index if not exists waiting_confirmation_delegation on waiting_confirmation (delegation);",
-        )
-        .map_err(store_error)?;
-        // The rows a reversible change wrote (AA-2), kept apart from what a
-        // person reads. A store made before AA-2 gains the column here.
-        let has_changes: bool = conn
-            .prepare("select 1 from pragma_table_info('action_activity') where name = 'changes'")
-            .and_then(|mut statement| statement.exists([]))
-            .map_err(store_error)?;
-        if !has_changes {
-            conn.execute_batch("alter table action_activity add column changes text").map_err(store_error)?;
-        }
-        // What a call's runs cost and what its assistant said; a store
-        // made before either gains the column here.
-        for column in ["cost", "assistant_said"] {
-            let has: bool = conn
-                .prepare("select 1 from pragma_table_info('action_activity') where name = ?1")
-                .and_then(|mut statement| statement.exists(params![column]))
-                .map_err(store_error)?;
-            if !has {
-                conn.execute_batch(&format!("alter table action_activity add column {column} text")).map_err(store_error)?;
+        crate::sqlite_schema::prepare(&conn, |conn| {
+            conn.execute_batch(
+                "create table if not exists action_activity (
+                    seq integer primary key autoincrement,
+                    tenant_id text not null,
+                    actor_id text not null,
+                    action text not null,
+                    requested_by text not null,
+                    inputs text not null,
+                    requested_ms integer not null,
+                    confirmation text,
+                    approval text,
+                    execution text not null,
+                    undo text
+                 );
+                 create index if not exists action_activity_person on action_activity (tenant_id, actor_id, seq);",
+            )?;
+            conn.execute_batch(
+                "create table if not exists waiting_confirmation (
+                    id text primary key,
+                    action text not null,
+                    tenant_id text not null,
+                    actor_id text not null,
+                    inputs text not null,
+                    expires_ms integer not null,
+                    activity text,
+                    delegation text
+                 );
+                 create index if not exists waiting_confirmation_delegation on waiting_confirmation (delegation);",
+            )?;
+            // The rows a reversible change wrote (AA-2), kept apart from
+            // what a person reads, what a call's runs cost, and what its
+            // assistant said: a store made before any of them gains the
+            // column here.
+            for column in ["changes", "cost", "assistant_said"] {
+                crate::sqlite_schema::add_column_if_missing(conn, "action_activity", column, "text")?;
             }
-        }
+            Ok(())
+        })
+        .map_err(store_error)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -790,6 +808,35 @@ mod tests {
         // A record written before the count existed reads back as it was.
         let old: Execution = serde_json::from_value(serde_json::json!({"status": "succeeded", "at_ms": 9, "result": {"public": "a stream has no single JSON form"}})).unwrap();
         assert_eq!(old, Execution::Succeeded { at_ms: 9, result: serde_json::json!({"public": "a stream has no single JSON form"}), items_sent: None });
+    }
+
+    /// A declared error the action returned is recorded `returned`, apart
+    /// from a run that did not answer, which stays `failed`; a success is
+    /// unchanged. A record written before `returned` existed reads back as
+    /// it was written, `failed`.
+    #[test]
+    fn a_returned_error_is_recorded_apart_from_a_failure() {
+        let json = |execution: Execution| serde_json::to_value(execution).unwrap();
+        let not_found = serde_json::json!({"tag": "variant", "type": "Lookup", "variant": "NotFound", "fields": [7]});
+        assert_eq!(
+            json(Execution::answered(serde_json::json!({"tag": "err", "err": not_found.clone()}), true, 9)),
+            serde_json::json!({"status": "returned", "at_ms": 9, "error": not_found})
+        );
+        assert_eq!(
+            json(Execution::failed_to_answer("The handler failed.", 9)),
+            serde_json::json!({"status": "failed", "at_ms": 9, "error": {"public": "The handler failed."}})
+        );
+        assert_eq!(json(Execution::answered(serde_json::json!({"id": 7}), false, 9)), serde_json::json!({"status": "succeeded", "at_ms": 9, "result": {"id": 7}}));
+        let old: Execution = serde_json::from_value(serde_json::json!({"status": "failed", "at_ms": 9, "error": not_found})).unwrap();
+        assert_eq!(old, Execution::Failed { at_ms: 9, error: not_found, items_sent: None });
+        // Kept across a restart in the store's own form.
+        let store = ActivityStore::in_memory().unwrap();
+        let id = store.record(&request("ana", RequestedBy::Person)).unwrap();
+        store.set_execution(&id, &Execution::answered(serde_json::json!({"tag": "err", "err": "gone"}), true, 4)).unwrap();
+        assert_eq!(store.get(&id, "public", "ana").unwrap().unwrap().execution, Execution::Returned { at_ms: 4, error: serde_json::json!("gone") });
+        // A run's state says it in the same word as the person's record.
+        let returned = json(Execution::answered(serde_json::json!("gone"), true, 4));
+        assert_eq!(returned["status"], crate::run_progress::RunState::Returned.word());
     }
 
     /// A streamed run ends as its record does: succeeded, failed or

@@ -30,12 +30,15 @@
 
 pub mod arithmetic_error;
 pub mod abi;
-pub mod action_status;
+// The status a returned error is answered with lives beside the contract,
+// which publishes it; every server answers from the same function.
+pub use corvid_abi::action_status;
 pub mod activity;
 pub mod activity_feed;
 pub mod browser_answers;
 pub mod browser_forms;
 pub mod list_order;
+pub mod merge_order;
 pub mod list_size;
 pub mod missing_map_key;
 pub mod number_methods;
@@ -54,8 +57,9 @@ pub mod refused_form;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
+pub mod prompt_functions;
 mod prompt_repair;
-pub use prompt_repair::{prompt_repair_rendered, RefusedBy};
+pub use prompt_repair::{prompt_repair_feedback, prompt_repair_rendered, RefusedBy};
 pub mod route_stream_events;
 pub mod public_failure_text;
 pub mod route_policy;
@@ -121,6 +125,8 @@ pub mod ffi_bridge;
 pub mod grounded_handles;
 pub mod human;
 pub mod http;
+pub(crate) mod http_redact;
+pub mod http_trust;
 pub mod http_events;
 pub mod browser;
 pub mod io;
@@ -138,6 +144,8 @@ pub mod budget;
 pub mod parallel_events;
 pub mod parallel_group;
 pub mod run_progress;
+pub mod run_receipts;
+pub mod sqlite_schema;
 pub mod streamed_result;
 pub mod kept_answer;
 pub mod agent_frames;
@@ -185,7 +193,11 @@ pub mod provenance {
     pub use corvid_runtime_core::provenance::*;
 }
 mod imported_python;
-pub use imported_python::{ImportedPython, PythonReturns};
+pub use imported_python::PythonReturns;
+pub mod python_calls;
+mod python_library;
+#[cfg(feature = "python")]
+mod python_start_check;
 #[cfg(feature = "python")]
 pub mod python_ffi;
 #[cfg(feature = "python")]

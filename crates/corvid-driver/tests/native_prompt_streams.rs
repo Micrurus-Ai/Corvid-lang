@@ -1081,22 +1081,80 @@ agent main() -> String:
         let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock").trace_to(&traces).build();
         let value = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
         assert_eq!(value, corvid_driver::Value::String("Moon".into()));
-
         // Read at once, with no turn given to any other task.
-        let trace = std::fs::read_dir(&traces).unwrap().next().unwrap().unwrap().path();
-        let events = corvid_trace_schema::read_events_from_path(&trace).unwrap();
-        let usage = events
-            .iter()
-            .filter(|event| matches!(event, corvid_trace_schema::TraceEvent::HostEvent { name, .. } if name == "llm.usage"))
-            .count();
-        let result_at = events.iter().position(|event| matches!(event, corvid_trace_schema::TraceEvent::LlmResult { .. }));
-        let completed_at = events.iter().position(|event| matches!(event, corvid_trace_schema::TraceEvent::RunCompleted { .. }));
-        assert_eq!(usage, 1, "attempt {attempt}: the abandoned call's usage is recorded before the run returns");
-        let (Some(result_at), Some(completed_at)) = (result_at, completed_at) else {
-            panic!("attempt {attempt}: the trace lacks the call's result or the run's completion: {events:#?}");
-        };
-        // Before the run is marked complete, so a replay finds it.
-        assert!(result_at < completed_at, "attempt {attempt}: the call's result comes before the run's completion");
+        left_early_call_recorded_before_completion(&only_trace(&traces), &format!("attempt {attempt}"));
+    }
+}
+
+/// The one trace an interpreter run wrote into `traces`.
+fn only_trace(traces: &std::path::Path) -> std::path::PathBuf {
+    std::fs::read_dir(traces).unwrap().next().unwrap().unwrap().path()
+}
+
+/// The run traced in `trace` recorded the call of the stream it left early
+/// once, with its result before the run's completion, so a replay finds it.
+fn left_early_call_recorded_before_completion(trace: &std::path::Path, label: &str) {
+    let events = corvid_trace_schema::read_events_from_path(trace).unwrap();
+    let usage = events
+        .iter()
+        .filter(|event| matches!(event, corvid_trace_schema::TraceEvent::HostEvent { name, .. } if name == "llm.usage"))
+        .count();
+    let result_at = events.iter().position(|event| matches!(event, corvid_trace_schema::TraceEvent::LlmResult { .. }));
+    let completed_at = events.iter().position(|event| matches!(event, corvid_trace_schema::TraceEvent::RunCompleted { .. }));
+    assert_eq!(usage, 1, "{label}: the abandoned call's usage is recorded before the run returns");
+    let (Some(result_at), Some(completed_at)) = (result_at, completed_at) else {
+        panic!("{label}: the trace lacks the call's result or the run's completion: {events:#?}");
+    };
+    assert!(result_at < completed_at, "{label}: the call's result comes before the run's completion");
+}
+
+/// Runs that leave streams early at the same time each wait for their own.
+/// A run waits for the streams it left to record their calls before it
+/// completes; that wait was once one list for the whole process, so a run
+/// finishing first took another run's stopping stream to wait for, and the
+/// other run, finding nothing left, completed before its call was recorded.
+/// Each answer here is longer than the stream's buffer of sixteen pieces,
+/// so its producer is still waiting to hand one over when the loop leaves,
+/// and each run does a little more work after it leaves, so another run
+/// finishes while its producer is still stopping.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn runs_leaving_streams_at_once_each_wait_for_their_own() {
+    let program = "prompt explain(topic: String) -> Stream<String>:
+    \"\"\"Explain {topic}\"\"\"
+
+agent main() -> String:
+    early = \"\"
+    for piece in explain(\"moons\"):
+        early = early + piece
+        break
+    total = 0
+    for n in range(0, 200):
+        total = total + n
+    return early
+";
+    let dir = tempfile::tempdir().unwrap();
+    let source = written(&dir, program);
+    let ir = Arc::new(compile_to_ir_with_config_at_path(program, &source, None).expect("program compiles"));
+    // Twenty-eight pieces of four characters.
+    let answer = "Moons orbit far away. ".repeat(5);
+    for round in 0..100 {
+        let runs: Vec<_> = (0..4)
+            .map(|lane| {
+                let ir = ir.clone();
+                let answer = answer.clone();
+                let traces = dir.path().join(format!("traces-{round}-{lane}"));
+                tokio::spawn(async move {
+                    let adapter = Pieces::new(&[("explain", &[answer.as_str()])]);
+                    let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("mock").trace_to(&traces).build();
+                    let value = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
+                    assert_eq!(value, corvid_driver::Value::String("Moon".into()));
+                    left_early_call_recorded_before_completion(&only_trace(&traces), &format!("round {round}, run {lane}"));
+                })
+            })
+            .collect();
+        for run in runs {
+            run.await.unwrap();
+        }
     }
 }
 
@@ -1151,8 +1209,9 @@ async fn a_stream_left_early_is_recorded_at_a_bound_on_both_tiers() {
     let runtime = Runtime::builder().llm(Arc::new(adapter)).default_model("pricey").trace_to(&traces).build();
     let interpreted = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("interpreter run");
     assert_eq!(interpreted, corvid_driver::Value::String("Moon".into()));
-    let interpreted_trace = std::fs::read_dir(&traces).unwrap().next().unwrap().unwrap().path();
+    let interpreted_trace = only_trace(&traces);
     let interpreted_prompt = check("interpreter", recorded(&interpreted_trace));
+    left_early_call_recorded_before_completion(&interpreted_trace, "interpreter");
 
     let binary = built(&source, program, &ir);
     let native_trace = dir.path().join("native.jsonl");
@@ -1169,6 +1228,9 @@ async fn a_stream_left_early_is_recorded_at_a_bound_on_both_tiers() {
     let native = recorded(&native_trace);
     assert_eq!(native.1, "Moon", "native code read one piece before the loop left");
     assert_eq!(check("native", native), interpreted_prompt, "both tiers bound the same prompt");
+    // Native code lets the stream go, and records its call, on the
+    // program's own thread before the run returns, so its order holds too.
+    left_early_call_recorded_before_completion(&native_trace, "native");
 }
 
 /// Native streamed prompts NS-6a: an agent hands a prompt's stream to its

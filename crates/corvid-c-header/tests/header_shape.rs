@@ -11,6 +11,7 @@ fn scalar_ir() -> IrFile {
         agent_sources: Default::default(),
         declaration_sources: Default::default(),
             line_starts: Default::default(),
+            sources: None,
         import_fingerprint: None,
         imports: vec![],
         types: vec![],
@@ -50,6 +51,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
             IrAgent {
@@ -76,6 +78,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
             IrAgent {
@@ -96,6 +99,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
             IrAgent {
@@ -122,6 +126,7 @@ fn scalar_ir() -> IrFile {
                     span: Span::new(0, 0),
                 },
                 span: Span::new(0, 0),
+                source_hash: None,
                 borrow_sig: None,
             },
         ],

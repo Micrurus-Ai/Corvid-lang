@@ -67,6 +67,92 @@ impl<'a> Checker<'a> {
         unmatched
     }
 
+    /// Whether every value of `ty` that `pattern` matches is matched by
+    /// one of `rows` too: `Ok(_)` by `Ok(v)`, `_` on a `Result` by `Ok(v)`
+    /// and `Err(e)` together. A `match` arm reads a name an earlier arm's
+    /// pattern bound only where this holds (`branch_bindings.rs`).
+    pub(super) fn rows_take_every_value_of(&mut self, rows: &[&Pattern], pattern: &Pattern, ty: &Type) -> bool {
+        let ty = match ty {
+            Type::Grounded(inner) | Type::Uncertain(inner) => &**inner,
+            other => other,
+        };
+        let rows: Vec<Vec<Cell<'_>>> = rows.iter().map(|p| vec![Cell::Pattern(p)]).collect();
+        !self.some_value_left(rows, vec![Cell::Pattern(pattern)], std::slice::from_ref(ty))
+    }
+
+    /// Whether some combination of values of `types` that `query` (a cell
+    /// per type) matches is matched by no row: the usefulness walk, on the
+    /// same matrix as coverage.
+    fn some_value_left<'p>(&mut self, rows: Vec<Vec<Cell<'p>>>, query: Vec<Cell<'p>>, types: &[Type]) -> bool {
+        let Some((first, rest)) = types.split_first() else { return rows.is_empty() };
+        let (asked, asked_after) = (query[0], query[1..].to_vec());
+        let after_first = |rows: Vec<Vec<Cell<'p>>>| -> Vec<Vec<Cell<'p>>> { rows.into_iter().map(|row| row[1..].to_vec()).collect() };
+        if self.takes_anything(asked) {
+            // As in coverage: a column every row takes whole is not taken
+            // apart, which never ends for a type that contains itself.
+            if rows.iter().all(|row| self.takes_anything(row[0])) {
+                return self.some_value_left(after_first(rows), asked_after, rest);
+            }
+            let Some(constructors) = self.constructors(first) else {
+                let taking: Vec<Vec<Cell<'_>>> = rows.into_iter().filter(|row| self.takes_anything(row[0])).collect();
+                return self.some_value_left(after_first(taking), asked_after, rest);
+            };
+            return constructors.iter().any(|constructor| {
+                let specialised = self.specialised(&rows, constructor);
+                let mut query = vec![Cell::Any; constructor.fields.len()];
+                query.extend_from_slice(&asked_after);
+                let mut columns = constructor.fields.clone();
+                columns.extend_from_slice(rest);
+                self.some_value_left(specialised, query, &columns)
+            });
+        }
+        match self.constructors(first) {
+            Some(constructors) => {
+                // A pattern of no constructor of this type matches nothing.
+                let Some((constructor, payload)) =
+                    constructors.iter().find_map(|constructor| Some((constructor, payload_for(asked, constructor)?)))
+                else {
+                    return false;
+                };
+                let specialised = self.specialised(&rows, constructor);
+                let mut query = payload;
+                query.extend_from_slice(&asked_after);
+                let mut columns = constructor.fields.clone();
+                columns.extend_from_slice(rest);
+                self.some_value_left(specialised, query, &columns)
+            }
+            // A literal of a type with unboundedly many values: the rows
+            // that take anything there, or the same literal, go on.
+            None => {
+                let same = |cell: Cell<'_>| match (cell, asked) {
+                    (Cell::Pattern(Pattern::Literal { value: row, .. }), Cell::Pattern(Pattern::Literal { value, .. })) => {
+                        row == value
+                    }
+                    _ => false,
+                };
+                let taking: Vec<Vec<Cell<'_>>> =
+                    rows.into_iter().filter(|row| self.takes_anything(row[0]) || same(row[0])).collect();
+                self.some_value_left(after_first(taking), asked_after, rest)
+            }
+        }
+    }
+
+    /// The rows that can match `constructor` in their first column, with
+    /// that column replaced by its payload.
+    fn specialised<'p>(&self, rows: &[Vec<Cell<'p>>], constructor: &Constructor) -> Vec<Vec<Cell<'p>>> {
+        rows.iter()
+            .filter_map(|row| {
+                let mut cells = if self.takes_anything(row[0]) {
+                    vec![Cell::Any; constructor.fields.len()]
+                } else {
+                    payload_for(row[0], constructor)?
+                };
+                cells.extend_from_slice(&row[1..]);
+                Some(cells)
+            })
+            .collect()
+    }
+
     fn matrix_covers(&mut self, rows: Vec<Vec<Cell<'_>>>, types: &[Type]) -> bool {
         self.matrix_unmatched(rows, types).is_none()
     }

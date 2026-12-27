@@ -64,7 +64,7 @@ impl RagEmbedder for OpenAiEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.openai".to_string(),
-                    message: format!("HTTP send failed: {err}"),
+                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(err)),
                 })?;
             let status = response.status();
             let body = response
@@ -72,7 +72,7 @@ impl RagEmbedder for OpenAiEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.openai".to_string(),
-                    message: format!("reading response body failed: {err}"),
+                    message: format!("reading response body failed: {}", crate::http_redact::redacted(err)),
                 })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {
@@ -143,7 +143,7 @@ impl RagEmbedder for OllamaEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.ollama".to_string(),
-                    message: format!("HTTP send failed: {err}"),
+                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(err)),
                 })?;
             let status = response.status();
             let body = response
@@ -151,7 +151,7 @@ impl RagEmbedder for OllamaEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.ollama".to_string(),
-                    message: format!("reading response body failed: {err}"),
+                    message: format!("reading response body failed: {}", crate::http_redact::redacted(err)),
                 })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {
@@ -256,7 +256,10 @@ fn parse_embedding_values(
             adapter: adapter.to_string(),
             message: missing_message.to_string(),
         })?;
-        values.push(number as f32);
+        values.push(corvid_models::float32_of(number).map_err(|message| RuntimeError::AdapterFailed {
+            adapter: adapter.to_string(),
+            message: format!("the embedding holds a number a 32-bit float cannot hold: {message}"),
+        })?);
     }
     Ok(values)
 }

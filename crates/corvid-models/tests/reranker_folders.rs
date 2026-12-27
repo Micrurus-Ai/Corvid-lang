@@ -65,3 +65,16 @@ fn a_changed_file_changes_the_identity() {
     std::fs::write(&config, text).unwrap();
     assert_ne!(RerankerModel::open(dir.path(), "m").unwrap().identity().sha256, before);
 }
+
+/// A score that is not finite is `NotFinite`, which the runtime makes an
+/// unusable reply `try` catches, never a broken model.
+#[test]
+fn a_score_that_is_not_finite_is_its_own_failure() {
+    let dir = folder(TinyCrossEncoder { infinite_word: Some("sea"), ..TinyCrossEncoder::default() });
+    let model = RerankerModel::open(dir.path(), "models/reranker").unwrap();
+    match model.score("where", &["hills".to_string(), "the sea".to_string()]) {
+        Err(ModelError::NotFinite { what, .. }) => assert_eq!(what, "a score (inf) for passage 2"),
+        other => panic!("expected NotFinite, got {other:?}"),
+    }
+    assert_eq!(model.score("where", &["hills".to_string()]).unwrap(), vec![0.125], "a finite score is unchanged");
+}

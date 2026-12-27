@@ -109,6 +109,11 @@ pub(crate) struct ClosureInner {
     /// Whether this closure only passes its arguments on to a named
     /// function: a declaration used as a value. Its body is that call.
     pub(super) forwards: bool,
+    /// The hash of the function's source text, which names it in a
+    /// durable job's journal (`corvid_ir::source_hash`): a lambda's own,
+    /// or the declaration's it forwards to. `None` when the program was
+    /// lowered without its source.
+    pub(super) source_hash: Option<String>,
 }
 
 impl ClosureValue {
@@ -116,6 +121,7 @@ impl ClosureValue {
         params: Vec<(LocalId, String)>,
         body: IrExpr,
         env: Vec<(LocalId, Value)>,
+        source_hash: Option<String>,
     ) -> Self {
         Self(Arc::new(ClosureInner {
             meta: HeapMeta::new(),
@@ -123,19 +129,27 @@ impl ClosureValue {
             body,
             env: Mutex::new(Some(env)),
             forwards: false,
+            source_hash,
         }))
     }
 
     /// A named function used as a value: a closure whose body calls it
     /// with the closure's own arguments, and captures nothing.
-    pub fn forwarding(params: Vec<(LocalId, String)>, call: IrExpr) -> Self {
+    pub fn forwarding(params: Vec<(LocalId, String)>, call: IrExpr, source_hash: Option<String>) -> Self {
         Self(Arc::new(ClosureInner {
             meta: HeapMeta::new(),
             params,
             body: call,
             env: Mutex::new(Some(Vec::new())),
             forwards: true,
+            source_hash,
         }))
+    }
+
+    /// What names this function in a durable job's journal, on both
+    /// engines: the hash of its source text.
+    pub fn source_hash(&self) -> Option<&str> {
+        self.0.source_hash.as_deref()
     }
 
     /// Whether this closure only passes its arguments on to a named
@@ -506,7 +520,7 @@ impl MapValue {
     pub fn new(entries: impl IntoIterator<Item = (Value, Value)>) -> Self {
         let mut out = MapEntries::default();
         for (k, v) in entries {
-            out.insert(stored_key(k), v);
+            out.insert(MapKey::stored(k), v);
         }
         Self(Arc::new(MapInner {
             meta: HeapMeta::new(),
@@ -542,7 +556,7 @@ impl MapValue {
     pub fn insert_or_update(&self, key: Value, value: Value) {
         let _access = cycle_collector::heap_access();
         if let Some(entries) = self.0.entries.lock().expect("map lock").as_mut() {
-            entries.insert(stored_key(key), value);
+            entries.insert(MapKey::stored(key), value);
         }
     }
 
@@ -589,12 +603,6 @@ impl MapValue {
     pub fn ptr_key(&self) -> usize {
         Arc::as_ptr(&self.0) as usize
     }
-}
-
-/// A key as the map stores it: a snapshot of a compound key, so a later
-/// change to the program's value cannot reach inside the map.
-fn stored_key(key: Value) -> MapKey {
-    MapKey(if is_compound_key(&key) { snapshot_key(&key) } else { key })
 }
 
 /// A key as the map hands it out: another snapshot, so the program never

@@ -125,6 +125,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub job_argument_without_form: FuncId,
     /// `corvid_stream_generate`: opens a streaming agent's stream (NS-6b).
     pub stream_generate: FuncId,
+    /// `corvid_stream_split_by`: `stream.split_by(field)`.
+    pub stream_split_by: FuncId,
+    /// `corvid_stream_merge`: `merge(streams)`, in an order.
+    pub stream_merge: FuncId,
+    /// `corvid_stream_sorted`: `stream.ordered_by("sorted")`.
+    pub stream_sorted: FuncId,
     /// `corvid_stream_yield`: hands a streaming agent's item to its reader.
     pub stream_yield: FuncId,
     /// A built server's route runner: the
@@ -243,6 +249,18 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// acts on.
     pub register_models: FuncId,
     pub model_declarations: Option<String>,
+    /// `corvid_register_python_calls(specs)`: install the program's Python
+    /// calls before the runtime is built, with the JSON to install, or
+    /// `None` when it imports no Python.
+    pub register_python_calls: FuncId,
+    pub python_calls: Option<String>,
+    /// Whether the program checks its Python at start: a built program and
+    /// a job runner do; a route runner runs once per request, and its
+    /// server asks it once at start instead (`CORVID_PYTHON_CHECK`).
+    pub python_checked_at_start: bool,
+    /// The root file as a person is shown it (`ProgramSources`), which a
+    /// refusal to start names, as `corvid run` names the file it ran.
+    pub shown_program: String,
     /// `corvid_register_traces(declaration)`: install the program's
     /// `traces:` declaration before the runtime is built (lineage L5), with
     /// the JSON to install, or `None` when the program declares none.
@@ -288,6 +306,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// operation whose answer is not a finite number says why and stops,
     /// or is held in a library.
     pub float_arith_failed: FuncId,
+    /// `corvid_float_to_int_failed(method, value, line, held)`: a `Float`
+    /// that a method cannot make an `Int` names the call and the value and
+    /// stops, or is held in a library.
+    pub float_to_int_failed: FuncId,
     /// `corvid_float_tree_failed(program, leaves, count)`: a tree of
     /// `Float` arithmetic whose one test failed is worked out again by the
     /// runtime, which names the first operation that failed and stops.
@@ -418,6 +440,14 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Where each line of the root file starts (`IrFile::line_starts`),
     /// to give the handler the line of a failing operation.
     pub line_starts: Vec<u32>,
+    /// The text the program was compiled from (`IrFile::sources`), to show
+    /// where a failing call is written, as the interpreter shows it.
+    pub sources: Option<std::sync::Arc<corvid_ir::ProgramSources>>,
+    /// Each imported module's agents, by the file their spans are in
+    /// (`IrFile::agent_sources`).
+    pub agent_sources: HashMap<String, std::path::PathBuf>,
+    /// The agent being lowered, whose file a span is an offset into.
+    pub current_agent: std::cell::RefCell<String>,
     /// The agents whose spans are in another file (`IrFile::agent_sources`).
     pub module_agents: std::collections::HashSet<String>,
     /// Each action agent's name and `requires`, as JSON, for the check an
@@ -427,11 +457,6 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// as checked: by the time an agent is lowered a `Caller` is a record
     /// like any other, so its type no longer says so.
     pub caller_params: HashMap<DefId, Vec<usize>>,
-    /// The status an agent's returned error is answered with when it is an
-    /// action, read from the program as checked: by the time an agent is
-    /// lowered a `Conflict` is a record like any other. An agent that
-    /// cannot return an error has none.
-    pub returned_error_statuses: HashMap<DefId, u16>,
     /// corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
     pub action_check_caller: FuncId,
     /// Whether the agent being lowered has its spans in the root file,
@@ -608,6 +633,25 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// skip the pre-call retain (via `lower_expr`) AND the post-call
     /// release.
     pub agent_borrow_sigs: HashMap<DefId, Vec<corvid_ir::ParamBorrow>>,
+    /// What each agent is as a function value: a function passed to a
+    /// prompt is described to the model by its parameter names, and named
+    /// in a durable job by its source and what it reaches, as the
+    /// interpreter does.
+    pub agent_function_values: HashMap<DefId, FunctionValueName>,
+    /// Each agent's source hash and the declarations its body names, built
+    /// once: what a lambda reaches is walked over it
+    /// (`corvid_ir::function_identity`).
+    pub agent_reach: HashMap<DefId, corvid_ir::Reach>,
+    /// Each function value's code, with the names of its parameters: the
+    /// code `callback::create` writes for a lambda or a named function
+    /// used as a value. A prompt that lets its model call a function reads
+    /// the names through the table built from this, by the value's code,
+    /// as the interpreter reads them from the value
+    /// (`docs/proposals/a-built-program-takes-any-function-for-a-prompt.md`).
+    pub function_value_names: std::cell::RefCell<Vec<(FuncId, FunctionValueName)>>,
+    /// That table, declared when a prompt first needs it and defined once
+    /// every function is compiled (`prompt_functions::define_names_table`).
+    pub function_names_table: std::cell::Cell<Option<cranelift_module::DataId>>,
     /// Per-function stack maps accumulated by
     /// `define_function_with_stack_maps` at each compile site.
     /// After `module.finish()` this is read by `emit_stack_map_table`
@@ -677,4 +721,22 @@ pub struct RuleFuncs {
     pub functions: HashMap<DefId, FuncId>,
     /// How the function being lowered counts a rule's rounds.
     pub counting: std::cell::Cell<crate::rule_rounds::Counting>,
+}
+
+/// What a prompt needs to know of one function value: its parameters'
+/// names, the hash of its source text (`corvid_ir::source_hash`) and
+/// whether it captures a value. The last two name it in a durable job's
+/// journal (`corvid_runtime::prompt_functions::journal_name`).
+#[derive(Debug, Clone)]
+pub struct FunctionValueName {
+    pub names: Vec<String>,
+    pub source: Option<String>,
+    pub captures: bool,
+}
+
+impl FunctionValueName {
+    /// The JSON the runtime reads from the table of names.
+    pub fn to_json(&self) -> String {
+        serde_json::json!({"names": self.names, "source": self.source, "captures": self.captures}).to_string()
+    }
 }

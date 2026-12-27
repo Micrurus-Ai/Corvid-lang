@@ -18,6 +18,22 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+/// Record in `modules` what the method calls of every module reach,
+/// checking each module still unrecorded once, in import order, as the
+/// checker does before it follows a call into one. For a caller that reads
+/// a module's effects outside a check (the module summary that
+/// `corvid import-summary`, `corvid audit` and the package registry show),
+/// so a method called in the module is followed there as the checker
+/// follows it.
+pub fn record_imported_method_calls(
+    modules: &mut corvid_resolve::ModuleResolution,
+    config: Option<&crate::config::CorvidConfig>,
+) {
+    if let Some(filled) = with_imported_method_calls(modules, config) {
+        *modules = filled;
+    }
+}
+
 /// `modules` with every module's method calls recorded, or `None` when
 /// they all already are. Each module still unrecorded is checked once, in
 /// import order, so the modules it imports are recorded before it is.

@@ -208,6 +208,7 @@ mod tests {
         ];
         if with_llm {
             events.push(TraceEvent::LlmCall {
+                output_type: None,
                 ts_ms: 4,
                 run_id: run_id.into(),
                 prompt: "classify".into(),
@@ -216,6 +217,7 @@ mod tests {
                 rendered: None,
                 args: vec![],
         sampling: None,
+        output_schema: None,
             });
             events.push(TraceEvent::LlmResult {
                 ts_ms: 5,

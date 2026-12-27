@@ -25,12 +25,16 @@ USES = """import { CorvidClient, CorvidError } from "PACKAGE";
 import { Api } from "./client/api";
 import type { WatchRequest } from "./client/types";
 
-const refuse = async () => new Response(JSON.stringify({ tag: "err", err: "No prices." }), { status: 422 });
+// The first answer is an error the action returned, the second is not.
+const statuses = [422, 403];
+const refuse = async () => new Response(JSON.stringify({ tag: "err", err: "No prices." }), { status: statuses.shift() });
 globalThis.fetch = refuse as typeof fetch;
 
 const api = new Api(new CorvidClient({ baseUrl: "http://127.0.0.1:9" }));
 const request: WatchRequest = { company: "Acme", alert_above: 130 };
 try {
+  const answer = await api.watch_company(request);
+  console.log("err" in answer ? `returned ${answer.err}` : "ok");
   await api.watch_company(request);
   console.log("answered");
 } catch (error) {
@@ -114,7 +118,7 @@ def main() -> None:
         api = project / "client/api.js"
         api.write_text(api.read_text(encoding="utf-8").replace('"./types"', '"./types.js"'), encoding="utf-8")
         text = run([node, "main.js"], project)
-        if text.strip() != "refused 422":
+        if text.splitlines() != ["returned No prices.", "refused 403"]:
             sys.exit(f"The installed client did not run as expected:\n{text}")
         print("The installed package runs in Node")
 

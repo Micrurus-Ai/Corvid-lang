@@ -106,6 +106,18 @@ pub(super) unsafe fn release_item(item: i64) {
     unsafe { corvid_release(item as *const u8) };
 }
 
+/// A new stream of the items of `list`, a native list it takes, read one
+/// at a time as a typed stream answered whole is. `counted` says an item
+/// is a counted heap value.
+pub(super) fn stream_of_list(list: i64, counted: bool) -> *mut c_void {
+    new_stream_object(NativeStream {
+        prompt: String::new(),
+        chunks: None,
+        reading: Reading::WholeItems { list, next: 0, counted, stop: None },
+        over: false,
+    })
+}
+
 /// A new native stream object holding `stream`, with one reference.
 fn new_stream_object(stream: NativeStream) -> *mut c_void {
     let boxed = Box::into_raw(Box::new(stream));
@@ -184,6 +196,9 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     // lists the items (empty for a stream of text), and the plan that
     // decodes one item.
     schema_json: CorvidString,
+    // The name of the type the stream's answer is read as; empty for a
+    // stream of text.
+    reply_type: CorvidString,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -191,6 +206,11 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
     if super::outage::library_stop_held() {
+        return std::ptr::null_mut();
+    }
+    // A run its person cancelled, or an arm its group cancelled, asks the
+    // model nothing more, as on the interpreter.
+    if !super::before_model_call(unsafe { borrow_corvid_string(&prompt_name) }) {
         return std::ptr::null_mut();
     }
     let sampling = crate::llm::SamplingParams {
@@ -208,6 +228,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
+    let reply_type = unsafe { read_corvid_string(reply_type) };
     let conversation = unsafe {
         super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
     };
@@ -230,6 +251,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     };
     let streams_items = schema.is_some();
     let request = crate::llm::LlmRequest {
+        output_type: (!reply_type.is_empty()).then_some(reply_type),
         cache_point,
         declared_in: None,
         prompt: prompt_name.clone(),
@@ -247,7 +269,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     let chunks = match opened {
         Ok(chunks) => chunks,
         Err(e) => {
-            panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` replay failed"), &e);
+            stop_if_replay_failed(&format!("corvid prompt `{prompt_name}` replay failed"), &e);
             super::outage::fail_error(super::prompt_exports::prompt_failure(&prompt_name, &e), &e, &prompt_name);
             return std::ptr::null_mut();
         }
@@ -354,7 +376,7 @@ fn limit_reason(stop: StreamStop) -> String {
 }
 
 /// A stream failed; the failure is already raised.
-struct Failed;
+pub(super) struct Failed;
 
 impl NativeStream {
     /// Fail the stream for `stop`: a broken limit stops the program, and
@@ -394,7 +416,7 @@ impl NativeStream {
             Ok(Some(Err(e))) | Err(e) => {
                 self.over = true;
                 self.chunks = None;
-                panic_if_replay_runtime_error(&format!("corvid prompt `{}` replay failed", self.prompt), &e);
+                stop_if_replay_failed(&format!("corvid prompt `{}` replay failed", self.prompt), &e);
                 super::outage::fail_error(super::prompt_exports::prompt_failure(&self.prompt, &e), &e, &self.prompt);
                 Err(Failed)
             }
@@ -517,24 +539,38 @@ impl NativeStream {
 /// writable slot.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_stream_next(stream: *mut c_void, item: *mut i64) -> i64 {
+    // SAFETY: as this function's.
+    match unsafe { stream_next_checked(stream, item) } {
+        Ok(true) | Err(Failed) => 1,
+        Ok(false) => 0,
+    }
+}
+
+/// The stream's next item, written to `item`: `Ok(true)` with an item
+/// (a new value the caller owns, or a scalar's bits), `Ok(false)` at the
+/// end, and `Err` when the stream failed, its failure held. A `for` loop
+/// and a fan-out (`stream_fan_out`) read a stream through this.
+///
+/// # Safety
+/// As [`corvid_stream_next`]'s.
+pub(super) unsafe fn stream_next_checked(stream: *mut c_void, item: *mut i64) -> Result<bool, Failed> {
     unsafe { item.write(0) };
     if stream.is_null() {
-        return 0;
+        return Ok(false);
     }
     let boxed = unsafe { stream.cast::<*mut NativeStream>().read() };
     if boxed.is_null() {
-        return 0;
+        return Ok(false);
     }
     // SAFETY: native code runs one thread of control at a time, and the
     // object stays alive while its loop holds a reference.
     let native = unsafe { &mut *boxed };
-    match native.next_item(bridge()) {
-        Ok(Some(bits)) => {
+    match native.next_item(bridge())? {
+        Some(bits) => {
             unsafe { item.write(bits) };
-            1
+            Ok(true)
         }
-        Ok(None) => 0,
-        Err(Failed) => 1,
+        None => Ok(false),
     }
 }
 

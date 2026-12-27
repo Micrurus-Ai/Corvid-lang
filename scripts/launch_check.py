@@ -139,8 +139,9 @@ def section(text: str, heading: str) -> list[str]:
 
 
 def table_rows(lines: list[str]) -> list[list[str]]:
-    """The cells of each row of a Markdown table, without its header."""
-    rows = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in lines if line.strip().startswith("|")]
+    """The cells of each row of a Markdown table, without its header. A
+    `\\|` is a pipe inside a cell, not the edge of one."""
+    rows = [[cell.strip() for cell in re.split(r"(?<!\\)\|", line.strip().strip("|"))] for line in lines if line.strip().startswith("|")]
     return [row for row in rows[1:] if not all(set(cell) <= set("-: ") for cell in row)]
 
 
@@ -240,6 +241,30 @@ def gate_what_works_today(root: Path) -> Gate:
         return Gate(name, False, f"{len(problems)} problems in {len(rows)} rows:\n" + "\n".join(problems))
     built = sum(1 for row in rows if not row[3].startswith("not built:"))
     return Gate(name, True, f"{built} rows name tests that exist; marked not built: {len(rows) - built}")
+
+
+ERROR_REFERENCE = "docs/reference/errors.md"
+
+
+def gate_error_codes_with_a_fix(root: Path) -> Gate:
+    """How many error and warning codes can show a fix, counted from the
+    error reference's own rows when this check runs. The page carries no
+    total: two pull requests that each add a code would each rewrite it
+    to the same number, git would merge that without a conflict, and the
+    page would be one code short. Each row says `Yes` or `No` for its own
+    code, so the rows merge true and the count read from them is true."""
+    name = "the error codes that can show a fix are counted"
+    page = root / ERROR_REFERENCE
+    if not page.is_file():
+        return Gate(name, False, f"{ERROR_REFERENCE} does not exist, so nothing was counted")
+    rows = [row for row in table_rows(page.read_text(encoding="utf-8").splitlines()) if len(row) == 4 and row[0].startswith(("`E", "`W"))]
+    if not rows:
+        return Gate(name, False, f"{ERROR_REFERENCE} has no table of codes, so nothing was counted")
+    unclear = [row[0] for row in rows if row[3] not in ("Yes", "No")]
+    if unclear:
+        return Gate(name, False, f"these codes say neither Yes nor No for a fix: {', '.join(unclear)}")
+    with_a_fix = sum(1 for row in rows if row[3] == "Yes")
+    return Gate(name, True, f"{with_a_fix} of {len(rows)} error and warning codes can show a fix on a `help:` line, read from {ERROR_REFERENCE}")
 
 
 BOARD = "examples/project_board/src/main.cor"
@@ -426,6 +451,7 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
         gate_cargo_test("every tour topic plays to the end", ["-p", "corvid-cli", "--test", "tour_plays"], skip_tests),
         gate_what_works_today(root),
         gate_front_page_excerpt(root),
+        gate_error_codes_with_a_fix(root),
         # Waived for 0.2.2 by the owner (2026-12-11) while the playground
         # was not built; held from the release after it.
         gate_playground(root, skip_tests),

@@ -17,7 +17,7 @@ pub mod scope;
 pub use depgraph::{build_dep_graph, decl_name, mock_replaces, DepGraph, MockEdge};
 pub use errors::{ResolveError, ResolveErrorKind};
 pub use modules::{
-    collect_public_exports, remote_import_path, resolve_import_path, resolve_python_import_path, AgentSemanticSummary, DeclExport,
+    collect_public_exports, remote_import_path, remote_import_url, resolve_import_path, resolve_python_import_path, AgentSemanticSummary, DeclExport,
     ExportSemanticSummary, ImportedUseTarget, ModuleImports, ModuleLookup, ModuleResolution,
     ModuleSemanticSummary, ResolvedModule,
 };
@@ -28,6 +28,19 @@ pub use resolver::{
     RouteLocals,
 };
 pub use scope::{Binding, BuiltIn, DeclEntry, DeclKind, DefId, LocalId, LocalScope, SymbolTable};
+
+/// Whether `root.member`, with `root` declared nowhere, can only be a
+/// use of an import alias: the member is capitalized, so it names a
+/// type, a variant or a constant of a module (`other.Red`,
+/// `other.Shade(3)`, `other.LIMIT`), never a field or method of a value.
+/// Such a use is reported once, by the checker, as an alias the file
+/// does not import; the resolver leaves it alone. A lowercase member
+/// (`point.x`, `point.area()`, `other.thing(x)`) reads the same whether
+/// `root` was meant as a value or a module, so it stays an undefined
+/// name. `actor` is never an alias: it has its own error.
+pub fn names_a_module_member(root: &str, member: &str) -> bool {
+    root != "actor" && member.chars().next().is_some_and(char::is_uppercase)
+}
 
 /// Methods the type checker's built-in table offers on every type, so
 /// an `extend T:` method may not reuse the name. `corvid-types` tests

@@ -11,7 +11,7 @@ Three methods stop the program on the interpreter, each with its own sentence, a
 | `n.abs()` on an `Int` | `n` is the smallest `Int` | `abs() overflows on the minimum Int` |
 | `n.pow(k)` on an `Int` | `k` is negative | `pow() with a negative exponent — use to_float().pow(...) for roots` |
 | `n.pow(k)` on an `Int` | the answer does not fit | `pow() overflows: 2^64 does not fit in Int` |
-| `x.sqrt()` on a `Float` | `x` is negative | `sqrt() of a negative number (-4) — a silent NaN would poison downstream arithmetic` |
+| `x.sqrt()` on a `Float` | `x` is negative | `sqrt() of a negative number (-4.0) — a silent NaN would poison downstream arithmetic` |
 
 ## Design
 

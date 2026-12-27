@@ -59,6 +59,7 @@ struct EnsembleCall<'a> {
     rendered: &'a str,
     args: &'a [serde_json::Value],
     schema: Option<&'a serde_json::Value>,
+    reply_type: Option<&'a str>,
     cacheable: bool,
     cache_point: Option<crate::llm::CachePoint>,
     messages: &'a [crate::llm::LlmMessage],
@@ -109,6 +110,7 @@ fn ensemble_answer(
             .map_err(|e| EnsembleFailure::Stop(e.to_string()))
     };
     let request = |member: &EnsembleMember| crate::llm::LlmRequest {
+        output_type: call.reply_type.map(str::to_string),
         cache_point: call.cache_point,
         declared_in: None,
         prompt: call.prompt.to_string(),
@@ -256,7 +258,7 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
     match bridge().corvid_runtime().choose_rollout_recorded(prompt_name, variant, baseline, variant_percent) {
         Ok(chosen) => i64::from(std::ptr::eq(chosen, variant)),
         Err(e) => {
-            panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
+            stop_if_replay_failed(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
             super::outage::fail(prompt_failure(&prompt_name, &e), None);
             0
         }
@@ -308,9 +310,11 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
 /// the rendered prompt and `reply_schema`'s schema (none, for a `String`
 /// reply), and the reply read with the public decoder through the plan the
 /// compiler embedded. A reply that does not decode is retried exactly as
-/// `with repair N` says, with the interpreter's retry text
-/// (`corvid_runtime::prompt_repair_rendered`), so both tiers make the same
-/// calls and a recording replays on either. The decoded value is written
+/// `with repair N` says, as the interpreter retries it: with its retry
+/// text (`corvid_runtime::prompt_repair_rendered`), or, for a prompt that
+/// takes functions, as the conversation's next turns
+/// (`prompt_functions::converse_blocking_again`). So both tiers make the
+/// same calls and a recording replays on either. The decoded value is written
 /// to `payload`; a reply still unusable after the repairs stops the
 /// program with the reason.
 ///
@@ -328,6 +332,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     argc: i64,
     args_ptr: i64,
     schema_json: CorvidString,
+    // The name of the type the reply is read as; empty when it has no
+    // schema. Part of no identity: a replay names it when it changes.
+    reply_type: CorvidString,
     repair_attempts: i64,
     declared_cost: CorvidString,
     plan: *const u8,
@@ -397,10 +404,38 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // 1 for a stream of typed items answered whole: the reply is
     // `{"items": [...]}`, read as its list, as on the interpreter.
     items_answer: i64,
+    // The functions the model may call, as rows of
+    // `prompt_functions_native`'s table, and how many; none for a prompt
+    // that takes no function.
+    functions: *const i64,
+    function_count: i64,
+    // Where the call is written, in its source file: a function-calling
+    // prompt's conversation is named by it in a durable job's journal, as
+    // on the interpreter.
+    call_start: i64,
+    call_end: i64,
+    // The lines that show where the call is written, static text in the
+    // binary, or null: a failure nothing catches is shown in them, as the
+    // interpreter shows it.
+    place: *const u8,
+    place_len: i64,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
     if super::outage::library_stop_held() {
+        unsafe { payload.write(0) };
+        return 0;
+    }
+    let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
+    let place = unsafe { super::outage::static_place(place, place_len) };
+    // Every failure below is worded by `prompt_failure` or as an unusable
+    // reply; one that ends the program is shown at the call.
+    let fail = |message: String, caught: Option<super::outage::Caught>, payload: *mut i64| {
+        fail(super::outage::shown_at(message, &prompt_name, place), caught, payload)
+    };
+    // A run its person cancelled, or an arm its group cancelled, asks the
+    // model nothing more, as on the interpreter.
+    if !super::before_model_call(&prompt_name) {
         unsafe { payload.write(0) };
         return 0;
     }
@@ -412,7 +447,6 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let bridge_start = Instant::now();
     let prompt_wait_before = bench_prompt_wait_ns();
     let mock_dispatch_before = bench_mock_dispatch_ns();
-    let prompt_name = unsafe { borrow_corvid_string(&prompt_name) }.to_owned();
     let rendered = unsafe { read_corvid_string(rendered) };
     let model = unsafe { read_corvid_string(model) };
     let arg_tags = unsafe { borrow_corvid_string(&arg_types) };
@@ -422,6 +456,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
+    let reply_type = unsafe { read_corvid_string(reply_type) };
+    let reply_type = (!reply_type.is_empty()).then_some(reply_type);
     let decode = |reply: serde_json::Value| {
         let reply = if items_answer != 0 {
             corvid_prompt_format::items_of_whole_answer(reply).map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))?
@@ -469,6 +505,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             rendered: &rendered,
             args: &llm_args,
             schema: schema.as_ref(),
+            reply_type: reply_type.as_deref(),
             cacheable: cacheable != 0,
             cache_point,
             messages: &messages,
@@ -490,7 +527,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             }
             Err(EnsembleFailure::Stop(message)) => fail(prompt_failure(&prompt_name, &message), None, payload),
             Err(EnsembleFailure::Call(e)) => {
-                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+                super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
                 unsafe { payload.write(0) };
                 0
             }
@@ -579,13 +616,46 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         }
         Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
             record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-            super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+            super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
             unsafe { payload.write(0) };
             return 0;
         }
     };
     let mut attempt_rendered = stage_rendered;
     last_failure.clear();
+    // A prompt that takes functions holds its first attempt as a
+    // conversation, in which the model may call them, through the one loop
+    // both engines run. The conversation is kept: a repair retry is its
+    // next turns, the refused answer and what refused it, with the
+    // functions and every result they gave, as on the interpreter.
+    let runtime = state.corvid_runtime();
+    let function_request = (function_count > 0).then(|| crate::llm::LlmRequest {
+        output_type: reply_type.clone(),
+        prompt: prompt_name.clone(),
+        model: model.clone(),
+        rendered: attempt_rendered.clone(),
+        args: llm_args.clone(),
+        output_schema: schema.clone(),
+        sampling,
+        messages: stage_messages.clone(),
+        cache_point,
+        declared_in: None,
+    });
+    let mut called = if function_count > 0 {
+        match unsafe { super::prompt_functions_native::NativeFunctions::read(state, &model, declared, functions, function_count) } {
+            Ok(called) => Some(called),
+            Err(nameless) => {
+                record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                return fail(prompt_failure(&prompt_name, &nameless), None, payload);
+            }
+        }
+    } else {
+        None
+    };
+    let mut kept: Option<crate::prompt_functions::Conversation<'_>> = None;
+    // The answer the last attempt gave and why it was refused, for the
+    // conversation's next turns.
+    let mut refused: Option<(serde_json::Value, crate::RefusedBy, String)> = None;
     for attempt in 0..=repair_attempts.max(0) {
         // A repair retry asks again because the answer was unusable, so it
         // is never answered from the cache nor kept in it, as on the
@@ -596,7 +666,41 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let reply_confidence;
         let reply_calibration;
         let reply_usage;
-        let reply = match call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling) {
+        let asked = if let (Some(request), Some(called)) = (function_request.as_ref(), called.as_mut()) {
+            let span = (usize::try_from(call_start).unwrap_or(0), usize::try_from(call_end).unwrap_or(0));
+            let ask = |conversation: &crate::prompt_functions::Conversation<'_>| super::outage::within_deadline(&state.tokio_handle(), conversation.ask());
+            let conversed = match (kept.as_mut(), refused.take()) {
+                (Some(conversation), Some((reply, refused_by, feedback))) => {
+                    crate::prompt_functions::converse_blocking_again(conversation, &reply, refused_by, &feedback, called, ask)
+                }
+                _ => crate::prompt_functions::converse_blocking_and_keep(&runtime, request, &model, batch != 0, span, called, ask).map(|(answer, conversation)| {
+                    kept = Some(conversation);
+                    answer
+                }),
+            };
+            match conversed {
+                Ok(response) => Ok(response),
+                Err(crate::prompt_functions::ConversationStop::Runtime(e)) => Err(e),
+                Err(crate::prompt_functions::ConversationStop::Refused(message)) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    return fail(super::prompt_functions_native::refused(&prompt_name, &message), None, payload);
+                }
+                Err(crate::prompt_functions::ConversationStop::Engine(super::prompt_functions_native::NativeStop::Charge(e))) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    return fail(prompt_failure(&prompt_name, &e), None, payload);
+                }
+                // The function's own failure is already held for the
+                // program, or has stopped it.
+                Err(crate::prompt_functions::ConversationStop::Engine(super::prompt_functions_native::NativeStop::FunctionFailed)) => {
+                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                    unsafe { payload.write(0) };
+                    return 0;
+                }
+            }
+        } else {
+            call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), reply_type.as_deref(), batch != 0, through_cache, cache_point, attempt_messages, sampling)
+        };
+        let reply = match asked {
             Ok(response) => {
                 reply_confidence = response.confidence.unwrap_or(1.0);
                 reply_calibration = response.calibration;
@@ -616,7 +720,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             }
             Err(e) => {
                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+                super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
                 unsafe { payload.write(0) };
                 return 0;
             }
@@ -650,6 +754,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             answer.discard();
                             let feedback = crate::judged_guard::judged_guard_failure(&prompt_name, score, *min, criteria);
                             attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Judge, &feedback);
+                            refused = Some((reply, crate::RefusedBy::Judge, feedback.clone()));
                             last_failure = feedback;
                             continue;
                         }
@@ -749,11 +854,11 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             }
                         };
                         let stronger_sampling = crate::llm::SamplingParams { temperature: to.temperature, top_p: to.top_p, max_tokens: to.max_tokens };
-                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), false, false, cache_point, &[], stronger_sampling) {
+                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), reply_type.as_deref(), false, false, cache_point, &[], stronger_sampling) {
                             Ok(response) => response,
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                                super::outage::fail_error(prompt_failure(&prompt_name, &e), &e, &prompt_name);
+                                super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
                                 unsafe { payload.write(0) };
                                 return 0;
                             }
@@ -782,6 +887,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             }
             Err(feedback) => {
                 attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Type, &feedback);
+                refused = Some((reply, crate::RefusedBy::Type, feedback.clone()));
                 last_failure = feedback;
             }
         }
@@ -804,7 +910,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
 /// A price that cannot be read (a catalog error, or a cost past an exact
 /// amount) is an error, never taken as unpriced: an embedded library
 /// cannot refuse to start, so the call fails with it instead.
-fn charge_declared_when_unpriced(
+pub(super) fn charge_declared_when_unpriced(
     state: &super::state::BridgeState,
     model: &str,
     declared: corvid_decimal::Decimal,

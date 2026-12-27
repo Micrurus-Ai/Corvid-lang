@@ -345,6 +345,7 @@ mod tests {
         }
         if let Some(p) = &shape.prompt {
             events.push(TraceEvent::LlmCall {
+                output_type: None,
                 ts_ms: shape.ts_ms + 3,
                 run_id: shape.run_id.clone(),
                 prompt: p.clone(),
@@ -353,6 +354,7 @@ mod tests {
                 rendered: None,
                 args: vec![],
         sampling: None,
+        output_schema: None,
             });
             events.push(TraceEvent::LlmResult {
                 ts_ms: shape.ts_ms + 4,

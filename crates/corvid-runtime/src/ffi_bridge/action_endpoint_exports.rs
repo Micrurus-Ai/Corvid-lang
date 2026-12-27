@@ -52,6 +52,13 @@ use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
 /// stops the run from outside.
 pub const ACTIVITY_LINE: &str = "corvid-activity: ";
 
+/// The start of the line on standard error that says a call asking for a
+/// run receipt (`Prefer: respond-async`) passed every check and its action
+/// is about to run, followed by the run's new ID and the caller it is
+/// bound to, as JSON (`{"run": .., "actor": .., "tenant": ..}`). The server answers the receipt when it
+/// reads it, and the run goes on (`docs/proposals/run-receipts-on-a-built-server.md`).
+pub const ADMITTED_LINE: &str = "corvid-admitted: ";
+
 /// The start of the line on standard error that says the action's answer
 /// is a declared error it returned, followed by the status the server
 /// answers it with (`crate::action_status`). A browser's form is shown the
@@ -88,6 +95,7 @@ pub(super) struct ActionEntry {
 }
 
 impl ActionEntry {
+
     /// The action's name, as the source declares it.
     pub(super) fn name(&self) -> &str {
         &self.name
@@ -168,6 +176,12 @@ struct CallHead {
     /// Whether the call asks for a run receipt (`Prefer: respond-async`).
     #[serde(default)]
     respond_async: bool,
+    /// How many bytes the call's body is, when the server says: it then
+    /// keeps standard input open after the body, for the person's cancel of
+    /// the run (`run_progress_exports::follow`), so the body is read by its
+    /// length rather than to the end of the input.
+    #[serde(default)]
+    body_length: Option<u64>,
     /// The call's `Idempotency-Key`, when it carries one: its bytes as
     /// text, a byte that is not text standing as U+FFFD, which no key
     /// holds.
@@ -210,6 +224,11 @@ impl ActionCall {
         self.head.bearer.is_some()
     }
 
+    /// The grant the call presents, when it presents one.
+    pub(super) fn bearer(&self) -> Option<&str> {
+        self.head.bearer.as_deref()
+    }
+
     /// The credentials the action's `requires` is checked with. A form
     /// carries its CSRF token in the reserved field when it sets no header.
     pub(super) fn credentials(&self) -> Credentials {
@@ -246,19 +265,46 @@ fn read_line() -> String {
 /// Read the call from standard input: the line of its headers, then its
 /// body.
 pub(super) fn read_call() -> ActionCall {
-    let head: CallHead = serde_json::from_str(read_line().trim()).unwrap_or_else(|error| stop(format!("the call's headers do not read: {error}")));
+    let head = call_head(read_line().trim()).unwrap_or_else(|error| stop(error));
     let mut body = Vec::new();
     {
         use std::io::Read;
-        std::io::stdin().read_to_end(&mut body).unwrap_or_else(|error| stop(format!("the call's body could not be read: {error}")));
+        let read = match head.body_length {
+            Some(length) => std::io::stdin().lock().take(length).read_to_end(&mut body).and_then(|read| {
+                if read as u64 == length {
+                    Ok(read)
+                } else {
+                    Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, format!("{read} of its {length} bytes arrived")))
+                }
+            }),
+            None => std::io::stdin().read_to_end(&mut body),
+        };
+        read.unwrap_or_else(|error| stop(format!("the call's body could not be read: {error}")));
     }
-    let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
-    let media = match media_type.as_str() {
-        "application/json" => Media::Json,
-        "application/x-www-form-urlencoded" => Media::Form,
-        _ => Media::Other,
-    };
-    ActionCall { head, media, body, grant: None }
+    ActionCall::with_body(head, body)
+}
+
+/// A call that is only its head, with no body: a check of who the caller
+/// is reads no input (`run_check_exports`). The head is read as
+/// [`read_call`] reads it.
+pub(super) fn call_without_body(line: &str) -> Result<ActionCall, String> {
+    Ok(ActionCall::with_body(call_head(line)?, Vec::new()))
+}
+
+fn call_head(line: &str) -> Result<CallHead, String> {
+    serde_json::from_str(line).map_err(|error| format!("the call's headers do not read: {error}"))
+}
+
+impl ActionCall {
+    fn with_body(head: CallHead, body: Vec<u8>) -> Self {
+        let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
+        let media = match media_type.as_str() {
+            "application/json" => Media::Json,
+            "application/x-www-form-urlencoded" => Media::Form,
+            _ => Media::Other,
+        };
+        ActionCall { head, media, body, grant: None }
+    }
 }
 
 /// Admit an assistant presenting a person's grant, as `corvid serve` does.
@@ -287,11 +333,22 @@ pub(super) fn admit_grant(table: &RouteTable, entry: &ActionEntry, policy: Optio
     caller
 }
 
-/// Refuse what `corvid serve` does and a built server does not yet, as
-/// `501` with the feature's own code, so a caller is never answered as if
-/// the call were something else.
-fn not_built(error: &str, detail: &str) -> ! {
-    answer_envelope(501, json!({ "error": error, "detail": detail }))
+/// Refuse a call asking for a run receipt with `status` and `body`, kept
+/// out of every cache, as `corvid serve` refuses it
+/// (`serve_cmd/action_runs.rs::refusal`).
+fn refuse_privately(status: u16, body: Value) -> ! {
+    let envelope = json!({
+        "status": status,
+        "location": Value::Null,
+        "set_cookies": [],
+        "headers": [["cache-control", "private, no-store"]],
+        "body": { "json": body },
+    });
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    let _ = out.write_all(envelope.to_string().as_bytes());
+    let _ = out.flush();
+    super::process_end::end_process(super::route_runner_exports::ANSWER_EXIT)
 }
 
 /// The call's input, read once.
@@ -533,18 +590,34 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     if call.head.idempotency_key.is_some() && request.table().retries_answered_ms.is_none() {
         bad_request(refusals::RETRIES_NOT_DECLARED.0, refusals::RETRIES_NOT_DECLARED.1);
     }
-    if call.head.respond_async {
-        not_built("run_receipts_not_built", "a built server runs an action and answers with its result; a run receipt (`Prefer: respond-async`) is given under `corvid serve` only for now");
-    }
     // A stream is sent as it is made, and is not kept to be sent again.
     if call.head.idempotency_key.is_some() && entry.stream {
         let (error, detail) = crate::answered_calls::RETRY_KEY_ON_A_STREAM;
         bad_request(error, detail);
     }
-    // A retried call is answered once, by the store `corvid serve` keeps.
+    // A retried call is answered once, by the store `corvid serve` keeps,
+    // before any run is admitted: a retry of a call that asked for a run
+    // receipt is given that receipt again, never a second run.
     if let Some(key) = &call.head.idempotency_key {
         let actor = request.caller.as_ref().map(|caller| caller.actor.id.as_str());
         super::retried_call_exports::admit(request.table().retries_answered_ms, &entry.name, actor, key, call.head.content_type.as_deref().unwrap_or(""), &call.body);
+    }
+    // A call asking for a run receipt is answered with one once every
+    // check has passed; the action then runs as it would have. A run is
+    // bound to the person who starts it, so a call without a sign-in has
+    // no one to bind it to, as under `corvid serve`.
+    if call.head.respond_async {
+        // Bound by the action's own policy, as under `corvid serve`: an
+        // action that lets anyone in gives no receipt, even to a person
+        // who happens to be signed in. An assistant's grant always names
+        // its person.
+        let signed_in = call.presents_grant() || request.requires_sign_in();
+        let Some(caller) = request.caller.as_ref().filter(|_| signed_in) else {
+            refuse_privately(400, json!({ "error": crate::run_receipts::NEEDS_SIGN_IN, "detail": crate::run_receipts::needs_sign_in_detail(&entry.name) }))
+        };
+        let run = crate::run_receipts::new_run_id();
+        eprintln!("{ADMITTED_LINE}{}", json!({ "run": run, "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
+        super::run_progress_exports::follow(&run, call.head.body_length.is_some());
     }
     if let Some(caller) = &request.caller {
         let inputs: serde_json::Map<String, Value> = INPUTS.lock().unwrap().iter().cloned().collect();
@@ -730,18 +803,19 @@ pub(super) fn waits_for_approval(approval_id: &str) {
 }
 
 /// The action's answer: recorded on the call's entry, then printed for the
-/// server as a route's is. `error_status` is the status an `Err` the
-/// action returns is answered with (`crate::action_status`), from the type
-/// it declares it returns, or 0 when it cannot return one. Returns 0.
+/// server as a route's is. An `Err` it returns is answered with the status
+/// its entry in the route table gives the case (`crate::action_status`).
+/// Returns 0.
 ///
 /// # Safety
 /// `value` must be a live value of the plan's root type; `plan`, `plan_len`
 /// and `typeinfos` as for `corvid_json_decode_typed`.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void, error_status: i64) -> i64 {
+pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, plan_len: i64, typeinfos: *const *const c_void) -> i64 {
     let answer = unsafe { super::typed_json::native_value_to_json(value, plan, plan_len, typeinfos) }
         .unwrap_or_else(|reason| stop(format!("the action's answer has no public JSON form: {reason}")));
-    let declared_error = is_declared_error(&answer, error_status);
+    let error_status = super::route_runner_exports::returned_error_status(&answer);
+    let declared_error = error_status.is_some();
     if super::held_run_exports::running() {
         super::held_run_exports::answered(answer, declared_error, None);
         return 0;
@@ -751,8 +825,8 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
     }
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
     // Said before the answer is complete, which is when the server answers.
-    if declared_error {
-        say_returned_error(error_status);
+    if let Some(status) = error_status {
+        say_returned_error(status);
     }
     print_answer(&answer.to_string());
     0
@@ -771,18 +845,16 @@ pub(super) fn answers_a_stream() {
 /// The action's stream ended `ended` after `items_sent` items: its call's
 /// record says so, by the store's one rule ([`Execution::streamed`]).
 pub(super) fn stream_ended(ended: &crate::activity::StreamEnded, items_sent: u64) {
-    end_activity(|| Execution::streamed(ended, items_sent, now_ms()));
-}
-
-/// Whether `answer`, a handler's encoded answer, is an `Err` it returned
-/// when the type it declares can return one (`error_status` is not 0).
-pub(super) fn is_declared_error(answer: &Value, error_status: i64) -> bool {
-    error_status != 0 && answer.get("tag").and_then(Value::as_str) == Some("err")
+    // A stream its run's person stopped part-way is recorded as their stop,
+    // with the items sent, never as the failure it surfaced as, by the rule
+    // `corvid serve` records it by.
+    let cancel_requested = super::run_progress_exports::cancel_requested();
+    end_activity(|| Execution::stream_ended(ended, items_sent, cancel_requested, now_ms()));
 }
 
 /// Tell the server the answer is a returned error, answered `error_status`
 /// ([`RETURNED_ERROR_LINE`]).
-pub(super) fn say_returned_error(error_status: i64) {
+pub(super) fn say_returned_error(error_status: u16) {
     eprintln!("{RETURNED_ERROR_LINE}{error_status}");
 }
 
@@ -796,6 +868,12 @@ pub(super) fn call_stopped(typed: Option<crate::public_failure_text::TypedStop>)
         };
         Execution::failed_to_answer(&detail, now_ms())
     });
+}
+
+/// The person who started the run cancelled it, and it stopped: the call's
+/// entry says so, by the store's one rule, as `corvid serve` records it.
+pub(super) fn call_stopped_by_person() {
+    end_activity(|| Execution::stopped_by_person(now_ms()));
 }
 
 /// Set with `CORVID_ACTIVITY_END` for a call whose stream had opened: how

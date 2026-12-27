@@ -129,8 +129,11 @@ impl RerankerModel {
         if scores.len() != passages.len() {
             return Err(failed(format!("the model gave {} scores for {} passages", scores.len(), passages.len())));
         }
-        if let Some(bad) = scores.iter().find(|score| !score.is_finite()) {
-            return Err(failed(format!("the model gave a score that is not a number: {bad}")));
+        if let Some(position) = scores.iter().position(|score| !score.is_finite()) {
+            return Err(ModelError::NotFinite {
+                path: self.identity.path.clone(),
+                what: format!("a score ({}) for passage {}", scores[position], position + 1),
+            });
         }
         Ok(scores)
     }

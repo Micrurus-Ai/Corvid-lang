@@ -693,6 +693,7 @@ eval math:
                     stage_index: None,
                 },
                 TraceEvent::LlmCall {
+                    output_type: None,
                     ts_ms: 21,
                     run_id: "r".into(),
                     prompt: "draft".into(),
@@ -701,6 +702,7 @@ eval math:
                     rendered: Some("draft body".into()),
                     args: vec![],
         sampling: None,
+        output_schema: None,
                 },
                 TraceEvent::ToolCall {
                     ts_ms: 30,

@@ -124,8 +124,10 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             model_version,
             rendered,
             args,
+            output_schema,
             ..
         } => TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 0,
             run_id: "normalized-run".into(),
             prompt: prompt.clone(),
@@ -134,6 +136,7 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             rendered: rendered.clone(),
             args: args.clone(),
         sampling: None,
+        output_schema: output_schema.clone(),
         },
         TraceEvent::LlmResult {
             prompt,
@@ -349,6 +352,46 @@ fn native_replay_divergence_reports_mutated_step() {
     let stderr = String::from_utf8_lossy(&replayed.stderr);
     assert!(stderr.contains("replay divergence at step"));
     assert!(stderr.contains(&tool_step.to_string()));
+    assert_ends_as_a_corvid_failure(&replayed);
+}
+
+/// A divergence found only when the run ends (the recording holds a call
+/// the replay never makes) stops the program as every other divergence
+/// does: Corvid's message and the failure exit, never the toolchain's own
+/// abort.
+#[test]
+fn native_replay_divergence_found_at_the_runs_end_stops_cleanly() {
+    let ir = ir_of(REPLAY_NATIVE_SRC);
+    let tmp = tempfile::tempdir().unwrap();
+    let bin_path = tmp.path().join("refund_native");
+    let produced = build_native_refund_bot(&ir, &bin_path);
+
+    let recorded_trace = tmp.path().join("recorded.jsonl");
+    let recorded = run_native_binary(&produced, &recorded_trace, None);
+    assert!(recorded.status.success(), "record run should succeed");
+
+    let mut events = read_events_from_path(&recorded_trace).expect("read recorded trace");
+    let call = events.iter().find(|event| matches!(event, TraceEvent::ToolCall { .. })).cloned().expect("a tool call");
+    let end = events.iter().position(|event| matches!(event, TraceEvent::RunCompleted { .. })).expect("the run's end");
+    events.insert(end, call);
+    let lengthened = tmp.path().join("lengthened.jsonl");
+    write_events_to_path(&lengthened, &events).expect("write lengthened trace");
+
+    let replayed = run_native_binary(&produced, &tmp.path().join("replay.jsonl"), Some(&lengthened));
+    let stderr = String::from_utf8_lossy(&replayed.stderr);
+    assert!(stderr.contains("replay divergence at step"), "{stderr}");
+    assert!(stderr.contains("run_completed"), "{stderr}");
+    assert_ends_as_a_corvid_failure(&replayed);
+}
+
+/// The program ended through Corvid's failure path: exit status 1, and
+/// nothing on the error stream from Rust's panic machinery.
+fn assert_ends_as_a_corvid_failure(output: &std::process::Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "the failure exit, not an abort: {stderr}");
+    for toolchain in ["panicked at", "fatal runtime error", "RUST_BACKTRACE"] {
+        assert!(!stderr.contains(toolchain), "`{toolchain}` on the error stream: {stderr}");
+    }
 }
 
 #[test]
@@ -628,4 +671,68 @@ fn a_native_parallel_block_records_and_replays() {
     );
     assert_eq!(recorded.stdout, replayed.stdout);
     assert_eq!(shape, normalize_trace(&replay_trace));
+}
+
+/// A made-up secret for the test below, set in the environment under a
+/// name no other test reads.
+const SERVED_SECRET_VAR: &str = "CORVID_REPLAY_NATIVE_SERVED_API_KEY";
+const SERVED_SECRET: &str = "fake-served-secret-456";
+
+/// A tool result that held an environment secret is recorded with
+/// `<redacted>` in its place. Replay serves that recorded text, which
+/// differs from what the live run received, so the interpreter and a
+/// built binary each warn once, naming the tool, and neither prints the
+/// secret.
+#[tokio::test]
+async fn a_replayed_result_whose_secret_was_replaced_warns_on_both_engines() {
+    let ir = ir_of(REPLAYED_FAILURE_SRC);
+    let trace_dir = tempfile::tempdir().unwrap();
+    std::env::set_var(SERVED_SECRET_VAR, SERVED_SECRET);
+    let record = Runtime::builder()
+        .tool("greet_string", |_args| async move { Ok(json!(format!("hi {SERVED_SECRET}"))) })
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .trace_to(trace_dir.path())
+        .build();
+    let recorded = run_agent(&ir, entry_name(&ir), vec![], &record).await.expect("interpreter run");
+    assert!(
+        matches!(&recorded, Value::String(text) if text.contains(SERVED_SECRET)),
+        "the live run receives the real result"
+    );
+    let trace_path = record.tracer().path().to_path_buf();
+    drop(record);
+    assert!(!std::fs::read_to_string(&trace_path).unwrap().contains(SERVED_SECRET), "the trace holds the secret");
+
+    let replay = Runtime::builder()
+        .approver(Arc::new(ProgrammaticApprover::always_yes()))
+        .replay_from(&trace_path)
+        .build();
+    let replayed = run_agent(&ir, entry_name(&ir), vec![], &replay).await;
+    let warnings = replay.replay_secret_scrub_warnings();
+    std::env::remove_var(SERVED_SECRET_VAR);
+    assert!(
+        matches!(&replayed, Ok(Value::String(text)) if &**text == "hi <redacted>"),
+        "the interpreter's replay is served the recorded text"
+    );
+    assert_eq!(warnings.len(), 1, "one warning for the one served result");
+    assert!(warnings[0].contains("tool `greet_string`"), "the warning names the tool");
+    assert!(warnings.iter().all(|warning| !warning.contains(SERVED_SECRET)), "a warning printed the secret");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let produced = build_native_to_disk(&ir, "corvid_replay_native", &tmp.path().join("served"), &[test_tools_lib_path().as_path()])
+        .expect("compile native binary");
+    let native_trace = tmp.path().join("native-replay.jsonl");
+    let native = Command::new(&produced)
+        .env("CORVID_TRACE_PATH", &native_trace)
+        .env("CORVID_REPLAY_TRACE_PATH", &trace_path)
+        .env(SERVED_SECRET_VAR, SERVED_SECRET)
+        .output()
+        .expect("run native binary");
+    let stdout = String::from_utf8_lossy(&native.stdout);
+    let stderr = String::from_utf8_lossy(&native.stderr);
+    let native_wrote = std::fs::read_to_string(&native_trace).unwrap_or_default();
+    let leaked = [&*stdout, &*stderr, &native_wrote].iter().any(|text| text.contains(SERVED_SECRET));
+    assert!(!leaked, "the built program's replay printed or recorded the secret");
+    assert!(native.status.success(), "native replay failed");
+    assert_eq!(stdout.trim(), "hi <redacted>", "the built program is served the recorded text");
+    assert_eq!(stderr.matches("warning: replaying tool `greet_string`").count(), 1, "the built program warns once");
 }

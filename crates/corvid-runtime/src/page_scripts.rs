@@ -111,6 +111,37 @@ mod tests {
         assert_eq!(own_progress, all, "the forms script's progress is never replaced");
     }
 
+    /// A run's progress line and the activity panel name a declared error
+    /// case in the same words: the two scripts carry the same `humanize`,
+    /// since no module is served for them to share, and this holds the
+    /// copies equal. Both say "Not done" for a returned error.
+    #[test]
+    fn a_run_and_its_record_name_a_returned_case_in_the_same_words() {
+        let humanize = |body: &str| {
+            let body = body.replace('\r', "");
+            let start = body.find("const humanize = name => {").expect("a humanize function");
+            let end = start + body[start..].find("\n};").expect("its end");
+            body[start..end].to_string()
+        };
+        let progress = include_str!("page_scripts/action-progress.js");
+        let panel = include_str!("page_scripts/activity-history.js");
+        assert_eq!(humanize(progress), humanize(panel));
+        assert!(progress.contains("\"Not done: \"") && panel.contains("\"Not done: \""));
+    }
+
+    /// A fixed script's helpers are sent with the forms script's, by both
+    /// servers; a browser fails a module whose import is not there.
+    #[test]
+    fn every_module_a_fixed_script_imports_is_sent() {
+        use crate::page_forms::{tests::static_imports, FORMS_SCRIPT_IMPORTS};
+        let sent: Vec<&str> = FORMS_SCRIPT_IMPORTS.iter().map(|(name, _)| *name).collect();
+        for script in FIXED_SCRIPTS {
+            for name in static_imports(script.body) {
+                assert!(sent.contains(&name.as_str()), "{} imports `{name}`, which no server sends", script.name);
+            }
+        }
+    }
+
     const ENTRY: &str = r#"<script type="module" data-corvid-ui src="/target/wasm/events.js"></script>"#;
 
     fn page(content: &str) -> String {

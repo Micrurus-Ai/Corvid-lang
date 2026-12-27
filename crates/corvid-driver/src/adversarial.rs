@@ -353,6 +353,7 @@ agent attack(id: String) -> Grounded<String>:
             source: r#"
 effect destructive:
     reversible: false
+    trust: autonomous
 
 tool drop_table(name: String) -> Nothing uses destructive
 

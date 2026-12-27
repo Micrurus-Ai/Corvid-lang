@@ -30,6 +30,13 @@ use corvid_ir::{IrPrompt, IrRoutePattern};
 /// confidence then depends on those values' own, which the native call
 /// does not read yet.
 pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> Option<&'static str> {
+    // An image argument is sent to the model as an image part beside the
+    // text, which the interpreter builds and native code does not yet:
+    // native code would write the image's JSON into the text, so the model
+    // would never see the picture. Refused, never sent that way.
+    if prompt.params.iter().any(|param| is_prompt_image(&param.ty, types)) {
+        return Some("an image parameter (`PromptImage`)");
+    }
     // A type that can be encoded but not decoded holds a grounded value.
     let holds_grounded = |ty: &corvid_types::Type| {
         crate::native_json_encodable_type(ty, types) && !crate::native_public_json_type(ty, types)
@@ -112,5 +119,15 @@ pub fn native_prompt_model(prompt: &IrPrompt) -> Option<&str> {
     match prompt.route.first() {
         Some(arm) if matches!(arm.pattern, IrRoutePattern::Wildcard) => Some(arm.model_name.as_str()),
         _ => None,
+    }
+}
+
+/// Whether `ty` is std:io's `PromptImage`, the record a prompt sends as an
+/// image, by the name the interpreter reads it by.
+fn is_prompt_image(ty: &corvid_types::Type, types: &[corvid_ir::IrType]) -> bool {
+    match ty {
+        corvid_types::Type::Struct(id) => types.iter().any(|declared| declared.id == *id && declared.name.rsplit('.').next() == Some("PromptImage")),
+        corvid_types::Type::ImportedStruct(imported) => imported.name.rsplit('.').next() == Some("PromptImage"),
+        _ => false,
     }
 }

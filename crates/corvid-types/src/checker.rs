@@ -293,10 +293,12 @@ fn typecheck_knowing_quiet_agents(
     c.module_registries = Some(&module_registries);
     c.root_imports = root_imports.as_ref();
     c.mcp = config.map(|config| &config.mcp);
+    c.config_file = config.and_then(|config| config.source.as_deref());
     c.models = models;
     c.quiet_agents = std::cell::RefCell::new(quiet_agents.unwrap_or_default());
     c.warnings.extend(early_warnings);
     c.validate_import_use_items(file);
+    c.report_aliases_declared_nowhere(&resolved.aliases_declared_nowhere);
     c.validate_python_import_effects(file);
     c.validate_model_output_names(file);
     c.check_file(file);
@@ -309,12 +311,13 @@ fn typecheck_knowing_quiet_agents(
     }
     c.errors
         .extend(crate::approval_reachability::check_approval_reachability(
-            file, resolved, &c.method_calls,
+            file, resolved, &c.method_calls, root_imports.as_ref(),
         ));
     c.errors.extend(crate::served_questions::check_served_person_questions(file, resolved, root_imports.as_ref(), &c.method_calls));
 
     for effect in &effect_decls {
         c.check_effect_decl_confidence(effect);
+        c.check_irreversible_effect_says_who_decides(effect);
     }
 
     // Validate config-declared dimensions up-front so malformed entries
@@ -690,6 +693,9 @@ struct Checker<'a> {
     /// them ask a person to approve each call, so such a call counts as an
     /// approval step of the entry point that reaches it.
     mcp: Option<&'a crate::config::McpConfig>,
+    /// The `corvid.toml` the configuration was read from, to name in a
+    /// message about what it does not declare.
+    config_file: Option<&'a std::path::Path>,
 
     /// The model files the program imports, opened (B51).
     models: Option<&'a crate::model_table::ModelTable>,
@@ -713,6 +719,13 @@ struct Checker<'a> {
     /// being checked — `break`/`continue` require depth > 0
     /// (slice 45k).
     loop_depth: usize,
+    /// The blocks around the code being checked and the names match
+    /// patterns bind, which keep one type inside a branch or a loop
+    /// (`checker/branch_bindings.rs`).
+    branch: branch_bindings::BranchBindings,
+    /// The names that hold a value on every path to the line being
+    /// checked (`checker/value_before_read.rs`).
+    value_flow: value_before_read::ValueFlow,
     /// The condition, when the code being checked runs only because of
     /// what an untrusted value said (tainted methods TM-1): inside a
     /// branch a `Tainted<Bool>` chose, or after one that can leave its
@@ -1271,12 +1284,15 @@ impl<'a> Checker<'a> {
             in_agent_body: false,
             wrapping_arithmetic: false,
             loop_depth: 0,
+            branch: Default::default(),
+            value_flow: Default::default(),
             untrusted_branch: None,
             pattern_untrusted: false,
             module_registries: None,
             grounded_imported_calls: HashSet::new(),
             root_imports: None,
             mcp: None,
+            config_file: None,
             pattern_uncertain: false,
             alias_depth: 0,
             in_test_body: false,
@@ -1574,6 +1590,7 @@ impl<'a> Checker<'a> {
                 Decl::Type(t) => {
                     self.check_field_refinements(t, |_, _| None);
                     self.check_field_names(t);
+                    self.check_variant_statuses(t);
                 }
                 Decl::Table(t) => {
                     self.check_table(t);
@@ -1607,6 +1624,7 @@ impl<'a> Checker<'a> {
         }
         self.check_traces(file);
         self.check_schedule_policies(file);
+        self.check_schedule_targets(file);
         self.check_amounts_fit_their_currency();
     }
 
@@ -1721,7 +1739,9 @@ impl<'a> Checker<'a> {
 
 mod actions;
 mod approval_steps;
+mod branch_bindings;
 mod runtime_approvals;
+mod mcp_servers_declared;
 mod call;
 mod test_caller;
 mod media_routes;
@@ -1735,6 +1755,7 @@ mod decl;
 mod decl_eval;
 mod traces;
 mod schedule_policy;
+mod schedule_target;
 mod decl_extern_c;
 mod decimal;
 mod amount_places;
@@ -1749,6 +1770,7 @@ mod ranked_boundaries;
 mod response_boundaries;
 mod currency;
 mod page_language;
+pub(crate) mod variant_status;
 mod time;
 mod form;
 mod live;
@@ -1767,6 +1789,7 @@ mod fan_out;
 pub use fan_out::FAN_OUT_MAX_LIMIT;
 mod import_call;
 mod imported_methods;
+pub use imported_methods::record_imported_method_calls;
 mod stream_view;
 mod shown_rows;
 mod json_methods;
@@ -1774,6 +1797,7 @@ mod regex_methods;
 mod request_text;
 mod signature_types;
 mod tables;
+mod value_before_read;
 mod written_locals;
 mod ops;
 mod prompt;

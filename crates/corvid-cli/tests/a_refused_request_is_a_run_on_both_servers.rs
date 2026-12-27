@@ -210,11 +210,10 @@ fn route_refusal_answers(port: u16, requests: &[(&'static str, &str, &str, &str,
 }
 
 /// The route refusals a built server answers before its run opens, so it
-/// names no run and records none (readiness item 429, built half open): its
-/// server checks a form's media type before it starts the route's runner
-/// (`build/server_render.rs`, `handle_app`). When the runner answers them
-/// inside the run, this list empties and both servers are compared whole.
-const BUILT_ANSWERS_BEFORE_ITS_RUN: [&str; 1] = ["a form in another media type"];
+/// names no run and records none. Empty since readiness item 429: a form's
+/// media type is checked by the route's runner, inside its run, as `corvid
+/// serve` checks it. A refusal added here is a built server falling behind.
+const BUILT_ANSWERS_BEFORE_ITS_RUN: [&str; 0] = [];
 
 /// Every refusal a route answers inside the request's run says why in that
 /// run, whatever its status (readiness item 429): a form sent in another

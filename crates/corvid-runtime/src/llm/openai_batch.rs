@@ -31,9 +31,9 @@ impl OpenAiAdapter {
     }
 
     async fn read(&self, request: reqwest::RequestBuilder, what: &str) -> Result<String, RuntimeError> {
-        let response = request.bearer_auth(&self.api_key).send().await.map_err(|e| failed(format!("{what}: HTTP send failed: {e}")))?;
+        let response = request.bearer_auth(&self.api_key).send().await.map_err(|e| failed(format!("{what}: HTTP send failed: {}", crate::http_redact::redacted(e))))?;
         let status = response.status();
-        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {e}")))?;
+        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {}", crate::http_redact::redacted(e))))?;
         if !status.is_success() {
             return Err(failed(format!("{what}: HTTP {status}: {body}")));
         }
@@ -43,10 +43,10 @@ impl OpenAiAdapter {
     /// [`Self::read_json`] for the request that submits a batch: a client
     /// error there certainly submitted nothing (batch requests BR-3).
     async fn submit_json(&self, request: reqwest::RequestBuilder, what: &str) -> Result<Value, RuntimeError> {
-        let request = request.bearer_auth(&self.api_key).build().map_err(|e| failed(format!("{what}: building the request failed: {e}")))?;
-        let response = self.client.execute(request).await.map_err(|e| failed(format!("{what}: HTTP send failed: {e}")))?;
+        let request = request.bearer_auth(&self.api_key).build().map_err(|e| failed(format!("{what}: building the request failed: {}", crate::http_redact::redacted(e))))?;
+        let response = self.client.execute(request).await.map_err(|e| failed(format!("{what}: HTTP send failed: {}", crate::http_redact::redacted(e))))?;
         let status = response.status();
-        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {e}")))?;
+        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {}", crate::http_redact::redacted(e))))?;
         if super::batch::certainly_refused(status.as_u16()) {
             return Err(RuntimeError::BatchNotSubmitted { provider: "openai".into(), reason: format!("{what}: HTTP {status}: {body}") });
         }

@@ -322,6 +322,16 @@ pub(super) fn expand_expr(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &m
             }
         }
         TryRetry { .. } => super::outage::expand_try(expr, cx, next, output),
+        // Stream fan-out reads its sources to their end, and one can fail
+        // at any item, so it is hoisted and tested like a failing call; a
+        // stream ordered without sorting is the stream itself.
+        StreamSplitBy { stream: inner, .. }
+        | StreamMerge { groups: inner, .. }
+        | StreamOrderedBy { stream: inner, policy: corvid_ir::StreamMergePolicy::Sorted } => {
+            expand_expr(inner, cx, next, output);
+            super::outage::hoist_checked_call(expr, cx, next, output);
+        }
+        StreamOrderedBy { stream: inner, .. } => expand_expr(inner, cx, next, output),
         // A fan-out is hoisted and tested like a failing call: the first
         // failed item's outage is raised in this agent's own slot at the
         // join (native parallel arms NP-4). Its items are bound to a name

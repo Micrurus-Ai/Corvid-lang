@@ -127,6 +127,29 @@ fn a_json_route_that_returns_an_error_answers_its_status_on_both_servers() {
         }
     }
 
+    // What the servers answer is what the published description says
+    // (market readiness item 267): each status above is listed for its
+    // path, with the case of the `Result` sent under it, and a route that
+    // cannot return an error lists no such status. The contract reads the
+    // status by the same function the two servers answer from.
+    let (status, _, openapi) = serve_support::request(served.1, "GET", "/openapi.json", "", &[]).expect("the description");
+    assert_eq!(status, 200, "{openapi}");
+    let listed = |method: &str, path: &str| openapi["paths"][path][method.to_lowercase()]["responses"].clone();
+    for (method, path, status, case) in [
+        ("GET", "/spend/{amount}", "422", "err"),
+        ("GET", "/spend/{amount}", "200", "ok"),
+        ("GET", "/claim/{card}", "409", "err"),
+        ("POST", "/moves", "422", "err"),
+        ("POST", "/actions/spend", "422", "err"),
+        ("POST", "/actions/spend", "200", "ok"),
+    ] {
+        let schema = &listed(method, path)[status]["content"]["application/json"]["schema"];
+        assert_eq!(schema["properties"]["tag"]["const"], case, "{method} {path} {status}: {}", listed(method, path));
+    }
+    assert!(listed("GET", "/claim/{card}").get("422").is_none(), "a conflict is 409 only");
+    let count = listed("GET", "/count");
+    assert!(count.get("422").is_none() && count.get("409").is_none(), "{count}");
+
     // A route's returned error is the answer an action gives for the same
     // error: one status and one body.
     let action = ask(served.1, "POST", "/actions/spend", r#"{"amount":50}"#, false);

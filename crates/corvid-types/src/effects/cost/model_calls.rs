@@ -38,7 +38,7 @@ const STRING_JSON_BYTES_PER_CHAR: u64 = 6;
 const STRING_JSON_QUOTES: u64 = 2;
 
 /// Which model a call is made to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CallModel {
     Named(String),
     /// One of these, chosen per call (`route`, `rollout`): the dearest
@@ -49,7 +49,7 @@ pub enum CallModel {
 }
 
 /// One model call a run of a prompt makes, `times` times.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModelCall {
     pub model: CallModel,
     pub input_tokens: u64,
@@ -64,7 +64,8 @@ pub struct ModelCall {
 }
 
 /// Why a bound is unknown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UnknownKind {
     NoMaxTokens,
     NoMaxLength,
@@ -106,7 +107,7 @@ impl UnknownKind {
 
 /// One reason a bound is unknown: what kind, which declaration, and a
 /// sentence for a person.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UnknownReason {
     pub kind: UnknownKind,
     /// The declaration: its name, qualified by its module's path when it is
@@ -122,7 +123,7 @@ impl UnknownReason {
 }
 
 /// The model calls one run of a prompt makes, or why they cannot be bounded.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct PromptCalls {
     pub calls: Vec<ModelCall>,
     pub unknown: Vec<UnknownReason>,
@@ -393,23 +394,107 @@ impl CostBound {
     }
 }
 
-/// The bound of `estimate`'s model calls under `pricing`, worst case as
+/// The part of a cost tree that pricing reads, and nothing else: what a
+/// server that prices a contract when it starts needs from the compiler. A
+/// built program carries it, because the full tree holds source spans and
+/// names it cannot read back. [`cost_bound`] prices a plan, so there is one
+/// pricing walk for an estimate and for a plan read back.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CostPlan {
+    pub tree: PlanStep,
+    /// Whether the estimate has a bound at all.
+    pub bounded: bool,
+}
+
+/// One step of a [`CostPlan`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PlanStep {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    pub kind: PlanKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_calls: Option<PromptCalls>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<PlanStep>,
+}
+
+/// How a [`PlanStep`] combines its children, and what a tool step costs.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanKind {
+    /// Takes its dearer side.
+    Branch,
+    /// Multiplies, or is unknown with no count.
+    Loop { iterations: Option<u64> },
+    /// Costs what its effects declare, when it calls nothing further.
+    Tool {
+        #[serde(with = "corvid_decimal::json_text")]
+        cost: Decimal,
+    },
+    /// Adds its children.
+    Other,
+}
+
+impl CostPlan {
+    /// The plan of `estimate`. Every field of the tree is named here, so a
+    /// field or step kind added later must be decided on here, never
+    /// silently left out of the price.
+    pub fn of(estimate: &super::CostEstimate) -> Self {
+        let super::CostEstimate { dimensions: _, tree, warnings: _, bounded } = estimate;
+        Self { tree: PlanStep::of(tree), bounded: *bounded }
+    }
+}
+
+impl PlanStep {
+    fn of(node: &super::CostTreeNode) -> Self {
+        // A step's span, and whether its tool is dangerous, do not change
+        // what it can cost.
+        let super::CostTreeNode { name, kind, costs, children, span: _, dangerous: _, file, model_calls } = node;
+        let kind = match kind {
+            super::CostNodeKind::Branch => PlanKind::Branch,
+            super::CostNodeKind::Loop { iterations } => PlanKind::Loop { iterations: *iterations },
+            super::CostNodeKind::Tool => PlanKind::Tool { cost: costs.get("cost").copied().unwrap_or(Decimal::ZERO) },
+            super::CostNodeKind::Agent
+            | super::CostNodeKind::Prompt
+            | super::CostNodeKind::Sequence
+            | super::CostNodeKind::Condition
+            | super::CostNodeKind::Approval
+            | super::CostNodeKind::Table { operation: _ } => PlanKind::Other,
+        };
+        Self {
+            name: name.clone(),
+            file: file.clone(),
+            kind,
+            model_calls: model_calls.clone(),
+            children: children.iter().map(PlanStep::of).collect(),
+        }
+    }
+}
+
+/// The bound of `estimate`'s model calls under `pricing`: [`plan_bound`]
+/// of its [`CostPlan`].
+pub fn cost_bound(estimate: &super::CostEstimate, pricing: &dyn Pricing) -> CostBound {
+    plan_bound(&CostPlan::of(estimate), pricing)
+}
+
+/// The bound of `plan`'s model calls under `pricing`, worst case as
 /// `@budget` takes it: a sequence adds, a branch takes its dearer side, a
 /// bounded loop multiplies, and an unbounded loop, recursion or a module
-/// not loaded is unknown. An estimate with no bound is never reported
-/// known, even if its tree names no cause.
-pub fn cost_bound(estimate: &super::CostEstimate, pricing: &dyn Pricing) -> CostBound {
-    match bound_of(&estimate.tree, pricing, None).deduplicated() {
-        CostBound::Known(_) if !estimate.bounded => CostBound::Unknown(vec![UnknownReason::new(
+/// not loaded is unknown. A plan with no bound is never reported known,
+/// even if its tree names no cause.
+pub fn plan_bound(plan: &CostPlan, pricing: &dyn Pricing) -> CostBound {
+    match bound_of(&plan.tree, pricing, None).deduplicated() {
+        CostBound::Known(_) if !plan.bounded => CostBound::Unknown(vec![UnknownReason::new(
             UnknownKind::Unbounded,
-            &estimate.tree.name,
-            format!("What {} can cost has no bound.", estimate.tree.name),
+            &plan.tree.name,
+            format!("What {} can cost has no bound.", plan.tree.name),
         )]),
         bound => bound,
     }
 }
 
-fn bound_of(node: &super::CostTreeNode, pricing: &dyn Pricing, file: Option<&str>) -> CostBound {
+fn bound_of(node: &PlanStep, pricing: &dyn Pricing, file: Option<&str>) -> CostBound {
     let file = node.file.as_deref().or(file);
     let children = || node.children.iter().map(|child| bound_of(child, pricing, file));
     let own = match (&node.model_calls, &node.kind) {
@@ -418,15 +503,13 @@ fn bound_of(node: &super::CostTreeNode, pricing: &dyn Pricing, file: Option<&str
         // $1.00` for a card charge or a paid API): real money the action can
         // spend, as `@budget` counts it. A prompt's own declared cost is an
         // estimate its model's prices replace, so it is not added.
-        (None, super::CostNodeKind::Tool) if node.children.is_empty() => {
-            CostBound::Known(node.costs.get("cost").copied().unwrap_or(Decimal::ZERO).max(Decimal::ZERO))
-        }
+        (None, PlanKind::Tool { cost }) if node.children.is_empty() => CostBound::Known((*cost).max(Decimal::ZERO)),
         (None, _) => CostBound::zero(),
     };
     match &node.kind {
-        super::CostNodeKind::Branch => own.and(children().reduce(CostBound::or).unwrap_or_else(CostBound::zero)),
-        super::CostNodeKind::Loop { iterations: Some(n) } => own.and(children().fold(CostBound::zero(), CostBound::and).times(*n)),
-        super::CostNodeKind::Loop { iterations: None } => {
+        PlanKind::Branch => own.and(children().reduce(CostBound::or).unwrap_or_else(CostBound::zero)),
+        PlanKind::Loop { iterations: Some(n) } => own.and(children().fold(CostBound::zero(), CostBound::and).times(*n)),
+        PlanKind::Loop { iterations: None } => {
             let subject = qualified(file, &node.name);
             CostBound::Unknown(vec![UnknownReason {
                 kind: UnknownKind::UnboundedLoop,

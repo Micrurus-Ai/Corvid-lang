@@ -484,7 +484,7 @@ fn emit_grounded_handle_store(
 /// Map a Corvid `Type` to the Cranelift IR type width we compile it to.
 /// `Int` -> `I64`, `Bool` -> `I8`. Everything else raises
 /// `CodegenError::NotSupported` with a descriptive feature boundary.
-pub(super) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenError> {
+pub(crate) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenError> {
     match ty {
         // Native local models NL-1 — a tensor is a pointer to the
         // runtime's object.
@@ -629,6 +629,7 @@ pub(super) fn define_agent(
     // offsets into the root file: not an imported module's agent, and
     // not one the compiler lifted out of another.
     runtime.line_known.set(!runtime.module_agents.contains(&agent.name) && !agent.name.starts_with("__corvid_"));
+    *runtime.current_agent.borrow_mut() = agent.name.clone();
     // Whether a stop in this agent is held is answered for it alone.
     let _within = runtime.outage_plan.within(agent.id);
     let mut ctx = Context::new();

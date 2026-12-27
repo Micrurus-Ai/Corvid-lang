@@ -106,11 +106,30 @@ pub fn symbol(op: BinaryOp) -> &'static str {
     }
 }
 
-/// A `Float` as a sentence about arithmetic shows it: its shortest form
-/// that reads back as the same number, always with a point or an exponent
-/// (`10.0`, `0.1`, `1e308`). `to_string()` writes `1e308` as 309 digits.
+/// A `Float` as text, the one way every tier writes one for people:
+/// `to_string()`, interpolation, a printed result, and a value in a
+/// sentence about arithmetic. The shortest digits that read back as the
+/// same number, always with a decimal point so the text reads as a
+/// `Float`:
+///
+/// - from `0.0001` up to, not including, `1e16`, written out: `2.0`,
+///   `0.1`, `1500.25`, `1000000000000000.0`;
+/// - past either end, with an exponent, the point in front of it:
+///   `1.0e16`, `1.5e300`, `1.0e-5`, `2.5e-7`.
+///
+/// Written out, `1e300` would be 301 digits of which all but the first
+/// are zeros the number does not hold. The text is also a Corvid literal
+/// for the same number, and `parse_float` reads it back exactly. `NaN`
+/// and `inf` are the words for values no program can make.
 pub fn float_text(value: f64) -> String {
-    format!("{value:?}")
+    // Rust's `{:?}` writes the shortest digits that read back exactly and
+    // switches to an exponent outside `1e-4 <= |x| < 1e16` (held by the
+    // test below); only `1e300`'s missing point is added.
+    let shortest = format!("{value:?}");
+    match shortest.split_once('e') {
+        Some((digits, exponent)) if !digits.contains('.') => format!("{digits}.0e{exponent}"),
+        _ => shortest,
+    }
 }
 
 /// [`float_text`], in parentheses when negative, for a value that follows
@@ -156,12 +175,38 @@ mod tests {
         let said = |op, a, b| FloatArithFault::of(op, a, b).sentence(op, a, b);
         assert_eq!(
             said(BinaryOp::Mul, 1e308, 10.0),
-            "Float overflow: `1e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)"
+            "Float overflow: `1.0e308 * 10.0` does not fit in a Float (the largest is 1.7976931348623157e308)"
         );
         assert_eq!(said(BinaryOp::Div, 1.0, 0.0), "division by zero: `1.0 / 0.0`");
         assert_eq!(said(BinaryOp::Mod, 5.5, 0.0), "modulo by zero: `5.5 % 0.0`");
         assert_eq!(said(BinaryOp::Div, 3.0, -0.0), "division by zero: `3.0 / (-0.0)`");
         assert_eq!(said(BinaryOp::Add, f64::NAN, 1.0), "a Float that is not a finite number: `NaN + 1.0`");
-        assert_eq!(format!("{:?}", f64::MAX), LARGEST_FLOAT_TEXT);
+        assert_eq!(float_text(f64::MAX), LARGEST_FLOAT_TEXT);
+    }
+
+    /// A large or small `Float` is written short, with an exponent and
+    /// always a point, and every value reads back as itself.
+    #[test]
+    fn a_float_is_written_short_with_a_point_and_reads_back_exactly() {
+        for (value, written) in [
+            (2.0, "2.0"),
+            (0.1, "0.1"),
+            (1.5, "1.5"),
+            (-0.0, "-0.0"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (0.0001, "0.0001"),
+            (1e15, "1000000000000000.0"),
+            (1e16, "1.0e16"),
+            (1e300, "1.0e300"),
+            (-1e300, "-1.0e300"),
+            (1.5e300, "1.5e300"),
+            (0.00001, "1.0e-5"),
+            (2.5e-7, "2.5e-7"),
+            (5e-324, "5.0e-324"),
+        ] {
+            assert_eq!(float_text(value), written, "{value:?}");
+            let read: f64 = written.parse().unwrap();
+            assert_eq!(read.to_bits(), value.to_bits(), "`{written}` reads back");
+        }
     }
 }

@@ -220,13 +220,21 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // args, argc, counted) -> stream; corvid_stream_yield(item) -> 0.
     let stream_generate = declare_word_import("corvid_stream_generate", 4)?;
     let stream_yield = declare_word_import("corvid_stream_yield", 1)?;
+    // Stream fan-out: corvid_stream_split_by(stream, field_offset,
+    // key_layout, items_info, groups_info) -> list;
+    // corvid_stream_merge(streams, order, sort_kind, items_info, counted)
+    // -> stream; corvid_stream_sorted(stream, sort_kind, items_info,
+    // counted) -> stream. Each answers null when a source failed.
+    let stream_split_by = declare_word_import("corvid_stream_split_by", 5)?;
+    let stream_merge = declare_word_import("corvid_stream_merge", 5)?;
+    let stream_sorted = declare_word_import("corvid_stream_sorted", 4)?;
     // A built server's route runner:
     // corvid_route_select(table) -> route; corvid_route_path(plan, len,
     // typeinfos) -> value; corvid_route_query(...) -> value;
     // corvid_route_body(...) -> value;
     // corvid_route_streamed(stream, plan, len, typeinfos, counted) -> 0;
-    // corvid_route_answered(value, plan, len, typeinfos, page, page_status,
-    // error_status) -> 0.
+    // corvid_route_answered(value, plan, len, typeinfos, page, page_status)
+    // -> 0.
     let route_select = declare_word_import("corvid_route_select", 1)?;
     let route_path = declare_word_import("corvid_route_path", 3)?;
     let route_query = declare_word_import("corvid_route_query", 3)?;
@@ -236,18 +244,18 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let route_actor = declare_word_import("corvid_route_actor", 3)?;
     // corvid_action_check_caller(caller, plan, len, typeinfos, policy) -> 0.
     let action_check_caller = declare_word_import("corvid_action_check_caller", 5)?;
-    let route_answered = declare_word_import("corvid_route_answered", 7)?;
+    let route_answered = declare_word_import("corvid_route_answered", 6)?;
     // An action served by the route runner:
     // corvid_action_input(index, plan, len, typeinfos) -> value;
     // corvid_action_begin() -> 0;
-    // corvid_action_answered(value, plan, len, typeinfos, error_status) -> 0.
+    // corvid_action_answered(value, plan, len, typeinfos) -> 0.
     let action_input = declare_word_import("corvid_action_input", 4)?;
     let action_begin = declare_word_import("corvid_action_begin", 0)?;
     // corvid_route_hold_argument(value, plan, len, typeinfos) -> 0.
     let route_hold_argument = declare_word_import("corvid_route_hold_argument", 4)?;
     // corvid_route_join_waiting() -> 0, or answers and ends the run.
     let route_join_waiting = declare_word_import("corvid_route_join_waiting", 0)?;
-    let action_answered = declare_word_import("corvid_action_answered", 5)?;
+    let action_answered = declare_word_import("corvid_action_answered", 4)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
     for _ in 0..6 {
@@ -257,13 +265,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let json_decode_typed_id = module
         .declare_function("corvid_json_decode_typed", Linkage::Import, &json_decode_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare json_decode_typed: {e}"), Span::new(0, 0)))?;
-    // corvid_runtime_call(name, args, arg_count, plan, plan_len, typeinfos, payload) -> tag
     // corvid_runtime_call(name, args, count, plan, plan_len, typeinfos,
-    // payload, revealed, reversible) -> tag; `revealed` is null unless the
-    // tool takes a secret (native dispatch N3c); `reversible` is 1 when the
-    // tool's effects can all be undone, for a parallel arm's gate (NP-3b).
+    // payload, revealed, reversible, place, place_len) -> tag; `revealed`
+    // is null unless the tool takes a secret (native dispatch N3c);
+    // `reversible` is 1 when the tool's effects can all be undone, for a
+    // parallel arm's gate (NP-3b); `place` is the lines that show where the
+    // call is written, or null.
     let mut runtime_call_sig = module.make_signature();
-    for _ in 0..9 {
+    for _ in 0..11 {
         runtime_call_sig.params.push(AbiParam::new(I64));
     }
     runtime_call_sig.returns.push(AbiParam::new(I64));
@@ -620,6 +629,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let register_tables_id = module
         .declare_function("corvid_register_tables", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_tables: {e}"), Span::new(0, 0)))?;
+    // corvid_register_python_calls(specs, program, check_at_start)
+    let mut register_python_calls_sig = module.make_signature();
+    for _ in 0..3 {
+        register_python_calls_sig.params.push(AbiParam::new(I64));
+    }
+    let register_python_calls_id = module
+        .declare_function("corvid_register_python_calls", Linkage::Import, &register_python_calls_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_python_calls: {e}"), Span::new(0, 0)))?;
     let register_models_id = module
         .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
@@ -740,6 +757,16 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let float_arith_failed = module
         .declare_function("corvid_float_arith_failed", Linkage::Import, &float_failed_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_arith_failed: {e}"), Span::new(0, 0)))?;
+    // A `Float` a method cannot make an `Int`: the method, the value, the
+    // line, and whether a library holds it.
+    let mut float_to_int_sig = module.make_signature();
+    float_to_int_sig.params.push(AbiParam::new(I64));
+    float_to_int_sig.params.push(AbiParam::new(F64));
+    float_to_int_sig.params.push(AbiParam::new(I64));
+    float_to_int_sig.params.push(AbiParam::new(I64));
+    let float_to_int_failed = module
+        .declare_function("corvid_float_to_int_failed", Linkage::Import, &float_to_int_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_to_int_failed: {e}"), Span::new(0, 0)))?;
     // A tree of `Float` arithmetic whose one test failed: the tree as a
     // program, its leaves, and how many there are.
     let mut float_tree_sig = module.make_signature();
@@ -1047,8 +1074,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
 
     // The prompt bridge every native prompt call uses (B1b); its last
     // argument is 1 for a `with batch` prompt (batch requests BR-5a).
+    // Its seventh and eighth are the reply's schema and the name of the
+    // type it is read as, which a replay names when the type changes.
     let mut prompt_typed_sig = module.make_signature();
-    for _ in 0..14 {
+    for _ in 0..15 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
     // Then its resolved sampling: temperature, top_p (NaN for the
@@ -1096,6 +1125,15 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     prompt_typed_sig.params.push(AbiParam::new(F64));
     // Then whether the reply is a typed stream's whole answer.
     prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then the functions the model may call: the table and its rows.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    prompt_typed_sig.params.push(AbiParam::new(I64));
+    // Then where the call is written, which names its conversation in a
+    // durable job's journal as on the interpreter, and the lines that show
+    // it (null for none), for a failure nothing catches.
+    for _ in 0..4 {
+        prompt_typed_sig.params.push(AbiParam::new(I64));
+    }
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)
@@ -1114,9 +1152,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     stream_open_sig.params.push(AbiParam::new(I64));
     stream_open_sig.params.push(AbiParam::new(F64));
     stream_open_sig.params.push(AbiParam::new(F64));
-    // The cache prefix and the conversation, then a typed stream's schema
-    // and its item's plan.
-    for _ in 0..10 {
+    // The cache prefix and the conversation, then a typed stream's schema,
+    // the name of the type it is read as, and its item's plan.
+    for _ in 0..11 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
     stream_open_sig.returns.push(AbiParam::new(I64));
@@ -1312,6 +1350,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         job_succeeded,
         job_argument_without_form,
         stream_generate,
+        stream_split_by,
+        stream_merge,
+        stream_sorted,
         stream_yield,
         route_select,
         route_path,
@@ -1385,6 +1426,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         register_connectors: register_connectors_id,
         register_models: register_models_id,
         model_declarations: None,
+        register_python_calls: register_python_calls_id,
+        python_calls: None,
+        python_checked_at_start: true,
+        shown_program: String::new(),
         register_traces: register_traces_id,
         register_local_models: register_local_models_id,
         local_models_declaration: None,
@@ -1404,6 +1449,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         float_pow,
         float_rem,
         float_arith_failed,
+        float_to_int_failed,
         float_tree_failed,
         int_abs,
         int_pow,
@@ -1461,10 +1507,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         arith_held: Default::default(),
         float_tree_sum: Default::default(),
         line_starts: Vec::new(),
+        sources: None,
+        agent_sources: HashMap::new(),
+        current_agent: Default::default(),
         module_agents: Default::default(),
         action_policies: Default::default(),
         caller_params: Default::default(),
-        returned_error_statuses: Default::default(),
         action_check_caller,
         line_known: Default::default(),
         library_arithmetic_failed: library_arithmetic_failed_id,
@@ -1507,6 +1555,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         ir_prompts: HashMap::new(),
         prompt_pins: HashMap::new(),
         agent_borrow_sigs: HashMap::new(),
+        agent_function_values: HashMap::new(),
+        agent_reach: HashMap::new(),
+        function_value_names: std::cell::RefCell::new(Vec::new()),
+        function_names_table: std::cell::Cell::new(None),
         stack_maps: std::cell::RefCell::new(HashMap::new()),
     })
 }

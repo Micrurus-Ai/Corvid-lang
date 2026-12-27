@@ -1004,6 +1004,17 @@ impl Type {
         }
     }
 
+    /// Whether every value of this type is a value of `other` and every
+    /// value of `other` one of this: the two are one type, but for parts
+    /// the checker does not know (`List<Unknown>` from `[]` beside a
+    /// `List<Int>`). A name bound again inside a branch or a loop must keep
+    /// a type it holds the same values as, since code after the branch, or
+    /// the loop's next pass, may still find the earlier value
+    /// (`checker/branch_bindings.rs`).
+    pub fn holds_the_same_values_as(&self, other: &Type) -> bool {
+        self.is_assignable_to(other) && other.is_assignable_to(self)
+    }
+
     /// The narrowest type both `self` and `other` are assignable to,
     /// when there is one: the wider of the two, or, for conflicts with
     /// different cases (an `insert`'s beside a `delete`'s), a conflict

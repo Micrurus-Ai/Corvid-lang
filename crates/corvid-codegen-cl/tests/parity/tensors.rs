@@ -88,3 +88,35 @@ agent main() -> Tensor<Float64, [n]>:
         "a tensor dimension cannot be negative, but one is -1",
     );
 }
+
+/// A `Float` too large for a `Float32` stops both tiers, as `Float`
+/// arithmetic that overflows does; it never becomes an infinity. One too
+/// small rounds to `0.0`, as in other languages.
+#[test]
+fn a_float_past_the_largest_float32_stops_and_a_tiny_one_rounds_to_zero() {
+    assert_parity_stop(
+        r#"
+agent main() -> Tensor<Float32, [n]>:
+    big = 1e39
+    return Tensor.float32([1.0, big], [2])
+"#,
+        "Float overflow: `1e39` does not fit in a Float32 (the largest is 3.4028235e38)",
+    );
+    assert_parity_stop(
+        r#"
+agent main() -> Tensor<Float32, [n]>:
+    big = 0.0 - 1e39
+    return Tensor.float32([big], [1])
+"#,
+        "Float overflow: `-1e39` does not fit in a Float32 (the largest is 3.4028235e38)",
+    );
+    let out = assert_parity_text(
+        r#"
+agent main() -> String:
+    t = Tensor.float32([3.0e38, 1e-50, 0.0 - 3.0e38], [3])
+    values = t.to_list()
+    return (values[0] > 2.9e38).to_string() + "|" + values[1].to_string() + "|" + (values[2] < 0.0 - 2.9e38).to_string()
+"#,
+    );
+    assert_eq!(out, "true|0.0|true");
+}

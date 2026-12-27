@@ -609,32 +609,34 @@ impl<'ir> Interpreter<'ir> {
                 }
                 Ok(Flow::Normal)
             },
-            // Destructuring binding (slice 45n): evaluate once,
-            // bind every pattern binding transactionally through
-            // the 45i pattern machinery. The checker guarantees
-            // irrefutability, so a non-match here is a hard error
-            // (type confusion), not a silent skip.
-            IrStmt::Destructure {
-                pattern,
-                value,
-                span,
-            } => {
+            // Destructuring binding: evaluate the value once, then bind
+            // each name to its path of field reads, the same typed
+            // `bindings` native code reads. A read is `value.field`
+            // (`read_field`), so a field of a grounded record is bound
+            // grounded by the record's sources, as a field read is. Every
+            // read is made before any name is bound, so a name that is
+            // also read on a later path is not overwritten first. The
+            // checker holds the pattern to names, `_`, `name @ pattern`
+            // and record patterns of those, and checks every field, so a
+            // read here cannot fail on a program that checked.
+            IrStmt::Destructure { value, bindings, span } => {
                 let v = match self.eval_expr(value).await?.into_value() {
                     Ok(v) => v,
                     Err(v) => return Ok(Flow::Return(v)),
                 };
-                let mut binds = Vec::new();
-                if !crate::interp::pattern_matches(pattern, &v, &mut binds) {
-                    return Err(InterpError::new(
-                        InterpErrorKind::TypeMismatch {
-                            expected: "a value matching the destructuring pattern".into(),
-                            got: v.type_name(),
-                        },
-                        *span,
-                    ));
+                let mut bound = Vec::with_capacity(bindings.len());
+                for binding in bindings {
+                    let mut part = v.clone();
+                    for step in &binding.path {
+                        part = super::read_field(part, &step.field, *span)?;
+                    }
+                    bound.push((binding, part));
                 }
-                for (local_id, _, bound) in binds {
-                    self.env.bind(local_id, bound);
+                // Each name is bound as `name = value.path` binds it.
+                for (binding, part) in bound {
+                    self.env.bind(binding.local_id, part);
+                    self.local_names.insert(binding.local_id, binding.name.clone());
+                    self.stream_locals.remove(&binding.local_id);
                 }
                 Ok(Flow::Normal)
             },

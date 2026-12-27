@@ -9,7 +9,7 @@ use super::*;
 /// (docs/proposals/function-values-in-native-code.md): each counted
 /// argument is given, so the code behind the value releases it or passes
 /// it on; a counted result is given back; the value itself is lent.
-pub(super) fn signature(module: &ObjectModule, ty: &Type, span: Span) -> Result<Signature, CodegenError> {
+pub(in crate::lowering) fn signature(module: &ObjectModule, ty: &Type, span: Span) -> Result<Signature, CodegenError> {
     let Type::Function { params, ret, .. } = ty else {
         return Err(CodegenError::cranelift("a function value's type is not a function type", span));
     };
@@ -43,6 +43,25 @@ pub(super) fn create(
     let func = module
         .declare_anonymous_function(&sig)
         .map_err(|e| CodegenError::cranelift(e.to_string(), expr.span))?;
+    // What this value's parameters are called, by its code, as the
+    // interpreter's value remembers them: a lambda's as written, a named
+    // function's as declared. With them, its source and what it reaches
+    // (`corvid_ir::function_identity`) and whether it
+    // captures a value, which name it in a durable job as the interpreter
+    // names it: a capture is a local the lambda reads and does not bind
+    // (`corvid_ir::free_locals`), the rule the interpreter asks too.
+    let known = match &expr.kind {
+        IrExprKind::Lambda { params, source_hash, .. } => Some(crate::lowering::runtime::FunctionValueName {
+            names: params.iter().map(|param| param.name.clone()).collect(),
+            source: corvid_ir::function_identity(source_hash.as_deref(), expr, &|id| runtime.agent_reach.get(&id).cloned()),
+            captures: !corvid_ir::free_locals(expr).is_empty(),
+        }),
+        IrExprKind::Decl { def_id, .. } => runtime.agent_function_values.get(def_id).cloned(),
+        _ => None,
+    };
+    if let Some(known) = known {
+        runtime.function_value_names.borrow_mut().push((func, known));
+    }
     let mut ctx = Context::new();
     ctx.func = Function::with_name_signature(UserFuncName::user(0, func.as_u32()), sig);
     let mut builder_ctx = FunctionBuilderContext::new();
@@ -76,7 +95,7 @@ pub(super) fn create(
             }
             inner.inst_results(call).first().copied()
         }
-        IrExprKind::Lambda { params, body } => {
+        IrExprKind::Lambda { params, body, .. } => {
             // A lambda's body is a round of a calc rule that reaches it,
             // as on the interpreter (`rule_rounds`).
             if runtime.rules.counting.get() != crate::rule_rounds::Counting::Not {

@@ -297,6 +297,13 @@ impl<'ir> Interpreter<'ir> {
         for declaration in corvid_runtime::model_declarations::model_declarations(ir) {
             runtime.register_model_declaration(&declaration);
         }
+        // The Python functions the program imports, reached through
+        // `call_tool` by their `python:` names, as a built program reaches
+        // them. Installing them here covers every command that runs a
+        // program, whatever runtime it built.
+        if ir.tools.iter().any(|tool| tool.python.is_some()) {
+            runtime.install_python_calls(corvid_runtime::python_calls::python_calls_from_ir(ir));
+        }
         let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|t| (t.id, t)).collect();
         let tools_by_id: HashMap<DefId, &IrTool> = ir.tools.iter().map(|t| (t.id, t)).collect();
         let prompts_by_id: HashMap<DefId, &IrPrompt> =
@@ -1127,7 +1134,7 @@ impl<'ir> Interpreter<'ir> {
             // Lambda (slice 45j): evaluate to a closure that
             // snapshots the visible environment BY VALUE. Values
             // clone; heap cells share.
-            IrExprKind::Lambda { params, body } => {
+            IrExprKind::Lambda { params, body, source_hash } => {
                 Ok(ExprFlow::Value(Value::Closure(ClosureValue::new(
                     params
                         .iter()
@@ -1135,6 +1142,7 @@ impl<'ir> Interpreter<'ir> {
                         .collect(),
                     (**body).clone(),
                     self.env.entries_snapshot(),
+                    source_hash.clone(),
                 ))))
             },
 
@@ -1165,7 +1173,7 @@ impl<'ir> Interpreter<'ir> {
                     span: expr.span,
                 };
                 let params = f.params.iter().map(|p| (p.local_id, p.name.clone())).collect();
-                Ok(ExprFlow::Value(Value::Closure(ClosureValue::forwarding(params, call))))
+                Ok(ExprFlow::Value(Value::Closure(ClosureValue::forwarding(params, call, f.source_hash.clone()))))
             },
             IrExprKind::Decl { .. } => Err(InterpError::new(
                 InterpErrorKind::NotImplemented(
@@ -2509,22 +2517,10 @@ impl<'ir> Interpreter<'ir> {
                     let revealed =
                         secret_tools::revealed_arguments(tool, &json_args, &arg_values, &self.types_by_id, span)?;
                     echo_scrub = revealed.clone();
-                    let outcome = if let Some(python) = &tool.python {
-                        let call = corvid_runtime::ImportedPython {
-                            module: &python.module,
-                            member: &python.member,
-                            file: python.file.as_deref(),
-                            effects: &tool.effect_names,
-                            returns: match result_decode_ty {
-                                Type::Result(_, error) if **error == Type::String => corvid_runtime::PythonReturns::ResultWithText,
-                                Type::Result(..) => corvid_runtime::PythonReturns::Result,
-                                _ => corvid_runtime::PythonReturns::Value,
-                            },
-                        };
-                        self.runtime
-                            .call_imported_python(call, json_args, revealed)
-                            .await
-                    } else if let Some(revealed) = revealed {
+                    // An imported Python function is reached by its
+                    // `python:` name, through the spec `new` installed:
+                    // the path a built program takes too.
+                    let outcome = if let Some(revealed) = revealed {
                         self.runtime.call_tool_revealing_secrets(callee_name, json_args, revealed).await
                     } else {
                         self.runtime.call_tool(callee_name, json_args).await

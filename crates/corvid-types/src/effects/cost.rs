@@ -27,7 +27,7 @@ mod model_calls;
 mod query;
 mod render;
 pub use model_calls::{
-    cost_bound, prompt_calls, CallModel, CostBound, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
+    cost_bound, plan_bound, prompt_calls, CallModel, CostBound, CostPlan, PlanKind, PlanStep, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
 pub use query::{cost_path_for_dimension, numeric_constraint_value};
 pub use render::{format_numeric_dimension, render_cost_tree};

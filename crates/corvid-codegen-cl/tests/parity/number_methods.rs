@@ -44,7 +44,7 @@ fn each_method_that_can_stop_stops_both_engines_with_one_sentence() {
     assert_parity_stop("agent main() -> Int:\n    base = 2\n    return base.pow(64)\n", "pow() overflows: 2^64 does not fit in Int");
     assert_parity_stop(
         "agent main() -> Float:\n    x = 0.0 - 4.0\n    return x.sqrt()\n",
-        "sqrt() of a negative number (-4) — a silent NaN would poison downstream arithmetic",
+        "sqrt() of a negative number (-4.0) — a silent NaN would poison downstream arithmetic",
     );
     // `pow` on a `Float` with no finite answer: it was NaN or an infinity.
     assert_parity_stop(
@@ -59,4 +59,28 @@ fn each_method_that_can_stop_stops_both_engines_with_one_sentence() {
         "agent main() -> Float:\n    ten = 10.0\n    return ten.pow(400.0)\n",
         "pow() overflows: `10.0.pow(400.0)` does not fit in a Float",
     );
+}
+
+/// Each way a `Float` becomes an `Int` stops both engines with one
+/// sentence on a value past the `Int` range, an arithmetic error on both,
+/// naming the call and the value it was made on. The interpreter once
+/// called it a type mismatch and wrote the value's 301 digits; native code
+/// said "expected a finite Float within Int range", and then the shared
+/// sentence with no call or value.
+#[test]
+fn a_float_past_the_int_range_stops_every_conversion_naming_the_call() {
+    use corvid_runtime::number_methods::{float_to_int_failure, FloatToInt, FLOAT_TO_INT_FAILURE};
+    assert_eq!(FLOAT_TO_INT_FAILURE, "a Float outside the Int range, or not a finite number, cannot become an Int");
+    for (source, value, method) in [
+        ("1e300", 1e300, FloatToInt::Truncated),
+        ("1e300", 1e300, FloatToInt::Floor),
+        ("0.0 - 1e300", -1e300, FloatToInt::Ceil),
+        ("9223372036854775808.0", 9223372036854775808.0, FloatToInt::Round),
+    ] {
+        let src = format!("agent main() -> Int:\n    big = {source}\n    return big.{}()\n", method.name());
+        let sentence = float_to_int_failure(method, value);
+        assert!(sentence.contains(method.name()), "{sentence}");
+        super::scalar_harness::assert_parity_trap(&src, &sentence);
+    }
+    assert_eq!(float_to_int_failure(FloatToInt::Ceil, -1e300), format!("`(-1.0e300).ceil()`: {FLOAT_TO_INT_FAILURE}"));
 }

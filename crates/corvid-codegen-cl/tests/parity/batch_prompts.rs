@@ -4,7 +4,7 @@
 //! from a durable job builds natively for everything else.
 
 use super::{ir_of, test_tools_lib_path};
-use corvid_codegen_cl::build_native_to_disk;
+use super::build_native_to_disk;
 use corvid_runtime::{ProgrammaticApprover, Runtime};
 use std::sync::Arc;
 

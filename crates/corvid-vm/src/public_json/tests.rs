@@ -31,11 +31,11 @@ impl Fixture {
             name: "Outcome".into(),
             fields: Vec::new(),
             variants: vec![
-                IrEnumVariant { name: "Saved".into(), fields: vec![field("shelf", Type::Int)], span: Span::new(0, 0) },
+                IrEnumVariant { name: "Saved".into(), fields: vec![field("shelf", Type::Int)], status: None, span: Span::new(0, 0) },
                 IrEnumVariant {
                     name: "Changed".into(),
                     fields: vec![field("shelf", Type::Int), field("title", Type::String)],
-                    span: Span::new(0, 0),
+                    status: None, span: Span::new(0, 0),
                 },
             ],
             span: Span::new(0, 0),

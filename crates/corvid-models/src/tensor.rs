@@ -49,8 +49,9 @@ impl TensorValue {
     /// of `element` from the items as Corvid holds them and the sizes as
     /// written. The one implementation of the constructors' rules, for the
     /// interpreter and native code alike: a negative size is refused, a
-    /// `Float` narrows to `Float32` as written, and an `Int` beyond `Int32`
-    /// is refused, never wrapped.
+    /// `Float` narrows to the nearest `Float32` and one past its range is
+    /// refused ([`float32_of`]), and an `Int` beyond `Int32` is refused,
+    /// never wrapped.
     pub fn build(element: ElementType, items: TensorItems, shape: &[i64]) -> Result<Self, String> {
         let shape = shape
             .iter()
@@ -58,7 +59,7 @@ impl TensorValue {
             .collect::<Result<Vec<_>, _>>()?;
         let wrong = |want: ElementType, held: &str| format!("a tensor of {} holds a `{held}`", want.name());
         let data = match (element, items) {
-            (ElementType::Float32, TensorItems::Floats(v)) => TensorData::Float32(v.into_iter().map(|x| x as f32).collect()),
+            (ElementType::Float32, TensorItems::Floats(v)) => TensorData::Float32(v.into_iter().map(float32_of).collect::<Result<_, _>>()?),
             (ElementType::Float32, TensorItems::Ints(v)) => TensorData::Float32(v.into_iter().map(|n| n as f32).collect()),
             (ElementType::Float64, TensorItems::Floats(v)) => TensorData::Float64(v),
             (ElementType::Float64, TensorItems::Ints(v)) => TensorData::Float64(v.into_iter().map(|n| n as f64).collect()),
@@ -147,7 +148,7 @@ impl TensorValue {
                 // a number past its range is refused, never made infinite.
                 items
                     .iter()
-                    .map(|x| x.as_f64().map(|x| x as f32).filter(|x| x.is_finite()).ok_or_else(bad))
+                    .map(|x| float32_of(x.as_f64().ok_or_else(bad)?))
                     .collect::<Result<_, _>>()?,
             ),
             "Float64" => TensorData::Float64(items.iter().map(|x| x.as_f64().ok_or_else(bad)).collect::<Result<_, _>>()?),
@@ -217,9 +218,47 @@ impl TensorData {
     }
 }
 
+/// A `Float` as a `Float32`: the nearest `Float32`, or the words a run
+/// stops with when the value is too large in magnitude for one. The one
+/// way a `Float` becomes a `Float32`, for `Tensor.float32` on both engines,
+/// a tensor read back from a trace and a model's or an embedding service's
+/// numbers alike.
+///
+/// A `Float` is always finite, and so is every `Float32` Corvid holds: a
+/// value that rounds past the largest `Float32` is refused, as `Float`
+/// arithmetic that overflows is (`corvid_ast::float_arith`), never made an
+/// infinity. A value too small for a `Float32` rounds to the nearest one,
+/// a subnormal or `0.0`, as in other languages.
+pub fn float32_of(value: f64) -> Result<f32, String> {
+    let narrowed = value as f32;
+    if narrowed.is_finite() {
+        Ok(narrowed)
+    } else if value.is_finite() {
+        Err(format!("Float overflow: `{value:?}` does not fit in a Float32 (the largest is {:?})", f32::MAX))
+    } else {
+        Err(format!("a Float that is not a finite number: `{value:?}`"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_float_past_the_largest_float32_is_refused_and_a_tiny_one_rounds() {
+        assert_eq!(float32_of(3.0e38), Ok(3.0e38_f32));
+        assert_eq!(float32_of(-3.0e38), Ok(-3.0e38_f32));
+        assert_eq!(float32_of(f64::from(f32::MAX)), Ok(f32::MAX));
+        assert_eq!(float32_of(1e39), Err("Float overflow: `1e39` does not fit in a Float32 (the largest is 3.4028235e38)".to_string()));
+        assert_eq!(float32_of(-1e39), Err("Float overflow: `-1e39` does not fit in a Float32 (the largest is 3.4028235e38)".to_string()));
+        assert_eq!(float32_of(1e-50), Ok(0.0));
+        assert_eq!(float32_of(1e-40), Ok(1e-40_f32), "a subnormal Float32 is kept");
+        assert!(float32_of(f64::NAN).is_err());
+        let err = TensorValue::build(ElementType::Float32, TensorItems::Floats(vec![1.0, 1e39]), &[2]).unwrap_err();
+        assert!(err.starts_with("Float overflow: `1e39`"), "{err}");
+        let traced = serde_json::json!({ "element": "Float32", "shape": [1], "data": [1e39] });
+        assert!(TensorValue::from_json(&traced).unwrap_err().starts_with("Float overflow"));
+    }
 
     /// The constructors' rules, shared by the interpreter and native code.
     #[test]

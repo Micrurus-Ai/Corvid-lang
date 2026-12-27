@@ -81,11 +81,6 @@ pub struct ResolvedModule {
     /// cannot accidentally leak a private binding by forgetting to
     /// check visibility on the consumer side.
     pub exports: HashMap<String, DeclExport>,
-    /// Stable semantic summary of the public boundary. This is
-    /// computed by the driver after parsing/resolution because it
-    /// needs type/effect analysis, but it lives here so every
-    /// downstream consumer sees the same module contract.
-    pub semantic_summary: ModuleSemanticSummary,
     /// This module's own Corvid imports, so a call it makes into another
     /// module can be followed (the cost analysis behind `@budget` follows
     /// it). Built by the function that builds the root file's maps.
@@ -110,7 +105,10 @@ pub struct ModuleImports {
 
 /// Public semantic contract for one imported module. The summary is
 /// intentionally export-keyed and serializable so CLI/reporting tools
-/// can show the same facts the checker uses for import requirements.
+/// and the package registry can show the same facts the checker uses for
+/// import requirements. The driver builds it after the module is checked,
+/// from the checker's own analysis of what each agent reaches (through
+/// methods and further imports), never at load time.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModuleSemanticSummary {
     pub exports: BTreeMap<String, ExportSemanticSummary>,
@@ -442,6 +440,14 @@ pub fn remote_import_path(url: &str) -> PathBuf {
     PathBuf::from(format!("<remote:{}>", corvid_hex::encode(url.as_bytes())))
 }
 
+/// The URL a [`remote_import_path`] key stands for, or `None` for any
+/// other path. A remote module checked on its own resolves its imports
+/// against this URL, as the loader did when it fetched it.
+pub fn remote_import_url(path: &Path) -> Option<String> {
+    let hex = path.to_str()?.strip_prefix("<remote:")?.strip_suffix('>')?;
+    String::from_utf8(corvid_hex::decode(hex).ok()?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,6 +495,13 @@ mod tests {
         let other = remote_import_path("https://example.com/other.cor");
         assert_eq!(first, second);
         assert_ne!(first, other);
+    }
+
+    #[test]
+    fn a_remote_import_key_gives_back_its_url() {
+        let url = "https://example.com/pkg/helpers.cor";
+        assert_eq!(remote_import_url(&remote_import_path(url)).as_deref(), Some(url));
+        assert_eq!(remote_import_url(Path::new("/proj/src/main.cor")), None);
     }
 
     #[test]

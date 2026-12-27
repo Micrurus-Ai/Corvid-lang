@@ -539,6 +539,7 @@ mod tests {
         let lineage = lineage_from_trace(&[
             started(0),
             TraceEvent::LlmCall {
+                output_type: None,
                 ts_ms: 1,
                 run_id: RUN.into(),
                 prompt: "draft".into(),
@@ -547,6 +548,7 @@ mod tests {
                 rendered: None,
                 args: vec![],
                 sampling: None,
+                output_schema: None,
             },
             TraceEvent::LlmResult {
                 ts_ms: 9,
@@ -585,6 +587,7 @@ mod tests {
     #[test]
     fn a_prompt_carries_the_usage_recorded_for_it() {
         let call = |ts_ms| TraceEvent::LlmCall {
+            output_type: None,
             ts_ms,
             run_id: RUN.into(),
             prompt: "draft".into(),
@@ -593,6 +596,7 @@ mod tests {
             rendered: None,
             args: vec![],
             sampling: None,
+            output_schema: None,
         };
         // On a fallback the runtime records the fallback model on the
         // result and on the usage, as here.

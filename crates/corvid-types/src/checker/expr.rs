@@ -199,10 +199,15 @@ impl<'a> Checker<'a> {
                 if let Some(keyword) = deprecated_fn {
                     self.warnings.push(crate::errors::TypeWarning::new(crate::errors::TypeWarningKind::LambdaKeywordDeprecated, *keyword));
                 }
-                self.check_lambda(params, body, *span, expected)
+                // Its body runs later or never (`value_before_read.rs`).
+                use super::value_before_read::Gap;
+                self.flow_may_not_run(Gap::MayNotRun("the lambda's body"), |c| c.check_lambda(params, body, *span, expected))
             }
             Expr::ParallelFor { var, iterable, limit, body, .. } => {
-                self.check_parallel_for(var, iterable, limit, body, expected)
+                use super::value_before_read::Gap;
+                self.flow_may_not_run(Gap::MayNotRun("the `parallel for` body"), |c| {
+                    c.check_parallel_for(var, iterable, limit, body, expected)
+                })
             }
             Expr::StructLiteral {
                 name,
@@ -330,7 +335,10 @@ impl<'a> Checker<'a> {
                 arms,
                 else_body,
                 ..
-            } => self.check_replay_expr(trace, arms, else_body),
+            } => {
+                use super::value_before_read::Gap;
+                self.flow_may_not_run(Gap::MayNotRun("one arm of the `replay`"), |c| c.check_replay_expr(trace, arms, else_body))
+            }
         };
         self.types.insert(e.span(), ty.clone());
         ty
@@ -344,7 +352,7 @@ impl<'a> Checker<'a> {
             return Type::Unknown;
         };
         match binding {
-            Binding::Local(lid) => self.local_types.get(lid).cloned().unwrap_or(Type::Unknown),
+            Binding::Local(lid) => self.read_local(*lid, &id.name, id.span),
             Binding::Decl(def_id) => self.type_of_decl(*def_id, id),
             Binding::BuiltIn(b) => match b {
                 BuiltIn::Int

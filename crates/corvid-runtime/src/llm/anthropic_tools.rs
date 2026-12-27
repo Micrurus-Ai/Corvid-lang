@@ -13,6 +13,8 @@
 //! - an assistant turn with calls becomes `text` and `tool_use` blocks;
 //! - consecutive results become one user message of `tool_result` blocks,
 //!   since Anthropic's roles alternate;
+//! - a `with repair N` retry's user message, saying what refused the answer
+//!   before it, becomes a user message of one `text` block;
 //! - an answer's `tool_use` blocks become `tool_calls`, each call's input
 //!   written as the JSON text the chat-completions shape carries.
 
@@ -63,6 +65,12 @@ pub(super) fn history(turn: &ToolTurn) -> Result<Vec<Value>, RuntimeError> {
                     }
                     _ => messages.push(json!({ "role": "user", "content": [result] })),
                 }
+            }
+            // A `with repair N` retry's turn: what refused the answer before
+            // it (`prompt_functions::converse_again`).
+            Some("user") => {
+                let text = entry["content"].as_str().ok_or_else(|| failed("a function-calling turn's user message holds no text".into()))?;
+                messages.push(json!({ "role": "user", "content": [{ "type": "text", "text": text }] }));
             }
             other => return Err(failed(format!("a function-calling turn's history holds a `{}` message", other.unwrap_or("unnamed")))),
         }
@@ -148,6 +156,20 @@ mod tests {
         assert_eq!(arguments, json!({"order": "7"}));
         assert_eq!(message["content"], "Let me look.");
         assert!(tool_call_message(&json!({"content": [{"type": "text", "text": "Done."}]})).is_none(), "a text answer has no calls");
+    }
+
+    /// A retry's turns, the refused answer and what refused it, follow the
+    /// results as an assistant message and a user message, so the roles
+    /// still alternate.
+    #[test]
+    fn a_retrys_turns_follow_the_results_in_alternating_roles() {
+        let mut turn = turn();
+        turn.history.push(json!({"role": "assistant", "content": "draft"}));
+        turn.history.push(json!({"role": "user", "content": "A judge refused it: too vague\nRespond again, with an answer the judge will accept."}));
+        let messages = history(&turn).unwrap();
+        assert_eq!(messages.iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["assistant", "user", "assistant", "user"]);
+        assert_eq!(messages[2], json!({"role": "assistant", "content": [{"type": "text", "text": "draft"}]}));
+        assert_eq!(messages[3]["content"][0]["text"], "A judge refused it: too vague\nRespond again, with an answer the judge will accept.");
     }
 
     /// The round trip the interpreter makes: Anthropic's answer, read as

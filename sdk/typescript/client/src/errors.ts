@@ -1,10 +1,10 @@
 // Typed errors for a Corvid application (slice 51l).
 //
-// A Corvid backend describes its error enums with `@status` codes
-// (slice 51e), so the client surfaces failures as a structured
-// `CorvidError` carrying the HTTP status and the parsed body. Generated
-// code narrows on `error.body.tag` against the discriminated-union type
-// for exhaustive handling.
+// An error a route or an action returns from its declared `Result` is
+// not thrown: the generated call resolves to that `Err`, typed, and the
+// caller matches on it. A `CorvidError` is every other refusal: input
+// that does not fit, a caller who may not, a failure. It carries the HTTP
+// status and the parsed body.
 
 export class CorvidError extends Error {
   /**

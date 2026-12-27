@@ -291,7 +291,6 @@ public agent pay(account: Account) -> Nothing:
         "./flow",
         "flow",
         flow,
-        corvid_resolve::ModuleSemanticSummary::default(),
         &[("pay", "pay")],
     );
     let checked = super::check_with_modules(

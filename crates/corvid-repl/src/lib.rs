@@ -2076,6 +2076,24 @@ fn collect_turn_locals(
                     }
                 }
             }
+            // Each name a destructuring statement binds, with the type
+            // the checker gave it, as a plain binding is kept.
+            IrStmt::Destructure { bindings, .. } => {
+                for binding in bindings {
+                    if Some(binding.name.as_str()) == result_name || !seen_names.insert(binding.name.clone()) {
+                        continue;
+                    }
+                    if let Some(value) = env.lookup(binding.local_id) {
+                        committed.push(StoredLocal {
+                            name: binding.name.clone(),
+                            ty: binding.ty.clone(),
+                            ty_source: String::new(),
+                            value,
+                            source: None,
+                        });
+                    }
+                }
+            }
             IrStmt::If {
                 then_block,
                 else_block,
@@ -2175,19 +2193,42 @@ mod tests {
 
     #[test]
     fn persists_values_across_turns() {
-        let input = Cursor::new(
-            "\
-type Point:\n\
-    x: Int\n\
-    y: Int\n\
-\n\
-p = Point(1, 2)\n\
-p.x\n",
-        );
+        // Each line is its own literal: a `\` line continuation would eat
+        // the field lines' indentation, and the type would not declare.
+        let input = Cursor::new(concat!(
+            "type Point:\n",
+            "    x: Int\n",
+            "    y: Int\n",
+            "\n",
+            "p = Point(17, 2)\n",
+            "p.x\n",
+        ));
         let mut output = Vec::new();
         Repl::run(input, &mut output).expect("repl run succeeds");
         let text = String::from_utf8(output).expect("valid utf8");
-        assert!(text.contains("2"), "missing expression result in: {text}");
+        assert!(text.contains("17"), "missing expression result in: {text}");
+        assert!(!text.to_lowercase().contains("error"), "no error: {text}");
+    }
+
+    /// The names a destructuring turn binds are kept for the turns after
+    /// it, as a plain binding's are, renamed ones under their new name.
+    /// They were once dropped at the end of the turn, so the next line
+    /// could not find them.
+    #[test]
+    fn destructured_names_persist_across_turns() {
+        let input = Cursor::new(concat!(
+            "type Point:\n",
+            "    x: Int\n",
+            "    y: Int\n",
+            "\n",
+            "Point { x, y: down } = Point(40, 2)\n",
+            "x + down\n",
+        ));
+        let mut output = Vec::new();
+        Repl::run(input, &mut output).expect("repl run succeeds");
+        let text = String::from_utf8(output).expect("valid utf8");
+        assert!(text.contains("42"), "the destructured names reach the next turn: {text}");
+        assert!(!text.to_lowercase().contains("error"), "no error: {text}");
     }
 
     /// `:quit`, `:q` and `:exit` leave the REPL outside a replay; they once
@@ -2343,6 +2384,35 @@ p.x\n",
         assert!(text.contains("undefined name"), "{text}");
         assert!(text.trim_end().ends_with('1'), "{text}");
         assert!(!repl.session.text_with(None).contains("fn two"));
+    }
+
+    /// Inside one turn (one statement, which may hold a block) a name has
+    /// a value before it is read, as in a file.
+    #[test]
+    fn a_turn_reading_a_name_an_if_may_not_bind_is_refused() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("flag = false", &mut output, false).unwrap();
+        repl.process_source("for n in [1, 2]:\n    if flag:\n        y = n\n    z = y + 1\n", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(repl.failed_turns.get(), 1, "{text}");
+        assert!(text.contains("`y` may have no value here"), "{text}");
+        assert!(text.contains("<input>:4:9"), "the read is shown at the turn's own line: {text}");
+    }
+
+    /// Across turns only a name that holds a value is kept: a skipped `if`
+    /// leaves none, and a later turn is told the name is not declared.
+    #[test]
+    fn a_name_a_skipped_if_would_have_bound_is_not_kept_for_later_turns() {
+        let mut repl = Repl::new().expect("repl init");
+        let mut output = Vec::new();
+        repl.process_source("flag = false", &mut output, false).unwrap();
+        repl.process_source("if flag:\n    y = 1\n", &mut output, false).unwrap();
+        assert_eq!(repl.failed_turns.get(), 0, "{}", String::from_utf8_lossy(&output));
+        repl.process_source("y", &mut output, false).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        assert_eq!(repl.failed_turns.get(), 1, "{text}");
+        assert!(text.contains("undefined name"), "{text}");
     }
 
     #[test]

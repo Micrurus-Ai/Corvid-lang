@@ -180,6 +180,13 @@ pub fn collect_list_element_types(ir: &IrFile) -> Vec<Type> {
                 }
                 visit(ret, seen, order);
             }
+            // A stream a fan-out makes holds its items in a list
+            // (`stream_fan_out`), a list type the program never writes.
+            Type::Stream(_) => {
+                if let Some(item) = crate::native_stream_item(ty) {
+                    visit(&Type::List(Box::new(item.clone())), seen, order);
+                }
+            }
             _ => {}
         }
     }

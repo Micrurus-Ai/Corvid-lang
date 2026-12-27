@@ -1,9 +1,8 @@
-use crate::conv::value_to_json;
 use crate::errors::{InterpError, InterpErrorKind};
-use crate::value::{ListValue, StreamChunk, StreamValue, Value};
+use crate::value::{ListValue, MapKey, StreamChunk, StreamValue, Value};
 use corvid_ast::{BackpressurePolicy, Span};
 use corvid_ir::StreamMergePolicy;
-use std::collections::BTreeMap;
+use indexmap::IndexMap;
 
 pub(super) async fn split_by(
     value: Value,
@@ -15,20 +14,18 @@ pub(super) async fn split_by(
     };
 
     let backpressure = stream.backpressure().clone();
-    let mut order = Vec::new();
-    let mut groups: BTreeMap<String, Vec<StreamChunk>> = BTreeMap::new();
+    // Groups in the order their first element arrived, keyed by the
+    // field's value under Corvid's `==` (the map key's rule), never by a
+    // text of it: `0.0` and `-0.0` are one group, as `==` says.
+    let mut groups: IndexMap<MapKey, Vec<StreamChunk>> = IndexMap::new();
     while let Some(item) = stream.next_chunk().await {
         let chunk = item?;
         let group_key = group_key(&chunk.value, key, span)?;
-        if !groups.contains_key(&group_key) {
-            order.push(group_key.clone());
-        }
-        groups.entry(group_key).or_default().push(chunk);
+        groups.entry(MapKey::stored(group_key)).or_default().push(chunk);
     }
 
-    let mut out = Vec::with_capacity(order.len());
-    for group_key in order {
-        let chunks = groups.remove(&group_key).unwrap_or_default();
+    let mut out = Vec::with_capacity(groups.len());
+    for (_, chunks) in groups {
         out.push(Value::Stream(stream_from_chunks(chunks, backpressure.clone()).await));
     }
     Ok(Value::List(ListValue::new(out)))
@@ -174,7 +171,8 @@ fn compose_backpressure(
     }
 }
 
-fn group_key(value: &Value, key: &str, span: Span) -> Result<String, InterpError> {
+/// The value of the field an element is grouped by.
+fn group_key(value: &Value, key: &str, span: Span) -> Result<Value, InterpError> {
     let Value::Struct(struct_value) = value else {
         return Err(type_mismatch("struct stream element", value.type_name(), span));
     };
@@ -187,21 +185,13 @@ fn group_key(value: &Value, key: &str, span: Span) -> Result<String, InterpError
             span,
         )
     })?;
-    Ok(match field {
-        Value::String(value) => value.to_string(),
-        Value::Int(value) => value.to_string(),
-        Value::Float(value) => value.to_string(),
-        Value::Bool(value) => value.to_string(),
-        other => value_to_json(&other).to_string(),
-    })
+    Ok(field)
 }
 
+/// Sorts by the order `list.sort()` uses, never by a text of the values
+/// (which put `10` before `9`). A stable sort, as a list's is.
 fn sort_chunks(chunks: &mut [StreamChunk]) {
-    chunks.sort_by(|left, right| {
-        value_to_json(&left.value)
-            .to_string()
-            .cmp(&value_to_json(&right.value).to_string())
-    });
+    chunks.sort_by(|left, right| super::expr::sort_order(&left.value, &right.value));
 }
 
 fn type_mismatch(expected: impl Into<String>, got: impl Into<String>, span: Span) -> InterpError {

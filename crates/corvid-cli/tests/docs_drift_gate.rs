@@ -177,6 +177,14 @@ fn every_corvid_block_in_guides_compiles_clean() {
     assert!(scaffold.status.success(), "{scaffold:?}");
     let project = temp.path().join("guide");
     fs::create_dir_all(project.join("src/examples")).expect("create example module directory");
+    // The guides show the module `corvid add mcp github` writes, which only
+    // exists in a project whose `corvid.toml` declares that server (E0290
+    // refuses a call to a server the project does not declare). Declare it
+    // here as `corvid add mcp` would; nothing is ever started or called.
+    let config = project.join("corvid.toml");
+    let mut declared = fs::read_to_string(&config).unwrap_or_default();
+    declared.push_str("\n[mcp.servers.github]\nurl = \"http://127.0.0.1:9/github\"\n");
+    fs::write(&config, declared).expect("declare the guides' MCP server");
 
     let mut failures: Vec<String> = Vec::new();
     for block in &blocks {

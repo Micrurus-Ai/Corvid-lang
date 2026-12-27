@@ -54,6 +54,32 @@ fn carried_mcp_servers() -> Result<std::collections::HashMap<String, crate::mcp:
     Ok(declared.map(|config| crate::mcp::servers_from_config(&config.mcp)).unwrap_or_default())
 }
 
+/// The `[io] root` the configuration a built program carries declares,
+/// anchored at that file's folder, or `CORVID_IO_ROOT`, by the rule
+/// `corvid run` follows (`IoToolPolicy::from_environment_or_config`). No
+/// file and no variable means every file call fails closed; a file that
+/// cannot be read stops the program, by name.
+fn carried_io_policy(config: Option<PathBuf>) -> Result<crate::io::IoToolPolicy, String> {
+    let Some(config) = config.filter(|path| path.is_file()) else {
+        return Ok(crate::io::IoToolPolicy::from_environment_or_config(None));
+    };
+    let declared = corvid_types::CorvidConfig::load_from_path(&config)
+        .map_err(|error| format!("corvid: `{}` cannot be read: {error}", config.display()))?;
+    let root = declared.as_ref().and_then(|declared| declared.io.root.as_deref());
+    Ok(crate::io::IoToolPolicy::from_environment_or_config(Some((config.as_path(), root))))
+}
+
+/// The certificate authorities `[http] trust` names in the configuration
+/// `config`, read from that file's directory, as `corvid run` reads them
+/// from the project's. No configuration means the built-in roots only; a
+/// named file that cannot be used stops the program, by name.
+fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_trust::HttpTrust, String> {
+    match config {
+        Some(config) => crate::http_trust::HttpTrust::from_config_file(&config).map_err(|refusal| format!("corvid: {refusal}")),
+        None => Ok(crate::http_trust::HttpTrust::built_in_only()),
+    }
+}
+
 /// The runtime a native executable runs on, or the configuration it
 /// refuses, as the line the binary prints before it stops.
 pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
@@ -71,6 +97,8 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
         b = b.model_catalog_file(dir.join("corvid.toml"));
     }
     b = b.mcp_servers(carried_mcp_servers()?);
+    b = b.http_trust(carried_http_trust(crate::llm::answer_source::carried_config())?);
+    b = b.io_policy(carried_io_policy(crate::llm::answer_source::carried_config())?);
 
     // Approver: interactive stdin by default; programmatic-yes if the
     // user has opted into auto-approve (useful for batch / CI runs).
@@ -158,7 +186,8 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     }
 
     b = install_connectors(b)?;
-    let runtime = with_model_declarations(refuse_unread_catalog(b.build())?);
+    b = install_python_calls(b);
+    let runtime = check_python(with_model_declarations(refuse_unread_catalog(b.build())?))?;
     // The local embedding models the program imports (NL-3b).
     super::model_exports::register_opened_embedders(&runtime);
     // The program's own tools, from the library a worker names (worker
@@ -195,6 +224,53 @@ static REGISTERED_CONNECTORS: std::sync::OnceLock<String> = std::sync::OnceLock:
 pub unsafe extern "C" fn corvid_register_connectors(specs: crate::abi::CorvidString) {
     let text = unsafe { specs.as_str() }.to_string();
     let _ = REGISTERED_CONNECTORS.set(text);
+}
+
+/// The Python calls the compiled program embeds, the root file a refusal
+/// names, and whether this program checks its Python at start.
+static REGISTERED_PYTHON_CALLS: std::sync::OnceLock<(String, String, bool)> = std::sync::OnceLock::new();
+
+/// Install the Python calls a native program embeds, before its runtime
+/// is built. A built program and a job runner check at start that this
+/// machine has what the calls need; a route runner runs once per request,
+/// and its server asks it once at start instead ([`PYTHON_CHECK_ENV`]).
+///
+/// # Safety
+/// `specs` and `program` must be live Corvid strings: `specs` the JSON the
+/// compiler wrote with `python_calls::python_calls_json`.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_register_python_calls(specs: crate::abi::CorvidString, program: crate::abi::CorvidString, check_at_start: i64) {
+    let text = unsafe { specs.as_str() }.to_string();
+    let program = unsafe { program.as_str() }.to_string();
+    let _ = REGISTERED_PYTHON_CALLS.set((text, program, check_at_start != 0));
+}
+
+/// A built server sets it to `1` to ask its route runner, once at start,
+/// whether this machine has what the program's Python calls need.
+pub const PYTHON_CHECK_ENV: &str = "CORVID_PYTHON_CHECK";
+
+/// Install the embedded Python calls on `b`. Each project file is found
+/// beside the binary, where the build placed it.
+fn install_python_calls(b: crate::runtime::RuntimeBuilder) -> crate::runtime::RuntimeBuilder {
+    let Some((text, _, _)) = REGISTERED_PYTHON_CALLS.get() else { return b };
+    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)).unwrap_or_default();
+    let calls = crate::python_calls::python_calls_from_json(text, &beside).unwrap_or_else(|reason| panic!("internal compiler error: {reason}"));
+    b.python_calls(calls)
+}
+
+/// Check, once the runtime is built, that this machine has what the
+/// program's Python calls need, when this program checks at start or its
+/// server asked: refused in `corvid run`'s words, naming the program.
+fn check_python(runtime: Runtime) -> Result<Runtime, String> {
+    let Some((_, program, check_at_start)) = REGISTERED_PYTHON_CALLS.get() else { return Ok(runtime) };
+    let asked = std::env::var(PYTHON_CHECK_ENV).as_deref() == Ok("1");
+    if !check_at_start && !asked {
+        return Ok(runtime);
+    }
+    match runtime.check_python_at_start() {
+        Ok(()) => Ok(runtime),
+        Err(problem) => Err(format!("error: {program} cannot start: {problem}")),
+    }
 }
 
 /// The model declarations the compiled program embeds (model prices MP-1),
@@ -281,6 +357,8 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
         .approver(Arc::new(ProgrammaticApprover::new(|req| {
             crate::catalog_c_api::decide_registered_approval(req)
         })));
+    // A library reads only the configuration its host names (CL-1).
+    b = b.http_trust(carried_http_trust(crate::llm::answer_source::named_config())?);
 
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {

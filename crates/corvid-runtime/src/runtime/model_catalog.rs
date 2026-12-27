@@ -134,6 +134,31 @@ impl Runtime {
         self.model_catalog.get(model).is_some_and(|entry| entry.priced)
     }
 
+    /// Prices a contract's cost bounds as this runtime charges a call: its
+    /// effective prices, a `corvid.toml` override included, and its default
+    /// model (model prices MP-4b). Every server that publishes a contract
+    /// prices it here, so what it advertises is what it charges.
+    pub fn price_contract(&self, pricing: &mut corvid_abi::contract_cost::ContractPricing) {
+        use corvid_abi::contract_cost::{ModelPrices, PricedBy};
+        let default_model = self.default_model().to_string();
+        if !default_model.is_empty() {
+            pricing.set_default_model(&default_model, self.model_provider_name(&default_model).map(str::to_string));
+        }
+        for model in pricing.model_names() {
+            if let Some(prices) = self.model_prices(&model) {
+                let priced_by = if self.model_price_is_configured(&model) { PricedBy::Configured } else { PricedBy::Declared };
+                let prices = ModelPrices {
+                    input_per_million: prices.input_per_million,
+                    output_per_million: prices.output_per_million,
+                    cache_read_per_million: prices.cache_read_per_million,
+                    cache_write_per_million: prices.cache_write_per_million,
+                    batch_per_million: prices.batch_per_million,
+                };
+                pricing.configure(&model, self.model_provider_name(&model).map(str::to_string), prices, priced_by);
+            }
+        }
+    }
+
     /// The provider that serves `model` here, by its provider-table name.
     pub fn model_provider_name(&self, model: &str) -> Option<&'static str> {
         self.llms.serving_provider(model).map(|provider| provider.name)

@@ -8,6 +8,7 @@ use corvid_ir::parallel_profile::agent_undo_profile;
 
 const SRC: &str = r#"effect send_email:
     reversible: false
+    trust: autonomous
 
 effect read_rate:
     reversible: true

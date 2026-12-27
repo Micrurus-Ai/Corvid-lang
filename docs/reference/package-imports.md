@@ -44,17 +44,24 @@ The current compiler behavior is intentionally fail-closed:
 ## Building offline
 
 Installing a package caches its verified source in
-`target/cache/packages/<sha256>.cor` inside the project. Set `CORVID_OFFLINE=1`
+`target/cache/packages/<sha256>.cor` inside the project. A package of several
+files has each of its files cached the same way, by the file's own digest: the
+entry, and every file of its own it imports by a pin. `corvid add` caches them
+all, and a build online caches any that are missing. Set `CORVID_OFFLINE=1`
 before running `corvid check`, `corvid build` or `corvid run` to disable
 HTTP module fetches. A locked package can be rebuilt from that cache after
 its registry disappears. A local registry can also supply source using a
 `file://` URL or a path relative to its index. The installer records the
 resolved file URL in the lockfile.
 
-The loader checks the digest on each use. If a cached file has changed,
-remove that file and restore the original package from its locked source.
-An offline build with a missing cache entry requires an accessible local
-source for that package.
+The loader checks the digest on each use: the entry against the lock, and each
+other file against the pin its importer carries. If a cached file has changed,
+the build is refused naming the expected digest; remove that file and restore
+the original package from its locked source. An offline build with a missing
+cache entry requires an accessible local source for that package; for a
+package from an HTTP(S) registry it is refused naming the file, and you build
+once without `CORVID_OFFLINE`, or run `corvid add` for the package again, to
+cache it.
 
 ## Adding Packages
 
@@ -180,6 +187,46 @@ The signature covers:
 
 `corvid add` verifies a version's detached Ed25519 signature against the registry's root signing key when both are present. If `require-package-signatures = true`, unsigned entries are
 rejected before the lockfile changes.
+
+### A package of several files
+
+A package is its entry file and the files in that file's folder that it imports by a relative path. You import them as in any project:
+
+```corvid-fragment
+# pkg/desk.cor, the entry file
+import "./helpers" as helpers
+
+public agent clerk(amount: Int) -> Int:
+    return helpers.pay(amount)
+```
+
+`corvid package publish pkg/desk.cor ...` publishes such a package as a folder, `<scope>-<name>-<version>/`, holding `desk.cor` and `helpers.cor`. A package of one file is still published as `<scope>-<name>-<version>.cor`.
+
+A program loads a package's files from the registry, and Corvid fetches nothing from a registry without a `hash:sha256:` pin. So in the published copy, publish pins each import of another of the package's files to that file's digest as published, and prints each pin it wrote:
+
+```text
+pinned in the published copy: `desk.cor`: `import "./helpers"` pinned to sha256:<digest of the published helpers.cor>
+```
+
+Your source is not changed; there is nothing to recompute after an edit. The pins chain: the registry index carries the entry file's digest under the publisher's signature, the entry pins `helpers.cor`, and `helpers.cor` pins any file it imports. Changing any published file afterwards is refused by `corvid add` and by a program that loads the package, naming the import whose content-hash verification failed. A pin you write yourself is kept when it is the digest of the file it names, as you wrote it or as published; any other pin is refused.
+
+The package's summary is made from all of its files: at publish from the folder on disk as it is published, and at `corvid add` and `corvid package verify-registry` from where the registry serves the package, which is where a program that imports it loads it from. So `clerk` is summarised as reaching what `helpers.pay` reaches, and a policy that forbids it refuses the package, naming the effect and the file:
+
+```text
+package export `clerk` requires approval (it reaches effect `needs_person`, which needs a person, through the package's file `helpers.cor`), but package-policy.allow-approval-required=false
+```
+
+Publishing, `corvid package metadata`, `corvid add` and `verify-registry` refuse a package that:
+
+- imports a file outside its entry file's folder (`import "../shared"`); move the file into the folder;
+- is served by a registry with an import of one of its own files that has no pin (one not published by `corvid package publish`); publish it again;
+- pins one of its own files to a digest that is not the file's;
+- imports another package (`corvid://...`). A program finds that package through its own `Corvid.lock`, so what it does would be chosen by each project that installs this one, and no summary made where the package is published could say it. Packages that depend on packages are not built yet; copy what the package needs into its own files;
+- has a file that does not load.
+
+Every file of the package is kept in the project's package cache, each by its own digest (see [Building offline](#building-offline)), so a project that uses a package of several files from an HTTP(S) registry builds with `CORVID_OFFLINE=1`.
+
+Not built yet: `corvid build --target web` bundles only a package's entry file from the cache, so a web bundle of a project that uses a package of several files does not carry its other files.
 
 ## Registry Contract Verification
 

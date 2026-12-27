@@ -107,7 +107,10 @@ pub(super) fn render_axum_server_source(
     grants: bool,
     assistants: bool,
     checks_tables: bool,
+    checks_python: bool,
     forms_script: &str,
+    openapi: &str,
+    contract_asked: &str,
     events: &ServedEventScripts,
     live: Option<&super::live_socket_render::LiveSocket>,
 ) -> String {
@@ -116,6 +119,12 @@ pub(super) fn render_axum_server_source(
     // (`live_socket_render`).
     let live_routes = live.map(super::live_socket_render::routes).unwrap_or_default();
     let live_module = live.map(super::live_socket_render::render_module).unwrap_or_default();
+    // A program with actions gives run receipts (`run_receipts_render`).
+    let gives_receipts = routes.iter().any(|route| route.action.is_some());
+    let runs_routes = if gives_receipts { super::run_receipts_render::routes() } else { "" };
+    // The module is always there, since the request handler names it; a
+    // program without actions never reaches it.
+    let runs_module = super::run_receipts_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
     // Where a server that keeps sessions keeps them is chosen by its
@@ -136,6 +145,9 @@ pub(super) fn render_axum_server_source(
     let forms_script_tag_env = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_TAG_ENV);
     let forms_script_tag = format!("{:?}", corvid_runtime::page_forms::script_tag(corvid_runtime::page_forms::FORMS_SCRIPT_NAME, forms_script.as_bytes()));
     let forms_script = format!("{forms_script:?}");
+    let openapi = format!("{openapi:?}");
+    let contract_asked = format!("{contract_asked:?}");
+    let contract_check_env = format!("{:?}", corvid_runtime::ffi_bridge::CONTRACT_CHECK_ENV);
     // The modules the forms script imports, served beside it: a browser
     // fails the whole script when one is missing.
     let forms_imports_routes: String = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS
@@ -177,6 +189,9 @@ pub(super) fn render_axum_server_source(
     // a stopped server left in it.
     let keeps_uploads = routes.iter().any(|route| route.approval.is_some() && matches!(&route.body, Some(corvid_codegen_cl::route_runner::RunnerBody::Upload(_))));
     let kept_uploads_check_env = format!("{:?}", corvid_runtime::ffi_bridge::KEPT_UPLOADS_CHECK_ENV);
+    // A program that imports Python: the server asks its runner once, before
+    // it listens, whether the machine has what the Python calls need.
+    let python_check_env = format!("{:?}", corvid_runtime::ffi_bridge::PYTHON_CHECK_ENV);
     let route_headers_env = format!("{:?}", corvid_runtime::ffi_bridge::ROUTE_HEADERS_ENV);
     // What says a page script fetched a page, for the runner's one rule
     // (`corvid_runtime::page_part`), and the `Vary` a page answers with.
@@ -208,6 +223,10 @@ pub(super) fn render_axum_server_source(
     let not_ready_body = format!("{:?}", serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }).to_string());
     let answer_line = format!("{:?}", corvid_runtime::ffi_bridge::ANSWER_LINE);
     let activity_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_LINE);
+    let body_too_large_error = format!("{:?}", crate::request_limits::BODY_TOO_LARGE_ERROR);
+    let body_too_large_detail = format!("{:?}", crate::request_limits::BODY_TOO_LARGE_DETAIL);
+    let admitted_line = format!("{:?}", corvid_runtime::ffi_bridge::ADMITTED_LINE);
+    let progress_line = format!("{:?}", corvid_runtime::run_receipts::PROGRESS_LINE);
     let private_dir_env = format!("{:?}", corvid_runtime::ffi_bridge::PRIVATE_DIR_ENV);
     let activity_end_items_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_ITEMS_ENV);
     let activity_end_caller_left_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_CALLER_LEFT_ENV);
@@ -389,6 +408,10 @@ const ASSISTANTS: bool = {assistants};
 /// Whether the runner checks the program's tables before this server
 /// listens, as `corvid serve` does.
 const CHECKS_TABLES: bool = {checks_tables};
+/// Whether the runner checks, before this server listens, that the machine
+/// has what the program's Python calls need, as `corvid serve` does.
+const CHECKS_PYTHON: bool = {checks_python};
+const PYTHON_CHECK_ENV: &str = {python_check_env};
 const ANSWER_EXIT: i32 = {answer_exit};
 /// The exit status of a runner that asks this server to run an action for
 /// an assistant (`corvid_runtime::ffi_bridge::RUN_ACTION_EXIT`).
@@ -404,6 +427,15 @@ const ANSWER_LINE: &str = {answer_line};
 // The line on the runner's standard error that names an action call's entry
 // in the activity store, which this server ends when it stops the run.
 const ACTIVITY_LINE: &str = {activity_line};
+// What a request larger than the server takes is answered, in the words
+// `corvid serve` uses (`corvid_driver::request_limits`).
+const BODY_TOO_LARGE: [&str; 2] = [{body_too_large_error}, {body_too_large_detail}];
+// The line a route runner writes when it admits a run that answers with a
+// receipt (`corvid_runtime::ffi_bridge::ADMITTED_LINE`).
+const ADMITTED_LINE: &str = {admitted_line};
+// The line before each snapshot of an admitted run's live progress
+// (`corvid_runtime::run_receipts::PROGRESS_LINE`).
+const PROGRESS_LINE: &str = {progress_line};
 const PRIVATE_DIR_ENV: &str = {private_dir_env};
 const ACTIVITY_END_ITEMS_ENV: &str = {activity_end_items_env};
 const ACTIVITY_END_CALLER_LEFT_ENV: &str = {activity_end_caller_left_env};
@@ -429,6 +461,16 @@ const ICON_TYPE: &str = {icon_type};
 // the variable it reads.
 const FORMS_SCRIPT_PATH: &str = {forms_script_path};
 const FORMS_SCRIPT: &str = {forms_script};
+/// The program's OpenAPI 3.1 document, made by `corvid_abi::openapi::emit_openapi`
+/// from its contract, the document `corvid serve` serves.
+const OPENAPI_JSON: &str = {openapi};
+/// The contract the build emitted at the source's declared prices, with the
+/// plan that priced it (`corvid_abi::contract_cost::ContractPlan`): the
+/// runner prices it again with its runtime's prices when the server starts.
+const CONTRACT_ASKED: &str = {contract_asked};
+const CONTRACT_CHECK_ENV: &str = {contract_check_env};
+/// The Application Contract this server serves, priced when it started.
+static CONTRACT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 const FORMS_SCRIPT_TAG_ENV: &str = {forms_script_tag_env};
 const FORMS_SCRIPT_TAG: &str = {forms_script_tag};
 // The form-controls script's tag, passed to the route runner in the
@@ -709,9 +751,11 @@ async fn serve() -> std::io::Result<()> {{
     let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
+    check_python()?;
     check_webhooks()?;
     check_held_uploads()?;
-    check_kept_uploads()?;{live_start}
+    check_kept_uploads()?;
+    price_contract()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
     let address = format!("{{host}}:{{port}}");
     let listener = TcpListener::bind(&address)
@@ -744,7 +788,9 @@ async fn serve() -> std::io::Result<()> {{
         .route("/__ops", get(ops_show))
         .route(LOOK_PATH, get(page_look))
         .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}
+        .route(FORMS_SCRIPT_PATH, get(forms_script))
+        .route("/openapi.json", get(openapi_document))
+        .route("/.well-known/corvid", get(contract_document)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}{runs_routes}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -809,6 +855,43 @@ async fn page_icon() -> Response {{
 /// The script that sends a page's forms, which a page with a form loads.
 async fn forms_script() -> Response {{
     ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FORMS_SCRIPT).into_response()
+}}
+
+/// `GET /openapi.json`: the program's API, described as `corvid serve`
+/// describes it.
+async fn openapi_document() -> Response {{
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], OPENAPI_JSON).into_response()
+}}
+
+/// `GET /.well-known/corvid`: the Application Contract, priced as
+/// `corvid serve` prices the one it serves.
+async fn contract_document() -> Response {{
+    let contract = CONTRACT.get().map(String::as_str).unwrap_or_default();
+    ([(axum::http::header::CONTENT_TYPE, "application/json")], contract.to_string()).into_response()
+}}
+
+/// Asks the runner for the contract this server serves, priced with its
+/// runtime's prices and default model (`corvid_runtime`'s contract check).
+/// A contract that cannot be priced stops the server, naming why: it never
+/// serves prices it would not charge.
+fn price_contract() -> std::io::Result<()> {{
+    use std::io::Write;
+    let mut child = Command::new(HANDLER)
+        .env(CONTRACT_CHECK_ENV, "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    if let Some(mut input) = child.stdin.take() {{
+        input.write_all(CONTRACT_ASKED.as_bytes())?;
+    }}
+    let out = child.wait_with_output()?;
+    if out.status.success() {{
+        let _ = CONTRACT.set(String::from_utf8_lossy(&out.stdout).trim_end().to_string());
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
 }}
 
 /// The route that read a request's form, by its position in `ROUTES`,
@@ -1315,8 +1398,8 @@ async fn handle_app(
             413,
             &method_text,
             &path,
-            "body_too_large",
-            "request exceeds server body limit",
+            BODY_TOO_LARGE[0],
+            BODY_TOO_LARGE[1],
             request_id,
             started,
         );
@@ -1353,7 +1436,7 @@ async fn handle_app(
             if route == "dev" && method == Method::POST {{
                 match read_body(request.into_body()).await {{
                     Ok(bytes) => sign_in["body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
-                    Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                    Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
                 }}
             }}
             let payload = format!("{{sign_in}}\n").into_bytes();
@@ -1387,7 +1470,7 @@ async fn handle_app(
             if form {{
                 match read_body(request.into_body()).await {{
                     Ok(bytes) => asked["form_body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
-                    Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                    Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
                 }}
             }}
             let payload = format!("{{asked}}\n").into_bytes();
@@ -1419,7 +1502,7 @@ async fn handle_app(
             let mut payload = format!("{{asked}}\n").into_bytes();
             match read_body(request.into_body()).await {{
                 Ok(bytes) => payload.extend_from_slice(&bytes),
-                Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+                Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
             }}
             return runner_answer(state, method_text, path, request_id, started, Run::Delegations(payload), true).await;
         }}
@@ -1450,7 +1533,7 @@ async fn handle_app(
         let mut payload = format!("{{asked}}\n").into_bytes();
         match read_body(request.into_body()).await {{
             Ok(bytes) => payload.extend_from_slice(&bytes),
-            Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+            Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
         }}
         return assistant_answer(state, method_text, path, request_id, started, payload, credentials).await;
     }}
@@ -1524,27 +1607,6 @@ async fn handle_app(
     let body_kind = matched.as_ref().map_or("", |(index, _)| ROUTES[*index].3);
     // The route that reads a form, marked on its answer for a browser.
     let form_route = matched.as_ref().filter(|_| body_kind == "form").map(|(index, _)| *index);
-    if body_kind == "form" {{
-        let media_type = request
-            .headers()
-            .get(axum::http::header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(';').next())
-            .unwrap_or("")
-            .trim();
-        if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {{
-            return error_response(
-                state,
-                415,
-                &method_text,
-                &path,
-                "unsupported_media_type",
-                "expected application/x-www-form-urlencoded",
-                request_id,
-                started,
-            );
-        }}
-    }}
     let request_headers = request.headers().clone();
     // A page's call over the live socket, which its record names.
     let live_call = request.extensions().get::<LiveCall>().is_some();
@@ -1601,9 +1663,17 @@ async fn handle_app(
         }});
         Some(Given::Streamed(format!("{{media_type}}\n").into_bytes(), chunks))
     }} else {{
+        // A form goes to the runner after a line with the request's media
+        // type, as an upload does: the runner refuses any other type with
+        // `415` inside the request's run, which records why, as `corvid
+        // serve` refuses it.
+        let media_line = (body_kind == "form").then(|| {{
+            let media_type = request_headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("");
+            format!("{{}}\n", media_type.replace(['\r', '\n'], " "))
+        }});
         match read_body(request.into_body()).await {{
-            Ok(bytes) => Some(Given::Whole(bytes.to_vec())),
-            Err(_) => return error_response(state, 413, &method_text, &path, "body_too_large", "request exceeds server body limit", request_id, started),
+            Ok(bytes) => Some(Given::Whole(media_line.map(String::into_bytes).unwrap_or_default().into_iter().chain(bytes.iter().copied()).collect())),
+            Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
         }}
     }};
     // A route that reads who is signed in has its credentials go to the
@@ -1611,18 +1681,34 @@ async fn handle_app(
     // never in its environment.
     // An action's call carries what its headers say there too: how its
     // input is written, and what it asks for that the runner must answer.
+    // Whether the call asks for a run receipt (`Prefer: respond-async`),
+    // read as `corvid serve` reads it (`run_receipts::prefers_async`).
+    let asks_receipt = request_headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {{
+        value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
+    }});
+    // Whether the call's runner is told its body's length, and so reads
+    // past the body for its person's cancel (`runs::Canceller`).
+    let mut framed = false;
     let body = match matched.as_ref().filter(|(index, _)| ROUTES[*index].5 || ROUTES[*index].3 == "action") {{
         Some(_) => {{
             let header = |name: &str| request_headers.get(name).and_then(|value| value.to_str().ok()).map(str::to_string);
-            let respond_async = request_headers.get_all("prefer").iter().filter_map(|value| value.to_str().ok()).any(|value| {{
-                value.split(',').any(|preference| preference.split(';').next().is_some_and(|token| token.trim().eq_ignore_ascii_case("respond-async")))
-            }});
+            let respond_async = asks_receipt;
+            // A call that asks for a receipt says how long its body is, when
+            // it is sent whole, so the runner reads the body by its length
+            // and goes on listening for the cancel.
+            let body_length = match &body {{
+                None => Some(0),
+                Some(Given::Whole(rest)) => Some(rest.len()),
+                Some(Given::Streamed(..)) => None,
+            }};
+            framed = respond_async && body_length.is_some();
             let credentials = serde_json::json!({{
                 "cookie": header("cookie"),
                 "csrf_header": header("x-csrf-token"),
                 "content_type": header("content-type"),
                 "bearer": grant_bearer(&request_headers),
                 "respond_async": respond_async,
+                "body_length": if framed {{ body_length }} else {{ None }},
                 // Its bytes as text, so a key that is not visible ASCII is
                 // refused by the one check, as `corvid serve` refuses it.
                 "idempotency_key": request_headers.get("idempotency-key").map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
@@ -1641,17 +1727,60 @@ async fn handle_app(
         None => body,
     }};
     // A route that answers a stream passes the runner's events on as they
-    // come.
-    if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4) {{
+    // come; an action's call that asked for a run receipt is answered with
+    // one, and its run ends with its stream (`runs`).
+    let receipt_asked = |index: usize| ROUTES[index].3 == "action" && asks_receipt;
+    if let Some((index, segments)) = matched.as_ref().filter(|(index, _)| ROUTES[*index].4 && !receipt_asked(*index)) {{
         return stream_answer(state, method_text, path, request_id, started, (*index, segments.clone(), query, body, delivery_headers, page_fetch)).await;
     }}
     // The handler runs as its own process; waiting for it holds a thread
     // set aside for blocking work, never one of the server's own.
     let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body, delivery_headers, page_fetch));
     let run = route.map(Run::Route).unwrap_or(Run::Entry);
-    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
-        Ok(output) => output,
-        Err(err) => Err(HandlerError::Spawn(err.to_string())),
+    // A call to an action that asked for a run receipt is answered with one
+    // when its runner admits the run; a call it refuses first is answered
+    // as any other (`runs`).
+    let receipt_route = matched.as_ref().map(|(index, _)| *index).filter(|index| receipt_asked(*index));
+    let output = if let Some(index) = receipt_route {{
+        let (admitted_tx, admitted_rx) = tokio::sync::oneshot::channel();
+        let progress = runs::new_progress();
+        let reported = progress.clone();
+        let canceller = runs::Canceller::new(framed);
+        let held = canceller.clone();
+        // An action that answers a stream: its events are heard as they
+        // come, for the run's result.
+        let heard = ROUTES[index].4.then(runs::StreamHeard::new);
+        let hears = heard.clone();
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held, hears))));
+        let first = tokio::select! {{
+            biased;
+            admitted = admitted_rx => Ok(admitted.ok()),
+            done = &mut finished => Err(done),
+        }};
+        let done = match first {{
+            Ok(admitted) => match admitted.and_then(|(said, announced, kept)| Some((serde_json::from_str::<runs::Admitted>(&said).ok()?, announced, kept))) {{
+                Some((admitted, announced, kept)) => {{
+                    let receipt = runs::admitted(state, index, admitted, announced, (progress, canceller, heard), finished, (method_text, path, request_id, started));
+                    // The first call with its key: its receipt is its answer,
+                    // given again to each retry, as `corvid serve` keeps it.
+                    return match kept {{
+                        Some(call) => keep_answer(call, receipt).await,
+                        None => receipt,
+                    }};
+                }}
+                None => finished.await,
+            }},
+            Err(done) => done,
+        }};
+        match done {{
+            Ok(output) => output,
+            Err(err) => Err(HandlerError::Spawn(err.to_string())),
+        }}
+    }} else {{
+        match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
+            Ok(output) => output,
+            Err(err) => Err(HandlerError::Spawn(err.to_string())),
+        }}
     }};
     // The run that served the request, when the program records its runs
     //, named in `Corvid-Run` as `corvid serve`
@@ -2235,6 +2364,9 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
     let response = handle_app(State(state.clone()), Method::POST, call).await;
     let caller_refused = response.extensions().get::<CallerRefused>().is_some();
     let status = response.status().as_u16();
+    // The run the action's call was, which the tool result names in
+    // `Corvid-Run` as `corvid serve` names it.
+    let action_run = response.headers().get("corvid-run").cloned();
     // A confirmed call is answered as the action's route answers it, but
     // for a refusal, whose reason its history entry records.
     if confirmed.is_some() && !caller_refused && status != 400 {{
@@ -2256,12 +2388,29 @@ fn assistant_answer(state: AppState, method_text: String, path: String, request_
             "caller_refused": caller_refused,
         }},
     }});
-    runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await
+    let mut response = runner_answer(state, method_text, path, request_id, started, Run::Assistant(format!("{{answered}}\n").into_bytes()), true).await;
+    if let Some(run) = action_run {{
+        response.headers_mut().insert("corvid-run", run);
+    }}
+    response
     }})
 }}
 
 /// The runner's `output` as this server's response.
 fn answer_output(state: AppState, method_text: String, path: String, request_id: String, started: Instant, output: Result<HandlerOutput, HandlerError>, private: bool) -> Response {{
+    // A runner that recorded what the request did in a run of its own (a
+    // decision on an assistant's call, a grant made or revoked) announced
+    // it, and the answer names it in `Corvid-Run`, as `corvid serve` does.
+    let run = output.as_ref().ok().and_then(|out| out.run.clone());
+    let mut response = runner_response(state, method_text, path, request_id, started, output, private);
+    if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
+        response.headers_mut().insert("corvid-run", value);
+    }}
+    response
+}}
+
+/// [`answer_output`] but for the run it names.
+fn runner_response(state: AppState, method_text: String, path: String, request_id: String, started: Instant, output: Result<HandlerOutput, HandlerError>, private: bool) -> Response {{
     let envelope = match output {{
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<SignInEnvelope>(out.stdout.trim()).map_err(|error| error.to_string()),
         Ok(out) if refusal_status(out.code).is_some() => {{
@@ -2397,10 +2546,25 @@ fn check_tables() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
-/// Whether every `verified` route's signing secret is set and keys its
-/// scheme. The runner loads each as `corvid serve` loads it at start
-/// (`corvid_runtime::webhook_route`), so a missing one stops the server
-/// here, naming it, never at the first delivery.
+/// Whether this machine has what the program's Python calls need: Python,
+/// the plugin, each module and each of the program's files, unchanged. The
+/// runner runs the start check `corvid serve` runs and exits 1 with its
+/// refusal, which stops the server here, before it listens, never at the
+/// first request that calls Python. A runner does not check again for each
+/// request.
+fn check_python() -> std::io::Result<()> {{
+    if !CHECKS_PYTHON {{
+        return Ok(());
+    }}
+    let out = Command::new(HANDLER).env(PYTHON_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
+    if out.status.success() {{
+        pass_on(&String::from_utf8_lossy(&out.stderr));
+        return Ok(());
+    }}
+    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    std::process::exit(1);
+}}
+
 /// Whether this server's runners can hold a large upload on disk, in a
 /// directory made private: one that cannot be refuses to start, naming
 /// why, as `corvid serve` refuses, never a silent fallback to memory.
@@ -2433,6 +2597,10 @@ fn check_kept_uploads() -> std::io::Result<()> {{
     std::process::exit(1);
 }}
 
+/// Whether every `verified` route's signing secret is set and keys its
+/// scheme. The runner loads each as `corvid serve` loads it at start
+/// (`corvid_runtime::webhook_route`), so a missing one stops the server
+/// here, naming it, never at the first delivery.
 fn check_webhooks() -> std::io::Result<()> {{
     if !VERIFIES_WEBHOOKS {{
         return Ok(());
@@ -2657,12 +2825,20 @@ impl Given {{
     /// Write it to the runner's input on a thread of its own, so a body
     /// larger than a pipe holds never stops the server. A runner that
     /// stops reading ends the writing.
-    fn feed(self, mut stdin: std::process::ChildStdin) {{
+    fn feed(self, stdin: std::process::ChildStdin) {{
+        self.feed_then(stdin, drop);
+    }}
+
+    /// [`Given::feed`], then hand the runner's input to `then`, which may
+    /// keep it open; an input that failed is let go.
+    fn feed_then(self, mut stdin: std::process::ChildStdin, then: impl FnOnce(std::process::ChildStdin) + Send + 'static) {{
         std::thread::spawn(move || {{
             use std::io::Write;
             match self {{
                 Given::Whole(body) => {{
-                    let _ = stdin.write_all(&body);
+                    if stdin.write_all(&body).is_err() {{
+                        return;
+                    }}
                 }}
                 Given::Streamed(start, mut chunks) => {{
                     if stdin.write_all(&start).is_err() {{
@@ -2675,6 +2851,8 @@ impl Given {{
                     }}
                 }}
             }}
+            let _ = stdin.flush();
+            then(stdin);
         }});
     }}
 }}
@@ -2778,6 +2956,18 @@ fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
 }}
 
 fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerError> {{
+    run_handler_admitting(timeout, run, None)
+}}
+
+/// [`run_handler`], for a call that asked for a run receipt: when its
+/// runner says it admitted the run, `admitted` is sent what it said and the
+/// run it announced, and the run then goes on past the handler's time, as
+/// a run with a receipt does under `corvid serve`.
+fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>) -> Result<HandlerOutput, HandlerError> {{
+    let (admitted, progress, canceller, heard) = match admission {{
+        Some((admitted, progress, canceller, heard)) => (Some(admitted), Some(progress), Some(canceller), heard),
+        None => (None, None, None, None),
+    }};
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
     }}
@@ -2827,9 +3017,14 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     }}
     let mut child = command.spawn().map_err(|err| HandlerError::Spawn(err.to_string()))?;
     // The body is written as the handler reads it, on a thread of its own,
-    // so a body larger than a pipe holds never stops the server.
+    // so a body larger than a pipe holds never stops the server. A runner
+    // told its body's length keeps its input after it, for the person's
+    // cancel.
     if let (Some(body), Some(stdin)) = (body, child.stdin.take()) {{
-        body.feed(stdin);
+        match canceller.filter(|canceller| canceller.listens()) {{
+            Some(canceller) => body.feed_then(stdin, move |stdin| canceller.hold(stdin)),
+            None => body.feed(stdin),
+        }}
     }}
     // Both pipes are read as the handler writes them, so an answer larger
     // than a pipe holds never stops the handler before it can finish.
@@ -2843,16 +3038,29 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
     let returned_error = Arc::new(std::sync::atomic::AtomicU16::new(0));
     // The call whose answer is kept for its retries, once named.
     let keep = Arc::new(Mutex::new(None::<String>));
+    // Whether the runner admitted a run that answers with a receipt.
+    let admitted_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let admitted = Arc::new(Mutex::new(admitted));
     let stdout_reader = {{
         let seen = stdout_seen.clone();
         let mut pipe = child.stdout.take();
         std::thread::spawn(move || {{
             let mut chunk = [0u8; 8192];
+            // A stream's events are heard as they come, never held whole:
+            // a run keeps its items up to its limit. What the runner says
+            // before any event, a refusal, is kept as any answer is.
+            let mut hearing = false;
             while let Some(Ok(read)) = pipe.as_mut().map(|pipe| pipe.read(&mut chunk)) {{
                 if read == 0 {{
                     break;
                 }}
-                seen.lock().unwrap().extend_from_slice(&chunk[..read]);
+                match &heard {{
+                    Some(heard) if hearing || (seen.lock().unwrap().is_empty() && chunk[..read].starts_with(b"event: ")) => {{
+                        hearing = true;
+                        heard.lock().unwrap().hear(&chunk[..read]);
+                    }}
+                    _ => seen.lock().unwrap().extend_from_slice(&chunk[..read]),
+                }}
             }}
         }})
     }};
@@ -2862,12 +3070,31 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
         let activity = activity.clone();
         let returned_error = returned_error.clone();
         let keep = keep.clone();
+        let admitted_seen = admitted_seen.clone();
+        let admitted = admitted.clone();
         let pipe = child.stderr.take();
         std::thread::spawn(move || {{
             let Some(pipe) = pipe else {{ return }};
             for line in std::io::BufRead::lines(std::io::BufReader::new(pipe)).map_while(Result::ok) {{
                 {live_heard}if let Some(id) = line.strip_prefix(ACTIVITY_LINE) {{
                     *activity.lock().unwrap() = Some(id.trim().to_string());
+                    continue;
+                }}
+                if let Some(snapshot) = line.strip_prefix(PROGRESS_LINE) {{
+                    if let (Some(progress), Ok(snapshot)) = (&progress, serde_json::from_str(snapshot.trim())) {{
+                        runs::progressed(progress, snapshot);
+                    }}
+                    continue;
+                }}
+                if let Some(said) = line.strip_prefix(ADMITTED_LINE) {{
+                    if let Some(sender) = admitted.lock().unwrap().take() {{
+                        admitted_seen.store(true, Ordering::Release);
+                        let (run, _) = announced_run(seen.lock().unwrap().clone());
+                        // The call whose answer is kept for its retries, named
+                        // before the run was admitted: its receipt is kept.
+                        let kept = keep.lock().unwrap().take();
+                        let _ = sender.send((said.trim().to_string(), run, kept));
+                    }}
                     continue;
                 }}
                 if let Some(status) = line.strip_prefix(RETURNED_ERROR_LINE).and_then(|status| status.trim().parse::<u16>().ok()) {{
@@ -2942,7 +3169,7 @@ fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerErro
                     }}
                     return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), keep: keep.lock().unwrap().take() }});
                 }}
-                if started.elapsed() >= timeout {{
+                if started.elapsed() >= timeout && !admitted_seen.load(Ordering::Acquire) {{
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = stderr_reader.join();
@@ -3246,7 +3473,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-{live_module}"#
+{live_module}{runs_module}"#
     )
 }
 

@@ -19,24 +19,28 @@ use corvid_types::{
     typecheck_with_models, Checked, CorvidConfig, ModelTable,
 };
 
-use corvid_ir::{lower, lower_with_modules, IrFile};
+use corvid_ir::{lower_with_modules, IrFile};
 
 use crate::diagnostic::Diagnostic;
 use crate::modules::{corvid_imports, resolve_module_graph, ModuleLoadError};
 pub(crate) use python_files::PythonFiles;
-pub use python_files::python_files_imported_by;
+pub use python_files::{python_files_imported_by, python_project_root};
 
 mod abi;
 mod contract_types;
 mod compile;
+mod connector_names;
+#[cfg(test)]
+mod cost_plan_tests;
 mod constant_calls;
 mod ir;
 mod local_prompts;
 mod priced_budgets;
 mod model_imports;
 mod python_files;
+mod unreported_load_errors;
 
-pub use abi::{compile_to_abi_with_config, compile_to_application_contract_priced, compile_to_application_contract_with_config};
+pub use abi::{compile_to_abi_with_config, compile_to_application_contract_and_plan, compile_to_application_contract_priced, compile_to_application_contract_with_config};
 pub(crate) use abi::compile_to_application_contract_with_sources;
 pub use compile::{
     analyze_with_config_at_path, analyze_with_open_sources, compile, compile_checked_at_path,
@@ -216,9 +220,9 @@ pub(crate) fn typecheck_with_sources(
     // A `corvid.toml` that cannot be read is an error, never a project
     // with no settings.
     if config.is_none() {
-        if let Some((path, message)) = crate::config_loader::unreadable_config_for(source_path) {
+        if let Err(unreadable) = crate::config_loader::project_config_for(source_path) {
             model_diagnostics.push(Diagnostic::from(corvid_types::TypeError::new(
-                corvid_types::TypeErrorKind::ConfigUnreadable { path: path.display().to_string(), message },
+                corvid_types::TypeErrorKind::ConfigUnreadable { path: unreadable.shown_path(), message: unreadable.located_reason() },
                 Span::new(0, 0),
             )));
         }
@@ -236,7 +240,7 @@ pub(crate) fn typecheck_with_sources(
         // method calls reach is recorded where the root file's analyses
         // follow a call into it.
         let (module_checked, schema_imports, module_models, module_diagnostics) =
-            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source);
+            typecheck_imported_modules(file, &modules, source_path, &models, opened, config, open_source, &load_errors);
         record_module_method_calls(&mut modules, &module_checked);
         let checked = check_imports(file, resolved, config, &modules, &models, &load_errors);
         diagnostics.extend(load_errors.into_iter().flat_map(module_load_error_diagnostics));
@@ -300,12 +304,26 @@ pub(crate) fn lower_driver_file_with_notes(
             &typechecked.checked,
             modules,
             &typechecked.module_checked,
+            Some(source),
         ),
-        None => lower(file, resolved, &typechecked.checked),
+        None => corvid_ir::lower_from_source(file, resolved, &typechecked.checked, source),
     };
     ir.import_fingerprint = typechecked.import_fingerprint;
     // A native binary names the line of a run-time error from these.
     ir.line_starts = corvid_ir::line_starts_of(source);
+    // The text each file was compiled from, so a failed call's place is
+    // shown from it on both engines.
+    ir.sources = source_path.and_then(|path| {
+        let project = crate::config_loader::project_dir_for(path)?;
+        let shown = |file: &std::path::Path, text: &str| corvid_ir::ShownSource { shown: crate::config_loader::shown_path(&project, file), text: text.to_string() };
+        let modules = typechecked
+            .modules
+            .iter()
+            .flat_map(|modules| modules.all_modules.values())
+            .map(|module| (module.path.clone(), shown(&module.path, &module.source)))
+            .collect();
+        Some(std::sync::Arc::new(corvid_ir::ProgramSources { root: shown(path, source), modules, project: project.clone() }))
+    });
     // Native code keys a module's models by its path from here (NL-6).
     ir.root_dir = source_path.and_then(|path| path.parent()).map(|dir| dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()));
     ir.source_path = source_path.map(|path| path.canonicalize().unwrap_or_else(|_| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())));
@@ -387,6 +405,7 @@ fn typecheck_imported_modules(
     mut opened: HashMap<PathBuf, ModelTable>,
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&Path) -> Option<Vec<u8>>,
+    program_load_errors: &[ModuleLoadError],
 ) -> (HashMap<PathBuf, Checked>, HashMap<PathBuf, contract_types::Imports>, HashMap<PathBuf, ModelTable>, Vec<Diagnostic>) {
     let mut schema_imports = HashMap::new();
     let mut checked_by_path = HashMap::new();
@@ -475,6 +494,11 @@ fn typecheck_imported_modules(
         said_before.insert(module.path.clone(), diagnostics);
         module_models_by_path.insert(module.path.clone(), module_models);
     }
+    // A connector and its operations are known by their names across the
+    // program, as a model is (E0345).
+    for (path, clash) in connector_names::connector_name_clashes(root_file, root_path, &loaded) {
+        said_before.entry(path).or_default().push(clash);
+    }
 
     // Each module is checked once, after the modules it imports, with what
     // their method calls reach recorded, so its analyses follow a method
@@ -484,11 +508,26 @@ fn typecheck_imported_modules(
     for path in modules.modules_in_import_order() {
         let Some(module) = modules.all_modules.get(&path) else { continue };
         let module_models = module_models_by_path.remove(&module.path).unwrap_or_default();
+        // Every module finds its packages through the program's lock and
+        // package cache, as the program's walk loaded them. A module in a
+        // folder with a `Corvid.lock` of its own is still checked against
+        // the package the program runs, and a remote module (a package's
+        // file) has no folder of its own to find a lock in.
         let (mut module_resolution, load_errors, _) =
-            resolve_module_graph(&module.file, &module.path, open_source);
+            crate::modules::resolve_module_graph_in_program(&module.file, &module.path, root_path, open_source);
         module_resolution.record_method_calls(&method_calls);
-        // The root walk already reported load errors throughout the graph.
-        // This walk gives the child its own alias scope.
+        // This walk gives the module its own alias scope. The program's walk
+        // already reported the load errors it met throughout the graph; one
+        // only this walk met is reported here, because the check below
+        // leaves out the "unknown alias" error of a module that did not load.
+        said_before
+            .entry(module.path.clone())
+            .or_default()
+            .extend(unreported_load_errors::unreported_load_errors(
+                program_load_errors,
+                load_errors.clone(),
+                &(module.path.clone(), module.source.clone()),
+            ));
         let checked = if has_corvid_imports(&module.file) {
             schema_imports.insert(module.path.clone(), contract_types::Imports::from(&module_resolution));
             check_imports(&module.file, &module.resolved, config, &module_resolution, &module_models, &load_errors)
@@ -566,7 +605,7 @@ fn check_imports(
     checked
 }
 
-fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
+pub(crate) fn module_load_error_diagnostics(error: ModuleLoadError) -> Vec<Diagnostic> {
     let top = Span::new(0, 0);
     match error {
         ModuleLoadError::FileNotFound {

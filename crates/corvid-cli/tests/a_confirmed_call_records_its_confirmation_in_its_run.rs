@@ -143,15 +143,9 @@ fn a_confirmed_call_records_its_confirmation_in_its_run_on_both_servers() {
 
     assert_eq!((from_serve[1].0, &from_serve[1].1), (200, &json!(7)), "corvid serve runs the confirmed call: {from_serve:?}");
     assert!(from_serve.iter().all(|(_, _, names_its_run)| *names_its_run), "corvid serve names the run in each answer: {from_serve:?}");
-    // A built server answers alike, but its answer to the held call names no
-    // run yet (built half open): its runner answers `/mcp` itself.
-    let mut from_serve_as_built_names_runs = from_serve.clone();
-    from_serve_as_built_names_runs[0].2 = false;
-    assert_eq!(
-        from_built, from_serve_as_built_names_runs,
-        "the built server answers the assistant and the person as corvid serve does; \
-         if its held answer now names its run, compare the answers whole"
-    );
+    // A built server answers alike, its answer to the held call naming the
+    // call's run as `corvid serve` names it (readiness item 451).
+    assert_eq!(from_built, from_serve, "the built server answers the assistant and the person as corvid serve does");
 
     // Two runs on each server. The held call: its request, and that it was
     // proposed to the person. The confirmed call: its request, the person's

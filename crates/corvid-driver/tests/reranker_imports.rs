@@ -165,3 +165,36 @@ async fn a_grounded_search_reranked_keeps_its_sources() {
         .collect();
     assert_eq!(summary, vec![("river".to_string(), 10.5, true), ("road".to_string(), 1.125, true)]);
 }
+
+/// A reranker whose score is not finite gave an unusable reply, as a local
+/// ONNX model's non-finite answer is: `try ... else` runs the fallback,
+/// where the run used to stop. A finite score is unchanged. Native builds
+/// refuse `rerank` and `try ... else` by name for now, so this half runs on
+/// the interpreter only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_score_that_is_not_finite_is_caught_by_try() {
+    let main = format!(
+        "{HEADER}agent ranked(query: String) -> String:\n    found = try ranker.rerank(query, [\"hills\", \"sea\", \"river\"], fn (w) -> w) else []\n    out = \"[\"\n    for r in found:\n        out = out + r.item + \" \"\n    return out + \"]\"\n\n\
+         agent bare(query: String) -> String:\n    found = ranker.rerank(query, [\"hills\", \"sea\", \"river\"], fn (w) -> w)\n    return \"ranked\"\n"
+    );
+    let dir = tempfile::tempdir().unwrap();
+    TinyCrossEncoder { infinite_word: Some("sea"), ..TinyCrossEncoder::default() }.write(&dir.path().join("models/reranker"));
+    let path = dir.path().join("main.cor");
+    std::fs::write(&path, &main).unwrap();
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let runtime = corvid_runtime::Runtime::builder().build();
+    let caught = run_ir_with_runtime(&ir, Some("ranked"), vec![Value::String("where".into())], &runtime).await.expect("the fallback runs");
+    assert_eq!(caught, Value::String("[]".into()));
+
+    let stopped = run_ir_with_runtime(&ir, Some("bare"), vec![Value::String("where".into())], &runtime).await.expect_err("without `try` the run stops");
+    let message = stopped.to_string();
+    assert!(
+        message.contains("model `ranker.rerank`") && message.contains("a score (inf) for passage 2 that is not a finite number, which no Float can hold"),
+        "{message}"
+    );
+
+    let (_finite, path) = project(&main);
+    let ir = compile_to_ir_with_config_at_path(&main, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
+    let ranked = run_ir_with_runtime(&ir, Some("ranked"), vec![Value::String("where".into())], &corvid_runtime::Runtime::builder().build()).await.expect("reranks");
+    assert_eq!(ranked, Value::String("[river sea hills ]".into()), "a finite score is unchanged");
+}

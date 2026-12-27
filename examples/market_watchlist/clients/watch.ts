@@ -1,6 +1,7 @@
 // Review a company, then watch it: what a page's own script would do.
-// A refusal, such as a company that is already on the list, is thrown as a
-// `CorvidError` whose body holds the app's own sentence.
+// An error the action returns, such as a company that is already on the
+// list, is its typed `Err`, holding the app's own sentence. Any other
+// refusal is thrown as a `CorvidError`.
 import type { CorvidClient } from "@corvid-lang/client";
 import { Api } from "./generated/api";
 import type { WatchRequest } from "./generated/types";

@@ -93,13 +93,28 @@ pub fn append_event<W: Write>(writer: &mut W, event: &TraceEvent) -> Result<(), 
 /// holds its reference.
 pub fn append_event_beside<W: Write>(writer: &mut W, event: &TraceEvent, values: &Path) -> Result<(), std::io::Error> {
     let line = serialize_event_line(event).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    append_event_line_beside(writer, event, line, values)
+}
+
+/// [`append_event_beside`] for an event the caller has already
+/// serialized as `line` ([`serialize_event_line`]), so a writer that
+/// reads the line first does not serialize the event twice.
+pub fn append_event_line_beside<W: Write>(writer: &mut W, event: &TraceEvent, line: String, values: &Path) -> Result<(), std::io::Error> {
     // Most lines hold nothing large and no reserved shape: written as is.
-    let line = if line.len() <= crate::large_values::LARGE_VALUE_BYTES && !line.contains("\"$corvid_") {
-        line
-    } else {
-        let value = serde_json::to_value(event).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        crate::large_values::keep_large_values_beside(value, values)?.to_string()
-    };
+    if line.len() <= crate::large_values::LARGE_VALUE_BYTES && !line.contains("\"$corvid_") {
+        writer.write_all(line.as_bytes())?;
+        writer.write_all(b"\n")?;
+        return Ok(());
+    }
+    let value = serde_json::to_value(event).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    append_event_value_beside(writer, value, values)
+}
+
+/// Append an event the writer has changed as JSON (a trace's redaction
+/// replaces secrets inside its strings) as one line, its large values
+/// kept beside as [`append_event_beside`] keeps them.
+pub fn append_event_value_beside<W: Write>(writer: &mut W, value: serde_json::Value, values: &Path) -> Result<(), std::io::Error> {
+    let line = crate::large_values::keep_large_values_beside(value, values)?.to_string();
     writer.write_all(line.as_bytes())?;
     writer.write_all(b"\n")?;
     Ok(())

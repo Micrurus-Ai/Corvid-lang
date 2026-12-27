@@ -129,6 +129,10 @@ pub(crate) fn cmd_package_publish(
         outcome.artifact.display(),
         outcome.sha256
     );
+    // The published copy differs from the author's source by these pins.
+    for pin in &outcome.pinned {
+        println!("pinned in the published copy: {pin}");
+    }
     Ok(0)
 }
 

@@ -686,12 +686,53 @@ mod tests {
         })
     }
 
+    /// An arm that asks a model, a millisecond at a time, as compiled code
+    /// does before each prompt: it asks the gate before each call, and when
+    /// told to stop it returns at once.
+    fn asks_models(handle: &tokio::runtime::Handle) -> Box<dyn FnOnce() -> i64> {
+        let handle = handle.clone();
+        Box::new(move || {
+            for _ in 0..1000 {
+                if !super::super::before_model_call("answer") {
+                    assert_eq!(super::super::outage::corvid_outage_pending(), 1, "the arm unwinds");
+                    return 0;
+                }
+                wait(&handle, async { tokio::time::sleep(Duration::from_millis(1)).await });
+            }
+            1
+        })
+    }
+
     fn fails_after(handle: &tokio::runtime::Handle, ms: u64) -> Box<dyn FnOnce() -> i64> {
         let handle = handle.clone();
         Box::new(move || {
             wait(&handle, async move { tokio::time::sleep(Duration::from_millis(ms)).await });
             -1
         })
+    }
+
+    /// A sibling's failure stops an arm at its next model call, as on the
+    /// interpreter: a model call undoes nothing, so no step lets it go on.
+    /// Before, native code asked no gate before a model call, and the arm
+    /// went on asking.
+    #[test]
+    fn a_failure_stops_an_arm_at_its_next_model_call() {
+        let _serial = super::super::outage::tests_serial();
+        let rt = tokio();
+        let handle = rt.handle().clone();
+        let runtime = Arc::new(Runtime::builder().build());
+        let run = run_group(
+            &handle,
+            &runtime,
+            GroupForm::Block,
+            None,
+            &[plan("a"), plan("b")],
+            vec![fails_after(&handle, 20), asks_models(&handle)],
+            native_outcome,
+        );
+        assert_eq!(run.outcomes, [ArmOutcome::Errored, ArmOutcome::Cancelled]);
+        assert_eq!(run.arms[1].as_ref().map(|arm| arm.value), Some(0), "the arm stopped before its last call");
+        assert_eq!(super::super::outage::corvid_outage_pending(), 0, "the cancellation stays with the arm");
     }
 
     /// A sibling's failure stops a reversible arm at its next tool call: it

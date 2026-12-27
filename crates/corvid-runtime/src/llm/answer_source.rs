@@ -97,7 +97,7 @@ pub(crate) fn carried_config() -> Option<PathBuf> {
 }
 
 /// The file `CORVID_CONFIG` names, if it names one.
-fn named_config() -> Option<PathBuf> {
+pub(crate) fn named_config() -> Option<PathBuf> {
     std::env::var_os("CORVID_CONFIG").filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 

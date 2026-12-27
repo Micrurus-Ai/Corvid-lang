@@ -217,6 +217,7 @@ fn benchmark_shaped_fixture_has_nonzero_dup_drop_reduction() {
             span: span(),
         },
         span: span(),
+        source_hash: None,
         borrow_sig: None,
     };
 

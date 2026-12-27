@@ -58,6 +58,13 @@ pub struct Resolved {
     /// route. The one list of what the file's `approve` lines name; an
     /// assertion about an approval is checked against it.
     pub approval_labels: HashSet<String>,
+    /// Uses that only an import alias can make, whose alias nothing in
+    /// the file declares: `other.Red`, `other.Shade(3)`, `other.LIMIT`
+    /// (see [`crate::names_a_module_member`]) and `mock other.lookup`.
+    /// Each is the alias and the span of the qualified name. The checker
+    /// reports each once, as an import the file lacks; the resolver does
+    /// not also call the alias an undefined name.
+    pub aliases_declared_nowhere: Vec<(String, Span)>,
 }
 
 /// A variant of a sum type a file imports with `use`, which the file's
@@ -198,6 +205,7 @@ pub fn resolve_with_imported_variants(file: &File, imported: &[ImportedVariant])
         imported_variants: r.imported_variants,
         route_locals: r.route_locals,
         approval_labels: r.known_approval_labels,
+        aliases_declared_nowhere: r.aliases_declared_nowhere,
     }
 }
 
@@ -234,6 +242,7 @@ struct Resolver {
     /// The names the route being resolved binds for what it reads from a
     /// request, each with what it is. Empty outside a route's body.
     route_values: Vec<(&'static str, String)>,
+    aliases_declared_nowhere: Vec<(String, Span)>,
 }
 
 impl Resolver {
@@ -252,6 +261,7 @@ impl Resolver {
             route_locals: HashMap::new(),
             in_route: false,
             route_values: Vec::new(),
+            aliases_declared_nowhere: Vec::new(),
         }
     }
 
@@ -617,6 +627,23 @@ impl Resolver {
                     // config; slice 51h wires the auth routes.
                 }
                 Decl::Schedule(schedule) => {
+                    // The agent the schedule runs, bound as a call's callee
+                    // is, so the analyses follow it into this file or into
+                    // the module a `use` name comes from. A target that names
+                    // nothing is refused as any unknown name is, with the
+                    // agent it is nearest to.
+                    if let Some(def_id) = self.symbols.lookup_def(&schedule.target.name) {
+                        self.bindings.insert(schedule.target.span, Binding::Decl(def_id));
+                    } else {
+                        let entries = self.symbols.entries();
+                        let agents = entries
+                            .iter()
+                            .filter(|entry| matches!(entry.kind, DeclKind::Agent | DeclKind::ImportedUse))
+                            .map(|entry| entry.name.as_str());
+                        let hint = corvid_ast::spelling::nearest_name(&schedule.target.name, agents)
+                            .map(|nearest| format!("did you mean `{nearest}`?"));
+                        self.undefined(&schedule.target, hint);
+                    }
                     for arg in &schedule.args {
                         self.resolve_expr(arg);
                     }
@@ -996,10 +1023,11 @@ impl Resolver {
 
     fn resolve_mock_decl(&mut self, m: &corvid_ast::MockDecl) {
         match &m.module {
-            // `mock ai.lookup(...)`: `ai` is resolved as the receiver of a
-            // call `ai.lookup(...)` is, and the member is found in the
-            // module by the checker, as the call's is.
-            Some(module) => self.resolve_ident(module),
+            // `mock ai.lookup(...)`: the member is found in the module by
+            // the checker, as a call's is. Only an import can stand before
+            // the dot, so one declared nowhere is reported by the checker,
+            // once, as an alias the file lacks.
+            Some(module) => self.bind_alias(module, m.target.span),
             None => self.resolve_ident(&m.target),
         }
         self.push_scope();
@@ -1039,7 +1067,13 @@ impl Resolver {
     fn resolve_type_ref(&mut self, ty: &TypeRef) {
         match ty {
             TypeRef::Named { name, .. } => self.resolve_type_name(name),
-            TypeRef::Qualified { alias, .. } => self.resolve_ident(alias),
+            // `other.Amount`: an alias nothing declares is not reported
+            // here. The checker says "no import alias `other` in scope",
+            // which names what is wrong and where to fix it; an
+            // "undefined name" here as well told the author twice.
+            TypeRef::Qualified { alias, .. } => {
+                self.bind_name(alias);
+            }
             TypeRef::Generic { name, args, .. } => {
                 self.resolve_type_name(name);
                 // `Upload<Format>` (slice 51f): the argument is a
@@ -1316,16 +1350,30 @@ impl Resolver {
             Expr::Literal { .. } => {}
             Expr::Ident { name, .. } => self.resolve_ident(name),
             Expr::Call { callee, args, .. } => {
-                self.resolve_expr(callee);
+                match callee.as_ref() {
+                    Expr::FieldAccess { target, field, .. } => match target.as_ref() {
+                        Expr::Ident { name, .. } if !crate::names_a_module_member(&name.name, &field.name) => {
+                            self.resolve_receiver_of_call(name)
+                        }
+                        _ => self.resolve_expr(callee),
+                    },
+                    _ => self.resolve_expr(callee),
+                }
                 for arg in args {
                     self.resolve_expr(arg);
                 }
             }
-            Expr::FieldAccess { target, .. } => {
+            Expr::FieldAccess { target, field, .. } => match target.as_ref() {
+                // `other.Red`, `other.LIMIT`: only a module has such a
+                // member. An alias nothing declares is reported by the
+                // checker, once, as an import the file lacks.
+                Expr::Ident { name, .. } if crate::names_a_module_member(&name.name, &field.name) => {
+                    self.bind_alias(name, field.span);
+                }
                 // Only the root of a dotted chain needs resolving; the
                 // field name itself is validated by the type checker.
-                self.resolve_expr(target);
-            }
+                _ => self.resolve_expr(target),
+            },
             Expr::Index { target, index, .. } => {
                 self.resolve_expr(target);
                 self.resolve_expr(index);
@@ -1587,6 +1635,29 @@ impl Resolver {
     fn resolve_ident(&mut self, id: &Ident) {
         if !self.bind_name(id) {
             let hint = self.route_value_hint(&id.name);
+            self.undefined(id, hint);
+        }
+    }
+
+    /// The alias of a use only an import can make (`other.Red`, `mock
+    /// other.lookup`). One declared nowhere is left for the checker to
+    /// report, once, as an import the file lacks.
+    fn bind_alias(&mut self, alias: &Ident, member: Span) {
+        if !self.bind_name(alias) {
+            self.aliases_declared_nowhere.push((alias.name.clone(), alias.span.merge(member)));
+        }
+    }
+
+    /// `other.thing(x)` with `other` declared nowhere: a module the file
+    /// does not import, or a value never declared, written the same way.
+    /// One error, an undefined name, whose help names the import too.
+    fn resolve_receiver_of_call(&mut self, id: &Ident) {
+        if !self.bind_name(id) {
+            let hint = self.route_value_hint(&id.name).or_else(|| {
+                (id.name != "actor").then(|| {
+                    format!("if `{0}` is a module, add `import \"./path\" as {0}` at the top of the file", id.name)
+                })
+            });
             self.undefined(id, hint);
         }
     }

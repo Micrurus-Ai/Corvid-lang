@@ -7,29 +7,27 @@ pub struct SqliteStoreBackend {
 impl SqliteStoreBackend {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, RuntimeError> {
         let conn = rusqlite::Connection::open(path.as_ref()).map_err(sqlite_error)?;
-        conn.execute_batch(
-            r#"
-            CREATE TABLE IF NOT EXISTS corvid_store (
-                kind TEXT NOT NULL,
-                store TEXT NOT NULL,
-                key TEXT NOT NULL,
-                value_json TEXT NOT NULL,
-                provenance_json TEXT,
-                revision INTEGER NOT NULL DEFAULT 1,
-                updated_at_ms INTEGER NOT NULL,
-                PRIMARY KEY (kind, store, key)
-            );
-            "#,
-        )
+        crate::sqlite_schema::prepare(&conn, |conn| {
+            conn.execute_batch(
+                r#"
+                CREATE TABLE IF NOT EXISTS corvid_store (
+                    kind TEXT NOT NULL,
+                    store TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value_json TEXT NOT NULL,
+                    provenance_json TEXT,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    updated_at_ms INTEGER NOT NULL,
+                    PRIMARY KEY (kind, store, key)
+                );
+                "#,
+            )?;
+            // Columns a store written before them gains; any other failure
+            // to add one is a failure to open, never passed over.
+            crate::sqlite_schema::add_column_if_missing(conn, "corvid_store", "provenance_json", "TEXT")?;
+            crate::sqlite_schema::add_column_if_missing(conn, "corvid_store", "revision", "INTEGER NOT NULL DEFAULT 1")
+        })
         .map_err(sqlite_error)?;
-        let _ = conn.execute(
-            "ALTER TABLE corvid_store ADD COLUMN provenance_json TEXT",
-            [],
-        );
-        let _ = conn.execute(
-            "ALTER TABLE corvid_store ADD COLUMN revision INTEGER NOT NULL DEFAULT 1",
-            [],
-        );
         Ok(Self {
             conn: Mutex::new(conn),
         })

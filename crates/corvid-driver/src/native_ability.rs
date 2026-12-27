@@ -39,12 +39,15 @@ pub enum NotNativeReason {
     GroundedOption {
         found: String,
     },
-    /// A destructuring statement (`Decision { refund, amount } = d`).
-    Destructure,
     /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
     PageResponse,
-    PythonImport {
+    /// A Python function whose declared effects need approval. The
+    /// interpreter keeps which call was approved in its own environment,
+    /// so a built program has nothing to check it against yet
+    /// (`docs/proposals/python-in-a-built-program.md`, slice 5).
+    PythonApprovalNotNative {
         module: String,
+        function: String,
     },
     /// A local model file (B51), which runs on the interpreter for now.
     /// A prompt clause native code does not honour yet, by name.
@@ -76,13 +79,15 @@ pub enum NotNativeReason {
         operation: String,
         reason: &'static str,
     },
+    /// A tool of a standard module that runs on the interpreter only
+    /// (`db_open` from std:db), by its name and the module that
+    /// declares it (`crate::standard_tools`).
+    StandardToolNotNative {
+        name: String,
+        module: &'static str,
+    },
     /// A tool the runtime implements whose declared types have no
     /// native JSON form.
-    /// A tool of `std:json`'s JSON value and builder surface, which runs
-    /// on the interpreter only.
-    JsonSurfaceNotNative {
-        name: String,
-    },
     RuntimeToolNotNative {
         name: String,
     },
@@ -129,7 +134,15 @@ pub enum NotNativeReason {
     /// A lambda whose parameter or result types the program does not say:
     /// one bound to a name with no type written.
     LambdaTypeNotWritten,
-    PromptToolsRequireInterpreter,
+    /// A function-calling prompt native code does not run yet, and why
+    /// (`corvid_codegen_cl::prompt_functions_support`).
+    PromptFunctionNotNative { why: String },
+    /// A local given a value of another type where which binding a later
+    /// read sees depends on the path the run took, with the code
+    /// generator's own words (`corvid_codegen_cl::retyped_locals`).
+    RetypedLocal {
+        message: String,
+    },
     /// A map native code does not hold; `why` names its type and the part
     /// not held (`corvid_codegen_cl::native_map_refusal`).
     UnsupportedMap { why: String },
@@ -161,9 +174,9 @@ pub enum NotNativeReason {
 impl std::fmt::Display for NotNativeReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::PythonImport { module } => write!(
+            Self::PythonApprovalNotNative { module, function } => write!(
                 f,
-                "program imports Python module `{module}` - native Python FFI is not implemented yet"
+                "`{function}` from the Python module `{module}` needs approval before it runs; a Python call that needs approval runs on the interpreter for now, and native support is planned"
             ),
             Self::ModelImport { file } => write!(
                 f,
@@ -179,14 +192,26 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
             ),
-            Self::JsonSurfaceNotNative { name } if name.starts_with("json_object_") => write!(
+            Self::StandardToolNotNative { name, module: "json" } if name.starts_with("json_object_") => write!(
                 f,
                 "program calls `{name}` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds"
             ),
-            Self::JsonSurfaceNotNative { name } => write!(
+            Self::StandardToolNotNative { name, module: "json" } => write!(
                 f,
                 "program calls `{name}` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively"
             ),
+            Self::StandardToolNotNative { name, module } => {
+                // What a built program can do instead, where there is a
+                // native way to the same end.
+                let instead = match *module {
+                    "db" => "in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
+                    _ => "a built program cannot call it yet",
+                };
+                write!(
+                    f,
+                    "program calls `{name}` from std:{module}, which runs on the interpreter only - `corvid run` and `corvid serve` run it; {instead}"
+                )
+            }
             Self::RuntimeToolNotNative { name } => write!(
                 f,
                 "program calls `{name}`, a tool the runtime implements, with a type that has no native JSON form - it runs on the interpreter"
@@ -231,16 +256,12 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program uses {found} - native code does not carry a grounded `Option`'s sources there yet, so it runs on the interpreter"
             ),
-            Self::Destructure => write!(
-                f,
-                "program destructures a value (`Decision {{ refund, amount }} = d`) - destructuring runs on the interpreter only"
-            ),
             Self::PageResponse => write!(
                 f,
                 "program builds a `Page(items, next_cursor)` response - pages run on the interpreter, as `corvid serve` serves them"
             ),
             Self::StreamLoweringNotImplemented => {
-                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and the stream operators run on the interpreter for now")
+                write!(f, "program uses a `Stream<T>` in a way native code does not run yet - native code runs a `for` loop over a stream of text or typed items that a prompt answers or an agent yields, held in a local or handed back by an agent; a stream a route serves, a stream in a list or a record, and resuming a stream (`resume_token`, `resume`) run on the interpreter for now")
             }
 
             Self::TestFixtureNotNative { name } => write!(
@@ -267,7 +288,7 @@ impl std::fmt::Display for NotNativeReason {
             ),
             Self::UnsupportedMatch { why } => write!(f, "program has {why}; it runs on the interpreter (`corvid run --target interp`)"),
             Self::UnsupportedEquality => write!(f, "comparison of these value types requires the interpreter"),
-            Self::PromptToolsRequireInterpreter => write!(f, "prompt function arguments require the interpreter"),
+            Self::PromptFunctionNotNative { why } => write!(f, "{why}; the auto-dispatcher runs the interpreter tier"),
             Self::PromptTypeNotNative { name, type_name } => write!(
                 f,
                 "prompt `{name}` sends or reads a `{type_name}`, which has no native JSON form; the auto-dispatcher runs the interpreter tier"
@@ -281,6 +302,7 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
             ),
+            Self::RetypedLocal { message } => write!(f, "{message}"),
             Self::PlaceAssignmentNotNative => {
                 write!(f, "program uses place assignment (`x.field = v` / `xs[i] = v` / compound `op=`) - runs on the interpreter only; the auto-dispatcher runs the interpreter tier")
             }
@@ -548,7 +570,22 @@ fn runtime_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'
     Some(corvid_codegen_cl::native_runtime_call_types(tool, context.types))
 }
 
-pub(crate) fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
+/// The refusal of a call to `name` when it is a standard module's tool
+/// that native code does not run: one the standard library declares
+/// (`crate::standard_tools`) and the runtime does not implement for native
+/// code. `None` for any other name.
+fn interpreter_only_standard_tool(name: &str) -> Option<NotNativeReason> {
+    if corvid_runtime::runtime::is_native_runtime_tool(name) {
+        return None;
+    }
+    let module = crate::standard_tools::standard_module_of_tool(name)?;
+    Some(NotNativeReason::StandardToolNotNative { name: name.to_string(), module })
+}
+
+/// [`native_ability`], for a program built with a compiled tools library
+/// (`corvid build --with-tools-lib`) when `has_tools_lib` is true: a call
+/// to a `#[tool]` the library may hold is then not a refusal.
+pub fn native_ability_with_tools(ir: &IrFile, has_tools_lib: bool) -> Result<(), NotNativeReason> {
     scan_program(ir, has_tools_lib, &RefusalPlace::default(), false)
 }
 
@@ -560,14 +597,45 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // other build still refuses one: its host could pass any caller.
     // The program native lowering compiles: failing `match` arms lifted
     // into agents of their own, so the outage plan judges the same IR.
+    // Destructuring statements as the plain bindings native code lowers
+    // them to (`destructure_lets`).
+    let expanded = corvid_codegen_cl::destructure_lets::expanded(ir);
+    let ir = expanded.as_ref().unwrap_or(ir);
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
     let ir = routes_lifted.as_ref().unwrap_or(ir);
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts, place };
-    if let Some(python) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
-        return Err(NotNativeReason::PythonImport { module: python.module.clone() });
+    // A built program calls Python through the runtime as the interpreter
+    // does (`corvid_runtime::python_calls`), except a call whose effects
+    // need approval: which call was approved lives in the interpreter's
+    // environment until it moves into the runtime.
+    if let Some((tool, python)) = ir.tools.iter().filter(|tool| tool.python_approval_required).find_map(|tool| Some((tool, tool.python.as_ref()?))) {
+        place.span.set(Some(tool.span));
+        return Err(NotNativeReason::PythonApprovalNotNative { module: python.module.clone(), function: python.member.clone() });
+    }
+    // A call to a standard tool native code does not run is refused by its
+    // module before anything else in an agent is judged, so the refusal
+    // names `db_open` from std:db, never the `match` on the
+    // `Result<DbHandle, String>` it answers.
+    let mut standard = None;
+    corvid_ir::for_each_expr(ir, &mut |agent, expr| {
+        if standard.is_some() {
+            return;
+        }
+        if let IrExprKind::Call { kind: IrCallKind::Tool { def_id, .. }, callee_name, .. } = &expr.kind {
+            if connector_native_problem(*def_id, context).is_none() {
+                if let Some(reason) = interpreter_only_standard_tool(callee_name) {
+                    standard = Some((reason, agent.to_string(), expr.span));
+                }
+            }
+        }
+    });
+    if let Some((reason, agent, span)) = standard {
+        place.span.set(Some(span));
+        *place.agent.borrow_mut() = Some(agent);
+        return Err(reason);
     }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route
@@ -614,6 +682,14 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             corvid_codegen_cl::WrittenIn::Declaration(name) => *place.declaration.borrow_mut() = Some(name.clone()),
         }
     };
+    // A local bound again with a value of another type is renamed by the
+    // code generator; where it cannot be, its own check says so here, so
+    // the scan and the lowering cannot disagree.
+    if let Some(refused) = corvid_codegen_cl::retyped_locals::refusal(ir) {
+        place.span.set(Some(refused.span));
+        *place.agent.borrow_mut() = Some(refused.agent.clone());
+        return Err(NotNativeReason::RetypedLocal { message: refused.message() });
+    }
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
         found_at(&found);
         return Err(NotNativeReason::GroundedNumber { found: found.found });
@@ -624,11 +700,8 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     }
     for import in &ir.imports {
         match import.source {
-            IrImportSource::Python => {
-                return Err(NotNativeReason::PythonImport {
-                    module: import.module.clone(),
-                });
-            }
+            // Its calls were judged above, as runtime calls.
+            IrImportSource::Python => {}
             // Native local models: the kinds native code calls, imported by
             // the program's own file (NL-2b) or by a module under the
             // program's directory (NL-6), and run on the built-in engine;
@@ -737,8 +810,9 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             scan_expr(iter, current_return_ty, context)?;
             scan_block(body, current_return_ty, context)
         }
-        // Destructuring is interpreter-only in 45n.
-        IrStmt::Destructure { .. } => Err(NotNativeReason::Destructure),
+        // Rewritten into plain bindings before the scan
+        // (`destructure_lets`); the value is judged as a binding's is.
+        IrStmt::Destructure { value, .. } => scan_expr(value, current_return_ty, context),
         // Parallel blocks are interpreter-only in 46e.
         // A `parallel:` block runs natively when its arms' calls do (native
         // parallel arms NP-3c): each arm is lifted into an agent of its own.
@@ -818,10 +892,17 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
     }
     // Native code runs a stream of text or typed items that a prompt call opens and a
     // `for` loop reads, directly or through a local (native streamed
-    // prompts NS-2). Every other way of making a stream stays here.
+    // prompts NS-2), and the stream a merge or an ordering makes. Every
+    // other way of making a stream stays here.
     if matches!(expr.ty, Type::Stream(_))
         && !(corvid_codegen_cl::native_stream_type(&expr.ty)
-            && matches!(&expr.kind, IrExprKind::Local { .. } | IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Agent { .. }, .. }))
+            && matches!(
+                &expr.kind,
+                IrExprKind::Local { .. }
+                    | IrExprKind::Call { kind: IrCallKind::Prompt { .. } | IrCallKind::Agent { .. }, .. }
+                    | IrExprKind::StreamMerge { .. }
+                    | IrExprKind::StreamOrderedBy { .. }
+            ))
     {
         return Err(NotNativeReason::StreamLoweringNotImplemented);
     }
@@ -1124,10 +1205,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     }
                     return Ok(());
                 }
-                // `std:json`'s JSON values and builder are the runtime's
-                // own, not a tools library's, and run on the interpreter.
-                IrCallKind::Tool { .. } if corvid_vm::interp::is_stdlib_json_tool(callee_name) => {
-                    return Err(NotNativeReason::JsonSurfaceNotNative { name: callee_name.clone() });
+                // A standard module's tool is the runtime's own, not a
+                // tools library's; one native code does not run is refused
+                // by its module. The scan's first pass finds these before
+                // any `match` on what they answer is judged.
+                IrCallKind::Tool { .. } if interpreter_only_standard_tool(callee_name).is_some() => {
+                    return Err(interpreter_only_standard_tool(callee_name).expect("checked above"));
                 }
                 IrCallKind::Tool { .. } if !context.has_tools_lib => {
                     return Err(NotNativeReason::ToolCall {
@@ -1142,8 +1225,14 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 IrCallKind::Tool { def_id, .. } if !user_tool_is_native(*def_id, context) => {
                     return Err(NotNativeReason::ToolTypeNotNative { name: callee_name.clone() })
                 }
-                IrCallKind::Prompt { .. } if args.iter().any(|arg| matches!(arg.ty, Type::Function { .. })) => {
-                    return Err(NotNativeReason::PromptToolsRequireInterpreter);
+                // A prompt the model may call functions through runs the
+                // runtime's one conversation on both engines; native code
+                // asks codegen's own rule which calls it builds.
+                IrCallKind::Prompt { def_id, .. }
+                    if prompt_function_refusal(*def_id, context).is_some() =>
+                {
+                    let why = prompt_function_refusal(*def_id, context).expect("checked above");
+                    return Err(NotNativeReason::PromptFunctionNotNative { why });
                 }
                 // A prompt clause native code does not honour sends the
                 // program to the interpreter, by name, never degraded.
@@ -1181,7 +1270,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     // A stream of text is read piece by piece, as text.
                     let reply = corvid_codegen_cl::native_stream_item(&expr.ty).cloned().unwrap_or_else(|| shown(&expr.ty));
                     let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
-                        args.iter().map(|arg| shown(&arg.ty)).find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
+                        // A function is given to the model as a definition,
+                        // not as data; the rule above decided it.
+                        args.iter()
+                            .filter(|arg| !matches!(arg.ty, Type::Function { .. }))
+                            .map(|arg| shown(&arg.ty))
+                            .find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
                     });
                     if let Some(ty) = refused {
                         return Err(NotNativeReason::PromptTypeNotNative {
@@ -1245,18 +1339,12 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         }
         IrExprKind::WeakNew { strong } => scan_expr(strong, current_return_ty, context),
         IrExprKind::WeakUpgrade { weak } => scan_expr(weak, current_return_ty, context),
-        IrExprKind::StreamSplitBy { stream, .. } => {
-            scan_expr(stream, current_return_ty, context)?;
-            Err(NotNativeReason::StreamLoweringNotImplemented)
+        // Stream fan-out runs in native code
+        // (`corvid-codegen-cl/src/lowering/expr/stream_fan_out.rs`).
+        IrExprKind::StreamSplitBy { stream, .. } | IrExprKind::StreamOrderedBy { stream, .. } => {
+            scan_expr(stream, current_return_ty, context)
         }
-        IrExprKind::StreamMerge { groups, .. } => {
-            scan_expr(groups, current_return_ty, context)?;
-            Err(NotNativeReason::StreamLoweringNotImplemented)
-        }
-        IrExprKind::StreamOrderedBy { stream, .. } => {
-            scan_expr(stream, current_return_ty, context)?;
-            Err(NotNativeReason::StreamLoweringNotImplemented)
-        }
+        IrExprKind::StreamMerge { groups, .. } => scan_expr(groups, current_return_ty, context),
         IrExprKind::StreamResumeToken { stream } => {
             scan_expr(stream, current_return_ty, context)?;
             Err(NotNativeReason::StreamLoweringNotImplemented)
@@ -1353,6 +1441,13 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             Err(NotNativeReason::HumanBoundaryNotNative)
         }
     }
+}
+
+/// Why native code does not run this function-calling prompt call, if it
+/// does not.
+fn prompt_function_refusal(def_id: corvid_resolve::DefId, context: ScanContext<'_>) -> Option<String> {
+    let prompt = context.prompts.iter().find(|prompt| prompt.id == def_id)?;
+    corvid_codegen_cl::prompt_functions_support::prompt_functions_refusal(prompt, context.types)
 }
 
 #[cfg(test)]
@@ -1636,22 +1731,181 @@ calc run(f: (Map<Float, Int>) -> Int) -> Int:
         );
     }
 
-    /// A lambda bound to a name with no type written has no types native
-    /// code can read; the refusal says what to write. Before, it named
-    /// the type as `(<unknown>) -> <unknown>`.
+    /// A lambda bound to a name with no type written, whose parameter's
+    /// type the checker cannot fix from its calls (here a call's argument
+    /// is a sum), has no types native code can read; the refusal says
+    /// what to write. Before, it named the type as
+    /// `(<unknown>) -> <unknown>`.
     #[test]
     fn a_lambda_bound_without_a_type_is_refused_saying_what_to_write() {
         let ir = crate::compile_to_ir(r#"
 agent main() -> String:
     mark = "!"
     loud = text -> text + mark
-    return loud("a")
+    return loud(mark + "a")
 "#).expect("a valid program");
         let refused = native_ability(&ir).expect_err("the lambda's types are not written").to_string();
         assert_eq!(
             refused,
             "program binds a lambda to a name without writing its type, which native code does not run yet; write the type (`loud: (String) -> String = text -> text + \"!\"`) or run on the interpreter (`corvid run --target interp`)"
         );
+    }
+
+    /// A local bound again with a value of another type in its own block
+    /// is native: the second binding is a local of its own.
+    #[test]
+    fn a_local_bound_again_with_another_type_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> Bool:
+    word = 1
+    word = "a" + "b"
+    return word == "ab"
+"#).expect("a valid program");
+        native_ability(&ir).expect("a rebinding in the local's own block is native");
+    }
+
+    /// A `None` filled in inside a branch and read after it is one local,
+    /// as it always was: the two bindings are one type to the checker.
+    #[test]
+    fn a_none_filled_in_inside_a_branch_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> Int:
+    found = None
+    if flag:
+        found = Some(41)
+    return found.unwrap_or(0)
+"#).expect("a valid program");
+        native_ability(&ir).expect("filling in a `None` is not another type");
+    }
+
+    /// The checker's error for `source`: its code and sentence.
+    fn checker_refusal(source: &str) -> (&'static str, String) {
+        let refused = crate::compile_to_ir(source).expect_err("the checker refuses it");
+        let first = refused.first().expect("one error");
+        (first.code, first.message.clone())
+    }
+
+    /// A local bound before a branch and given another type inside it is
+    /// refused by the checker, before native code is asked: which binding
+    /// the read after the branch sees depends on the path.
+    #[test]
+    fn a_local_retyped_in_a_branch_and_read_after_it_is_refused_by_the_checker() {
+        assert_eq!(
+            checker_refusal(
+                r#"
+agent main(flag: Bool) -> String:
+    word = 1
+    if flag:
+        word = "a" + "b"
+    return word
+"#
+            ),
+            ("E0271", "`word` holds `Int`, and inside this `if` it would hold `String`".to_string())
+        );
+    }
+
+    /// A local bound before a loop and given another type inside it is
+    /// refused by the checker: the loop's next pass would read the other
+    /// type.
+    #[test]
+    fn a_local_retyped_inside_a_loop_is_refused_by_the_checker() {
+        assert_eq!(
+            checker_refusal(
+                r#"
+agent main() -> Int:
+    total = 0
+    word = 1
+    for n in [1, 2]:
+        total = total + n
+        word = "x"
+    return total
+"#
+            ),
+            ("E0271", "`word` holds `Int`, and inside this `for` loop it would hold `String`".to_string())
+        );
+    }
+
+    /// A local first bound inside a branch, given another type there and
+    /// read after the branch, checks: on every path it holds a `String`.
+    /// Native code runs it: the binding that ends the branch keeps the
+    /// name's own local, so the read after the branch names it.
+    #[test]
+    fn a_local_first_bound_and_retyped_in_a_branch_then_read_after_it_is_native() {
+        let ir = crate::compile_to_ir(r#"
+agent main(flag: Bool) -> Int:
+    if flag:
+        word = 1
+        word = "ab"
+    else:
+        word = "c"
+    return word.length()
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A lambda bound to a name with no type written is native when the
+    /// checker fixes its parameter's type from its calls: each argument is
+    /// a literal or a name already bound.
+    #[test]
+    fn a_lambda_given_to_a_prompt_in_a_return_is_native() {
+        // The call stands under the `UnwrapGrounded` a returned prompt
+        // answer is read through; the lambda is still lifted.
+        let ir = crate::compile_to_ir(r#"
+prompt adder(question: String, add: (Int, Int) -> Int) -> String:
+    """Answer {question}."""
+
+agent main() -> String:
+    return adder("What is 3 and 3?", (a, b) -> a + b)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A function held in a local is given to a prompt in native code: its
+    /// parameters are named by the value, as on the interpreter.
+    #[test]
+    fn a_function_held_in_a_local_given_to_a_prompt_is_native() {
+        let ir = crate::compile_to_ir(r#"
+calc twice(n: Int) -> Int:
+    return n * 2
+
+prompt helper(question: String, f: (Int) -> Int) -> String:
+    """Answer {question}."""
+
+agent main() -> String:
+    g = twice
+    return helper("Double 2?", g)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A function-calling prompt native code cannot run yet is refused by
+    /// name, saying why.
+    #[test]
+    fn a_function_calling_prompt_native_code_cannot_run_is_refused_by_name() {
+        let ir = crate::compile_to_ir(r#"
+calc twice(n: Int) -> Int:
+    return n * 2
+
+prompt helper(question: String, f: (Int) -> Int) -> String:
+    """Answer {question} with {f}."""
+
+agent main() -> String:
+    return helper("Double 2?", twice)
+"#).expect("a valid program");
+        let refused = native_ability(&ir).map_err(|refused| refused.to_string()).unwrap_err();
+        assert!(refused.contains("shows its function `f` in its text"), "{refused}");
+    }
+
+    #[test]
+    fn a_lambda_bound_without_a_type_is_native_when_its_calls_fix_it() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    word = "b"
+    loud = text -> text + mark
+    return loud("a") + loud(word)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
     }
 
     /// A function read from a list and one a call returns are called
@@ -1899,20 +2153,18 @@ agent main() -> Float:
         assert!(refusal.contains("Stream"), "{refusal}");
     }
 
-    /// Each form native code does not run yet is named for what it is. These
-    /// all once said "place assignment", which sent the reader looking for an
-    /// `x.field = v` that was not there.
+    /// Forms that once ran on the interpreter only, and were refused by name,
+    /// now build: a `parallel:` block, destructuring, and a record built
+    /// with named fields.
     #[test]
-    fn each_interpreter_only_form_is_refused_by_its_own_name() {
-        let reason = |src: &str| native_ability(&crate::compile_to_ir(src).expect("valid program")).unwrap_err();
+    fn forms_that_once_ran_on_the_interpreter_only_now_build() {
         let pair = "type Pair:\n    left: Int\n    right: Int\n\n";
         // A `parallel:` block is no longer one of them (NP-3c).
         let parallel = "agent one() -> Int:\n    return 1\n\nagent main() -> Int:\n    parallel:\n        a = one()\n        b = one()\n    return a + b\n";
         assert!(native_ability(&crate::compile_to_ir(parallel).expect("valid program")).is_ok());
-        assert_eq!(
-            reason(&format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n")),
-            NotNativeReason::Destructure
-        );
+        // Nor is destructuring: it is lowered as plain bindings.
+        let destructured = format!("{pair}agent main() -> Int:\n    p = Pair(1, 2)\n    Pair {{ left, right }} = p\n    return left + right\n");
+        assert!(native_ability(&crate::compile_to_ir(&destructured).expect("valid program")).is_ok());
         // A record built with named fields is native, with a spread of a
         // plain record or a grounded one.
         for built in [
@@ -1922,9 +2174,6 @@ agent main() -> Float:
         ] {
             let program = format!("{pair}{built}");
             assert!(native_ability(&crate::compile_to_ir(&program).expect("valid program")).is_ok(), "{built}");
-        }
-        for reason in [NotNativeReason::Destructure] {
-            assert!(!reason.to_string().contains("place assignment"), "{reason}");
         }
     }
 
@@ -2137,6 +2386,36 @@ agent main() -> Int:
         }
     }
 
+    /// A lambda bound to a name with no type written is native when a
+    /// name bound after it, before its call, fixes its parameter's type.
+    #[test]
+    fn a_lambda_bound_without_a_type_is_native_when_a_later_name_fixes_it() {
+        let ir = crate::compile_to_ir(r#"
+agent main() -> String:
+    mark = "!"
+    loud = text -> text + mark
+    word = "b"
+    return loud(word)
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
+    /// A lambda bound to a name with no type written, called with what a
+    /// `calc` answers, is native: the call's declared answer fixes it.
+    #[test]
+    fn a_lambda_bound_without_a_type_is_native_when_a_call_answer_fixes_it() {
+        let ir = crate::compile_to_ir(r#"
+calc greeting() -> String:
+    return "a"
+
+agent main() -> String:
+    mark = "!"
+    loud = text -> text + mark
+    return loud(greeting())
+"#).expect("a valid program");
+        assert_eq!(native_ability(&ir).map_err(|refused| refused.to_string()), Ok(()));
+    }
+
     /// An agent returning a stream native code does not hold (here, a
     /// stream of streams) stays on the interpreter.
     #[test]
@@ -2148,6 +2427,7 @@ agent main() -> Int:
             agent_sources: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
+            sources: None,
             import_fingerprint: None,
             imports: vec![],
             types: vec![],
@@ -2171,6 +2451,7 @@ agent main() -> Int:
                     span,
                 },
                 span,
+                source_hash: None,
                 borrow_sig: Some(vec![]),
             }],
             evals: vec![],

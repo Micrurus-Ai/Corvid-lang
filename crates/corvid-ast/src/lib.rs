@@ -243,3 +243,7 @@ mod tests {
 
 /// Maximum number of function invocations during a single model conversation.
 pub const MAX_PROMPT_TOOL_CALLS: usize = 8;
+
+/// The words every engine refuses a function-calling prompt with when it
+/// returns anything but `String`.
+pub const FUNCTION_PROMPT_MUST_RETURN_STRING: &str = "a function-calling prompt must return String";

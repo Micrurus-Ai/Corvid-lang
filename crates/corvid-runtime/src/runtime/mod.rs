@@ -40,7 +40,7 @@ use std::sync::Arc;
 pub use builder::RuntimeBuilder;
 pub use speech_calls::{AudioInput, TranscriptSegment, TranscriptStream};
 pub use image_generation::{ImageModel, OpenAiPainter, Painter};
-pub use job_journal::already_journaled;
+pub use job_journal::{already_journaled, already_journaled_blocking};
 pub(crate) use job_journal::{call_label, CallLabel};
 pub use speech_synthesis::{OpenAiSpeaker, Speaker, SpeechModel};
 pub use media_kind::{audio_media_type, image_media_type, media_answer_mismatch, MEDIA_RESPONSE_FORMAT};
@@ -62,8 +62,10 @@ mod jobs;
 mod job_journal;
 mod batch_calls;
 mod llm_dispatch;
+mod python_dispatch;
 mod embedding_calls;
 mod model_calls;
+mod local_model_errors;
 mod model_catalog;
 mod speech_calls;
 mod image_generation;
@@ -208,6 +210,16 @@ pub struct Runtime {
     connector_calls: std::sync::Arc<
         std::collections::HashMap<String, crate::connectors::ConnectorHttpSpec>,
     >,
+    /// The program's imported Python functions, keyed by tool name, read
+    /// by the Python branch of `call_tool`. Installed by the builder, and
+    /// by the interpreter for the program it runs (`install_python_calls`);
+    /// shared across `Runtime` clones.
+    python_calls: std::sync::Arc<std::sync::RwLock<crate::python_calls::PythonCalls>>,
+    /// The Python shared library `[python] library` names in the
+    /// `corvid.toml` the program runs with (`None` for `"found"`, or no
+    /// line), or why that line cannot be used. Read before the first
+    /// Python call and by the start check.
+    python_library: Result<Option<std::path::PathBuf>, String>,
     /// Slice 52g-3c-5: per-connector client-side rate-limit windows
     /// (`connector name -> (window_start_ms, count)`), shared across
     /// `Runtime` clones. Consulted before a real request is sent so an

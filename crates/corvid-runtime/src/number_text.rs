@@ -2,13 +2,15 @@
 //!
 //! The interpreter and native code each write a `Float` in two forms:
 //!
-//! - **As text for people** (`to_string()`, string interpolation, and a
-//!   result `corvid run` prints) it always shows a decimal point (`2.0`,
-//!   `0.1`), the language's rule that a `Float` reads as one. A printed
-//!   result once dropped it (`2`).
+//! - **As text for people** (`to_string()`, string interpolation, a
+//!   result `corvid run` prints, and a value in a stop's sentence) it
+//!   always shows a decimal point (`2.0`, `0.1`), the language's rule that
+//!   a `Float` reads as one, and a very large or very small one is written
+//!   with an exponent (`1.0e300`, `2.5e-7`). The rule is
+//!   [`corvid_ast::float_arith::float_text`]'s, which every tier calls.
 //! - **JSON** (a value interpolated into a prompt, an argument or result
-//!   in a trace) is the JSON number text (`2.0`, `0.1`), with `null` for
-//!   a value JSON cannot hold.
+//!   in a trace) is the JSON number text (`2.0`, `0.1`, `1e+300`), with
+//!   `null` for a value JSON cannot hold.
 //!
 //! Native code used C's `%.17g`, which writes `0.1` as
 //! `0.10000000000000001`, so a native program printed, prompted and
@@ -17,17 +19,7 @@
 /// A `Float` as text for people: `float.to_string()`, interpolation and
 /// a printed result.
 pub fn float_to_string(value: f64) -> String {
-    let rendered = format!("{value}");
-    if rendered.contains('.')
-        || rendered.contains('e')
-        || rendered.contains('E')
-        || rendered.contains("inf")
-        || rendered.contains("NaN")
-    {
-        rendered
-    } else {
-        format!("{rendered}.0")
-    }
+    corvid_ast::float_arith::float_text(value)
 }
 
 /// A `Float` as JSON number text, `null` when it is not finite.
@@ -47,5 +39,13 @@ mod tests {
         assert_eq!(float_json(0.1), "0.1");
         assert_eq!(float_json(f64::NAN), "null");
         assert_eq!(float_to_string(0.1 + 0.2), "0.30000000000000004");
+    }
+
+    #[test]
+    fn a_large_float_is_written_short_and_reads_back() {
+        assert_eq!(float_to_string(1e300), "1.0e300");
+        assert_eq!(crate::string::parse_float(&float_to_string(1e300)), Ok(1e300));
+        assert_eq!(float_to_string(2.5e-7), "2.5e-7");
+        assert_eq!(float_json(1e300), "1e+300");
     }
 }

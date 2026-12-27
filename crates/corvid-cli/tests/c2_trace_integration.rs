@@ -91,10 +91,10 @@ agent noop() -> String:
         }
         if start.elapsed().as_millis() as u64 > timeout_ms {
             panic!(
-                "timed out waiting for job (succeeded={}, failed={}, skipped={})",
+                "timed out waiting for job (succeeded={}, failed={}, waiting={})",
                 counters.succeeded(),
                 counters.failed(),
-                counters.skipped()
+                counters.waiting()
             );
         }
         tokio::time::sleep(Duration::from_millis(20)).await;

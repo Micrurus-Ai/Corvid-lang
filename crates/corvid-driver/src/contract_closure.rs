@@ -274,6 +274,7 @@ mod tests {
             idempotency_key_param: None,
             body: empty_block(),
             span: span(),
+            source_hash: None,
             borrow_sig: None,
         }
     }
@@ -307,6 +308,7 @@ mod tests {
             agent_sources: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
+            sources: None,
             import_fingerprint: None,
             imports: vec![],
             types: vec![],

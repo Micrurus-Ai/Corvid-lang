@@ -119,7 +119,7 @@ fn a_type_with_options_is_listed_and_rewritten_to_a_choice() {
 /// has are all marked.
 #[test]
 fn the_warnings_this_release_deprecates_are_the_ones_listed() {
-    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212", "W0102", "W0103", "W0216"]);
+    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212", "W0102", "W0103", "W0104", "W0216"]);
     assert!(corvid_types::TypeWarningKind::ReviewerRuleMissing { subject: "route `/pay`".into(), steps: vec![] }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::UntrustedMcpCallWithoutApproval {
         subject: "action `look_up`".into(),

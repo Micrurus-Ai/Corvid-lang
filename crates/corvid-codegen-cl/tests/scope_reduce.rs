@@ -49,6 +49,7 @@ fn test_agent(body: Vec<IrStmt>) -> IrAgent {
         idempotency_key_param: None,
         body: IrBlock { stmts: body, span: span() },
         span: span(),
+        source_hash: None,
         borrow_sig: None,
     }
 }

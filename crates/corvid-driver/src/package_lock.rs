@@ -39,6 +39,16 @@ impl PackageLock {
     pub fn find(&self, uri: &str) -> Option<&LockedPackage> {
         self.package.iter().find(|entry| entry.uri == uri)
     }
+
+    /// Whether `url` is one of a locked package's files: its entry, or a
+    /// file the registry serves beside it, which the entry imports by its
+    /// pin. Every such file is kept in the package cache by its digest.
+    pub fn serves(&self, url: &str) -> bool {
+        self.package.iter().any(|entry| {
+            let folder = crate::modules::artifact_folder(&entry.url);
+            !folder.is_empty() && url.starts_with(folder) && url.len() > folder.len()
+        })
+    }
 }
 
 pub(crate) fn write_package_lock(path: &Path, lock: &PackageLock) -> Result<(), String> {

@@ -97,14 +97,13 @@ impl RevealedToolArguments {
     /// `value` with every secret's text replaced in every string, keys
     /// included. For records of the call only, never the program's value.
     pub fn scrub_json(&self, value: J) -> J {
-        match value {
-            J::String(text) => J::String(self.scrub_text(&text)),
-            J::Array(items) => J::Array(items.into_iter().map(|item| self.scrub_json(item)).collect()),
-            J::Object(fields) => {
-                J::Object(fields.into_iter().map(|(key, item)| (self.scrub_text(&key), self.scrub_json(item))).collect())
-            }
-            other => other,
-        }
+        // The texts are searched one by one, not with the trace's
+        // multi-pattern matcher: a matcher would keep a copy of each
+        // secret that the drop below cannot wipe.
+        crate::redact::replace_within_value(value, &|text| {
+            let scrubbed = self.scrub_text(text);
+            (scrubbed != text).then_some(scrubbed)
+        })
     }
 
     /// The recorded form of a successful result: unchanged when it holds

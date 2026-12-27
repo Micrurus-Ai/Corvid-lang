@@ -8,7 +8,7 @@
 //! before it in this attempt (`call/<kind>/<fingerprint>/<occurrence>`), so
 //! a reordering of other calls does not move it. Two layers never journal
 //! one call: a function-calling prompt journals its own turns and functions
-//! (`interp/prompt/journal.rs`), and runs the functions inside
+//! (`crate::prompt_functions`), and runs the functions inside
 //! [`already_journaled`], which this journal skips; a request carrying a tool
 //! turn is that prompt's, and is skipped too. Calls whose values are never
 //! recorded anywhere (secrets, random tokens) are never journaled, and a
@@ -28,6 +28,12 @@ tokio::task_local! {
 /// because the caller journals their results itself.
 pub async fn already_journaled<F: std::future::Future>(future: F) -> F::Output {
     ALREADY_JOURNALED.scope((), future).await
+}
+
+/// [`already_journaled`] for code that runs on this thread and blocks on
+/// each call itself, as native code does.
+pub fn already_journaled_blocking<T>(run: impl FnOnce() -> T) -> T {
+    ALREADY_JOURNALED.sync_scope((), run)
 }
 
 /// The names one call goes by in a job's journal and in a held request's
@@ -59,15 +65,41 @@ pub(crate) fn call_label(counts: &std::sync::Mutex<std::collections::HashMap<Str
 
 /// A model call's identity with its text, when that is a retry, put as
 /// what the retry answers. The text becomes an object, so it never names
-/// the same call as a prompt whose text is a string.
+/// the same call as a prompt whose text is a string. A function-calling
+/// prompt's retry is a turn of its conversation whose text is the prompt's
+/// own: its arguments' feedback turn is put as what it answers instead
+/// (`prompt_repair::args_by_what_they_answer`).
 fn retry_identity(kind: &str, identity: &Value) -> Option<Value> {
     if kind != "model" {
         return None;
     }
-    let answers = crate::prompt_repair::RepairRetry::answers(identity.get("rendered")?.as_str()?)?;
+    let rendered = identity.get("rendered").and_then(Value::as_str).and_then(crate::prompt_repair::RepairRetry::answers);
+    let args = identity.get("args").and_then(Value::as_array).and_then(|args| crate::prompt_repair::args_by_what_they_answer(args));
+    if rendered.is_none() && args.is_none() {
+        return None;
+    }
     let mut by_what_it_answers = identity.clone();
-    by_what_it_answers["rendered"] = json!({ "repair_retry": answers });
+    if let Some(answers) = rendered {
+        by_what_it_answers["rendered"] = json!({ "repair_retry": answers });
+    }
+    if let Some(args) = args {
+        by_what_it_answers["args"] = Value::Array(args);
+    }
     Some(by_what_it_answers)
+}
+
+impl DurableJobContext {
+    /// What this job's call journal holds for a model call, under the name
+    /// it gives the call or the one earlier releases gave it. A
+    /// function-calling prompt reads with this the retry an earlier release
+    /// sent as an ordinary model call, outside its conversation.
+    pub(crate) fn recorded_model_call(&self, identity: &Value) -> Result<Option<Value>, RuntimeError> {
+        let CallLabel { label, earlier } = self.call_label("model", identity);
+        match self.recorded(&label)? {
+            Some(result) => Ok(Some(result)),
+            None => earlier.map(|earlier| self.recorded(&earlier)).transpose().map(Option::flatten),
+        }
+    }
 }
 
 fn one_label(counts: &std::sync::Mutex<std::collections::HashMap<String, u64>>, kind: &str, identity: &Value) -> String {

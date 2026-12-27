@@ -11,7 +11,7 @@
 
 use corvid_ast::{Decl, DimensionValue, File, ModelDecl};
 use corvid_types::effects::amount::Decimal;
-use corvid_types::effects::{CostBound, CostEstimate, ModelPrice, Pricing};
+use corvid_types::effects::{CostBound, CostEstimate, CostPlan, ModelPrice, Pricing};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
@@ -81,19 +81,54 @@ pub struct ContractModel {
     pub priced_by: PricedBy,
 }
 
-/// A model's prices per million tokens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A model's prices per million tokens. Its JSON holds each price as exact
+/// decimal text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelPrices {
+    #[serde(with = "corvid_decimal::json_text")]
     pub input_per_million: Decimal,
+    #[serde(with = "corvid_decimal::json_text")]
     pub output_per_million: Decimal,
+    #[serde(with = "price_text::optional")]
     pub cache_read_per_million: Option<Decimal>,
+    #[serde(with = "price_text::optional")]
     pub cache_write_per_million: Option<Decimal>,
     /// The input and output prices through the provider's batch API (batch
     /// requests BR-3), declared together or not at all.
+    #[serde(with = "price_text::optional_pair")]
     pub batch_per_million: Option<(Decimal, Decimal)>,
 }
 
-#[derive(Debug, Clone)]
+/// Serde for prices that may be absent, as exact decimal text.
+mod price_text {
+    use super::Decimal;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Text(#[serde(with = "corvid_decimal::json_text")] Decimal);
+
+    pub mod optional {
+        use super::*;
+        pub fn serialize<S: Serializer>(value: &Option<Decimal>, serializer: S) -> Result<S::Ok, S::Error> {
+            value.map(Text).serialize(serializer)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Decimal>, D::Error> {
+            Ok(Option::<Text>::deserialize(deserializer)?.map(|text| text.0))
+        }
+    }
+
+    pub mod optional_pair {
+        use super::*;
+        pub fn serialize<S: Serializer>(value: &Option<(Decimal, Decimal)>, serializer: S) -> Result<S::Ok, S::Error> {
+            value.map(|(input, output)| (Text(input), Text(output))).serialize(serializer)
+        }
+        pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<(Decimal, Decimal)>, D::Error> {
+            Ok(Option::<(Text, Text)>::deserialize(deserializer)?.map(|(input, output)| (input.0, output.0)))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct PricedModel {
     provider: Option<String>,
     prices: Option<ModelPrices>,
@@ -101,8 +136,10 @@ struct PricedModel {
     declared: bool,
 }
 
-/// The prices a contract's bounds are computed with.
-#[derive(Debug, Clone, Default)]
+/// The prices a contract's bounds are computed with. Its JSON is what a
+/// built program reads to price its contract when it starts
+/// ([`ContractPlan`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ContractPricing {
     models: BTreeMap<String, PricedModel>,
     default_model: Option<String>,
@@ -199,6 +236,37 @@ impl ContractPricing {
     pub fn bound(&self, estimate: &CostEstimate) -> ContractCost {
         ContractCost::of(corvid_types::effects::cost_bound(estimate, self))
     }
+
+    /// The bound of `plan` under these prices.
+    pub fn bound_plan(&self, plan: &CostPlan) -> ContractCost {
+        ContractCost::of(corvid_types::effects::plan_bound(plan, self))
+    }
+}
+
+/// What prices a contract: the prices its source declares, and each
+/// callable's cost plan by name. A built server carries it, and its program
+/// prices the contract with its runtime's prices when it starts, as
+/// `corvid serve` does.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ContractPlan {
+    pub pricing: ContractPricing,
+    pub costs: BTreeMap<String, CostPlan>,
+}
+
+/// Prices `contract` with `pricing`: each callable's `cost` from its plan in
+/// `costs`, and the `models` it lists. The one place a contract's costs are
+/// set, whether emitted by the compiler or priced by a server when it
+/// starts.
+pub fn reprice(contract: &mut crate::app_contract::ApplicationContract, costs: &BTreeMap<String, CostPlan>, pricing: &ContractPricing) {
+    let callables = contract
+        .agents
+        .iter_mut()
+        .chain(contract.actions.iter_mut().map(|action| &mut action.callable))
+        .chain(contract.prompts.iter_mut());
+    for callable in callables {
+        callable.capabilities.cost = costs.get(&callable.name).map(|plan| pricing.bound_plan(plan));
+    }
+    contract.models = pricing.models();
 }
 
 impl Pricing for ContractPricing {

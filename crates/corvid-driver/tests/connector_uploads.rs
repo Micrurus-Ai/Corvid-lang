@@ -14,6 +14,7 @@ const SOURCE: &str = r#"
 effect files_write:
     cost: 1.0
     reversible: false
+    trust: autonomous
 
 type Stored:
     id: String

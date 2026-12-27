@@ -348,12 +348,14 @@ fn build_server_emits_runnable_local_http_binary() {
     // A handler that fails writes its error, which can hold a URL or a
     // file path, to its stderr. The body carries the fixed sentence
     // `corvid serve` sends, and only the server's log carries the text.
+    // It still answers the contract the server asks for when it starts,
+    // which a server that cannot price its contract does not start without.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(
             &handler,
-            "#!/bin/sh\necho 'GET http://10.0.0.7:8080/admin refused; see /Users/ops/app/secrets.toml' >&2\nexit 3\n",
+            "#!/bin/sh\nif [ \"$CORVID_CONTRACT_CHECK\" = 1 ]; then cat >/dev/null; echo '{}'; exit 0; fi\necho 'GET http://10.0.0.7:8080/admin refused; see /Users/ops/app/secrets.toml' >&2\nexit 3\n",
         )
         .expect("write a failing handler");
         std::fs::set_permissions(&handler, std::fs::Permissions::from_mode(0o755)).expect("make it runnable");

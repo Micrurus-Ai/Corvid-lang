@@ -682,14 +682,17 @@ mod analyze;
 mod compose;
 mod cost;
 mod grounded;
+/// The one walk of the names a pattern binds, which the checker's rule
+/// for names read in a later `match` arm uses too.
+pub(crate) use grounded::bind_pattern_locals;
 mod method_calls;
 mod person_question;
 mod trust;
 
 pub(crate) use analyze::{confidence_gated_effect, find_agent, find_tool, imported_callee, python_call_target};
-pub use person_question::{person_question_in_agent, person_question_in_block, PersonQuestion};
+pub use person_question::{person_question_in_agent, person_question_in_block, person_question_in_call, PersonQuestion};
 pub use analyze::{
-    analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_callee_needs_approval,
+    analyze_effects, analyze_effects_with_imports, imported_call_needing_approval, module_agent_effects, module_callee_needs_approval,
     AgentEffectSummary,
 };
 pub use compose::{canonical_dimension_name, compose_dimension_public};
@@ -700,13 +703,13 @@ use compose::{
 pub use cost::{
     compute_worst_case_cost, compute_route_cost_with_types, compute_worst_case_cost_with_types, CostImports, cost_path_for_dimension, format_numeric_dimension,
     numeric_constraint_value, render_cost_tree,
-    compute_prompt_cost, cost_bound, prompt_calls, CallModel, CostBound, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
+    compute_prompt_cost, cost_bound, plan_bound, prompt_calls, CallModel, CostBound, CostPlan, PlanKind, PlanStep, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
 pub use grounded::{
     check_grounded_returns, effect_row_is_grounded, effect_row_is_untrusted, ProvenanceResult,
     ProvenanceViolation,
 };
-pub use trust::{effect_requires_approval, effect_row_trust_requires_approval};
+pub use trust::{effect_requires_approval, effect_row_trust_requires_approval, irreversible_effect_leaves_trust_unsaid};
 pub use method_calls::MethodCalls;
 pub(crate) use method_calls::{agent_decl, method_agents, method_call_target, method_decl, module_method_calls, MethodDecl};
 

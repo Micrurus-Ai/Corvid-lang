@@ -213,7 +213,8 @@ impl RagEmbedder for LocalEmbedder {
             let vectors = tokio::task::spawn_blocking(move || encoder.embed(&texts))
                 .await
                 .map_err(|error| RuntimeError::LocalModelFailed { model: label.clone(), message: error.to_string() })?
-                .map_err(|error| RuntimeError::LocalModelFailed { model: label, message: error.to_string() })?;
+                // A vector that is not finite is an unusable reply `try` catches.
+                .map_err(|error| super::local_model_errors::local_model_error(label, error))?;
             Ok(vectors.into_iter().enumerate().map(|(index, values)| crate::rag::EmbeddingVector { index, values }).collect())
         })
     }
