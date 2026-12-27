@@ -1085,13 +1085,8 @@ fn eval_string_method(
         StringSplit => {
             let sep = want_string(&args[0], span)?;
             if sep.is_empty() {
-                return Err(InterpError::new(
-                    InterpErrorKind::TypeMismatch {
-                        expected: "a non-empty separator for `split` (iterate the string with `for c in s` to walk characters)".into(),
-                        got: "an empty String".into(),
-                    },
-                    span,
-                ));
+                // The sentence a built program stops with too.
+                return Err(InterpError::new(InterpErrorKind::Other(corvid_runtime::string::EMPTY_SEPARATOR.into()), span));
             }
             let pieces: Vec<Value> = s
                 .split(sep.as_ref())
