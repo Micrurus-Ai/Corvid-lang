@@ -62,7 +62,7 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 
 **It needs Rust.** The build writes a small Rust program around your handlers and compiles it with `cargo`. Without Rust it stops before any work and prints the line that installs Rust. A plain `corvid build`, and the server once built, need no Rust.
 
-**The first build takes minutes.** It compiles the Rust libraries the server is made of, and the first time on a machine it downloads them from crates.io. Later builds of the same project reuse what was compiled.
+**The first build takes minutes.** It compiles the Rust libraries the server is made of, and the first time on a machine it downloads them from crates.io. Later builds reuse what was compiled, and still compile and link your program's route runner. Measured once each on one machine (a 4-core Xeon Silver 4208 under WSL2, Rust 1.98, a debug build of Corvid, 2026-12-27), with the libraries already downloaded: the first build of the [first application](21-your-first-app.md) took 1 minute 27 seconds, and the next build 1 minute 15 seconds. Five outside testers, each on a shared machine that also downloaded the libraries, waited five to seven minutes for their first build.
 
 **What it writes.** The server is named for the source file: `src/shop.cor` gives `shop_server`.
 
@@ -72,11 +72,13 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 | The route runner, in `target/bin/` | Your program's handlers as native code. The server starts it for each request. |
 | `target/bin/corvid.toml` | The project's `corvid.toml`, which the built program reads in place of the project's. |
 | `target/bin/answers/` | A copy of the project's `answers/` folder, when `corvid.toml` says `answers = "recorded"`. The server answers prompts from this copy, so an answer added to the project's folder later is used after the next build. See [recorded answers](../reference/recorded-answers.md#a-built-program-or-server). |
-| `target/server/Cargo.toml`, `target/server/src/main.rs` | The Rust program the build wrote, to read if you want to see what the server is made of. |
+| `target/server/Cargo.toml`, `target/server/Cargo.lock`, `target/server/src/main.rs` | The Rust program the build wrote, to read if you want to see what the server is made of. |
 
 To run the server on another machine, copy `target/server/main_server` and the whole `target/bin/` folder, keeping them where they are under `target/`: the server finds its route runner from where its own file is.
 
 ### Starting it
+
+Start the server from the project's directory. A database whose `location:` is a relative path, such as `"shelf.sqlite"`, is read from the directory the server is started in; started somewhere else, the server says which file it looked for and does not start.
 
 The server checks its settings before it listens. If one is missing or not valid it does not start, and names every one, all at once. Nothing is defaulted that decides where people's data is kept or who may sign in.
 
@@ -90,7 +92,7 @@ The server checks its settings before it listens. If one is missing or not valid
 
 `--dev-sign-in` is the one argument a built server takes. Everything else is set in its environment. The [authentication guide](../guides/auth.md) has the rest of sign-in.
 
-**It takes a few seconds to listen.** When it is ready it prints its address:
+**It is not listening the moment it starts.** It first checks its settings and its tables, and a program that calls Python starts Python. On the machine above the first application's server, which calls no Python, listened 0.4 to 0.5 seconds after it was started, over six starts; the outside testers' servers took about four seconds. When it is ready it prints its address:
 
 ```text
 listening: http://127.0.0.1:8080

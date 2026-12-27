@@ -19,7 +19,7 @@ Development sign-in is for your computer only.
 
 ## Build it as a server
 
-The same program builds into a server of its own, which draws the same page and takes the same flag. The build needs Rust, and the first one takes a few minutes.
+The same program builds into a server of its own, which draws the same page and takes the same flag. The build needs Rust, and the first one takes minutes.
 
 ```sh
 corvid build src/main.cor --target server

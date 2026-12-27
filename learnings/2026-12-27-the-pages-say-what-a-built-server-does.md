@@ -15,7 +15,8 @@ CORVID_SERVE_STATE=memory CORVID_PORT=8080 ./target/server/main_server --dev-sig
 - The server is `target/server/<source file's name>_server`. It starts its route runner, under `target/bin/`, for each request.
 - A server with signed-in routes or actions does not choose where sign-ins and approvals are kept. Set `CORVID_SERVE_DATA_DIR=<directory>` to keep them, or `CORVID_SERVE_STATE=memory` to keep them only while it runs. With neither it refuses to start and names both.
 - A program with an `identity` block needs each provider's `CORVID_OAUTH_<PROVIDER>_CLIENT_ID` and `_CLIENT_SECRET`, or `--dev-sign-in` on your own computer. A built server takes that flag, with the rules `corvid serve` has for it.
-- It takes a few seconds to listen, and prints `listening: http://127.0.0.1:8080` when it does. A script waits for that line or for `GET /readyz`.
+- It is not listening the moment it starts: it checks its settings and tables first. It prints `listening: http://127.0.0.1:8080` when it is. A script waits for that line or for `GET /readyz`.
+- Start it from the project's directory: a database with a relative `location:` is read from the directory the server is started in.
 
 [Building and starting a server](../docs/book/16-building.md#building-and-starting-a-server) has every setting. A test builds the reading club with these two lines and uses its page.
 
