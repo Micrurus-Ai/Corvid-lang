@@ -29,7 +29,58 @@ pub(crate) fn recorded(live: Option<&Value>) -> Option<Value> {
 /// Whether a live call's reply schema is the recorded one. A trace that
 /// recorded none (written before it was recorded) matches any.
 pub(crate) fn matches(recorded: Option<&Value>, live: Option<&Value>) -> bool {
-    recorded.map_or(true, |recorded| *recorded == live.cloned().unwrap_or(Value::Null))
+    recorded.map_or(true, |recorded| is_the_recorded_schema(recorded, live.unwrap_or(&Value::Null)))
+}
+
+/// Whether `live` is the schema `recorded` holds, as this release or an
+/// earlier one wrote it. Earlier releases recorded a type imported from
+/// another file as an object of any shape, `{"type": "object"}`, wherever
+/// it stood (readiness item 665); it is now recorded as the type it is. A
+/// trace written then names no shape for that type, so it replays against
+/// any record or choice in that place, as it did when it was written.
+fn is_the_recorded_schema(recorded: &Value, live: &Value) -> bool {
+    if recorded == live {
+        return true;
+    }
+    match (recorded, live) {
+        (Value::Object(then), Value::Object(now)) => {
+            if let Some(optional) = unshaped_object(then) {
+                return then.get("description") == now.get("description") && is_a_declared_type(live, optional);
+            }
+            then.len() == now.len() && then.iter().all(|(key, then)| now.get(key).is_some_and(|now| is_the_recorded_schema(then, now)))
+        }
+        (Value::Array(then), Value::Array(now)) => then.len() == now.len() && then.iter().zip(now).all(|(then, now)| is_the_recorded_schema(then, now)),
+        _ => false,
+    }
+}
+
+/// Whether `schema` is the object of any shape an earlier release wrote
+/// for an imported type, and if so whether it stood in an `Option`.
+fn unshaped_object(schema: &serde_json::Map<String, Value>) -> Option<bool> {
+    if schema.keys().any(|key| key != "type" && key != "description") {
+        return None;
+    }
+    match schema.get("type")? {
+        Value::String(kind) if kind == "object" => Some(false),
+        Value::Array(kinds) if *kinds == [Value::from("object"), Value::from("null")] => Some(true),
+        _ => None,
+    }
+}
+
+/// Whether `schema` describes a declared record or sum type, inside an
+/// `Option` when `optional`: the forms `corvid_public_json::schema` writes.
+fn is_a_declared_type(schema: &Value, optional: bool) -> bool {
+    let record = schema.get("properties").is_some();
+    let sum = schema.get("oneOf").is_some();
+    if !optional {
+        return sum || (record && schema.get("type") == Some(&Value::from("object")));
+    }
+    // An optional record adds `null` to its `type`; an optional sum type
+    // is the sum or `null`.
+    let sum_or_null = schema.get("anyOf").and_then(Value::as_array).is_some_and(|either| {
+        matches!(either.as_slice(), [one, null] if one.get("oneOf").is_some() && null.get("type") == Some(&Value::from("null")))
+    });
+    sum_or_null || (record && schema.get("type") == Some(&serde_json::json!(["object", "null"])))
 }
 
 /// When `expected` records a call to `prompt` whose reply type differs
@@ -126,6 +177,48 @@ mod tests {
         // A trace written before the schema was recorded matches any.
         assert!(matches(None, Some(&priority)));
         assert!(matches(None, None));
+    }
+
+    /// A trace an earlier release wrote recorded an imported type as an
+    /// object of any shape (readiness item 665). It still replays now that
+    /// the type is recorded as it is declared: alone, optional, in a list,
+    /// as a record's field and as a variant's named field. Any other
+    /// difference is still a changed type.
+    #[test]
+    fn a_trace_that_recorded_an_imported_type_as_any_object_still_matches() {
+        use corvid_public_json::schema::{list, nullable};
+        let any_object = json!({ "type": "object" });
+        let genre = choice("Genre", &["Fiction", "Poetry"]);
+        let text = || json!({ "type": "string" });
+        let field = |name: &str, schema: Value, optional: bool| RecordField { name: name.into(), schema, optional };
+        let shelf = record(vec![field("label", text(), false)]);
+        let matched = |then: &Value, now: &Value| matches(recorded(Some(then)).as_ref(), Some(now));
+
+        assert!(matched(&any_object, &genre));
+        assert!(matched(&any_object, &shelf));
+        assert!(matched(&nullable(any_object.clone()), &nullable(genre.clone())));
+        assert!(matched(&nullable(any_object.clone()), &nullable(shelf.clone())));
+        assert!(matched(&list(any_object.clone()), &list(genre.clone())));
+        let book = |genre: Value, later: Value| record(vec![field("title", text(), false), field("genre", genre, false), field("later", later, true)]);
+        assert!(matched(&book(any_object.clone(), nullable(any_object.clone())), &book(genre.clone(), nullable(genre.clone()))));
+        let named = |schema: &Value| {
+            let mut schema = schema.clone();
+            schema["description"] = json!("genre");
+            schema
+        };
+        let step = |genre: &Value| sum(vec![variant("Step", "Wait", vec![]), variant("Step", "Read", vec![named(genre)])]);
+        assert!(matched(&step(&any_object), &step(&genre)));
+
+        // Not a declared type in that place, or another difference beside it.
+        assert!(!matched(&any_object, &text()));
+        assert!(!matched(&any_object, &json!({ "type": "object", "additionalProperties": text() })), "a map is not a record");
+        assert!(!matched(&any_object, &nullable(genre.clone())), "an optional type was recorded as optional");
+        assert!(!matched(&nullable(any_object.clone()), &genre));
+        assert!(!matched(&list(any_object.clone()), &genre));
+        assert!(!matched(&book(any_object.clone(), text()), &book(genre.clone(), nullable(genre.clone()))));
+        // The other way round is a change: a declared type was recorded.
+        assert!(!matched(&genre, &any_object));
+        assert_eq!(change(&call(recorded(Some(&any_object))), "classify", Some(&genre), None), None);
     }
 
     #[test]
