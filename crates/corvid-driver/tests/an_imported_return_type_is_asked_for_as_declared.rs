@@ -46,7 +46,7 @@ const SHAPES: &[Shape] = &[
     Shape { name: "a choice brought in by name", import: "import \"./kinds\" use Genre", own: "", returns: "Genre", returns_here: "Genre", placeholder: "\"Fiction\"", says: "a placeholder, the first of Fiction, Poetry:" },
     Shape { name: "a choice brought in under another name", import: "import \"./kinds\" use Genre as Kind", own: "", returns: "Kind", returns_here: "Genre", placeholder: "\"Fiction\"", says: "a placeholder, the first of Fiction, Poetry:" },
     Shape { name: "a choice named through the module", import: "import \"./kinds\" as kinds", own: "", returns: "kinds.Genre", returns_here: "Genre", placeholder: "\"Fiction\"", says: "a placeholder, the first of Fiction, Poetry:" },
-    Shape { name: "an optional choice", import: "import \"./kinds\" use Genre", own: "", returns: "Option<Genre>", returns_here: "Option<Genre>", placeholder: "\"Fiction\"", says: "a placeholder (empty text, zero, or the first of each choice):" },
+    Shape { name: "an optional choice", import: "import \"./kinds\" use Genre", own: "", returns: "Option<Genre>", returns_here: "Option<Genre>", placeholder: "\"Fiction\"", says: "a placeholder, the first of Fiction, Poetry (or `null` for none):" },
     Shape { name: "a list of a choice", import: "import \"./kinds\" use Genre", own: "", returns: "List<Genre>", returns_here: "List<Genre>", placeholder: "[]", says: "a placeholder (empty text, zero, or the first of each choice):" },
     Shape {
         name: "a choice whose options carry data",
