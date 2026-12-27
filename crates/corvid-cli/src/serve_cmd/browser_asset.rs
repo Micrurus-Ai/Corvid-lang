@@ -4,7 +4,6 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::routing::MethodRouter;
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 use super::ServeState;
@@ -48,47 +47,20 @@ pub(super) fn browser_asset(
     mime: &'static str,
     versioned: bool,
 ) -> MethodRouter<Arc<ServeState>> {
-    let digest = format!("{:x}", Sha256::digest(&bytes));
-    let version = format!("v={digest}");
-    let etag = HeaderValue::from_str(&format!("\"{digest}\"")).expect("hex digest is ASCII");
+    // How each request is answered is `corvid_runtime::asset_cache`'s rule,
+    // which a built server follows too.
+    let digest = corvid_runtime::asset_tag::digest(&bytes);
     get(move |RawQuery(query): RawQuery, request: HeaderMap| {
-        let immutable = versioned && query.as_deref() == Some(&version);
-        let wrong_version = versioned
-            && !immutable
-            && query.as_deref().is_some_and(|q| {
-                q.split('&')
-                    .any(|part| part == "v" || part.starts_with("v="))
-            });
+        let if_none_match: Vec<&str> = request.get_all(header::IF_NONE_MATCH).iter().filter_map(|value| value.to_str().ok()).collect();
+        let answer = corvid_runtime::asset_cache::answer(&digest, versioned, query.as_deref(), &if_none_match);
         let bytes = bytes.clone();
-        let etag = etag.clone();
         async move {
-            if wrong_version {
-                return (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "no-store")])
-                    .into_response();
+            let status = StatusCode::from_u16(answer.status).expect("the rule answers a known status");
+            let mut response = if answer.sends_body { (status, [(header::CONTENT_TYPE, mime)], bytes).into_response() } else { status.into_response() };
+            if let Some(etag) = answer.etag {
+                response.headers_mut().insert(header::ETAG, HeaderValue::from_str(&etag).expect("hex digest is ASCII"));
             }
-            let policy = if immutable {
-                "public, max-age=31536000, immutable"
-            } else {
-                "no-cache"
-            };
-            let cached = request
-                .get_all(header::IF_NONE_MATCH)
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .flat_map(|value| value.split(','))
-                .map(str::trim)
-                .any(|tag| {
-                    tag == "*" || tag.trim_start_matches("W/").as_bytes() == etag.as_bytes()
-                });
-            let mut response = if cached {
-                StatusCode::NOT_MODIFIED.into_response()
-            } else {
-                ([(header::CONTENT_TYPE, mime)], bytes).into_response()
-            };
-            response.headers_mut().insert(header::ETAG, etag);
-            response
-                .headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static(policy));
+            response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(answer.cache_control));
             response
         }
     })
