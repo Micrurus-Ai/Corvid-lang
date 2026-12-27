@@ -25,7 +25,7 @@ pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<
 }
 
 /// Define it: install the model declarations, the `traces:` declaration,
-/// the tables and the model imports the program embeds. The first installation counts.
+/// the tables, the model imports and the Python calls the program embeds. The first installation counts.
 pub(super) fn define_library_declarations(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
@@ -69,6 +69,10 @@ pub(super) fn define_library_declarations(
             let register = module.declare_func_in_func(runtime.register_local_models, builder.func);
             builder.ins().call(register, &[text]);
         }
+        // The Python calls the library imports, installed and checked when
+        // its first call starts its runtime, as a built program's `main`
+        // installs them.
+        super::entry::emit_register_python_calls(&mut builder, module, runtime, span)?;
         builder.ins().return_(&[]);
         builder.finalize();
     }
