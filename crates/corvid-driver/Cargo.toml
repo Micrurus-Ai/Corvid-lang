@@ -50,6 +50,11 @@ time = { workspace = true }
 sha2 = "0.10"
 tempfile = { workspace = true }
 ureq = "2"
+# A standalone Python `[python] bundle` fetches: unpacked from its
+# `.tar.gz`, and kept in the machine's cache folder.
+flate2 = "1"
+tar = "0.4"
+dirs = "5"
 url = "2"
 semver = "1"
 ed25519-dalek = "3"

@@ -31,7 +31,7 @@ impl OpenAiAdapter {
         Self {
             api_key: api_key.into(),
             base_url: OPENAI_DEFAULT_BASE.to_string(),
-            client: build_client(),
+            client: build_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
 
@@ -39,10 +39,18 @@ impl OpenAiAdapter {
         self.base_url = base.into();
         self
     }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = build_client(trust);
+        self
+    }
 }
 
-fn build_client() -> reqwest::Client {
-    reqwest::Client::builder()
+fn build_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust
+        .client_builder()
         .timeout(Duration::from_secs(60))
         .build()
         .expect("reqwest client builds with default config")
@@ -102,7 +110,7 @@ impl LlmAdapter for OpenAiAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "openai".into(),
-                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(e)),
+                    message: crate::http_trust::send_failure(e, "POST"),
                 })?;
 
             let status = resp.status();
@@ -130,6 +138,11 @@ impl LlmAdapter for OpenAiAdapter {
 
     fn batch(&self) -> Option<&dyn crate::llm::batch::BatchApi> {
         Some(self)
+    }
+
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn LlmAdapter>> {
+        let adapter = OpenAiAdapter { api_key: self.api_key.clone(), base_url: self.base_url.clone(), client: build_client(trust) };
+        Some(std::sync::Arc::new(adapter))
     }
 }
 
@@ -198,7 +211,7 @@ async fn stream_chat_text(
     body["stream"] = json!(true);
     body["stream_options"] = json!({"include_usage":true});
     let fail = move |message: String| RuntimeError::AdapterFailed { adapter: name.into(), message };
-    let response = request.json(&super::written_order::NameBeforeContents(&body)).send().await.map_err(|e| fail(crate::http_redact::redacted(e).to_string()))?;
+    let response = request.json(&super::written_order::NameBeforeContents(&body)).send().await.map_err(|e| fail(crate::http_trust::send_failure(e, "POST")))?;
     if !response.status().is_success() {
         return Err(fail(format!("HTTP {}: {}", response.status(), response.text().await.unwrap_or_default())));
     }

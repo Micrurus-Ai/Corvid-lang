@@ -69,8 +69,12 @@ struct CachedJwks {
 }
 
 impl ReqwestJwksFetcher {
-    pub fn new() -> Result<Self, JwtVerifyError> {
-        let client = reqwest::blocking::Client::builder()
+    /// The fetcher, trusting the certificate authorities `trust` names
+    /// besides the built-in roots: a company's own identity provider
+    /// signed by its own authority.
+    pub fn new(trust: &crate::http_trust::HttpTrust) -> Result<Self, JwtVerifyError> {
+        let client = trust
+            .blocking_client_builder()
             .timeout(Duration::from_secs(10))
             .user_agent("corvid-runtime/39K")
             .build()
@@ -92,7 +96,7 @@ impl ReqwestJwksFetcher {
 
 impl Default for ReqwestJwksFetcher {
     fn default() -> Self {
-        Self::new().expect("reqwest builder")
+        Self::new(&crate::http_trust::HttpTrust::built_in_only()).expect("reqwest builder")
     }
 }
 

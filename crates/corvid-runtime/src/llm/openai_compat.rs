@@ -41,15 +41,25 @@ pub struct OpenAiCompatibleAdapter {
 impl OpenAiCompatibleAdapter {
     /// Build with an API key (may be empty for local servers without auth).
     pub fn new(api_key: impl Into<String>) -> Self {
-        Self {
-            api_key: api_key.into(),
-            // Long timeout for local servers running on CPU.
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(180))
-                .build()
-                .expect("reqwest client builds with default config"),
-        }
+        Self { api_key: api_key.into(), client: build_client(&crate::http_trust::HttpTrust::built_in_only()) }
     }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots: a company's own model gateway signed by its own
+    /// authority.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = build_client(trust);
+        self
+    }
+}
+
+fn build_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust
+        .client_builder()
+        // Long timeout for local servers running on CPU.
+        .timeout(Duration::from_secs(180))
+        .build()
+        .expect("reqwest client builds with default config")
 }
 
 /// Whether an OpenAI-compatible server serves `model` (`openai-compat:...`).
@@ -63,6 +73,10 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
     }
 
     fn supports_tool_turns(&self) -> bool { true }
+
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn LlmAdapter>> {
+        Some(std::sync::Arc::new(OpenAiCompatibleAdapter { api_key: self.api_key.clone(), client: build_client(trust) }))
+    }
 
     fn handles(&self, model: &str) -> bool {
         handles_model(model)
@@ -106,7 +120,9 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "openai-compat".into(),
-                    message: format!("HTTP send failed (server `{}`): {}", crate::http_redact::printable_address(base_url), crate::http_redact::redacted(e)),
+                    message: crate::http_trust::refused_or(e, "POST", |e| {
+                        format!("HTTP send failed (server `{}`): {e}", crate::http_redact::printable_address(base_url))
+                    }),
                 })?;
 
             let status = resp.status();

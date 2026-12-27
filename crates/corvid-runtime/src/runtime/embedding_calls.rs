@@ -50,7 +50,7 @@ impl Runtime {
                 provider: provider.to_string(),
                 model_id: model_id.to_string(),
                 dimension,
-                embedder: embedder_for(provider, model_id),
+                embedder: embedder_for(provider, model_id, &self.http_trust),
             }),
         );
     }
@@ -162,14 +162,15 @@ impl Runtime {
 }
 
 /// The embedder for a provider Corvid embeds with, its key read from the
-/// environment as the provider table names it.
-fn embedder_for(provider: &str, model_id: &str) -> Option<Arc<dyn RagEmbedder>> {
+/// environment as the provider table names it, trusting what the program's
+/// `[http] trust` names.
+fn embedder_for(provider: &str, model_id: &str, trust: &crate::http_trust::HttpTrust) -> Option<Arc<dyn RagEmbedder>> {
     match provider {
         "openai" => {
             let key = crate::llm::providers::provider_named("openai")?.key_from_env()?;
-            Some(Arc::new(OpenAiEmbedder::new(key, model_id)))
+            Some(Arc::new(OpenAiEmbedder::new(key, model_id).trusting(trust)))
         }
-        "ollama" => Some(Arc::new(OllamaEmbedder::new(model_id))),
+        "ollama" => Some(Arc::new(OllamaEmbedder::new(model_id).trusting(trust))),
         _ => None,
     }
 }

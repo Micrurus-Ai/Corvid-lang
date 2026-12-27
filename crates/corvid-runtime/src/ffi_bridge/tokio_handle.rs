@@ -73,7 +73,7 @@ fn carried_io_policy(config: Option<PathBuf>) -> Result<crate::io::IoToolPolicy,
 /// `config`, read from that file's directory, as `corvid run` reads them
 /// from the project's. No configuration means the built-in roots only; a
 /// named file that cannot be used stops the program, by name.
-fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_trust::HttpTrust, String> {
+pub(super) fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_trust::HttpTrust, String> {
     match config {
         Some(config) => crate::http_trust::HttpTrust::from_config_file(&config).map_err(|refusal| format!("corvid: {refusal}")),
         None => Ok(crate::http_trust::HttpTrust::built_in_only()),
@@ -86,8 +86,10 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     // The models the program imports, opened beside the binary before it
     // runs (a library calls no model yet); a missing or changed file stops it here (NL-2b).
     super::model_exports::open_registered_models();
+    // Read first: the trace exporter reaches its collector trusting it too.
+    let trust = carried_http_trust(crate::llm::answer_source::carried_config())?;
     let mut b: RuntimeBuilder = Runtime::builder()
-        .tracer(build_tracer_from_env_or_default()?)
+        .tracer(build_tracer_from_env_or_default(&trust)?)
         .trace_source(trace_source())
         .trace_schema_writer(WRITER_NATIVE);
     // A native executable's configuration is the `corvid.toml` beside it
@@ -97,7 +99,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
         b = b.model_catalog_file(dir.join("corvid.toml"));
     }
     b = b.mcp_servers(carried_mcp_servers()?);
-    b = b.http_trust(carried_http_trust(crate::llm::answer_source::carried_config())?);
+    b = b.http_trust(trust);
     b = b.io_policy(carried_io_policy(crate::llm::answer_source::carried_config())?);
 
     // Approver: interactive stdin by default; programmatic-yes if the
@@ -274,6 +276,14 @@ fn check_python(runtime: Runtime) -> Result<Runtime, String> {
         return Ok(runtime);
     }
     match runtime.check_python_at_start() {
+        // Asked of a built program or a job runner, the check is the whole
+        // run, as it is for a route runner (which ends in its route
+        // selection): `corvid build` asks it of a program it placed a
+        // bundled Python beside.
+        Ok(()) if asked && *check_at_start => {
+            super::state::not_a_run();
+            super::process_end::end_process(0)
+        }
         Ok(()) => Ok(runtime),
         Err(problem) => Err(format!("error: {program} cannot start: {problem}")),
     }
@@ -364,14 +374,16 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     }
     // The model files the library imports, opened beside it (NL-5).
     super::model_exports::open_library_models()?;
+    // A library reads only the configuration its host names (CL-1). Read
+    // first: the trace exporter reaches its collector trusting it too.
+    let trust = carried_http_trust(crate::llm::answer_source::named_config())?;
     let mut b = Runtime::builder()
-        .tracer(build_tracer_from_env_or_default()?)
+        .tracer(build_tracer_from_env_or_default(&trust)?)
         .trace_schema_writer(WRITER_NATIVE)
         .approver(Arc::new(ProgrammaticApprover::new(|req| {
             crate::catalog_c_api::decide_registered_approval(req)
         })));
-    // A library reads only the configuration its host names (CL-1).
-    b = b.http_trust(carried_http_trust(crate::llm::answer_source::named_config())?);
+    b = b.http_trust(trust);
 
     if let Ok(seed) = std::env::var("CORVID_ROLLOUT_SEED") {
         if let Ok(parsed) = seed.parse::<u64>() {
@@ -446,7 +458,8 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
 /// declaration records nothing, and a block records under its location.
 /// A location that cannot be opened is refused by name, as the server
 /// refuses it: a binary stops, and a library refuses each call (LF-2b).
-pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
+/// The collector, when the block exports, is reached trusting `trust`.
+pub(super) fn build_tracer_from_env_or_default(trust: &crate::http_trust::HttpTrust) -> Result<Tracer, String> {
     if std::env::var("CORVID_TRACE_DISABLE").ok().as_deref() == Some("1") {
         return Ok(Tracer::null());
     }
@@ -463,7 +476,7 @@ pub(super) fn build_tracer_from_env_or_default() -> Result<Tracer, String> {
     // A block that exports names its collector; one that is not set stops
     // the program now, as it stops `corvid serve` (lineage L4).
     if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), export_auth, .. }) = &declared {
-        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, export_auth.as_ref(), "corvid-native") {
+        match crate::run_export::RunExporter::from_endpoint_env(endpoint_env, export_auth.as_ref(), "corvid-native", trust) {
             Ok(exporter) => {
                 let _ = RUN_EXPORTER.set(exporter);
             }

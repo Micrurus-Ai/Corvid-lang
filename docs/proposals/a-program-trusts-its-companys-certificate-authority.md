@@ -69,8 +69,18 @@ Tests serve HTTPS locally with an authority generated in the test, reached under
 2. an undeclared one fails the call, and the failure says the certificate is signed by no trusted authority;
 3. a missing trust file refuses the start, naming the file.
 
+## Every call trusts it (second slice, 2026-12-26)
+
+The first slice reached connectors only. The second makes every HTTPS client a program's runtime makes begin at one constructor, `HttpTrust::client_builder` (and `blocking_client_builder` for signing in), so the one declaration reaches model providers, embedders, speech, image and transcription models, MCP over HTTP, the trace exporter and the identity provider.
+
+- **How the trust reaches each.** `RuntimeBuilder::build` asks every registered model adapter, the embedder and the MCP runtime for a copy that trusts the declaration (`LlmAdapter::trusting`, `RagEmbedder::trusting`, `McpRuntime::trusting`), so it does not matter whether `http_trust` was given before or after them. Models a program declares are made after the build from the runtime's own trust. The trace exporter and signing in are made outside the runtime, so their callers pass the same loaded trust (`RunExporter::from_endpoint_env`, `AuthContext::from_identity`).
+- **Considered: one process-wide trust.** Rejected: two runtimes in one process (a test, a server's bypass runtime) could not differ, and the trust would be a hidden global instead of something the runtime carries.
+- **Considered: each adapter taking a trust in `new` only.** Rejected as the only path: a test or embedder registers an adapter before the runner has read `corvid.toml`, and would keep the built-in roots without anyone seeing. The build-time copy closes that.
+- **Kept from going back.** A test reads every crate's source and fails on a client begun anywhere but the constructor; the few commands outside a running program that still make their own are listed in it with why, and filed.
+- **Three tiers.** Backend: the whole slice. AI: the point of it, a company's model gateway and MCP server. Interface: nothing; a browser trusts what its machine trusts.
+
 ## Out of scope, filed
 
-- Model providers, MCP over HTTP, embedders and exporters reading `trust`.
+- ~~Model providers, MCP over HTTP, embedders and exporters reading `trust`.~~ Done in the second slice above. The commands outside a running program (`corvid act --remote`, `corvid connectors`, `corvid trace-diff`'s narrative model, the shadow daemon) are filed.
 - `trust = ["system"]`.
 - PostgreSQL connections trusting a company authority.

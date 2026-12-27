@@ -232,6 +232,23 @@ fn a_static_library_that_imports_python_is_refused_by_name() {
     assert!(words.contains("--target cdylib"), "the refusal says what builds: {words}");
 }
 
+/// A library cannot carry its own Python yet: one whose `corvid.toml`
+/// declares `[python] bundle` is refused by name, never built with the
+/// bundle placed where the library would not look for it.
+#[test]
+fn a_library_that_declares_a_bundled_python_is_refused_by_name() {
+    if std::env::var_os("HOST_LIBRARY").is_some() {
+        return;
+    }
+    let dir = project(PROGRAM);
+    std::fs::write(dir.path().join("corvid.toml"), "[python]\nbundle = \"3.12.8\"\n").unwrap();
+    let built = corvid(dir.path(), &["build", "main.cor", "--target=cdylib"]);
+    assert!(!built.status.success(), "a library that declares a bundle is not built: {}", said(&built));
+    let words = said(&built);
+    assert!(words.contains("a library cannot carry its own Python yet"), "{words}");
+    assert!(words.contains("[python] library"), "the refusal says what builds: {words}");
+}
+
 /// A host that is itself Python, loading the library with `ctypes`. When
 /// the library opens the very Python the host runs, the two share it and
 /// the call gives the interpreter's answer. When it would open another

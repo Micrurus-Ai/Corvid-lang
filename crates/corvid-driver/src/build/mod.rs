@@ -19,8 +19,9 @@ use std::path::{Path, PathBuf};
 mod models_beside;
 pub(crate) use models_beside::place_models_beside;
 mod python_beside;
+mod python_bundle;
 pub use python_beside::PythonNeeds;
-pub(crate) use python_beside::{place_python_beside, python_calls_fingerprint, undeclared_python};
+pub(crate) use python_beside::{bundled_for_the_built_program, place_python_beside, python_calls_fingerprint, undeclared_python};
 mod answers_beside;
 mod trust_beside;
 mod catalog_descriptor;
@@ -59,7 +60,35 @@ pub fn build_native_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<NativeBuildOutput> {
-    build_native_entry(source_path, extra_tool_libs, NativeProduct::Entry)
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::Entry, &NativeBuildOptions::default())
+}
+
+/// What a native build is given beyond its source and tools: today, the
+/// standalone Python a site with no network already downloaded.
+#[derive(Debug, Clone, Default)]
+pub struct NativeBuildOptions {
+    /// The file `corvid build --python-from` names: the standalone Python
+    /// `[python] bundle` declares, checked against the same pin as a
+    /// download. Refused when `corvid.toml` declares no bundle.
+    pub python_from: Option<PathBuf>,
+}
+
+/// [`build_native_to_disk`], with `options`.
+pub fn build_native_to_disk_with(
+    source_path: &Path,
+    extra_tool_libs: &[&Path],
+    options: &NativeBuildOptions,
+) -> anyhow::Result<NativeBuildOutput> {
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::Entry, options)
+}
+
+/// [`build_job_runner_to_disk`], with `options`.
+pub fn build_job_runner_to_disk_with(
+    source_path: &Path,
+    extra_tool_libs: &[&Path],
+    options: &NativeBuildOptions,
+) -> anyhow::Result<NativeBuildOutput> {
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::JobRunner, options)
 }
 
 /// Build `source_path` into a job runner (native durable jobs ND-2): one
@@ -73,7 +102,7 @@ pub fn build_job_runner_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<NativeBuildOutput> {
-    build_native_entry(source_path, extra_tool_libs, NativeProduct::JobRunner)
+    build_native_entry(source_path, extra_tool_libs, NativeProduct::JobRunner, &NativeBuildOptions::default())
 }
 
 /// Which native binary a build produces.
@@ -91,11 +120,17 @@ fn build_native_entry(
     source_path: &Path,
     extra_tool_libs: &[&Path],
     product: NativeProduct,
+    options: &NativeBuildOptions,
 ) -> anyhow::Result<NativeBuildOutput> {
     let source = std::fs::read_to_string(source_path)
         .map_err(|e| anyhow::anyhow!("cannot read `{}`: {}", source_path.display(), e))?;
 
     let config = load_corvid_config_for(source_path);
+    // A standalone Python given for a project that bundles none is refused
+    // before anything is compiled, never ignored.
+    if let Some(refusal) = python_beside::python_from_without_bundle(config.as_ref(), options.python_from.as_deref()) {
+        anyhow::bail!(refusal);
+    }
     // Compiled as `corvid check` checks it, so the build shows the same
     // warnings, whether it builds or stops.
     let (checked, ir) = compile_checked_at_path(&source, source_path, config.as_ref());
@@ -227,7 +262,10 @@ fn build_native_entry(
             // A program that imports Python declares which Python it runs,
             // and this `corvid` has the plugin to put beside it, or the
             // build stops here, before anything is compiled.
-            let python = python_beside::PythonBuild::of(source_path, &ir, config.as_ref(), python_beside::installed_plugin)?;
+            let python = python_beside::PythonBuild::of(source_path, &ir, config.as_ref(), options.python_from.as_deref(), python_beside::installed_plugin)?;
+            if let Some(warning) = python_beside::unused_bundle(&ir, config.as_ref()) {
+                eprintln!("{warning}");
+            }
             let bin_dir = native_output_dir_for(source_path);
             let stem = source_path
                 .file_stem()
@@ -301,6 +339,13 @@ fn build_native_entry(
                     eprintln!("placed Python file `{}` beside the binary", file.display());
                 }
                 eprintln!("placed the Python plugin `{}` beside the binary", placed.plugin.display());
+                if let Some(bundle) = &placed.bundle {
+                    eprintln!("placed the standalone Python `{}` beside the binary", bundle.display());
+                }
+                // A bundle is checked against the program here, by the
+                // program's own start check, so an import it cannot serve
+                // stops the build, not the machine it is copied to.
+                python.check_bundle(&produced)?;
                 for line in python.needs.lines() {
                     eprintln!("{line}");
                 }
@@ -452,7 +497,14 @@ pub fn build_target_to_disk(
             // host's own executable, so it has no file of its own to keep
             // its Python beside, and is refused by name.
             let python = match target {
-                BuildTarget::Cdylib => python_beside::PythonBuild::of(source_path, &frontend.ir, config.as_ref(), python_beside::installed_plugin)?,
+                // A library carrying its own Python is not built yet: refused
+                // by name, never placed where the library would not look.
+                BuildTarget::Cdylib if config.as_ref().is_some_and(|config| config.python.bundle.is_some()) && frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => anyhow::bail!(
+                    "`{}` imports Python and its `corvid.toml` declares `[python] bundle`, and a library cannot carry its own Python yet. \
+                     Declare the Python it opens with `[python] library` instead, or build a program or a server, which can carry it",
+                    source_path.display()
+                ),
+                BuildTarget::Cdylib => python_beside::PythonBuild::of(source_path, &frontend.ir, config.as_ref(), None, python_beside::installed_plugin)?,
                 BuildTarget::Staticlib if frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => anyhow::bail!(
                     "`{}` imports Python, and a static library cannot call Python yet: it has no file of its own to keep its Python \
                      files and plugin beside. Build it with `--target cdylib`",
@@ -727,8 +779,17 @@ pub fn build_server_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> anyhow::Result<ServerBuildOutput> {
+    build_server_to_disk_with(source_path, extra_tool_libs, &NativeBuildOptions::default())
+}
+
+/// [`build_server_to_disk`], with `options`.
+pub fn build_server_to_disk_with(
+    source_path: &Path,
+    extra_tool_libs: &[&Path],
+    options: &NativeBuildOptions,
+) -> anyhow::Result<ServerBuildOutput> {
     server_build_toolchain_status().map_err(anyhow::Error::msg)?;
-    let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry)?;
+    let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry, options)?;
     let Some(handler_path) = native.output_path else {
         return Ok(ServerBuildOutput {
             source: native.source,

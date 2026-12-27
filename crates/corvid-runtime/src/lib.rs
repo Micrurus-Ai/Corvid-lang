@@ -197,6 +197,7 @@ pub use imported_python::PythonReturns;
 pub mod python_calls;
 mod library_folder;
 mod python_library;
+pub mod python_bundle;
 #[cfg(feature = "python")]
 mod python_start_check;
 #[cfg(feature = "python")]
