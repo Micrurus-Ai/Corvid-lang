@@ -755,6 +755,8 @@ pub fn build_server_to_disk_with(
     options: &NativeBuildOptions,
 ) -> anyhow::Result<ServerBuildOutput> {
     server_build_toolchain_status().map_err(anyhow::Error::msg)?;
+    // Refused here, before any work, when the shared folder cannot be used.
+    let shared_build_folder = shared_server_build::cargo_arguments()?;
     let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry, options)?;
     let Some(handler_path) = native.output_path else {
         return Ok(ServerBuildOutput {
@@ -855,7 +857,7 @@ pub fn build_server_to_disk_with(
         .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(server_dir.join("Cargo.toml"))
-        .args(shared_server_build::cargo_arguments()?)
+        .args(&shared_build_folder)
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|err| anyhow::anyhow!("{SERVER_BUILD_NEEDS_RUST} (cargo could not be started: {err})"))?;

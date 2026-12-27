@@ -39,6 +39,8 @@ fn build(dir: &Path) -> String {
         .args(["build", "main.cor", "--target=server"])
         .current_dir(dir)
         .env("CORVID_SERVER_BUILD_CACHE", serve_support::shared_server_build_folder())
+        // Cargo's lines are read below, so they are asked for without colour.
+        .env("CARGO_TERM_COLOR", "never")
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
         .output()
         .expect("run corvid build");
@@ -117,4 +119,27 @@ fn two_programs_with_one_file_name_built_at_once_get_their_own_servers() {
     assert_eq!(left_in_the_shared_folder(&south_package), Vec::<PathBuf>::new(), "only the libraries stay in the shared folder");
     assert_eq!(answer(north.path()), "north");
     assert_eq!(answer(south.path()), "south");
+}
+
+#[test]
+fn a_folder_holding_other_files_is_refused_before_anything_is_built() {
+    let dir = project("kept");
+    let theirs = dir.path().join("documents");
+    std::fs::create_dir(&theirs).unwrap();
+    std::fs::write(theirs.join("letter.txt"), "kept").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid"))
+        .args(["build", "main.cor", "--target=server"])
+        .current_dir(dir.path())
+        .env("CORVID_SERVER_BUILD_CACHE", &theirs)
+        .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
+        .output()
+        .expect("run corvid build");
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("`CORVID_SERVER_BUILD_CACHE` names"), "{said}");
+    assert!(said.contains("holds files that are not a server build's"), "{said}");
+    assert!(said.contains("Name a new or empty folder"), "{said}");
+    assert_eq!(std::fs::read_to_string(theirs.join("letter.txt")).unwrap(), "kept");
+    assert_eq!(std::fs::read_dir(&theirs).unwrap().count(), 1, "nothing was compiled into it");
+    assert!(!dir.path().join("target").join("server").exists(), "refused before the server was written");
 }
