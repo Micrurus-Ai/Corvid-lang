@@ -15,7 +15,6 @@ use super::context::AuthContext;
 
 pub use corvid_runtime::sign_in::dev::refusal;
 
-pub(super) use corvid_runtime::sign_in::dev::is_this_computer;
 
 fn text(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {
     headers.get(name).and_then(|value| value.to_str().ok())

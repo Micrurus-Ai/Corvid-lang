@@ -33,7 +33,7 @@ server notes:
         return "kept"
 "#;
 
-const PROVIDER: [(&str, &str); 2] = [("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id"), ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")];
+const PROVIDER: [(&str, &str); 3] = [("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id"), ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"), ("CORVID_PUBLIC_URL", "http://127.0.0.1")];
 
 struct Running {
     child: Child,

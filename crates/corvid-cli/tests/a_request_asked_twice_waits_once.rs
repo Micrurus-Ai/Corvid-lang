@@ -77,6 +77,7 @@ fn asking_again_while_the_first_waits_joins_it(built: bool) {
         .env("CORVID_SERVE_DATA_DIR", &data)
         .env("CORVID_CSRF_SECRET", CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
     let (child, port) = serve_support::serve_on_its_own_port(&mut command);
     let _served = Served(child);

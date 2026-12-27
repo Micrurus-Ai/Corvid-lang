@@ -20,10 +20,27 @@
 
 use std::net::SocketAddr;
 
-use super::dev_sign_in::is_this_computer;
+use super::dev::is_this_computer;
 
-/// What `corvid serve` prints when it leaves the mark off.
-pub const NOTE: &str = "corvid serve: this server is reached over plain HTTP on this computer, so its session cookie is not marked `Secure` (Safari returns a `Secure` cookie only over HTTPS). Behind HTTPS, set CORVID_PUBLIC_URL to the https address and the cookie is marked.";
+/// What a server prints when it leaves the mark off, after its own name.
+pub const NOTE: &str = "this server is reached over plain HTTP on this computer, so its session cookie is not marked `Secure` (Safari returns a `Secure` cookie only over HTTPS). Behind HTTPS, set CORVID_PUBLIC_URL to the https address and the cookie is marked.";
+
+/// Where a built server tells its runners the address it was told to
+/// listen on, set by the server for every runner it starts, so a runner
+/// decides the cookie by the same rule from the same address.
+pub const SERVER_LISTEN_ENV: &str = "CORVID_SERVER_LISTEN";
+
+/// Leave `ctx`'s session cookie unmarked when the server, told to listen on
+/// `listen` and given `public_url`, is reached over plain HTTP on this
+/// computer, and say whether it did. Both servers decide here, once, from
+/// what they were told; never from a request.
+pub fn leave_the_cookie_unmarked_here(ctx: &mut super::context::AuthContext, listen: &str, public_url: Option<&str>) -> bool {
+    if ctx.cookie.secure && reached_over_plain_http_on_this_computer(listen, public_url) {
+        ctx.cookie.secure = false;
+        return true;
+    }
+    false
+}
 
 /// Whether a server told to listen on `listen`, and given `public_url` as
 /// the address people reach it at (if any), is reached over plain HTTP on

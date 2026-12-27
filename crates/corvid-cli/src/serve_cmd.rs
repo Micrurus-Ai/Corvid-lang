@@ -216,14 +216,19 @@ pub(crate) fn cmd_serve(
             crate::serve_auth::context::AuthContext::from_identity(&identity, data_dir.as_deref(), dev_sign_in, &trust)
         }) {
             Ok(mut ctx) => {
+                // A provider sends people back to the server's public
+                // address, which is never taken from a request: without a
+                // sound one, a server whose provider sign-in can run does
+                // not start.
+                let public_url = std::env::var(corvid_runtime::sign_in::public_address::PUBLIC_URL_ENV).ok();
+                if let Some(reason) = corvid_runtime::sign_in::public_address::refusal(!ctx.providers.is_empty(), listen, public_url.as_deref()) {
+                    eprintln!("error: {reason}");
+                    return Ok(1);
+                }
                 // Over plain HTTP on this computer a cookie marked `Secure`
                 // is one Safari never returns; the mark is left off there
                 // and nowhere else, and the server says so as it starts.
-                let public_url = std::env::var("CORVID_PUBLIC_URL").ok();
-                if ctx.cookie.secure && crate::serve_auth::plain_http_here::reached_over_plain_http_on_this_computer(listen, public_url.as_deref()) {
-                    ctx.cookie.secure = false;
-                    cookie_left_unmarked = true;
-                }
+                cookie_left_unmarked = crate::serve_auth::plain_http_here::leave_the_cookie_unmarked_here(&mut ctx, listen, public_url.as_deref());
                 Some(Arc::new(ctx))
             }
             Err(err) => {
@@ -1016,7 +1021,7 @@ pub(crate) fn cmd_serve(
             println!("  GET    /auth/session               -> the current authenticated actor");
         }
         if cookie_left_unmarked {
-            println!("{}", crate::serve_auth::plain_http_here::NOTE);
+            println!("corvid serve: {}", crate::serve_auth::plain_http_here::NOTE);
         }
         if dev_sign_in_served {
             println!("  GET    /auth/dev                   -> development sign-in page");
