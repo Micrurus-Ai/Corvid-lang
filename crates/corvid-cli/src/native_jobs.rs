@@ -126,16 +126,104 @@ impl JobRuntimeExecutor for NativeJobExecutor {
 
 /// Run the job's process to its end and give what it wrote, or `None`
 /// when the worker lost the job's lease first (`corvid_runtime::held_lease`):
-/// the job is then another worker's, and this run's process is killed so
-/// the work is not done twice to the end.
+/// the job is then another worker's, and this run's process is killed,
+/// with every process it started, so the work is not done twice to the end.
+///
+/// The worker's thread runs inside its pool's Tokio runtime, so `block_on`
+/// on the current handle is how this synchronous executor waits.
 fn output_while_leased(command: Command, runtime: &Runtime) -> Option<std::io::Result<std::process::Output>> {
+    tokio::runtime::Handle::current().block_on(output_until(command, runtime.job_lease_lost()))
+}
+
+/// Run `command` to its end and give what it wrote, or `None` when `lost`
+/// ends first. The process is then killed with everything it started: on
+/// Unix it leads its own process group and the whole group is killed, so a
+/// tool or Python host the runner started does not go on with a job that
+/// is now another worker's. On Windows only the process itself is killed.
+async fn output_until(
+    command: Command,
+    lost: impl std::future::Future<Output = ()>,
+) -> Option<std::io::Result<std::process::Output>> {
     let mut command = tokio::process::Command::from(command);
     // Dropping the wait kills the process.
-    command.kill_on_drop(true);
-    tokio::runtime::Handle::current().block_on(async {
-        tokio::select! {
-            output = command.output() => Some(output),
-            _ = runtime.job_lease_lost() => None,
+    command.kill_on_drop(true).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    command.process_group(0);
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return Some(Err(error)),
+    };
+    let group = child.id();
+    tokio::select! {
+        output = child.wait_with_output() => Some(output),
+        _ = lost => {
+            // The group is killed while its members still hold its id, so
+            // the id cannot name some other group by now.
+            #[cfg(unix)]
+            if let Some(group) = group.and_then(|group| libc::pid_t::try_from(group).ok()) {
+                // SAFETY: `killpg` takes plain integers and touches no memory.
+                unsafe { libc::killpg(group, libc::SIGKILL) };
+            }
+            #[cfg(not(unix))]
+            let _ = group;
+            None
         }
-    })
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn alive(pid: libc::pid_t) -> bool {
+        // SAFETY: signal 0 only asks whether the process exists.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[tokio::test]
+    async fn a_lost_lease_stops_every_process_the_job_runner_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let started = dir.path().join("started");
+        // A runner that starts a process of its own and waits for it, as a
+        // runner waits on a tool or a Python host.
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(format!("sleep 300 & echo $! > '{}.part'; mv '{0}.part' '{0}'; wait", started.display()))
+            .stdin(Stdio::null());
+        let lost = {
+            let started = started.clone();
+            async move {
+                while !started.exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            }
+        };
+        let ran = tokio::time::timeout(std::time::Duration::from_secs(30), output_until(command, lost))
+            .await
+            .expect("a lost lease ends the wait");
+        assert!(ran.is_none(), "a lost lease gives no output");
+        let started: libc::pid_t = std::fs::read_to_string(&started).unwrap().trim().parse().unwrap();
+        // Killed, the process is reaped by the system's first process.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while alive(started) && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let still = alive(started);
+        if still {
+            // SAFETY: as above; the stray is stopped so the test leaves nothing.
+            unsafe { libc::kill(started, libc::SIGKILL) };
+        }
+        assert!(!still, "the process the runner started is still running");
+    }
+
+    #[tokio::test]
+    async fn a_run_that_ends_gives_what_it_wrote() {
+        let mut command = Command::new("sh");
+        command.arg("-c").arg("echo said; echo told >&2; exit 3").stdin(Stdio::null());
+        let output = output_until(command, std::future::pending()).await.unwrap().unwrap();
+        assert_eq!(output.stdout, b"said\n");
+        assert_eq!(output.stderr, b"told\n");
+        assert_eq!(output.status.code(), Some(3));
+    }
 }
