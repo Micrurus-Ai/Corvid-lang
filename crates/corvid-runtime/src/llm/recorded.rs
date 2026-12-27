@@ -292,7 +292,14 @@ pub fn unusable_recorded_answer(prompt: &str, reason: &str, file: &Path, line: u
     } else {
         reason.to_string()
     };
-    format!("prompt `{prompt}` has a recorded answer its type does not accept ({reason}); correct line {line} of `{}`", file.display())
+    format!("prompt `{prompt}` has a recorded answer its type does not accept ({reason}); correct line {line} of `{}`", from_here(file).display())
+}
+
+/// `file` as someone in the folder the program was started in writes it:
+/// `answers/triage.jsonl` for a project's own file, whatever folder the
+/// project is in. A file outside that folder is shown as it was given.
+fn from_here(file: &Path) -> &Path {
+    std::env::current_dir().ok().and_then(|here| file.strip_prefix(here).ok()).unwrap_or(file)
 }
 
 /// What to say when a prompt asks something no answer is recorded for:
@@ -507,6 +514,14 @@ mod tests {
             format!("corvid: answered by a `try ... else` fallback: {said}"),
             "a fallback's notice opens as it does for a missing answer"
         );
+
+        // A file inside the folder the program was started in is named
+        // from there; one outside it, as it was given.
+        let inside = std::env::current_dir().unwrap().join("answers").join("triage.jsonl");
+        let named = unusable_recorded_answer("triage", reason, &inside, 4);
+        assert!(named.ends_with(&format!("correct line 4 of `{}`", Path::new("answers").join("triage.jsonl").display())), "{named}");
+        let outside = tempfile::tempdir().unwrap().path().join("triage.jsonl");
+        assert!(unusable_recorded_answer("triage", reason, &outside, 4).ends_with(&format!("of `{}`", outside.display())));
 
         let longest = corvid_public_json::refused_input::LONGEST_VALUE_SHOWN;
         let long = format!("expected one of Low, Normal, Urgent, found \"{}\"", "é".repeat(5000));
