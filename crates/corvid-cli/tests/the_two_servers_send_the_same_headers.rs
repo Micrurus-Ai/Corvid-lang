@@ -147,6 +147,7 @@ fn asked(state: &Path) -> Vec<Asked> {
         ("a public page, compressed", "GET", "/", "", gzip(&page(&[]))),
         ("a public JSON answer", "GET", "/stock", "", vec![]),
         ("the contract, compressed", "GET", "/.well-known/corvid", "", gzip(&[])),
+        ("the API document", "GET", "/openapi.json", "", vec![]),
         ("a signed-in page", "GET", "/", "", page(&reviewer)),
         ("a signed-in page, asked compressed", "GET", "/", "", gzip(&page(&reviewer))),
         ("approvals asked with no sign-in", "GET", "/__approvals", "", vec![]),
@@ -205,6 +206,9 @@ fn follows_the_shared_rule(answers: &[Answered]) {
     // Rule 3: an answer names its request.
     assert_eq!(header("a public JSON answer", "x-corvid-request-id").as_deref(), Some("(an id)"), "{answers:#?}");
     assert_eq!(header("a signed-in page", "x-corvid-request-id").as_deref(), Some("(an id)"), "{answers:#?}");
+    for named in ["an asset", "the API document", "the contract, compressed", "the page script fetched signed in"] {
+        assert_eq!(header(named, "x-corvid-request-id").as_deref(), Some("(an id)"), "{named} names its request: {answers:#?}");
+    }
     // Rule 4: an answer that is the same for everyone is compressed when
     // asked; one person's never is.
     for compressed in ["a public page, compressed", "the contract, compressed", "an asset fetched signed in, compressed", "the page script fetched signed in, compressed", "the stream script fetched signed in, compressed"] {

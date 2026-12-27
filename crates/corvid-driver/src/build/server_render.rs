@@ -312,7 +312,7 @@ pub(super) fn render_axum_server_source(
     // page that streams loads, as `corvid serve` sends each.
     let asset_routes: String = assets.iter().map(|(name, mime, bytes)| fixed_file_route(&format!("/assets/{name}"), mime, bytes, false)).collect();
     let stream_route = format!(
-        "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, {:?})], {:?}).into_response() }}))",
+        "\n        .route({:?}, get(|| async {{ let mut response = ([(axum::http::header::CONTENT_TYPE, {:?})], {:?}).into_response(); response.extensions_mut().insert(FixedFile); response }}))",
         corvid_runtime::page_stream::SCRIPT_PATH,
         corvid_runtime::page_stream::SCRIPT_TYPE,
         corvid_runtime::page_stream::SCRIPT
@@ -2846,6 +2846,14 @@ async fn decide_answer_headers(request: Request<axum::body::Body>, next: Next) -
             response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(answer_headers::PRIVATE));
         }}
         response.extensions_mut().insert(PrivateAnswer);
+    }}
+    // Every answer names its request. One the program's handler gave
+    // carries the id its log line has; a fixed file, the contract and the
+    // API document are given one here.
+    if !response.headers().contains_key(answer_headers::REQUEST_ID) {{
+        if let Ok(id) = HeaderValue::from_str(&request_id()) {{
+            response.headers_mut().insert(answer_headers::REQUEST_ID, id);
+        }}
     }}
     response
 }}

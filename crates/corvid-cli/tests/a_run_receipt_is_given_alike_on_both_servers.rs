@@ -83,7 +83,7 @@ fn built(dir: &Path, data: &Path) -> Running {
 
 /// An answer with the run's ID put as `<run>`, wherever it appears, so two
 /// servers' answers compare.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Answered {
     status: u16,
     location: Option<String>,
