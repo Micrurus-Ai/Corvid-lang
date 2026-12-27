@@ -20,7 +20,7 @@ use corvid_types::{Type, RESPONSE_FIELDS, RESPONSE_RECORD_IDS};
 
 /// Rewrite every `Response<Body>` in `ir` as its record, and declare
 /// one record per distinct body type.
-pub(crate) fn represent_responses_as_records(ir: &mut IrFile) {
+pub(crate) fn represent_responses_as_records(ir: &mut IrFile, written: &mut crate::written_types::WrittenTypes) {
     let mut bodies: Vec<Type> = Vec::new();
     corvid_ir::for_each_compiled_type_mut(ir, &mut |slot| {
         slot.replace_within(&mut |ty| {
@@ -34,6 +34,7 @@ pub(crate) fn represent_responses_as_records(ir: &mut IrFile) {
         });
     });
     for (index, body) in bodies.into_iter().enumerate() {
+        written.record(record_id(index), Type::Response(Box::new(body.clone())));
         ir.types.push(response_record(record_id(index), body));
     }
 }
