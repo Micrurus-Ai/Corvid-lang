@@ -1149,6 +1149,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for _ in 0..4 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
+    // Then the image parameters, as JSON `[position, name]` pairs (empty
+    // for none), sent as image parts as on the interpreter.
+    prompt_typed_sig.params.push(AbiParam::new(I64));
     prompt_typed_sig.returns.push(AbiParam::new(I64));
     let prompt_call_typed_id = module
         .declare_function(PROMPT_CALL_TYPED_SYMBOL, Linkage::Import, &prompt_typed_sig)

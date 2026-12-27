@@ -513,3 +513,21 @@ async fn each_tier_replays_the_other_tiers_recording() {
         assert_eq!(Value::String(replayed_natively.into()), interpreted, "native code replays an interpreter recording");
     }
 }
+
+/// An operation that sends an upload stays on the interpreter, though
+/// code generation turns an `Upload` into a record before the check reads
+/// the program: the check asks the operation as it was declared.
+#[test]
+fn an_operation_that_sends_an_upload_stays_on_the_interpreter() {
+    let src = PROGRAM
+        .replace("operation charge(new: NewCharge)", "operation charge(new: Upload<Csv>)")
+        .replace(
+            "agent main() -> String:\n    first = outcome(charge(NewCharge(500, None)))\n    second = outcome(charge(NewCharge(900, Some(\"gift\"))))\n    return first + \" \" + second\n",
+            "agent main(file: Upload<Csv>) -> String:\n    return outcome(charge(file))\n",
+        );
+    let reason = native_refusal(&src);
+    assert_eq!(
+        reason,
+        "program calls connector operation `charge`, which sends a file or multipart body - it runs on the interpreter until native dispatch covers it"
+    );
+}

@@ -49,6 +49,16 @@ impl PromptImage {
         })
     }
 
+    /// The image a prompt's argument `param` holds, read from its JSON form
+    /// and checked, or why it is not one, naming the parameter. The
+    /// interpreter and native code both read a prompt's images here.
+    pub fn from_argument(param: &str, value: serde_json::Value) -> Result<Self, String> {
+        let invalid = |message: String| format!("invalid image for {param}: {message}");
+        let image: Self = serde_json::from_value(value).map_err(|error| invalid(error.to_string()))?;
+        image.validate().map_err(invalid)?;
+        Ok(image)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.data_base64.len() > Self::MAX_BYTES.div_ceil(3) * 4 {
             return Err("image exceeds 8 MiB".into());
