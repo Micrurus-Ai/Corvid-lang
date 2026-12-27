@@ -273,14 +273,23 @@ else:
 print("host still running")
 "#;
 
-/// Where the host's Python keeps its shared library, or `None` when its
-/// Python is built into its executable, as most Linux distributions build it.
+/// Where the host's Python keeps its shared library, or nothing when its
+/// Python is built into its executable, as most Linux distributions build
+/// it. A distribution can ship the shared library and still build Python
+/// into `python3` (Ubuntu does), so on Linux the library counts only when
+/// the running Python has it loaded, as the runtime's own check sees it.
 const SHARED_LIBRARY: &str = r#"import os, sysconfig
 name = sysconfig.get_config_var("LDLIBRARY") or ""
+path = ""
 if sysconfig.get_config_var("PYTHONFRAMEWORK"):
-    print(os.path.join(sysconfig.get_config_var("PYTHONFRAMEWORKPREFIX"), name))
+    path = os.path.join(sysconfig.get_config_var("PYTHONFRAMEWORKPREFIX"), name)
 elif sysconfig.get_config_var("Py_ENABLE_SHARED"):
-    print(os.path.join(sysconfig.get_config_var("LIBDIR"), name))
+    path = os.path.join(sysconfig.get_config_var("LIBDIR"), name)
+if path and os.path.exists("/proc/self/maps"):
+    with open("/proc/self/maps") as maps:
+        if os.path.realpath(path) not in maps.read():
+            path = ""
+print(path)
 "#;
 
 fn host_python() -> Command {
