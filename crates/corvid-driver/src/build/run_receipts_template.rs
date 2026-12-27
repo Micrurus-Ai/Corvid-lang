@@ -57,6 +57,10 @@ mod runs {
     const ITEMS_KEPT_LIMIT_BYTES: usize = __ITEMS_KEPT_LIMIT_BYTES__;
     const ITEMS_NOT_KEPT: &str = __ITEMS_NOT_KEPT__;
     const STREAM_ENDED_UNSAID: &str = __STREAM_ENDED_UNSAID__;
+    // The word a streamed run's result says it ended with, as the runtime
+    // writes it (`streamed_result::ENDED_COMPLETED`, `ENDED_FAILED`).
+    const ENDED_COMPLETED: &str = __ENDED_COMPLETED__;
+    const ENDED_FAILED: &str = __ENDED_FAILED__;
 
     /// What the runner said when it admitted the run.
     #[derive(serde::Deserialize)]
@@ -228,11 +232,11 @@ mod runs {
             }
             result.insert("items_sent".into(), self.sent.into());
             let (state, word, detail) = if self.last == STREAM_COMPLETED {
-                (SUCCEEDED, "completed", None)
+                (SUCCEEDED, ENDED_COMPLETED, None)
             } else if self.last == STREAM_FAILED {
-                (FAILED, "failed", Some(self.detail.clone().unwrap_or_default()))
+                (FAILED, ENDED_FAILED, Some(self.detail.clone().unwrap_or_default()))
             } else {
-                (FAILED, "failed", Some(STREAM_ENDED_UNSAID.to_string()))
+                (FAILED, ENDED_FAILED, Some(STREAM_ENDED_UNSAID.to_string()))
             };
             result.insert("ended".into(), word.into());
             if let Some(detail) = detail {
