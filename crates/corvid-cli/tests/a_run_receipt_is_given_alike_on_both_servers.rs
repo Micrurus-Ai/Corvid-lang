@@ -198,6 +198,9 @@ fn a_run_receipt_is_given_alike_on_both_servers() {
     assert_eq!(receipt.status, 202, "{receipt:?}");
     assert_eq!(receipt.body, json!({"kind": "action_run", "run": "<run>", "progress": "/runs/<run>/progress"}), "{receipt:?}");
     assert_eq!(from_serve[1].1.body["result"], json!({"status": 200, "body": "moved 3 to Done"}), "{:?}", from_serve[1]);
+    let returned = &from_serve[5];
+    assert_eq!(returned.0, "a run that returned its declared error");
+    assert_eq!(returned.1.body["state"], "returned", "a declared error the action returned is not a failure: {returned:?}");
     let completed = &from_serve.iter().find(|(what, _)| what.starts_with("a stream that completed")).unwrap().1;
     assert_eq!(completed.body["state"], "succeeded", "{completed:?}");
     assert_eq!(completed.body["result"], json!({"status": 200, "body": {"items": [1, 2], "items_sent": 2, "ended": "completed"}}), "{completed:?}");
