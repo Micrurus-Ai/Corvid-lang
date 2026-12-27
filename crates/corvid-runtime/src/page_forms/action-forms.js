@@ -2,9 +2,12 @@ import { callOnLivePage } from "./live-actions.js";
 import { csrfToken, withCsrf } from "./csrf.js";
 import { sayTheRulesWords } from "./form-checks.js";
 import { keepWhatIsSent, sayWhatWasSent } from "./sent-notice.js";
+import { clearRefusalsAsTheyAreCorrected } from "./refusals-clear.js";
 
 // A form's own check says the server's sentence before anything is sent.
 sayTheRulesWords();
+// A refused field that is corrected loses its mark and its sentence.
+clearRefusalsAsTheyAreCorrected();
 // A form that was sent and accepted says so on the page it comes back to.
 sayWhatWasSent();
 

@@ -183,6 +183,11 @@ pub const REFUSED_FIELD_ID: &str = "corvid-field-";
 /// field is described by.
 pub const REFUSED_SENTENCE_ID: &str = "corvid-refused-";
 
+/// The attribute on a refused form's list of things to fix that holds, as
+/// a JSON list, the page's heading for each number of things left to fix,
+/// from none.
+pub const REFUSED_HEADINGS: &str = "data-corvid-headings";
+
 /// How many things there are to fix, in words up to ten: "one thing",
 /// "two things", "12 things".
 fn things(count: usize) -> String {
@@ -193,25 +198,31 @@ fn things(count: usize) -> String {
 /// The page a refused form comes back on
 /// (docs/proposals/a-refused-form-comes-back.md, slice 2): a heading that
 /// says how many things to fix, a list that names each one and links to
-/// its field, the form `form` again holding what was sent, and Back.
+/// its field, the form `form` again holding what was sent, and Back. The
+/// list carries the heading's words for every smaller count
+/// ([`REFUSED_HEADINGS`]), for the page script to show as each refused
+/// field is corrected.
 /// `refused` is `(field, words)`, the words being the field's label and
 /// its sentence as the refusal's entry gives them
 /// ([`crate::refused_form::RefusedField::listed`]); the form marks each
 /// field itself.
 pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str) -> String {
     use crate::readable_label::readable_label;
-    let heading = format!("{}: {} to fix", readable_label(action), things(refused.len()));
+    let name = readable_label(action);
+    // The heading for every count the page may come to as its fields are
+    // corrected, from none left to all: the page script chooses among them
+    // (`page_forms/refusals-clear.js`) and words nothing itself.
+    let headings: Vec<String> = (0..=refused.len()).map(|left| if left == 0 { name.clone() } else { format!("{name}: {} to fix", things(left)) }).collect();
+    let heading = headings[refused.len()].clone();
+    let headings = serde_json::to_string(&headings).unwrap_or_default();
     let items: String = refused
         .iter()
         .map(|(field, words)| format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(words)))
         .collect();
-    let mut page = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><ul>{items}</ul>{form}<p><a href=\"{b}\">Back</a></p></main></body></html>",
-        h = escape(&heading),
-        b = escape(back),
-    );
-    crate::page_look::with_look(&mut page);
-    page
+    crate::page_look::built_in_page(
+        &heading,
+        &format!("<h1>{h}</h1><ul {REFUSED_HEADINGS}=\"{all}\">{items}</ul>{form}<p><a href=\"{b}\">Back</a></p>", all = escape(&headings), h = escape(&heading), b = escape(back)),
+    )
 }
 
 /// What a refused input's answer says to a person on a page that draws
@@ -629,6 +640,60 @@ mod tests {
         let two = vec![one[0].clone(), ("note".to_string(), "Note: <b>".to_string())];
         let page = refused_form_page("add_item", "", &two, "/");
         assert!(page.contains("two things to fix") && page.contains("Note: &lt;b&gt;"), "a sentence is escaped: {page}");
+    }
+
+    /// A refused field that is corrected in the browser loses its mark
+    /// (readiness item 707), and the heading then counts what is left. The
+    /// page script chooses the heading; the words are written here, one
+    /// for each count from none left to all.
+    #[test]
+    fn a_refused_forms_heading_carries_the_words_for_every_smaller_count() {
+        let two = vec![("name".to_string(), "Name: Fill this in.".to_string()), ("note".to_string(), "Note: Fill this in.".to_string())];
+        let page = refused_form_page("add_item", "<form></form>", &two, "/");
+        let all = r#"["Add item","Add item: one thing to fix","Add item: two things to fix"]"#.replace('"', "&quot;");
+        assert!(page.contains(&format!("<h1>Add item: two things to fix</h1><ul {REFUSED_HEADINGS}=\"{all}\"><li>")), "{page}");
+        assert!(page.contains("<title>Add item: two things to fix</title>"), "{page}");
+    }
+
+    /// A person corrected a refused form, it was accepted, and they were
+    /// sent to `/actions/add_item`, which answers `405`: the form drawn
+    /// again is at the address it posts to, so that address was `Referer`.
+    /// The way back is the page the form says it first came from.
+    #[test]
+    fn a_form_corrected_after_a_refusal_goes_back_to_the_page_it_was_first_on() {
+        let form = |referer: &'static str, posted: &'static str| Asked {
+            accept: Some("text/html"),
+            content_type: Some("application/x-www-form-urlencoded"),
+            host: Some("app.test"),
+            referer: Some(referer),
+            path: Some("/actions/add_item"),
+            posted: Some(posted),
+            ..Asked::default()
+        };
+        // First sent from its page: the page `Referer` names.
+        assert_eq!(back_of(&form("http://app.test/family?room=Hall", "name=Lamp"), None), "/family?room=Hall");
+        // Sent again from the address it was drawn again at.
+        let again = form("http://app.test/actions/add_item", "corvid_back=%2Ffamily%3Froom%3DHall&name=Lamp");
+        assert_eq!(back_of(&again, None), "/family?room=Hall");
+        let ran = Answered { status: 200, content_type: Some("application/json"), body: "{}", action: Some(("add_item", false)), permissions: &[], route_form: None };
+        let answer = for_browser(&again, &ran, &[], None).expect("a redirect");
+        assert_eq!((answer.status, answer.location.as_deref()), (303, Some("/family?room=Hall#corvid-done")));
+        // The field is read only from a form posted from its own address: a
+        // form on any other page cannot choose where its sender is sent.
+        assert_eq!(back_of(&form("http://app.test/family", "corvid_back=%2Fadmin&name=Lamp"), None), "/family");
+        // And only as a path of this server a person may be returned to.
+        for elsewhere in ["https%3A%2F%2Fevil.test%2F", "%2F%2Fevil.test", "%2F%5Cevil.test", "family", "%2Fauth%2Fdev", "", "%2Fa%0D%0AX%3A1"] {
+            let posted = format!("corvid_back={elsewhere}&name=Lamp");
+            let asked = Asked { posted: Some(&posted), ..form("http://app.test/actions/add_item", "") };
+            assert_eq!(back_of(&asked, None), "/", "{elsewhere}");
+        }
+        // Said twice, it is not read.
+        assert_eq!(back_of(&form("http://app.test/actions/add_item", "corvid_back=%2Fa&corvid_back=%2Fb"), None), "/");
+        // A route's form may be on the page at the address it posts to.
+        let route = Asked { path: Some("/books"), ..form("http://app.test/books", "title=Dune") };
+        assert_eq!(back_of(&route, None), "/books");
+        // A form from another site has no way back but `/`.
+        assert_eq!(back_of(&form("http://evil.test/actions/add_item", "corvid_back=%2Ffamily"), None), "/");
     }
 
     /// A form that was sent and accepted goes back to its page with the
