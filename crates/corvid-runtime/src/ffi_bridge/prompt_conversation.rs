@@ -26,6 +26,7 @@ pub(super) unsafe fn conversation_of(
     history_arg: i64,
     llm_args: &[serde_json::Value],
     rendered: &str,
+    images: Vec<crate::llm::PromptImage>,
 ) -> MessageSegments {
     // Role messages go with the first request to each model, as on the
     // interpreter; a repair's retry is its retry text alone.
@@ -42,10 +43,15 @@ pub(super) unsafe fn conversation_of(
     let history_index = usize::try_from(history_arg).ok();
     let (system, mut turn): (Vec<_>, Vec<_>) = messages.into_iter().partition(|message| message.role == "system");
     let history = history_index.and_then(|index| llm_args.get(index)).map(crate::conversation::history_from_json).unwrap_or_default();
-    if history_index.is_some() && system.is_empty() && turn.is_empty() {
+    // A prompt with a history, or with an image to attach, and no role
+    // messages of its own sends its text as the user's message, as on the
+    // interpreter.
+    if (history_index.is_some() || !images.is_empty()) && system.is_empty() && turn.is_empty() {
         turn.push(LlmMessage { role: "user".to_string(), content: rendered.to_owned(), images: Vec::new() });
     }
-    MessageSegments { system, history, turn }
+    let mut conversation = MessageSegments { system, history, turn };
+    conversation.attach_images(images);
+    conversation
 }
 
 /// Why a conversation cannot be sent to a model.
