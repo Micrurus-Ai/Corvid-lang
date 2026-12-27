@@ -8,6 +8,7 @@ The Application Contract's `generated_at` read `"unknown"` wherever it was publi
 
 - `corvid serve` makes its contract once, as it starts, so every answer from one server carries the same time.
 - When `SOURCE_DATE_EPOCH` is set, the field is that time instead of the clock, as reproducible builds expect. Set it to the commit's time (`git log -1 --format=%ct`) and a contract written by `corvid contract app` is the same bytes on every run, so a copy kept in a repository does not change for nothing.
+- A built server (`corvid build --target=server`) serves the same contract, carrying the time it was built, or `SOURCE_DATE_EPOCH` when it is set; `corvid build` refuses a malformed `SOURCE_DATE_EPOCH` by name and builds nothing.
 - A `SOURCE_DATE_EPOCH` that is not a whole number of seconds is refused by name: `corvid serve` does not start, and `corvid contract` writes nothing.
 
 The field's name and type are unchanged. A reader that looked for `"unknown"` now finds a time.

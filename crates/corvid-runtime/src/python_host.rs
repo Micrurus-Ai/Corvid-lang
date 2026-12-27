@@ -55,6 +55,10 @@ pub const MAX_WAITING: usize = 64;
 /// How long the host waits for a token, and then for a request.
 const ARRIVE_WITHIN: Duration = Duration::from_secs(10);
 
+/// How long a runner turned away as busy has to send its token, which is
+/// read only so the connection closes cleanly.
+const TURN_AWAY_WITHIN: Duration = Duration::from_secs(1);
+
 /// The host's answer to a token.
 pub const READY: u8 = 0;
 pub const BUSY: u8 = 1;
@@ -205,8 +209,11 @@ pub fn serve(listener: TcpListener, token: String, answer: fn(&str) -> HostAnswe
         let Ok(mut stream) = stream else { continue };
         if held.fetch_add(1, Ordering::AcqRel) >= limit {
             held.fetch_sub(1, Ordering::AcqRel);
-            // Nothing is read; the runner tries again.
-            let _ = stream.write_all(&[BUSY]);
+            // The runner is told the host is busy and tries again. What it
+            // sent is read before the connection closes: closed with its
+            // token unread, the connection is reset, and a runner still
+            // writing would read the reset in place of `BUSY`.
+            std::thread::spawn(move || turn_away(stream));
             continue;
         }
         let (token, held) = (token.clone(), held.clone());
@@ -214,6 +221,15 @@ pub fn serve(listener: TcpListener, token: String, answer: fn(&str) -> HostAnswe
             answer_connection(stream, &token, answer);
             held.fetch_sub(1, Ordering::AcqRel);
         });
+    }
+}
+
+/// Tells a runner the host is busy, then reads the token it sends, for at
+/// most [`TURN_AWAY_WITHIN`], so the connection closes cleanly.
+fn turn_away(mut stream: TcpStream) {
+    let _ = stream.set_read_timeout(Some(TURN_AWAY_WITHIN));
+    if stream.write_all(&[BUSY]).is_ok() {
+        let _ = read_frame(&mut stream, TOKEN_MAX);
     }
 }
 
@@ -276,8 +292,12 @@ fn write_answer(stream: &mut impl Write, kind: u8, body: &[u8]) -> std::io::Resu
 
 fn write_frame(stream: &mut impl Write, bytes: &[u8]) -> std::io::Result<()> {
     let len = u32::try_from(bytes.len()).map_err(|_| std::io::Error::other("frame too long"))?;
-    stream.write_all(&len.to_be_bytes())?;
-    stream.write_all(bytes)?;
+    // One write, so a frame is never sent in two parts the other side can
+    // answer between.
+    let mut frame = Vec::with_capacity(4 + bytes.len());
+    frame.extend_from_slice(&len.to_be_bytes());
+    frame.extend_from_slice(bytes);
+    stream.write_all(&frame)?;
     stream.flush()
 }
 
@@ -339,6 +359,25 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         drop(first);
         assert_eq!(waiting.join().unwrap().unwrap(), "answered after");
+    }
+
+    #[test]
+    fn a_full_host_is_always_heard_as_busy() {
+        let (address, token) = host_holding(1);
+        let mut first = TcpStream::connect(&address).unwrap();
+        write_frame(&mut first, token.as_bytes()).unwrap();
+        let mut said = [0u8; 1];
+        first.read_exact(&mut said).unwrap();
+        assert_eq!(said[0], READY);
+        // Every caller turned away must read `BUSY`, never a reset
+        // connection, however its token and the host's answer cross.
+        for attempt in 0..500 {
+            match call_once(&address, &token, "{}") {
+                Err(Attempt::Busy) => {}
+                Err(Attempt::Failed(failure)) => panic!("attempt {attempt} was not told busy: {failure:?}"),
+                Ok(reply) => panic!("attempt {attempt} was answered while the host was full: {reply}"),
+            }
+        }
     }
 
     #[test]
