@@ -38,12 +38,26 @@ A built server answered the same: both servers write the body with one function.
 
 ## Tested
 
-RESULTS
+All on Linux (WSL), from this branch.
+
+- **Seen failing first.** The new and changed unit tests were run against the old writer, with only the two new constants added to it: 6 failed, among them the new `the_keys_beside_the_list_are_the_first_entrys_however_it_was_refused`. The seventeen requests of the proposal's table were sent to `corvid serve` built from `main` before the change, and again after it; both sets of answers are in the proposal and the release record.
+- `corvid-public-json --lib`: 99 passed. `corvid-abi --lib`: 143 passed, with the new `a_refusals_schema_describes_every_key_any_refusal_writes`.
+- `a_refusal_says_one_sentence_on_both_servers` (3 passed): each of its requests, with a new one for a parameter of the wrong type, is sent to `corvid serve` and to a built server; the answers are compared whole, and `path`, `rule` and `message` beside the list are held to the first entry's, with the same set of keys for every request.
+- `serve_public_json` (5 passed): `input_refusals_match_the_advertised_response` now also sends a parameter of the wrong type and a `calc` rule's refusal to a route and to an action, and validates each answer against the served OpenAPI document. The `calc` rule's answers did not fit the old schema.
+- Also passed: `serve_actions` (25), `serve_calc_rules` (9), `native_route_calc_rules` (1), `native_routes` (29), `readme_example_runs` (3), `serve_refusals_in_words` (3), `serve_activity` (5), `serve_a_rule_on_an_optional_field` (4), `a_refused_entry_names_its_field_alike_on_both_servers` (1), `a_refused_number_is_reported_as_sent_on_both_servers` (1), `a_built_in_rule_says_the_authors_words_on_both_servers` (1), `a_forms_own_check_says_the_rules_words` (1), `a_live_page_holds_an_optional_field` (1), `a_built_server_serves_its_openapi_document` (1), `generated_python_client` (1), `docs_drift_gate` (1), `messages_name_no_internal_tasks` (5), the runtime's `browser_answers` and `refused_form` unit tests (23), `python_sdk_round_trip` (3).
+- `cargo check --workspace --tests`: clean.
 
 ## Not tested
 
-NOT_TESTED
+- The rest of the test suite, locally. The pull request carries the `full-ci` label so CI runs it.
+- Windows and macOS. Nothing here depends on the platform.
+- The first run of the larger set of tests ran nothing: the script was not started as a login shell and found no `cargo`. It was run again and the results above are from that run.
+- The page scripts and the Python scripts under `scripts/` were read, not run: none reads a key beside the list.
 
 ## Found on the way
 
-FOUND
+- **Fixed here:** the OpenAPI document did not describe a `calc` rule's refusal, and its schema refused the keys that were sent.
+- **Fixed here:** `serve_actions.rs` held the empty `path` in an expected body, so the wrong value was a tested one.
+- **Not fixed, for the list:** a refusal of the whole request, of a key that is no parameter, and of a value in a route's path has no `refused` list and so no `path` beside it, though `detail` names the key (`` `extra`: This is not a field… ``, `` `row`: Write a whole number. ``). Item 225 already names this. The activity feed's own query (`serve_cmd/activity_log.rs`) writes its `invalid_query` body by hand, with no list, outside the one writer.
+- **Not fixed, for the list:** the generated TypeScript and Python clients give a refused input back untyped; slice 5 of the earlier proposal.
+- **To check outside this repository:** the website may show the README's refused request, whose body is now longer.
