@@ -236,68 +236,50 @@ fn build_server_emits_runnable_local_http_binary() {
 
     drop(timeout_child);
 
-    let auth_child = Command::new(&server)
-        .env("CORVID_PORT", "0")
-        .env("CORVID_REQUIRE_AUTH", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn auth server");
-    let mut auth_child = ChildGuard(auth_child);
-    let stdout = auth_child.0.stdout.take().expect("auth server stdout");
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(10) {
-        reader
-            .read_line(&mut line)
-            .expect("read auth listening line");
+    // Two settings once promised a protection they did not give: one let
+    // in any bearer token, the other answered 429 to everyone after a
+    // count and until a restart. A server started with either does not
+    // start, and says what the setting did and what to do instead.
+    for (name, value, did, instead) in [
+        (
+            "CORVID_REQUIRE_AUTH",
+            "1",
+            "never checked the token, so any token was let in",
+            "write `requires` on the route or action",
+        ),
+        (
+            "CORVID_RATE_LIMIT_REQUESTS",
+            "7341",
+            "answered 429 to every caller until a restart, which is not a rate limit",
+            "limit them at the proxy or load balancer in front of this server",
+        ),
+        // A value that once meant "off" is named too: the setting is gone.
+        (
+            "CORVID_REQUIRE_AUTH",
+            "false",
+            "never checked the token",
+            "Remove the setting.",
+        ),
+    ] {
+        let said = refused_at_start(Command::new(&server).env("CORVID_PORT", "0").env(name, value));
+        assert!(said.contains("corvid: this server cannot start until these settings are fixed:"), "{said}");
+        assert!(said.contains(&format!("`{name}` is set, and no server reads it any more: ")), "{said}");
+        assert!(said.contains(did), "{said}");
+        assert!(said.contains(instead), "{said}");
+        assert!(!said.contains("7341"), "a setting's value is never shown: {said}");
+        assert!(!said.contains("Custom {"), "said in plain words: {said}");
     }
-    let auth_addr = line
-        .trim()
-        .strip_prefix("listening: http://")
-        .expect("auth listening prefix");
-    let unauthorized = http_get(auth_addr, "/healthz");
-    assert!(
-        unauthorized.contains("HTTP/1.1 401 Unauthorized"),
-        "{unauthorized}"
+    // Both at once are named in one refusal, beside any other setting
+    // that is wrong.
+    let said = refused_at_start(
+        Command::new(&server)
+            .env("CORVID_PORT", "not-a-port")
+            .env("CORVID_REQUIRE_AUTH", "1")
+            .env("CORVID_RATE_LIMIT_REQUESTS", "1"),
     );
-    assert!(
-        unauthorized.contains(r#""error":"auth_required""#),
-        "{unauthorized}"
-    );
-    drop(auth_child);
-
-    let rate_child = Command::new(&server)
-        .env("CORVID_PORT", "0")
-        .env("CORVID_RATE_LIMIT_REQUESTS", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn rate-limit server");
-    let mut rate_child = ChildGuard(rate_child);
-    let stdout = rate_child.0.stdout.take().expect("rate-limit server stdout");
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let start = Instant::now();
-    while line.is_empty() && start.elapsed() < Duration::from_secs(10) {
-        reader
-            .read_line(&mut line)
-            .expect("read rate-limit listening line");
+    for name in ["CORVID_PORT", "CORVID_REQUIRE_AUTH", "CORVID_RATE_LIMIT_REQUESTS"] {
+        assert_eq!(said.matches(&format!("`{name}` is")).count(), 1, "{said}");
     }
-    let rate_addr = line
-        .trim()
-        .strip_prefix("listening: http://")
-        .expect("rate-limit listening prefix");
-    let first = http_get(rate_addr, "/healthz");
-    assert!(first.contains("HTTP/1.1 200 OK"), "{first}");
-    let limited = http_get(rate_addr, "/healthz");
-    assert!(
-        limited.contains("HTTP/1.1 429 Too Many Requests"),
-        "{limited}"
-    );
-    assert!(limited.contains(r#""error":"rate_limited""#), "{limited}");
-    drop(rate_child);
 
     // A server whose handlers are missing refuses to start (see
     // `a_built_server_starts_from_any_directory`); one whose handlers go
@@ -465,6 +447,63 @@ fn build_server_emits_runnable_local_http_binary() {
     assert!(traces.contains(r#""route":"/healthz""#), "{traces}");
     assert!(traces.contains(r#""status":200"#), "{traces}");
     assert!(traces.contains(r#""effects":[]"#), "{traces}");
+}
+
+/// What a server that must not start said as it stopped. One that starts,
+/// or is still running after ten seconds, fails the test with what it
+/// printed.
+fn refused_at_start(command: &mut Command) -> String {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start the server");
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait().expect("ask whether the server stopped") {
+            Some(status) => break Some(status),
+            None if started.elapsed() > Duration::from_secs(10) => break None,
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    if status.is_none() {
+        let _ = child.kill();
+    }
+    let out = child.wait_with_output().expect("read what the server said");
+    let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    match status {
+        Some(status) if !status.success() => said,
+        Some(_) => panic!("the server stopped as if nothing was wrong:\n{said}"),
+        None => panic!("the server started, and it must refuse to:\n{said}"),
+    }
+}
+
+/// `corvid serve` never read these settings, and refuses them in a built
+/// server's words: an operator who sets one believes the server is guarded.
+#[test]
+fn corvid_serve_refuses_a_setting_that_protected_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let source_path = dir.path().join("hello.cor");
+    std::fs::write(
+        &source_path,
+        "traces: none\n\nserver hello:\n    route GET \"/\" -> json String:\n        return \"hello from corvid\"\n",
+    )
+    .expect("write source");
+    for name in corvid_runtime::retired_settings::RETIRED.iter().map(|(name, _)| *name) {
+        let said = refused_at_start(
+            Command::new(corvid_bin())
+                .arg("serve")
+                .arg(&source_path)
+                .args(["--listen", "127.0.0.1:0"])
+                .current_dir(dir.path())
+                .env(name, "1"),
+        );
+        assert!(said.contains("error: this server cannot start until these settings are fixed:"), "{said}");
+        assert!(said.contains(&format!("`{name}` is set, and no server reads it any more: ")), "{said}");
+        assert!(said.contains("Remove the setting."), "{said}");
+        assert!(!said.contains("listening"), "{said}");
+    }
 }
 
 #[test]
