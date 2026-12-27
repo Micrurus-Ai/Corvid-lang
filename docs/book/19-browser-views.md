@@ -583,6 +583,8 @@ import "std:ui" as ui
 traces: none
 
 server counter:
+    page language: "en"
+
     route GET "/" -> html:
         count = ui.int_state("Count", 0, [ui.action("Add one", "increment")])
         echo = ui.text_state("Message", "", "echo")
@@ -686,6 +688,8 @@ import "std:ui" as ui
 traces: none
 
 server shop:
+    page language: "en"
+
     route GET "/" -> html:
         header = ui.state_output("items", "Cart items")
         quantity = ui.shared_int_state("items", "Quantity", 0, [ui.action("Add one", "increment")])
@@ -720,6 +724,8 @@ calc search_page(request: Search) -> String:
 traces: none
 
 server notes:
+    page language: "en"
+
     route GET "/" -> html:
         return search_page(Search("", 5))
 
@@ -758,6 +764,8 @@ type Booking:
     seats: Int
 
 server tickets:
+    page language: "en"
+
     route GET "/" -> html:
         return form_for("POST /book", "Book seats")
 
@@ -907,6 +915,8 @@ prompt answer(topic: String) -> Stream<String>:
 traces: none
 
 server help:
+    page language: "en"
+
     route GET "/" -> html:
         return ui.page("Help", [ui.stream_text("Answer", "/answer")])
 
@@ -947,6 +957,8 @@ prompt answer(topic: String) -> Stream<String>:
 traces: none
 
 server notes:
+    page language: "en"
+
     route GET "/" -> html:
         return ui.page("Notes", [ui.link("Open workspace", "/notes/workspace")])
 

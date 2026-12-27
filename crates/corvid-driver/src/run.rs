@@ -35,10 +35,10 @@ pub enum RunError {
     Compile(Vec<Diagnostic>),
     /// The IR contains no agents.
     NoAgents,
-    /// The caller didn't pick an agent and there are several to choose from.
-    /// `available` holds the program's own agents, and `has_server` says
-    /// the program declares a server, which `corvid serve` runs.
-    AmbiguousAgent { available: Vec<String>, has_server: bool },
+    /// The caller didn't pick an agent and the program has none to start
+    /// with. `said` is `IrFile::no_entry_agent_sentence`, the words native
+    /// code and a build give too.
+    AmbiguousAgent { said: String },
     /// The named agent doesn't exist in the IR.
     UnknownAgent { name: String, available: Vec<String> },
     /// The caller asked for default args but the agent expects parameters.
@@ -57,15 +57,7 @@ impl fmt::Display for RunError {
             Self::Io { path, error } => write!(f, "cannot read `{}`: {}", path.display(), error),
             Self::Compile(d) => write!(f, "{} compile error(s)", d.len()),
             Self::NoAgents => write!(f, "no agents declared in this file"),
-            Self::AmbiguousAgent { available, has_server } => {
-                let serve = if *has_server { "this program declares a server, and `corvid serve` runs it. " } else { "" };
-                if available.is_empty() {
-                    write!(f, "{serve}It has no agent of its own for `corvid run` to run")
-                } else {
-                    let run_one = if *has_server { "To run one agent by itself" } else { "this program has several agents and none is named `main`. To run one" };
-                    write!(f, "{serve}{run_one}, name it with `--agent`. Its agents: {}", available.join(", "))
-                }
-            }
+            Self::AmbiguousAgent { said } => write!(f, "{said}"),
             Self::UnknownAgent { name, available } => write!(
                 f,
                 "no agent named `{name}`. available: {}",
@@ -178,6 +170,13 @@ pub fn run_with_target(
         eprint!("{}", render_all_pretty(&checked.diagnostics, path, &source));
         return Ok(1);
     };
+    // A program with no agent to start with is told so before either tier
+    // is chosen, in the words a build gives it, so the interpreter and
+    // native code refuse it alike.
+    if let Some(said) = ir.no_entry_agent_sentence(Some(path), corvid_ir::StartedBy::Run) {
+        eprintln!("error: {said}");
+        return Ok(1);
+    }
 
     // The reason in words, with the agent and line it was found at.
     let mut scan: Result<(), String> =
