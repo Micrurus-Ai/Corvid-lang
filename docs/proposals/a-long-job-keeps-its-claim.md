@@ -32,7 +32,15 @@ renews every third of the lease's length, so two renewals can fail before
 the lease runs out. Every worker uses it; serve's own copy is gone. It
 renewed at the same rate (20 s of 60 s), so serve behaves as before.
 
-**It cannot outlive the worker.** The heartbeat is a task inside the
+**A busy worker cannot starve it.** The heartbeat is a thread of its own,
+not a task of the worker's async runtime. A runtime whose threads are all
+occupied runs no timers, and one whose blocking threads are all in use, by
+the jobs themselves, runs no further blocking call; a renewal that waited
+on either would lapse exactly when the worker is busiest. The first build
+of this used a runtime task and did lapse that way; two tests now starve
+the runtime on purpose and hold the lease.
+
+**It cannot outlive the worker.** The heartbeat is a thread inside the
 worker's process. A worker that is killed stops renewing, and the job is
 leased again when the lease runs out, exactly as before this change. A
 worker that drains finishes its job, then stops renewing.

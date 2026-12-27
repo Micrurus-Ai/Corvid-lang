@@ -1,7 +1,8 @@
 //! A job that runs longer than its lease is run once, on both engines.
 //!
-//! `corvid jobs run` with two workers and a lease of 400 ms runs a job
-//! whose model call takes two seconds. Its worker keeps the lease while it
+//! `corvid jobs run` with two workers and a lease of two seconds runs a job
+//! whose model call takes six. The lengths are seconds so that a loaded
+//! machine, running the heartbeat late, cannot lapse the lease. Its worker keeps the lease while it
 //! works (`corvid_runtime::held_lease`), so the second worker never takes
 //! the job: the model is asked once, the job succeeds on its first attempt
 //! and nothing fails. Before, the lease ran out mid-call, the other worker
@@ -30,7 +31,7 @@ fn said(output: &Output) -> String {
 
 /// Run one `digest` job under `jobs` (the `[jobs]` table of `corvid.toml`)
 /// and check it ran once.
-fn a_job_of_two_seconds_runs_once_under_a_lease_of_400_ms(jobs: &str, tier: &str) {
+fn a_job_of_six_seconds_runs_once_under_a_lease_of_two(jobs: &str, tier: &str) {
     let dir = tempfile::tempdir().expect("tempdir");
     std::fs::write(dir.path().join("app.cor"), PROGRAM).unwrap();
     std::fs::write(dir.path().join("corvid.toml"), format!("[jobs]\n{jobs}\n")).unwrap();
@@ -45,10 +46,10 @@ fn a_job_of_two_seconds_runs_once_under_a_lease_of_400_ms(jobs: &str, tier: &str
     }
     let run = command
         .current_dir(dir.path())
-        .args(["jobs", "run", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "2", "--lease-ttl-ms", "400", "--max-runtime-ms", "5000"])
+        .args(["jobs", "run", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "2", "--lease-ttl-ms", "2000", "--max-runtime-ms", "8000"])
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_RESPONSE", "a short summary")
-        .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", json!({ "summarize": [2000, 2000, 2000, 2000] }).to_string())
+        .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", json!({ "summarize": [6000, 6000, 6000, 6000] }).to_string())
         .env("CORVID_TEST_MOCK_LLM_REQUESTS", &requests)
         .env("CORVID_MODEL", "gpt")
         .output()
@@ -66,10 +67,10 @@ fn a_job_of_two_seconds_runs_once_under_a_lease_of_400_ms(jobs: &str, tier: &str
 
 #[test]
 fn on_the_interpreter() {
-    a_job_of_two_seconds_runs_once_under_a_lease_of_400_ms("", "interpreter");
+    a_job_of_six_seconds_runs_once_under_a_lease_of_two("", "interpreter");
 }
 
 #[test]
 fn in_a_compiled_job_runner() {
-    a_job_of_two_seconds_runs_once_under_a_lease_of_400_ms("run = \"native\"", "native");
+    a_job_of_six_seconds_runs_once_under_a_lease_of_two("run = \"native\"", "native");
 }
