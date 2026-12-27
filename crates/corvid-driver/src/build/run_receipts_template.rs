@@ -38,6 +38,12 @@ mod runs {
     const RETENTION_MS: u64 = __RETENTION_MS__;
     const ANSWER_KEPT_LIMIT_BYTES: usize = __ANSWER_KEPT_LIMIT_BYTES__;
     const ANSWER_NOT_KEPT: [&str; 2] = [__ANSWER_NOT_KEPT_BEFORE__, __ANSWER_NOT_KEPT_AFTER__];
+    // A run's states, in the words `corvid_runtime::run_progress::RunState::word` gives.
+    const RUNNING: &str = __RUNNING__;
+    const SUCCEEDED: &str = __SUCCEEDED__;
+    const RETURNED: &str = __RETURNED__;
+    const FAILED: &str = __FAILED__;
+    const CANCELLED: &str = __CANCELLED__;
     const RECEIPT: &str = __RECEIPT__;
     const PROGRESS_EVENT: &str = __PROGRESS_EVENT__;
     const ACCESS_RECHECK_MS: u64 = __ACCESS_RECHECK_MS__;
@@ -130,7 +136,7 @@ mod runs {
     /// A run's progress before its runner reports any: running, with no
     /// group yet, as a run under `corvid serve` starts.
     pub fn new_progress() -> Progress {
-        Arc::new(tokio::sync::watch::Sender::new(serde_json::json!({ "id": 0, "state": "running", "groups": [] })))
+        Arc::new(tokio::sync::watch::Sender::new(serde_json::json!({ "id": 0, "state": RUNNING, "groups": [] })))
     }
 
     /// The runner reported `snapshot`: kept when it is newer than the one
@@ -222,11 +228,11 @@ mod runs {
             }
             result.insert("items_sent".into(), self.sent.into());
             let (state, word, detail) = if self.last == STREAM_COMPLETED {
-                ("succeeded", "completed", None)
+                (SUCCEEDED, "completed", None)
             } else if self.last == STREAM_FAILED {
-                ("failed", "failed", Some(self.detail.clone().unwrap_or_default()))
+                (FAILED, "failed", Some(self.detail.clone().unwrap_or_default()))
             } else {
-                ("failed", "failed", Some(STREAM_ENDED_UNSAID.to_string()))
+                (FAILED, "failed", Some(STREAM_ENDED_UNSAID.to_string()))
             };
             result.insert("ended".into(), word.into());
             if let Some(detail) = detail {
@@ -272,6 +278,7 @@ mod runs {
         }
         tokio::spawn(async move {
             let output = finished.await.unwrap_or_else(|error| Err(HandlerError::Spawn(error.to_string())));
+            let returned = matches!(&output, Ok(out) if out.status_success && out.returned_error.is_some());
             let (status, body) = result(output);
             run.canceller.release();
             // An action that answered a stream ends with its stream, as under
@@ -282,19 +289,28 @@ mod runs {
             let streamed = heard.and_then(|heard| heard.lock().unwrap().finish());
             // A run its person asked to stop that did not finish first ends
             // cancelled, by the rule `corvid serve` ends one by; one that
-            // finished first keeps its result.
+            // finished first keeps its result. An action that answered with
+            // one of its declared errors did what it was written to do: it
+            // ends returned, not failed, as on `corvid serve`. A stream that
+            // opened ends as its stream did, as `corvid serve` ends one: an
+            // error after it opened is the stream failing, so only a
+            // declared error returned before any stream opened ends returned.
             let (state, status, body) = if let Some((ended, body)) = streamed {
-                match ended {
-                    "succeeded" => ("succeeded", 200, body),
-                    _ if run.canceller.asked() => ("cancelled", CANCELLED_STATUS, serde_json::from_str(CANCELLED_RESULT).unwrap_or_default()),
-                    _ => ("failed", 200, body),
+                if ended == SUCCEEDED {
+                    (SUCCEEDED, 200, body)
+                } else if run.canceller.asked() {
+                    (CANCELLED, CANCELLED_STATUS, serde_json::from_str(CANCELLED_RESULT).unwrap_or_default())
+                } else {
+                    (FAILED, 200, body)
                 }
             } else if status >= 400 && run.canceller.asked() {
-                ("cancelled", CANCELLED_STATUS, serde_json::from_str(CANCELLED_RESULT).unwrap_or_default())
+                (CANCELLED, CANCELLED_STATUS, serde_json::from_str(CANCELLED_RESULT).unwrap_or_default())
+            } else if returned {
+                (RETURNED, status, body)
             } else if status >= 400 {
-                ("failed", status, body)
+                (FAILED, status, body)
             } else {
-                ("succeeded", status, body)
+                (SUCCEEDED, status, body)
             };
             *run.ended.lock().unwrap() = Some(Ended { state, status, body, at_ms: now_ms() });
             // The final snapshot goes out after the result is kept, so a
@@ -539,7 +555,7 @@ mod runs {
                     sent = Some(held_id);
                     let data = serde_json::Value::Object(snapshot(&id, &held)).to_string();
                     let event = Event::default().id(held_id.to_string()).event(PROGRESS_EVENT).data(data);
-                    if events.send(Ok(event)).await.is_err() || held["state"] != "running" {
+                    if events.send(Ok(event)).await.is_err() || held["state"] != RUNNING {
                         return;
                     }
                     continue;
