@@ -125,6 +125,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             all_artifacts,
             sign,
             key_id,
+            python_from,
         }) => {
             let file = resolve_project_source(file)?;
             cmd_build(
@@ -136,6 +137,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 all_artifacts,
                 sign.as_deref(),
                 key_id.as_deref(),
+                python_from.as_deref(),
             )
         }
         Some(Command::Run {

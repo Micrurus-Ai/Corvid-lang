@@ -7,7 +7,9 @@
 //! On Linux and macOS, Python's shared library is opened first with global
 //! symbol visibility, so the plugin's `Py*` symbols resolve against it. It
 //! is found through `CORVID_PYTHON_LIBRARY`, then the library the program's
-//! `corvid.toml` declares (`[python] library`, [`declare_library`]), and
+//! `corvid.toml` declares (`[python] library`, or in a built program the
+//! `[python] bundle` beside it, whose home is set to the bundle,
+//! [`declare_library`]), and
 //! only when neither names one, the library `python3` reports, then the
 //! usual `libpython3.N` names. On Windows the plugin links `python3.dll`,
 //! the stable-ABI library every Python 3 installs; a named one is opened by
@@ -100,21 +102,70 @@ fn cargo_profile_dir(exe: &std::path::Path) -> Option<PathBuf> {
 }
 
 /// The Python library the program's `corvid.toml` declares
-/// (`[python] library = "<path>"`), handed over before Python is opened.
-static DECLARED_LIBRARY: OnceLock<PathBuf> = OnceLock::new();
+/// (`[python] library = "<path>"`, or the bundle `[python] bundle` places
+/// beside a built program), handed over before Python is opened.
+static DECLARED_LIBRARY: OnceLock<crate::python_bundle::DeclaredPython> = OnceLock::new();
 
-/// Open `path`, and no other Python, when Python is first opened: the
+/// Open `declared`, and no other Python, when Python is first opened: the
 /// library the program's `corvid.toml` declares (`crate::python_library`).
 /// One program runs in a process, so the first declaration holds;
 /// `CORVID_PYTHON_LIBRARY`, set where the program runs, still overrides it.
-pub(crate) fn declare_library(path: PathBuf) {
-    let _ = DECLARED_LIBRARY.set(path);
+pub(crate) fn declare_library(declared: crate::python_bundle::DeclaredPython) {
+    let _ = DECLARED_LIBRARY.set(declared);
 }
 
 /// The one library the program must open, when one is named: by
 /// `CORVID_PYTHON_LIBRARY`, else by its `corvid.toml`.
 fn named_library() -> Option<PathBuf> {
-    std::env::var_os("CORVID_PYTHON_LIBRARY").map(PathBuf::from).or_else(|| DECLARED_LIBRARY.get().cloned())
+    std::env::var_os("CORVID_PYTHON_LIBRARY").map(PathBuf::from).or_else(|| DECLARED_LIBRARY.get().map(|declared| declared.library.clone()))
+}
+
+/// The bundle folder to make Python's home when `opened` is the bundled
+/// library the program declares, and `CORVID_PYTHON_LIBRARY` did not name
+/// another: a library a deployment names finds its own home.
+fn bundled_home(opened: &std::path::Path) -> Option<PathBuf> {
+    if std::env::var_os("CORVID_PYTHON_LIBRARY").is_some() {
+        return None;
+    }
+    DECLARED_LIBRARY.get().filter(|declared| declared.library == opened).and_then(|declared| declared.home.clone())
+}
+
+/// Whether `opened` is the Python bundled with this built program, opened
+/// with its own home: the start check's words differ for it.
+pub(crate) fn is_bundled(opened: &std::path::Path) -> bool {
+    bundled_home(opened).is_some()
+}
+
+/// Make `home` the home of the Python in `library` before it starts, and
+/// leave the user's own site folder out, so a bundled Python reads its own
+/// standard library and nothing installed for the user. Without a home, an
+/// embedded Python looks for its standard library from the program's own
+/// path, and on a machine with a system Python it read that one's.
+/// `Py_SetPythonHome` and `Py_NoUserSiteDirectory` are in Python's stable
+/// ABI, so the runtime reaches them by name before the plugin starts
+/// Python. The string is kept for the process's life, as Python asks.
+fn set_bundled_home(library: &libloading::Library, home: &std::path::Path) -> Result<(), RuntimeError> {
+    #[cfg(windows)]
+    type WideChar = u16;
+    #[cfg(not(windows))]
+    type WideChar = u32;
+    let text = home.to_string_lossy();
+    #[cfg(windows)]
+    let mut wide: Vec<WideChar> = text.encode_utf16().collect();
+    #[cfg(not(windows))]
+    let mut wide: Vec<WideChar> = text.chars().map(|c| c as u32).collect();
+    wide.push(0);
+    let wide: &'static [WideChar] = Box::leak(wide.into_boxed_slice());
+    let unusable = |error: libloading::Error| RuntimeError::PythonUnavailable {
+        reason: format!("the Python bundled with this program, in `{}`, cannot be given its home: {error}", home.display()),
+    };
+    unsafe {
+        let set_home: libloading::Symbol<unsafe extern "C" fn(*const WideChar)> = library.get(b"Py_SetPythonHome\0").map_err(unusable)?;
+        set_home(wide.as_ptr());
+        let no_user_site: libloading::Symbol<*mut std::ffi::c_int> = library.get(b"Py_NoUserSiteDirectory\0").map_err(unusable)?;
+        **no_user_site = 1;
+    }
+    Ok(())
 }
 
 /// Python 3 shared libraries to try, in order (Linux and macOS).
@@ -190,7 +241,13 @@ fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError>
     let mut last_error = None;
     for candidate in python_library_candidates() {
         match unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
-            Ok(library) => return Ok(Some((library.into(), candidate))),
+            Ok(library) => {
+                let library: libloading::Library = library.into();
+                if let Some(home) = bundled_home(&candidate) {
+                    set_bundled_home(&library, &home)?;
+                }
+                return Ok(Some((library, candidate)));
+            }
             Err(error) => last_error = Some(error.to_string()),
         }
     }
@@ -204,7 +261,12 @@ fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError>
     // Windows uses that one for the plugin and searches for no other.
     match named_library() {
         Some(named) => match unsafe { libloading::Library::new(&named) } {
-            Ok(library) => Ok(Some((library, named))),
+            Ok(library) => {
+                if let Some(home) = bundled_home(&named) {
+                    set_bundled_home(&library, &home)?;
+                }
+                Ok(Some((library, named)))
+            }
             Err(error) => Err(named_python_not_opened(&named, error.to_string())),
         },
         None => Ok(None),
@@ -214,6 +276,21 @@ fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError>
 /// The refusal for a named Python library that did not open, saying who
 /// named it.
 fn named_python_not_opened(named: &std::path::Path, error: String) -> RuntimeError {
+    if bundled_home(named).is_some() {
+        return RuntimeError::PythonUnavailable {
+            reason: format!(
+                "this program calls Python, and the Python bundled with it, `{}`, did not open ({error}). Build it \
+                 again with `corvid build`, and copy the whole build folder, with its `{}` folder beside `bin/`",
+                named.display(),
+                named
+                    .ancestors()
+                    .find(|folder| folder.file_name().is_some_and(|name| name.to_string_lossy().starts_with("python-")))
+                    .and_then(|folder| folder.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "python-<version>".into())
+            ),
+        };
+    }
     let by = if std::env::var_os("CORVID_PYTHON_LIBRARY").is_some() { "`CORVID_PYTHON_LIBRARY` names" } else { "`corvid.toml` declares" };
     RuntimeError::PythonUnavailable {
         reason: format!(
