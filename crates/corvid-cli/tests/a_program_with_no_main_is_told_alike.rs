@@ -30,9 +30,9 @@ fn told(program: &str, run: &str, build: &str) {
         args.push("shop.cor");
         assert_eq!(said(dir.path(), &args), (Some(1), format!("error: {run}")), "corvid {}", args.join(" "));
     }
-    // A refused build fails, with the status its kind of refusal has.
+    // A refused program exits 1 from a build, as from a run (readiness 448).
     let (status, building) = said(dir.path(), &["build", "shop.cor"]);
-    assert_ne!(status, Some(0));
+    assert_eq!(status, Some(1));
     assert!(building.ends_with(build), "corvid build said:\n{building}");
 }
 
