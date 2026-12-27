@@ -261,7 +261,7 @@ pub fn new_token() -> String {
     use rand_core::RngCore;
     let mut bytes = [0u8; 32];
     rand_core::OsRng.fill_bytes(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    corvid_hex::encode(&bytes)
 }
 
 enum FrameError {
