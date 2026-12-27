@@ -24,9 +24,10 @@ server notes:
         return "kept"
 "#;
 
-const SETTINGS: [(&str, &str); 3] = [
+const SETTINGS: [(&str, &str); 4] = [
     ("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET),
     ("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id"),
+    ("CORVID_PUBLIC_URL", "http://127.0.0.1"),
     ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
 ];
 

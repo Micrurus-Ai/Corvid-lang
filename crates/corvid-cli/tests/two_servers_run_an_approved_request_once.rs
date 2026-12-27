@@ -62,6 +62,7 @@ fn serve(dir: &Path, run_ms: u64) -> Server {
             .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", "mock-1")
             .env("CORVID_TEST_MOCK_LLM", "1")
@@ -146,6 +147,7 @@ fn a_request_that_failed_is_given_back_and_the_other_server_can_approve_it() {
             .env("CORVID_SERVE_DATA_DIR", dir.path().join("state"))
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_ANSWERS", "recorded")
             .current_dir(dir.path()),

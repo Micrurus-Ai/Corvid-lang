@@ -52,11 +52,11 @@ pub fn warning(bound: &str, store: Option<&std::path::Path>) -> String {
 /// `GET /auth/{provider}/login`, with `next`, the page to return to once
 /// signed in. Under `--dev-sign-in`, a provider with no credentials is
 /// the development sign-in page, so an app's own sign-in link works.
-pub fn login(ctx: &AuthContext, provider: &str, host: Option<&str>, next: Option<&str>) -> SignInAnswer {
+pub fn login(ctx: &AuthContext, provider: &str, next: Option<&str>) -> SignInAnswer {
     if ctx.dev_sign_in.as_ref().is_some_and(|dev| dev.providers.iter().any(|name| name == provider)) {
         return answers::remembering_return(ctx, SignInAnswer::redirect(DEV_SIGN_IN_PATH), next);
     }
-    answers::remembering_return(ctx, answers::login(ctx, provider, host), next)
+    answers::remembering_return(ctx, answers::login(ctx, provider), next)
 }
 
 /// The tenant a local user is in when the program takes it from an

@@ -739,7 +739,15 @@ fn check_sign_in(table: &RouteTable) -> ! {
         super::process_end::end_process(1)
     }
     match sign_in_context_saying(table) {
-        Ok((_, unmarked)) => {
+        Ok((ctx, unmarked)) => {
+            // A provider sends people back to the server's public address,
+            // never one taken from a request, by `corvid serve`'s rule.
+            let listen = env(crate::sign_in::plain_http_here::SERVER_LISTEN_ENV).unwrap_or_default();
+            let public_url = env(crate::sign_in::public_address::PUBLIC_URL_ENV);
+            if let Some(reason) = crate::sign_in::public_address::refusal(!ctx.providers.is_empty(), &listen, public_url.as_deref()) {
+                eprintln!("{reason}");
+                super::process_end::end_process(1)
+            }
             // The server says, as it starts, when the cookie is not marked.
             if unmarked {
                 println!("{}", crate::sign_in::plain_http_here::NOTE);
@@ -788,7 +796,7 @@ fn answer_sign_in(table: &RouteTable) -> ! {
     let answer = match request.route.as_str() {
         // `next`, the page to return to once signed in, as `corvid serve`
         // keeps it.
-        "login" => crate::sign_in::dev::login(&ctx, &request.provider, host, take("next").as_deref()),
+        "login" => crate::sign_in::dev::login(&ctx, &request.provider, take("next").as_deref()),
         "dev" if request.method == "POST" => {
             let posted = request.body.as_deref().unwrap_or_default();
             let fields: Vec<(String, String)> = corvid_text::form_values(posted)
@@ -805,7 +813,7 @@ fn answer_sign_in(table: &RouteTable) -> ! {
         "dev" => crate::sign_in::dev::page(&ctx, take("next").as_deref(), host, request.origin.as_deref()),
         "callback" => {
             let query = answers::CallbackQuery { code: take("code"), state: take("state"), error: take("error") };
-            answers::callback(&ctx, &request.provider, query, host, cookie)
+            answers::callback(&ctx, &request.provider, query, cookie)
         }
         "logout" => answers::logout(&ctx, cookie),
         "session" => answers::session(&ctx, cookie),
