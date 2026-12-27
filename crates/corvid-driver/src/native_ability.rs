@@ -75,7 +75,7 @@ pub enum NotNativeReason {
         reason: &'static str,
     },
     /// A tool of a standard module that runs on the interpreter only
-    /// (`io_read_text` from std:io), by its name and the module that
+    /// (`db_open` from std:db), by its name and the module that
     /// declares it (`crate::standard_tools`).
     StandardToolNotNative {
         name: String,
@@ -199,7 +199,6 @@ impl std::fmt::Display for NotNativeReason {
                 // What a built program can do instead, where there is a
                 // native way to the same end.
                 let instead = match *module {
-                    "io" => "a built program cannot read or write files yet",
                     "db" => "in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
                     _ => "a built program cannot call it yet",
                 };

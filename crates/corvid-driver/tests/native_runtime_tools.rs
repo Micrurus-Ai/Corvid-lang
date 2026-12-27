@@ -170,7 +170,12 @@ fn every_native_runtime_tool_is_covered() {
     for name in ["secret", "random_token", "hash_password"] {
         assert!(corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is a native runtime tool since N3");
     }
-    for name in ["io_read_text", "rag_search", "charge"] {
+    // The std:io tools have their own test (`a_built_program_reads_and_writes_files.rs`),
+    // because they need a root to work under.
+    for name in ["io_read_text", "io_write_text", "io_list_dir", "io_read_image"] {
+        assert!(corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is a native runtime tool");
+    }
+    for name in ["rag_search", "charge"] {
         assert!(!corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is not a native runtime tool");
     }
 }

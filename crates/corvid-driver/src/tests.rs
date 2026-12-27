@@ -1954,6 +1954,17 @@ agent load(id: String) -> String:
         }
     }
 
+    /// A prompt that takes an image is refused by name: native code does
+    /// not yet send an image part, and would otherwise write the image's
+    /// JSON into the prompt's text, so the model never saw the picture.
+    #[test]
+    fn native_ability_refuses_a_prompt_that_takes_an_image() {
+        let source = "import \"std:io\" use PromptImage, io_read_image\n\ntype Caption:\n    label: String\n\nprompt describe(photo: PromptImage) -> Caption:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe(photo).label\n        Err(message) -> message\n";
+        let ir = compile_to_ir(source).expect("compile");
+        let reason = native_ability(&ir).expect_err("a build refuses it").to_string();
+        assert_eq!(reason, "prompt `describe` declares an image parameter (`PromptImage`), which runs on the interpreter for now");
+    }
+
     /// A standard function that runs on the interpreter only is refused by
     /// name, with its module and what runs it, before a `match` on what it
     /// answers is judged. It is never given the advice for a tool of the
@@ -1962,8 +1973,8 @@ agent load(id: String) -> String:
     fn native_ability_names_the_standard_module_a_build_cannot_run() {
         let cases = [
             (
-                "import \"std:io\" use io_read_text\n\nagent main() -> String:\n    return match io_read_text(\"notes.txt\"):\n        Ok(file) -> file.contents\n        Err(reason) -> reason\n",
-                "program calls `io_read_text` from std:io, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot read or write files yet",
+                "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"notes\", \"today.txt\")\n",
+                "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
             (
                 "import \"std:db\" use db_open\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> \"opened\"\n        Err(reason) -> reason\n",
@@ -2004,7 +2015,7 @@ agent load(id: String) -> String:
         // The modules a build refuses today; a module that becomes native
         // leaves this list on purpose.
         refused.dedup();
-        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:io", "std:json", "std:path", "std:rag"]);
+        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:path", "std:rag"]);
     }
 
     /// A standard tool's refusal is placed at its call, in its agent.
