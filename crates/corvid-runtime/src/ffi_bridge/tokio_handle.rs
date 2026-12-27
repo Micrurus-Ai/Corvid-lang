@@ -250,10 +250,14 @@ pub unsafe extern "C" fn corvid_register_python_calls(specs: crate::abi::CorvidS
 pub const PYTHON_CHECK_ENV: &str = "CORVID_PYTHON_CHECK";
 
 /// Install the embedded Python calls on `b`. Each project file is found
-/// beside the binary, where the build placed it.
+/// beside the binary, or beside a library's own file, where the build
+/// placed it.
 fn install_python_calls(b: crate::runtime::RuntimeBuilder) -> crate::runtime::RuntimeBuilder {
     let Some((text, _, _)) = REGISTERED_PYTHON_CALLS.get() else { return b };
-    let beside = std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)).unwrap_or_default();
+    let beside = match crate::library_folder::library_folder() {
+        Some(folder) => folder.to_path_buf(),
+        None => std::env::current_exe().ok().and_then(|exe| exe.parent().map(std::path::Path::to_path_buf)).unwrap_or_default(),
+    };
     let calls = crate::python_calls::python_calls_from_json(text, &beside).unwrap_or_else(|reason| panic!("internal compiler error: {reason}"));
     b.python_calls(calls)
 }
@@ -349,6 +353,13 @@ fn install_connectors(mut b: crate::runtime::RuntimeBuilder) -> Result<crate::ru
 /// The runtime a library's calls run on, or the configuration it refuses,
 /// which each call then returns to the host (LF-2b).
 pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
+    // A library that calls Python finds its files, its configuration and the
+    // plugin beside its own file, never beside its host's executable.
+    if REGISTERED_PYTHON_CALLS.get().is_some() {
+        let library = crate::catalog_c_api::current_library_path()
+            .map_err(|error| format!("corvid: the library's Python files cannot be found: {error}"))?;
+        crate::library_folder::runs_in_library(library.parent().map(std::path::Path::to_path_buf).unwrap_or_default());
+    }
     // The model files the library imports, opened beside it (NL-5).
     super::model_exports::open_library_models()?;
     let mut b = Runtime::builder()
@@ -416,7 +427,10 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     }
 
     b = install_connectors(b)?;
-    let runtime = with_model_declarations(refuse_unread_catalog(b.build())?);
+    b = install_python_calls(b);
+    // A library has no start of its own, so its Python is checked on its
+    // first call, and a refusal answers that call and every later one.
+    let runtime = check_python(with_model_declarations(refuse_unread_catalog(b.build())?))?;
     // The local embedding models the library imports (NL-3b, NL-5).
     super::model_exports::register_opened_embedders(&runtime);
     Ok(runtime)

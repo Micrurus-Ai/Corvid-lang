@@ -445,6 +445,20 @@ pub fn build_target_to_disk(
                 .unwrap_or("program")
                 .to_string();
             let requested = out_dir.join(&stem);
+            // A shared library that imports Python declares which Python it
+            // runs and has the plugin to put beside it, as a program does,
+            // or the build stops here. A static library is linked into its
+            // host's own executable, so it has no file of its own to keep
+            // its Python beside, and is refused by name.
+            let python = match target {
+                BuildTarget::Cdylib => python_beside::PythonBuild::of(source_path, &frontend.ir, config.as_ref(), python_beside::installed_plugin)?,
+                BuildTarget::Staticlib if frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => anyhow::bail!(
+                    "`{}` imports Python, and a static library cannot call Python yet: it has no file of its own to keep its Python \
+                     files and plugin beside. Build it with `--target cdylib`",
+                    source_path.display()
+                ),
+                _ => None,
+            };
             let catalog_descriptor = if matches!(target, BuildTarget::Cdylib) {
                 Some(emit_catalog_descriptor(source_path, &frontend)?)
             } else {
@@ -503,6 +517,20 @@ pub fn build_target_to_disk(
             // beside its own file when it starts (NL-2b, NL-5).
             for placed in place_models_beside(source_path, &frontend.ir, &produced)? {
                 eprintln!("placed model `{}` beside `{}`", placed.display(), produced.display());
+            }
+            // And its Python: the project's files, the plugin and the
+            // `corvid.toml` that says which Python, all beside the library,
+            // where its first call looks for them.
+            if let Some(python) = &python {
+                let placed = python.place_beside_library(&produced)?;
+                carry_config_beside(source_path, &produced)?;
+                for file in &placed.files {
+                    eprintln!("placed Python file `{}` beside the library", file.display());
+                }
+                eprintln!("placed the Python plugin `{}` beside the library", placed.plugin.display());
+                for line in python.needs.library_lines() {
+                    eprintln!("{line}");
+                }
             }
 
             let header_path = if emit_header {

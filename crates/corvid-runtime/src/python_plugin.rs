@@ -13,7 +13,8 @@
 //! the stable-ABI library every Python 3 installs; a named one is opened by
 //! its whole path first.
 //! The plugin is found through `CORVID_PYTHON_PLUGIN`, then the binary's
-//! `../lib/`, then beside the binary.
+//! `../lib/`, then beside the binary. A library finds it beside the library
+//! file instead, never beside its host's executable.
 
 use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
@@ -64,10 +65,18 @@ pub fn plugin_path() -> Option<PathBuf> {
 /// the running binary's `../lib/`, then beside it. A built program, and a
 /// built server's route runner beside it in `bin/`, finds the plugin
 /// `corvid build` placed in `../lib/` second.
+///
+/// A library is loaded into a host whose executable can be anywhere, so
+/// what is beside that executable is not the library's: a library looks
+/// beside its own file after `CORVID_PYTHON_PLUGIN`, and nowhere else.
 pub fn plugin_candidates() -> Vec<PathBuf> {
     let mut found = Vec::new();
     if let Some(path) = std::env::var_os("CORVID_PYTHON_PLUGIN") {
         found.push(PathBuf::from(path));
+    }
+    if let Some(folder) = crate::library_folder::library_folder() {
+        found.push(folder.join(plugin_file_name()));
+        return found;
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -248,7 +257,26 @@ fn python_install_hint() -> &'static str {
     }
 }
 
+/// Where `Py_IsInitialized` is in the Python already running in this
+/// process, when one is: the host that loaded a library is itself a Python
+/// program (`docs/proposals/a-library-calls-python.md`). Read before this
+/// runtime opens a Python of its own.
+#[cfg(unix)]
+fn running_python() -> Option<usize> {
+    // The process's own symbols and every library loaded for all to see: a
+    // `python3` executable exports Python's, and so does a `libpython` it
+    // loaded.
+    let this = libloading::os::unix::Library::this();
+    let initialized = unsafe { this.get::<unsafe extern "C" fn() -> std::os::raw::c_int>(b"Py_IsInitialized\0") }.ok()?;
+    (unsafe { initialized() } != 0).then(|| *initialized as usize)
+}
+
 fn load() -> Result<Plugin, RuntimeError> {
+    // A library whose host runs Python already shares that Python when it
+    // opens the same one, and is refused when it would open another beside
+    // it, which can crash the host.
+    #[cfg(unix)]
+    let running = crate::library_folder::library_folder().and_then(|_| running_python());
     // Python's library is never closed, even when the plugin is then
     // refused: opening it runs its constructors, which may register
     // per-thread and exit-time cleanup pointing into it (Python 3.14's
@@ -259,9 +287,38 @@ fn load() -> Result<Plugin, RuntimeError> {
         Some((library, path)) => (Some(&*Box::leak(Box::new(library))), Some(path)),
         None => (None, None),
     };
+    #[cfg(unix)]
+    if let (Some(running), Some(opened)) = (running, python) {
+        let same = unsafe { opened.get::<unsafe extern "C" fn() -> std::os::raw::c_int>(b"Py_IsInitialized\0") }
+            .is_ok_and(|initialized| *initialized as usize == running);
+        if !same {
+            return Err(RuntimeError::PythonUnavailable {
+                reason: format!(
+                    "this program calls Python, and it is a library loaded by a program that runs another Python already; \
+                     opening `{}` beside it could crash that program. Declare the host's own Python in `[python] library`, \
+                     or set `CORVID_PYTHON_LIBRARY` to it",
+                    python_library.as_ref().map(|path| path.display().to_string()).unwrap_or_default()
+                ),
+            });
+        }
+    }
     let candidates = plugin_candidates();
     let Some(path) = candidates.iter().find(|path| path.is_file()).cloned() else {
         let looked: Vec<String> = candidates.iter().map(|path| path.display().to_string()).collect();
+        // A library's plugin belongs beside the library, where its build
+        // placed it; the host and `corvid` have nothing to do with it.
+        if let Some(folder) = crate::library_folder::library_folder() {
+            return Err(RuntimeError::PythonUnavailable {
+                reason: format!(
+                    "this program calls Python, and the `{}` plugin is not beside the library in `{}` (looked at {}). \
+                     Build the library again with `corvid build --target cdylib`, which places it there, or set \
+                     `CORVID_PYTHON_PLUGIN` to its path",
+                    plugin_file_name(),
+                    folder.display(),
+                    looked.join(", ")
+                ),
+            });
+        }
         return Err(RuntimeError::PythonUnavailable {
             reason: format!(
                 "this program calls Python, and the `{}` plugin was not found beside `corvid` (its `lib/` \

@@ -414,9 +414,16 @@ impl RuntimeBuilder {
         // the interpreter and in a built program alike. Read whether or not
         // calls are installed yet: the interpreter may install them later
         // (`install_python_calls`), and it is used only when one is made.
+        // A library reads no model catalog of its own, so its own file is the
+        // `corvid.toml` its build carried beside it.
+        let beside_library = crate::library_folder::library_folder().map(|folder| folder.join("corvid.toml"));
         let python_library = crate::python_library::declared_in(
-            crate::python_library::config_file(configured_catalog_file(), self.model_catalog_file.as_deref(), self.model_catalog_root.as_deref())
-                .as_deref(),
+            crate::python_library::config_file(
+                configured_catalog_file(),
+                self.model_catalog_file.as_deref().or(beside_library.as_deref()),
+                self.model_catalog_root.as_deref(),
+            )
+            .as_deref(),
         );
         // Where the configuration lives is named, never discovered from the
         // working directory (config location CL-1): `CORVID_CONFIG` names a
