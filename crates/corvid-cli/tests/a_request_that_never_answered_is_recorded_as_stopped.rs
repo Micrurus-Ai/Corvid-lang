@@ -1,9 +1,10 @@
 //! A person's record of a call says `pending` only while something can
 //! still end it (`docs/proposals/a-request-that-never-answered-is-recorded.md`).
-//! Through a real `corvid serve`: a server killed mid-request leaves a
-//! record the next start ends as stopped; a caller that leaves a plain
-//! action stops it, and its record says so; and a call another live server
-//! is running is left alone. The drain deadline's half is in
+//! A server killed mid-request leaves a record the next start ends as
+//! stopped, on `corvid serve` and on a built server alike. Through a real
+//! `corvid serve`: a caller that leaves a plain action stops it, and its
+//! record says so; and a call another live server is running is left
+//! alone. The drain deadline's half is in
 //! `a_stopped_server_finishes_its_requests`.
 #![cfg(unix)]
 
@@ -60,12 +61,35 @@ async fn held_model() -> (Arc<Model>, String) {
     (model, named)
 }
 
+/// Which server runs the program.
+#[derive(Clone, Copy, Debug)]
+enum Server {
+    Serve,
+    Built,
+}
+
 /// Start `corvid serve` on the program in `root`, keeping its records in
 /// `data`.
 fn serve(root: &Path, data: &Path, model: &str) -> (Child, u16) {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    start(Server::Serve, root, data, model)
+}
+
+/// Start `server` on the program in `root`, keeping its records in `data`.
+/// A built server is built by the caller first ([`serve_support::built_server`]).
+fn start(server: Server, root: &Path, data: &Path, model: &str) -> (Child, u16) {
+    let mut command = match server {
+        Server::Serve => {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+            command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]);
+            command
+        }
+        Server::Built => {
+            let mut command = Command::new(root.join("target").join("server").join("main_server"));
+            command.env("CORVID_PORT", "0");
+            command
+        }
+    };
     command
-        .args(["serve", "main.cor", "--listen", "127.0.0.1:0"])
         .current_dir(root)
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
@@ -127,42 +151,45 @@ async fn asked(model: &Model) {
 
 /// A server killed outright has no chance to end its records. The next
 /// start ends them: the call that was running, and a pending call an
-/// earlier release recorded, which names no start.
+/// earlier release recorded, which names no start. Alike on both servers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_call_cut_off_by_a_killed_server_reads_as_stopped_once_a_server_starts() {
     let (model, named) = held_model().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(&data).unwrap();
-    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let _ = serve_support::built_server(dir.path());
+    for server in [Server::Serve, Server::Built] {
+        let data = dir.path().join(format!("{server:?}"));
+        std::fs::create_dir_all(&data).unwrap();
+        let ana = serve_support::seed_actor(&data, "ana", "editor");
 
-    let (mut child, port) = serve(dir.path(), &data, &named);
-    let person = ana.clone();
-    let call = std::thread::spawn(move || serve_support::patient_post(port, "/actions/ponder", &person));
-    asked(&model).await;
-    assert_eq!(executions(port, &ana), [pending()], "the call is running");
-    assert!(Command::new("kill").args(["-KILL", &child.id().to_string()]).status().unwrap().success());
-    child.wait().unwrap();
-    assert_eq!(tokio::task::spawn_blocking(move || call.join().unwrap()).await.unwrap(), None, "the call got no answer");
+        let (mut child, port) = start(server, dir.path(), &data, &named);
+        let person = ana.clone();
+        let call = std::thread::spawn(move || serve_support::patient_post(port, "/actions/ponder", &person));
+        asked(&model).await;
+        assert_eq!(executions(port, &ana), [pending()], "{server:?}: the call is running");
+        assert!(Command::new("kill").args(["-KILL", &child.id().to_string()]).status().unwrap().success());
+        child.wait().unwrap();
+        assert_eq!(tokio::task::spawn_blocking(move || call.join().unwrap()).await.unwrap(), None, "{server:?}: the call got no answer");
 
-    // A pending call as an earlier release recorded it: no start named.
-    ActivityStore::open(data.join("activity.sqlite"))
-        .unwrap()
-        .record(&ActivityRequest {
-            tenant_id: "public".into(),
-            actor_id: "ana".into(),
-            action: "ponder".into(),
-            requested_by: RequestedBy::Person,
-            inputs: json!({}),
-            requested_ms: 1,
-        })
-        .unwrap();
+        // A pending call as an earlier release recorded it: no start named.
+        ActivityStore::open(data.join("activity.sqlite"))
+            .unwrap()
+            .record(&ActivityRequest {
+                tenant_id: "public".into(),
+                actor_id: "ana".into(),
+                action: "ponder".into(),
+                requested_by: RequestedBy::Person,
+                inputs: json!({}),
+                requested_ms: 1,
+            })
+            .unwrap();
 
-    let (again, port) = serve(dir.path(), &data, &named);
-    let read = executions(port, &ana);
-    stop(again);
-    assert_eq!(read, [stopped_by_the_server(), stopped_by_the_server()]);
+        let (again, port) = start(server, dir.path(), &data, &named);
+        let read = executions(port, &ana);
+        stop(again);
+        assert_eq!(read, [stopped_by_the_server(), stopped_by_the_server()], "{server:?}");
+    }
 }
 
 /// A caller that closes its connection to a plain action stops the call,

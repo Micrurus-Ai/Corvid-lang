@@ -161,6 +161,7 @@ pub(super) fn render_axum_server_source(
     // Always there, since `main` names it; a program that imports no
     // Python starts no host.
     let python_host_module = super::python_host_render::render_module();
+    let server_start_module = super::server_start_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
     // How long a stopped server gives its requests in flight: the one
@@ -632,6 +633,12 @@ fn main() {{
         eprintln!("corvid: {{error}}");
         std::process::exit(1);
     }}
+    // This server's start, held by a runner, so every runner inherits its
+    // ID and a call cut off is recorded as stopped (`server_start`).
+    if let Err(error) = server_start::begin() {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
     // The Python check, and then the one runner that holds Python, before
     // any thread starts, so every runner inherits where it is.
     if let Err(error) = check_python() {{
@@ -646,6 +653,7 @@ fn main() {{
         Ok(runtime) => runtime.block_on(serve()),
         Err(error) => Err(error),
     }};
+    server_start::end();
     remove_kept_nothing();
     if let Err(error) = served {{
         eprintln!("corvid: {{error}}");
@@ -783,6 +791,7 @@ async fn stop_asked(signals: Option<StopSignals>) {{
     std::thread::spawn(|| {{
         std::thread::sleep(Duration::from_secs({drain_seconds}));
         eprintln!("corvid server: {deadline_passed}");
+        server_start::end();
         remove_kept_nothing();
         std::process::exit(0);
     }});
@@ -3592,7 +3601,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-{live_module}{runs_module}{python_host_module}"#
+{live_module}{runs_module}{python_host_module}{server_start_module}"#
     )
 }
 

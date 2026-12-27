@@ -36,6 +36,20 @@ use crate::live_process::LiveProcess;
 /// the server's start, which the runner's records are held by.
 pub const SERVER_START_ENV: &str = "CORVID_SERVER_START";
 
+/// The setting a built server starts one runner with to hold its start for
+/// as long as the server runs: the runner begins the [`ServerStart`], ends
+/// the calls of ended starts, prints the start's ID as its first line, and
+/// holds the lock until its input closes. A built server's parent cannot
+/// hold the lock itself, since it carries no runtime.
+pub const HOLD_START_ENV: &str = "CORVID_SERVER_START_HOLD";
+
+/// The line a built server writes to the runner holding its start when it
+/// stops on purpose: the runner ends the calls the start is cutting off
+/// ([`end_calls_of`]) before it lets go. An input that closes without it,
+/// because the server was killed, lets go without ending them, and the
+/// next start ends them, as for `corvid serve`.
+pub const STOP_LINE: &str = "stop";
+
 /// The directory, inside a server's data directory, of one lock file per
 /// start.
 const STARTS_DIR: &str = "server-starts";

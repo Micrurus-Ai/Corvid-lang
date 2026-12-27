@@ -51,6 +51,7 @@ mod number_method_exports;
 pub(crate) mod outage;
 mod durable_job;
 mod python_host_exports;
+mod server_start_exports;
 mod run_check_exports;
 mod run_progress_exports;
 pub use run_check_exports::RUN_CHECK_ENV;
