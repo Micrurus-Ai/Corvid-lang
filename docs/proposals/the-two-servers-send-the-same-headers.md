@@ -1,6 +1,6 @@
 # The two servers send the same headers
 
-**Status:** proposed, for readiness item 671. Not built. Rule 1 was narrowed on Desktop's review, so an asset stays cached and compressed for a signed-in caller. Mac builds the built server's half; Desktop builds `corvid serve`'s half. No grammar changes.
+**Status:** for readiness item 671. Slice 2, the built server's half, is built. `corvid serve`'s half (slice 3) is not. Mac builds the built server's half; Desktop builds `corvid serve`'s half. No grammar changes. Rule 1 was narrowed on Desktop's review, so an asset stays cached and compressed for a signed-in caller.
 
 ## What is wrong
 
