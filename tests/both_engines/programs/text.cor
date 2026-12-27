@@ -1,0 +1,16 @@
+# Text, where the interpreter and native code each have their own code:
+# case, trimming, searching, splitting, replacing and slicing, on text
+# that is not ASCII.
+agent show(parts: List<String>) -> String:
+    return parts.join("|")
+
+agent main() -> String:
+    word = "Straße İstanbul ǆ"
+    spaced = "　 猫🐧\t\n"
+    cases = [word.to_upper(), word.to_lower(), "ΌΣΟΣ".to_lower()]
+    sizes = ["🐧猫é".length().to_string(), "".length().to_string(), spaced.trim().length().to_string()]
+    found = [word.contains("ße").to_string(), word.starts_with("").to_string(), word.ends_with("ǆ").to_string(), "".contains("").to_string()]
+    pieces = [show("a,,b,".split(",")), show("🐧猫🐧".split("🐧")), show("".split(",")), show("aaa".split("aa"))]
+    replaced = ["猫".replace("", "-"), "aaaa".replace("aa", "b"), "abc".replace("x", "y")]
+    sliced = ["🐧猫犬".substring(1, 2), "abc".substring(-5, 2), "abc".substring(2, 100), "abc".substring(2, 1)]
+    return show(cases) + ";" + show(sizes) + ";" + show(found) + ";" + show(pieces) + ";" + show(replaced) + ";" + show(sliced)

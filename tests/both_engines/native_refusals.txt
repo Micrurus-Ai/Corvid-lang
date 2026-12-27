@@ -1,0 +1,10 @@
+# Programs native code refuses to build, each with the refusal's words.
+# Held by scripts/both_engines.py: this list may only shrink.
+examples/backend/code_maintenance_agent/src/main.cor: connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates
+examples/backend/customer_support_agent/src/main.cor: connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates
+examples/backend/finance_operations_agent/src/main.cor: connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates
+examples/backend/personal_executive_agent/src/main.cor: connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates
+examples/backend/personal_knowledge_agent/src/main.cor: connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates
+examples/file_preview/src/main.cor: program calls tool `start_preview` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter
+examples/orders_api/src/main.cor: program builds a `Page(items, next_cursor)` response - pages run on the interpreter, as `corvid serve` serves them
+examples/refund_bot/src/main.cor: program calls tool `issue_refund` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter

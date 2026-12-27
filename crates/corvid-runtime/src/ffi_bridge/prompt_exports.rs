@@ -419,6 +419,10 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // interpreter shows it.
     place: *const u8,
     place_len: i64,
+    // The prompt's image parameters, as a JSON array of `[position, name]`
+    // pairs; empty when it takes none. Each is sent as an image part on the
+    // user's message, as on the interpreter.
+    image_params: CorvidString,
 ) -> i64 {
     // A failure already held in this statement (an argument outside its
     // refinement, in a library) means the model is never asked (LF-3c).
@@ -477,8 +481,30 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // The conversation: the system messages, the history an argument
     // holds, and the turn.
     let history_index = usize::try_from(history_arg).ok();
+    // The images the prompt's image parameters hold, read and checked as
+    // the interpreter reads them; one that is not an image stops the call.
+    let images = {
+        let text = unsafe { borrow_corvid_string(&image_params) };
+        let positions: Vec<(usize, String)> = if text.is_empty() {
+            Vec::new()
+        } else {
+            serde_json::from_str(text).unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` image parameters are not JSON: {err}"))
+        };
+        let mut images = Vec::with_capacity(positions.len());
+        for (position, name) in positions {
+            let value = llm_args.get(position).cloned().unwrap_or_default();
+            match crate::llm::PromptImage::from_argument(&name, value) {
+                Ok(image) => images.push(image),
+                Err(message) => {
+                    fail(message, None, payload);
+                    return 0;
+                }
+            }
+        }
+        images
+    };
     let conversation = unsafe {
-        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
+        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered, images)
     };
     // A conversation with a history is recorded as its role-labeled text.
     let rendered = if history_index.is_some() { conversation.concat() } else { rendered };
@@ -662,7 +688,15 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         // interpreter.
         let through_cache = cacheable != 0 && attempt == 0;
         // Every attempt marks the same cache point, as on the interpreter.
-        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 { &stage_messages } else { &[] };
+        // A retry sends what the one rule both engines retry by says
+        // (`conversation::retry_messages`): a prompt with an image keeps it.
+        let retry_messages;
+        let attempt_messages: &[crate::llm::LlmMessage] = if attempt == 0 {
+            &stage_messages
+        } else {
+            retry_messages = crate::conversation::retry_messages(&stage_messages, &rendered, &attempt_rendered);
+            &retry_messages
+        };
         let reply_confidence;
         let reply_calibration;
         let reply_usage;

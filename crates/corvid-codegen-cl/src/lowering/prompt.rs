@@ -424,6 +424,12 @@ pub(super) fn lower_prompt_call(
                     emit_string_const(builder, module, runtime, text, span)?,
                     false,
                 ),
+                // An image is sent as an image part; its place in the text
+                // reads `[image]`, as on the interpreter.
+                TemplateSegment::Param(idx) if crate::prompt_support::is_prompt_image(&prompt.params[*idx].ty, &types) => (
+                    emit_string_const(builder, module, runtime, "[image]", span)?,
+                    false,
+                ),
                 // The argument's JSON text, released after the call.
                 TemplateSegment::Param(idx) => (arg_json[*idx], true),
             };
@@ -825,6 +831,22 @@ pub(super) fn lower_prompt_call(
     let call_end = builder.ins().iconst(I64, span.end as i64);
     // And the lines that show it, for a failure nothing catches.
     let (place, place_len) = super::runtime_call::emit_call_place(builder, module, runtime, span)?;
+    // The image parameters, by position and name, for the runtime to send
+    // as image parts and name in a refusal.
+    let image_params: Vec<(usize, &str)> = prompt
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, param)| crate::prompt_support::is_prompt_image(&param.ty, &types))
+        .map(|(position, param)| (position, param.name.as_str()))
+        .collect();
+    let image_params = emit_string_const(
+        builder,
+        module,
+        runtime,
+        &if image_params.is_empty() { String::new() } else { serde_json::json!(image_params).to_string() },
+        span,
+    )?;
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,
@@ -874,6 +896,7 @@ pub(super) fn lower_prompt_call(
             call_end,
             place,
             place_len,
+            image_params,
         ],
     );
     }

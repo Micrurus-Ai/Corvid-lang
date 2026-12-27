@@ -85,6 +85,8 @@ mod loop_ownership;
 mod text_scalar_maps;
 #[path = "parity/int_and_bool_maps.rs"]
 mod int_and_bool_maps;
+#[path = "parity/large_maps.rs"]
+mod large_maps;
 #[path = "parity/citations.rs"]
 mod citations;
 #[path = "parity/grounded_comparisons.rs"]

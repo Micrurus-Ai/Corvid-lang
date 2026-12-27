@@ -525,6 +525,9 @@ struct ScanContext<'a> {
     has_tools_lib: bool,
     connectors: &'a [corvid_ir::IrConnector],
     tools: &'a [corvid_ir::IrTool],
+    /// The tools as checked, for what a rewrite changes the type of: an
+    /// `Upload` parameter is a record in `tools`.
+    checked_tools: &'a [corvid_ir::IrTool],
     prompts: &'a [corvid_ir::IrPrompt],
     place: &'a RefusalPlace,
 }
@@ -545,7 +548,11 @@ fn connector_native_problem(tool_id: corvid_resolve::DefId, context: ScanContext
         Some("runs a provider protocol, whose durable lifecycle the interpreter drives")
     } else if op.streams.is_some() {
         Some("streams its response")
-    } else if tool.params.iter().any(|p| matches!(p.ty, Type::Bytes | Type::Upload(_)))
+    } else if context
+        .checked_tools
+        .iter()
+        .find(|checked| checked.id == tool_id)
+        .is_some_and(|checked| checked.params.iter().any(|p| matches!(p.ty, Type::Bytes | Type::Upload(_))))
         || op.body.as_ref().is_some_and(|b| b.encoding == corvid_ast::BodyEncoding::Multipart)
     {
         Some("sends a file or multipart body")
@@ -599,14 +606,20 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // into agents of their own, so the outage plan judges the same IR.
     // Destructuring statements as the plain bindings native code lowers
     // them to (`destructure_lets`).
-    let expanded = corvid_codegen_cl::destructure_lets::expanded(ir);
-    let ir = expanded.as_ref().unwrap_or(ir);
+    // The language's own types as the records and sum types lowering
+    // reads, so the check and lowering judge one program
+    // (`docs/proposals/the-native-check-judges-the-rewritten-program.md`).
+    // What a rewrite changes the type of is read from `checked`.
+    let checked = ir;
+    let mut rewritten = ir.clone();
+    corvid_codegen_cl::rewrite_types(&mut rewritten);
+    let ir = &rewritten;
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
     let ir = routes_lifted.as_ref().unwrap_or(ir);
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
-    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts, place };
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, checked_tools: &checked.tools, prompts: &ir.prompts, place };
     // A built program calls Python through the runtime as the interpreter
     // does (`corvid_runtime::python_calls`), except a call whose effects
     // need approval: which call was approved lives in the interpreter's
@@ -733,7 +746,9 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // cannot carry one, as `corvid run` says too. A route runner's entry
     // is the request its server verified.
     if !route_runner {
-        if let Some(entry) = corvid_codegen_cl::entry_agent(ir) {
+        // Read from the program as checked: the rewrite gives a `Caller` a
+        // record of its own, which no longer reads as one.
+        if let Some(entry) = corvid_codegen_cl::entry_agent(checked) {
             if entry.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
                 *place.agent.borrow_mut() = Some(entry.name.clone());
                 place.span.set(Some(entry.span));
@@ -1159,7 +1174,9 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             args,
         } => {
             match kind {
-                IrCallKind::Model { .. } if matches!(expr.ty, Type::Tensor { .. } | Type::ModelOutputs(_)) => {}
+                // A model's `Outputs` is its record by now (`model_outputs_record`),
+                // the one model answer that is a record.
+                IrCallKind::Model { .. } if matches!(expr.ty, Type::Tensor { .. } | Type::Struct(_)) => {}
                 // NL-3a: a tokenizer the program's own file imports.
                 IrCallKind::Tokenizer { .. } => {}
                 // NL-3b: `embed` on a hosted model the program declares or a
