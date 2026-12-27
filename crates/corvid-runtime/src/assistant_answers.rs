@@ -164,6 +164,21 @@ mod tests {
         assert_eq!(held["content"][0]["text"], "`tag_card` waits for the person you act for to confirm it in the page; it expires in 15 minutes.");
     }
 
+    /// A refusal an action returned (`Type.field.check(value)`) reaches an
+    /// assistant as a refused input does: a tool error whose text names
+    /// the field and says the sentence, with every entry beside it.
+    #[test]
+    fn a_returned_refusal_is_a_tool_error_the_assistant_can_correct() {
+        use corvid_public_json::refused_input::Sent;
+        let returned = json!({ "tag": "err", "err": { "field": "name", "rule": "len_between(2, 60)", "message": "Write text of 2 to 60 characters.", "found": "\"A\"" } });
+        let body = corvid_public_json::returned_refusal::of_answer(&returned, Sent::ActionParameter).unwrap().to_json_text();
+        let told = tool_result("add_person", 400, body.as_bytes());
+        assert_eq!(told["isError"], json!(true));
+        assert_eq!(told["content"][0]["text"], "`name`: Write text of 2 to 60 characters.");
+        let entry = &told["structuredContent"]["refused"][0];
+        assert_eq!((&entry["path"], &entry["rule"], &entry["value"]), (&json!("name"), &json!("len_between(2, 60)"), &json!("A")));
+    }
+
     /// An assistant's reason is kept as its words, cleaned and capped, and
     /// is never read from the action's own inputs.
     #[test]

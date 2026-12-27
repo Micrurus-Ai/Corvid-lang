@@ -52,6 +52,13 @@ action rename(title: String) -> Result<String, Refused> requires anyone:
 
 action count_people() -> Int requires anyone:
     return Person.all().count()
+
+type NewName:
+    name: String
+
+server people_api:
+    route POST "/names" body NewName -> json Result<String, Refused>:
+        return Person.name.check(body.name.trim())
 "#;
 
 const JSON: &str = "application/json";
@@ -145,6 +152,9 @@ fn a_value_the_action_asked_about_answers_400_and_stores_nothing() {
         json!({
             "error": "invalid_input",
             "detail": "`name`: Write text of 2 to 60 characters.",
+            "path": "name",
+            "rule": "len_between(2, 60)",
+            "message": SENTENCE,
             "refused": [name_entry("\"A\"", "A")],
         })
     );
@@ -174,6 +184,9 @@ fn a_returned_list_refuses_each_field_in_one_answer() {
         json!({
             "error": "invalid_input",
             "detail": "`name`: Write text of 2 to 60 characters. (1 more value was refused.)",
+            "path": "name",
+            "rule": "len_between(2, 60)",
+            "message": SENTENCE,
             "refused": [
                 name_entry("\"a\"", "a"),
                 {
@@ -191,6 +204,31 @@ fn a_returned_list_refuses_each_field_in_one_answer() {
     );
     let (status, body) = served.ask("add_scored", JSON, &json!({ "name": "ada", "points": 30 }).to_string());
     assert_eq!((status, &body), (200, &json!({ "tag": "ok", "ok": "ada" })));
+}
+
+/// A route that answers `json` is answered as an action is. Its entry
+/// says the field was in the body, and its code is a refused body's.
+#[test]
+fn a_route_that_returns_a_refusal_answers_400_too() {
+    let served = Served::start();
+    let post = |name: &str| {
+        let (status, _, body) = serve_support::request(served.port, "POST", "/names", &json!({ "name": name }).to_string(), &[]).expect("the server answers");
+        (status, body)
+    };
+    let (status, body) = post(" a ");
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(
+        body,
+        json!({
+            "error": "invalid_body",
+            "detail": "`name`: Write text of 2 to 60 characters.",
+            "path": "name",
+            "rule": "len_between(2, 60)",
+            "message": SENTENCE,
+            "refused": [name_entry("\"a\"", "a")],
+        })
+    );
+    assert_eq!(post(" ada "), (200, json!({ "tag": "ok", "ok": "ada" })));
 }
 
 #[test]

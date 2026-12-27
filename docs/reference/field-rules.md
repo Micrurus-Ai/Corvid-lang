@@ -331,6 +331,9 @@ entry a refused parameter gets.
 {
   "error": "invalid_input",
   "detail": "`name`: Write text of 2 to 60 characters.",
+  "path": "name",
+  "rule": "len_between(2, 60)",
+  "message": "Write text of 2 to 60 characters.",
   "refused": [
     {"path": "name", "in": "body", "label": "Name", "rule": "len_between(2, 60)",
      "message": "Write text of 2 to 60 characters.", "found": "\"A\"", "value": "A", "missing": false}

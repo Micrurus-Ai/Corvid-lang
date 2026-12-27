@@ -344,8 +344,9 @@ pub enum BuiltinMethodKind {
     /// non-finite Float, which has no JSON form. A receiver that
     /// contains `Tainted` data returns `Tainted<String>`.
     JsonEncode,
-    /// `Type.field.check(value: T) -> Result<T, Refused>`: whether the
-    /// field's declared rule takes the value
+    /// `T.field.check(value: F) -> Result<F, Refused>`: whether the rule
+    /// declared on `field` of the record or table `T`, a field of type
+    /// `F`, takes the value
     /// (`docs/proposals/ask-a-rule-before-storing.md`). It is called on a
     /// field of a TYPE (`Person.name.check(text)`); the lowered receiver
     /// is the value, and the two arguments name the field: the declaring

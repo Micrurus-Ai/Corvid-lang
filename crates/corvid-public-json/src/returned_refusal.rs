@@ -59,6 +59,8 @@ mod tests {
         let body = of_answer(&answer, Sent::ActionParameter).unwrap().to_json();
         assert_eq!(body["error"], "invalid_input");
         assert_eq!(body["detail"], "`name`: Write text of 2 to 60 characters.");
+        // Beside the list, the first entry's own, as for any refused input.
+        assert_eq!((&body["path"], &body["rule"], &body["message"]), (&json!("name"), &json!("len_between(2, 60)"), &json!("Write text of 2 to 60 characters.")));
         assert_eq!(
             body["refused"],
             json!([{
