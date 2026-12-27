@@ -236,7 +236,7 @@ pub struct HttpClient {
 
 impl Default for HttpClient {
     fn default() -> Self {
-        Self::with_reqwest_builder(reqwest::Client::builder())
+        Self::trusting(&crate::http_trust::HttpTrust::built_in_only())
     }
 }
 
@@ -292,7 +292,7 @@ impl HttpClient {
     /// certificate authorities `[http] trust` names. Both engines make
     /// their client here, from `RuntimeBuilder::build`.
     pub fn trusting(trust: &crate::http_trust::HttpTrust) -> Self {
-        Self::with_reqwest_builder(trust.apply(reqwest::Client::builder()))
+        Self::with_reqwest_builder(trust.client_builder())
     }
 
     /// Install the project's egress policy, used for redirects under
@@ -1163,7 +1163,7 @@ mod tests {
     /// A client that reaches each named host's wiremock server, so the
     /// egress policy sees public names while the bytes stay on loopback.
     fn resolving_client(hosts: &[(&str, &MockServer)], allow: &[&str]) -> HttpClient {
-        let mut builder = reqwest::Client::builder();
+        let mut builder = crate::http_trust::HttpTrust::built_in_only().client_builder();
         for (host, server) in hosts {
             builder = builder.resolve(host, *server.address());
         }

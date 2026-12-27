@@ -207,6 +207,7 @@ pub mod python_tools;
 #[cfg(feature = "python")]
 #[allow(unsafe_code)]
 pub mod python_plugin;
+pub mod python_host;
 pub mod queue;
 pub mod mcp;
 pub mod rag;

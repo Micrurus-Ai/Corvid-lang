@@ -162,6 +162,11 @@ pub struct Runtime {
     /// Default (unconfigured) makes every executing HTTP call
     /// fail closed.
     pub(super) http_policy: crate::http::HttpEgressPolicy,
+    /// The certificate authorities `[http] trust` names. The model,
+    /// embedding, speech, image and transcription clients made after the
+    /// runtime is built (when the program registers its declared models)
+    /// trust them too.
+    pub(super) http_trust: crate::http_trust::HttpTrust,
     io: IoRuntime,
     /// Slice 33S1a: policy carrying the configured `[io] root`
     /// from `corvid.toml`. The `io.*` tool-dispatch interception

@@ -38,10 +38,16 @@ impl RunExporter {
     /// starts and then quietly drops its runs, and its header goes on both
     /// the traces and the metrics posts. A missing secret fails, naming
     /// it; the value is never printed, traced or put in an error.
+    ///
+    /// The collector is reached trusting the certificate authorities
+    /// `trust` names besides the built-in roots, as every call the
+    /// program makes is: a company's own collector signed by its own
+    /// authority.
     pub fn from_endpoint_env(
         endpoint_env: &str,
         auth: Option<&crate::connectors::ConnectorAuthSpec>,
         service_name: &str,
+        trust: &crate::http_trust::HttpTrust,
     ) -> Result<Self, String> {
         let base = std::env::var(endpoint_env).ok().filter(|value| !value.trim().is_empty()).ok_or_else(|| {
             format!("`traces:` exports to the collector `{endpoint_env}` names, but `{endpoint_env}` is not set")
@@ -61,7 +67,7 @@ impl RunExporter {
             config.headers.insert(header, value);
         }
         // The address can carry credentials, so it is never printed.
-        let exporter = OtelHttpExporter::new(config)
+        let exporter = OtelHttpExporter::new(config, trust)
             .map_err(|e| format!("cannot set up the client for the collector `{endpoint_env}` names: {e}"))?;
         Ok(Self { exporter })
     }
@@ -117,7 +123,7 @@ mod tests {
 
     #[test]
     fn an_unset_collector_variable_is_refused_by_name() {
-        let Err(error) = RunExporter::from_endpoint_env("CORVID_TEST_UNSET_OTLP_L4", None, "app") else {
+        let Err(error) = RunExporter::from_endpoint_env("CORVID_TEST_UNSET_OTLP_L4", None, "app", &crate::http_trust::HttpTrust::built_in_only()) else {
             panic!("an unset variable must be refused")
         };
         assert!(error.contains("CORVID_TEST_UNSET_OTLP_L4"), "{error}");

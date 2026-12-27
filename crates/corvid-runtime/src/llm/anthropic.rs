@@ -40,7 +40,7 @@ impl AnthropicAdapter {
         Self {
             api_key: api_key.into(),
             base_url: ANTHROPIC_DEFAULT_BASE.to_string(),
-            client: build_client(),
+            client: build_client(&crate::http_trust::HttpTrust::built_in_only()),
         }
     }
 
@@ -50,10 +50,18 @@ impl AnthropicAdapter {
         self.base_url = base.into();
         self
     }
+
+    /// Trust the certificate authorities `trust` names besides the
+    /// built-in roots.
+    pub fn trusting(mut self, trust: &crate::http_trust::HttpTrust) -> Self {
+        self.client = build_client(trust);
+        self
+    }
 }
 
-fn build_client() -> reqwest::Client {
-    reqwest::Client::builder()
+fn build_client(trust: &crate::http_trust::HttpTrust) -> reqwest::Client {
+    trust
+        .client_builder()
         .timeout(Duration::from_secs(60))
         .build()
         .expect("reqwest client builds with default config")
@@ -72,6 +80,11 @@ impl LlmAdapter for AnthropicAdapter {
 
     fn handles(&self, model: &str) -> bool {
         handles_model(model)
+    }
+
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<std::sync::Arc<dyn LlmAdapter>> {
+        let adapter = AnthropicAdapter { api_key: self.api_key.clone(), base_url: self.base_url.clone(), client: build_client(trust) };
+        Some(std::sync::Arc::new(adapter))
     }
 
     /// The answer as it streams, with its usage on the last chunk. A typed
@@ -109,7 +122,7 @@ impl LlmAdapter for AnthropicAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "anthropic".into(),
-                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(e)),
+                    message: crate::http_trust::send_failure(e, "POST"),
                 })?;
             let status = resp.status();
             if !status.is_success() {
@@ -184,7 +197,7 @@ impl LlmAdapter for AnthropicAdapter {
                 .await
                 .map_err(|e| RuntimeError::AdapterFailed {
                     adapter: "anthropic".into(),
-                    message: format!("HTTP send failed: {}", crate::http_redact::redacted(e)),
+                    message: crate::http_trust::send_failure(e, "POST"),
                 })?;
 
             let status = resp.status();
