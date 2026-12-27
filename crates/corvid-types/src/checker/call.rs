@@ -230,8 +230,24 @@ impl<'a> Checker<'a> {
         effect_row: &corvid_ast::EffectRow, return_ty: &corvid_ast::TypeRef,
         args: &[Expr], span: Span, declared_in: Option<&corvid_resolve::ResolvedModule>,
     ) -> Type {
+        self.check_external_call_written_as(
+            tool_name, tool_name, params, effect, effect_row, return_ty, args, span, declared_in,
+        )
+    }
+
+    /// [`Self::check_external_call`] for a tool the file wrote as
+    /// `written`, another name than its own when a `use ... as` gave it
+    /// one. Diagnostics name `written`; the approval the call needs is
+    /// still labelled from `tool_name`, the tool's own name, which is the
+    /// label the running program checks.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn check_external_call_written_as(
+        &mut self, tool_name: &str, written: &str, params: &[Param], effect: Effect,
+        effect_row: &corvid_ast::EffectRow, return_ty: &corvid_ast::TypeRef,
+        args: &[Expr], span: Span, declared_in: Option<&corvid_resolve::ResolvedModule>,
+    ) -> Type {
         let registry = self.registry_of(declared_in);
-        let arg_types = self.check_args_collecting_types(tool_name, params, args, false, declared_in);
+        let arg_types = self.check_args_collecting_types(written, params, args, false, declared_in);
         self.callee_reads_confidence(args);
 
         // Effect check: a `dangerous` tool must have a prior matching
@@ -294,7 +310,7 @@ impl<'a> Checker<'a> {
                 // traceable to the declaration that created it.
                 let kind = if is_dangerous {
                     TypeErrorKind::UnapprovedDangerousCall {
-                        tool: tool_name.to_string(),
+                        tool: written.to_string(),
                         expected_approve_label: expected_label(),
                         arity: args.len(),
                     }
@@ -302,7 +318,7 @@ impl<'a> Checker<'a> {
                     let (deriving_effect, trust_tier) =
                         derived_trust.clone().expect("derived_trust is Some here");
                     TypeErrorKind::UnapprovedHighTrustCall {
-                        tool: tool_name.to_string(),
+                        tool: written.to_string(),
                         expected_approve_label: expected_label(),
                         arity: args.len(),
                         deriving_effect,
@@ -331,7 +347,7 @@ impl<'a> Checker<'a> {
             // approval-requiring call runs, either.
             if self.untrusted_branch.is_some() {
                 self.errors.push(TypeError::with_guarantee(
-                    TypeErrorKind::UntrustedBranchDangerousCall { callee: tool_name.to_string(), through: None },
+                    TypeErrorKind::UntrustedBranchDangerousCall { callee: written.to_string(), through: None },
                     span,
                     "taint.untrusted_cannot_reach_dangerous",
                 ));
@@ -340,7 +356,7 @@ impl<'a> Checker<'a> {
                 if matches!(arg_ty, Type::Tainted(_)) {
                     self.errors.push(TypeError::with_guarantee(
                         TypeErrorKind::TaintedDangerousArgument {
-                            tool: tool_name.to_string(),
+                            tool: written.to_string(),
                             argument_index: i + 1,
                             arg_type: self.type_name(&arg_ty),
                         },
