@@ -467,7 +467,7 @@ fn a_client_that_leaves_a_built_servers_stream_stops_its_runner() {
     let built = build_server(dir.path(), &source);
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let (_server, addr) = start_built(dir.path());
-    let runner = dir.path().join("target").join("bin").join("shop");
+    let runner = dir.path().join("target").join("bin").join("shop-routes");
     let running = || {
         Command::new("pgrep").arg("-f").arg(runner.to_str().unwrap()).output().map(|out| !out.stdout.is_empty()).unwrap_or(false)
     };

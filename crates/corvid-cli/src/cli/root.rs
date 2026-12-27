@@ -213,12 +213,11 @@ pub enum Command {
         /// Taken from the run's trace. Use with `--live`.
         #[arg(long, requires = "live")]
         record: bool,
-        /// Positional arguments to forward to the
-        /// entry agent. Each argument is parsed against the agent's
-        /// declared parameter type — `Int` / `Float` / `Bool` /
-        /// `String` are supported. Trailing varargs so
-        /// `corvid run src/main.cor world 42` works the way every
-        /// other CLI tool ships positional args.
+        /// Arguments for the entry agent, one per parameter, in order:
+        /// `corvid run src/main.cor world 42`. Each is read by its
+        /// parameter's type, as a route reads a query value, so a
+        /// `Decimal`, a time or a choice is written as text too; one its
+        /// type refuses stops the run and names the parameter.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },

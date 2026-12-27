@@ -20,12 +20,12 @@ The backend tier renders a production-shape `axum` 0.7 binary from a Corvid `ser
 
 ```bash
 corvid check examples/backend/refund_api/src/refund_api.cor
-corvid build examples/backend/refund_api/src/refund_api.cor --target=server
+corvid build examples/backend/refund_api/src/main.cor --target=server
 corvid migrate status --dir examples/backend/refund_api/migrations
 corvid deploy package examples/backend/refund_api --out target/refund_api-package
 ```
 
-`corvid check` validates effect rows, approval coverage, migration manifest integrity, connector usage, and source-level claim coverage in one pass. `corvid build --target=server` emits the deployable binary plus a `manifest.json` capturing the source SHA, descriptor hash, effect ledger, and embedded migration checksums. `corvid deploy package` wraps that binary with the env schema, healthz/readyz config, durable-job schedule manifest, and a DSSE attestation.
+`corvid check` validates effect rows, approval coverage, migration manifest integrity, connector usage, and source-level claim coverage in one pass. `corvid build --target=server` builds the server, `target/server/main_server`, and the route runner it starts, under `target/bin/`; [Building and starting a server](book/16-building.md#building-and-starting-a-server) says what else it writes and how to start it. `corvid deploy package` wraps that binary with the env schema, healthz/readyz config, durable-job schedule manifest, and a DSSE attestation.
 
 **What you get out of the box.** Generated `/healthz` and `/readyz`, tracing-header propagation, graceful shutdown via tokio oneshot, per-route effect enforcement, env-schema validation at startup, and a deployment artifact you can hand to Kubernetes, Compose, or systemd unchanged. See [`docs/guides/backend.md`](guides/backend.md) for the route-by-route mechanics.
 

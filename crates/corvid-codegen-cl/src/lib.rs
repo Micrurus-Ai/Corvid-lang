@@ -406,31 +406,17 @@ pub fn native_entry_refusal(ir: &IrFile) -> Option<String> {
 }
 
 fn pick_entry_agent(ir: &IrFile) -> Result<&corvid_ir::IrAgent, CodegenError> {
-    entry_agent(ir).ok_or_else(|| CodegenError::no_entry_agent(no_entry_agent_message(&ir.own_agent_names())))
-}
-
-/// The agent a built program starts with: the only agent, or the one named
-/// `main`. The native scan asks it too, so both judge the same agent.
-pub fn entry_agent(ir: &IrFile) -> Option<&corvid_ir::IrAgent> {
-    match ir.agents.as_slice() {
-        [only] => Some(only),
-        agents => agents.iter().find(|agent| agent.name == "main"),
-    }
-}
-
-/// What a build says when a program has several agents and none is named
-/// `main`. `own` is the program's own agents (`IrFile::own_agent_names`):
-/// the ones a person wrote in its file, never an imported module's or the
-/// compiler's.
-fn no_entry_agent_message(own: &[String]) -> String {
-    if own.is_empty() {
-        "this program has no agent of its own for a built program to start with; write an agent named `main`".to_string()
-    } else {
-        format!(
-            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: {}",
-            own.join(", ")
+    ir.entry_agent().ok_or_else(|| {
+        CodegenError::no_entry_agent(
+            ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Build).unwrap_or_default(),
         )
-    }
+    })
+}
+
+/// The agent a built program starts with: [`IrFile::entry_agent`], the
+/// rule `corvid run` follows too.
+pub fn entry_agent(ir: &IrFile) -> Option<&corvid_ir::IrAgent> {
+    ir.entry_agent()
 }
 
 /// Build-time fingerprint of the sources this native backend is built

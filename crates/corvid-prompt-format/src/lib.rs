@@ -197,7 +197,18 @@ fn schema_for_inner(
         Type::Tainted(inner) | Type::Uncertain(inner) => schema_for_inner(inner, types_by_id, visiting),
         Type::Partial(inner) => partial_schema(inner, types_by_id, visiting),
         Type::ResumeToken(inner) => resume_token_schema(inner, types_by_id, visiting),
-        Type::Struct(def_id) => {
+        // A declared record or sum type, of this file or brought in from
+        // another: both name a declaration in the one table, and a type
+        // from another file is asked for exactly as one of this file is.
+        // An imported type used to be described as an object of any
+        // shape, so a model was shown none of an imported choice's
+        // options, and the line a missing recorded answer says to paste
+        // held `{}` (market readiness, item 665).
+        Type::Struct(_) | Type::ImportedStruct(_) => {
+            let Some(ir_type) = corvid_ir::declared_type(ty, types_by_id) else {
+                return json!({ "type": "object" });
+            };
+            let def_id = &ir_type.id;
             // Cycle guard: if we're already building this struct's schema
             // higher up the stack, emit an empty object placeholder. The
             // type system doesn't actually permit recursive types in
@@ -205,9 +216,6 @@ fn schema_for_inner(
             if visiting.contains(def_id) {
                 return json!({ "type": "object" });
             }
-            let Some(ir_type) = types_by_id.get(def_id).copied() else {
-                return json!({ "type": "object" });
-            };
             visiting.push(*def_id);
             let schema = if !ir_type.variants.is_empty() {
                 schema::sum(
@@ -261,7 +269,7 @@ fn schema_for_inner(
                 })
                 .collect(),
         ),
-        Type::ImportedStruct(_) | Type::RouteParams(_) => json!({ "type": "object" }),
+        Type::RouteParams(_) => json!({ "type": "object" }),
         // `Function` and `Unknown` shouldn't appear as prompt return
         // types in well-typed programs. Emit a permissive schema so the
         // adapter doesn't fail catastrophically; the type checker is the
@@ -400,10 +408,7 @@ fn partial_schema(
     types_by_id: &HashMap<DefId, &IrType>,
     visiting: &mut Vec<DefId>,
 ) -> Value {
-    let Type::Struct(def_id) = inner else {
-        return json!({ "type": "object" });
-    };
-    let Some(ir_type) = types_by_id.get(def_id).copied() else {
+    let Some(ir_type) = corvid_ir::declared_type(inner, types_by_id) else {
         return json!({ "type": "object" });
     };
 
@@ -672,21 +677,57 @@ mod tests {
         assert_eq!(ready_states[0]["properties"]["value"], json!({"type": "boolean"}));
     }
 
+    /// A type brought in from another file is described as the type it
+    /// is: lowering gives it an id in the same table a type of this file
+    /// has. It used to be an object of any shape wherever it stood
+    /// (readiness item 665). Only a type the table does not hold is still
+    /// that.
     #[test]
-    fn imported_struct_falls_back_to_permissive_object() {
-        // Imported structs don't have inline IR field metadata
-        // available at schema-build time. Emit a permissive object
-        // schema so structured-output validators don't fail; the
-        // type checker is the real backstop for cross-module shape
-        // mismatches.
-        let imported = corvid_types::types::ImportedStructType {
-            module_path: "other_module.cor".into(),
-            def_id: DefId(99),
-            name: "External".into(),
+    fn an_imported_type_is_described_as_its_declaration() {
+        let span = Span::new(0, 0);
+        let field = |name: &str, ty: Type| IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span };
+        let genre: &'static IrT = Box::leak(Box::new(IrT {
+            id: DefId(50),
+            name: "Genre".into(),
+            fields: Vec::new(),
+            variants: vec![
+                corvid_ir::IrEnumVariant { name: "Fiction".into(), fields: Vec::new(), status: None, span },
+                corvid_ir::IrEnumVariant { name: "Poetry".into(), fields: Vec::new(), status: None, span },
+            ],
+            span,
+        }));
+        let shelf: &'static IrT = Box::leak(Box::new(IrT {
+            id: DefId(51),
+            name: "Shelf".into(),
+            // Inside its own file the choice is a type of that file.
+            fields: vec![field("genre", Type::Struct(DefId(50))), field("label", Type::String)],
+            variants: Vec::new(),
+            span,
+        }));
+        let by_id: HashMap<DefId, &IrT> = HashMap::from([(genre.id, genre), (shelf.id, shelf)]);
+        let imported = |id: u32, name: &str| {
+            Type::ImportedStruct(corvid_types::types::ImportedStructType { module_path: "kinds.cor".into(), def_id: DefId(id), name: name.into() })
         };
-        let by_id = empty();
-        let s = schema_for(&Type::ImportedStruct(imported), &by_id);
-        assert_eq!(s, json!({ "type": "object" }));
+        let wrap: [fn(Type) -> Type; 5] = [
+            |ty| ty,
+            |ty| Type::Option(Box::new(ty)),
+            |ty| Type::List(Box::new(ty)),
+            |ty| Type::Result(Box::new(ty), Box::new(Type::String)),
+            |ty| Type::Partial(Box::new(ty)),
+        ];
+        for (id, name) in [(50, "Genre"), (51, "Shelf")] {
+            for wrap in wrap {
+                assert_eq!(schema_for(&wrap(imported(id, name)), &by_id), schema_for(&wrap(Type::Struct(DefId(id))), &by_id), "{name}");
+            }
+        }
+        // Under another name in the importing file, it is still asked for
+        // by the name it is declared with.
+        let renamed = schema_for(&imported(50, "Kind"), &by_id);
+        assert_eq!(schema::plain_choice_names(&renamed), Some(vec!["Fiction", "Poetry"]));
+        assert_eq!(schema::sum_type_name(&renamed), Some("Genre"));
+
+        let unknown = schema_for(&imported(99, "External"), &by_id);
+        assert_eq!(unknown, json!({ "type": "object" }));
     }
 }
 

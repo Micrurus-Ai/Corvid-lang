@@ -15,6 +15,8 @@ The contract advertises it on every action that requires a sign-in:
 
 An action that can reach a `with batch` prompt is also marked `"durable": true`. It is only ever started as a run: a plain POST to it answers `409 respond_async_required`.
 
+**Where it runs.** `corvid serve` and a server built with `corvid build --target server` give a run, its state, its progress and its cancel alike. One thing is not built yet: a built server does not run a `"durable": true` action, and `corvid build --target server` refuses a program that has one, naming the action; `corvid serve` runs it.
+
 ## Starting a run
 
 Send the ordinary action POST with `Prefer: respond-async`. Every check runs as for any call: input validation, CSRF, permissions, confirmations and approvals. The server then answers:
@@ -114,7 +116,7 @@ A run keeps up to 8 MB of items, counted as their JSON text. A stream that sends
 {"items_sent": 10, "ended": "completed", "items_not_kept": "the items came to more than 8 MB, more than a run keeps, so only their count is kept"}
 ```
 
-To read a long stream's items, call the action without `Prefer: respond-async` and read the stream itself. A run's items cannot be followed live through `/runs/<run>/progress` yet; that is planned. A streamed run its person cancels has the result every cancelled run has (below). A built server answers no run receipts yet.
+To read a long stream's items, call the action without `Prefer: respond-async` and read the stream itself. A run's items cannot be followed live through `/runs/<run>/progress` yet; that is planned. A streamed run its person cancels has the result every cancelled run has (below).
 
 `GET /runs/<run>/progress` sends the same snapshots as Server-Sent Events (`event: progress`). The current one comes first, then one each time it changes. The last one carries the run's end state, and the stream then closes. Event ids increase within a run, including across a server restart for a durable run, so a client that reconnects keeps the newest.
 

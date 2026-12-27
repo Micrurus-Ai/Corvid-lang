@@ -72,6 +72,7 @@ mod route_path_tests;
 /// the same code as `corvid serve`.
 pub const ROUTE_PATH_SOURCE: &str = include_str!("route_path.rs");
 pub mod readiness;
+pub mod command_line_arguments;
 pub mod sign_in;
 pub mod judged_guard;
 pub mod approval_answers;
@@ -217,6 +218,7 @@ pub mod mcp;
 pub mod rag;
 /// Slice 38K: multi-worker durable-queue runner over `queue`.
 pub mod job_arguments;
+pub mod held_lease;
 pub mod worker_pool;
 pub mod record;
 pub mod refused_deliveries;

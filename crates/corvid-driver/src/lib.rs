@@ -246,18 +246,15 @@ pub async fn run_ir_answering_page(
             }
             name.to_string()
         }
-        None => {
-            if ir.agents.len() == 1 {
-                ir.agents[0].name.clone()
-            } else {
-                // Prefer an agent named `main` if one exists.
-                if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
-                    main.name.clone()
-                } else {
-                    return Err(RunError::AmbiguousAgent { available: own_agents(ir), has_server: !ir.servers.is_empty() });
-                }
+        // The agent a built program starts with too: the only one, or `main`.
+        None => match ir.entry_agent() {
+            Some(entry) => entry.name.clone(),
+            None => {
+                return Err(RunError::AmbiguousAgent {
+                    said: ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Run).unwrap_or_default(),
+                })
             }
-        }
+        },
     };
     let chosen = ir
         .agents
@@ -270,7 +267,7 @@ pub async fn run_ir_answering_page(
     if args.is_empty() && !chosen.params.is_empty() {
         return Err(RunError::NeedsArgs {
             agent: chosen.name.clone(),
-            expected: chosen.params.len(),
+            params: chosen.params.iter().map(|param| param.name.clone()).collect(),
         });
     }
     corvid_vm::run_agent_answering_page(ir, &chosen.name, args, runtime)
