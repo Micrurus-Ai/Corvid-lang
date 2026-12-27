@@ -22,6 +22,34 @@ pub const LOOK_LINK: &str = r#"<link rel="stylesheet" data-corvid-look href="/ta
 /// by `ui_page_begins_its_head_as_a_built_in_page_does`.
 pub const HEAD_START: &str = "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
 
+/// The page's live region
+/// (docs/proposals/generated-pages-on-a-phone-and-with-a-screen-reader.md):
+/// empty until the page has something to say, such as that a form was sent
+/// (`page_forms/sent-notice.js`). It is on the page from the start, because
+/// a screen reader says words that arrive in a region it already knows. It
+/// can be given focus, for when what was said is the only place left to be.
+pub const NOTICE_REGION: &str = "<p role=\"status\" data-corvid-notice tabindex=\"-1\"></p>";
+
+/// Put the live region first in the page's `main`, once. A page with no
+/// `main` is left as it is; the page script makes the region there when it
+/// first has something to say.
+fn with_notice_region(document: &mut String) {
+    // Read as a browser reads the page's tags: a region written in a
+    // framed page's text (`srcdoc`) is that page's, not this one's.
+    let mut main = None;
+    for tag in crate::page_tags::tags(document).filter(|tag| !tag.is_end) {
+        if tag.attribute(document, "data-corvid-notice").is_some() {
+            return;
+        }
+        if tag.name == "main" && main.is_none() {
+            main = Some(tag.end);
+        }
+    }
+    if let Some(after_main) = main {
+        document.insert_str(after_main, NOTICE_REGION);
+    }
+}
+
 /// A page Corvid writes itself, in its own words: the sign-in pages, the
 /// approver's pages, a refused form, a failure. `title` is text and is
 /// escaped here; `main` is markup, already escaped by its writer.
@@ -32,6 +60,7 @@ pub const HEAD_START: &str = "<meta charset=\"utf-8\"><meta name=\"viewport\" co
 pub fn built_in_page(title: &str, main: &str) -> String {
     built_in_page_with(title, "<main>", main)
 }
+
 /// [`built_in_page`] whose `main` element is opened as `main_open` (`<main
 /// data-…>`), for a page a script tells apart by a mark on it.
 pub fn built_in_page_with(title: &str, main_open: &str, main: &str) -> String {
@@ -60,6 +89,7 @@ pub fn with_look(document: &mut String) {
     }
     if let Some(end) = crate::page_tags::end_tag_start(document, "head") {
         document.insert_str(end, LOOK_LINK);
+        with_notice_region(document);
     }
 }
 
@@ -76,6 +106,10 @@ pub fn with_look(document: &mut String) {
 /// a page whose `<html>` does not say its language is given that one
 /// (`crate::page_language`). Both servers finish a page here, so both
 /// write it alike.
+///
+/// Every page, whatever its styling, has the buttons in its tables' rows
+/// named for their rows (`crate::row_buttons`). A page that takes Corvid's
+/// look is given the page's live region ([`NOTICE_REGION`]).
 ///
 /// A value that cannot be used is an error naming it. The page is then not
 /// to be sent: a look is declared, and never quietly put back to the
@@ -97,6 +131,7 @@ pub fn with_the_look_it_declares(document: &mut String, page_language: Option<&s
     let values = declared_look_values(document)?;
     if let Some(end) = crate::page_tags::end_tag_start(document, "head") {
         document.insert_str(end, &format!("{LOOK_LINK}{values}"));
+        with_notice_region(document);
     }
     Ok(())
 }
@@ -184,6 +219,28 @@ mod tests {
         assert!(page.ends_with("<h1>Fish &amp; chips</h1></main></body></html>"), "{page}");
         let marked = built_in_page_with("Done", "<main data-mark>", "<p>x</p>");
         assert!(marked.contains("<body><main data-mark>"), "{marked}");
+    }
+
+    /// No page had a live region (readiness item 707). A page that takes
+    /// Corvid's look has one, first in its `main`, empty, written once.
+    #[test]
+    fn a_page_that_takes_the_look_has_an_empty_live_region_first_in_its_main() {
+        let built = built_in_page("Approvals", "<h1>Approvals</h1>");
+        assert!(built.contains(&format!("<body><main>{NOTICE_REGION}<h1>Approvals</h1></main>")), "{built}");
+        let page = finished("<!doctype html><html><head><title>Shop</title></head><body><header>Shop</header><MAIN class=\"x\"><h1>Shop</h1></MAIN></body></html>");
+        assert!(page.contains(&format!("<MAIN class=\"x\">{NOTICE_REGION}<h1>Shop</h1></MAIN>")), "{page}");
+        assert_eq!(page.matches("data-corvid-notice").count(), 1);
+        // Finished again, it has the one region still.
+        assert_eq!(finished(&page).matches("data-corvid-notice").count(), 1);
+        // A page with its own styling is not given an element it did not
+        // write, and a page with no `main` has nowhere to put one: the
+        // page script makes the region there when it has something to say.
+        for own in [
+            "<!doctype html><html><head><style>p{}</style></head><body><main><h1>Shop</h1></main></body></html>",
+            "<!doctype html><html><head><title>Shop</title></head><body><h1>Shop</h1></body></html>",
+        ] {
+            assert!(!finished(own).contains("data-corvid-notice"), "{own}");
+        }
     }
 
     /// A button in a table's row says its row (readiness item 707), on a

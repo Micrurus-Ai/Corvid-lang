@@ -890,10 +890,11 @@ fn a_browser_form_carries_its_token_in_a_field_and_returns_to_its_page() {
 
     let done = raw_request(app.port, "/actions/archive", &format!("card=3&corvid_csrf={csrf}"), &browser("http://localhost/board/7?tab=open"));
     assert!(done.starts_with("HTTP/1.1 303"), "success returns to the page: {done}");
-    assert!(done.to_ascii_lowercase().contains("location: /board/7?tab=open"), "{done}");
+    // With the mark that lets the page say the form was sent.
+    assert!(done.to_ascii_lowercase().contains("location: /board/7?tab=open#corvid-done\r\n"), "{done}");
 
     let elsewhere = raw_request(app.port, "/actions/archive", &format!("card=3&corvid_csrf={csrf}"), &browser("https://evil.example/phish"));
-    assert!(elsewhere.to_ascii_lowercase().contains("location: /\r\n"), "another site is never a destination: {elsewhere}");
+    assert!(elsewhere.to_ascii_lowercase().contains("location: /#corvid-done\r\n"), "another site is never a destination: {elsewhere}");
 
     let no_token = raw_request(app.port, "/actions/archive", "card=3&corvid_csrf=", &browser("http://localhost/board"));
     assert!(no_token.starts_with("HTTP/1.1 403"), "an empty field fails closed: {no_token}");

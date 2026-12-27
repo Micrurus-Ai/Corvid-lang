@@ -314,11 +314,23 @@ pub fn returned_error_detail(json: &serde_json::Value) -> String {
 /// case of the error names (`@status(404)`).
 pub const RETURNED_ERROR_MARK: &str = "data-corvid-returned-error";
 
+/// The fragment on the address a form that was sent and accepted returns
+/// to (docs/proposals/generated-pages-on-a-phone-and-with-a-screen-reader.md).
+/// It says one thing, that the send succeeded, and only the server says
+/// it. The page script (`page_forms/sent-notice.js`) reads it together
+/// with what the tab kept when the form was submitted, says "done" in the
+/// page's live region, and takes it off the address. A fragment is never
+/// sent to a server, so it reaches no log, and it holds nothing a person
+/// typed.
+pub const SENT_MARK: &str = "#corvid-done";
+
 /// What a browser's form posted to `action` is answered: the action
 /// answered `status` with the JSON body `json`, and `returned_error` says
 /// whether that answer is a declared error it returned. A run that
 /// succeeded goes back to the page it came from (`303`); anything else is
-/// a page saying what happened, with the status the action answered.
+/// a page saying what happened, with the status the action answered. The
+/// way back carries [`SENT_MARK`], so the page it loads says the form was
+/// sent.
 ///
 /// `json` is read only when a page is shown, so a server may pass a
 /// closure that reads the body only then.
@@ -329,7 +341,7 @@ pub const RETURNED_ERROR_MARK: &str = "data-corvid-returned-error";
 pub fn action_form(status: u16, json: impl FnOnce() -> serde_json::Value, returned_error: bool, action: &str, back: String, facts: &ActionFacts<'_>) -> BrowserAnswer {
     let succeeded = (200..300).contains(&status);
     if succeeded && status != 202 && !returned_error {
-        return BrowserAnswer { status: 303, location: Some(back), page: None };
+        return BrowserAnswer { status: 303, location: Some(format!("{back}{SENT_MARK}")), page: None };
     }
     let json = json();
     let text = |key: &str| json.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -619,6 +631,21 @@ mod tests {
         assert!(page.contains("two things to fix") && page.contains("Note: &lt;b&gt;"), "a sentence is escaped: {page}");
     }
 
+    /// A form that was sent and accepted goes back to its page with the
+    /// mark that lets the page say so (readiness item 707): before, the
+    /// page loaded again with nothing said. Nothing but a success carries
+    /// the mark.
+    #[test]
+    fn only_a_form_that_was_accepted_returns_with_the_mark_that_says_so() {
+        let none = ActionFacts::default();
+        let sent = action_form(200, || serde_json::Value::Null, false, "add_item", "/list?page=2".into(), &none);
+        assert_eq!((sent.status, sent.location.as_deref(), sent.page), (303, Some("/list?page=2#corvid-done"), None));
+        for (status, returned_error) in [(202, false), (400, false), (401, false), (403, false), (500, false), (200, true), (409, true)] {
+            let answer = action_form(status, || serde_json::json!({"poll": "/__approvals/a"}), returned_error, "add_item", "/list".into(), &none);
+            assert_eq!(answer.location, None, "{status}");
+            assert!(answer.page.is_some_and(|page| !page.contains(SENT_MARK)), "{status}");
+        }
+    }
     #[test]
     fn several_ways_to_sign_in_are_offered_and_none_is_chosen() {
         let ways = ["/auth/github/login".to_string(), "/auth/google/login".to_string()];

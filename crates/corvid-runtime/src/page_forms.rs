@@ -31,6 +31,10 @@ const FORMS_SCRIPT_BODY: &str = include_str!("page_forms/action-forms.js");
 /// same bytes. `live-actions.js` imports only `csrf.js`.
 pub const FORMS_SCRIPT_IMPORTS: &[(&str, &str)] = &[
     ("form-checks.js", include_str!("page_forms/form-checks.js")),
+    // What a page says after a form was sent, and a refused form whose
+    // marks clear as it is corrected
+    // (docs/proposals/generated-pages-on-a-phone-and-with-a-screen-reader.md).
+    ("sent-notice.js", include_str!("page_forms/sent-notice.js")),
     ("live-actions.js", include_str!("../../../sdk/typescript/client/browser/live-actions.js")),
     ("csrf.js", include_str!("../../../sdk/typescript/client/browser/csrf.js")),
     // Imported by the activity panel and the card columns

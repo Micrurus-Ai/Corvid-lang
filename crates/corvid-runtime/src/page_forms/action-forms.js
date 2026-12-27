@@ -1,9 +1,12 @@
 import { callOnLivePage } from "./live-actions.js";
 import { csrfToken, withCsrf } from "./csrf.js";
 import { sayTheRulesWords } from "./form-checks.js";
+import { keepWhatIsSent, sayWhatWasSent } from "./sent-notice.js";
 
 // A form's own check says the server's sentence before anything is sent.
 sayTheRulesWords();
+// A form that was sent and accepted says so on the page it comes back to.
+sayWhatWasSent();
 
 // Remember the actual submit button, which can override a form's destination.
 // Insert the token into this submission's payload, never into reusable HTML.
@@ -202,6 +205,9 @@ async function resumeProgress() {
     }
 }
 resumeProgress();
+// After every `submit` listener above: a form a script sends itself is not
+// one whose page loads again.
+keepWhatIsSent();
 window.addEventListener("pageshow", event => { if (event.persisted) resumeProgress(); });
 window.addEventListener("hashchange", event => {
     if ([event.oldURL, event.newURL].some(url => new URL(url).hash.startsWith("#corvid-run="))) location.reload();

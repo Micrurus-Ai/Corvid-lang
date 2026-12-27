@@ -282,7 +282,8 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     let page = request(&built_addr, "GET", "/");
     // A part of a page is sent as a whole page, named by its heading.
     assert!(page.body.starts_with("<!doctype html><html><head>") && page.body.contains("<title>Shop</title>"), "{page:?}");
-    assert!(page.body.ends_with("<body><main><h1>Shop</h1></main></body></html>"), "{page:?}");
+    let notice = corvid_runtime::page_look::NOTICE_REGION;
+    assert!(page.body.ends_with(&format!("<body><main>{notice}<h1>Shop</h1></main></body></html>")), "{page:?}");
     assert!(page.content_type.starts_with("text/html"), "{page:?}");
 }
 
@@ -1588,7 +1589,8 @@ fn every_app_has_an_icon_from_both_servers() {
         let answer = request(addr, "GET", FAVICON_PATH);
         // Its text is a part of a page, sent as a whole page.
         assert_eq!(answer.status, 200, "{server}: {answer:?}");
-        assert!(answer.body.ends_with("<body><main>the author's icon</main></body></html>"), "{server}: {answer:?}");
+        let notice = corvid_runtime::page_look::NOTICE_REGION;
+        assert!(answer.body.ends_with(&format!("<body><main>{notice}the author's icon</main></body></html>")), "{server}: {answer:?}");
     }
 }
 

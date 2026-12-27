@@ -30,7 +30,12 @@ pub fn the_part(answer: &Value) -> String {
         text.rfind("</main></body></html>"),
     ) {
         (true, Some(start), Some(end)) if start + "<body><main>".len() <= end => {
-            text[start + "<body><main>".len()..end].to_string()
+            // Without the page's live region, which every page with
+            // Corvid's look is given first in its `main`.
+            let part = &text[start + "<body><main>".len()..end];
+            part.strip_prefix(corvid_runtime::page_look::NOTICE_REGION)
+                .unwrap_or(part)
+                .to_string()
         }
         _ => text,
     }

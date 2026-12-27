@@ -3677,7 +3677,8 @@ server forms:
         if status == 200 {
             // The route's text is a part of a page, sent as a whole page.
             let page = response.text().await.unwrap();
-            assert!(page.ends_with("<body><main>milk & tea</main></body></html>"), "{page}");
+            let notice = corvid_runtime::page_look::NOTICE_REGION;
+            assert!(page.ends_with(&format!("<body><main>{notice}milk & tea</main></body></html>")), "{page}");
         }
     }
 }
