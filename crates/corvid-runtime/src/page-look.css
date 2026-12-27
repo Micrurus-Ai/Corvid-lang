@@ -395,7 +395,7 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
    as "Add to inventory: done." It is on the page while empty, taking no
    room, so a screen reader says the words when they arrive. */
 [data-corvid-notice] { background: var(--field); border-radius: 9px; color: var(--ink); font-size: .875rem; margin: 0 0 1.5rem; padding: .625rem .875rem; }
-[data-corvid-notice]:empty { display: block; margin: 0; padding: 0; }
+[data-corvid-notice]:empty { margin: 0; padding: 0; }
 
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 ::selection { background: var(--ring); }

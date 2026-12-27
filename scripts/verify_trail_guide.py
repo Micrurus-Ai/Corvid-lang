@@ -76,9 +76,13 @@ def check_browser(url, channel):
         footer = page.get_by_role("contentinfo")
         expect(footer.get_by_role("link", name="Back to route")).to_have_attribute("href", "#route")
         main = page.get_by_role("main")
+        # First in `main`, the page's live region, empty and taking no room.
         assert main.locator(":scope > *").evaluate_all("nodes => nodes.map(n => n.localName)") == [
-            "section", "section"
+            "p", "section", "section"
         ]
+        notice = main.locator(":scope > p[aria-live=polite][data-corvid-notice]")
+        expect(notice).to_be_empty()
+        assert notice.bounding_box()["height"] == 0
         expect(main.get_by_role("heading")).to_have_text(["Route", "Packing note", "Current note"])
         route = main.get_by_role("region", name="Route", exact=True)
         assert route.locator(":scope > *").evaluate_all("nodes => nodes.map(n => n.localName)") == [

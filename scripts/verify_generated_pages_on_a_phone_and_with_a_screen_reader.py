@@ -418,8 +418,8 @@ def check_what_is_said(found, browser, url, shots):
     page.goto(url + "/")
 
     found.hold("every page has a live region, empty until there is something to say", lambda: (
-        expect(page.locator('main [role="status"]').first).to_be_attached(),
-        expect(page.locator('main [role="status"]').first).to_be_empty(),
+        expect(page.locator('main [aria-live="polite"]').first).to_be_attached(),
+        expect(page.locator('main [aria-live="polite"]').first).to_be_empty(),
     ))
 
     # The form, sent from the keyboard alone.
@@ -433,9 +433,13 @@ def check_what_is_said(found, browser, url, shots):
     expect(page.get_by_role("cell", name="Wool Blanket", exact=True)).to_be_visible()
 
     def a_sent_form_says_so():
-        said = page.get_by_role("status").filter(has_text="Add to inventory")
+        said = page.locator("[data-corvid-notice]").filter(has_text="Add to inventory")
         expect(said).to_have_text("Add to inventory: done.")
         expect(said).to_be_visible()
+        # A polite live region, and not one more "status" beside the
+        # application's own.
+        expect(said).to_have_attribute("aria-live", "polite")
+        assert page.get_by_role("status").count() == 0, "the page's live region is found as a status, beside any the application wrote"
         live = page.evaluate("window.__live")
         assert {"at": "loaded", "empty": True} in live, f"no live region was on the page, empty, when it loaded: {live}"
         assert any(entry.get("at") == "later" and entry.get("text") == "Add to inventory: done." for entry in live), f"the words did not arrive in the region after the page loaded: {live}"
@@ -454,7 +458,7 @@ def check_what_is_said(found, browser, url, shots):
         page.reload()
         page.wait_for_load_state("load")
         page.wait_for_timeout(400)
-        assert page.get_by_role("status").filter(has_text="done").count() == 0, "the notice is said again when the page is loaded again"
+        assert page.locator("[data-corvid-notice]").filter(has_text="done").count() == 0, "the notice is said again when the page is loaded again"
 
     found.hold("a notice is said once, not again when the page is loaded again", a_notice_is_said_once)
 
@@ -464,7 +468,7 @@ def check_what_is_said(found, browser, url, shots):
         with page.expect_navigation():
             page.keyboard.press("Enter")
         page.wait_for_load_state("load")
-        expect(page.get_by_role("status").filter(has_text="Count it")).to_have_text("Count it: done.")
+        expect(page.locator("[data-corvid-notice]").filter(has_text="Count it")).to_have_text("Count it: done.")
         focused = page.evaluate("document.activeElement.closest('tr')?.cells[0].textContent.trim() + '|' + document.activeElement.textContent.trim()")
         assert focused == "Stand Mixer|Count it", f"focus is on {focused!r}, not on the button that was pressed"
 
@@ -474,7 +478,7 @@ def check_what_is_said(found, browser, url, shots):
         def check():
             page.emulate_media(color_scheme=scheme)
             page.wait_for_timeout(SETTLED_MS)
-            said = page.get_by_role("status").filter(has_text="done").first
+            said = page.locator("[data-corvid-notice]").filter(has_text="done").first
             ratio = said.evaluate(CONTRAST)
             assert ratio >= 4.5, f"the notice is at {ratio:.2f}:1 in {scheme}"
             button = page.locator("td button").first
@@ -544,7 +548,7 @@ def check_what_is_said(found, browser, url, shots):
         # again at, which answers 405.
         assert sent.value.status == 200, f"the corrected form landed on a page answering {sent.value.status}: {page.url}"
         expect(page.get_by_role("cell", name="Lantern", exact=True)).to_be_visible()
-        expect(page.get_by_role("status").filter(has_text="Add to inventory")).to_have_text("Add to inventory: done.")
+        expect(page.locator("[data-corvid-notice]").filter(has_text="Add to inventory")).to_have_text("Add to inventory: done.")
         assert page.url == url + "/", page.url
 
     found.hold("a form corrected after a refusal is accepted, goes back to its page and says so", the_corrected_form_goes_back_to_its_page)

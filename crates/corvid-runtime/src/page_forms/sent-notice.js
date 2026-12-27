@@ -24,7 +24,8 @@ export function noticeRegion() {
     let region = document.querySelector("[data-corvid-notice]");
     if (!region) {
         region = document.createElement("p");
-        region.setAttribute("role", "status");
+        region.setAttribute("aria-live", "polite");
+        region.setAttribute("aria-atomic", "true");
         region.setAttribute("data-corvid-notice", "");
         region.tabIndex = -1;
         (document.querySelector("main") ?? document.body).prepend(region);

@@ -28,7 +28,12 @@ pub const HEAD_START: &str = "<meta charset=\"utf-8\"><meta name=\"viewport\" co
 /// (`page_forms/sent-notice.js`). It is on the page from the start, because
 /// a screen reader says words that arrive in a region it already knows. It
 /// can be given focus, for when what was said is the only place left to be.
-pub const NOTICE_REGION: &str = "<p role=\"status\" data-corvid-notice tabindex=\"-1\"></p>";
+///
+/// It is a polite live region by `aria-live`, and not by `role="status"`:
+/// an application's own status messages have that role (`ui.form_region`,
+/// a keyed list), and a page or a test that asks for "the status" must
+/// still find the one it wrote.
+pub const NOTICE_REGION: &str = "<p aria-live=\"polite\" aria-atomic=\"true\" data-corvid-notice tabindex=\"-1\"></p>";
 
 /// Put the live region first in the page's `main`, once. A page with no
 /// `main` is left as it is; the page script makes the region there when it

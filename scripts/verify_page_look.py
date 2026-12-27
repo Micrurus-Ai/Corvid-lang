@@ -29,7 +29,7 @@ LOOK = Path(__file__).resolve().parents[1] / "crates/corvid-runtime/src/page-loo
 # std/ui.cor writes.
 PAGE = """<header>Site</header><main><h1>Board</h1><p>Tell the board what changed.</p><h4>Minor</h4><small>3 points</small>
 <a href="#">A link</a><p>Read <a href="#" id="in-a-sentence">the guide</a> before you start.</p><nav aria-label="Pages"><a href="#" id="in-navigation">Home</a></nav><figure><svg width="9" height="9"></svg><figcaption>Figure words</figcaption></figure>
-<div role="region" aria-label="Orders" tabindex="0" data-corvid-table><table><caption>Orders</caption><thead><tr><th>Name</th><th>Do</th></tr></thead><tbody><tr><td>Cell</td><td><form method="post"><button type="submit" id="in-a-row">Ask to give away</button></form></td></tr></tbody></table></div><p role="status" data-corvid-notice tabindex="-1">Add to inventory: done.</p><dl><dt>When</dt><dd>Today</dd></dl>
+<div role="region" aria-label="Orders" tabindex="0" data-corvid-table><table><caption>Orders</caption><thead><tr><th>Name</th><th>Do</th></tr></thead><tbody><tr><td>Cell</td><td><form method="post"><button type="submit" id="in-a-row">Ask to give away</button></form></td></tr></tbody></table></div><p aria-live="polite" aria-atomic="true" data-corvid-notice tabindex="-1">Add to inventory: done.</p><dl><dt>When</dt><dd>Today</dd></dl>
 <section><h2>Column</h2><section><h2>Card</h2><p>Planned, position 1</p><mark>Selected</mark><form method="post"><button type="submit">Move</button></form></section></section>
 <span data-corvid-tag="blue">Feature</span><span data-corvid-tag="green">Research</span><span data-corvid-tag="amber">Fix</span><span data-corvid-tag="violet">Other</span><span data-corvid-tag="grey">Chore</span>
 <abbr data-corvid-avatar title="Ada Reyes">AR</abbr>
@@ -100,7 +100,7 @@ def problems(page, scheme):
         found.append(f"{scheme}: these buttons are drawn as words alone, with no fill, border or outline: {plain}")
     # The page's live region takes no room while it has nothing to say, and
     # is on the page all the same, which is what makes its words be said.
-    empty = page.evaluate("""() => { const p = document.createElement('p'); p.setAttribute('role', 'status'); p.setAttribute('data-corvid-notice', '');
+    empty = page.evaluate("""() => { const p = document.createElement('p'); p.setAttribute('aria-live', 'polite'); p.setAttribute('data-corvid-notice', '');
         document.querySelector('main').prepend(p); const r = [getComputedStyle(p).display, p.getBoundingClientRect().height]; p.remove(); return r; }""")
     if empty[0] == "none" or empty[1] != 0:
         found.append(f"{scheme}: the empty live region is drawn `{empty[0]}` and {empty[1]} px tall; it must be on the page and take no room")

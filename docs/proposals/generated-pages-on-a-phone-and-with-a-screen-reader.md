@@ -78,10 +78,10 @@ Its accessible name is "Ask to give away Lamp". What is drawn does not change, a
 **The region.** Every page that takes Corvid's look and has a `main` is given, first in `main`,
 
 ```html
-<p role="status" data-corvid-notice tabindex="-1"></p>
+<p aria-live="polite" aria-atomic="true" data-corvid-notice tabindex="-1"></p>
 ```
 
-by the step that adds the look. It is on the page, empty, from the first byte: a screen reader says words that arrive in a region it already knows, and often does not say a region that arrives with its words. It takes no room while empty. A page with its own styling is not given an element it did not write; the page script makes the region there when it first has something to say.
+by the step that adds the look. It is on the page, empty, from the first byte: a screen reader says words that arrive in a region it already knows, and often does not say a region that arrives with its words. It takes no room while empty. It is a live region by `aria-live`, not by `role="status"`: applications write status messages of their own with that role (`ui.form_region`, a keyed list), and a page or a test that asks for "the status" must still find the one it wrote. Six of this repository's own browser checks ask exactly that. A page with its own styling is not given an element it did not write; the page script makes the region there when it first has something to say.
 
 **After a send that succeeded.** A plain form posted to an action is answered `303` back to its page. The next page must say the send worked, once, and the server must be the one that says it worked. Nothing a person typed may go in an address.
 

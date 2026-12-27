@@ -160,8 +160,8 @@ pub(crate) mod tests {
         assert!(notice.contains(&format!("\"{SENT_MARK}\"")), "sent-notice.js does not read `{SENT_MARK}`");
         // The region the server writes is the one the script finds, and the
         // one it makes on a page that was sent none is the same element.
-        assert!(crate::page_look::NOTICE_REGION.starts_with("<p role=\"status\" data-corvid-notice tabindex=\"-1\">"));
-        for part in ["\"[data-corvid-notice]\"", "createElement(\"p\")", "\"role\", \"status\"", "\"data-corvid-notice\"", "tabIndex = -1"] {
+        assert!(crate::page_look::NOTICE_REGION.starts_with("<p aria-live=\"polite\" aria-atomic=\"true\" data-corvid-notice tabindex=\"-1\">"));
+        for part in ["\"[data-corvid-notice]\"", "createElement(\"p\")", "\"aria-live\", \"polite\"", "\"aria-atomic\", \"true\"", "\"data-corvid-notice\"", "tabIndex = -1"] {
             assert!(notice.contains(part), "sent-notice.js does not have `{part}`");
         }
         let clearing = module("refusals-clear.js");
