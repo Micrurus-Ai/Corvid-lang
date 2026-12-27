@@ -100,8 +100,16 @@ pub(super) enum ServedBytes {
     File(std::path::PathBuf),
 }
 
+/// The route runner a server launches: where it is from the server's own
+/// binary, and the SHA-256 of the file the build made, which the server
+/// checks before it starts so it never runs a runner another build left.
+pub(super) struct HandlerFile<'a> {
+    pub beside: &'a Path,
+    pub digest: &'a str,
+}
+
 pub(super) fn render_axum_server_source(
-    handler_path: &Path,
+    handler_file: &HandlerFile<'_>,
     routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
     signs_in: bool,
     grants: bool,
@@ -166,7 +174,8 @@ pub(super) fn render_axum_server_source(
             )
         })
         .collect();
-    let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
+    let handler = handler_file.beside.to_string_lossy().replace('\\', "\\\\");
+    let handler_digest = handler_file.digest;
     // Whether the program answers `/favicon.ico` itself.
     let declares_favicon = routes
         .iter()
@@ -334,6 +343,8 @@ type HmacSha256 = Hmac<Sha256>;
 // the folder this server's binary is in, so the server finds them from
 // whatever directory it is started in.
 const HANDLER_BESIDE: &str = "{handler}";
+/// The SHA-256 of the route runner this server was built with.
+const HANDLER_SHA256: &str = "{handler_digest}";
 
 /// The program's handlers, as `Command::new` takes a program.
 struct Handler;
@@ -3421,6 +3432,21 @@ fn validate_runtime_config() -> std::io::Result<()> {{
             std::io::ErrorKind::NotFound,
             format!(
                 "this server cannot start: its handlers are not at `{{}}`, where `corvid build` put them beside this server; keep the folders `corvid build` made together, or build again",
+                handler_path().display()
+            ),
+        ));
+    }}
+    // Another build can replace the file, as a plain `corvid build` of a
+    // program of the same name once did: say so, never run what is there.
+    let found = std::fs::read(handler_path()).map(|bytes| {{
+        use sha2::Digest;
+        Sha256::digest(&bytes).iter().map(|byte| format!("{{byte:02x}}")).collect::<String>()
+    }})?;
+    if found != HANDLER_SHA256 {{
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "this server cannot start: the handlers at `{{}}` are not the ones it was built with, so another build replaced them; build the server again with `corvid build --target server`",
                 handler_path().display()
             ),
         ));
