@@ -55,6 +55,12 @@ pub struct IrFile {
     /// offset into its agent's file, so this says which file a run
     /// error's span is in.
     pub agent_sources: std::collections::HashMap<String, std::path::PathBuf>,
+    /// The module each agent of an imported module came from, by the
+    /// agent's id, which no two agents share; an agent of the root file is
+    /// not listed. A job names an imported agent by its module
+    /// ([`IrFile::job_name`]), so two agents of one name in two files are
+    /// two jobs' agents.
+    pub agent_modules: std::collections::HashMap<DefId, std::path::PathBuf>,
     /// The file of each type, tool and prompt that came from an imported
     /// module, by name, so a refusal of one is shown in its own file. A
     /// name declared in more than one file maps to `None`: which file it

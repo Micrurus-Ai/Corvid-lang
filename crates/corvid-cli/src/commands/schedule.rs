@@ -71,8 +71,9 @@ pub(crate) fn cmd_schedule_run(
         )
     })?;
     // Each schedule with the agent a job of it names: the one the compiler
-    // bound its target to, so an agent a `use ... as` name brings in is run
-    // by its own name, the one the program has it by.
+    // bound its target to, by its job name, so an agent a `use ... as` name
+    // brings in is run by its module and its own name, never taken for an
+    // agent of the same name in another file.
     let mut manifests = Vec::new();
     for (index, schedule) in program
         .file
@@ -92,7 +93,10 @@ pub(crate) fn cmd_schedule_run(
                 schedule.target.name,
             );
         };
-        let task = agent.agent_name(&program.resolved);
+        let task = match agent {
+            corvid_types::ScheduledAgent::Local(id) => program.ir.job_name_in(None, &program.resolved.symbols.get(id).name),
+            corvid_types::ScheduledAgent::Imported(target) => program.ir.job_name_in(Some(Path::new(&target.module_path)), &target.name),
+        };
         manifests.push((manifest_for(schedule, index, task)?, schedule.args.len()));
     }
     let ir = program.ir;
