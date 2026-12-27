@@ -317,7 +317,7 @@ impl ShadowReplayExecutor for NativeShadowExecutor {
         let project_env = corvid_driver::prepare_built_program(&self.source_path, &self.ir, &self.binary_path)
             .map_err(|error| match error {
                 corvid_driver::PrepareBuiltProgramError::Answers(message) => ShadowExecutorError::ModelAnswers(message),
-                corvid_driver::PrepareBuiltProgramError::Models(message) => ShadowExecutorError::Io(message),
+                corvid_driver::PrepareBuiltProgramError::Models(message) | corvid_driver::PrepareBuiltProgramError::Python(message) => ShadowExecutorError::Io(message),
             })?;
         let mut cmd = std::process::Command::new(&self.binary_path);
         cmd.args(&argv)

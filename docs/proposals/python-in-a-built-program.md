@@ -1,6 +1,6 @@
 # A built program calls Python
 
-Status: slices 1 and 2 built, 2026-12-26. `corvid build` still refuses a program that imports Python until slice 3.
+Status: slices 1 to 3 built, 2026-12-26. A built program and a built server call Python; a library build, an approval-gated call (slice 5) and `--target=wasm` still refuse it by name.
 
 ## The gap
 
