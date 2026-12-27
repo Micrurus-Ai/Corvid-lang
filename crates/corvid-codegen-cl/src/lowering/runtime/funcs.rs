@@ -207,6 +207,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub runtime_may_hold: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Tensor` (native local models NL-1).
     pub tensor_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_DbHandle` (std:db in a built
+    /// program).
+    pub db_handle_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Stream` (native streamed prompts NS-2).
     pub stream_typeinfo: cranelift_module::DataId,
     /// `corvid_prompt_stream_open`: opens a `Stream<String>` prompt's answer.
@@ -292,6 +295,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_secret_eq(a, b) -> 1 | 0`: `==` on two secrets, in
     /// constant time (native dispatch N3).
     pub secret_eq: FuncId,
+    /// `corvid_db_handle_eq(a, b) -> 1 | 0`: `==` on two database handles,
+    /// whether they hold one connection.
+    pub db_handle_eq: FuncId,
     /// `corvid_int_to_string`, `corvid_float_to_string`,
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
@@ -574,6 +580,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_runtime_call(name, args, arg_count, plan, plan_len,
     /// typeinfos, payload) -> tag`: a runtime-owned call.
     pub runtime_call: FuncId,
+    /// `corvid_db_call`: a `std:db` call, with `runtime_call`'s contract
+    /// and the handle object passed apart.
+    pub db_call: FuncId,
     /// `corvid_register_tables(tables)`: hand the runtime the tables the
     /// program reaches, before the runtime is built.
     pub register_tables: FuncId,

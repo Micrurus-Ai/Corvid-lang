@@ -398,12 +398,13 @@ def gate_book_runs(root: Path, skip: bool) -> Gate:
     return Gate(name, False, "could not build corvid for the book examples")
 
 
-def check_book_examples(root: Path, cli: Path) -> Gate:
-    from book_runs import programs, run_example
-    from queue import Empty
+def book_programs(root: Path):
+    """Every complete program in the book and the README that a check runs:
+    its page, the line it starts on, its source, and the page's text. The
+    both-engines check (`both_engines.py`) takes the book's programs from
+    here, so a program one check runs the other runs too."""
+    from book_runs import programs
 
-    failures = []
-    count = 0
     pages = sorted((root / "docs/book").rglob("*.md"))
     if (root / "README.md").is_file():
         pages.append(root / "README.md")
@@ -417,11 +418,21 @@ def check_book_examples(root: Path, cli: Path) -> Gate:
             # The driver runs this listing against its loopback HTTP fixture.
             if index == 0 and page.name == "18-talking-to-the-outside-world.md" and "connector users:" in body:
                 continue
-            count += 1
-            try:
-                run_example(cli, body, text)
-            except (OSError, ValueError, Empty, subprocess.TimeoutExpired) as error:
-                failures.append(f"{page.relative_to(root)}:{line}: {str(error) or 'server timed out'}")
+            yield page, line, body, text
+
+
+def check_book_examples(root: Path, cli: Path) -> Gate:
+    from book_runs import run_example
+    from queue import Empty
+
+    failures = []
+    count = 0
+    for page, line, body, text in book_programs(root):
+        count += 1
+        try:
+            run_example(cli, body, text)
+        except (OSError, ValueError, Empty, subprocess.TimeoutExpired) as error:
+            failures.append(f"{page.relative_to(root)}:{line}: {str(error) or 'server timed out'}")
     return Gate("book programs run offline", count > 0 and not failures,
                 "\n".join(failures) or f"{count} programs found")
 

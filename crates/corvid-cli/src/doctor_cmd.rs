@@ -107,6 +107,12 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
             Err(_) => unset.push(setting.name),
         }
     }
+    // A setting no server reads any more, which a server refuses to start
+    // with; the line says what it did and what to do instead.
+    for line in corvid_runtime::retired_settings::set_in_environment() {
+        ok = false;
+        println!("  XX {line}");
+    }
     if let Ok(value) = std::env::var("CORVID_APPROVER") {
         println!("  OK CORVID_APPROVER = {value}");
     }

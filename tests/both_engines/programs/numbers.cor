@@ -1,0 +1,9 @@
+# Numbers, which native code computes inline and the interpreter in Rust:
+# division and remainder of negatives, the ends of Int, and how a Float
+# is written.
+agent main(n: Int) -> String:
+    seven = n + 6
+    ints = [(0 - seven) / 2, (0 - seven) % 2, seven / (0 - 2), seven % (0 - 2), 9223372036854775807 - n, (0 - 9223372036854775807) - n]
+    floats = [0.1 + 0.2, 1.0 / 3.0, 1.0e21, 1.0e-7, 0.0 - 0.0, 100.0, 2.5e15 * 4.0, 123456789.125]
+    compared = [1 < 2, 2.0 <= 2.0, "a" < "b", "Z" < "a", "é" < "z", [1, 2] == [1, 2], "a" == "a", 1.0 == 1.0]
+    return ints.map(i -> i.to_string()).join(" ") + ";" + floats.map(f -> f.to_string()).join(" ") + ";" + compared.map(b -> b.to_string()).join(" ")

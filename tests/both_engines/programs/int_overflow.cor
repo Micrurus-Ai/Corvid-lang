@@ -1,0 +1,2 @@
+agent main(n: Int) -> Int:
+    return 9223372036854775807 + n

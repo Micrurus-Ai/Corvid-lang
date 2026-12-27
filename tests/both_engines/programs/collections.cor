@@ -1,0 +1,24 @@
+# Lists and maps, which are Rust values on the interpreter and C
+# structures in native code: order, lookups, equality and change in place.
+type Point:
+    x: Int
+    y: Int
+
+agent describe(found: Option<Int>) -> String:
+    return match found:
+        Some(value) -> value.to_string()
+        None -> "none"
+
+agent main(n: Int) -> String:
+    counts = {"b": 2, "a": 1, "c": 3}
+    counts["a"] += n
+    counts["d"] = 4
+    counts["b"] = 20
+    keys = counts.keys().join(",")
+    looked = describe(counts["a"]) + "," + describe(counts["zz"])
+    items = [3, 1, 2]
+    items[0] = 30
+    doubled = items.map(i -> i * 2).filter(i -> i > 2)
+    nested = [[1, 2], [3]]
+    same = [Point(1, 2) == Point(1, 2), Point(1, 2) == Point(2, 1), nested == [[1, 2], [3]], counts == {"a": 2, "b": 20, "c": 3, "d": 4}]
+    return keys + ";" + looked + ";" + doubled.map(i -> i.to_string()).join(",") + ";" + items.length().to_string() + ";" + same.map(b -> b.to_string()).join(",")
