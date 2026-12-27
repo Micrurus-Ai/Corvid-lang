@@ -48,6 +48,9 @@ mod python_host {
             None => command.env_remove(PORT_ENV).env_remove(TOKEN_ENV),
         };
         let mut child = command.spawn().map_err(|error| format!("this server cannot start: its Python host did not start: {error}"))?;
+        // The host's first line holds the token. It is read here and kept
+        // only in the environment runners inherit; it is never printed, and
+        // the host's output is read for nothing else.
         let mut line = String::new();
         let read = child.stdout.take().map(|out| std::io::BufReader::new(out).read_line(&mut line));
         let Some((address, token)) = line.trim().split_once(' ').filter(|_| matches!(read, Some(Ok(n)) if n > 0)) else {

@@ -377,20 +377,35 @@ fn on_python_thread<T: Send + 'static>(
 /// Python call runs on.
 pub(crate) fn request_text(text: &str) -> Result<String, RuntimeError> {
     if let Some((address, token)) = crate::python_host::assigned() {
-        return crate::python_host::call(&address, &token, text)
-            .map_err(|failure| RuntimeError::PythonUnavailable { reason: format!("this program calls Python, and {failure}") });
+        return crate::python_host::call(&address, &token, text).map_err(host_failure_error);
     }
     let text = CString::new(text).map_err(|e| RuntimeError::Marshal(e.to_string()))?;
     on_python_thread(move || send_here(&text))
 }
 
-/// The host's answer to one request text: the plugin's reply, or, when
-/// the plugin cannot be reached here, a reply in the plugin's own shape
-/// that says why, so the route runner reads it as any plugin reply.
-pub fn answer_for_host(text: &str) -> String {
+/// The error a call through the host failed with, as the same error it is
+/// in-process, so `try` treats it alike on `corvid serve` and on a built
+/// server. Every failure of the host itself is an outage, never a Python
+/// exception.
+fn host_failure_error(failure: crate::python_host::HostFailure) -> RuntimeError {
+    use crate::python_host::HostFailure;
+    match failure {
+        HostFailure::Unavailable(reason) => RuntimeError::PythonUnavailable { reason },
+        HostFailure::Failed(message) => RuntimeError::Marshal(message),
+        other => RuntimeError::PythonUnavailable { reason: format!("this program calls Python, and {other}") },
+    }
+}
+
+/// The host's answer to one request text: the plugin's reply, or the
+/// outage that kept the plugin from giving one, which the route runner
+/// turns back into the same error ([`request_text`]).
+pub fn answer_for_host(text: &str) -> crate::python_host::HostAnswer {
+    use crate::python_host::HostAnswer;
     match request_text(text) {
-        Ok(reply) => reply,
-        Err(error) => serde_json::json!({ "error": { "module": "", "function": "", "traceback": error.to_string() } }).to_string(),
+        Ok(reply) => HostAnswer::Reply(reply),
+        Err(RuntimeError::PythonUnavailable { reason }) => HostAnswer::Unavailable(reason),
+        Err(RuntimeError::Marshal(message)) => HostAnswer::Failed(message),
+        Err(other) => HostAnswer::Failed(other.to_string()),
     }
 }
 
@@ -414,6 +429,25 @@ pub fn python_status() -> Result<PathBuf, String> {
     Ok(plugin_path().unwrap_or_default())
 }
 
+
+#[cfg(test)]
+mod host_failure_tests {
+    use super::host_failure_error;
+    use crate::errors::RuntimeError;
+    use crate::python_host::HostFailure;
+
+    /// A host that cannot use Python answers a route runner with the
+    /// outage `corvid serve` gives, never a Python exception.
+    #[test]
+    fn a_host_side_outage_is_the_same_outage_for_the_route_runner() {
+        let reason = "this program calls Python, and no Python 3 shared library was found".to_string();
+        assert!(matches!(host_failure_error(HostFailure::Unavailable(reason.clone())), RuntimeError::PythonUnavailable { reason: said } if said == reason));
+        assert!(matches!(host_failure_error(HostFailure::Failed("python plugin reply: x".into())), RuntimeError::Marshal(_)));
+        for failure in [HostFailure::Refused, HostFailure::TooLarge(1), HostFailure::NotReached("x".into()), HostFailure::Unanswered("x".into())] {
+            assert!(matches!(host_failure_error(failure), RuntimeError::PythonUnavailable { .. }));
+        }
+    }
+}
 
 #[cfg(test)]
 mod cargo_profile_tests {
