@@ -43,8 +43,18 @@ The design and its alternatives are in [the proposal](../docs/proposals/a-long-j
 
 ## Tested
 
-TESTED_PLACEHOLDER
+Run in WSL (Linux) on 2026-12-27.
+
+- Seen failing first, then passing: `a_job_longer_than_its_lease_runs_once_and_keeps_its_result` (four runs of one job before), and `workers_of_one_process_leasing_together_never_exceed_a_concurrency_limit` (two jobs held under a limit of one before).
+- `corvid-runtime --lib` for `worker_pool`, `held_lease` and `queue::`: 77 passed. New among them: a held lease outlasts its length and ends when released; a holder is told when its lease is gone and the queue keeps why; a cancelled job is lost to its holder; a worker that lost its lease stops and records nothing; a stopped worker's job is leased again after its lease; two pools never share a worker's name; the limit holds across six connections and across six threads.
+- `corvid-vm --lib jobs`: 10 passed. `corvid-runtime --test durability_corpus`: 4 passed. `corvid-driver --test job_journal --test batch_prompts`: 3 and 8 passed. `corvid-guarantees`: 28 passed, with the lease guarantee's new text and tests.
+- `corvid-cli`: `a_long_job_keeps_its_claim::on_the_interpreter` passed (`corvid jobs run`, two workers, a lease of 400 ms, a model call of two seconds: asked once, one success, nothing failed); `jobs` 18, `jobs_actions` 1, `schedule_run` 5, `serve_durable_runs` 15, `c1`/`c2`/`c3` executor, trace and replay 2 each, `docs_drift_gate` 1, and the binary's `jobs` and `durable` unit tests 7.
+- `cargo check --workspace --tests` finished with no error.
 
 ## Not tested
 
-NOT_TESTED_PLACEHOLDER
+- **The native tier, here.** `a_long_job_keeps_its_claim::in_a_compiled_job_runner` and every other test that builds a job runner (`native_jobs`, `a_jobs_trace_names_its_program`, `a_job_runs_the_agent_its_schedule_names`) stopped at the link step on this machine: the build directory shared by several sessions held a runtime library that did not match the compiler, and still did after a rebuild. No job runner was built, so none of them reached the code this changes. The pull request carries `full-ci`, which runs them. Until that is green, this runs on the interpreter and native is open.
+- A lost lease stopping a compiled job runner's process, and stopping a `corvid serve` durable run, have no test of their own: the signal and the pool's handling are tested in the runtime, the two call sites are not.
+- A worker process killed by the operating system. The test stops the worker's task, which ends the heartbeat the same way; no test kills a `corvid jobs run` process.
+- The first run of the two-connection limit test passed before the fix by chance; the one-process form is the one seen failing.
+- Windows and macOS; CI runs them.
