@@ -33,6 +33,7 @@
 - By hand, the same kind of program built and run in a mount namespace (`unshare -m`) with a tmpfs over `/usr/lib/python3.12`, so the system's standard library was gone: it answered with `sys.prefix` and `statistics.py` from the bundle. Hiding the system `libpython3.12.so.1.0` the same way did not work on this WSL (a bind mount over a file failed), so the library half of that proof rests on the `/proc/self/maps` check above. `corvid run` of the same program said "running via interpreter: this program bundles Python 3.12.8 for its built form …" and answered from `/usr`, the developer's Python.
 - Library suites: `corvid-types --lib` 799 passed; `corvid-driver --lib` 356 passed; `corvid-runtime --lib --features python` 1136 passed, 2 ignored; `corvid-cli --bin corvid` 459 passed.
 - The Python tests that were there before, unchanged and passing: `a_python_call_runs_alike_on_both_engines` 4, `a_program_imports_its_own_python_file` 8, `a_python_exception_is_an_err` 3, `a_python_plugin_of_another_version_is_refused` 1, `a_python_program_is_checked_before_it_starts` 4, `python_imports` 2; codegen's `parity python_calls` 3 and `native_python_calls` 3.
+- `cargo check --workspace --tests`: finished; its one warning is an unused import in `a_web_build_error_points_at_the_authors_file.rs`, which was there before.
 - `python3 scripts/launch_check.py --on-a-pull-request`: every gate passes, including "every line of what works today has evidence".
 
 **Not tested.**
