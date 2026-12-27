@@ -88,7 +88,6 @@ pub fn lower_with_modules(
         // A module's agents keep spans in the module's own file, so a run
         // error inside one is shown there (first-hour audit, stumble 16).
         for agent in &module_ir.agents {
-            ir.agent_sources.insert(agent.name.clone(), module.path.clone());
             // By id, which no two agents share, so a job of this agent is
             // never taken for one of the same name in another file.
             ir.agent_modules.insert(agent.id, module.path.clone());
@@ -205,7 +204,7 @@ impl IrFile {
     pub fn own_agents(&self) -> impl Iterator<Item = &IrAgent> {
         self.agents
             .iter()
-            .filter(|agent| !self.agent_sources.contains_key(&agent.name) && !is_synthetic_agent_name(&agent.name))
+            .filter(|agent| !self.agent_modules.contains_key(&agent.id) && !is_synthetic_agent_name(&agent.name))
             .filter(|agent| !agent.pure_fn && !self.actions.iter().any(|action| action.agent == agent.id))
     }
 }
@@ -770,7 +769,6 @@ impl<'a> Lowerer<'a> {
         IrFile {
             root_dir: None,
             source_path: None,
-            agent_sources: Default::default(),
             agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),

@@ -24,7 +24,7 @@ impl IrFile {
     /// are not agents to the person who wrote the program, so none of
     /// them makes a second agent, and none is started for being alone.
     pub fn entry_agent(&self) -> Option<&IrAgent> {
-        if let Some(main) = self.agents.iter().find(|agent| agent.name == "main" && !self.agent_sources.contains_key(&agent.name)) {
+        if let Some(main) = self.agents.iter().find(|agent| agent.name == "main" && !self.agent_modules.contains_key(&agent.id)) {
             return Some(main);
         }
         let mut own = self.own_agents();
