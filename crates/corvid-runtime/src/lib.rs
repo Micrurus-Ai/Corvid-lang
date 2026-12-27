@@ -231,6 +231,7 @@ pub mod worker_pool;
 pub mod record;
 pub mod refused_deliveries;
 pub mod redact;
+pub mod server_stop;
 pub mod stopped_program;
 pub mod replay;
 pub mod replay_dispatch;
