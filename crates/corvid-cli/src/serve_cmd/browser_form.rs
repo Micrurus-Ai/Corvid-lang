@@ -149,8 +149,11 @@ pub(super) async fn failures_as_pages(
 /// (a cookie, a trace id, where to read an approval), as a built server
 /// keeps them.
 fn keeping_headers(mut page: Response, headers: &HeaderMap) -> Response {
+    // Where the page itself sends the browser wins over where the answer
+    // it replaces pointed.
+    let sends_elsewhere = page.headers().contains_key(header::LOCATION);
     for (name, value) in headers {
-        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH {
+        if name != header::CONTENT_TYPE && name != header::CONTENT_LENGTH && !(sends_elsewhere && name == header::LOCATION) {
             page.headers_mut().append(name.clone(), value.clone());
         }
     }
@@ -212,13 +215,16 @@ pub(super) async fn page_answer(
     let returned_error = answer.extensions().get::<ReturnedError>().is_some();
     // The body is read only when a page will show it.
     let shows_a_page = !(200..300).contains(&status) || status == 202 || returned_error;
+    let (parts, body) = answer.into_parts();
     let json = if shows_a_page {
-        let body = axum::body::to_bytes(answer.into_body(), 1 << 20).await.unwrap_or_default();
+        let body = axum::body::to_bytes(body, 1 << 20).await.unwrap_or_default();
         serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null)
     } else {
         serde_json::Value::Null
     };
-    response(browser_answers::action_form(status, || json, returned_error, action, back, facts))
+    // What the action's answer carried besides its body stays on the page:
+    // where to read an approval it waits for, the run it names.
+    keeping_headers(response(browser_answers::action_form(status, || json, returned_error, action, back, facts)), &parts.headers)
 }
 
 /// The path of the page the form came from, when `Referer` has this

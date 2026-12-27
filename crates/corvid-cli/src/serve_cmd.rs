@@ -68,6 +68,7 @@ mod durable_settings;
 pub(crate) mod held_requests;
 mod approved_results;
 mod activity_log;
+mod answer_headers;
 mod actions;
 mod assistant_endpoint;
 mod browser_asset;
@@ -920,9 +921,13 @@ pub(crate) fn cmd_serve(
     // A body too large to read is taken before its `413` is sent, so the
     // client is not cut off while it still sends.
     app = app.layer(axum::middleware::from_fn(refused_body::take_before_refusing));
-    if access_log {
-        app = app.layer(axum::middleware::from_fn(request_log::log_request));
-    }
+    // Whether a cache may keep an answer, and whether it is compressed:
+    // the rule a built server follows too. Around everything above, so a
+    // failure's page is decided as the answer it replaces would be.
+    app = answer_headers::decided(app);
+    // Every answer names its request, and the access log's line for it
+    // carries the same id.
+    app = app.layer(axum::middleware::from_fn(move |request, next| request_log::name_the_request(access_log, request, next)));
     let app = app.with_state(state);
 
     // HTTP workers evaluate the same nested Corvid calls as the CLI thread.

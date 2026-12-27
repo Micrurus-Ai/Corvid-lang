@@ -89,6 +89,8 @@ struct Answered {
     location: Option<String>,
     cache_control: Option<String>,
     body: Value,
+    /// Every header, as both servers are held to them.
+    headers: Vec<(String, String)>,
 }
 
 fn answered(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)], run: Option<&str>) -> Answered {
@@ -104,6 +106,7 @@ fn answered(port: u16, method: &str, path: &str, body: &str, headers: &[(String,
         status,
         location: header("location").map(unnamed),
         cache_control: header("cache-control"),
+        headers: serve_support::compared_headers(&headers),
         body: serde_json::from_str(&unnamed(body.to_string())).unwrap(),
     }
 }
@@ -123,6 +126,7 @@ fn call(port: u16, action: &str, input: Value, headers: &[(String, String)]) -> 
         status,
         location: header("location").map(unnamed),
         cache_control: header("cache-control"),
+        headers: serve_support::compared_headers(&given),
         body: serde_json::from_str(&unnamed(body.to_string())).unwrap(),
     };
     (run, answer)
@@ -172,7 +176,7 @@ fn the_calls(port: u16, ana: &[(String, String)], bo: &[(String, String)]) -> Ve
     seen.push(("the same call retried with its key".to_string(), receipt));
     let replayed = serve_support::request(port, "POST", "/actions/move_card", &json!({"card": 4, "to": "Done"}).to_string(), &serve_support::with(&keyed, ("Prefer", "respond-async"))).expect("the server answers").1;
     let marked = replayed.iter().find(|(name, _)| name == "idempotent-replayed").map(|(_, value)| value.clone());
-    seen.push(("a retry is marked as replayed".to_string(), Answered { status: 0, location: marked, cache_control: None, body: Value::Null }));
+    seen.push(("a retry is marked as replayed".to_string(), Answered { status: 0, location: marked, cache_control: None, body: Value::Null, headers: Vec::new() }));
     seen.push(("a stream's call with a key".to_string(), call(port, "count", json!({"from": 1}), &serve_support::with(ana, ("Idempotency-Key", "k2"))).1));
     seen
 }

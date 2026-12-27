@@ -171,6 +171,49 @@ pub fn request_as(
     ))
 }
 
+/// An answer's headers (lowercased names) as the two servers are held to
+/// them (docs/proposals/the-two-servers-send-the-same-headers.md), in
+/// order of name. Only what is meant to differ is left out or written
+/// over, and each is named here:
+/// - `date` is the moment of the answer, and `connection` echoes the
+///   test's own request;
+/// - `x-corvid-request-id` is a value each server makes, so it is kept as
+///   whether it has the one form (`corvid_runtime::request_id`);
+/// - a cookie is kept as its name, an approval or a run as `<id>`, and
+///   `corvid-run` as whether it is there: each server makes its own.
+///
+/// `content-length` is compared: the two servers compress the same
+/// answers, so the same answer has the same length on both.
+pub fn compared_headers(headers: &[(String, String)]) -> Vec<(String, String)> {
+    let made_here = |value: &str, before: &str| value.strip_prefix(before).map(|rest| {
+        let after = rest.find('/').map_or("", |at| &rest[at..]);
+        format!("{before}<id>{after}")
+    });
+    let mut kept: Vec<(String, String)> = headers
+        .iter()
+        .filter(|(name, _)| name != "date" && name != "connection")
+        .map(|(name, value)| {
+            let value = match name.as_str() {
+                "x-corvid-request-id" if corvid_runtime::request_id::well_formed(value) => "(an id)".to_string(),
+                "set-cookie" => value.split('=').next().unwrap_or("").to_string(),
+                "corvid-run" if !value.is_empty() => "(a run)".to_string(),
+                "location" => made_here(value, "/__approvals/").or_else(|| made_here(value, "/runs/")).unwrap_or_else(|| value.clone()),
+                _ => value.clone(),
+            };
+            (name.clone(), value)
+        })
+        .collect();
+    kept.sort();
+    kept
+}
+
+/// Hold a built server's answer and `corvid serve`'s answer to the same
+/// headers ([`compared_headers`]); `what` names the request in the failure.
+#[track_caller]
+pub fn same_headers(what: &str, built: &[(String, String)], serve: &[(String, String)]) {
+    assert_eq!(compared_headers(serve), compared_headers(built), "{what}: corvid serve's headers (left) and the built server's (right) differ");
+}
+
 /// The same headers with one more.
 pub fn with(headers: &[(String, String)], extra: (&str, &str)) -> Vec<(String, String)> {
     let mut all = headers.to_vec();

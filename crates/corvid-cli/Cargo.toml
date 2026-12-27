@@ -44,6 +44,9 @@ tempfile = { workspace = true }
 time = { version = "0.3", features = ["parsing", "formatting"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "time", "signal", "net"] }
 axum = { version = "0.7", features = ["ws"] }
+# The compression a built server uses, with the same algorithms, so both
+# servers compress an answer alike (`serve_cmd/answer_headers.rs`).
+tower-http = { version = "0.6", features = ["compression-full"] }
 multer = "3"
 futures = "0.3"
 rayon = { workspace = true }
