@@ -12,8 +12,8 @@
 //! reply caught by `try ... else` is the program handling a model's
 //! mistake as written, and stays silent.
 //!
-//! This holds on the interpreter. Native code does not say it yet: the
-//! test of both engines at the end is ignored until it does.
+//! This holds on the interpreter and in native code alike: the test of
+//! both engines at the end runs the same program on each.
 
 mod serve_support;
 
@@ -201,12 +201,7 @@ fn a_served_routes_fallback_says_so_in_the_log() {
 
 /// The same program on the interpreter and as a native program: the same
 /// answer and the same notice, and without a `try` the same stop.
-///
-/// Ignored because native code does not say it yet. A native program
-/// answers from the fallback in silence, and stops without the file or the
-/// line. Whoever builds the native half removes the `ignore`.
 #[test]
-#[ignore = "runs on the interpreter; native code does not name a refused recorded answer's line yet (readiness 687)"]
 fn both_engines_name_the_line_of_a_refused_recorded_answer() {
     let dir = recorded(MAIN);
     let caught = |target: &str| {

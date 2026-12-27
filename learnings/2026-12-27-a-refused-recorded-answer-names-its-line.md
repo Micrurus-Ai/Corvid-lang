@@ -30,6 +30,6 @@ What to know:
 - A very long reason is cut at 200 characters and followed by its length.
 - The missing-answer message now names the options of an optional choice (`Option<Priority>`) too, and says to write `null` for none.
 
-Not built yet: a program or server built with `corvid build` does not print the notice or name the line. A recorded answer refused by a `with judged` guard, and one for a prompt that returns a `Stream`, are not named by line either.
+A program or server built with `corvid build` prints the same notice and names the same line. Not built yet: a recorded answer refused by a `with judged` guard, and one for a prompt that returns a `Stream`, are not named by line either.
 
 Reference: [recorded answers](../docs/reference/recorded-answers.md).

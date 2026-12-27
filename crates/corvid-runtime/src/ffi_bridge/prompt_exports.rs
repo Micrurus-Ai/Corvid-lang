@@ -77,7 +77,7 @@ enum EnsembleFailure {
     /// A member's call failed; an outage when the error is one.
     Call(crate::RuntimeError),
     /// A member's answer did not fit the prompt's type.
-    Unusable(String),
+    Unusable(String, Option<crate::llm::recorded::RecordedSource>),
 }
 
 /// Ask an ensemble's members and answer with the vote's winner, as the
@@ -155,7 +155,8 @@ fn ensemble_answer(
         if let Some(declared) = call.declared {
             charge_declared_when_unpriced(state, model, declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
-        let answer = decode(response.value).map_err(EnsembleFailure::Unusable)?;
+        let recorded_from = response.recorded_from.clone();
+        let answer = decode(response.value).map_err(|reason| EnsembleFailure::Unusable(reason, recorded_from))?;
         if let (true, Some(observed)) = (call.calibrated, response.calibration) {
             let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
             runtime.record_calibration(call.prompt, model, confidence, observed.actual_correct);
@@ -557,10 +558,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 unsafe { payload.write(0) };
                 0
             }
-            Err(EnsembleFailure::Unusable(reason)) => {
-                let unusable = format!("unusable reply: {reason}");
-                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
-                fail(format!("corvid: {unusable}"), Some(caught), payload)
+            Err(EnsembleFailure::Unusable(reason, recorded_from)) => {
+                let (stop, caught) = refused_reply(&prompt_name, &reason, recorded_from.as_ref());
+                fail(stop, Some(caught), payload)
             }
         };
     }
@@ -610,6 +610,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let is_progressive = !stages.is_empty();
     let stages: &[ProgressiveStage] = if is_progressive { &stages } else { &single };
     let mut last_failure = String::new();
+    // Where the last refused reply was read from, when it was a recorded
+    // answer: the stop after the last retry names its line.
+    let mut last_recorded_from: Option<crate::llm::recorded::RecordedSource> = None;
     'stages: for (stage_index, stage) in stages.iter().enumerate() {
     let model = stage.model.clone();
     let sampling = crate::llm::SamplingParams { temperature: stage.temperature, top_p: stage.top_p, max_tokens: stage.max_tokens };
@@ -700,6 +703,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let reply_confidence;
         let reply_calibration;
         let reply_usage;
+        let reply_recorded_from;
         let asked = if let (Some(request), Some(called)) = (function_request.as_ref(), called.as_mut()) {
             let span = (usize::try_from(call_start).unwrap_or(0), usize::try_from(call_end).unwrap_or(0));
             let ask = |conversation: &crate::prompt_functions::Conversation<'_>| super::outage::within_deadline(&state.tokio_handle(), conversation.ask());
@@ -739,6 +743,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 reply_confidence = response.confidence.unwrap_or(1.0);
                 reply_calibration = response.calibration;
                 reply_usage = response.usage;
+                reply_recorded_from = response.recorded_from.clone();
                 if let Some(declared) = declared {
                     // A price that cannot be read fails the call: never
                     // read as unpriced and charged the declared cost. A
@@ -790,6 +795,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Judge, &feedback);
                             refused = Some((reply, crate::RefusedBy::Judge, feedback.clone()));
                             last_failure = feedback;
+                            // A judge's refusal is not a mistake in the file.
+                            last_recorded_from = None;
                             continue;
                         }
                         Ok(_) => {}
@@ -898,13 +905,13 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             }
                         };
                         confidence = effect_confidence.min(response.confidence.unwrap_or(1.0));
+                        let recorded_from = response.recorded_from.clone();
                         answer = match decode(response.value) {
                             Ok(answer) => answer,
                             Err(reason) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
-                                let unusable = format!("unusable reply: {reason}");
-                                let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
-                                return fail(format!("corvid: {unusable}"), Some(caught), payload);
+                                let (stop, caught) = refused_reply(&prompt_name, &reason, recorded_from.as_ref());
+                                return fail(stop, Some(caught), payload);
                             }
                         };
                         // The upgraded answer carries both answers' tokens.
@@ -923,6 +930,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 attempt_rendered = crate::prompt_repair_rendered(&rendered, &reply, crate::RefusedBy::Type, &feedback);
                 refused = Some((reply, crate::RefusedBy::Type, feedback.clone()));
                 last_failure = feedback;
+                last_recorded_from = reply_recorded_from.clone();
             }
         }
     }
@@ -933,9 +941,29 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
     // A reply that never fits its type is an unusable reply: an outage
     // on both tiers.
-    let unusable = format!("unusable reply: {last_failure}");
-    let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name.as_str(), &unusable);
-    fail(format!("corvid: {unusable}"), Some(caught), payload)
+    let (stop, caught) = refused_reply(&prompt_name, &last_failure, last_recorded_from.as_ref());
+    fail(stop, Some(caught), payload)
+}
+
+/// The stop, and the outage a `try` may take, for a reply `prompt_name`'s
+/// type refused for `reason`, as the interpreter says it
+/// (`naming_the_recorded_answer`). A reply read from the project's
+/// recorded answers (`recorded_from`) is a mistake in the project's own
+/// file: the stop names the file and the line to correct, and a fallback
+/// that answers in its place says so. A model's reply is the model's
+/// mistake, and a fallback takes it without a word.
+fn refused_reply(prompt_name: &str, reason: &str, recorded_from: Option<&crate::llm::recorded::RecordedSource>) -> (String, super::outage::Caught) {
+    let Some(source) = recorded_from else {
+        let unusable = format!("unusable reply: {reason}");
+        let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name, &unusable);
+        return (format!("corvid: {unusable}"), caught);
+    };
+    let reason = reason.strip_prefix(&format!("prompt `{prompt_name}`: ")).unwrap_or(reason);
+    let said = source.refused(prompt_name, reason);
+    let unusable = format!("unusable reply: {said}");
+    let caught = super::outage::Caught::new(corvid_ast::FailureKind::Unusable, prompt_name, &unusable)
+        .said_by_fallback(crate::llm::recorded::fallback_notice(&said));
+    (format!("corvid: {unusable}"), caught)
 }
 
 /// Charges a call `declared` when its model's price charges nothing for

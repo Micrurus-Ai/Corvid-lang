@@ -1,6 +1,6 @@
 # A recorded answer its prompt's type refuses names its line
 
-2026-12-27. Readiness 687, the runtime and interpreter half. Runs on the interpreter; native is open.
+2026-12-27. Readiness 687, both halves: the runtime and interpreter half, then the native half on the same branch. Runs on the interpreter and in native code, held by one test that runs both.
 
 ## What was wrong
 
@@ -26,9 +26,9 @@ With `[models] answers = "recorded"`, a line of an answers file that is not a va
 
 For a prompt returning `Option<Priority>`, the missing-answer message said its placeholder was "empty text, zero, or the first of each choice" and named no option. It now names the options and says to write `null` for none. Its own commit.
 
-## For the native half
+## The native half
 
-In `crates/corvid-runtime/src/ffi_bridge/prompt_exports.rs`, at each of the three places that make `Caught::new(FailureKind::Unusable, ...)` for a reply its type refused: when the response that was refused has `recorded_from`, build `source.refused(prompt_name, reason)`, use it as the message after `unusable reply: `, and set the caught failure's `said_by_fallback` to `fallback_notice` of it. Then remove the `ignore` on `both_engines_name_the_line_of_a_refused_recorded_answer`.
+In `crates/corvid-runtime/src/ffi_bridge/prompt_exports.rs`, one function, `refused_reply(prompt, reason, recorded_from)`, makes the caught failure at each of the three places a reply's type refuses it: an ensemble's vote, the stronger model a `with stronger` falls back to, and the last of `with repair N`'s tries. With no `recorded_from` it makes the same failure as before. With one, the message after `unusable reply: ` is `RecordedSource::refused(...)`, the sentence the interpreter prints, and the failure carries `fallback_notice` of it, through a new `Caught::said_by_fallback(...)` in `outage.rs`, so a `try ... else` prints the notice by the path a missing answer's already takes. An ensemble's refusal now carries the refused reply's `recorded_from` with its reason. The retry loop keeps the source of the reply whose type refused it, and forgets it when a `with judged` guard refused the last try, since that sentence is not built yet. The ignore on `both_engines_name_the_line_of_a_refused_recorded_answer` is removed.
 
 ## Tested
 
@@ -41,9 +41,16 @@ On Linux (WSL), one run each, after `origin/main` at 881d646fd was merged in:
 - The existing tests of recorded answers and fallbacks: `unrecorded_answer_falls_back`, `recorded_answer_template`, `recorded_answers_for_grounded_prompts`, `serve_recorded_answers`, `test_recorded_answers`, `a_fallback_says_so_on_both_engines`: 27 passed across the six, none failed.
 - **Before and after, by hand.** The test's program run with a `corvid` built before this change printed `Urgent; not triaged yet; Normal` and nothing else, and without the `try` stopped with ``unusable reply: prompt `triage`: expected one of Low, Normal, Urgent, found "Vehicle"``. With the change it prints the notice, and the stop names line 3 of `answers/triage.jsonl`. The examples in the reference are from that run.
 
+## Tested, the native half
+
+On macOS, one run each, on this branch at 6c9013315 with the native change:
+
+- `cargo test -p corvid-cli --test a_refused_recorded_answer_names_its_line`: 7 passed, none ignored. The test of both engines gives the same answer, the same notice and the same stop on both.
+- The tests of recorded answers and fallbacks in built programs and servers: `a_built_library_follows_its_answers_line` 1, `a_built_program_follows_its_answers_line` 1, `a_built_server_says_where_model_answers_come_from` 3, `a_fallback_says_so_on_both_engines` 2, `native_route_recorded_answers` 1, `recorded_answers_for_grounded_prompts` 2, `test_recorded_answers` 3, `the_opening_example_runs_as_recorded` 2, `unrecorded_answer_falls_back` 13: all passed.
+- `cargo test -p corvid-codegen-cl` parity: 497 passed. `cargo test -p corvid-runtime --lib outage`: 10 passed; `--lib llm::`: 89 passed.
+
 ## Not tested
 
-- **Native code.** The test of both engines, run with `--ignored`, fails as it should until the native half is built: the same answer on both, the notice on the interpreter only. It stays ignored.
 - The new tests were not run as a suite against the old binary; the before-and-after above was done by hand with the same program.
 - That a request without a `try` fails with HTTP 500 under `corvid serve` for this case.
 - The rest of the test suite, `scripts/both_engines.py`, Windows and macOS. CI runs them.

@@ -152,7 +152,7 @@ The file is named from the folder Corvid was started in when it is inside that f
 
 A live model's reply that the type refuses prints nothing inside `try ... else`: the fallback is your program's answer to a model's mistake. Neither does a reply that a model on this computer gave to a question nobody recorded (`unrecorded`), since that reply is not a line of the file.
 
-This runs under `corvid run`, `corvid serve` and `corvid test`. Not built yet: a program or server built with `corvid build` still answers from the fallback without the notice, and stops without the file and the line. Also not yet named by line: a recorded answer that a `with judged` guard refuses, and one for a prompt that returns a `Stream`.
+This runs under `corvid run`, `corvid serve` and `corvid test`, and in a program or server built with `corvid build`, with the same words. Not yet named by line: a recorded answer that a `with judged` guard refuses, and one for a prompt that returns a `Stream`.
 
 ## A built program or server
 
