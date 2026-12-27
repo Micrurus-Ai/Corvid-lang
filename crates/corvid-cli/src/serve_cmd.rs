@@ -721,7 +721,7 @@ pub(crate) fn cmd_serve(
         }))
         .route("/openapi.json", on(MethodFilter::GET, serve_openapi));
 
-    if let Some(root) = file.parent().filter(|p| p.ends_with("src")).and_then(|src| src.parent()) {
+    if let Some(root) = corvid_runtime::web_assets::project_root(file) {
         for (name, mime) in corvid_runtime::web_assets::list(root)? {
             let route = format!("/assets/{name}");
             if state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == route && r.method == HttpMethod::Get) {

@@ -306,8 +306,14 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
 /// start it with [`serve_on_its_own_port`], which reads either server's
 /// listening line.
 pub fn built_server(dir: &Path) -> std::process::Command {
+    built_server_of(dir, "main.cor")
+}
+
+/// [`built_server`] for a program whose entry is `entry`, relative to `dir`,
+/// such as a web project's `src/main.cor`.
+pub fn built_server_of(dir: &Path, entry: &str) -> std::process::Command {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["build", "main.cor", "--target=server"])
+        .args(["build", entry, "--target=server"])
         .current_dir(dir)
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
         .output()
@@ -318,12 +324,9 @@ pub fn built_server(dir: &Path) -> std::process::Command {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut command =
-        std::process::Command::new(dir.join("target").join("server").join(if cfg!(windows) {
-            "main_server.exe"
-        } else {
-            "main_server"
-        }));
+    let stem = Path::new(entry).file_stem().and_then(|stem| stem.to_str()).expect("an entry file");
+    let binary = format!("{stem}_server{}", if cfg!(windows) { ".exe" } else { "" });
+    let mut command = std::process::Command::new(dir.join("target").join("server").join(binary));
     command.env("CORVID_PORT", "0").current_dir(dir);
     command
 }

@@ -1,6 +1,13 @@
 use anyhow::{bail, Result};
 use std::{fs, io::ErrorKind, path::Path};
 
+/// The web project a program's entry belongs to: the folder holding the
+/// `src/` folder the entry is in. A program whose entry is not in a `src/`
+/// folder has no public assets. Both servers ask this.
+pub fn project_root(entry: &Path) -> Option<&Path> {
+    entry.parent().filter(|folder| folder.ends_with("src")).and_then(Path::parent)
+}
+
 /// List browser files explicitly placed in a web project's public assets directory.
 pub fn list(root: &Path) -> Result<Vec<(String, &'static str)>> {
     let directory = root.join("assets");

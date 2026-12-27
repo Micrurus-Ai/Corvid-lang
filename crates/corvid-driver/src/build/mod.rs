@@ -826,7 +826,7 @@ pub fn build_server_to_disk_with(
                 }
                 let copy = assets.join(script.name);
                 std::fs::write(&copy, &script.bytes)?;
-                scripts.push((script.name, script.mime, server_render::ServedBytes::File(copy.canonicalize()?)));
+                scripts.push((script.name, script.mime, server_render::ServedBytes::File(copy.canonicalize()?, corvid_runtime::asset_tag::digest(&script.bytes))));
             }
             let tag = |name: &str| project.bytes(name).map_or(String::new(), |bytes| corvid_runtime::page_forms::script_tag(name, bytes));
             server_render::ServedEventScripts { scripts, events_tag: tag("events.js"), quantity_tag: tag("events.quantity.js") }
@@ -838,10 +838,33 @@ pub fn build_server_to_disk_with(
             quantity_tag: String::new(),
         },
     };
+    // The script a page that streams loads is served at its own address,
+    // which a route cannot take, as `corvid serve` refuses it.
+    if answers(corvid_runtime::page_stream::SCRIPT_PATH) {
+        anyhow::bail!("route path `{}` is reserved for the browser streaming module", corvid_runtime::page_stream::SCRIPT_PATH);
+    }
+    // The project's public assets, chosen by the rule `corvid serve` follows
+    // (`corvid_runtime::web_assets`), embedded in the server from a copy
+    // beside its source.
+    let mut assets = Vec::new();
+    if let Some(root) = corvid_runtime::web_assets::project_root(source_path) {
+        let public = server_dir.join("public");
+        for (name, mime) in corvid_runtime::web_assets::list(root)? {
+            let route = format!("/assets/{name}");
+            if answers(&route) {
+                anyhow::bail!("GET {route} is already declared and cannot serve a public asset");
+            }
+            let bytes = std::fs::read(root.join("assets").join(&name))?;
+            std::fs::create_dir_all(&public)?;
+            let copy = public.join(&name);
+            std::fs::write(&copy, &bytes)?;
+            assets.push((name, mime, server_render::ServedBytes::File(copy.canonicalize()?, corvid_runtime::asset_tag::digest(&bytes))));
+        }
+    }
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
