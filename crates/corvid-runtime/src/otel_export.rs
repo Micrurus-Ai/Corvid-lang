@@ -118,8 +118,11 @@ pub struct OtelHttpExporter {
 }
 
 impl OtelHttpExporter {
-    pub fn new(config: OtelExporterConfig) -> Result<Self, OtelExportError> {
-        let client = reqwest::Client::builder()
+    /// The exporter, reaching the collector trusting the certificate
+    /// authorities `trust` names besides the built-in roots.
+    pub fn new(config: OtelExporterConfig, trust: &crate::http_trust::HttpTrust) -> Result<Self, OtelExportError> {
+        let client = trust
+            .client_builder()
             .timeout(Duration::from_millis(config.timeout_ms))
             .connect_timeout(Duration::from_millis(config.connect_timeout_ms.min(config.timeout_ms)))
             .build()?;

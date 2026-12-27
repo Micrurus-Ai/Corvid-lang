@@ -58,6 +58,14 @@ impl LlmAdapter for DeclaredModel {
         self.provider.adapter_name
     }
 
+    /// Declared models are made from the registry after the runtime is
+    /// built, so their providers already trust; this keeps one made
+    /// earlier from keeping a client that does not.
+    fn trusting(&self, trust: &crate::http_trust::HttpTrust) -> Option<Arc<dyn LlmAdapter>> {
+        let target = self.target.as_ref()?.trusting(trust)?;
+        Some(Arc::new(DeclaredModel::new(&self.name, &self.model_id, self.provider, Some(target))))
+    }
+
     fn supports_tool_turns(&self) -> bool {
         self.target.as_ref().is_some_and(|target| target.supports_tool_turns())
     }

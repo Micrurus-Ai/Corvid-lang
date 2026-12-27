@@ -135,7 +135,10 @@ impl RequestTraces {
                 // The collector's credential, by the lowering every tier
                 // uses (collector credentials CC-2).
                 let auth = export.auth.as_ref().map(|auth| corvid_runtime::connectors::auth_from_ir(&corvid_ir::lower_connector_auth(auth)));
-                Some(ExportQueue::new(corvid_runtime::run_export::RunExporter::from_endpoint_env(&export.endpoint_env, auth.as_ref(), "corvid-serve")?))
+                // The collector is reached trusting what the project's
+                // `[http] trust` names, as every other call is.
+                let trust = corvid_driver::load_http_trust(program)?;
+                Some(ExportQueue::new(corvid_runtime::run_export::RunExporter::from_endpoint_env(&export.endpoint_env, auth.as_ref(), "corvid-serve", &trust)?))
             }
             None => None,
         };
