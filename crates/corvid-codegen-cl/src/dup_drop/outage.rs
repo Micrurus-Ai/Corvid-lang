@@ -87,8 +87,10 @@ fn if_(cond: IrExpr, then: Vec<IrStmt>, otherwise: Option<Vec<IrStmt>>, span: Sp
     }
 }
 
-fn clear(span: Span) -> IrStmt {
-    IrStmt::Expr { expr: outage(IrOutage::Clear, Type::Bool, span), span }
+/// Forget the held outage. `by_fallback` when the `try`'s `else` answers
+/// in its place, which a question nobody recorded says on standard error.
+fn clear(by_fallback: bool, span: Span) -> IrStmt {
+    IrStmt::Expr { expr: outage(IrOutage::Clear { by_fallback }, Type::Bool, span), span }
 }
 
 /// The test after a call that can fail, sending an outage to `cx.unwind`.
@@ -112,7 +114,7 @@ fn test(cx: &Cx, span: Span) -> IrStmt {
             );
             // Retry: forget the outage and start the next attempt.
             // Give up: note it for after the loop and leave.
-            let retry = leave_attempt(timed, IrStmt::Continue { span }, vec![clear(span)], span);
+            let retry = leave_attempt(timed, IrStmt::Continue { span }, vec![clear(false, span)], span);
             let failed = assign(failed, "__corvid_try_failed", Type::Bool, literal(IrLiteral::Bool(true), Type::Bool, span), span);
             let mut catch = vec![if_(more, retry, None, span)];
             catch.extend(leave_attempt(timed, IrStmt::Break { span }, vec![failed], span));
@@ -352,7 +354,7 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
                 let record = Type::Struct(corvid_types::FAILURE_TYPE_ID);
                 stmts.push(let_(failure, "failure", record.clone(), outage(IrOutage::Failure, record, span), span));
             }
-            stmts.push(clear(span));
+            stmts.push(clear(true, span));
             expand_expr(&mut fallback, cx, next, &mut stmts);
             stmts.push(assign(value, "__corvid_try_value", ty.clone(), fallback, span));
             stmts
@@ -362,7 +364,7 @@ pub(super) fn expand_try(expr: &mut IrExpr, cx: &Cx, next: &mut u32, output: &mu
     };
     output.push(if_(
         failed_local,
-        vec![if_(value_failed_local, vec![clear(span)], Some(on_outage), span)],
+        vec![if_(value_failed_local, vec![clear(false, span)], Some(on_outage), span)],
         None,
         span,
     ));

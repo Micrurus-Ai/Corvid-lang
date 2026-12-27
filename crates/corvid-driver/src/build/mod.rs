@@ -207,6 +207,11 @@ fn build_native_entry(
             } else {
                 Vec::new()
             };
+            if product == NativeProduct::Entry {
+                if let Some(no_entry) = ir.no_entry_agent_sentence(Some(source_path), corvid_ir::StartedBy::Build) {
+                    anyhow::bail!(no_entry);
+                }
+            }
             if product == NativeProduct::ServerEntry && !serves_routes {
                 // The wrapper launches the CLI entry point. Synthetic handlers
                 // take HTTP context supplied only by the source-backed router.
@@ -1146,6 +1151,65 @@ mod carried_config_tests {
             Ok(output) => panic!("a program with no `main` was built: {:?}", output.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()),
             Err(error) => error.to_string(),
         };
+        assert_eq!(
+            said,
+            "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: first, second"
+        );
+    }
+
+    /// What a plain build of `program` says when it stops.
+    fn a_plain_build_says(program: &str) -> (std::path::PathBuf, String) {
+        let project = tempfile::tempdir().unwrap();
+        let source = project.path().join("desk.cor");
+        std::fs::write(&source, program).unwrap();
+        let said = match super::build_native_to_disk(&source, &[]) {
+            Ok(output) => panic!("a program with no `main` was built: {:?}", output.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>()),
+            Err(error) => error.to_string(),
+        };
+        (source, said)
+    }
+
+    /// A person who wrote a server and built it with a plain `corvid build`
+    /// was told to name an agent `main`, and their calcs and actions were
+    /// listed as agents. The build they want is the server's, so the
+    /// message gives that line, and names only agents as agents.
+    #[test]
+    fn a_plain_build_of_a_server_program_gives_the_server_build_line() {
+        let (source, said) = a_plain_build_says(
+            "calc doubled(n: Int) -> Int:\n    return n + n\n\nagent greeting() -> String:\n    return \"hello\"\n\nagent farewell() -> String:\n    return \"goodbye\"\n\naction count(n: Int) -> Int requires anyone:\n    return doubled(n)\n\ntraces: none\n\nserver desk:\n    route GET \"/\" -> json String:\n        return greeting()\n",
+        );
+        assert_eq!(
+            said,
+            format!(
+                "this program declares a server. Build the server with:\n    corvid build {} --target server\nA plain `corvid build` makes a program that starts with an agent named `main`, and this program has none. Its agents: greeting, farewell",
+                source.display()
+            )
+        );
+    }
+
+    /// A program with actions and no `server` block is served by a built
+    /// server too, so it is given the same line.
+    #[test]
+    fn a_plain_build_of_a_program_with_only_actions_gives_the_server_build_line() {
+        let (source, said) = a_plain_build_says(
+            "calc doubled(n: Int) -> Int:\n    return n + n\n\naction count(n: Int) -> Int requires anyone:\n    return doubled(n)\n\naction recount(n: Int) -> Int requires anyone:\n    return doubled(n)\n",
+        );
+        assert_eq!(
+            said,
+            format!(
+                "this program declares actions, which a server serves. Build the server with:\n    corvid build {} --target server\nA plain `corvid build` makes a program that starts with an agent named `main`, and this program has none.",
+                source.display()
+            )
+        );
+    }
+
+    /// A calc is not an agent: a program with no server is told its agents,
+    /// and its calcs are not among them.
+    #[test]
+    fn a_build_with_no_main_does_not_call_a_calc_an_agent() {
+        let (_, said) = a_plain_build_says(
+            "calc doubled(n: Int) -> Int:\n    return n + n\n\nagent first() -> Int:\n    return doubled(1)\n\nagent second() -> Int:\n    return doubled(2)\n",
+        );
         assert_eq!(
             said,
             "this program has several agents and none is named `main`, so a built program has no agent to start with. Name one of them `main`. Its agents: first, second"

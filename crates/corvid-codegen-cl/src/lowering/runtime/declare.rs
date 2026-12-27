@@ -1259,6 +1259,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     };
     let outage_pending_id = outage_fn(module, "corvid_outage_pending", true)?;
     let outage_clear_id = outage_fn(module, "corvid_outage_clear", false)?;
+    let outage_taken_by_fallback_id = outage_fn(module, "corvid_outage_taken_by_fallback", false)?;
     let outage_stop_if_pending_id = outage_fn(module, "corvid_outage_stop_if_pending", false)?;
     let outage_catching_id = outage_fn(module, "corvid_outage_catching", false)?;
     // corvid_parallel_run(plan, plan_len, count, arms, envs, results).
@@ -1492,6 +1493,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         trace_run_completed: trace_run_completed_id,
         outage_pending: outage_pending_id,
         outage_clear: outage_clear_id,
+        outage_taken_by_fallback: outage_taken_by_fallback_id,
         outage_failure: outage_failure_id,
         outage_stop_if_pending: outage_stop_if_pending_id,
         outage_catching: outage_catching_id,

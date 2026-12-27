@@ -6,6 +6,8 @@
 //! See `ARCHITECTURE.md` §4.
 
 mod counted_range;
+mod entry_agent;
+pub use entry_agent::StartedBy;
 pub use counted_range::counted_range;
 mod imports;
 mod live_query;
