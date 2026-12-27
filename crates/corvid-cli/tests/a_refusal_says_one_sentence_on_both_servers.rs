@@ -10,7 +10,9 @@ mod serve_support;
 use serde_json::json;
 use std::process::{Child, Command};
 
-const WORKSHOP: &str = r#"calc is_workshop_date(day: String) -> Bool:
+const WORKSHOP: &str = r#"import "./club" use NewBook
+
+calc is_workshop_date(day: String) -> Bool:
     return day == "2027-03-13"
 
 type NewSignUp:
@@ -27,6 +29,9 @@ action tip(copies: Int where between(1, 9), note: String) -> String requires any
 
 action rename(title: String) -> String requires anyone:
     return title
+
+action suggest_book(new: NewBook) -> String requires anyone:
+    return new.title
 
 traces: none
 
@@ -55,9 +60,18 @@ impl Drop for Running {
     }
 }
 
+/// A record declared in another file and imported with `use`, as a tester's
+/// program had it when a built server answered it differently (readiness 667).
+const CLUB: &str = r#"public type NewBook:
+    title: String where len_between(1, 120) and not_blank
+    by: String shown as "Who suggests it" where len_between(1, 60) and not_blank
+    pages: Int where between(1, 5000)
+"#;
+
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), WORKSHOP).unwrap();
+    std::fs::write(dir.path().join("club.cor"), CLUB).unwrap();
     dir
 }
 
@@ -266,10 +280,10 @@ fn a_refusal_says_one_sentence_on_both_servers() {
     }
 
     // A body that is not an object, of every other kind, to an action of
-    // several parameters, of one parameter, of one record, and a route's
-    // JSON body:
+    // several parameters, of one parameter, of one record, of one record
+    // imported from another file, and a route's JSON body:
     // the same answer from both servers, every key alike (readiness 667).
-    for path in ["/actions/tip", "/actions/rename", "/actions/sign_up", "/sign-ups.json"] {
+    for path in ["/actions/tip", "/actions/rename", "/actions/sign_up", "/actions/suggest_book", "/sign-ups.json"] {
         for body in [json!([]), json!([1]), json!("Bo"), json!(3), serde_json::Value::Null] {
             let sent = body.to_string();
             let from_serve = serve_support::request_as(served.1, "POST", path, JSON, &sent, &[]).expect("corvid serve answers");
