@@ -26,3 +26,7 @@
 **Tested.** `a_programs_arguments_are_read_alike_on_both_engines` runs nine sets of arguments through `corvid run --target interp`, `corvid run --target native` and the built binary, and compares the status, the output and the error output whole. The sets are none, too few, too many, text for an `Int`, `3.0` for an `Int`, a refused `Decimal`, an unknown choice, `1` for a `Bool`, and a good set. Before the change, a built program printed `corvid: program expects 2 argument(s), got 1` and exited 2, checked by hand on this branch's base. Unit tests of the two sentences. The rest of the commands are in the pull request.
 
 **Not tested.** Windows: the binary's name is chosen for it, but no session here runs it.
+
+## The value shown back
+
+A refused argument is shown back by the rule a refused request's value uses: whole up to `LONGEST_VALUE_SHOWN` (200) characters, and past that only its length ("cannot be the 250 characters given"). An empty argument (`""`) was given, so it is said to be empty, not missing. A `Secret` parameter never reaches the sentence: both engines refuse one in `main`'s signature at compile time (E0105). Unit tests in `command_line_arguments` hold the singular and plural counts, no parameters given one, the empty argument and the long one.
