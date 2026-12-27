@@ -47,19 +47,19 @@ Build machine: 4 cores, Ubuntu under WSL 2 on Windows Server 2022, Rust 1.98.1, 
 
 ### In CI
 
-Run 52110169012, the first push of this pull request, with the shared folder empty at the start (no cache exists until `main` saves one), against run 52055832103 on `main` the same day. One run each.
+Runs 52110169012 and 52121129370, the first two pushes of this pull request, each with the shared folder empty at the start (no cache exists until `main` saves one), against run 52055832103 on `main` the same day.
 
-| | Before (`main`) | After |
-| --- | --- | --- |
-| `workspace tests (built-programs)`, whole job | 27 min 42 s | 10 min 15 s |
-| its `cargo test` step | 23 min 53 s | 7 min 43 s |
-| `workspace tests (cli)`, whole job | 148 min 5 s | 87 min 16 s |
-| time inside its test binaries, added up | 140.3 min | 81.1 min |
-| of that, the binaries that build a server | 117.8 min (80 binaries) | 47.5 min (82 binaries) |
+| | Before (`main`) | After, first run | After, second run |
+| --- | --- | --- | --- |
+| `workspace tests (built-programs)`, whole job | 27 min 42 s | 10 min 15 s | 12 min 47 s |
+| its `cargo test` step | 23 min 53 s | 7 min 43 s | 8 min 27 s |
+| `workspace tests (cli)`, whole job | 148 min 5 s | 87 min 16 s | 70 min 30 s |
+| time inside its test binaries, added up | 140.3 min | 81.1 min | 64.9 min |
+| of that, the binaries that build a server | 117.8 min (80 binaries) | 47.5 min (82 binaries) | 36.6 min (82 binaries) |
 
-- The `cli` job is still the longest. Of its 81.1 test-minutes, 33.6 are tests that build no server (one library's unit tests alone are 6.4), and the 47.5 left in server tests are each program's own compile and the tests' own work.
-- `workspace tests (rest)` took 55 min 39 s in that run against 33 min 46 s to 49 min 11 s in the six earlier ones. It builds no server and restores no cache of this change, so this is taken as the runner, but it is one run and is said here so that the next run is read for it.
-- That run failed on one test: the new `a_second_server_build_compiles_only_its_own_program` reads cargo's lines, and CI sets cargo to print in colour. The test now asks cargo for plain lines. Every other test in the shard passed with the folder shared.
+- The `cli` job is still the longest. In the first run, of its 81.1 test-minutes, 33.6 are tests that build no server (one library's unit tests alone are 6.4), and the 47.5 left in server tests are each program's own compile and the tests' own work.
+- `workspace tests (rest)` took 55 min 39 s in the first run and 43 min 50 s in the second, against 33 min 46 s to 49 min 11 s in the six earlier ones. It builds no server and restores no cache of this change, so the first is taken as the runner.
+- The first run failed on one test: the new `a_second_server_build_compiles_only_its_own_program` reads cargo's lines, and CI sets cargo to print in colour. The test now asks cargo for plain lines. Every other test in the shard passed with the folder shared, and in the second run all of them did.
 
 ## Found on the way
 
@@ -83,8 +83,8 @@ All on the build machine, in WSL, each under the build lock.
 
 ## Not tested
 
-- **The last change, locally.** After the runs above, three things changed: the shared folder is checked at the start of the build and not just before cargo runs; a third test was added, `a_folder_holding_other_files_is_refused_before_anything_is_built`; and the test that reads cargo's lines asks for them without colour. The same refusal was seen by hand before the check moved, and the unit tests of the folder rule ran. The three were queued behind other sessions' builds on the build machine and had not run when this was written; CI compiles and runs them on this pull request.
+- **The last change, locally.** After the local runs above, three things changed: the shared folder is checked at the start of the build and not just before cargo runs; a third test was added, `a_folder_holding_other_files_is_refused_before_anything_is_built`; and the test that reads cargo's lines asks for them without colour. The same refusal was seen by hand before the check moved, and the unit tests of the folder rule ran. A local run of the three was spoiled: another session cleared files from the shared build directory while it compiled, and every build in it failed at once. CI ran them: in run 52121129370 `cargo check --workspace --all-targets` passed and `server_builds_share_one_folder` passed, 3 of 3, with the rest of the `cli` and `built-programs` shards.
 - **The cache from run to run.** It is saved only from `main`, so the restore finds nothing until this is merged and `main` has run once. What CI has shown is the shared folder within one run, starting empty.
-- **Windows and macOS.** The folder is passed to cargo as a path and nothing else is platform-specific, but no test ran there locally; the `platform parity` jobs run under `full-ci`.
+- **Windows and macOS, and the long checks.** The folder is passed to cargo as a path and nothing else is platform-specific, but no test ran there: the first two CI runs were of a draft, which skips the `platform parity` jobs and the other long checks. They run on the push that carries this entry.
 - **The whole `cli` shard locally.** CI is the measurement.
 - **A cargo too old to mark its build folder** (before `CACHEDIR.TAG`, 2019) would be refused on its second build, since the folder would hold files and no mark. Not tried; the libraries the generated program uses need a newer Rust than that.

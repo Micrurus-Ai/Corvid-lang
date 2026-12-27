@@ -91,14 +91,14 @@ These runs were taken before the build removed each program's own compile from t
 
 ### In CI
 
-The first run of this change on a pull request (run 52110169012, 2026-12-27), with the shared folder empty at the start because no cache exists until `main` has saved one, against run 52055832103 on `main` the same day. One run each; a runner's speed varies from run to run, as the six `cli` times above show.
+The first two runs of this change on a pull request (52110169012 and 52121129370, 2026-12-27), each with the shared folder empty at the start because no cache exists until `main` has saved one, against run 52055832103 on `main` the same day. A runner's speed varies from run to run, as the six `cli` times above and the two runs here show.
 
-| | Before (`main`) | After (this change) |
-| --- | --- | --- |
-| `workspace tests (built-programs)`, whole job | 27 min 42 s | 10 min 15 s |
-| its `cargo test` step | 23 min 53 s | 7 min 43 s |
-| `workspace tests (cli)`, whole job | 148 min 5 s | 87 min 16 s |
-| time inside its test binaries, added up | 140.3 min | 81.1 min |
-| of that, the binaries that build a server | 117.8 min (80 binaries) | 47.5 min (82 binaries) |
+| | Before (`main`) | After, first run | After, second run |
+| --- | --- | --- | --- |
+| `workspace tests (built-programs)`, whole job | 27 min 42 s | 10 min 15 s | 12 min 47 s |
+| its `cargo test` step | 23 min 53 s | 7 min 43 s | 8 min 27 s |
+| `workspace tests (cli)`, whole job | 148 min 5 s | 87 min 16 s | 70 min 30 s |
+| time inside its test binaries, added up | 140.3 min | 81.1 min | 64.9 min |
+| of that, the binaries that build a server | 117.8 min (80 binaries) | 47.5 min (82 binaries) | 36.6 min (82 binaries) |
 
-Across the six earlier runs the `built-programs` job took 27 min 42 s to 34 min 33 s and the `cli` job 91 to 165 minutes. The `cli` job stays the longest job of a pull request: what is left in its server tests is each program's own compile and the tests' own work, and 33.6 minutes are tests that build no server. That run failed on one test, the new one that reads cargo's lines, which CI prints in colour; it now asks cargo for plain lines. Every other test in the shard passed with the folder shared.
+Across the six earlier runs the `built-programs` job took 27 min 42 s to 34 min 33 s and the `cli` job 91 to 165 minutes. The `cli` job stays the longest job of a pull request: what is left in its server tests is each program's own compile and the tests' own work, and about 30 minutes are tests that build no server (33.6 and 28.3). The first run failed on one test, the new one that reads cargo's lines, which CI prints in colour; it now asks cargo for plain lines, and the second run passed. Every other test in the shard passed in both.
