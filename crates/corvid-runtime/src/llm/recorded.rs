@@ -325,8 +325,11 @@ fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
     // A choice's placeholder is its first variant, which reads as a real
     // answer; pasted as it was, a keyboard was recorded as `Travel`. The
     // choices are named so the reader picks one.
-    let choices = match req.output_schema.map(|schema| choice_names(schema, schema)) {
-        Some(names) if names.len() > 1 => format!(", the first of {}", names.join(", ")),
+    // An optional choice (`Option<Priority>`) names its choices too, and
+    // how to answer with none of them.
+    let choices = match req.output_schema.map(|schema| (choice_names(schema, schema), not_null(schema).is_some())) {
+        Some((names, true)) if names.len() > 1 => format!(", the first of {} (or `null` for none)", names.join(", ")),
+        Some((names, false)) if names.len() > 1 => format!(", the first of {}", names.join(", ")),
         _ => " (empty text, zero, or the first of each choice)".to_string(),
     };
     format!(
@@ -336,13 +339,30 @@ fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
     )
 }
 
+/// What an optional answer holds when it is not `null`: the other
+/// alternative of a schema that is something or `null`, as
+/// `corvid_public_json::schema::nullable` writes an `Option` that is not a
+/// simple type. `None` for any other schema.
+fn not_null(schema: &serde_json::Value) -> Option<&serde_json::Value> {
+    let alternatives = schema.get("anyOf")?.as_array()?;
+    let is_null = |one: &&serde_json::Value| one.get("type").and_then(serde_json::Value::as_str) == Some("null");
+    let mut others = alternatives.iter().filter(|one| !is_null(one));
+    match (others.next(), others.next()) {
+        (Some(only), None) if alternatives.len() == 2 => Some(only),
+        _ => None,
+    }
+}
+
 /// The names an answer of `schema` chooses between, when the whole answer
-/// is one choice: an `enum` of names, or alternatives that each fix a
-/// `variant`. Empty for any other shape.
+/// is one choice, or an optional one: an `enum` of names, or alternatives
+/// that each fix a `variant`. Empty for any other shape.
 fn choice_names(schema: &serde_json::Value, root: &serde_json::Value) -> Vec<String> {
     use serde_json::Value;
     if let Some(reference) = schema.get("$ref").and_then(Value::as_str) {
         return reference.strip_prefix("#/").and_then(|path| root.pointer(&format!("/{path}"))).map_or_else(Vec::new, |found| choice_names(found, root));
+    }
+    if let Some(held) = not_null(schema) {
+        return choice_names(held, root);
     }
     if let Some(names) = schema.get("enum").and_then(Value::as_array) {
         return names.iter().filter_map(Value::as_str).map(str::to_string).collect();
@@ -550,6 +570,31 @@ mod tests {
 
         let text = missing_answer(&request("summarize", "Summarize: x"), "Summarize: x", Path::new("answers/summarize.jsonl"));
         assert!(text.contains("a placeholder (empty text, zero, or the first of each choice):"), "{text}");
+    }
+
+    /// An optional choice names its choices as a choice does, and says how
+    /// to answer with none. It used to get the wording for any other
+    /// shape, which names no option (readiness 721). An optional value
+    /// that is not a choice keeps that wording.
+    #[test]
+    fn the_line_to_paste_names_an_optional_choices_variants() {
+        use corvid_public_json::schema;
+        let priority = schema::sum(vec![
+            schema::variant("Priority", "Low", vec![]),
+            schema::variant("Priority", "Normal", vec![]),
+            schema::variant("Priority", "Urgent", vec![]),
+        ]);
+        let optional = schema::nullable(priority);
+        let mut asking = request("triage", "Label this ticket");
+        asking.output_schema = Some(&optional);
+        let said = missing_answer(&asking, "Label this ticket", Path::new("answers/triage.jsonl"));
+        assert!(said.contains("a placeholder, the first of Low, Normal, Urgent (or `null` for none):"), "{said}");
+        assert!(said.contains(r#"{"asked":"Label this ticket","answer":"Low"}"#), "{said}");
+
+        let optional_number = schema::nullable(schema::record(vec![schema::RecordField { name: "count".into(), schema: schema::int(), optional: false }]));
+        asking.output_schema = Some(&optional_number);
+        let said = missing_answer(&asking, "Label this ticket", Path::new("answers/triage.jsonl"));
+        assert!(said.contains("a placeholder (empty text, zero, or the first of each choice):"), "{said}");
     }
 
     /// A long-running server answers from the file as it is now: an
