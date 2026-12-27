@@ -66,7 +66,7 @@ No. Under "No hidden defaults", a consequential policy is declared. Keeping Pyth
 
 ## Widening, on the list
 
-- **A durable job's Python.** `corvid serve` runs its durable jobs in its own process, so jobs and routes share one Python and one module state. A built server's job worker keeps its own Python, so a built server with jobs has two module states where `corvid serve` has one. That is still a divergence under "Done means the interpreter and native code". Stronger: the job worker sends its Python requests to the same host.
+- **A durable run's Python.** Checked 2026-12-27: a durable run (an action asked with `Prefer: respond-async`) is a route runner on a built server, so it reaches the host, as it shares one Python under `corvid serve`. `corvid jobs run` is a separate worker with its own Python on both engines, so it is no divergence. Held by `a_durable_run_shares_the_routes_python_on_both_servers`. An earlier version of this page said `corvid serve` runs its job queue in its own process; it does not.
 - **Parallel Python.** Several hosts, each its own process with its own module state, chosen by a number declared in `corvid.toml`, since a module that keeps state then holds a copy per host. Until then calls take turns, as under `corvid serve`.
 
 ## Out of scope
