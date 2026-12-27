@@ -119,6 +119,21 @@ pub fn auth_store_in(data_dir: &std::path::Path) -> std::path::PathBuf {
 }
 
 impl AuthContext {
+    /// The app's sign-in links: the `/auth/<provider>/login` route of each
+    /// provider that has its credentials, by name in order. Under
+    /// `--dev-sign-in` the providers without credentials are one link, to
+    /// the development sign-in page itself: sending a person by way of
+    /// `/auth/google/login` looked as if they were being sent to Google.
+    /// Both servers offer these, so a signed-out browser is sent to the
+    /// same place on either.
+    pub fn sign_in_ways(&self) -> Vec<String> {
+        let mut ways = crate::browser_answers::sign_in_ways(self.providers.keys());
+        if self.dev_sign_in.as_ref().is_some_and(|dev| !dev.providers.is_empty()) {
+            ways.push(crate::sign_in::dev::DEV_SIGN_IN_PATH.to_string());
+        }
+        ways
+    }
+
     /// Build the auth context from a declared identity block, reading
     /// client credentials + configuration from the process environment.
     /// Uses the production HTTP gateway + JWKS fetcher. When `data_dir`

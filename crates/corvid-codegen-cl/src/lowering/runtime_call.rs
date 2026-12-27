@@ -30,6 +30,9 @@ pub(super) fn lower_runtime_call(
     holds: bool,
 ) -> Result<ClValue, CodegenError> {
     let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
+    // A `std:db` call passes its handle apart, as the runtime's own object,
+    // and every other argument as JSON.
+    let db_call = corvid_runtime::ffi_bridge::db_exports::is_native_db_tool(&tool.name);
     if !native_runtime_call_types(tool, &types) {
         return Err(CodegenError::not_supported(
             format!("`{}` sends or reads a type with no native JSON form; use the interpreter tier", tool.name),
@@ -48,12 +51,17 @@ pub(super) fn lower_runtime_call(
     let outer_temporaries = runtime.return_temporaries.borrow().len();
     let mut encoded = Vec::with_capacity(args.len());
     let mut revealed = Vec::new();
+    let mut handle = None;
     for (arg, param) in args.iter().zip(&tool.params) {
         let (value, borrowed) = lower_container_maybe_borrowed(
             builder, arg, current_return_ty, env, func_ids_by_def, module, runtime,
         )?;
         if !borrowed && is_refcounted_type(&arg.ty) {
             runtime.return_temporaries.borrow_mut().push(value);
+        }
+        if db_call && param.ty == Type::DbHandle {
+            handle = Some(value);
+            continue;
         }
         // Checked before the tool runs, so its implementation never sees
         // an out-of-range value (parameter refinements PR-2).
@@ -91,7 +99,13 @@ pub(super) fn lower_runtime_call(
         builder.ins().stack_addr(I64, slots, 0)
     };
     let args_ptr = store_texts(builder, &encoded);
-    let revealed_ptr = if takes_secret { store_texts(builder, &revealed) } else { builder.ins().iconst(I64, 0) };
+    // `corvid_db_call` takes the handle where `corvid_runtime_call` takes
+    // the revealed texts; a `std:db` call takes no secret.
+    let revealed_ptr = match handle {
+        Some(handle) => handle,
+        None if takes_secret => store_texts(builder, &revealed),
+        None => builder.ins().iconst(I64, 0),
+    };
     let arg_count = builder.ins().iconst(I64, encoded.len() as i64);
 
     // The answer, decoded by the runtime into the declared return type.
@@ -109,7 +123,7 @@ pub(super) fn lower_runtime_call(
     // non-reversible one (native parallel arms NP-3b).
     let reversible = builder.ins().iconst(I64, i64::from(tool.effect_reversible));
     let (place, place_len) = emit_call_place(builder, module, runtime, expr.span)?;
-    let call_ref = module.declare_func_in_func(runtime.runtime_call, builder.func);
+    let call_ref = module.declare_func_in_func(if db_call { runtime.db_call } else { runtime.runtime_call }, builder.func);
     builder.ins().call(
         call_ref,
         &[name, args_ptr, arg_count, plan, plan_len, table, payload, revealed_ptr, reversible, place, place_len],

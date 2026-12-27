@@ -1,0 +1,5 @@
+agent down(n: Int) -> Int:
+    return down(n + 1) + 1
+
+agent main(n: Int) -> Int:
+    return down(n)

@@ -2,6 +2,8 @@ use super::*;
 
 mod budget_scope;
 mod declare;
+#[cfg(test)]
+mod export_check_tests;
 mod destructors;
 mod form_funcs;
 mod funcs;

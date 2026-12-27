@@ -3140,40 +3140,16 @@ fn extract_db_params(
     };
     let mut out = Vec::new();
     for item in items.iter_cloned().into_iter() {
-        let Value::Struct(s) = item else {
+        if !matches!(item, Value::Struct(_)) {
             return Err(InterpError::new(
                 InterpErrorKind::Other(format!(
                     "{callee_name} list element is not a DbParam struct"
                 )),
                 span,
             ));
-        };
-        let value = s.with_fields(|fields| {
-            let value_kind = match fields.get("value_kind") {
-                Some(Value::String(s)) => s.to_string(),
-                _ => "Null".to_string(),
-            };
-            match value_kind.as_str() {
-                "Int" => match fields.get("int_value") {
-                    Some(Value::Int(n)) => DbValue::Integer(*n),
-                    _ => DbValue::Null,
-                },
-                "Float" => match fields.get("float_value") {
-                    Some(Value::Float(f)) => DbValue::Float(*f),
-                    _ => DbValue::Null,
-                },
-                "String" => match fields.get("string_value") {
-                    Some(Value::String(s)) => DbValue::Text(s.to_string()),
-                    _ => DbValue::Null,
-                },
-                "Bool" => match fields.get("bool_value") {
-                    Some(Value::Bool(b)) => DbValue::Bool(*b),
-                    _ => DbValue::Null,
-                },
-                _ => DbValue::Null,
-            }
-        });
-        out.push(value);
+        }
+        // The runtime's one rule, which native code calls too.
+        out.push(DbValue::from_param(&value_to_json(&item)));
     }
     Ok(out)
 }

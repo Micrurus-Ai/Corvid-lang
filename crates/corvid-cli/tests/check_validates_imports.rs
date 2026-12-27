@@ -553,7 +553,11 @@ agent main() -> Bool:
         let output = Command::new(env!("CARGO_BIN_EXE_corvid"))
             .args(["run", "--target", target]).arg(&main).output().unwrap();
         let diagnostic = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success() && diagnostic.contains("non-empty separator"), "{target}: {diagnostic}");
+        // One sentence, from `corvid_runtime::string::EMPTY_SEPARATOR`, on
+        // both engines: the interpreter used to call it a type mismatch
+        // and native code said `split requires a non-empty separator`.
+        let sentence = "`split` needs a non-empty separator: to walk a string's characters, write `for c in s`";
+        assert!(output.status.code() == Some(1) && diagnostic.contains(sentence), "{target}: {:?}: {diagnostic}", output.status);
     }
 }
 

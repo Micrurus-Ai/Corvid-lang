@@ -86,7 +86,9 @@ pub use scalar_compound::{native_field_compound, native_scalar_compound};
 mod map_support;
 mod native_tables;
 pub mod native_program;
+mod written_types;
 pub use native_program::{rewrite_types, rewritten_for_native, NativeProgram};
+pub use written_types::WrittenTypes;
 pub use map_support::{grounded_map_read, native_map_refusal, native_map_remove, native_string_map, native_string_map_lookup};
 pub mod scope_reduce;
 pub mod staticlib_discovery;
@@ -171,11 +173,6 @@ fn compile_object(
         _ => None,
     };
     let ir = runner_program.as_ref().unwrap_or(ir);
-    // A library's host calls it with no runtime start of its own to check
-    // Python first, so a library that imports Python is not built yet.
-    if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some() && matches!(entry, ObjectEntry::Library)) {
-        return Err(CodegenError::not_supported("a library that imports Python (build a program or a server)", tool.span));
-    }
     // An action that takes a `Caller` holds it against its `requires` on
     // entry. In a built program a caller comes only from where it is
     // verified: a route runner's server, or nowhere at all in a program
