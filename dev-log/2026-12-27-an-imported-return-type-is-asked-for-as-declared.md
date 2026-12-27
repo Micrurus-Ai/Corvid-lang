@@ -36,3 +36,21 @@ Every shape was affected, not only `use Genre`: `use Genre as Kind`, `kinds.Genr
 ## Found and not fixed here
 
 The same pattern, a `match` on `Type::Struct(id)` with no arm for the imported form, is in other places that read a declaration: `corvid-vm/src/interp/grounding.rs` (a record's `Grounded` fields), `corvid-vm/src/interp/connector_json.rs` (a multipart record, a connector's error type), `corvid-runtime/src/browser_forms.rs`, `refused_form.rs`, `connectors.rs`, `corvid-abi/src/action_status.rs`, and on the native side `corvid-runtime/src/ffi_bridge/{form_exports,typed_json}.rs`. None was probed with a program, so none is changed: each needs its failing test first. Reported for the readiness list with the file list; `declared_type` is the lookup to move them to.
+
+Also seen, in someone else's area and not changed: a built program whose entry agent returns an imported type is refused with "`ImportedStruct` requires the cross-file native layout work tracked separately as the lang-cor-imports-basic driver-integration slice" (`crates/corvid-codegen-cl/src/lowering/entry.rs`), which names the project's own pieces of work to a user.
+
+## Tested
+
+- Before, with a `corvid` built from `main` before this change, on the interpreter: ten programs, one per shape, each run with nothing recorded, the printed line pasted, and run again. Every imported shape but the list printed `{}` where the imported type stood and was refused when pasted; the list printed `[]` and ran; the same-file choice was right.
+- After, the same ten programs with a `corvid` built from this branch: each prints a line that, pasted unchanged, makes the next run succeed.
+- Both engines, `corvid run --target native` and `--target interp`, on the reported program with `main` returning text: nothing recorded prints the same notice with `"answer":"Fiction"` and "the first of Fiction, Poetry" on both; with the line pasted both print `fiction`. A built program does print the notice when run this way.
+- New `crates/corvid-driver/tests/an_imported_return_type_is_asked_for_as_declared.rs`: for nine shapes, the schema equals the one the same declarations give in one file, the notice holds the expected placeholder, and the pasted line answers with the value the one-file program reads; a refused reply names the options in the same words as the one-file program; a trace rewritten as an earlier release wrote it replays; the same program built natively reads the reply and refuses a wrong one by its options.
+- New case in `crates/corvid-cli/tests/recorded_answer_template.rs`: the reported program through the real CLI.
+- Unit tests: `corvid-ir` `declared_type`, `corvid-prompt-format` (an imported type alone, optional, in a list, in a result and partial, against the same type of the file), `corvid-runtime` `replay::reply_type` (the earlier form matches in each place and nothing else does).
+- Results of the runs are in the pull request.
+
+## Not tested
+
+- A live model was not asked: that the request now carries the full schema is shown by the schema, not by a provider's answer.
+- The server log and `corvid act` were not run; they print the same error text from the one producer.
+- A local GGUF model held to an imported type (`language_model_imports.rs` needs the `local-models` feature) was not run here.
