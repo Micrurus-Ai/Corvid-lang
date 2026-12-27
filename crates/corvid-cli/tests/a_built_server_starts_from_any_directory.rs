@@ -109,6 +109,6 @@ fn a_built_server_without_its_handlers_names_where_it_looked() {
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(!out.status.success(), "{said}");
     assert!(said.contains("this server cannot start: its handlers are not at `"), "{said}");
-    assert!(said.contains(&format!("{}", Path::new("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" }).display())), "{said}");
+    assert!(said.contains(&format!("{}", Path::new("target").join("bin").join(if cfg!(windows) { "main-routes.exe" } else { "main-routes" }).display())), "{said}");
     assert!(!said.contains("settings are fixed"), "a missing file is not a setting: {said}");
 }
