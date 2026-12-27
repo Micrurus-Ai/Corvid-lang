@@ -1,0 +1,2 @@
+# Where Corvid, on CLDR 49.0 through ICU4X, writes money differently from the reference.
+locale	case	corvid	why
