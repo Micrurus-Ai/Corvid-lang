@@ -14,7 +14,7 @@ An asset, the page script, Corvid's look and the icon are the same bytes for eve
 
 ### An answer is compressed when the client asks
 
-An answer is compressed when the request's `Accept-Encoding` asks for it (gzip, deflate, Brotli or Zstandard), and it then carries `Content-Encoding` and `Vary: accept-encoding`. Before, `corvid serve` never compressed.
+An answer is compressed when the request's `Accept-Encoding` asks for it (gzip, deflate, Brotli or Zstandard), and it then carries `Content-Encoding`. Every answer that is compressed when asked carries `Vary: accept-encoding`, whether this request asked or not, so a cache keeps the compressed answer and the plain one apart. Before, `corvid serve` never compressed.
 
 Three kinds of answer are never compressed:
 
@@ -41,4 +41,4 @@ A browser's form posted to an action that waits for approval is answered `202` w
 
 ## What did not change
 
-No answer's status or body changed. A request that sends no `Accept-Encoding` and carries no sign-in gets the headers it got before, and `X-Corvid-Request-Id` besides.
+No answer's status or body changed. A request that sends no `Accept-Encoding` and carries no sign-in gets the headers it got before, with `X-Corvid-Request-Id` and, where the answer can be compressed, `Vary: accept-encoding` besides.
