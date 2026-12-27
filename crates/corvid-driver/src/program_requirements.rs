@@ -74,6 +74,10 @@ pub enum VariableReader {
     OAuthClientId { provider: String },
     /// A sign-in provider's OAuth client secret.
     OAuthClientSecret { provider: String },
+    /// The address people reach the app at, which a sign-in provider sends
+    /// them back to; a server whose provider sign-in can run does not start
+    /// without it.
+    PublicAddress,
     /// The API key of the hosted provider a declared `model` names, with
     /// `provider:` (embeddings E1b; deploy SH-1d).
     ModelProviderKey { model: String, provider: String },
@@ -104,6 +108,7 @@ impl std::fmt::Display for VariableReader {
             Self::TracesLocation => write!(f, "traces location"),
             Self::OAuthClientId { provider } => write!(f, "sign-in provider `{provider}` client id"),
             Self::OAuthClientSecret { provider } => write!(f, "sign-in provider `{provider}` client secret"),
+            Self::PublicAddress => write!(f, "the address a sign-in provider sends people back to"),
             Self::ModelProviderKey { model, provider } => write!(f, "model `{model}`'s {provider} key"),
         }
     }
@@ -270,6 +275,13 @@ pub fn program_requirements(source: &str, source_path: &Path) -> Result<ProgramR
                     when: NeededWhen::AtStart,
                 });
                 identity_providers.push(name);
+            }
+            if !identity.providers.is_empty() {
+                variables.push(RequiredVariable {
+                    name: corvid_runtime::sign_in::public_address::PUBLIC_URL_ENV.to_string(),
+                    reader: VariableReader::PublicAddress,
+                    when: NeededWhen::AtStart,
+                });
             }
         }
     }

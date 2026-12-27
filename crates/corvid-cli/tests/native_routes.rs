@@ -797,6 +797,7 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
             ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
             ("CORVID_CSRF_SECRET", secret),
             ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+            ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://127.0.0.1")),
             ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
         ],
     );
@@ -810,6 +811,7 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
         .env("CORVID_SERVE_DATA_DIR", &data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
@@ -954,6 +956,7 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
         ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
         ("CORVID_CSRF_SECRET", std::ffi::OsStr::new(serve_support::CSRF_SECRET)),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://127.0.0.1")),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
     ];
     let (_built_server, built_addr) = start_built_with(dir.path(), &env);
@@ -992,7 +995,7 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
     let (status, location, _, _) = sign_in_request(&built_addr, "GET", "/auth/google/login", &nobody);
     assert_eq!(status, 302);
     let location = location.expect("a redirect to the provider");
-    assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2Flocalhost%2Fauth%2Fgoogle%2Fcallback"), "{location}");
+    assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2F127.0.0.1%2Fauth%2Fgoogle%2Fcallback"), "{location}");
 
     // The page to return to once signed in is kept alike by both servers,
     // in a cookie only the sign-in routes are sent; another site never is.
@@ -1128,6 +1131,7 @@ fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)
         ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
         ("CORVID_CSRF_SECRET", secret),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://localhost")),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
     ];
     built_env.extend(env.iter().map(|(name, value)| (*name, std::ffi::OsStr::new(*value))));
@@ -1143,6 +1147,7 @@ fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://localhost")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     ((ChildGuard(served), format!("127.0.0.1:{port}")), built)

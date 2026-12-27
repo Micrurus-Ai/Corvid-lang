@@ -16,7 +16,7 @@
 
 pub use corvid_runtime::sign_in::context;
 pub mod dev_sign_in;
-pub mod plain_http_here;
+pub use corvid_runtime::sign_in::plain_http_here;
 pub use corvid_runtime::sign_in::pkce;
 pub use corvid_runtime::sign_in::renewal;
 pub mod routes;

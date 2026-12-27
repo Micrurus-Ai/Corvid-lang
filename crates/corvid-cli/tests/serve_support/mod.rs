@@ -260,7 +260,38 @@ impl Progress {
 /// same port, and then requests reach the other test's server; a port the
 /// server bound itself has no such gap.
 pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::process::Child, u16) {
+    let (child, port, _) = serve_on_its_own_port_saying(command);
+    (child, port)
+}
+
+/// What a server has printed on its standard output so far, kept as it is
+/// printed.
+#[derive(Clone, Default)]
+pub struct Said(std::sync::Arc<std::sync::Mutex<String>>);
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.lock().unwrap())
+    }
+}
+
+impl Said {
+    /// Whether the server has printed `text`.
+    pub fn contains(&self, text: &str) -> bool {
+        self.0.lock().unwrap().contains(text)
+    }
+}
+
+/// [`serve_on_its_own_port`], keeping every line the server prints, before
+/// and after it listens.
+pub fn serve_on_its_own_port_saying(command: &mut std::process::Command) -> (std::process::Child, u16, Said) {
     use std::io::BufRead;
+    let said = Said::default();
+    let keep = |line: &str| {
+        let mut text = said.0.lock().unwrap();
+        text.push_str(line);
+        text.push('\n');
+    };
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -270,6 +301,7 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
     let port = loop {
         match lines.next() {
             Some(Ok(line)) => {
+                keep(&line);
                 if let Some(address) = line
                     .strip_prefix("corvid serve: listening on http://")
                     .or_else(|| line.strip_prefix("listening: http://"))
@@ -297,8 +329,15 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
         }
     };
     // Keep reading what serve prints, so a full pipe never blocks it.
-    std::thread::spawn(move || lines.for_each(drop));
-    (child, port)
+    let kept = said.clone();
+    std::thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            let mut text = kept.0.lock().unwrap();
+            text.push_str(&line);
+            text.push('\n');
+        }
+    });
+    (child, port, said)
 }
 
 /// The folder this suite's server builds compile in, so the Rust libraries
@@ -320,8 +359,14 @@ pub fn shared_server_build_folder() -> std::path::PathBuf {
 /// start it with [`serve_on_its_own_port`], which reads either server's
 /// listening line.
 pub fn built_server(dir: &Path) -> std::process::Command {
+    built_server_of(dir, "main.cor")
+}
+
+/// [`built_server`] for a program whose entry is `entry`, relative to `dir`,
+/// such as a web project's `src/main.cor`.
+pub fn built_server_of(dir: &Path, entry: &str) -> std::process::Command {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["build", "main.cor", "--target=server"])
+        .args(["build", entry, "--target=server"])
         .current_dir(dir)
         .env("CORVID_SERVER_BUILD_CACHE", shared_server_build_folder())
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
@@ -333,12 +378,9 @@ pub fn built_server(dir: &Path) -> std::process::Command {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut command =
-        std::process::Command::new(dir.join("target").join("server").join(if cfg!(windows) {
-            "main_server.exe"
-        } else {
-            "main_server"
-        }));
+    let stem = Path::new(entry).file_stem().and_then(|stem| stem.to_str()).expect("an entry file");
+    let binary = format!("{stem}_server{}", if cfg!(windows) { ".exe" } else { "" });
+    let mut command = std::process::Command::new(dir.join("target").join("server").join(binary));
     command.env("CORVID_PORT", "0").current_dir(dir);
     command
 }

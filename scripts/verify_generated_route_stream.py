@@ -60,7 +60,10 @@ def free_port():
 def serve(cli, port, log, state, secret):
     env = dict(os.environ, CORVID_HTTP_ALLOW="api.example.com", NO_PROXY="127.0.0.1",
                CORVID_SERVE_DATA_DIR=str(state), CORVID_CSRF_SECRET=secret,
-               CORVID_OAUTH_GOOGLE_CLIENT_ID="fixture", CORVID_OAUTH_GOOGLE_CLIENT_SECRET="fixture")
+               CORVID_OAUTH_GOOGLE_CLIENT_ID="fixture", CORVID_OAUTH_GOOGLE_CLIENT_SECRET="fixture",
+               # A server with a sign-in provider is told the address people
+               # reach it at; here, where it listens.
+               CORVID_PUBLIC_URL=f"http://127.0.0.1:{port}")
     process = subprocess.Popen(
         [cli, "serve", SDK / "test/route_stream.cor", "--mode", "real", "--listen", f"127.0.0.1:{port}"],
         cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=log)

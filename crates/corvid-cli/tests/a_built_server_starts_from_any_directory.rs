@@ -56,6 +56,7 @@ fn start(project: &Path, cwd: &Path) -> Child {
         .env("CORVID_SERVE_DATA_DIR", cwd.join("state"))
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .current_dir(cwd)
         .stdout(Stdio::piped())

@@ -56,6 +56,7 @@ fn serve_with_slow_model(source: &str, replies: &Value, latency_ms: &Value, seed
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://localhost")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", "mock-1")
             .env("CORVID_TEST_MOCK_LLM", "1")
@@ -660,6 +661,7 @@ fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
                 .env("CORVID_SERVE_DATA_DIR", &data)
                 .env_remove("CORVID_CSRF_SECRET")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+                .env("CORVID_PUBLIC_URL", "http://localhost")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
                 .current_dir(dir.path()),
         )
@@ -687,6 +689,7 @@ fn start_up_list(source: &str) -> String {
         .arg("127.0.0.1:0")
         .env("CORVID_CSRF_SECRET", CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://localhost")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .current_dir(dir.path())
         .stdout(std::process::Stdio::piped())

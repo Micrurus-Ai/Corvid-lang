@@ -33,10 +33,14 @@ def serve(cli, directory, env, port=None, source="src/main.cor", mode=None):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
     address = f"127.0.0.1:{port}"
+    url = "http://" + address
     options = ["--mode", mode] if mode else []
+    # A server with provider sign-in is told the address people reach it
+    # at, and will not take one from a request; here that is where it
+    # listens, unless the caller named another.
+    env = {**env, "CORVID_PUBLIC_URL": env.get("CORVID_PUBLIC_URL") or url}
     process = subprocess.Popen([cli, "serve", source, "--listen", address, *options],
                                cwd=directory, env=env)
-    url = "http://" + address
     try:
         for _ in range(150):
             if process.poll() is not None:

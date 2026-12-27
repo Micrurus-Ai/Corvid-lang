@@ -106,9 +106,22 @@ const SECRETS: [(&str, &str); 3] = [
     ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
 ];
 
+/// A port nothing listens on. The server's public address names it, since
+/// a live page's socket is opened from that origin and no other.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
 fn start_served(dir: &Path) -> (Guard, u16) {
+    let port = free_port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
-    command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir).env("CORVID_SERVE_DATA_DIR", dir.join("state")).envs(SECRETS).stderr(Stdio::inherit());
+    command
+        .args(["serve", "main.cor", "--listen", &format!("127.0.0.1:{port}")])
+        .current_dir(dir)
+        .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
+        .env("CORVID_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
+        .envs(SECRETS)
+        .stderr(Stdio::inherit());
     let (child, port) = serve_support::serve_on_its_own_port(&mut command);
     (Guard(child), port)
 }
@@ -119,8 +132,10 @@ fn server_binary(dir: &Path) -> PathBuf {
 
 fn start_built(dir: &Path) -> (Guard, u16) {
     corvid(dir, &["build", "main.cor", "--target=server"]);
+    let port = free_port();
     let mut command = Command::new(server_binary(dir));
-    command.env("CORVID_PORT", "0")
+    command.env("CORVID_PORT", port.to_string())
+        .env("CORVID_PUBLIC_URL", format!("http://127.0.0.1:{port}"))
         .env("CORVID_SERVE_DATA_DIR", dir.join("state"))
         .envs(SECRETS)
         .current_dir(dir)

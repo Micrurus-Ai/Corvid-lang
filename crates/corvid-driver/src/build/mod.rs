@@ -44,7 +44,7 @@ use server_render::{
 /// generator's and is named as one.
 fn native_build_failure(error: corvid_codegen_cl::CodegenError) -> anyhow::Error {
     match error.kind {
-        corvid_codegen_cl::CodegenErrorKind::NoEntryAgent(_) => anyhow::anyhow!("{error}"),
+        corvid_codegen_cl::CodegenErrorKind::NoEntryAgent(_) => crate::refused::refused(error.to_string()),
         _ => anyhow::anyhow!("native codegen failed: {error}"),
     }
 }
@@ -209,7 +209,7 @@ fn build_native_entry(
             };
             if product == NativeProduct::Entry {
                 if let Some(no_entry) = ir.no_entry_agent_sentence(Some(source_path), corvid_ir::StartedBy::Build) {
-                    anyhow::bail!(no_entry);
+                    return Err(crate::refused::refused(no_entry));
                 }
             }
             if product == NativeProduct::ServerEntry && !serves_routes {
@@ -509,17 +509,17 @@ pub fn build_target_to_disk(
             let python = match target {
                 // A library carrying its own Python is not built yet: refused
                 // by name, never placed where the library would not look.
-                BuildTarget::Cdylib if config.as_ref().is_some_and(|config| config.python.bundle.is_some()) && frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => anyhow::bail!(
+                BuildTarget::Cdylib if config.as_ref().is_some_and(|config| config.python.bundle.is_some()) && frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => return Err(crate::refused::refused(format!(
                     "`{}` imports Python and its `corvid.toml` declares `[python] bundle`, and a library cannot carry its own Python yet. \
                      Declare the Python it opens with `[python] library` instead, or build a program or a server, which can carry it",
                     source_path.display()
-                ),
+                ))),
                 BuildTarget::Cdylib => python_beside::PythonBuild::of(source_path, &frontend.ir, config.as_ref(), None, python_beside::installed_plugin)?,
-                BuildTarget::Staticlib if frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => anyhow::bail!(
+                BuildTarget::Staticlib if frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => return Err(crate::refused::refused(format!(
                     "`{}` imports Python, and a static library cannot call Python yet: it has no file of its own to keep its Python \
                      files and plugin beside. Build it with `--target cdylib`",
                     source_path.display()
-                ),
+                ))),
                 _ => None,
             };
             let catalog_descriptor = if matches!(target, BuildTarget::Cdylib) {
@@ -869,11 +869,11 @@ pub fn build_server_to_disk_with(
             for script in &project.scripts {
                 let route = format!("/target/wasm/{}", script.name);
                 if answers(&route) {
-                    anyhow::bail!("{}", crate::project_event_scripts::asset_route_taken(&route));
+                    return Err(crate::refused::refused(crate::project_event_scripts::asset_route_taken(&route)));
                 }
                 let copy = assets.join(script.name);
                 std::fs::write(&copy, &script.bytes)?;
-                scripts.push((script.name, script.mime, server_render::ServedBytes::File(copy.canonicalize()?)));
+                scripts.push((script.name, script.mime, server_render::ServedBytes::File(copy.canonicalize()?, corvid_runtime::asset_tag::digest(&script.bytes))));
             }
             let tag = |name: &str| project.bytes(name).map_or(String::new(), |bytes| corvid_runtime::page_forms::script_tag(name, bytes));
             server_render::ServedEventScripts { scripts, events_tag: tag("events.js"), quantity_tag: tag("events.quantity.js") }
@@ -885,12 +885,35 @@ pub fn build_server_to_disk_with(
             quantity_tag: String::new(),
         },
     };
+    // The script a page that streams loads is served at its own address,
+    // which a route cannot take, as `corvid serve` refuses it.
+    if answers(corvid_runtime::page_stream::SCRIPT_PATH) {
+        anyhow::bail!("route path `{}` is reserved for the browser streaming module", corvid_runtime::page_stream::SCRIPT_PATH);
+    }
+    // The project's public assets, chosen by the rule `corvid serve` follows
+    // (`corvid_runtime::web_assets`), embedded in the server from a copy
+    // beside its source.
+    let mut assets = Vec::new();
+    if let Some(root) = corvid_runtime::web_assets::project_root(source_path) {
+        let public = server_dir.join("public");
+        for (name, mime) in corvid_runtime::web_assets::list(root)? {
+            let route = format!("/assets/{name}");
+            if answers(&route) {
+                anyhow::bail!("GET {route} is already declared and cannot serve a public asset");
+            }
+            let bytes = std::fs::read(root.join("assets").join(&name))?;
+            std::fs::create_dir_all(&public)?;
+            let copy = public.join(&name);
+            std::fs::write(&copy, &bytes)?;
+            assets.push((name, mime, server_render::ServedBytes::File(copy.canonicalize()?, corvid_runtime::asset_tag::digest(&bytes))));
+        }
+    }
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
     let handler_digest = file_sha256(&handler_path)?;
     let handler_file = HandlerFile { beside: &handler_beside, digest: &handler_digest };
-    std::fs::write(&source_rs, render_axum_server_source(&handler_file, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref()))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_file, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

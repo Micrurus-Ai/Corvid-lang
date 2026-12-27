@@ -94,10 +94,34 @@ pub(super) struct ServedEventScripts {
 }
 
 /// A script's bytes: text Corvid ships, or a file the build copied beside
-/// the server's source, which the server embeds.
+/// the server's source, which the server embeds, with its tag.
 pub(super) enum ServedBytes {
     Text(&'static str),
-    File(std::path::PathBuf),
+    File(std::path::PathBuf, String),
+}
+
+/// A route that sends a fixed file by `corvid_runtime::asset_cache`'s rule,
+/// as `corvid serve` sends it: with its tag, `304` for a copy the browser
+/// holds, and how long it may be kept. A `versioned` file is one under
+/// `/target/wasm/`, which a page asks for at its tag. The tag is computed
+/// here, at build time, from the bytes the server embeds.
+pub(super) fn fixed_file_route(path: &str, mime: &str, bytes: &ServedBytes, versioned: bool) -> String {
+    let (digest, body) = match bytes {
+        ServedBytes::Text(text) => (corvid_runtime::asset_tag::digest(text.as_bytes()), format!("{text:?}.as_bytes()")),
+        ServedBytes::File(file, digest) => (digest.clone(), format!("&include_bytes!({:?})[..]", file.display().to_string())),
+    };
+    format!(
+        "\n        .route({path:?}, get(|axum::extract::RawQuery(query): axum::extract::RawQuery, headers: axum::http::HeaderMap| async move {{ fixed_file(query, &headers, {digest:?}, {versioned}, {mime:?}, {body}) }}))"
+    )
+}
+
+/// [`fixed_file_route`] for text made while building, such as a script
+/// written from the program's contract.
+pub(super) fn fixed_text_route(path: &str, mime: &str, text: &str, versioned: bool) -> String {
+    let digest = corvid_runtime::asset_tag::digest(text.as_bytes());
+    format!(
+        "\n        .route({path:?}, get(|axum::extract::RawQuery(query): axum::extract::RawQuery, headers: axum::http::HeaderMap| async move {{ fixed_file(query, &headers, {digest:?}, {versioned}, {mime:?}, {text:?}.as_bytes()) }}))"
+    )
 }
 
 /// The route runner a server launches: where it is from the server's own
@@ -121,6 +145,7 @@ pub(super) fn render_axum_server_source(
     contract_asked: &str,
     events: &ServedEventScripts,
     live: Option<&super::live_socket_render::LiveSocket>,
+    assets: &[(String, &'static str, ServedBytes)],
 ) -> String {
     // A program with a `live` route: its socket, the live client's
     // modules, the listening runner, and the commits route runners report
@@ -160,10 +185,8 @@ pub(super) fn render_axum_server_source(
     // The script that sends a page's forms: the bytes `corvid serve` sends
     // (`crate::forms_script`), at the same address, with the tag a page
     // loads it by, which the route runner attaches by the same rule.
-    let forms_script_path = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_PATH);
     let forms_script_tag_env = format!("{:?}", corvid_runtime::page_forms::FORMS_SCRIPT_TAG_ENV);
     let forms_script_tag = format!("{:?}", corvid_runtime::page_forms::script_tag(corvid_runtime::page_forms::FORMS_SCRIPT_NAME, forms_script.as_bytes()));
-    let forms_script = format!("{forms_script:?}");
     let openapi = format!("{openapi:?}");
     let contract_asked = format!("{contract_asked:?}");
     let contract_check_env = format!("{:?}", corvid_runtime::ffi_bridge::CONTRACT_CHECK_ENV);
@@ -171,13 +194,7 @@ pub(super) fn render_axum_server_source(
     // fails the whole script when one is missing.
     let forms_imports_routes: String = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS
         .iter()
-        .map(|(name, module)| {
-            format!(
-                "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {:?}).into_response() }}))",
-                format!("/target/wasm/{name}"),
-                module
-            )
-        })
+        .map(|(name, module)| fixed_file_route(&format!("/target/wasm/{name}"), "text/javascript; charset=utf-8", &ServedBytes::Text(module), true))
         .collect();
     let handler = handler_file.beside.to_string_lossy().replace('\\', "\\\\");
     let handler_digest = format!("{:?}", handler_file.digest);
@@ -254,20 +271,13 @@ pub(super) fn render_axum_server_source(
     let keep_line = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_LINE);
     let keep_answer_env = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_ANSWER_ENV);
     let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
+    let server_listen_env = format!("{:?}", corvid_runtime::sign_in::plain_http_here::SERVER_LISTEN_ENV);
     let sign_in_route_count = corvid_runtime::sign_in::ROUTES.len();
     let sign_in_routes = corvid_runtime::sign_in::ROUTES
         .iter()
         .map(|(path, name, methods)| format!("({path:?}, {name:?}, &{methods:?})"))
         .collect::<Vec<_>>()
         .join(", ");
-    // Corvid's look for a page, sent at the address every built-in page links.
-    let look_path = format!("{:?}", corvid_runtime::page_look::LOOK_PATH);
-    let look_css = format!("{:?}", corvid_runtime::page_look::LOOK_CSS);
-    // The app's icon, at the addresses `corvid serve` sends it at; the
-    // program answers `/favicon.ico` itself when it declares that route.
-    let icon_path = format!("{:?}", corvid_runtime::page_icon::ICON_PATH);
-    let icon_svg = format!("{:?}", corvid_runtime::page_icon::ICON_SVG);
-    let icon_type = format!("{:?}", corvid_runtime::page_icon::ICON_TYPE);
     // The fixed scripts a page loads (`corvid_runtime::page_scripts`): the
     // list, and the bytes, `corvid serve` sends, each at its own address.
     let fixed_scripts = corvid_runtime::page_scripts::served_by(|path| {
@@ -283,27 +293,32 @@ pub(super) fn render_axum_server_source(
     let events_script_route: String = events
         .scripts
         .iter()
-        .map(|(name, mime, bytes)| {
-            let body = match bytes {
-                ServedBytes::Text(text) => format!("{text:?}"),
-                ServedBytes::File(path) => format!("&include_bytes!({:?})[..]", path.display().to_string()),
-            };
-            format!("\n        .route(\"/target/wasm/{name}\", get(|| async {{ ([(axum::http::header::CONTENT_TYPE, {mime:?})], {body}).into_response() }}))")
-        })
+        .map(|(name, mime, bytes)| fixed_file_route(&format!("/target/wasm/{name}"), mime, bytes, true))
         .collect();
     let fixed_script_routes: String = fixed_scripts
         .iter()
-        .map(|script| format!(
-            "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, \"text/javascript; charset=utf-8\")], {:?}).into_response() }}))",
-            script.path(),
-            script.body
-        ))
+        .map(|script| fixed_file_route(&script.path(), "text/javascript; charset=utf-8", &ServedBytes::Text(script.body), true))
         .collect();
     let favicon_route = if declares_favicon {
         String::new()
     } else {
-        format!("\n        .route({:?}, get(page_icon))", corvid_runtime::page_icon::FAVICON_PATH)
+        fixed_file_route(corvid_runtime::page_icon::FAVICON_PATH, corvid_runtime::page_icon::ICON_TYPE, &ServedBytes::Text(corvid_runtime::page_icon::ICON_SVG), false)
     };
+    // Corvid's look, its icon and the forms script, at their addresses
+    // under `/target/wasm/`, by the rule `corvid serve` sends them by.
+    let look_route = fixed_file_route(corvid_runtime::page_look::LOOK_PATH, "text/css; charset=utf-8", &ServedBytes::Text(corvid_runtime::page_look::LOOK_CSS), true);
+    let icon_route = fixed_file_route(corvid_runtime::page_icon::ICON_PATH, corvid_runtime::page_icon::ICON_TYPE, &ServedBytes::Text(corvid_runtime::page_icon::ICON_SVG), true);
+    let forms_route = fixed_text_route(corvid_runtime::page_forms::FORMS_SCRIPT_PATH, "text/javascript; charset=utf-8", forms_script, true);
+    // The project's public assets, embedded by the build, and the script a
+    // page that streams loads, as `corvid serve` sends each.
+    let asset_routes: String = assets.iter().map(|(name, mime, bytes)| fixed_file_route(&format!("/assets/{name}"), mime, bytes, false)).collect();
+    let stream_route = format!(
+        "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, {:?})], {:?}).into_response() }}))",
+        corvid_runtime::page_stream::SCRIPT_PATH,
+        corvid_runtime::page_stream::SCRIPT_TYPE,
+        corvid_runtime::page_stream::SCRIPT
+    );
+    let asset_cache_source = corvid_runtime::ASSET_CACHE_SOURCE;
     let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
     // Whether any entry waits for approval, and how its runner is asked
     // to answer the approvals (`corvid_runtime::ffi_bridge::APPROVALS_ENV`).
@@ -443,6 +458,17 @@ const RUN_ACTION_EXIT: i32 = {run_action_exit};
 const RUN_LINE: &str = {run_line};
 // How this server tells its runners it was started with `--dev-sign-in`.
 const DEV_SIGN_IN_ENV: &str = {dev_sign_in_env};
+/// Where every runner reads the address this server was told to listen on
+/// (`corvid_runtime::sign_in::plain_http_here`).
+const SERVER_LISTEN_ENV: &str = {server_listen_env};
+
+/// The address this server is told to listen on, as `CORVID_HOST` and
+/// `CORVID_PORT` give it.
+fn listen_address() -> String {{
+    let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
+    format!("{{host}}:{{port}}")
+}}
 // The start of the route runner's line on standard error that says its
 // answer is complete, with the answer's length.
 const ANSWER_LINE: &str = {answer_line};
@@ -469,20 +495,6 @@ const RETURNED_ERROR_LINE: &str = {returned_error_line};
 // keep it.
 const KEEP_LINE: &str = {keep_line};
 const KEEP_ANSWER_ENV: &str = {keep_answer_env};
-// Corvid's look for a page: where every built-in page links it, and the
-// stylesheet (`corvid_runtime::page_look`).
-const LOOK_PATH: &str = {look_path};
-const LOOK_CSS: &str = {look_css};
-// The app's icon (`corvid_runtime::page_icon`): where every page links it,
-// the mark, and its media type.
-const ICON_PATH: &str = {icon_path};
-const ICON_SVG: &str = {icon_svg};
-const ICON_TYPE: &str = {icon_type};
-// The script that sends a page's forms (`corvid_runtime::page_forms`): where
-// it is served, its bytes, and the tag the route runner attaches, passed in
-// the variable it reads.
-const FORMS_SCRIPT_PATH: &str = {forms_script_path};
-const FORMS_SCRIPT: &str = {forms_script};
 /// The program's OpenAPI 3.1 document, made by `corvid_abi::openapi::emit_openapi`
 /// from its contract, the document `corvid serve` serves.
 const OPENAPI_JSON: &str = {openapi};
@@ -606,6 +618,10 @@ fn main() {{
     }} else {{
         std::env::remove_var(DEV_SIGN_IN_ENV);
     }}
+    // Every runner decides the session cookie's `Secure` mark from the
+    // address this server listens on, by `corvid serve`'s rule; a value
+    // left in the environment never decides it.
+    std::env::set_var(SERVER_LISTEN_ENV, listen_address());
     // A refusal at start is said in plain words, never as a debug value.
     // What is kept is settled before any thread starts, so every runner
     // inherits it.
@@ -784,8 +800,6 @@ fn print_start_lines() {{
 }}
 
 async fn serve() -> std::io::Result<()> {{
-    let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
     check_webhooks()?;
@@ -793,7 +807,7 @@ async fn serve() -> std::io::Result<()> {{
     check_kept_uploads()?;
     price_contract()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
-    let address = format!("{{host}}:{{port}}");
+    let address = listen_address();
     let listener = TcpListener::bind(&address)
         .await
         .map_err(|error| std::io::Error::new(error.kind(), format!("bind {{address}}: {{error}}")))?;
@@ -819,11 +833,8 @@ async fn serve() -> std::io::Result<()> {{
         .route("/readyz", get(readyz))
         .route("/metrics", get(metrics))
         .route("/__ops", get(ops_show))
-        .route(LOOK_PATH, get(page_look))
-        .route(ICON_PATH, get(page_icon))
-        .route(FORMS_SCRIPT_PATH, get(forms_script))
         .route("/openapi.json", get(openapi_document))
-        .route("/.well-known/corvid", get(contract_document)){forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{live_routes}{runs_routes}
+        .route("/.well-known/corvid", get(contract_document)){look_route}{icon_route}{forms_route}{forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{asset_routes}{stream_route}{live_routes}{runs_routes}
         .fallback(handle_app)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
@@ -835,6 +846,9 @@ async fn serve() -> std::io::Result<()> {{
     let stop_signals = stop_signals();
     println!("listening: http://{{addr}}");
     print_start_lines();
+    for line in SIGN_IN_NOTES.get().into_iter().flatten() {{
+        println!("{{line}}");
+    }}
     if let Some(line) = dev_sign_in {{
         println!("{{line}}");
     }}
@@ -875,19 +889,18 @@ fn dev_sign_in_check(listen: &str, bound: &str) -> std::io::Result<Option<String
     Ok((!said.is_empty()).then(|| format!("corvid server: {{said}}")))
 }}
 
-/// Corvid's look, which every page this server makes itself links.
-async fn page_look() -> Response {{
-    ([(axum::http::header::CONTENT_TYPE, "text/css; charset=utf-8")], LOOK_CSS).into_response()
-}}
-
-/// The app's icon, which every page links unless it names its own.
-async fn page_icon() -> Response {{
-    ([(axum::http::header::CONTENT_TYPE, ICON_TYPE), (axum::http::header::CACHE_CONTROL, "no-cache")], ICON_SVG).into_response()
-}}
-
-/// The script that sends a page's forms, which a page with a form loads.
-async fn forms_script() -> Response {{
-    ([(axum::http::header::CONTENT_TYPE, "text/javascript; charset=utf-8")], FORMS_SCRIPT).into_response()
+/// A fixed file, answered by `corvid serve`'s rule (`asset_cache`): its
+/// tag, `304` for a copy the browser holds, and how long it may be kept.
+fn fixed_file(query: Option<String>, headers: &axum::http::HeaderMap, digest: &str, versioned: bool, mime: &'static str, body: &'static [u8]) -> Response {{
+    let held: Vec<&str> = headers.get_all(axum::http::header::IF_NONE_MATCH).iter().filter_map(|value| value.to_str().ok()).collect();
+    let answer = asset_cache::answer(digest, versioned, query.as_deref(), &held);
+    let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut response = if answer.sends_body {{ (status, [(axum::http::header::CONTENT_TYPE, mime)], body).into_response() }} else {{ status.into_response() }};
+    if let Some(etag) = answer.etag.and_then(|etag| HeaderValue::from_str(&etag).ok()) {{
+        response.headers_mut().insert(axum::http::header::ETAG, etag);
+    }}
+    response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(answer.cache_control));
+    response
 }}
 
 /// `GET /openapi.json`: the program's API, described as `corvid serve`
@@ -2497,6 +2510,10 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
     response
 }}
 
+/// What the runner said of how people are signed in here, to say once the
+/// server listens.
+static SIGN_IN_NOTES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
 /// Whether this deployment can sign people in: the runner builds the
 /// sign-in context as it will for each request, with each provider's
 /// credentials from the environment, so a missing one stops the server
@@ -2510,6 +2527,13 @@ fn sign_in_problems() -> Vec<String> {{
         Err(error) => return vec![format!("this server cannot sign people in: its handlers did not start: {{error}}")],
     }};
     if out.status.success() {{
+        // What the runner says of how people are signed in here, such as a
+        // session cookie left unmarked over plain HTTP, as `corvid serve`
+        // says it.
+        // It is said once the server listens, after the line that says
+        // where, as `corvid serve` says it.
+        let lines = String::from_utf8_lossy(&out.stdout).lines().filter(|line| !line.trim().is_empty()).map(|line| format!("corvid server: {{line}}")).collect();
+        let _ = SIGN_IN_NOTES.set(lines);
         return Vec::new();
     }}
     let said = String::from_utf8_lossy(&out.stderr);
@@ -2789,6 +2813,12 @@ fn match_route(path: &str) -> Vec<(usize, String)> {{
 #[allow(dead_code)]
 mod route_path {{
 {route_path_source}
+}}
+
+/// How a fixed file is answered: `corvid serve`'s own rule, written here
+/// from `corvid_runtime::asset_cache` when the server is built.
+mod asset_cache {{
+{asset_cache_source}
 }}
 
 enum HandlerError {{

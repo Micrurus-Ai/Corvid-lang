@@ -247,3 +247,23 @@ schedule "0 8 * * *" zone "America/New_York" -> daily_brief("u1") uses send_emai
             "{err:#}"
         );
     }
+
+    /// A table whose column holds a choice imported from another file is
+    /// served by a built server's route runner. Tester 3's club program (in
+    /// `testdata/a_column_of_an_imported_choice`, with its Python left
+    /// out) was refused: "table `Book`'s column `genre` holds a `Grounded`
+    /// value, whose sources native code does not store yet". It holds no
+    /// `Grounded` anywhere. The native check judged the program before the
+    /// rewrites code generation makes, and fails here on the commit before
+    /// it came to judge the program code generation lowers (#1453), which
+    /// fixed it. Readiness 691.
+    #[test]
+    fn a_column_of_an_imported_choice_is_served_by_native_code() {
+        let program = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/build/testdata/a_column_of_an_imported_choice");
+        let main = program.join("main.cor");
+        let source = std::fs::read_to_string(&main).unwrap();
+        let ir = crate::compile_to_ir_with_config_at_path(&source, &main, None).unwrap_or_else(|d| panic!("compile: {d:?}"));
+        if let Err(refusal) = crate::native_ability::native_refusal_for_route_runner(&ir, false) {
+            panic!("a built server refused the program: {}", refusal.describe(&ir, &main, &source));
+        }
+    }

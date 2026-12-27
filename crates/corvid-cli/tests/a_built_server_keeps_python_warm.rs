@@ -189,6 +189,7 @@ fn a_durable_run_shares_the_routes_python_on_both_servers() {
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
         let (mut server, port) = serve_support::serve_on_its_own_port(&mut command);
 

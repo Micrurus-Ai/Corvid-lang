@@ -151,6 +151,7 @@ async fn serve_app(program: &str) -> (Arc<Provider>, Served, Vec<(String, String
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", model)
             .env("CORVID_TEST_TRACE_DIR", dir.path().join("traces"))
