@@ -128,6 +128,14 @@ table { border-collapse: collapse; margin: 0 0 1.5rem; width: 100%; }
 caption { color: var(--soft); font-size: .8125rem; padding-bottom: .5rem; text-align: start; }
 th, td { border-bottom: 1px solid var(--hair); padding: .625rem .75rem .625rem 0; text-align: start; vertical-align: top; }
 th { color: var(--faint); font-size: .75rem; font-weight: 500; }
+/* A table is drawn in a region of its own (`ui.table`), which scrolls
+   sideways when the table is wider than the page: the page itself never
+   does. A button in a cell keeps its words on one line, since the table
+   may be as wide as it needs. */
+[data-corvid-table] { margin: 0 0 1.5rem; overflow-x: auto; }
+[data-corvid-table] > table { margin: 0; }
+[data-corvid-table]:focus-visible { outline-offset: -2px; }
+td button, th button { white-space: nowrap; }
 
 /* A tag says what kind of thing something is, in one of five quiet tones. */
 [data-corvid-tag] { background: var(--wash); border-radius: 999px; color: var(--soft); display: inline-block; font-size: .6875rem; font-weight: 600; letter-spacing: .01em; line-height: 1; padding: .3125rem .5625rem; white-space: nowrap; }

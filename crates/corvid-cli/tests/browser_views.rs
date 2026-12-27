@@ -286,8 +286,8 @@ test renders_native_table_in_order:
     guide = [ui.link("A & B", "/guide"), ui.inline_text("<ready>")]
     notes = [ui.inline_text("Notes"), ui.inline_text("Draft")]
     table = ui.table("Books <today>", ["Title & author", "Status"], [guide, notes])
-    assert table.html == "<table><caption>Books &lt;today&gt;</caption><thead><tr><th scope=\"col\">Title &amp; author</th><th scope=\"col\">Status</th></tr></thead><tbody><tr><td><a href=\"/guide\" tabindex=\"0\">A &amp; B</a></td><td>&lt;ready&gt;</td></tr><tr><td>Notes</td><td>Draft</td></tr></tbody></table>"
-    assert ui.table("Queue", ["Title"], []).html == "<table><caption>Queue</caption><thead><tr><th scope=\"col\">Title</th></tr></thead><tbody></tbody></table>"
+    assert table.html == "<div role=\"region\" aria-label=\"Books &lt;today&gt;\" tabindex=\"0\" data-corvid-table><table><caption>Books &lt;today&gt;</caption><thead><tr><th scope=\"col\">Title &amp; author</th><th scope=\"col\">Status</th></tr></thead><tbody><tr><td><a href=\"/guide\" tabindex=\"0\">A &amp; B</a></td><td>&lt;ready&gt;</td></tr><tr><td>Notes</td><td>Draft</td></tr></tbody></table></div>"
+    assert ui.table("Queue", ["Title"], []).html == "<div role=\"region\" aria-label=\"Queue\" tabindex=\"0\" data-corvid-table><table><caption>Queue</caption><thead><tr><th scope=\"col\">Title</th></tr></thead><tbody></tbody></table></div>"
 
 test first_cell_labels_each_nonempty_row:
     stop = ui.inline_text("Bridge & park")
