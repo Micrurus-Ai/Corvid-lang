@@ -158,6 +158,18 @@ pub(crate) fn cmd_serve(
         return Ok(1);
     }
 
+    // A setting that promised a protection it never gave is refused by
+    // name, as a built server refuses it: starting without a word would
+    // leave its operator believing the server is guarded.
+    let retired = corvid_runtime::retired_settings::set_in_environment();
+    if !retired.is_empty() {
+        eprintln!("error: {}", corvid_runtime::retired_settings::CANNOT_START);
+        for line in retired {
+            eprintln!("  {line}");
+        }
+        return Ok(1);
+    }
+
     // Slice 52f: durable persistence is OPT-IN via an explicit data
     // directory (`CORVID_SERVE_DATA_DIR`). When set, the approval queue,
     // sessions, and external identities persist there and survive a

@@ -5,7 +5,14 @@
  * Decimal key finds `1.0` and `1.00` as one key, as `==` and the interpreter's
  * map do. An Int or Bool key is held in its slot as its value, as an Int value
  * is: the key kind alone says so, and such a key is never retained, released
- * or traced. */
+ * or traced.
+ *
+ * A map of more than a few entries also keeps an index beside them: an
+ * open-addressed table of entry positions, found by the key's hash
+ * (`corvid_map_key_hash`), so a lookup takes one probe on average instead
+ * of a pass over every entry. The entries alone keep the map's order; the
+ * index only says where an entry is, and is rebuilt when an entry leaves
+ * and the rest move up. */
 #include "list_layout.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -27,6 +34,11 @@ extern void corvid_retain(void*);
 extern long long corvid_string_eq(void*, void*);
 /* The runtime's by-value comparison for a non-String key kind. */
 extern int64_t corvid_map_keys_equal(int64_t kind, void* a, void* b);
+/* A key's hash, agreeing with the comparison above, seeded per process. */
+extern uint64_t corvid_map_key_hash(int64_t kind, void* key);
+
+/* Below this many entries a pass over them is as quick as the index. */
+#define CORVID_MAP_INDEX_FROM 8
 
 /* `EqualityLayout::Int` and `Bool`: keys held as their value. */
 #define CORVID_KEY_INT 0
@@ -43,11 +55,18 @@ typedef struct {
     void* slots[];
 } map_slots;
 
+/* `entries` stays the first field: native code reads a map's length
+ * through it. */
 typedef struct {
     map_slots* entries;
     int64_t capacity;
     int64_t owns_values;
     int64_t key_kind;
+    /* Entry position + 1 for each used slot, 0 for an empty one; NULL
+     * while the map is small. `index_size` is a power of two, at least
+     * twice the entries. */
+    int64_t* index;
+    int64_t index_size;
 } ordered_map;
 
 /* The comparison layout of this map's keys. */
@@ -91,7 +110,9 @@ static void trace_values(void* payload, void (*mark)(void*, void*), void* ctx) {
 }
 
 static void destroy_map(void* payload) {
-    corvid_release(((ordered_map*)payload)->entries);
+    ordered_map* map = payload;
+    free(map->index);
+    corvid_release(map->entries);
 }
 
 static void trace_map(void* payload, void (*mark)(void*, void*), void* ctx) {
@@ -130,6 +151,8 @@ ordered_map* corvid_ordered_map_new_keyed(int64_t capacity, int64_t owns_values,
     map->owns_values = owns_values;
     map->capacity = capacity;
     map->key_kind = key_kind;
+    map->index = NULL;
+    map->index_size = 0;
     return map;
 }
 
@@ -143,15 +166,51 @@ ordered_map* corvid_ordered_map_new(int64_t capacity) {
     return corvid_ordered_map_new_typed(capacity, 1);
 }
 
+static int same_key(const ordered_map* map, void* stored, void* key) {
+    return unboxed_keys(map->key_kind) ? stored == key
+        : map->key_kind == CORVID_KEY_STRING ? corvid_string_eq(stored, key) != 0
+        : corvid_map_keys_equal(map->key_kind, stored, key) != 0;
+}
+
+/* Put entry `at` in the index, which has room. */
+static void index_place(ordered_map* map, int64_t at) {
+    uint64_t mask = (uint64_t)map->index_size - 1;
+    uint64_t probe = corvid_map_key_hash(map->key_kind, map->entries->slots[2 * at]) & mask;
+    while (map->index[probe]) probe = (probe + 1) & mask;
+    map->index[probe] = at + 1;
+}
+
+/* Make the index again from the entries, or drop it for a small map. */
+static void index_rebuild(ordered_map* map) {
+    free(map->index);
+    map->index = NULL;
+    map->index_size = 0;
+    int64_t count = map->entries->count;
+    if (count < CORVID_MAP_INDEX_FROM) return;
+    int64_t size = 16;
+    while (size < count * 2) {
+        if (size > INT64_MAX / 4) abort();
+        size *= 2;
+    }
+    map->index = calloc((size_t)size, sizeof(int64_t));
+    if (!map->index) abort();
+    map->index_size = size;
+    for (int64_t i = 0; i < count; ++i) index_place(map, i);
+}
+
 /* Return the slot address so absence is distinct from a zero-valued slot. */
 void* corvid_ordered_map_find(ordered_map* map, void* key) {
     map_slots* entries = map->entries;
+    if (map->index) {
+        uint64_t mask = (uint64_t)map->index_size - 1;
+        uint64_t probe = corvid_map_key_hash(map->key_kind, key) & mask;
+        for (int64_t at; (at = map->index[probe]); probe = (probe + 1) & mask) {
+            if (same_key(map, entries->slots[(at - 1) * 2], key)) return &entries->slots[(at - 1) * 2 + 1];
+        }
+        return NULL;
+    }
     for (int64_t i = 0; i < entries->count; ++i) {
-        void* stored = entries->slots[i * 2];
-        int64_t same = unboxed_keys(map->key_kind) ? stored == key
-            : map->key_kind == CORVID_KEY_STRING ? corvid_string_eq(stored, key)
-            : corvid_map_keys_equal(map->key_kind, stored, key);
-        if (same) return &entries->slots[i * 2 + 1];
+        if (same_key(map, entries->slots[i * 2], key)) return &entries->slots[i * 2 + 1];
     }
     return NULL;
 }
@@ -196,6 +255,8 @@ void corvid_ordered_map_set(ordered_map* map, void* key, void* value) {
     int64_t i = entries->count++ * 2;
     entries->slots[i] = key;
     entries->slots[i + 1] = value;
+    if (map->index && entries->count * 2 <= map->index_size) index_place(map, entries->count - 1);
+    else if (entries->count >= CORVID_MAP_INDEX_FROM) index_rebuild(map);
 }
 
 /* `map.remove(key)`, once `corvid_ordered_map_find` found the entry whose
@@ -208,6 +269,10 @@ void corvid_ordered_map_remove_at(ordered_map* map, void** value_slot) {
     if (!unboxed_keys(map->key_kind)) corvid_release(entries->slots[2 * at]);
     memmove(&entries->slots[2 * at], &entries->slots[2 * at + 2], (size_t)(entries->count - at - 1) * 16);
     entries->count--;
+    /* The entries after it moved up one place, so every position the
+     * index holds past it is out of date. Removing is already a pass over
+     * those entries. */
+    if (map->index) index_rebuild(map);
 }
 
 /* Snapshot into the normal native List<T> layout, retaining heap elements. */

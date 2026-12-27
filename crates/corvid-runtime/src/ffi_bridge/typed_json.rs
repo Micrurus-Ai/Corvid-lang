@@ -579,6 +579,50 @@ pub unsafe extern "C" fn corvid_runtime_call(
             return RESULT_TAG_OK;
         }
     };
+    unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload) }
+}
+
+/// Writes `Ok(object)` of the plan's root type, a `Result` whose `Ok`
+/// holds a reference the runtime built (`db_open`'s handle), to `payload`.
+/// The `Result` takes over the object's one reference.
+///
+/// # Safety
+/// As for [`corvid_runtime_call`]'s `plan`, `plan_len`, `typeinfos` and
+/// `payload`; `object` must be a live native object of the root's `Ok`
+/// type, with one reference.
+pub(super) unsafe fn write_ok_object(
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    object: *mut c_void,
+    payload: *mut i64,
+) -> i64 {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let mut builder = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
+    let written = builder.result(&plan.root, RESULT_TAG_OK, Slot::reference(object));
+    unsafe { payload.write(written.bits) };
+    RESULT_TAG_OK
+}
+
+/// Decodes a runtime-owned call's answer into the declared return type,
+/// the plan's root, and writes the native value to `payload`: the end of
+/// [`corvid_runtime_call`], shared with `std:db`'s native calls. An answer
+/// that does not fit is a connector's failure value where it declares one,
+/// and otherwise an unusable reply, worded as the interpreter words it.
+///
+/// # Safety
+/// As for [`corvid_runtime_call`]'s `plan`, `plan_len`, `typeinfos` and
+/// `payload`.
+pub(super) unsafe fn write_answer(
+    runtime: &crate::Runtime,
+    name: &str,
+    answer: J,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    payload: *mut i64,
+) -> i64 {
+    let name = name.to_string();
     let plan = unsafe { cached_plan(plan, plan_len) };
     let types_by_id = plan.types_by_id();
     let accepts_secrets = crate::runtime::is_stdlib_secret_value_tool(&name);
