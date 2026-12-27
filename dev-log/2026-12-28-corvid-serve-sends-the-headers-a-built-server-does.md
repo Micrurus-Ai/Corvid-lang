@@ -19,8 +19,9 @@
 **Seen failing first.** `the_two_servers_send_the_same_headers`, run with `corvid serve` as it was: `corvid serve and the built server differ on 17 of 17 answers`, 1 failed in 520.57s. `corvid serve` sent no `x-corvid-request-id`, no `cache-control: private, no-store` on a signed-in answer, no `content-encoding` or `vary: accept-encoding`, and no `location` on the "Sent for approval" page.
 
 **Found on the way.**
-- A built server leaves `x-corvid-request-id` off its fixed files and its contract (an asset, the page script, `/.well-known/corvid`), against rule 3. `corvid serve` sends it on every answer. The comparison leaves the id out for those six rows, in a named list to empty when the built server is changed. Reported to the native session.
-- A built server still marks private by list as well as by the rule (`run_receipts_template.rs`, and `private: true` for approvals, delegations, the feed and the assistant). The comparison found no difference from it on a `401` with no sign-in.
+- A built server left `x-corvid-request-id` off its fixed files and its contract (an asset, the page script, `/.well-known/corvid`), against rule 3. Reported to the native session, which fixed it in #1492; the comparison holds every row to the id.
+- The script a page that streams loads (`/.well-known/corvid/stream.js`) was answered as the program's own answer on both servers, so signed in it was private and never compressed. Both servers now mark it a fixed file.
+- The proposal's rule 1 now says a run's receipt, status, progress and cancel are private whoever asks, which is what both servers do.
 - `Vary: accept-encoding` is on every answer that is compressed when asked, whether the request asked or not. The reference and the release record say so.
 
 ## Tested
@@ -29,4 +30,4 @@
 
 ## Not tested
 
-- Everything else. With `corvid serve`'s half in place, nothing has been compiled or run: not the unit tests in `answer_headers.rs`, `request_log.rs` and `request_id.rs`, not `the_two_servers_send_the_same_headers`, not `corvid_serve_decides_its_headers_by_the_shared_rule`, not the four `*_alike_on_both_servers` tests that gained the header comparison, not `serve_smoke` or any other serve test, not `cargo check --workspace --tests`. The pull request stays a draft until they run.
+- Everything else. With `corvid serve`'s half in place, nothing has been compiled or run: not the unit tests in `answer_headers.rs`, `request_log.rs` and `request_id.rs`, not `the_two_servers_send_the_same_headers`, not `corvid_serve_decides_its_headers_by_the_shared_rule`, not the five `*_alike_on_both_servers` tests that gained the header comparison, not `serve_smoke` or any other serve test, not `cargo check --workspace --tests`. The pull request stays a draft until they run.

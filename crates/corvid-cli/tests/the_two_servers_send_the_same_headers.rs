@@ -159,6 +159,7 @@ fn asked(state: &Path) -> Vec<Asked> {
         ("an asset fetched signed in, compressed", "GET", "/assets/notice.txt", "", gzip(&reviewer)),
         ("the page script fetched signed in", "GET", script, "", reviewer.clone()),
         ("the page script fetched signed in, compressed", "GET", script, "", gzip(&reviewer)),
+        ("the stream script fetched signed in, compressed", "GET", corvid_runtime::page_stream::SCRIPT_PATH, "", gzip(&reviewer)),
         ("a POST to an asset", "POST", "/assets/notice.txt", "", vec![]),
     ]
 }
@@ -206,7 +207,7 @@ fn follows_the_shared_rule(answers: &[Answered]) {
     assert_eq!(header("a signed-in page", "x-corvid-request-id").as_deref(), Some("(an id)"), "{answers:#?}");
     // Rule 4: an answer that is the same for everyone is compressed when
     // asked; one person's never is.
-    for compressed in ["a public page, compressed", "the contract, compressed", "an asset fetched signed in, compressed", "the page script fetched signed in, compressed"] {
+    for compressed in ["a public page, compressed", "the contract, compressed", "an asset fetched signed in, compressed", "the page script fetched signed in, compressed", "the stream script fetched signed in, compressed"] {
         assert_eq!(header(compressed, "content-encoding").as_deref(), Some("gzip"), "{compressed}: {answers:#?}");
         assert_eq!(header(compressed, "vary").as_deref(), Some("accept-encoding"), "{compressed}: {answers:#?}");
     }
@@ -217,26 +218,6 @@ fn follows_the_shared_rule(answers: &[Answered]) {
     assert_eq!(status(answers, "a POST to an asset"), 405, "{answers:#?}");
     assert_eq!(header("a POST to an asset", "content-type").as_deref(), Some("application/json"), "{answers:#?}");
     assert!(header("a POST to an asset", "allow").is_some_and(|allow| allow.contains("GET")), "{answers:#?}");
-}
-
-/// The answers a built server does not name the request on yet: its fixed
-/// files and its contract are answered outside the path that makes a
-/// request's id. `corvid serve` names every answer, as the proposal's rule
-/// 3 says, so on these the id is left out of the comparison. This list is
-/// emptied when a built server names them too.
-const A_BUILT_SERVER_DOES_NOT_NAME_YET: [&str; 6] = [
-    "the contract, compressed",
-    "an asset",
-    "an asset fetched signed in",
-    "an asset fetched signed in, compressed",
-    "the page script fetched signed in",
-    "the page script fetched signed in, compressed",
-];
-
-/// `headers` as they are compared for the answer called `what`.
-fn as_compared(what: &str, headers: &[(String, String)]) -> Vec<(String, String)> {
-    let unnamed = A_BUILT_SERVER_DOES_NOT_NAME_YET.contains(&what);
-    headers.iter().filter(|(name, _)| !(unnamed && name == "x-corvid-request-id")).cloned().collect()
 }
 
 #[test]
@@ -253,7 +234,7 @@ fn the_two_servers_send_the_same_headers() {
     let differing: Vec<String> = from_serve
         .iter()
         .zip(&from_built)
-        .filter(|((what, served_status, served), (_, built_status, built))| (served_status, as_compared(what, served)) != (built_status, as_compared(what, built)))
+        .filter(|((_, served_status, served), (_, built_status, built))| (served_status, served) != (built_status, built))
         .map(|((what, served_status, served), (_, built_status, built))| format!("{what}:\n  corvid serve answered {served_status} {served:?}\n  the built server answered {built_status} {built:?}"))
         .collect();
     assert!(differing.is_empty(), "corvid serve and the built server differ on {} of {} answers:\n{}", differing.len(), from_serve.len(), differing.join("\n"));

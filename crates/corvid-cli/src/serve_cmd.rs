@@ -730,8 +730,12 @@ pub(crate) fn cmd_serve(
         .route(action_runs::CANCEL_ROUTE, on(MethodFilter::POST, action_runs::cancel))
         .route("/.well-known/corvid", on(MethodFilter::GET, serve_contract))
         .route(live::PATH, on(MethodFilter::GET, live::upgrade))
+        // The script a page that streams loads: the same bytes for
+        // everyone, so it is compressed and never private.
         .route(corvid_runtime::page_stream::SCRIPT_PATH, on(MethodFilter::GET, || async {
-            ([(axum::http::header::CONTENT_TYPE, corvid_runtime::page_stream::SCRIPT_TYPE)], corvid_runtime::page_stream::SCRIPT)
+            let mut script = ([(axum::http::header::CONTENT_TYPE, corvid_runtime::page_stream::SCRIPT_TYPE)], corvid_runtime::page_stream::SCRIPT).into_response();
+            script.extensions_mut().insert(answer_headers::FixedFile);
+            script
         }))
         .route("/openapi.json", on(MethodFilter::GET, serve_openapi));
 
