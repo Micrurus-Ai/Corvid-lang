@@ -2,7 +2,8 @@
 //! compile there: the Rust libraries a server needs compile once, and the
 //! next build compiles only its own program. Two programs with the same
 //! file name still get their own servers, because each program's package
-//! is named for the folder it is in.
+//! is named for the folder it is in, and once a server is copied out
+//! nothing of its program stays in the shared folder.
 //!
 //! The suite's own server builds share a folder this way
 //! (`serve_support::shared_server_build_folder`), which is what keeps a
@@ -56,11 +57,17 @@ fn package(dir: &Path) -> String {
         .to_string()
 }
 
-/// Where cargo left that package's executable in the shared folder.
-fn compiled(package: &str) -> PathBuf {
-    serve_support::shared_server_build_folder()
-        .join("release")
-        .join(if cfg!(windows) { format!("{package}.exe") } else { package.to_string() })
+/// What the shared folder still holds of that package once its server is
+/// built: nothing, when the build removed what was compiled for it.
+fn left_in_the_shared_folder(package: &str) -> Vec<PathBuf> {
+    let release = serve_support::shared_server_build_folder().join("release");
+    [release.clone(), release.join("deps"), release.join(".fingerprint")]
+        .iter()
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(package)))
+        .collect()
 }
 
 struct Running(Child);
@@ -93,6 +100,7 @@ fn a_second_server_build_compiles_only_its_own_program() {
     assert_eq!(compiled.len(), 1, "the second build compiles one package, its own:\n{said}");
     assert!(compiled[0].starts_with(&format!("Compiling {} ", package(second.path()))), "{said}");
     assert!(!second.path().join("target").join("server").join("target").exists(), "nothing is compiled inside the project");
+    assert!(!said.contains("could not be removed"), "{said}");
 }
 
 #[test]
@@ -105,8 +113,8 @@ fn two_programs_with_one_file_name_built_at_once_get_their_own_servers() {
     });
     let (north_package, south_package) = (package(north.path()), package(south.path()));
     assert_ne!(north_package, south_package, "each program has a package of its own");
-    assert!(compiled(&north_package).is_file(), "{}", compiled(&north_package).display());
-    assert!(compiled(&south_package).is_file(), "{}", compiled(&south_package).display());
+    assert_eq!(left_in_the_shared_folder(&north_package), Vec::<PathBuf>::new(), "only the libraries stay in the shared folder");
+    assert_eq!(left_in_the_shared_folder(&south_package), Vec::<PathBuf>::new(), "only the libraries stay in the shared folder");
     assert_eq!(answer(north.path()), "north");
     assert_eq!(answer(south.path()), "south");
 }

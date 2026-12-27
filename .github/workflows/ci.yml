@@ -142,8 +142,9 @@ jobs:
 
       # The libraries compiled there, kept from run to run for the two
       # shards that build servers. Saved by the `cli` shard on `main` only,
-      # after the servers themselves are removed (the step after the
-      # tests), so the cache holds the libraries and nothing else.
+      # after anything a stopped build left of a server is removed (the
+      # step after the tests), so the cache holds the libraries and nothing
+      # else.
       - name: Restore the libraries built servers share
         id: server-libraries
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true' && (matrix.shard == 'cli' || matrix.shard == 'built-programs')
@@ -275,10 +276,10 @@ jobs:
           fi
           exit $EXIT
 
-      # What is kept is the libraries: each server a test built is removed
-      # first, since its project was a temporary folder and nothing builds
-      # it again.
-      - name: Remove the servers the tests built, keeping the libraries
+      # What is kept is the libraries. A build removes what it compiled for
+      # its own program once the server is copied out, so this finds
+      # something only when a build was stopped part-way.
+      - name: Remove anything a stopped build left of a server, keeping the libraries
         id: server-libraries-kept
         if: matrix.shard == 'cli' && github.ref == 'refs/heads/main' && steps.server-libraries.outputs.cache-hit != 'true' && env.SKIPPED_FOR_DOCUMENTATION != 'true'
         run: |

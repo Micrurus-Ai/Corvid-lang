@@ -881,6 +881,7 @@ pub fn build_server_to_disk_with(
             output_path.display()
         )
     })?;
+    shared_server_build::remove_what_was_compiled_for(&package, &server_dir.join("Cargo.toml"));
 
     Ok(ServerBuildOutput {
         source: native.source,
