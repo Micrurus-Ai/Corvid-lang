@@ -101,9 +101,9 @@ pub enum Execution {
     Returned { at_ms: u64, error: serde_json::Value },
     /// The run did not answer: a fault, a limit, a stop (its server's
     /// included), or a stream that failed. `error` is `{"public": ...}`, the
-    /// sentence the caller was given. A stream that failed says how many items it sent first. A
-    /// record written before `returned` existed may hold a declared error
-    /// here; it is read as it was written.
+    /// sentence the caller was given. A stream that failed says how many
+    /// items it sent first. A record written before `returned` existed may
+    /// hold a declared error here; it is read as it was written.
     Failed {
         at_ms: u64,
         error: serde_json::Value,
