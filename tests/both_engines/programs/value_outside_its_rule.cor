@@ -1,0 +1,6 @@
+type Search:
+    limit: Int where between(1, 50)
+
+agent main(n: Int) -> Int:
+    search = Search(n + 100)
+    return search.limit
