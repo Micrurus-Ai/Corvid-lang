@@ -36,6 +36,20 @@ pub struct TypeError {
     /// `None` for general well-formedness diagnostics that do not
     /// back a public Corvid promise.
     pub guarantee_id: Option<&'static str>,
+    /// What a name the file wrote stands for, when the diagnostic names
+    /// something the file brought in under another name: "`overnight` is
+    /// the agent `nightly` from `./jobs`". The message names what was
+    /// written; this sentence, added to the hint, says what it is.
+    pub stands_for: Option<String>,
+}
+
+/// A hint with the sentence saying what a written name stands for.
+fn with_stands_for(hint: Option<String>, stands_for: Option<&String>) -> Option<String> {
+    match (hint, stands_for) {
+        (Some(hint), Some(sentence)) => Some(format!("{sentence}; {hint}")),
+        (None, Some(sentence)) => Some(sentence.clone()),
+        (hint, None) => hint,
+    }
 }
 
 impl TypeError {
@@ -47,6 +61,7 @@ impl TypeError {
             kind,
             span,
             guarantee_id: None,
+            stands_for: None,
         }
     }
 
@@ -67,6 +82,7 @@ impl TypeError {
             kind,
             span,
             guarantee_id: Some(guarantee_id),
+            stands_for: None,
         }
     }
 
@@ -75,9 +91,10 @@ impl TypeError {
         self.kind.message()
     }
 
-    /// Optional "here's how to fix it" suggestion.
+    /// Optional "here's how to fix it" suggestion, led by what a written
+    /// name stands for when the message names one.
     pub fn hint(&self) -> Option<String> {
-        self.kind.hint()
+        with_stands_for(self.kind.hint(), self.stands_for.as_ref())
     }
 }
 
@@ -85,11 +102,13 @@ impl TypeError {
 pub struct TypeWarning {
     pub kind: TypeWarningKind,
     pub span: Span,
+    /// As [`TypeError::stands_for`].
+    pub stands_for: Option<String>,
 }
 
 impl TypeWarning {
     pub fn new(kind: TypeWarningKind, span: Span) -> Self {
-        Self { kind, span }
+        Self { kind, span, stands_for: None }
     }
 
     pub fn message(&self) -> String {
@@ -97,6 +116,6 @@ impl TypeWarning {
     }
 
     pub fn hint(&self) -> Option<String> {
-        self.kind.hint()
+        with_stands_for(self.kind.hint(), self.stands_for.as_ref())
     }
 }

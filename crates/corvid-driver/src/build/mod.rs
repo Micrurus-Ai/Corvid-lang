@@ -28,6 +28,7 @@ mod claim_coverage;
 mod browser_imports;
 mod server_render;
 mod live_socket_render;
+mod python_host_render;
 mod run_receipts_render;
 pub use catalog_descriptor::build_catalog_descriptor_for_source;
 use catalog_descriptor::emit_catalog_descriptor;

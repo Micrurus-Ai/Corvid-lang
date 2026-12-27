@@ -97,7 +97,8 @@ fn a_schedule_whose_arguments_do_not_fit_an_imported_agent_is_refused() {
     let main = format!("import \"./counting\" use nightly as overnight\n\n{}", schedule("overnight(1, 2)"));
     let found = diagnostics(dir.path(), &main);
     let refused: Vec<String> = here(&found, &main, "E0201").into_iter().map(|(message, _)| message).collect();
-    assert_eq!(refused, ["wrong number of arguments to `nightly`: expected 1, got 2"], "{found:#?}");
+    // Named as the file wrote it (readiness item 537).
+    assert_eq!(refused, ["wrong number of arguments to `overnight`: expected 1, got 2"], "{found:#?}");
 }
 
 #[test]

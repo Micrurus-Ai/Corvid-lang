@@ -112,7 +112,7 @@ impl From<TypeWarning> for Diagnostic {
             origin: None,
             span: w.span,
             message: w.kind.message(),
-            hint: w.kind.hint(),
+            hint: w.hint(),
             code: w.kind.code(),
         }
     }
