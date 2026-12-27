@@ -34,4 +34,4 @@ Three requests to `GET /next` answer `1`, `2` and `3` under `corvid serve` and o
 - Python calls take turns, one at a time, on both servers.
 - If the server's Python stops, the server says so on its error stream and starts it once more; what modules held starts fresh. A call that was running when it stopped answers that Python is not available, and is never run twice.
 - A server whose program imports no Python starts nothing extra and needs no Python installed.
-- A server's background jobs still start their own Python, so a module's state there is apart from the routes'. Sharing it is planned.
+- A durable run, started by asking an action with `Prefer: respond-async`, shares the routes' Python on both servers. A worker started with `corvid jobs run` has its own Python, on both engines, so a module's state there is apart from the server's.
