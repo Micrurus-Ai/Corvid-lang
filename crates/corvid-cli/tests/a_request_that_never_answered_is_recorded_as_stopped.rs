@@ -71,6 +71,8 @@ fn serve(root: &Path, data: &Path, model: &str) -> (Child, u16) {
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+        // A server with a provider's credentials needs its public address.
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_MODEL", model)
         .env("OPENAI_COMPAT_API_KEY", "local")
         .env_remove("CORVID_TEST_MOCK_LLM")
