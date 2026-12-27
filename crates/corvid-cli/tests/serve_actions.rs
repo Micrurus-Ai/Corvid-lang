@@ -155,6 +155,17 @@ fn a_refused_form_comes_back_holding_what_was_typed() {
         assert!(!page.contains(hidden), "a person is shown `{hidden}`: {page}");
     }
     assert!(page.contains("<a href=\"/board\">Back</a>"), "{page}");
+    // The form drawn again says the page it came from, so that corrected
+    // and accepted it returns there. It returned to its own address,
+    // `/actions/move_card`, which answers `405`.
+    assert!(page.contains("<input type=\"hidden\" name=\"corvid_back\" value=\"/board\">"), "{page}");
+    let from_the_form_drawn_again = vec![("Accept".to_string(), "text/html".to_string()), ("Referer".to_string(), "http://localhost/actions/move_card".to_string())];
+    let corrected = raw_request(app.port, "/actions/move_card", "corvid_back=%2Fboard&card=4&to=Done&position=9", &from_the_form_drawn_again);
+    assert!(corrected.starts_with("HTTP/1.1 303"), "{corrected}");
+    assert!(corrected.to_ascii_lowercase().contains("location: /board#corvid-done\r\n"), "{corrected}");
+    // Refused again, it still says the first page.
+    let again = raw_request(app.port, "/actions/move_card", "corvid_back=%2Fboard&card=four&to=Done&position=9", &from_the_form_drawn_again);
+    assert!(again.starts_with("HTTP/1.1 400") && again.contains("name=\"corvid_back\" value=\"/board\"") && again.contains("<a href=\"/board\">Back</a>"), "{again}");
 
     // A program sending the same form is answered the JSON, every field.
     let (status, reply) = post_form(&app, "/actions/move_card", "card=four&to=Done&position=900");

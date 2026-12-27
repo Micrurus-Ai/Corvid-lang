@@ -107,7 +107,7 @@ pub fn way_back(asked: &Asked<'_>, public_base: Option<&str>) -> Option<String> 
         let to = without_query(to);
         to.starts_with("/auth/") || refused.as_deref() == Some(to.as_str())
     };
-    let back = back_path(asked.referer, asked.host, public_base);
+    let back = back_of(asked, public_base);
     if !leads_back_here(&back) {
         return Some(back);
     }
@@ -306,7 +306,7 @@ pub fn return_after_sign_in(asked: &Asked<'_>, public_base: Option<&str>) -> Opt
     if asked.loading_a_page {
         asked.path.map(str::to_string)
     } else {
-        Some(back_path(asked.referer, asked.host, public_base))
+        Some(back_of(asked, public_base))
     }
 }
 
@@ -500,6 +500,8 @@ pub struct Asked<'a> {
     pub host: Option<&'a str>,
     /// The path the request asked for.
     pub path: Option<&'a str>,
+    /// The form the request posted, as it was sent, when it posted one.
+    pub posted: Option<&'a str>,
 }
 
 /// The answer a server was about to send.
@@ -535,7 +537,7 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
     if !accepts_page(asked.accept) {
         return None;
     }
-    let back = || back_path(asked.referer, asked.host, public_base);
+    let back = || back_of(asked, public_base);
     let json = || serde_json::from_str(answered.body).unwrap_or(serde_json::Value::Null);
     if let Some((action, returned_error)) = answered.action {
         if is_form(asked.content_type) {
@@ -557,6 +559,44 @@ pub fn for_browser(asked: &Asked<'_>, answered: &Answered<'_>, ways: &[String], 
     }
     let page = failure_page(answered.status, &json(), asked.loading_a_page, ways, way_back(asked, public_base).as_deref(), next.as_deref());
     Some(BrowserAnswer { status: answered.status, location: None, page: Some(page) })
+}
+
+/// The page a request came from, as a path of this server: where a form
+/// that was accepted returns to, and where "Back" leads.
+///
+/// It is the page `Referer` names ([`back_path`]), with one exception. A
+/// form drawn again after a refusal is drawn at the address it posts to
+/// (`/actions/add_item`), so when it is corrected and sent, `Referer`
+/// names that address, which is no page: a person who corrected a form was
+/// sent "back" to it and met `405 Method Not Allowed`. Such a form says
+/// the page it first came from in a hidden field
+/// ([`corvid_types::action_input::FORM_BACK_FIELD`]), and that page is the
+/// way back.
+///
+/// The field is read only from a form posted from the very address it is
+/// posted to, and only when it is a path of this server a person may be
+/// returned to (`sign_in::answers::return_path`): never a host, and so
+/// never another site. A form posted from an action's address that names
+/// no such page goes to `/`.
+pub fn back_of(asked: &Asked<'_>, public_base: Option<&str>) -> String {
+    let back = back_path(asked.referer, asked.host, public_base);
+    let without_query = |path: &str| path.split(['?', '#']).next().unwrap_or(path).to_string();
+    let from_its_own_address = !asked.loading_a_page && asked.path.is_some_and(|path| without_query(path) == without_query(&back));
+    if !from_its_own_address {
+        return back;
+    }
+    let first_page = asked
+        .posted
+        .and_then(|posted| corvid_text::form_values(posted).ok())
+        .and_then(|mut given| given.remove(corvid_types::action_input::FORM_BACK_FIELD))
+        .and_then(|values| <[String; 1]>::try_from(values).ok())
+        .and_then(|[value]| crate::sign_in::answers::return_path(&value).map(str::to_string))
+        // A path that could not be a header's value is not a way back.
+        .filter(|path| http::HeaderValue::from_str(path).is_ok());
+    // An action's address is never a page: a form that came from one and
+    // says no page it may be returned to goes to `/`. A route's own
+    // address may be the page its form is on (`GET` and `POST /books`).
+    first_page.unwrap_or_else(|| if back.starts_with(corvid_types::action_input::ACTIONS_PATH) { "/".to_string() } else { back })
 }
 
 /// The server's own origin: the configured public base URL, or, without
@@ -711,6 +751,7 @@ mod tests {
             assert!(answer.page.is_some_and(|page| !page.contains(SENT_MARK)), "{status}");
         }
     }
+
     #[test]
     fn several_ways_to_sign_in_are_offered_and_none_is_chosen() {
         let ways = ["/auth/github/login".to_string(), "/auth/google/login".to_string()];
@@ -743,7 +784,7 @@ mod tests {
         let body = serde_json::json!({ "tag": "err", "err": "Try <again>" });
         let none = ActionFacts::default();
         let ordinary = action_form(200, || body.clone(), false, "submit", "/app".into(), &none);
-        assert_eq!((ordinary.status, ordinary.location.as_deref()), (303, Some("/app")));
+        assert_eq!((ordinary.status, ordinary.location.as_deref()), (303, Some("/app#corvid-done")));
         let error = action_form(200, || body.clone(), true, "submit", "/app".into(), &none);
         assert_eq!(error.status, 200);
         let html = error.page.expect("a page");
@@ -815,7 +856,7 @@ mod tests {
         let form = Asked { accept: Some("text/html"), content_type: Some("application/x-www-form-urlencoded"), host: Some("app.test"), referer: Some("http://app.test/board"), ..Asked::default() };
         let ran = Answered { status: 200, content_type: Some("application/json"), body: r#"{"tag":"err","err":"Too late"}"#, action: Some(("rename", false)), permissions: &[], route_form: None };
         let back = for_browser(&form, &ran, &[], None).expect("a redirect");
-        assert_eq!((back.status, back.location.as_deref()), (303, Some("/board")));
+        assert_eq!((back.status, back.location.as_deref()), (303, Some("/board#corvid-done")));
         let returned = for_browser(&form, &Answered { action: Some(("rename", true)), ..ran }, &[], None).expect("a page");
         assert_eq!(returned.status, 200);
         assert!(returned.page.is_some_and(|page| page.contains("Rename returned an error") && page.contains("Too late")));

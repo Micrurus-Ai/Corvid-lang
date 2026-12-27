@@ -34,11 +34,22 @@ pub const CSRF_FORM_FIELD: &str = "corvid_csrf";
 /// from the field. It is reserved as [`CSRF_FORM_FIELD`] is.
 pub const FORM_NUMBER_FIELD: &str = "corvid_form";
 
+/// The hidden field a form drawn again after a refusal says the page it
+/// first came from in
+/// (docs/proposals/generated-pages-on-a-phone-and-with-a-screen-reader.md).
+/// A refused form is drawn at the address it was posted to, so when it is
+/// corrected and sent again the browser's `Referer` names that address,
+/// which is no page: without this field the person was sent "back" to
+/// `/actions/add_item` and met `405`. It holds a path of this server and
+/// is read only from a form posted from the address it is posted to. It
+/// is reserved as [`CSRF_FORM_FIELD`] is.
+pub const FORM_BACK_FIELD: &str = "corvid_back";
+
 /// Every field a form carries for the server and not for the program,
 /// each with what it carries, as an error says it. No input of a form may
 /// take one of these names, and every reader of a posted form leaves them
 /// out of the input: this list is the one place both rules read.
-pub const FORM_OWN_FIELDS: [(&str, &str); 2] = [(CSRF_FORM_FIELD, "its CSRF token"), (FORM_NUMBER_FIELD, "its own number")];
+pub const FORM_OWN_FIELDS: [(&str, &str); 3] = [(CSRF_FORM_FIELD, "its CSRF token"), (FORM_NUMBER_FIELD, "its own number"), (FORM_BACK_FIELD, "the page it came from")];
 
 /// What a form carries under `name`, when the name is one of the form's
 /// own ([`FORM_OWN_FIELDS`]) and so no input may take it.

@@ -186,7 +186,7 @@ fn refused_page(
     let under: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.message.clone())).collect();
     // In the list at the top, which links to each field, the label and the sentence.
     let listed: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.listed())).collect();
-    let form = refused_form(target, &fields, &given, &under, button, own.map(|form| form.number), types)?;
+    let form = refused_form(target, &fields, &given, &under, button, own.map(|form| form.number), Some(back), types)?;
     Some(browser_answers::refused_form_page(name, &form, &listed, back))
 }
 
@@ -231,6 +231,23 @@ mod tests {
         assert_eq!(name("corvid_form=1&ticket=7"), "Ask for a refund");
         assert_eq!(name("corvid_form=2&ticket=7"), A_ROUTE_FORM);
         assert_eq!(name("ticket=7"), A_ROUTE_FORM);
+    }
+
+    /// A form drawn again says the page it first came from, so that once
+    /// it is corrected and accepted the person goes back there. Before, it
+    /// said nothing, and the way back was the address the form is posted
+    /// to, which answered `405`.
+    #[test]
+    fn a_form_drawn_again_says_the_page_it_came_from() {
+        let types = Types::new();
+        let refusal = serde_json::json!({ "refused": [{ "path": "name", "label": "Name", "message": "Fill this in." }] });
+        let name = || FormInput::Parameters(vec![FormField::parameter("name", &Type::String, None)]);
+        let page = refused_form_page_among(&[], "add_item", "/actions/add_item", name(), "name=", &refusal, "/list?room=Hall&x=\"y\"", &types).expect("a page");
+        assert!(page.contains("<input type=\"hidden\" name=\"corvid_back\" value=\"/list?room=Hall&amp;x=&quot;y&quot;\">"), "{page}");
+        // Refused a second time, it says the same page: the way back it is
+        // given is the one read from the first (`browser_answers::back_of`).
+        assert_eq!(page.matches("name=\"corvid_back\"").count(), 1, "{page}");
+        assert!(page.contains("<a href=\"/list?room=Hall&amp;x=&quot;y&quot;\">Back</a>"), "{page}");
     }
 
     /// A page reads each entry's `path`, `label` and `message` as they

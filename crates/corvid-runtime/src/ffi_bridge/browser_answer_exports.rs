@@ -86,6 +86,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
         referer: request.referer.as_deref(),
         host: request.host.as_deref(),
         path: request.path.as_deref(),
+        posted: request.posted.as_deref(),
     };
     let route_form = route_form_name(table, &request);
     let answered = Answered {
@@ -147,7 +148,7 @@ fn refused_form_again(table: &RouteTable, request: &BrowserRequest, asked: &Aske
     }
     let read = |text: &str| DecodePlan::from_text(text).unwrap_or_else(|reason| stop(format!("internal compiler error: a form does not read: {reason}")));
     let refusal = serde_json::from_str(&request.body).unwrap_or(serde_json::Value::Null);
-    let back = browser_answers::back_path(asked.referer, asked.host, public_base);
+    let back = browser_answers::back_of(asked, public_base);
     // A route's form: drawn again at the address it was posted to.
     if let (None, Some(index)) = (request.action.as_deref(), request.form_route) {
         let plan = read(table.form_plan(index)?);

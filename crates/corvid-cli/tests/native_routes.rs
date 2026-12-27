@@ -1362,6 +1362,8 @@ fn a_browser_is_answered_alike_by_both_servers() {
     let vic = serve_support::seed_actor(&data, "vic", "viewer");
     let without_the_permission = [&browser[..], &vic[..]].concat();
     let elsewhere = vec![browser[0].clone(), ("Referer".to_string(), "http://elsewhere.example/steal".to_string())];
+    // A form posted from the page a refused form is drawn again on.
+    let drawn_again = vec![browser[0].clone(), ("Referer".to_string(), "http://localhost/actions/spend".to_string())];
     // The page that refused them, reloaded: "Back" would answer the same.
     let reloading = [&[browser[0].clone(), ("Referer".to_string(), "http://localhost/ledger".to_string())][..], &vic[..]].concat();
 
@@ -1387,7 +1389,14 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a page with a query nobody is signed in for", "GET", "/mine?tab=2", JSON, "", browser.clone(), 303, Some("/auth/google/login?next=%2Fmine%3Ftab%3D2"), &[]),
         ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login?next=%2F%3Ffrom%3Dform\""]),
         // A form posted to an action.
-        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
+        // Back to its page, with the mark that lets the page say it was sent.
+        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form#corvid-done"), &[]),
+        // A form drawn again after a refusal is posted from the address it
+        // posts to, and says the page it was first on: that page is the
+        // way back. It was the action's own address, which answers `405`.
+        ("a corrected form that ran", "POST", "/actions/spend", FORM, "corvid_back=%2Fledger%3Fmonth%3D3&amount=3", signed_in(&drawn_again), 303, Some("/ledger?month=3#corvid-done"), &[]),
+        ("a form from an action's address that names no page", "POST", "/actions/spend", FORM, "amount=3", signed_in(&drawn_again), 303, Some("/#corvid-done"), &[]),
+        ("a form on a page cannot choose where its sender goes", "POST", "/actions/spend", FORM, "corvid_back=%2Fledger&amount=3", signed_in(&browser), 303, Some("/?from=form#corvid-done"), &[]),
         ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
         ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>Share did not run</h1>"]),
         ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>Sign in to continue</h1>", "Spend needs you to be signed in."]),
