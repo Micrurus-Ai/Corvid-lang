@@ -174,7 +174,7 @@ async fn a_trace_an_earlier_release_recorded_for_an_imported_type_still_replays(
     let model = corvid_runtime::MockAdapter::new("mock-1").reply("classify", serde_json::json!("Poetry"));
     let runtime = corvid_runtime::Runtime::builder().llm(Arc::new(model)).default_model("mock-1").trace_to(&dir.path().join("traces")).build();
     let recorded = run_ir_with_runtime(&ir, None, vec![], &runtime).await.expect("the recording runs").to_string();
-    assert_eq!(recorded, "poetry");
+    assert_eq!(recorded, "\"poetry\"");
     let trace = runtime.tracer().path().to_path_buf();
     drop(runtime);
 
