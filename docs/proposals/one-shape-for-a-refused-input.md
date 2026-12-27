@@ -143,6 +143,8 @@ Three, always, whichever rule refused the first value: `error`, `detail` and `re
 
 A caller that handles the refusal reads the list; one that wants only the first reads `refused[0]`. `detail` is the first entry as one line for a log or a terminal, with the count of the rest, and is made from the list by the same function.
 
+*Until slice 6, the keys beside the list stay, and since 2026-12-27 three of them (`path`, `rule`, `message`) are always there and are the first entry's own: [A refusal has one shape beside its list](a-refusal-has-one-shape.md). That page says why, and what it leaves for slice 6.*
+
 The top level could instead repeat the first entry under one set of keys. It does not, for two reasons. Two of the names an entry uses are already at the top with other meanings: `found` is JSON text there, and `message` is present only for a rule of the program's own. Writing the first entry over them would change their values under the programs reading them now, silently. And a second place to read the same value is the second spelling the syntax rule refuses: with `refused[0]` there is one obvious way.
 
 The field is called `path`: where the value sits in what was sent (`date`, `lines[0].quantity`). A caller knows what it sent and can find that place; it does not know the author named the type `NewSignUp`. The declaring type's name is in no key. A developer who wants the rule in the source has its name in `rule`.

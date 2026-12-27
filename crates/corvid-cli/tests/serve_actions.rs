@@ -285,7 +285,9 @@ fn a_ruled_parameter_refuses_json_with_the_entry_a_records_field_gets() {
             "error": "invalid_input",
             "detail": "`copies`: Write a number between 1 and 9.",
             "parameter": "copies",
-            "path": "",
+            "path": "copies",
+            "rule": "between(1, 9)",
+            "message": "Write a number between 1 and 9.",
             "expected": "a number between 1 and 9",
             "found": "30",
             "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": 30, "missing": false}],
@@ -363,6 +365,9 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
         json!({
             "error": "invalid_form",
             "detail": "`copies`: Write a number between 1 and 9.",
+            "path": "copies",
+            "rule": "between(1, 9)",
+            "message": "Write a number between 1 and 9.",
             "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": "30", "missing": false}],
         })
     );
