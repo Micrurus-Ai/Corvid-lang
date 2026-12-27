@@ -40,6 +40,20 @@ pub(super) fn serve_when_asked() {
         while std::io::stdin().read(&mut sink).is_ok_and(|read| read > 0) {}
         super::process_end::end_process(0)
     });
-    serve(listener, token, crate::python_plugin::answer_for_host, crate::python_host::MAX_WAITING);
+    serve(listener, token, answer, crate::python_host::MAX_WAITING);
     super::process_end::end_process(0)
 }
+
+/// Answer one route runner's Python request through the plugin.
+#[cfg(feature = "python")]
+fn answer(request: &str) -> crate::python_host::HostAnswer {
+    crate::python_plugin::answer_for_host(request)
+}
+
+/// A runtime built without Python answers every request as unavailable, in
+/// the words its own Python calls fail with, never as if Python answered.
+#[cfg(not(feature = "python"))]
+fn answer(_request: &str) -> crate::python_host::HostAnswer {
+    crate::python_host::HostAnswer::Unavailable("this runtime was built without Python support".to_string())
+}
+
