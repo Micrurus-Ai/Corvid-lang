@@ -49,7 +49,7 @@ pub(super) fn browser_asset(
 ) -> MethodRouter<Arc<ServeState>> {
     // How each request is answered is `corvid_runtime::asset_cache`'s rule,
     // which a built server follows too.
-    let digest = corvid_runtime::asset_cache::digest(&bytes);
+    let digest = corvid_runtime::asset_tag::digest(&bytes);
     get(move |RawQuery(query): RawQuery, request: HeaderMap| {
         let if_none_match: Vec<&str> = request.get_all(header::IF_NONE_MATCH).iter().filter_map(|value| value.to_str().ok()).collect();
         let answer = corvid_runtime::asset_cache::answer(&digest, versioned, query.as_deref(), &if_none_match);

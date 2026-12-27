@@ -2,14 +2,14 @@
 //! a `304` for a copy the browser already holds, and how long it may keep
 //! it. Both servers answer by this rule. It takes and gives plain values,
 //! with no server's types, so any server can call it.
-
-use sha2::{Digest, Sha256};
-
-/// A file's tag: the hex SHA-256 of its bytes, computed once when the
-/// server starts.
-pub fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
+//!
+//! `corvid serve` calls this module from the runtime. A built server is a
+//! separate program that cannot depend on the runtime, so `corvid build`
+//! writes this file's text into the server it generates
+//! (`ASSET_CACHE_SOURCE`), as it writes `route_path`. That is why this file
+//! uses only the standard library and names nothing else in the crate, and
+//! why its tests live beside it in `asset_cache_tests.rs`. A file's tag is
+//! `asset_tag::digest`, which a built server's build computes.
 
 /// How to answer one request for a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,39 +47,3 @@ pub fn answer(digest: &str, versioned: bool, query: Option<&str>, if_none_match:
     AssetAnswer { status: if cached { 304 } else { 200 }, etag: Some(etag), cache_control, sends_body: !cached }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_file_is_answered_with_its_tag_and_kept_only_while_checked() {
-        let tag = digest(b"logo");
-        let fresh = answer(&tag, false, None, &[]);
-        assert_eq!(fresh, AssetAnswer { status: 200, etag: Some(format!("\"{tag}\"")), cache_control: "no-cache", sends_body: true });
-    }
-
-    #[test]
-    fn a_copy_the_browser_holds_is_answered_not_modified() {
-        let tag = digest(b"logo");
-        let quoted = format!("\"{tag}\"");
-        for held in [quoted.clone(), format!("W/{quoted}"), format!("\"other\", {quoted}"), "*".to_string()] {
-            let answered = answer(&tag, false, None, &[held.as_str()]);
-            assert_eq!((answered.status, answered.sends_body), (304, false), "{held}");
-            assert_eq!(answered.etag.as_deref(), Some(quoted.as_str()), "{held}");
-        }
-        assert_eq!(answer(&tag, false, None, &["\"other\""]).status, 200);
-    }
-
-    #[test]
-    fn a_versioned_script_is_kept_a_year_at_its_own_version_and_not_found_at_another() {
-        let tag = digest(b"script");
-        let own = format!("v={tag}");
-        assert_eq!(answer(&tag, true, Some(&own), &[]).cache_control, "public, max-age=31536000, immutable");
-        let other = answer(&tag, true, Some("v=old"), &[]);
-        assert_eq!(other, AssetAnswer { status: 404, etag: None, cache_control: "no-store", sends_body: false });
-        // With no version asked, it is checked each time like any file.
-        assert_eq!(answer(&tag, true, None, &[]).cache_control, "no-cache");
-        // An unversioned file ignores a version in the query.
-        assert_eq!(answer(&tag, false, Some("v=old"), &[]).status, 200);
-    }
-}

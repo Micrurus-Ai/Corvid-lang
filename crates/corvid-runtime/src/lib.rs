@@ -46,6 +46,12 @@ pub mod moved_on;
 pub mod page_answer;
 pub mod page_forms;
 pub mod asset_cache;
+#[cfg(test)]
+mod asset_cache_tests;
+/// The text of [`asset_cache`], which `corvid build` writes into the server
+/// it generates, so both servers answer a fixed file by one rule.
+pub const ASSET_CACHE_SOURCE: &str = include_str!("asset_cache.rs");
+pub mod asset_tag;
 pub mod page_icon;
 pub mod page_stream;
 /// The files a web project serves from its `assets/` folder, read by both
