@@ -169,11 +169,7 @@ fn to_json(v: &Value) -> serde_json::Value {
         // handle. The typed-Value dispatch path is the ONLY way to
         // produce a `Value::DbHandle`; that's what makes the
         // opacity guarantee structural rather than documentary.
-        Value::DbHandle(inner) => serde_json::json!({
-            "tag": "db_handle_opaque_sentinel",
-            "handle_id": inner.handle_id,
-            "path": inner.path,
-        }),
+        Value::DbHandle(inner) => inner.recorded(),
         // Phase 33R5b-a — `Value::JsonValue`'s payload IS the JSON
         // shape; the round trip is lossless. Unlike DbHandle there
         // is no opacity gate because there is no underlying

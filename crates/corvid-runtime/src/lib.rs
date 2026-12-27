@@ -196,6 +196,7 @@ pub mod provenance {
 mod imported_python;
 pub use imported_python::PythonReturns;
 pub mod python_calls;
+mod library_folder;
 mod python_library;
 pub mod python_bundle;
 #[cfg(feature = "python")]
@@ -219,6 +220,7 @@ pub mod worker_pool;
 pub mod record;
 pub mod refused_deliveries;
 pub mod redact;
+pub mod server_stop;
 pub mod stopped_program;
 pub mod replay;
 pub mod replay_dispatch;

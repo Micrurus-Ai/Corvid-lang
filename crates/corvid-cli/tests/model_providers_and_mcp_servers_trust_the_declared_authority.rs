@@ -164,3 +164,30 @@ fn a_company_mcp_server_is_trusted_only_when_its_authority_is_declared() {
     }
     assert_eq!(answers[0], answers[1], "both engines give the program the same reason");
 }
+
+/// The test server is asked what it saw only after it has recorded it. A
+/// client that refuses the certificate can be gone before the server's
+/// thread notices the handshake ended; asked at that moment, the server
+/// used to answer that it saw nothing, and the tests above failed on a
+/// loaded machine with "no request crossed: []".
+#[test]
+fn the_test_server_says_what_it_saw_only_once_it_has_recorded_it() {
+    use std::io::{Read, Write};
+    let authority = make_authority("Company Authority", &[MODEL_HOST, MCP_HOST]);
+    let server = Server::start(&authority, company_servers);
+    let address = server.proxy.trim_start_matches("http://").to_string();
+    // A client that opens the tunnel, then leaves without a handshake, a
+    // while after this test has already asked what the server saw.
+    let mut client = std::net::TcpStream::connect(&address).unwrap();
+    write!(client, "CONNECT {MODEL_HOST}:443 HTTP/1.1\r\nHost: {MODEL_HOST}:443\r\n\r\n").unwrap();
+    let mut established = [0u8; 39];
+    client.read_exact(&mut established).unwrap();
+    assert!(established.starts_with(b"HTTP/1.1 200"), "the tunnel opened");
+    let leaves_later = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        drop(client);
+    });
+    assert_eq!(server.take(), [Seen::HandshakeRefused], "the server waits for the connection it is still answering");
+    leaves_later.join().unwrap();
+    assert_eq!(server.take(), [], "and nothing is left over for the next question");
+}

@@ -623,6 +623,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         // Native local models NL-1 — the runtime's reference-counted tensor.
         | Type::Tensor { .. }
         | Type::Embedding(_)
+        // std:db in a built program — the runtime's reference-counted
+        // connection handle.
+        | Type::DbHandle
         | Type::Struct(_)
         | Type::ImportedStruct(_)
         | Type::List(_)
@@ -697,14 +700,9 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // `TraceId` runs on the interpreter even though lowering can
         // represent the handle.
         Type::TraceId => question == NativeTypeQuestion::Lowering,
-        // Phase 33S3a — `DbHandle` has no native (Cranelift)
-        // representation yet; the executing SQLite surface runs
-        // through the interpreter tier only. Returning false here
-        // means any program that mentions `DbHandle` falls through
-        // to the standard "type not yet supported in native
-        // backend" diagnostic at `lower_expr` rather than crashing
-        // codegen with an unhandled match arm.
-        Type::DbHandle => false,
+        // std:db in a built program: a handle object the runtime's db
+        // calls make and read.
+        Type::DbHandle => true,
         // Phase 33R5b-a — JsonValue / JsonBuilder are
         // interpreter-tier only; native (Cranelift) representation
         // lands in the cdylib-bridging slice. Until then, return

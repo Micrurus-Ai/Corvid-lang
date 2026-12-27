@@ -206,7 +206,7 @@ pub fn serve(listener: TcpListener, token: String, answer: fn(&str) -> HostAnswe
     let token = Arc::new(token);
     let held = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
-        let Ok(mut stream) = stream else { continue };
+        let Ok(stream) = stream else { continue };
         if held.fetch_add(1, Ordering::AcqRel) >= limit {
             held.fetch_sub(1, Ordering::AcqRel);
             // The runner is told the host is busy and tries again. What it
