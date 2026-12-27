@@ -14,8 +14,9 @@ use serde_json::json;
 
 use crate::activity::ActivityStore;
 
-/// The `Cache-Control` every feed answer is sent with: it is one person's.
-pub const CACHE_CONTROL: &str = "private, no-store";
+/// The `Cache-Control` every feed answer is sent with: it is one person's
+/// (`answer_headers::PRIVATE`).
+pub const CACHE_CONTROL: &str = crate::answer_headers::PRIVATE;
 
 /// How many entries a list answers when the caller names no `limit`.
 pub const DEFAULT_LISTED: usize = 50;
