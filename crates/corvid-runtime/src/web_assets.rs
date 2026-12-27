@@ -2,7 +2,7 @@ use anyhow::{bail, Result};
 use std::{fs, io::ErrorKind, path::Path};
 
 /// List browser files explicitly placed in a web project's public assets directory.
-pub(crate) fn list(root: &Path) -> Result<Vec<(String, &'static str)>> {
+pub fn list(root: &Path) -> Result<Vec<(String, &'static str)>> {
     let directory = root.join("assets");
     match directory.symlink_metadata() {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),

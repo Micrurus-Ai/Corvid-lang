@@ -723,7 +723,7 @@ pub(crate) fn cmd_serve(
         .route("/openapi.json", on(MethodFilter::GET, serve_openapi));
 
     if let Some(root) = file.parent().filter(|p| p.ends_with("src")).and_then(|src| src.parent()) {
-        for (name, mime) in crate::web_assets::list(root)? {
+        for (name, mime) in corvid_runtime::web_assets::list(root)? {
             let route = format!("/assets/{name}");
             if state.ir.servers.iter().flat_map(http_routes).any(|r| r.path == route && r.method == HttpMethod::Get) {
                 anyhow::bail!("GET {route} is already declared and cannot serve a public asset");

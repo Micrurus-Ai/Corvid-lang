@@ -19,7 +19,7 @@ pub(super) fn build(entry: &Path) -> Result<u8> {
     collect(root, Path::new("src"), &["cor", "py"], &mut files)?;
     let sources = files.iter().filter(|file| file.extension().is_some_and(|e| e == "cor")).map(|file| root.join(file)).collect::<Vec<_>>();
     files.extend(corvid_driver::python_files_imported_by(root, sources));
-    for (name, _) in crate::web_assets::list(root)? {
+    for (name, _) in corvid_runtime::web_assets::list(root)? {
         files.push(Path::new("assets").join(name));
     }
     if root.join("migrations").exists() {
