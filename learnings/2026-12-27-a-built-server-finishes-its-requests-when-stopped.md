@@ -4,7 +4,7 @@ A server built with `corvid build --target=server` that is stopped with SIGTERM 
 
 Both servers give those requests 30 seconds and say so in the same words:
 
-```text
+```console
 corvid server: draining active requests
 corvid server: 30-second drain deadline expired
 ```
