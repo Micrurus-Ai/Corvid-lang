@@ -609,6 +609,9 @@ impl RuntimeBuilder {
             // ordinary run has no durable job, which is exactly what
             // makes protocol execution refuse outside one.
             durable_job: None,
+            // Bound by a worker for the job it runs
+            // (`Runtime::with_job_lease`), never at build time.
+            job_lease: None,
             // Bound by a server for a request that can wait for approval
             // (`Runtime::with_held_record`), never at build time.
             held_record: None,

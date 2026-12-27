@@ -327,7 +327,7 @@ fn a_built_server_serves_a_live_route_as_corvid_serve_does() {
 /// What the built handler prints for a live evaluation of
 /// `/boards/b1/cards`, the route table's first entry, asked `ask`.
 fn evaluated(dir: &Path, ask: &str) -> serde_json::Value {
-    let handler = dir.join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" });
+    let handler = dir.join("target").join("bin").join(if cfg!(windows) { "main-routes.exe" } else { "main-routes" });
     let mut child = Command::new(handler)
         .env("CORVID_ROUTE", "0")
         .env("CORVID_ROUTE_PATH", r#"{"board":"b1"}"#)

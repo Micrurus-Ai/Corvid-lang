@@ -159,6 +159,12 @@ def entry_arguments(body):
     return ["example"] if re.search(r"agent main\(\w+: String\)", body) else []
 
 
+def warnings_in(output):
+    """The warning codes `corvid check` printed, each once, in order."""
+    codes = re.findall(r"\[(W\d{4})\]", output.decode("utf-8", errors="replace"))
+    return list(dict.fromkeys(codes))
+
+
 def run_example(cli, body, chapter):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -171,6 +177,13 @@ def run_example(cli, body, chapter):
             return result.stdout
 
         body = prepare_example(cli, root, body, chapter, env)
+        # A program a reader copies from the book starts with no warning.
+        # Three testers copied the first application's shape and were
+        # warned (W0702) about pages the chapter itself had written.
+        checked = subprocess.run([cli, "check", "main.cor"], timeout=45, capture_output=True, **options)
+        warned = warnings_in((checked.stdout or b"") + (checked.stderr or b""))
+        if warned:
+            raise ValueError(f"`corvid check` warns about it: {', '.join(warned)}")
         if re.search(r"^(test|eval) ", body, re.M):
             run("test", "main.cor")
         elif re.search(r"^(?:public )?agent main\(", body, re.M):

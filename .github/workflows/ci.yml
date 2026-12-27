@@ -119,10 +119,39 @@ jobs:
           df -h /
 
       - name: Install Rust toolchain
+        id: rust
         if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      # Every server a test builds compiles in this one folder, so the Rust
+      # libraries a server needs compile once in the run and not once per
+      # test (docs/proposals/a-server-build-reuses-its-dependencies.md). It
+      # is a build folder of its own, outside the workspace's `target`,
+      # which the tests read their own binaries and the runtime archive
+      # from. The week is part of the cache's key below: the generated
+      # program has no lockfile yet, so the libraries' versions move, and a
+      # cache kept longer would hold versions no build asks for.
+      - name: One folder for the servers the tests build
+        id: server-builds
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true'
+        run: |
+          echo "CORVID_SERVER_BUILD_CACHE=$RUNNER_TEMP/generated-servers" >> "$GITHUB_ENV"
+          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
+      # The libraries compiled there, kept from run to run for the two
+      # shards that build servers. Saved by the `cli` shard on `main` only,
+      # after anything a stopped build left of a server is removed (the
+      # step after the tests), so the cache holds the libraries and nothing
+      # else.
+      - name: Restore the libraries built servers share
+        id: server-libraries
+        if: env.SKIPPED_FOR_DOCUMENTATION != 'true' && (matrix.shard == 'cli' || matrix.shard == 'built-programs')
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/generated-servers
+          key: generated-server-libraries-${{ runner.os }}-${{ steps.rust.outputs.cachekey }}-${{ steps.server-builds.outputs.week }}
 
       # Compiled dependencies, not only downloaded ones: each shard spent
       # about 10 of its 23 minutes compiling the same dependencies from
@@ -246,6 +275,24 @@ jobs:
             echo "================================================================================"
           fi
           exit $EXIT
+
+      # What is kept is the libraries. A build removes what it compiled for
+      # its own program once the server is copied out, so this finds
+      # something only when a build was stopped part-way.
+      - name: Remove anything a stopped build left of a server, keeping the libraries
+        id: server-libraries-kept
+        if: matrix.shard == 'cli' && github.ref == 'refs/heads/main' && steps.server-libraries.outputs.cache-hit != 'true' && env.SKIPPED_FOR_DOCUMENTATION != 'true'
+        run: |
+          set -euo pipefail
+          find "$CORVID_SERVER_BUILD_CACHE" -name 'corvid_generated_*' -prune -exec rm -rf {} +
+          du -sh "$CORVID_SERVER_BUILD_CACHE"
+
+      - name: Save the libraries built servers share
+        if: steps.server-libraries-kept.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/generated-servers
+          key: ${{ steps.server-libraries.outputs.cache-primary-key }}
 
       # A core is named after the crashing thread (`%e`), and a test
       # thread's name holds `::` (`runtime::python...`), which an artifact

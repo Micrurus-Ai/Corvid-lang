@@ -13,7 +13,7 @@ use corvid_runtime::sign_in::dev;
 
 use super::context::AuthContext;
 
-pub use corvid_runtime::sign_in::dev::{refusal, DEV_SIGN_IN_PATH};
+pub use corvid_runtime::sign_in::dev::refusal;
 
 
 fn text(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {

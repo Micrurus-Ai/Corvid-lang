@@ -53,12 +53,28 @@ target/
   bin/corvid.toml          with its [python] line
   bin/python/forecast.py   each of your project's Python files, at its path from the project
   lib/libcorvid_python.so  Corvid's Python plugin (corvid_python.dll on Windows, .dylib on macOS)
-  server/main              a built server, which starts bin/main for each request
+  server/main_server       a built server, which starts its route runner in bin/ for each request
 ```
+
+The server is named for the source file: `corvid build src/shop.cor --target=server` writes `target/server/shop_server` (`shop_server.exe` on Windows).
 
 The binary records each file's SHA-256. A file changed after the build is refused when the program starts: "`python/forecast.py` changed after this program was built; build it again". The build then prints what the machine that runs it needs: the Python declared, the plugin, each installed module the program imports, and each of its files with its checksum.
 
-A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses. It runs each request in its own process, so a request that calls Python starts Python and imports its modules each time. On one machine (4-core Xeon Silver 4208 under WSL2, Python 3.12, a debug build of Corvid, 2026-12-26, three requests each) a request that called `statistics.median` took 0.19 to 0.22 seconds, and one that called no Python 0.03 seconds. Keeping Python warm across requests is planned.
+A built server checks, before it listens, that the machine has what the Python calls need, and does not start otherwise, in the words `corvid serve` uses.
+
+**A built server starts Python once and keeps it**, as `corvid serve` does. A server whose program imports Python starts one Python when it starts, and every request sends its Python calls there. So:
+
+- A module is imported once. What it keeps between calls (a loaded model, a cache, a counter) is still there for the next request, on both servers.
+- Python calls take turns, one at a time, on both servers.
+- If the server's Python stops, the server says so on its error stream and starts it once more; what the modules held starts fresh. A call that was running when it stopped answers that Python is not available, and is never run twice.
+- A server whose program imports no Python starts nothing extra and needs no Python installed.
+
+**A Python file changed after the build.** The check of each file's SHA-256 is made when the server starts, not on each request:
+
+- A server started after the change refuses to start: "`python/forecast.py` changed after this program was built; build it again".
+- A server that is already running keeps a module it has imported. It does not use the changed file and does not refuse the request. Build again and start the new server to use the change.
+
+The file that is checked is the build's copy, `target/bin/python/forecast.py`. A change to the project's own `python/forecast.py` reaches a built server only through a new build. `corvid serve` reads the project's own file, and makes no such check.
 
 ## A built program that carries its own Python
 

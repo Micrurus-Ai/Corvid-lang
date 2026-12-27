@@ -40,11 +40,11 @@ Current runtime boundary:
 - `GET /healthz` returns liveness.
 - `GET /readyz` returns readiness.
 - `GET /metrics` returns runtime counters.
-- `GET /` invokes the transitional compiled Corvid entrypoint.
+- `src/main.cor` is the small program built above. It declares one route,
+  `GET /status`, which the built server runs as native code.
 - `src/refund_api.cor` contains the full typed `POST /refunds` contract with a
-  dangerous money-transfer tool and approval gate.
-- `src/main.cor` is the current runnable server entrypoint while route dispatch
-  lowering is still being connected to `--target=server`.
+  dangerous money-transfer tool and approval gate. This page checks it with
+  `corvid check` and does not build it.
 
 Operational env checked by generated servers and `corvid doctor`:
 

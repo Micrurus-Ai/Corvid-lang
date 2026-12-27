@@ -15,6 +15,8 @@ The contract advertises it on every action that requires a sign-in:
 
 An action that can reach a `with batch` prompt is also marked `"durable": true`. It is only ever started as a run: a plain POST to it answers `409 respond_async_required`.
 
+**Where it runs.** `corvid serve` and a server built with `corvid build --target server` give a run, its state, its progress and its cancel alike. One thing is not built yet: a built server does not run a `"durable": true` action, and `corvid build --target server` refuses a program that has one, naming the action; `corvid serve` runs it.
+
 ## Starting a run
 
 Send the ordinary action POST with `Prefer: respond-async`. Every check runs as for any call: input validation, CSRF, permissions, confirmations and approvals. The server then answers:
@@ -86,7 +88,6 @@ Which actions take a key is in the application contract: an action that does has
   - `failed`: the run did not answer: a fault, a passed limit, a provider that stayed down.
   - A durable run recorded by an earlier release says `failed` for a returned error, and is read as it was written.
   - A run of an action that returns `Stream<T>` is `running` until its stream ends, and then ends as the stream did: `succeeded` after its `completed` event, `failed` after its `failed` event, and `cancelled` when its person cancels it.
-  - A run whose action returns one of the error cases it declares still ends `failed` here, with that error as its `result`, while the person's record of the call (`GET /__activity`) says `returned`. A run's own `returned` state is not built yet; it comes with the built server's half, so both servers say it alike.
 - **`groups`:** one entry per fan-out. Pending items are `total` minus `running` and the three ended counts. A nested fan-out names its `parent` group and branch.
 - **`result`:** once the run has ended, `{"status": <the reply's HTTP status>, "body": <the reply>}`, as the synchronous POST would have answered. A reply that is not a stream is kept up to 8 MB. A larger one is not kept: the run still ends as its action did, with the status it answered, and `body` says so, with the answer's size in bytes, never an empty or cut-off answer:
 
@@ -115,7 +116,7 @@ A run keeps up to 8 MB of items, counted as their JSON text. A stream that sends
 {"items_sent": 10, "ended": "completed", "items_not_kept": "the items came to more than 8 MB, more than a run keeps, so only their count is kept"}
 ```
 
-To read a long stream's items, call the action without `Prefer: respond-async` and read the stream itself. A run's items cannot be followed live through `/runs/<run>/progress` yet; that is planned. A streamed run its person cancels has the result every cancelled run has (below). A built server answers no run receipts yet.
+To read a long stream's items, call the action without `Prefer: respond-async` and read the stream itself. A run's items cannot be followed live through `/runs/<run>/progress` yet; that is planned. A streamed run its person cancels has the result every cancelled run has (below).
 
 `GET /runs/<run>/progress` sends the same snapshots as Server-Sent Events (`event: progress`). The current one comes first, then one each time it changes. The last one carries the run's end state, and the stream then closes. Event ids increase within a run, including across a server restart for a durable run, so a client that reconnects keeps the newest.
 

@@ -81,7 +81,7 @@ A recorded answer is still used first, so tests and a first run stay exact and f
 - The model is one Ollama has: `ollama:<name>`. A hosted model is not accepted on this line yet, because it would spend money on every new question; the program refuses to start and says so.
 - The line belongs beside `answers = "recorded"`. With `answers = "live"` every question already goes to the model, and the line is refused.
 - Corvid does not look for a model and use it. The name is written in the project's file.
-- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, does not read `corvid.toml` or `CORVID_ANSWERS`: it asks the model its own configuration names, unless whoever starts it sets `CORVID_RECORDED_ANSWERS_DIR` to the `answers/` directory, as below.
+- It is the same on the interpreter and in native code: `corvid run` gives a built program the project's recorded answers and the model named here. A binary run on its own, or shipped, reads the `corvid.toml` that `corvid build` placed beside it, and the recordings beside that, as [below](#a-built-program-or-server).
 - If Ollama is not running, a question nobody recorded fails as a model that cannot be reached, and `try ... else` catches it like any other.
 
 `corvid new` asks this computer once whether Ollama is running. If it is, the new project's `corvid.toml` carries the line with the first model Ollama lists, and the command says so; if not, the line is there as a comment. The message for a question nobody recorded offers the line too, when a model is running. Finding a model only ever writes or shows a line: nothing is used that the project's file does not name.
@@ -149,9 +149,19 @@ A built library reads only the `corvid.toml` its host names with `CORVID_CONFIG`
 
 A built program whose recordings were left behind refuses each question, naming the file it looked in. It never asks a live model instead. `CORVID_CONFIG` names a different `corvid.toml`; the recordings are then the `answers/` beside that file.
 
+**The folder beside the binary is a copy, made when you build.** A built program or server never reads the project's own `answers/` folder. So an answer you add to `answers/` after a build is not used by the built program until you do one of three things:
+
+- build again, which replaces the copy with the project's folder as it is now;
+- copy the file into the folder beside the binary (`target/bin/answers/`);
+- start the program with `CORVID_RECORDED_ANSWERS_DIR` naming the project's `answers/` folder, so there is one folder and no copy.
+
+A built server says which folder it answers from when it starts: `model calls answered from recorded answers (<folder>)`. `corvid run`, `corvid serve` and `corvid test` read the project's folder itself.
+
 ## Changing answers while a server runs
 
 A prompt's file is read again whenever it has changed, so an answer you add or edit while `corvid serve` is running is used by the next call, with no restart. A change is seen by the file's write time and length.
+
+A built server reads the folder it named when it started, [the copy beside its binary](#a-built-program-or-server) unless you named another. A change to a file in that folder is used by the next request, with no restart. A change to the project's `answers/` is not seen until it reaches that folder.
 
 ## Recording from a model
 

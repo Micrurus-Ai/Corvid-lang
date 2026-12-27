@@ -51,14 +51,11 @@ pub(in crate::lowering) const WEAK_BOX_TYPEINFO_SYMBOL: &str = "corvid_typeinfo_
 /// for string-less programs.
 pub(in crate::lowering) const STRING_TYPEINFO_SYMBOL: &str = "corvid_typeinfo_String";
 
-// Entry-agent helpers (argv decoding, result printing,
-// arity reporting, atexit). Called from the codegen-emitted `main`.
+// Entry-agent helpers (result printing, atexit). Called from the
+// codegen-emitted `main`; its arguments are read by the runtime's
+// `corvid_entry_argument`.
 
 pub(in crate::lowering) const ENTRY_INIT_SYMBOL: &str = "corvid_init";
-pub(in crate::lowering) const ENTRY_ARITY_MISMATCH_SYMBOL: &str = "corvid_arity_mismatch";
-pub(in crate::lowering) const PARSE_I64_SYMBOL: &str = "corvid_parse_i64";
-pub(in crate::lowering) const PARSE_F64_SYMBOL: &str = "corvid_parse_f64";
-pub(in crate::lowering) const PARSE_BOOL_SYMBOL: &str = "corvid_parse_bool";
 pub(in crate::lowering) const STRING_FROM_CSTR_SYMBOL: &str = "corvid_string_from_cstr";
 pub(in crate::lowering) const PRINT_I64_SYMBOL: &str = "corvid_print_i64";
 pub(in crate::lowering) const PRINT_BOOL_SYMBOL: &str = "corvid_print_bool";

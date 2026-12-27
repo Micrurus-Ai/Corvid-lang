@@ -1,13 +1,11 @@
 # Backend basics
 
-This guide covers the backend server tier. `corvid build
---target=server` renders a production-shape axum 0.7 binary from
-a Corvid `server` declaration. The source-level surface is the
-shipped subset of `server { ... route ... }` shape that the
-existing reference apps under `examples/backend/` use; richer
-ergonomic forms (custom middleware blocks, per-route effect
-constraints, source-level CORS / rate-limit configuration) are
-post-v1.0.
+This guide covers the backend server tier. `corvid serve` runs a
+program's `server` block and actions from source, and `corvid build
+--target=server` builds them into a server of its own that answers
+the same routes and actions. The [CLI reference](../reference/cli.md#built-servers)
+lists what a built server answers. Not built yet: custom middleware
+written in Corvid, and CORS or rate limits declared in source.
 
 ## What the rendered backend gives you
 
@@ -342,9 +340,9 @@ what the server is made of.
 - Per-route source-level CORS / rate-limit / body-limit
   configuration (today these are middleware-pipeline-fixed; the
   per-route ergonomic surface is post-v1.0).
-- WebSockets, server-sent events, long-poll HTTP streaming (the
-  v1.0 backend serves request-response HTTP; streaming
-  primitives are post-v1.0).
+- Long-poll HTTP. A route that returns `Stream<T>` is sent as
+  Server-Sent Events, and a `live` route is served over a
+  WebSocket, by `corvid serve` and by a built server alike.
 
 ## Pointers to the registry contracts
 

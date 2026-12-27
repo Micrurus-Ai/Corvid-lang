@@ -100,8 +100,16 @@ pub(super) enum ServedBytes {
     File(std::path::PathBuf),
 }
 
+/// The route runner a server launches: where it is from the server's own
+/// binary, and the SHA-256 of the file the build made, which the server
+/// checks before it starts so it never runs a runner another build left.
+pub(super) struct HandlerFile<'a> {
+    pub beside: &'a Path,
+    pub digest: &'a [u8; 32],
+}
+
 pub(super) fn render_axum_server_source(
-    handler_path: &Path,
+    handler_file: &HandlerFile<'_>,
     routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
     signs_in: bool,
     grants: bool,
@@ -130,6 +138,11 @@ pub(super) fn render_axum_server_source(
     let python_host_module = super::python_host_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
+    // How long a stopped server gives its requests in flight: the one
+    // deadline both servers keep (`corvid_runtime::server_stop`).
+    let drain_seconds = corvid_runtime::server_stop::DRAIN_SECONDS;
+    let draining = corvid_runtime::server_stop::DRAINING;
+    let deadline_passed = corvid_runtime::server_stop::deadline_passed();
     // Where a server that keeps sessions keeps them is chosen by its
     // operator, in the runtime's words (`corvid_runtime::data_dir`).
     let data_dir_env = format!("{:?}", corvid_runtime::data_dir::DATA_DIR_ENV);
@@ -166,7 +179,8 @@ pub(super) fn render_axum_server_source(
             )
         })
         .collect();
-    let handler = handler_path.to_string_lossy().replace('\\', "\\\\");
+    let handler = handler_file.beside.to_string_lossy().replace('\\', "\\\\");
+    let handler_digest = format!("{:?}", handler_file.digest);
     // Whether the program answers `/favicon.ico` itself.
     let declares_favicon = routes
         .iter()
@@ -335,6 +349,8 @@ type HmacSha256 = Hmac<Sha256>;
 // the folder this server's binary is in, so the server finds them from
 // whatever directory it is started in.
 const HANDLER_BESIDE: &str = "{handler}";
+/// The SHA-256 of the route runner this server was built with.
+const HANDLER_SHA256: [u8; 32] = {handler_digest};
 
 /// The program's handlers, as `Command::new` takes a program.
 struct Handler;
@@ -691,10 +707,10 @@ fn remove_kept_nothing() {{
     }}
 }}
 
-/// The stop signals of a server that keeps nothing past its run, listened
-/// for from before it says it is listening. Listened for later, a stop sent
-/// as soon as the server is ready would meet the default action, which
-/// ends the process without removing its directory.
+/// The stop signals, listened for from before the server says it is
+/// listening. Listened for later, a stop sent as soon as the server is
+/// ready would meet the default action, which ends the process mid-request
+/// and, for a server that keeps nothing, without removing its directory.
 #[cfg(unix)]
 struct StopSignals {{
     interrupt: Option<tokio::signal::unix::Signal>,
@@ -703,10 +719,10 @@ struct StopSignals {{
 #[cfg(not(unix))]
 struct StopSignals;
 
-/// The stop signals to listen for, or `None` for a server with no
-/// directory of its own, which stops as it always has.
+/// The stop signals to listen for: an interruption and the termination
+/// signal a service manager sends, whatever the server keeps, as
+/// `corvid serve` listens for them.
 fn stop_signals() -> Option<StopSignals> {{
-    KEPT_NOTHING.get()?;
     #[cfg(unix)]
     {{
         use tokio::signal::unix::{{signal, SignalKind}};
@@ -729,10 +745,10 @@ async fn received(signal: &mut Option<tokio::signal::unix::Signal>) {{
     }}
 }}
 
-/// Resolves when the operator stops a server that keeps nothing past its
-/// run (Ctrl-C, or SIGTERM where there is one), so it stops gracefully and
-/// removes its directory. A server with no such directory stops as it
-/// always has, and this never resolves.
+/// Resolves when the operator stops the server (Ctrl-C, or SIGTERM where
+/// there is one), so it finishes the requests in flight before it stops,
+/// as `corvid serve` does, and a server that keeps nothing removes its
+/// directory.
 async fn stop_asked(signals: Option<StopSignals>) {{
     let Some(signals) = signals else {{
         return std::future::pending::<()>().await;
@@ -757,10 +773,13 @@ async fn stop_asked(signals: Option<StopSignals>) {{
         let StopSignals = signals;
         let _ = tokio::signal::ctrl_c().await;
     }}
-    // Requests in flight are finished; one still open after ten seconds,
-    // such as a page's event stream, does not keep the server running.
+    // Requests in flight are finished, within the deadline `corvid serve`
+    // gives them; one still open after it, such as a page's event stream,
+    // does not keep the server running.
+    eprintln!("corvid server: {draining}");
     std::thread::spawn(|| {{
-        std::thread::sleep(Duration::from_secs(10));
+        std::thread::sleep(Duration::from_secs({drain_seconds}));
+        eprintln!("corvid server: {deadline_passed}");
         remove_kept_nothing();
         std::process::exit(0);
     }});
@@ -1586,7 +1605,7 @@ async fn handle_app(
         }}
     }}
     let matched = if ROUTES.is_empty() {{
-        if method != Method::GET {{
+        if method != Method::GET && method != Method::HEAD {{
             return method_not_allowed(state, &method_text, &path, &["GET"], request_id, started);
         }}
         None
@@ -1596,7 +1615,10 @@ async fn handle_app(
             return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started);
         }}
         let declared: Vec<&str> = candidates.iter().map(|(index, _)| ROUTES[*index].0).collect();
-        match candidates.into_iter().find(|(index, _)| ROUTES[*index].0 == method.as_str()) {{
+        // A `GET` route answers `HEAD` too, as `corvid serve`'s does: the
+        // handler runs and the answer goes back without its body.
+        let answers = |declared: &str| declared == method.as_str() || (method == Method::HEAD && declared == "GET");
+        match candidates.into_iter().find(|(index, _)| answers(ROUTES[*index].0)) {{
             Some(matched) => Some(matched),
             None => return method_not_allowed(state, &method_text, &path, &declared, request_id, started),
         }}
@@ -3449,6 +3471,21 @@ fn validate_runtime_config() -> std::io::Result<()> {{
             std::io::ErrorKind::NotFound,
             format!(
                 "this server cannot start: its handlers are not at `{{}}`, where `corvid build` put them beside this server; keep the folders `corvid build` made together, or build again",
+                handler_path().display()
+            ),
+        ));
+    }}
+    // Another build can replace the file, as a plain `corvid build` of a
+    // program of the same name once did: say so, never run what is there.
+    let found = std::fs::read(handler_path()).map(|bytes| {{
+        use sha2::Digest;
+        Sha256::digest(&bytes)
+    }})?;
+    if found.as_slice() != HANDLER_SHA256.as_slice() {{
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "this server cannot start: the handlers at `{{}}` are not the ones it was built with, so another build replaced them; build the server again with `corvid build --target server`",
                 handler_path().display()
             ),
         ));

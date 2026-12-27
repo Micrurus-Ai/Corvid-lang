@@ -12,9 +12,9 @@
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// A certificate authority made for one test, and a server certificate it
 /// signed for the names the server answers.
@@ -57,7 +57,9 @@ pub type Answer = fn(&str, &str) -> (&'static str, String);
 /// The loopback proxy and HTTPS server: its proxy URL and what it saw.
 pub struct Server {
     pub proxy: String,
+    address: SocketAddr,
     seen: Arc<Mutex<Vec<Seen>>>,
+    connections: Arc<(Mutex<Connections>, Condvar)>,
 }
 
 impl Server {
@@ -78,28 +80,76 @@ impl Server {
         let hosts = Arc::new(authority.hosts.clone());
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let proxy = format!("http://{}", listener.local_addr().unwrap());
+        let address = listener.local_addr().unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let kept = Arc::clone(&seen);
+        let connections = Arc::new((Mutex::new(Connections::default()), Condvar::new()));
+        let counted = Arc::clone(&connections);
         std::thread::spawn(move || {
             for socket in listener.incoming() {
                 let Ok(socket) = socket else { continue };
+                // Counted here, in the order connections arrive, so that a
+                // connection `take` makes after a client's is counted after
+                // the client's.
+                {
+                    let mut connections = counted.0.lock().unwrap();
+                    connections.open += 1;
+                    if let Ok(peer) = socket.peer_addr() {
+                        connections.arrived.push(peer);
+                    }
+                }
                 let config = Arc::clone(&config);
                 let hosts = Arc::clone(&hosts);
                 let kept = Arc::clone(&kept);
+                let counted = Arc::clone(&counted);
                 std::thread::spawn(move || {
                     if let Some(seen) = serve_one(socket, config, &hosts, answer) {
                         kept.lock().unwrap().push(seen);
                     }
+                    counted.0.lock().unwrap().open -= 1;
+                    counted.1.notify_all();
                 });
             }
         });
-        Server { proxy, seen }
+        Server { proxy, address, seen, connections }
     }
 
-    /// What the server saw since it was last asked.
+    /// What the server saw since it was last asked, once every connection
+    /// made before this call has been answered and recorded. A client that
+    /// refuses the certificate has often exited before the server's thread
+    /// for its connection notices the handshake ended, so asking at once
+    /// could find nothing recorded yet.
+    ///
+    /// This makes a connection of its own and closes it. Connections are
+    /// accepted in the order they arrive, so once that one has arrived every
+    /// earlier one has been counted; then it waits for none to be open.
     pub fn take(&self) -> Vec<Seen> {
+        let marker = TcpStream::connect(self.address).expect("the test server is listening");
+        let marker_address = marker.local_addr().unwrap();
+        drop(marker);
+        let (state, changed) = &*self.connections;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut connections = state.lock().unwrap();
+        loop {
+            if connections.open == 0 && connections.arrived.contains(&marker_address) {
+                connections.arrived.clear();
+                break;
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            assert!(!left.is_zero(), "the test server's connections did not finish: {} still open", connections.open);
+            connections = changed.wait_timeout(connections, left.min(std::time::Duration::from_millis(50))).unwrap().0;
+        }
+        drop(connections);
         std::mem::take(&mut *self.seen.lock().unwrap())
     }
+}
+
+/// The connections the server has accepted: how many are still being
+/// answered, and where each came from since `take` last looked.
+#[derive(Default)]
+struct Connections {
+    open: usize,
+    arrived: Vec<SocketAddr>,
 }
 
 /// Take one `CONNECT`, then answer the TLS and one request on the tunnel.

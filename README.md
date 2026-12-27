@@ -115,7 +115,7 @@ $ curl -X POST localhost:8080/tickets -H 'content-type: application/json' -d '{"
 {"detail":"`customer`: Write text of 1 to 80 characters.","error":"invalid_body","expected":"text of 1 to 80 characters","found":"\"\"","path":"customer","refused":[{"found":"\"\"","in":"body","label":"Customer","message":"Write text of 1 to 80 characters.","missing":false,"path":"customer","rule":"len_between(1, 80)","value":""}]}
 ```
 
-**Now build a [reading club](examples/reading_club/README.md).** Sign in, nominate a book from the page or an assistant, and save a discussion question in SQLite. Recorded answers need no key. Use `corvid serve`: it has the development sign-in, and a built server signs people in through a provider only.
+**Now build a [reading club](examples/reading_club/README.md).** Sign in, nominate a book from the page or an assistant, and save a discussion question in SQLite. Recorded answers need no key, and `corvid serve --dev-sign-in` signs you in on your own computer with no provider account. A server built with `corvid build --target server` takes the same flag.
 
 ## Run the example above
 

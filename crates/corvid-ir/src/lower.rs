@@ -191,13 +191,17 @@ pub fn is_synthetic_agent_name(name: &str) -> bool {
 impl IrFile {
     /// The agents a person wrote in the program's own file, in order: not
     /// those of an imported module (`std:ui` alone has about two hundred),
-    /// and not the ones the compiler makes for a route or a `live`
-    /// declaration. The names a message offers when it lists a program's
-    /// agents, for `corvid run` and for a native build alike.
+    /// not the ones the compiler makes for a route or a `live`
+    /// declaration, and not a `calc` or an `action`: both are kept in
+    /// `agents` so every engine runs them one way, and neither is an agent
+    /// to the person who wrote it. The names a message offers when it
+    /// lists a program's agents, for `corvid run` and for a native build
+    /// alike.
     pub fn own_agent_names(&self) -> Vec<String> {
         self.agents
             .iter()
             .filter(|agent| !self.agent_sources.contains_key(&agent.name) && !is_synthetic_agent_name(&agent.name))
+            .filter(|agent| !agent.pure_fn && !self.actions.iter().any(|action| action.agent == agent.id))
             .map(|agent| agent.name.clone())
             .collect()
     }

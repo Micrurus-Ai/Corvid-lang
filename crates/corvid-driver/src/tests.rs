@@ -1433,7 +1433,7 @@ agent refund_bot(ticket: Ticket) -> Decision:
         let said = err.to_string();
         assert_eq!(
             said,
-            "this program declares a server, and `corvid serve` runs it. To run one agent by itself, name it with `--agent`. Its agents: greeting, home"
+            "this program declares a server. Serve it with:\n    corvid serve\n`corvid run` starts with an agent named `main`, and this program has none. Its agents: greeting, home"
         );
 
         let err = run_with_runtime(&path, Some("nobody"), vec![], &rt).await.unwrap_err();
@@ -1450,7 +1450,7 @@ agent refund_bot(ticket: Ticket) -> Decision:
         let err = run_with_runtime(&path, None, vec![], &rt).await.unwrap_err();
         assert_eq!(
             err.to_string(),
-            "this program has several agents and none is named `main`. To run one, name it with `--agent`. Its agents: a, b"
+            "this program has several agents and none is named `main`, so `corvid run` has no agent to start with. Name one of them `main`. Its agents: a, b"
         );
     }
 
@@ -1474,9 +1474,9 @@ agent refund_bot(ticket: Ticket) -> Decision:
         let rt = Runtime::builder().build();
         let err = run_with_runtime(&path, None, vec![], &rt).await.unwrap_err();
         match err {
-            RunError::NeedsArgs { agent, expected } => {
+            RunError::NeedsArgs { agent, params } => {
                 assert_eq!(agent, "needs");
-                assert_eq!(expected, 1);
+                assert_eq!(params, ["n"]);
             }
             other => panic!("expected NeedsArgs, got {other:?}"),
         }

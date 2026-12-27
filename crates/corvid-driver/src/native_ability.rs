@@ -530,6 +530,16 @@ struct ScanContext<'a> {
     checked_tools: &'a [corvid_ir::IrTool],
     prompts: &'a [corvid_ir::IrPrompt],
     place: &'a RefusalPlace,
+    /// Which record the rewrites made for which type as written, so a
+    /// refusal says `Response<String>` and not `Response`.
+    written: &'a corvid_codegen_cl::WrittenTypes,
+}
+
+impl ScanContext<'_> {
+    /// `ty` named as the author wrote it.
+    fn type_name(&self, ty: &Type) -> String {
+        self.written.name_among(self.types, ty)
+    }
 }
 
 /// Why native code cannot call connector operation `tool_id` yet, or
@@ -612,14 +622,14 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // What a rewrite changes the type of is read from `checked`.
     let checked = ir;
     let mut rewritten = ir.clone();
-    corvid_codegen_cl::rewrite_types(&mut rewritten);
+    let written = corvid_codegen_cl::rewrite_types(&mut rewritten);
     let ir = &rewritten;
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
     let ir = routes_lifted.as_ref().unwrap_or(ir);
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
-    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, checked_tools: &checked.tools, prompts: &ir.prompts, place };
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, checked_tools: &checked.tools, prompts: &ir.prompts, place, written: &written };
     // A built program calls Python through the runtime as the interpreter
     // does (`corvid_runtime::python_calls`), except a call whose effects
     // need approval: which call was approved lives in the interpreter's
@@ -763,7 +773,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             // point at it.
             *place.agent.borrow_mut() = Some(agent.name.clone());
             place.span.set(Some(agent.span));
-            return Err(NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| ir.type_name(ty)) });
+            return Err(NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| written.name_among(&ir.types, ty)) });
         }
         // An agent may hand a prompt's stream to its caller (native streamed
         // prompts NS-6a); one that yields, or a stream of another kind, is
@@ -880,7 +890,7 @@ fn adversarial_stage_refusal(def_id: corvid_resolve::DefId, context: ScanContext
 /// The refusal of a map native code does not hold, naming it as the
 /// program does.
 fn map_refused(ty: &Type, context: ScanContext<'_>) -> NotNativeReason {
-    NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| corvid_ir::type_name_among(context.types, ty)) }
+    NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| context.type_name(ty)) }
 }
 
 fn scan_expr(expr: &IrExpr, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
@@ -945,7 +955,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             Ok(())
         }
         IrExprKind::Match { scrutinee, arms } => {
-            let subject = corvid_ir::type_name_among(context.types, &scrutinee.ty);
+            let subject = context.type_name(&scrutinee.ty);
             Err(NotNativeReason::UnsupportedMatch {
                 why: corvid_codegen_cl::result_match::why_not_native(&scrutinee.ty, &subject, arms).unwrap_or_else(|| {
                     // The patterns and arms are ones native code runs; the
@@ -964,7 +974,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             Err(NotNativeReason::LambdaTypeNotWritten)
         }
         IrExprKind::Lambda { .. } if !corvid_codegen_cl::native_function_type(&expr.ty, NativeTypeQuestion::Program) => {
-            Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, &expr.ty) })
+            Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(&expr.ty) })
         }
         IrExprKind::Lambda { body, .. } if corvid_codegen_cl::native_lambda_locals(body).is_some() => Ok(()),
         IrExprKind::Lambda { .. } => Err(NotNativeReason::CallbackNotNative),
@@ -1155,7 +1165,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             method: format!(
                 "`{}` on `{}`",
                 corvid_types::builtin_methods::builtin_method_name(&receiver.ty, *kind).map_or_else(|| method_name_of_kind(*kind), str::to_string),
-                corvid_ir::type_name_among(context.types, &receiver.ty)
+                context.type_name(&receiver.ty)
             ),
         }),
         // A named function used as a value is asked the question the code
@@ -1165,7 +1175,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             if matches!(expr.ty, Type::Function { .. })
                 && !corvid_codegen_cl::native_function_type(&expr.ty, NativeTypeQuestion::Program) =>
         {
-            Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, &expr.ty) })
+            Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(&expr.ty) })
         }
         IrExprKind::Literal(_) | IrExprKind::Local { .. } | IrExprKind::Decl { .. } => Ok(()),
         IrExprKind::Call {
@@ -1193,11 +1203,11 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 IrCallKind::EnumConstructor { .. } => {}
                 IrCallKind::ClosureLocal { signature, .. } if corvid_codegen_cl::native_function_type(signature, NativeTypeQuestion::Program) => {}
                 IrCallKind::ClosureLocal { signature, .. } => {
-                    return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
+                    return Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(signature) })
                 }
                 IrCallKind::ClosureValue { signature } if corvid_codegen_cl::native_function_type(signature, NativeTypeQuestion::Program) => {}
                 IrCallKind::ClosureValue { signature } => {
-                    return Err(NotNativeReason::FunctionValueNotNative { ty: corvid_ir::type_name_among(context.types, signature) })
+                    return Err(NotNativeReason::FunctionValueNotNative { ty: context.type_name(signature) })
                 }
                 // A connector operation is a runtime-owned call; it needs
                 // no tools library, only a native JSON shape.
@@ -1329,8 +1339,8 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                 return Err(NotNativeReason::UnsupportedMap {
                     why: format!(
                         "a built program reads a grounded map only when it is a map it holds with `String` keys, read by a `String` key; this reads a `{}` by a `{}`",
-                        corvid_ir::type_name_among(context.types, &target.ty),
-                        corvid_ir::type_name_among(context.types, &index.ty)
+                        context.type_name(&target.ty),
+                        context.type_name(&index.ty)
                     ),
                 });
             }
@@ -1508,6 +1518,18 @@ action close_ticket(id: Int, by: Caller) -> Int requires permission(\"desk.use\"
         assert_eq!(refusal.reason, NotNativeReason::CallerNotNative { agent: "main".into() });
         let described = refusal.describe(&ir, std::path::Path::new("main.cor"), &source);
         assert!(described.contains("a command line cannot carry one"), "{described}");
+    }
+
+    /// A refusal names a type the rewrites made a record of as the author
+    /// wrote it (market readiness, item 418). It said `Map<Response, Int>`
+    /// and `Response` keys for a `Map<Response<String>, Int>`.
+    #[test]
+    fn a_refusal_names_a_rewritten_type_with_its_arguments() {
+        let source = "agent main() -> Int:\n    seen: Map<Response<String>, Int> = {}\n    return 1\n";
+        let ir = crate::compile_to_ir(source).expect("a program holding a map keyed by a response");
+        let refusal = native_refusal(&ir, false).expect_err("a response is not a native map key");
+        let described = refusal.describe(&ir, std::path::Path::new("main.cor"), source);
+        assert!(described.contains("a `Map<Response<String>, Int>` has `Response<String>` keys"), "{described}");
     }
 
     /// A refusal says where it was found (market readiness, item 12):
