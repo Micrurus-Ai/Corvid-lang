@@ -28,6 +28,7 @@ mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
 mod server_render;
+mod shared_server_build;
 mod live_socket_render;
 mod python_host_render;
 mod run_receipts_render;
@@ -854,6 +855,7 @@ pub fn build_server_to_disk_with(
         .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(server_dir.join("Cargo.toml"))
+        .args(shared_server_build::cargo_arguments()?)
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|err| anyhow::anyhow!("{SERVER_BUILD_NEEDS_RUST} (cargo could not be started: {err})"))?;
