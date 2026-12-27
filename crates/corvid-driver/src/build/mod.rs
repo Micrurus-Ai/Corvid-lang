@@ -48,33 +48,6 @@ fn native_build_failure(error: corvid_codegen_cl::CodegenError) -> anyhow::Error
     }
 }
 
-/// What a plain `corvid build` says to a program that has routes or actions
-/// to serve and no agent to start with: the build it wants is the server's,
-/// so the message gives that line to paste. `None` for any other program,
-/// which is told what the code generator says.
-///
-/// A person who wrote a server and ran `corvid build src/main.cor` was told
-/// to name an agent `main`, in a list that held their calcs and actions,
-/// and never that `--target server` builds what they wrote.
-fn plain_build_of_a_server_program(ir: &corvid_ir::IrFile, source_path: &Path) -> Option<String> {
-    let serves = if ir.servers.iter().any(|server| !server.routes.is_empty()) {
-        "declares a server"
-    } else if !ir.actions.is_empty() {
-        "declares actions, which a server serves"
-    } else {
-        return None;
-    };
-    if corvid_codegen_cl::entry_agent(ir).is_some() {
-        return None;
-    }
-    let own = ir.own_agent_names();
-    let agents = if own.is_empty() { String::new() } else { format!(" Its agents: {}", own.join(", ")) };
-    Some(format!(
-        "this program {serves}. Build the server with:\n    corvid build {} --target server\nA plain `corvid build` makes a program that starts with an agent named `main`, and this program has none.{agents}",
-        source_path.display()
-    ))
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -234,8 +207,8 @@ fn build_native_entry(
                 Vec::new()
             };
             if product == NativeProduct::Entry {
-                if let Some(wants_a_server_build) = plain_build_of_a_server_program(&ir, source_path) {
-                    anyhow::bail!(wants_a_server_build);
+                if let Some(no_entry) = ir.no_entry_agent_sentence(Some(source_path), corvid_ir::StartedBy::Build) {
+                    anyhow::bail!(no_entry);
                 }
             }
             if product == NativeProduct::ServerEntry && !serves_routes {
