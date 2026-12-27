@@ -114,3 +114,23 @@ fn a_server_build_without_rust_says_it_needs_rust_before_any_work() {
     let stdout = String::from_utf8_lossy(&doctor.stdout);
     assert!(stdout.contains("Rust not installed: needed for `corvid build --target server`"), "{stdout}");
 }
+
+/// A setting no server reads any more, because it protected nothing, is
+/// marked: a server started with it refuses to start.
+#[test]
+fn doctor_marks_a_setting_no_server_reads() {
+    let out = Command::new(corvid_bin())
+        .arg("doctor")
+        .env("CORVID_REQUIRE_AUTH", "1")
+        .env_remove("CORVID_RATE_LIMIT_REQUESTS")
+        .output()
+        .expect("run doctor");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("  XX `CORVID_REQUIRE_AUTH` is set, and no server reads it any more: "),
+        "{stdout}"
+    );
+    assert!(stdout.contains("write `requires` on the route or action"), "{stdout}");
+    assert!(!stdout.contains("CORVID_RATE_LIMIT_REQUESTS"), "{stdout}");
+}
