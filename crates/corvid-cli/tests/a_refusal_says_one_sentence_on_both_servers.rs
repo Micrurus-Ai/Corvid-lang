@@ -7,6 +7,7 @@
 
 mod serve_support;
 
+use corvid_public_json::refused_input::{BESIDE_THE_LIST, OLDER_KEYS};
 use serde_json::json;
 use std::process::{Child, Command};
 
@@ -250,6 +251,18 @@ fn a_refusal_says_one_sentence_on_both_servers() {
             pairs([("copies", "Write a number between 1 and 9."), ("note", "Fill this in.")]),
             "`copies`: Write a number between 1 and 9. (1 more value was refused.)",
         ),
+        // A parameter that is one value, sent a value of another type: it
+        // is named by `path` beside the list as its entry names it, where
+        // `path` was empty beside an entry that said `title` (readiness 677).
+        (
+            "an action's parameter of the wrong type, in JSON",
+            "POST",
+            "/actions/rename".into(),
+            JSON,
+            json!({"title": 7}).to_string(),
+            pairs([("title", "Write text.")]),
+            "`title`: Write text.",
+        ),
     ];
     for (what, method, path, content_type, body, entries, detail) in &requests {
         let from_serve = ask(served.1, method, path, content_type, body, &[]);
@@ -258,6 +271,17 @@ fn a_refusal_says_one_sentence_on_both_servers() {
         assert_eq!(from_serve, from_build, "{what}: the two servers answer alike");
         assert_eq!(&said(&from_build.1), entries, "{what}: {}", from_build.1);
         assert_eq!(from_build.1["detail"], *detail, "{what}: {}", from_build.1);
+        // The keys beside the list say what its first entry says, and
+        // are the same keys whatever refused the value and however it
+        // was sent; the older keys are there only for some kinds
+        // (docs/proposals/a-refusal-has-one-shape.md).
+        let first = &from_build.1["refused"][0];
+        for key in BESIDE_THE_LIST {
+            assert!(first[key].is_string(), "{what}: the first entry has `{key}`: {}", from_build.1);
+            assert_eq!(from_build.1[key], first[key], "{what}: `{key}` beside the list is the first entry's: {}", from_build.1);
+        }
+        let always: Vec<&str> = from_build.1.as_object().unwrap().keys().map(String::as_str).filter(|key| !OLDER_KEYS.contains(key)).collect();
+        assert_eq!(always, ["detail", "error", "message", "path", "refused", "rule"], "{what}: {}", from_build.1);
         // Nothing a person reads names the type, the calc or the value.
         let words = format!("{} {}", from_build.1["detail"], entries.iter().map(|(_, message)| message.as_str()).collect::<Vec<_>>().join(" "));
         for hidden in ["NewSignUp", "is_workshop_date", "tomorrow", "Int", "String"] {

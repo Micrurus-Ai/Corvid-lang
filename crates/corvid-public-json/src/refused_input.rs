@@ -12,10 +12,13 @@
 //! ([`Refused::message`], worded in [`crate::refusal_words`]), and
 //! `detail`, made from the list ([`RefusedInput::detail`]).
 //!
+//! Beside the list, `path`, `rule` and `message` are always the first
+//! entry's own ([`BESIDE_THE_LIST`], docs/proposals/a-refusal-has-one-shape.md).
+//!
 //! Today the answer still differs by how a value arrived and by which
-//! kind of rule refused it in the `error` code, the keys beside the list
-//! and the encoding of `found`. This type carries those differences; the
-//! later slices of the proposal remove them. Every entry says which part
+//! kind of rule refused it in the `error` code, the older keys beside the
+//! list ([`OLDER_KEYS`]) and the encoding of `found`. This type carries
+//! those differences; the later slices of the proposal remove them. Every entry says which part
 //! of the request its value was sent in, as `in` ([`Sent::part`]).
 
 use serde_json::{json, Value};
@@ -481,6 +484,21 @@ fn rule_of(by: &RefusedBy) -> &str {
     }
 }
 
+/// The keys of the first entry that are written beside the `refused` list
+/// as well, with the entry's own values: which value was refused, what
+/// refused it, and the sentence for a person. A caller that reads only
+/// the top of an answer finds the field there whatever refused it: a
+/// built-in rule, a rule of the program's own, a form's or a query's text,
+/// one of an action's several parameters.
+pub const BESIDE_THE_LIST: [&str; 3] = ["path", "rule", "message"];
+
+/// The keys beside the list that are older than the list and are not
+/// always there: each is written only for the kind of refusal that always
+/// had it, with the value it always had. `found` is the decoder's own
+/// words, which differ from the entry's for a field left out (`no value
+/// (the field is missing)` beside the entry's `nothing`); read `missing`.
+pub const OLDER_KEYS: [&str; 4] = ["expected", "found", "parameter", "field"];
+
 /// What the keys beside an answer's `refused` list say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Beside {
@@ -560,32 +578,40 @@ impl RefusedInput {
     /// The body that answers this refusal with `400`.
     ///
     /// `error`, `detail` and `refused` (left out when no value is named)
-    /// are always written. The other keys beside the list describe the
-    /// first entry, and depend on what refused it: `path`, `expected` and
-    /// `found` for the decoder, with `parameter` for one of an action's
-    /// several; `field`, `rule` and `message` for a rule of the program's
-    /// own; none for request text.
+    /// are always written. When the keys beside the list describe its
+    /// first entry, the keys of [`BESIDE_THE_LIST`] are written there
+    /// too, each copied from that entry: they say what `refused[0]` says,
+    /// whatever refused the value and however it was sent
+    /// (docs/proposals/a-refusal-has-one-shape.md).
+    ///
+    /// The older keys ([`OLDER_KEYS`]) are written with the values they
+    /// always had, each only for the kind of refusal that always had it:
+    /// `expected` and `found` for the decoder, with `parameter` for one
+    /// of an action's several; `field` for a rule of the program's own.
     pub fn to_json(&self) -> Value {
         let mut body = json!({ "error": self.error, "detail": self.detail() });
-        if !self.refused.is_empty() {
-            body["refused"] = Value::Array(self.refused.iter().map(Refused::entry).collect());
+        let entries: Vec<Value> = self.refused.iter().map(Refused::entry).collect();
+        let first = match &self.beside {
+            Beside::First => self.refused.first().zip(entries.first().cloned()),
+            Beside::Whole(_) => None,
+        };
+        if !entries.is_empty() {
+            body["refused"] = Value::Array(entries);
         }
-        let (Beside::First, Some(first)) = (&self.beside, self.refused.first()) else { return body };
+        let Some((first, entry)) = first else { return body };
+        for key in BESIDE_THE_LIST {
+            body[key] = entry[key].clone();
+        }
         match &first.by {
             RefusedBy::Decoder { expected, found, .. } => {
-                body["path"] = json!(first.path);
                 body["expected"] = json!(expected);
                 body["found"] = json!(found);
                 if let Some(parameter) = &first.under {
                     body["parameter"] = json!(parameter);
                 }
             }
-            RefusedBy::OwnRule { slot, name, words, .. } => {
+            RefusedBy::OwnRule { slot, .. } => {
                 body["field"] = json!(slot);
-                body["rule"] = json!(name);
-                if let Some(words) = words {
-                    body["message"] = json!(words);
-                }
             }
             RefusedBy::MissingText { .. } | RefusedBy::Text { .. } => {}
         }

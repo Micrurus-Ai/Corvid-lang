@@ -260,7 +260,38 @@ impl Progress {
 /// same port, and then requests reach the other test's server; a port the
 /// server bound itself has no such gap.
 pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::process::Child, u16) {
+    let (child, port, _) = serve_on_its_own_port_saying(command);
+    (child, port)
+}
+
+/// What a server has printed on its standard output so far, kept as it is
+/// printed.
+#[derive(Clone, Default)]
+pub struct Said(std::sync::Arc<std::sync::Mutex<String>>);
+
+impl std::fmt::Display for Said {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0.lock().unwrap())
+    }
+}
+
+impl Said {
+    /// Whether the server has printed `text`.
+    pub fn contains(&self, text: &str) -> bool {
+        self.0.lock().unwrap().contains(text)
+    }
+}
+
+/// [`serve_on_its_own_port`], keeping every line the server prints, before
+/// and after it listens.
+pub fn serve_on_its_own_port_saying(command: &mut std::process::Command) -> (std::process::Child, u16, Said) {
     use std::io::BufRead;
+    let said = Said::default();
+    let keep = |line: &str| {
+        let mut text = said.0.lock().unwrap();
+        text.push_str(line);
+        text.push('\n');
+    };
     let mut child = command
         .stdout(std::process::Stdio::piped())
         .spawn()
@@ -270,6 +301,7 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
     let port = loop {
         match lines.next() {
             Some(Ok(line)) => {
+                keep(&line);
                 if let Some(address) = line
                     .strip_prefix("corvid serve: listening on http://")
                     .or_else(|| line.strip_prefix("listening: http://"))
@@ -297,8 +329,15 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
         }
     };
     // Keep reading what serve prints, so a full pipe never blocks it.
-    std::thread::spawn(move || lines.for_each(drop));
-    (child, port)
+    let kept = said.clone();
+    std::thread::spawn(move || {
+        for line in lines.map_while(Result::ok) {
+            let mut text = kept.0.lock().unwrap();
+            text.push_str(&line);
+            text.push('\n');
+        }
+    });
+    (child, port, said)
 }
 
 /// The folder this suite's server builds compile in, so the Rust libraries
@@ -344,4 +383,29 @@ pub fn built_server_of(dir: &Path, entry: &str) -> std::process::Command {
     let mut command = std::process::Command::new(dir.join("target").join("server").join(binary));
     command.env("CORVID_PORT", "0").current_dir(dir);
     command
+}
+
+/// A `POST` that waits as long as the server takes, so the server, not
+/// the caller, decides how the call ends: its status and body, or `None`
+/// when the connection closed with no answer.
+pub fn patient_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<(u16, Value)> {
+    let mut stream = open_post(port, path, headers)?;
+    stream.set_read_timeout(Some(Duration::from_secs(120))).ok()?;
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).ok()?;
+    let (top, body) = raw.split_once("\r\n\r\n")?;
+    let status = top.split_whitespace().nth(1)?.parse().ok()?;
+    Some((status, serde_json::from_str(body).unwrap_or(Value::String(body.to_string()))))
+}
+
+/// Send a `POST` with the body `{}` and return its connection with the
+/// answer unread, for a caller that goes on to wait, or to leave.
+pub fn open_post(port: u16, path: &str, headers: &[(String, String)]) -> Option<TcpStream> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let mut head = format!("POST {path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n");
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    write!(stream, "{head}\r\n{{}}").ok()?;
+    Some(stream)
 }

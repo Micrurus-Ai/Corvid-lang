@@ -56,6 +56,7 @@ fn serve_with_slow_model(source: &str, replies: &Value, latency_ms: &Value, seed
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://localhost")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", "mock-1")
             .env("CORVID_TEST_MOCK_LLM", "1")
@@ -284,7 +285,9 @@ fn a_ruled_parameter_refuses_json_with_the_entry_a_records_field_gets() {
             "error": "invalid_input",
             "detail": "`copies`: Write a number between 1 and 9.",
             "parameter": "copies",
-            "path": "",
+            "path": "copies",
+            "rule": "between(1, 9)",
+            "message": "Write a number between 1 and 9.",
             "expected": "a number between 1 and 9",
             "found": "30",
             "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": 30, "missing": false}],
@@ -362,6 +365,9 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
         json!({
             "error": "invalid_form",
             "detail": "`copies`: Write a number between 1 and 9.",
+            "path": "copies",
+            "rule": "between(1, 9)",
+            "message": "Write a number between 1 and 9.",
             "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": "30", "missing": false}],
         })
     );
@@ -660,6 +666,7 @@ fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
                 .env("CORVID_SERVE_DATA_DIR", &data)
                 .env_remove("CORVID_CSRF_SECRET")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+                .env("CORVID_PUBLIC_URL", "http://localhost")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
                 .current_dir(dir.path()),
         )
@@ -687,6 +694,7 @@ fn start_up_list(source: &str) -> String {
         .arg("127.0.0.1:0")
         .env("CORVID_CSRF_SECRET", CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://localhost")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .current_dir(dir.path())
         .stdout(std::process::Stdio::piped())

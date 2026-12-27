@@ -199,6 +199,17 @@ impl DurableRuns {
         Some(found)
     }
 
+    /// The activity record of each run that has not ended: the queue holds
+    /// these, across restarts.
+    pub(super) fn unended_activities(&self) -> Vec<String> {
+        let store = self.store.lock().unwrap();
+        let Ok(mut select) = store.prepare("select activity from durable_runs where ended_state is null and activity is not null") else {
+            return Vec::new();
+        };
+        let found = select.query_map([], |row| row.get::<_, String>(0)).map(|rows| rows.flatten().collect());
+        found.unwrap_or_default()
+    }
+
     pub(super) fn by_run(&self, run: &str) -> Option<DurableRun> {
         self.find("run", run)
     }
@@ -276,6 +287,9 @@ pub(super) fn start(
         Some(id) => Some(id.to_string()),
         None => super::activity_log::begin(state, endpoint, enforced, &inputs, trace),
     };
+    // The record is the queue's from here: a worker runs the job again
+    // after a restart, so a server's end does not end the record.
+    super::activity_log::handed_to_queue(state, activity.as_deref());
     // The agent's declared `@retry(max_attempts: N)`: N attempts, so N - 1
     // retries; none declared, none made.
     let retries = retry_policy(state, endpoint).map_or(0, |(attempts, _)| attempts.saturating_sub(1));

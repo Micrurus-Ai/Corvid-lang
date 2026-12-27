@@ -481,6 +481,12 @@ async fn run_with(
     // Recorded in the call's run, where a built server records it.
     opened.emit_host_event("action", event);
     let route = action_label(endpoint);
+    // A plain call belongs to its caller's connection: if the caller leaves
+    // before it is answered, this run is dropped at its next step and the
+    // record says so. A run with a receipt, and a durable job's, are bound
+    // to the person, not to a connection.
+    let plain_call = progress.is_none() && job.is_none();
+    let until_answered = super::activity_log::UntilAnswered::watch(state, activity.as_deref().filter(|_| plain_call), &route);
     // Kept until the call is answered: the same request sent meanwhile
     // waits, then joins the approval this run reaches.
     let (joined, _running) = match start_or_join(state, enforced, endpoint.approval.as_ref(), &route, &args).await {
@@ -591,6 +597,7 @@ async fn run_with(
     if returned_error && response.extensions().get::<super::reply::AnsweredAsRefusedInput>().is_none() {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
+    until_answered.answered();
     Ran::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }
 

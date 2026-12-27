@@ -267,13 +267,16 @@ pub fn action_input_schema(action: &ContractAction) -> Value {
     }
 }
 
-/// A malformed request has only the common fields. Located refusals can
-/// also name a parameter and carry a list of individual field messages.
-/// Project the keys from the actual wire builders, including list entries,
-/// each with the type the sample answer writes it with.
+/// A malformed request has only the common fields. A refusal that names
+/// a value also carries the list of refused values and, beside it, the
+/// keys that describe the first: some whatever refused it, some only for
+/// one kind of refusal. Project the keys from the actual wire builders,
+/// including list entries, each with the type the sample answer writes it
+/// with: one sample for each kind of refusal, so every key any of them
+/// writes is described.
 fn input_refusal_schema() -> Value {
-    use corvid_public_json::refused_input::{error_code, RefusedInput, Sent, WhichRules, VALUE_KEY};
-    use corvid_public_json::{action_input_refusals as refusals, schema, JsonDecodeError};
+    use corvid_public_json::refused_input::VALUE_KEY;
+    use corvid_public_json::{action_input_refusals as refusals, schema};
 
     // A key of an entry is text, or a boolean where the answer writes one.
     // The value that was sent is any JSON.
@@ -285,31 +288,48 @@ fn input_refusal_schema() -> Value {
         }
     }
 
-    // The sample carries the value sent, so the entry's schema has the key.
-    let error = JsonDecodeError::new("term", "String", "number").of_value(&json!(7));
-    let located = RefusedInput::new(error_code(Sent::ActionParameter, WhichRules::BuiltIn), refusals::parameter_refusals("search", &error))
-        .expect("one refused value")
-        .to_json();
     let common = refusals::input_not_an_object().to_json();
-    let fields = located.as_object().unwrap().iter().map(|(name, value)| {
-        let field_schema = if let Value::Array(entries) = value {
-            let entry = entries[0].as_object().unwrap();
-            schema::list(schema::record(entry.iter().map(|(key, written)| schema::RecordField {
-                name: key.clone(),
-                schema: written_as(key, written),
-                // An entry leaves out only the value that was sent.
-                optional: key == VALUE_KEY,
-            }).collect()))
-        } else {
-            json!({"type": "string"})
-        };
-        schema::RecordField {
-            name: name.clone(),
-            schema: field_schema,
-            optional: common.get(name).is_none(),
+    let mut fields: std::collections::BTreeMap<String, Value> = std::collections::BTreeMap::new();
+    for sample in sample_input_refusals() {
+        for (name, value) in sample.as_object().unwrap() {
+            let field_schema = if let Value::Array(entries) = value {
+                let entry = entries[0].as_object().unwrap();
+                schema::list(schema::record(entry.iter().map(|(key, written)| schema::RecordField {
+                    name: key.clone(),
+                    schema: written_as(key, written),
+                    // An entry leaves out only the value that was sent.
+                    optional: key == VALUE_KEY,
+                }).collect()))
+            } else {
+                json!({"type": "string"})
+            };
+            fields.entry(name.clone()).or_insert(field_schema);
         }
-    });
-    schema::record(fields.collect())
+    }
+    schema::record(fields.into_iter().map(|(name, schema)| schema::RecordField { optional: common.get(&name).is_none(), name, schema }).collect())
+}
+
+/// One answer for each kind of refusal that names a value: what the
+/// decoder refuses in one of an action's several parameters, what a rule
+/// of the program's own refuses, and request text. Between them they
+/// write every key a refused input has beside its list. Each carries the
+/// value sent, so the entry's schema has the key.
+fn sample_input_refusals() -> Vec<Value> {
+    use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules, Why};
+    use corvid_public_json::{action_input_refusals as refusals, JsonDecodeError};
+
+    let error = JsonDecodeError::new("term", "String", "number").of_value(&json!(7));
+    let by_decoder = refusals::parameter_refusals("search", &error);
+    let by_own_rule = vec![Refused::by_own_rule(Sent::ActionJson, "term", "Search.term", "is_a_word", None, "\"7\"")];
+    let as_text = vec![Refused::text_refused(Sent::Query, "term", Why::GivenMoreThanOnce, Some("7"), "String", None)];
+    [
+        (error_code(Sent::ActionParameter, WhichRules::BuiltIn), by_decoder),
+        (error_code(Sent::ActionJson, WhichRules::OnlyOwn), by_own_rule),
+        (error_code(Sent::Query, WhichRules::BuiltIn), as_text),
+    ]
+    .into_iter()
+    .map(|(code, refused)| RefusedInput::new(code, refused).expect("one refused value").to_json())
+    .collect()
 }
 
 fn add_input_refusal(responses: &mut Map<String, Value>) {
@@ -1315,6 +1335,38 @@ server people:
         assert_eq!(required.len(), 7, "{schema}");
         assert!(required.contains(&json!("label")), "`label` is always written: {schema}");
         assert!(!required.contains(&json!("value")), "`value` may be left out: {schema}");
+    }
+
+    /// The schema describes the body that is really sent, for every kind
+    /// of refusal: each key an answer writes is a property, the keys
+    /// every refusal that names a value has are the ones documented
+    /// (`path`, `rule` and `message`, the first entry's own), and only
+    /// `error` and `detail` are required, since a refusal of the whole
+    /// request has no more. A body with a rule of the program's own once
+    /// had `field`, `rule` and `message`, which the schema did not allow.
+    #[test]
+    fn a_refusals_schema_describes_every_key_any_refusal_writes() {
+        use corvid_public_json::refused_input::{BESIDE_THE_LIST, OLDER_KEYS};
+        let schema = input_refusal_schema();
+        let described: Vec<&str> = schema["properties"].as_object().unwrap().keys().map(String::as_str).collect();
+        let samples = sample_input_refusals();
+        for sample in &samples {
+            for key in sample.as_object().unwrap().keys() {
+                assert!(described.contains(&key.as_str()), "`{key}` is sent and not described: {sample}");
+            }
+            for key in BESIDE_THE_LIST {
+                assert_eq!(sample[key], sample["refused"][0][key], "`{key}` beside the list: {sample}");
+            }
+        }
+        let mut documented: Vec<&str> = ["error", "detail", "refused"].into_iter().chain(BESIDE_THE_LIST).chain(OLDER_KEYS).collect();
+        documented.sort_unstable();
+        assert_eq!(described, documented, "{schema}");
+        // Every older key is written by one sample at least, so none is described from nothing.
+        for key in OLDER_KEYS {
+            assert!(samples.iter().any(|sample| sample.get(key).is_some()), "`{key}` is in no sample");
+        }
+        assert_eq!(schema["required"], json!(["detail", "error"]), "{schema}");
+        assert_eq!(schema["additionalProperties"], json!(false), "{schema}");
     }
 
     /// A table write's conflict is described as the sum type it is on

@@ -99,11 +99,11 @@ pub enum Execution {
     /// as its JSON form, in the shape the reply carries it. Both servers
     /// write it through [`Execution::answered`].
     Returned { at_ms: u64, error: serde_json::Value },
-    /// The run did not answer: a fault, a limit, a stop, or a stream that
-    /// failed. `error` is `{"public": ...}`, the sentence the caller was
-    /// given. A stream that failed says how many items it sent first. A
-    /// record written before `returned` existed may hold a declared error
-    /// here; it is read as it was written.
+    /// The run did not answer: a fault, a limit, a stop (its server's
+    /// included), or a stream that failed. `error` is `{"public": ...}`, the
+    /// sentence the caller was given. A stream that failed says how many
+    /// items it sent first. A record written before `returned` existed may
+    /// hold a declared error here; it is read as it was written.
     Failed {
         at_ms: u64,
         error: serde_json::Value,
@@ -113,7 +113,8 @@ pub enum Execution {
     /// A check stopped it before it ran.
     Refused { at_ms: u64, reason: String },
     /// It was stopped before it ended, by no failure of its own: the caller
-    /// of a stream went away, or the person who started a run cancelled it.
+    /// of a stream or of a plain call went away, or the person who started a
+    /// run cancelled it.
     /// `reason` says which, and `items_sent`, for a stream, how many items
     /// were sent before.
     Cancelled {
@@ -144,6 +145,18 @@ pub const CALLER_LEFT: &str = "the caller left before the stream ended";
 /// Why a run that the person who started it cancelled ended, on its call's
 /// record.
 pub const PERSON_STOPPED: &str = "the person who started the run stopped it";
+
+/// Why a plain call whose caller went away was stopped, on its record: the
+/// words of [`CALLER_LEFT`], for a call that answers once.
+pub const CALLER_LEFT_UNANSWERED: &str = "the caller left before this call answered";
+
+/// What the record of a call says when its server stopped, or was killed,
+/// before the call answered (`crate::unanswered_calls`).
+pub const SERVER_STOPPED: &str = "the server stopped before this call answered";
+
+/// Who holds a durable run's record: the queue, which runs it again after a
+/// restart, and never the server start that admitted it.
+pub const HELD_BY_QUEUE: &str = "queue";
 
 impl StreamEnded {
     /// Whether a stream that ended so was stopped by the person who started
@@ -216,6 +229,18 @@ impl Execution {
     /// stop surfaced as in the stream.
     pub fn stream_stopped_by_person(items_sent: u64, at_ms: u64) -> Self {
         Execution::Cancelled { at_ms, reason: PERSON_STOPPED.into(), items_sent: Some(items_sent) }
+    }
+
+    /// A plain call stopped because its caller went away before it answered:
+    /// cancelled, as a stream whose caller left is, by no failure of its own.
+    pub fn caller_left(at_ms: u64) -> Self {
+        Execution::Cancelled { at_ms, reason: CALLER_LEFT_UNANSWERED.into(), items_sent: None }
+    }
+
+    /// A call whose server stopped, or was killed, before it answered: it
+    /// did not answer, so it failed, and says why.
+    pub fn server_stopped(at_ms: u64) -> Self {
+        Execution::failed_to_answer(SERVER_STOPPED, at_ms)
     }
 
     /// A run that did not answer: `detail` is the sentence the caller was
@@ -309,6 +334,22 @@ pub const MOST_LISTED: usize = 200;
 
 pub struct ActivityStore {
     conn: Mutex<Connection>,
+    /// The server start this store writes for (`crate::unanswered_calls`):
+    /// each write that moves a call on says this start holds it.
+    holder: Option<String>,
+}
+
+/// A record whose call nothing is waiting to move on: its execution is
+/// pending, the person has not still to confirm it, a reviewer has not still
+/// to decide it, and no durable queue holds it. Such a call is running in a
+/// request, or its request never answered; which, its `held_by` says.
+fn unanswered() -> String {
+    format!(
+        "json_extract(execution, '$.status') = 'pending'
+         and coalesce(json_extract(confirmation, '$.status'), '') <> 'pending'
+         and coalesce(json_extract(approval, '$.status'), '') <> 'pending'
+         and coalesce(held_by, '') <> '{HELD_BY_QUEUE}'"
+    )
 }
 
 /// The columns a waiting request is read from, in [`waiting_row`]'s order.
@@ -371,16 +412,58 @@ impl ActivityStore {
                  create index if not exists waiting_confirmation_delegation on waiting_confirmation (delegation);",
             )?;
             // The rows a reversible change wrote (AA-2), kept apart from
-            // what a person reads, what a call's runs cost, and what its
-            // assistant said: a store made before any of them gains the
-            // column here.
-            for column in ["changes", "cost", "assistant_said"] {
+            // what a person reads, what a call's runs cost, what its
+            // assistant said, and which server start holds the call: a
+            // store made before any of them gains the column here.
+            for column in ["changes", "cost", "assistant_said", "held_by"] {
                 crate::sqlite_schema::add_column_if_missing(conn, "action_activity", column, "text")?;
             }
             Ok(())
         })
         .map_err(store_error)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self { conn: Mutex::new(conn), holder: None })
+    }
+
+    /// This store, writing for the server start `start`
+    /// (`crate::unanswered_calls::ServerStart`): every write that moves a
+    /// call on (a new record, its confirmation, its approval, its
+    /// execution) says that start holds the call, so a later start can tell
+    /// a call still running from one whose server is gone.
+    pub fn held_by(mut self, start: &str) -> Self {
+        self.holder = Some(start.to_string());
+        self
+    }
+
+    /// Hand entry `id` to the durable queue: its call is a durable run,
+    /// which a worker runs again after a restart, so no server start's end
+    /// ends its record.
+    pub fn hand_to_queue(&self, id: &str) -> Result<(), RuntimeError> {
+        let Some(seq) = seq_of(id) else { return Ok(()) };
+        let conn = self.lock()?;
+        conn.execute("update action_activity set held_by = ?1 where seq = ?2", params![HELD_BY_QUEUE, seq]).map_err(store_error)?;
+        Ok(())
+    }
+
+    /// The holders of the calls whose requests have not answered: each
+    /// server start that holds one, and `None` when a record written before
+    /// starts were recorded is among them.
+    pub fn unanswered_holders(&self) -> Result<Vec<Option<String>>, RuntimeError> {
+        let conn = self.lock()?;
+        let mut statement = conn.prepare(&format!("select distinct held_by from action_activity where {}", unanswered())).map_err(store_error)?;
+        let rows = statement.query_map([], |row| row.get::<_, Option<String>>(0)).map_err(store_error)?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(store_error)
+    }
+
+    /// Ends, with `execution`, every call `holder` holds whose request has
+    /// not answered, and answers how many. A call waiting on its person, a
+    /// reviewer or the durable queue is not one, and is left as it is.
+    pub fn end_unanswered_held_by(&self, holder: Option<&str>, execution: &Execution) -> Result<usize, RuntimeError> {
+        let conn = self.lock()?;
+        conn.execute(
+            &format!("update action_activity set execution = ?1 where {} and held_by is ?2", unanswered()),
+            params![to_json(execution), holder],
+        )
+        .map_err(store_error)
     }
 
     /// Takes the connection lock. A panic while the lock was held poisons it;
@@ -397,8 +480,8 @@ impl ActivityStore {
     pub fn record(&self, request: &ActivityRequest) -> Result<String, RuntimeError> {
         let conn = self.lock()?;
         conn.execute(
-            "insert into action_activity (tenant_id, actor_id, action, requested_by, inputs, requested_ms, execution)
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "insert into action_activity (tenant_id, actor_id, action, requested_by, inputs, requested_ms, execution, held_by)
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 request.tenant_id,
                 request.actor_id,
@@ -407,6 +490,7 @@ impl ActivityStore {
                 request.inputs.to_string(),
                 request.requested_ms as i64,
                 to_json(&Execution::Pending),
+                self.holder,
             ],
         )
         .map_err(store_error)?;
@@ -622,7 +706,17 @@ impl ActivityStore {
             return Err(RuntimeError::Other(format!("no activity entry `{id}`")));
         };
         let conn = self.lock()?;
-        conn.execute(&format!("update action_activity set {column} = ?1 where seq = ?2"), params![value, seq]).map_err(store_error)?;
+        // A write that moves the call on says which server start holds it
+        // now; a durable run's record stays the queue's.
+        let moves_the_call_on = matches!(column, "confirmation" | "approval" | "execution");
+        match self.holder.as_deref().filter(|_| moves_the_call_on) {
+            Some(holder) => conn.execute(
+                &format!("update action_activity set {column} = ?1, held_by = case when held_by is ?4 then held_by else ?3 end where seq = ?2"),
+                params![value, seq, holder, HELD_BY_QUEUE],
+            ),
+            None => conn.execute(&format!("update action_activity set {column} = ?1 where seq = ?2"), params![value, seq]),
+        }
+        .map_err(store_error)?;
         Ok(())
     }
 }
