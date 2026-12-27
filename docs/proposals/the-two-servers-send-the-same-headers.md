@@ -1,6 +1,6 @@
 # The two servers send the same headers
 
-**Status:** proposed, for readiness item 671. Not built. Mac builds the built server's half; Desktop builds `corvid serve`'s half. No grammar changes.
+**Status:** proposed, for readiness item 671. Not built. Rule 1 was narrowed on Desktop's review, so an asset stays cached and compressed for a signed-in caller. Mac builds the built server's half; Desktop builds `corvid serve`'s half. No grammar changes.
 
 ## What is wrong
 
@@ -25,7 +25,13 @@ Each difference has a cost:
 
 Each rule is decided once, in `corvid_runtime::answer_headers`, and both servers call it. Neither server writes its own copy of any rule.
 
-1. **One person's answer is never kept by a cache.** Any answer to a request whose caller was signed in carries `cache-control: private, no-store`. This covers a session cookie, a bearer token or an assistant's grant, on every page, JSON answer, refusal and redirect. An answer to a caller who is not signed in carries no `cache-control`, except where an asset's own policy (`no-cache`) or the activity feed already says one. Today the built server marks four kinds of answer private, and `corvid serve` marks two. The rule replaces both lists. A list misses the next route; the fact "this caller was signed in" cannot miss one. The constant `activity_feed::CACHE_CONTROL` moves to `answer_headers::PRIVATE`, and the old name stays as a re-export.
+1. **One person's answer is never kept by a cache.** An answer is private when a handler made it for a signed-in caller. That covers a session cookie, a bearer token or an assistant's grant, on every page, JSON answer, refusal and redirect a handler gives. A private answer carries `cache-control: private, no-store`.
+
+   A static asset or the page script is different. It is the same bytes for everyone and needs no sign-in, so it is not one person's answer. It keeps its own cache policy (`no-cache`) and is compressed under rule 4, whoever asks. A browser sends its session cookie with every request, so making these private would re-send the script and the stylesheet at full size on every page, to exactly the people who use the application most.
+
+   `answer_headers` decides this from a fact the server holds: whether the answer came from the asset and page-script path or from a handler. It does not use a list of routes. An asset that is ever gated by sign-in is private.
+
+   An answer to a caller who is not signed in carries no `cache-control`, except where an asset's own policy or the activity feed already sets one. Today the built server marks four kinds of answer private and `corvid serve` marks two. The rule replaces both lists. A list misses the next route; the fact "a handler answered a signed-in caller" cannot miss one. The constant `activity_feed::CACHE_CONTROL` moves to `answer_headers::PRIVATE`, and the old name stays as a re-export.
 2. **An answer that starts something to follow says where it is.** A `202` that holds an action for approval carries `location` to the approval's status read, whether the answer is a page or JSON. `corvid serve` already does this for JSON and gains it for the page.
 3. **Each answer names its request.** Every answer carries `x-corvid-request-id`, and it holds the same id the server's log line for that request carries. `corvid serve` gains it. The id is a random value. Two servers never give the same id, so a test compares that the header is present and well formed, not its value.
 4. **Compression is for answers that are the same for everyone.** Both servers compress an answer when the request's `accept-encoding` asks for it and the answer is not private under rule 1. Such an answer also carries `vary: accept-encoding`. A private answer is never compressed. A signed-in page carries a form's token beside text the person typed, and compressing the two together lets an attacker who can watch the sizes of encrypted answers read the token, one guess at a time (the attack named BREACH). A stream (`text/event-stream`) and an image are never compressed. `answer_headers::compresses(private, content_type)` decides, and `corvid serve` gains compression through the same predicate.
@@ -43,6 +49,7 @@ One test, `the_two_servers_send_the_same_headers`, sends the same requests to bo
 - a signed-in approvals page and its JSON;
 - a held action from a page and from JSON;
 - a `POST` to an asset;
+- an asset fetched by a signed-in caller, with and without `accept-encoding: gzip`;
 - a public page and a signed-in page, each asked for with `accept-encoding: gzip`.
 
 It asserts with `same_headers` and fails today on each row of the table.
@@ -69,7 +76,7 @@ The tests that already compare the two servers' bodies (`*_alike_on_both_servers
    - the built server sends no `connection: close`;
    - the asset `405` gains its body;
    - compression only through the shared predicate;
-   - every signed-in answer is private.
+   - every answer a handler makes for a signed-in caller is private, and an asset or the page script is not.
 
    `the_two_servers_send_the_same_headers` lands with `#[ignore]` and the reason "corvid serve's half is not built".
 3. `corvid serve`'s half (Desktop, the day slice 2 lands):
