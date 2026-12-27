@@ -40,6 +40,6 @@ pub(super) fn serve_when_asked() {
         while std::io::stdin().read(&mut sink).is_ok_and(|read| read > 0) {}
         super::process_end::end_process(0)
     });
-    serve(listener, token, crate::python_plugin::answer_for_host);
+    serve(listener, token, crate::python_plugin::answer_for_host, crate::python_host::MAX_WAITING);
     super::process_end::end_process(0)
 }

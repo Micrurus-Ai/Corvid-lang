@@ -194,15 +194,16 @@ pub fn listen(port: u16) -> std::io::Result<TcpListener> {
 
 /// Answers every connection on `listener` that opens with `token`, one
 /// call each, with `answer`. Each connection has its own thread, at most
-/// [`MAX_WAITING`] at once; `answer` is what makes calls take turns. A
+/// `limit` at once ([`MAX_WAITING`] for a server's host); `answer` is what
+/// makes calls take turns. A
 /// reply nobody waits for any more is dropped. Returns only when the
 /// listener fails.
-pub fn serve(listener: TcpListener, token: String, answer: fn(&str) -> HostAnswer) {
+pub fn serve(listener: TcpListener, token: String, answer: fn(&str) -> HostAnswer, limit: usize) {
     let token = Arc::new(token);
     let held = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
-        if held.fetch_add(1, Ordering::AcqRel) >= MAX_WAITING {
+        if held.fetch_add(1, Ordering::AcqRel) >= limit {
             held.fetch_sub(1, Ordering::AcqRel);
             // Nothing is read; the runner tries again.
             let _ = stream.write_all(&[BUSY]);
@@ -307,12 +308,37 @@ mod tests {
     }
 
     fn host() -> (String, String) {
+        host_holding(MAX_WAITING)
+    }
+
+    fn host_holding(limit: usize) -> (String, String) {
         let listener = listen(0).unwrap();
         let address = listener.local_addr().unwrap().to_string();
         let token = new_token();
         let kept = token.clone();
-        std::thread::spawn(move || serve(listener, kept, echo));
+        std::thread::spawn(move || serve(listener, kept, echo, limit));
         (address, token)
+    }
+
+    #[test]
+    fn a_host_holding_its_limit_says_busy_and_a_retry_is_answered() {
+        let (address, token) = host_holding(1);
+        // One connection held open after READY fills the host.
+        let mut first = TcpStream::connect(&address).unwrap();
+        write_frame(&mut first, token.as_bytes()).unwrap();
+        let mut said = [0u8; 1];
+        first.read_exact(&mut said).unwrap();
+        assert_eq!(said[0], READY);
+        // A second one is told the host is busy, before it sends anything.
+        assert!(matches!(call_once(&address, &token, "{}"), Err(Attempt::Busy)));
+        // Once the first ends, a call that keeps trying is answered.
+        let waiting = {
+            let (address, token) = (address.clone(), token.clone());
+            std::thread::spawn(move || call(&address, &token, "after"))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        drop(first);
+        assert_eq!(waiting.join().unwrap().unwrap(), "answered after");
     }
 
     #[test]
