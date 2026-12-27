@@ -28,6 +28,7 @@ mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
 mod server_render;
+mod shared_server_build;
 mod live_socket_render;
 mod python_host_render;
 mod run_receipts_render;
@@ -35,7 +36,7 @@ pub use catalog_descriptor::build_catalog_descriptor_for_source;
 use catalog_descriptor::emit_catalog_descriptor;
 use claim_coverage::validate_signed_claim_coverage;
 use server_render::{
-    render_axum_server_source, render_server_cargo_toml, server_binary_path_for, server_package_name,
+    render_axum_server_source, render_server_cargo_toml, HandlerFile, server_binary_path_for, server_package_name,
 };
 
 /// What a failed native build says. A program with no agent to start with
@@ -274,7 +275,11 @@ fn build_native_entry(
                 .to_string();
             let requested = match product {
                 NativeProduct::JobRunner => bin_dir.join(format!("{stem}-jobs")),
-                NativeProduct::Entry | NativeProduct::ServerEntry => bin_dir.join(&stem),
+                // A server's route runner has a name of its own, so a plain
+                // build of the same program never replaces it, nor it the
+                // program.
+                NativeProduct::ServerEntry => bin_dir.join(format!("{stem}-routes")),
+                NativeProduct::Entry => bin_dir.join(&stem),
             };
             // Production users pass `--with-tools-lib` to the CLI;
             // this path is the one hit by that flow and by tool-free
@@ -789,6 +794,8 @@ pub fn build_server_to_disk_with(
     options: &NativeBuildOptions,
 ) -> anyhow::Result<ServerBuildOutput> {
     server_build_toolchain_status().map_err(anyhow::Error::msg)?;
+    // Refused here, before any work, when the shared folder cannot be used.
+    let shared_build_folder = shared_server_build::cargo_arguments()?;
     let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry, options)?;
     let Some(handler_path) = native.output_path else {
         return Ok(ServerBuildOutput {
@@ -899,7 +906,9 @@ pub fn build_server_to_disk_with(
     // The server finds its handlers from where its own binary is, so it
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
-    std::fs::write(&source_rs, render_axum_server_source(&handler_beside, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets))?;
+    let handler_digest = file_sha256(&handler_path)?;
+    let handler_file = HandlerFile { beside: &handler_beside, digest: &handler_digest };
+    std::fs::write(&source_rs, render_axum_server_source(&handler_file, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),
@@ -912,6 +921,7 @@ pub fn build_server_to_disk_with(
         .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(server_dir.join("Cargo.toml"))
+        .args(&shared_build_folder)
         .stderr(std::process::Stdio::inherit())
         .output()
         .map_err(|err| anyhow::anyhow!("{SERVER_BUILD_NEEDS_RUST} (cargo could not be started: {err})"))?;
@@ -937,6 +947,7 @@ pub fn build_server_to_disk_with(
             output_path.display()
         )
     })?;
+    shared_server_build::remove_what_was_compiled_for(&package, &server_dir.join("Cargo.toml"));
 
     Ok(ServerBuildOutput {
         source: native.source,
@@ -1050,6 +1061,13 @@ pub(super) fn target_output_dir_for(source_path: &Path, target: BuildTarget) -> 
             parent.join("target").join("release")
         }
     }
+}
+
+/// The SHA-256 of `path`'s bytes.
+fn file_sha256(path: &Path) -> anyhow::Result<[u8; 32]> {
+    use sha2::Digest;
+    let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
+    Ok(sha2::Sha256::digest(&bytes).into())
 }
 
 /// The path from directory `from` to `to`, both as they are on disk, so a

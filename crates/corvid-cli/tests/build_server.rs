@@ -98,7 +98,7 @@ fn build_server_emits_runnable_local_http_binary() {
         .path()
         .join("target")
         .join("bin")
-        .join(if cfg!(windows) { "hello.exe" } else { "hello" });
+        .join(if cfg!(windows) { "hello-routes.exe" } else { "hello-routes" });
     assert!(server.exists(), "missing server binary at {}", server.display());
     assert!(handler.exists(), "missing handler binary at {}", handler.display());
 
@@ -326,21 +326,14 @@ fn build_server_emits_runnable_local_http_binary() {
     let handler_name = handler.file_name().unwrap().to_string_lossy().to_string();
     assert!(!failed_handler.contains(&handler_name), "the handler's path stays out of the body: {failed_handler}");
     drop(isolated_child);
+    std::fs::rename(&hidden_handler, &handler).expect("put the handler back");
 
     // A handler that fails writes its error, which can hold a URL or a
     // file path, to its stderr. The body carries the fixed sentence
     // `corvid serve` sends, and only the server's log carries the text.
-    // It still answers the contract the server asks for when it starts,
-    // which a server that cannot price its contract does not start without.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::write(
-            &handler,
-            "#!/bin/sh\nif [ \"$CORVID_CONTRACT_CHECK\" = 1 ]; then cat >/dev/null; echo '{}'; exit 0; fi\necho 'GET http://10.0.0.7:8080/admin refused; see /Users/ops/app/secrets.toml' >&2\nexit 3\n",
-        )
-        .expect("write a failing handler");
-        std::fs::set_permissions(&handler, std::fs::Permissions::from_mode(0o755)).expect("make it runnable");
         let leaky_child = Command::new(&server)
             .env("CORVID_PORT", "0")
             .stdout(Stdio::piped())
@@ -356,6 +349,16 @@ fn build_server_emits_runnable_local_http_binary() {
             reader.read_line(&mut line).expect("read failing-handler listening line");
         }
         let leaky_addr = line.trim().strip_prefix("listening: http://").expect("failing-handler listening prefix").to_string();
+        // The server checks at start that its handlers are the ones it was
+        // built with, so the failing handler takes their place once it
+        // listens; the real ones are kept beside it for the servers below.
+        std::fs::copy(&handler, &hidden_handler).expect("keep the real handler");
+        std::fs::write(
+            &handler,
+            "#!/bin/sh\nif [ \"$CORVID_CONTRACT_CHECK\" = 1 ]; then cat >/dev/null; echo '{}'; exit 0; fi\necho 'GET http://10.0.0.7:8080/admin refused; see /Users/ops/app/secrets.toml' >&2\nexit 3\n",
+        )
+        .expect("write a failing handler");
+        std::fs::set_permissions(&handler, std::fs::Permissions::from_mode(0o755)).expect("make it runnable");
         let leaked = http_get(&leaky_addr, "/");
         assert!(leaked.contains("HTTP/1.1 500 Internal Server Error"), "{leaked}");
         assert!(leaked.contains(r#""error":"handler_failed""#), "{leaked}");
@@ -374,8 +377,8 @@ fn build_server_emits_runnable_local_http_binary() {
             log.contains("corvid.server.failure") && log.contains("secrets.toml"),
             "the operator's log keeps the full error: {log}"
         );
+        std::fs::rename(&hidden_handler, &handler).expect("restore handler binary");
     }
-    std::fs::rename(&hidden_handler, &handler).expect("restore handler binary");
 
     let invalid_config = Command::new(&server)
         .env("CORVID_PORT", "0")

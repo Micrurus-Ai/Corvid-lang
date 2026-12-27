@@ -301,6 +301,20 @@ pub fn serve_on_its_own_port(command: &mut std::process::Command) -> (std::proce
     (child, port)
 }
 
+/// The folder this suite's server builds compile in, so the Rust libraries
+/// a server needs compile once for the run and not once per test (about a
+/// minute each): the one `CORVID_SERVER_BUILD_CACHE` names, as CI sets it
+/// for every test, or else `generated-servers` inside Cargo's build
+/// directory. It is a build directory of its own, never the workspace's:
+/// a server build there would compile into the folder the tests' own
+/// binaries and the runtime archive are read from.
+pub fn shared_server_build_folder() -> std::path::PathBuf {
+    std::env::var_os("CORVID_SERVER_BUILD_CACHE")
+        .filter(|named| !named.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| corvid_test_paths::cargo_target_dir().join("generated-servers"))
+}
+
 /// Build `main.cor` in `dir` with `corvid build --target=server` and return
 /// the command that starts the built server on a port it picks itself;
 /// start it with [`serve_on_its_own_port`], which reads either server's
@@ -315,6 +329,7 @@ pub fn built_server_of(dir: &Path, entry: &str) -> std::process::Command {
     let out = std::process::Command::new(env!("CARGO_BIN_EXE_corvid"))
         .args(["build", entry, "--target=server"])
         .current_dir(dir)
+        .env("CORVID_SERVER_BUILD_CACHE", shared_server_build_folder())
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
         .output()
         .expect("run corvid build");
