@@ -26,6 +26,11 @@ pub fn parse_float(text: &str) -> Result<f64, String> {
     }
 }
 
+/// What a program stops with when it splits text on an empty separator.
+/// The interpreter and a built program both say this sentence, so it is
+/// written once, here.
+pub const EMPTY_SEPARATOR: &str = "`split` needs a non-empty separator: to walk a string's characters, write `for c in s`";
+
 /// Slice at Unicode scalar boundaries. Indices outside the string clamp to an end.
 pub fn substring(text: &str, start: i64, end: i64) -> &str {
     let start = start.max(0);

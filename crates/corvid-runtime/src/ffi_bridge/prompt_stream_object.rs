@@ -230,7 +230,9 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     });
     let reply_type = unsafe { read_corvid_string(reply_type) };
     let conversation = unsafe {
-        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
+        // A streamed prompt with an image is refused by name at code
+        // generation, so a stream has no image to attach.
+        super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered, Vec::new())
     };
     let windows = unsafe { super::prompt_conversation::context_windows_of(&prompt_name, &context_windows) };
     let reserve = sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);

@@ -1966,15 +1966,19 @@ agent load(id: String) -> String:
         }
     }
 
-    /// A prompt that takes an image is refused by name: native code does
-    /// not yet send an image part, and would otherwise write the image's
-    /// JSON into the prompt's text, so the model never saw the picture.
+    /// A prompt that takes an image is built: native code sends the picture
+    /// as an image part, as the interpreter does. One that also streams is
+    /// sent another way, which does not carry the picture yet, and is
+    /// refused by name, never sent without it.
     #[test]
-    fn native_ability_refuses_a_prompt_that_takes_an_image() {
+    fn native_ability_builds_a_prompt_that_takes_an_image_and_refuses_a_streamed_one() {
         let source = "import \"std:io\" use PromptImage, io_read_image\n\ntype Caption:\n    label: String\n\nprompt describe(photo: PromptImage) -> Caption:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe(photo).label\n        Err(message) -> message\n";
         let ir = compile_to_ir(source).expect("compile");
+        native_ability(&ir).expect("a prompt that takes an image builds");
+        let streamed = "import \"std:io\" use PromptImage, io_read_image\n\nprompt describe(photo: PromptImage) -> Stream<String>:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe_all(photo)\n        Err(message) -> message\n\nagent describe_all(photo: PromptImage) -> String:\n    text = \"\"\n    for piece in describe(photo):\n        text = text + piece\n    return text\n";
+        let ir = compile_to_ir(streamed).expect("compile");
         let reason = native_ability(&ir).expect_err("a build refuses it").to_string();
-        assert_eq!(reason, "prompt `describe` declares an image parameter (`PromptImage`), which runs on the interpreter for now");
+        assert!(reason.contains("declares an image parameter (`PromptImage`) with a stream"), "{reason}");
     }
 
     /// A standard function that runs on the interpreter only is refused by

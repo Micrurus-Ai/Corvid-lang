@@ -378,6 +378,9 @@ impl<'ir> Interpreter<'ir> {
                 .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
             final_rendered = segments.concat();
         }
+        // The messages the first request sends, which a retry of a prompt
+        // with an image sends again.
+        let first_messages = segments.flatten();
         let req = LlmRequest {
             output_type: corvid_prompt_format::prompt_reply_type_name(&prompt.return_ty, &self.types_by_id),
             cache_point: super::cache_point_for(prompt),
@@ -388,7 +391,7 @@ impl<'ir> Interpreter<'ir> {
             args: json_args,
             output_schema,
             sampling,
-            messages: segments.flatten(),
+            messages: first_messages.clone(),
         };
         let actual_model = if req.model.is_empty() {
             self.runtime.default_model().to_string()
@@ -526,7 +529,9 @@ impl<'ir> Interpreter<'ir> {
                     args: self.model_args(prompt, arg_values, span)?,
                     output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
                     sampling: self.resolve_sampling(prompt, &actual_model),
-                    messages: Vec::new(),
+                    // A prompt with an image keeps it on its retry, by the
+                    // rule native code retries by.
+                    messages: corvid_runtime::conversation::retry_messages(&first_messages, rendered, &retry_rendered),
                 };
                 // A batch prompt's retry is a batch too, at the batch price.
                 if prompt.batch {

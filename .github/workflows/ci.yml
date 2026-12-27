@@ -340,6 +340,46 @@ jobs:
             exit 1
           fi
 
+  both-engines:
+    # Every program with a `main` in the book, `examples/` and
+    # `tests/corpus` is run on the interpreter and as native code, and
+    # what each printed, how it ended and what its trace recorded are
+    # compared (scripts/both_engines.py). What native code refuses, what
+    # does not run unattended and what differs are three lists in
+    # tests/both_engines/ that may only shrink. It reads the book, so it
+    # runs for a change to documentation too, and waits for no other job.
+    name: every program runs alike on both engines
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry + target
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-both-engines-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-both-engines-
+
+      # The library a native program links against, as a build of its
+      # own, so the file is on disk before corvid is built.
+      - name: Build the native runtime library
+        run: cargo build --locked -p corvid-native-runtime
+
+      - name: Build corvid
+        run: cargo build --locked -p corvid-cli --bin corvid
+
+      - name: The check's own tests
+        run: python3 scripts/test_both_engines.py
+
+      - name: Every program runs alike on both engines
+        run: python3 scripts/both_engines.py --cli target/debug/corvid
+
   postgres-tables:
     # The table tests against a real PostgreSQL, with pgvector for embedding
     # columns (embeddings E3). Every table test runs on SQLite everywhere;
