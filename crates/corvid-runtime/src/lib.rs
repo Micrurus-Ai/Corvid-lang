@@ -51,6 +51,13 @@ mod asset_cache_tests;
 /// The text of [`asset_cache`], which `corvid build` writes into the server
 /// it generates, so both servers answer a fixed file by one rule.
 pub const ASSET_CACHE_SOURCE: &str = include_str!("asset_cache.rs");
+pub mod answer_headers;
+#[cfg(test)]
+mod answer_headers_tests;
+/// The text of [`answer_headers`], which `corvid build` writes into the
+/// server it generates, so both servers decide an answer's headers by one
+/// rule.
+pub const ANSWER_HEADERS_SOURCE: &str = include_str!("answer_headers.rs");
 pub mod asset_tag;
 pub mod page_icon;
 pub mod page_stream;

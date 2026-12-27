@@ -318,6 +318,8 @@ pub(super) fn render_axum_server_source(
         corvid_runtime::page_stream::SCRIPT
     );
     let asset_cache_source = corvid_runtime::ASSET_CACHE_SOURCE;
+    let answer_headers_source = corvid_runtime::ANSWER_HEADERS_SOURCE;
+    let session_cookie = format!("{:?}", corvid_runtime::route_policy::SESSION_COOKIE);
     let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
     // Whether any entry waits for approval, and how its runner is asked
     // to answer the approvals (`corvid_runtime::ffi_bridge::APPROVALS_ENV`).
@@ -353,6 +355,7 @@ use std::time::{{Duration, Instant, SystemTime, UNIX_EPOCH}};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
+use tower_http::compression::predicate::{{Predicate, SizeAbove}};
 use tower_http::compression::CompressionLayer;
 use tower_http::trace::TraceLayer;
 
@@ -822,9 +825,11 @@ async fn serve() -> std::io::Result<()> {{
         .route("/openapi.json", get(openapi_document))
         .route("/.well-known/corvid", get(contract_document)){look_route}{icon_route}{forms_route}{forms_imports_routes}{fixed_script_routes}{events_script_route}{favicon_route}{asset_routes}{stream_route}{live_routes}{runs_routes}
         .fallback(handle_app)
+        .method_not_allowed_fallback(fixed_path_refused)
         .layer(middleware::from_fn_with_state(state.clone(), backend_middleware))
         .layer(middleware::from_fn(browser_pages))
-        .layer(CompressionLayer::new())
+        .layer(middleware::from_fn(decide_answer_headers))
+        .layer(CompressionLayer::new().compress_when(SizeAbove::new(answer_headers::SMALLEST_COMPRESSED).and(compresses_answer)))
         .layer(TraceLayer::new_for_http())
         .with_state(state);
     // Listened for before the server says it is listening, so a stop sent
@@ -883,6 +888,7 @@ fn fixed_file(query: Option<String>, headers: &axum::http::HeaderMap, digest: &s
         response.headers_mut().insert(axum::http::header::ETAG, etag);
     }}
     response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(answer.cache_control));
+    response.extensions_mut().insert(FixedFile);
     response
 }}
 
@@ -1056,7 +1062,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {{
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }};
-    let request_id = parts.headers.get("x-corvid-request-id").and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
+    let request_id = parts.headers.get(answer_headers::REQUEST_ID).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
     let answer_content_type = parts.headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(str::to_string);
     let asked = serde_json::json!({{
         "method": method,
@@ -2128,7 +2134,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
     let headers = response.headers_mut();
     headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
     headers.insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    headers.insert("x-corvid-request-id", HeaderValue::from_str(&request_id).unwrap());
+    headers.insert(answer_headers::REQUEST_ID, HeaderValue::from_str(&request_id).unwrap());
     if let Some(value) = run.and_then(|run| HeaderValue::from_str(&run).ok()) {{
         headers.insert("corvid-run", value);
     }}
@@ -2489,7 +2495,7 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
             headers.append(axum::http::header::SET_COOKIE, cookie);
         }}
     }}
-    headers.insert("x-corvid-request-id", HeaderValue::from_str(&request_id).unwrap());
+    headers.insert(answer_headers::REQUEST_ID, HeaderValue::from_str(&request_id).unwrap());
     response
 }}
 
@@ -2664,7 +2670,7 @@ fn complete(
         ERROR_TOTAL.fetch_add(1, Ordering::Relaxed);
     }}
     trace_response(&request_id, method, route, status, started);
-    maybe_shutdown(&state);
+    let last = maybe_shutdown(&state);
     let mut response = (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), body).into_response();
     let headers = response.headers_mut();
     // An empty answer, as `corvid serve` gives `/healthz`, carries no type.
@@ -2673,18 +2679,26 @@ fn complete(
     }} else {{
         headers.insert(axum::http::header::CONTENT_TYPE, HeaderValue::from_str(content_type).unwrap());
     }}
-    headers.insert("x-corvid-request-id", HeaderValue::from_str(&request_id).unwrap());
-    headers.insert(axum::http::header::CONNECTION, HeaderValue::from_static("close"));
+    headers.insert(answer_headers::REQUEST_ID, HeaderValue::from_str(&request_id).unwrap());
+    // The connection stays open, except after the last answer a server
+    // that stops after a set number of requests gives.
+    if last {{
+        headers.insert(axum::http::header::CONNECTION, HeaderValue::from_static("close"));
+    }}
     response
 }}
 
-fn maybe_shutdown(state: &AppState) {{
+/// Count an answer, and stop the server after its set number of requests;
+/// whether this was the last.
+fn maybe_shutdown(state: &AppState) -> bool {{
     let handled = state.handled_requests.fetch_add(1, Ordering::Relaxed) + 1;
     if matches!(state.max_requests, Some(limit) if handled >= limit) {{
         if let Some(sender) = state.shutdown.lock().unwrap().take() {{
             let _ = sender.send(());
         }}
+        return true;
     }}
+    false
 }}
 
 /// What a runner said that this server does not read itself, such as a
@@ -2791,6 +2805,62 @@ mod route_path {{
 /// from `corvid_runtime::asset_cache` when the server is built.
 mod asset_cache {{
 {asset_cache_source}
+}}
+
+/// Whether a cache may keep an answer and whether it is compressed:
+/// `corvid serve`'s own rule, written here from
+/// `corvid_runtime::answer_headers` when the server is built.
+mod answer_headers {{
+{answer_headers_source}
+}}
+
+/// The session cookie a signed-in browser sends
+/// (`corvid_runtime::route_policy::SESSION_COOKIE`).
+const SESSION_COOKIE: &str = {session_cookie};
+
+/// Marks an answer that is one of the server's fixed files, the same bytes
+/// for everyone (`answer_headers::Made::AFixedFile`).
+#[derive(Clone, Copy)]
+struct FixedFile;
+
+/// Marks an answer that is one person's (`answer_headers::is_private`),
+/// which is never compressed.
+#[derive(Clone, Copy)]
+struct PrivateAnswer;
+
+/// Decide the headers of every answer by `answer_headers`: an answer the
+/// program made for a caller who carries a sign-in is kept by no cache and
+/// never compressed; a fixed file keeps its own policy.
+async fn decide_answer_headers(request: Request<axum::body::Body>, next: Next) -> Response {{
+    let cookies: Vec<&str> = request.headers().get_all(axum::http::header::COOKIE).iter().filter_map(|value| value.to_str().ok()).collect();
+    let signed_in = answer_headers::carries_sign_in(request.headers().contains_key(axum::http::header::AUTHORIZATION), &cookies, SESSION_COOKIE);
+    let mut response = next.run(request).await;
+    let made = if response.extensions().get::<FixedFile>().is_some() {{
+        answer_headers::Made::AFixedFile {{ needs_sign_in: false }}
+    }} else {{
+        answer_headers::Made::ByTheProgram
+    }};
+    if answer_headers::is_private(made, signed_in) {{
+        // A cache rule the program wrote itself stays as written.
+        if !response.headers().contains_key(axum::http::header::CACHE_CONTROL) {{
+            response.headers_mut().insert(axum::http::header::CACHE_CONTROL, HeaderValue::from_static(answer_headers::PRIVATE));
+        }}
+        response.extensions_mut().insert(PrivateAnswer);
+    }}
+    response
+}}
+
+/// Whether the compression layer compresses an answer: by
+/// `answer_headers::compresses`, from its privacy and its type.
+fn compresses_answer(_: StatusCode, _: axum::http::Version, headers: &axum::http::HeaderMap, extensions: &axum::http::Extensions) -> bool {{
+    let content_type = headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("");
+    answer_headers::compresses(extensions.get::<PrivateAnswer>().is_some(), content_type)
+}}
+
+/// A method a fixed path does not take: `405`, with the `allow` header and
+/// the failure body every other `405` carries.
+async fn fixed_path_refused(State(state): State<AppState>, method: Method, uri: axum::http::Uri) -> Response {{
+    method_not_allowed(state, method.as_str(), uri.path(), &["GET"], request_id(), Instant::now())
 }}
 
 enum HandlerError {{
