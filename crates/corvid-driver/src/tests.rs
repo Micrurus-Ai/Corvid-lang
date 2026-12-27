@@ -1474,9 +1474,9 @@ agent refund_bot(ticket: Ticket) -> Decision:
         let rt = Runtime::builder().build();
         let err = run_with_runtime(&path, None, vec![], &rt).await.unwrap_err();
         match err {
-            RunError::NeedsArgs { agent, expected } => {
+            RunError::NeedsArgs { agent, params } => {
                 assert_eq!(agent, "needs");
-                assert_eq!(expected, 1);
+                assert_eq!(params, ["n"]);
             }
             other => panic!("expected NeedsArgs, got {other:?}"),
         }

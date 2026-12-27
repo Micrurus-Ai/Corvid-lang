@@ -270,7 +270,7 @@ pub async fn run_ir_answering_page(
     if args.is_empty() && !chosen.params.is_empty() {
         return Err(RunError::NeedsArgs {
             agent: chosen.name.clone(),
-            expected: chosen.params.len(),
+            params: chosen.params.iter().map(|param| param.name.clone()).collect(),
         });
     }
     corvid_vm::run_agent_answering_page(ir, &chosen.name, args, runtime)

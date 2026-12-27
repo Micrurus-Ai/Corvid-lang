@@ -42,7 +42,7 @@ pub enum RunError {
     /// The named agent doesn't exist in the IR.
     UnknownAgent { name: String, available: Vec<String> },
     /// The caller asked for default args but the agent expects parameters.
-    NeedsArgs { agent: String, expected: usize },
+    NeedsArgs { agent: String, params: Vec<String> },
     /// The agent picked as the program's entry point returns a
     /// `Secret`, which the runner would print. The checker refuses this
     /// for `main`; this covers a file whose only agent is the entry.
@@ -71,10 +71,11 @@ impl fmt::Display for RunError {
                 "no agent named `{name}`. available: {}",
                 available.join(", ")
             ),
-            Self::NeedsArgs { agent, expected } => write!(
-                f,
-                "agent `{agent}` expects {expected} argument(s); pass scalar arguments after the file name in `corvid run`"
-            ),
+            // The words native code says too.
+            Self::NeedsArgs { agent, params } => {
+                let names: Vec<&str> = params.iter().map(String::as_str).collect();
+                write!(f, "{}", corvid_runtime::command_line_arguments::wrong_count(agent, &names, 0))
+            }
             Self::EntryReturnsSecret { agent } => write!(
                 f,
                 "agent `{agent}` is the program's entry point and returns a `Secret`, which would be printed; return what the secret proves, such as a `Bool`, or call the agent from another agent"
@@ -352,9 +353,10 @@ fn is_missing_staticlib_error(err: &anyhow::Error) -> bool {
 /// Slice 33Q17a: pick the entry agent the same way `run_ir_with_runtime`
 /// will (single-agent OR `main` OR ambiguous error), then parse each
 /// CLI string against the agent's declared scalar parameter types. We
-/// do the parse HERE (not inside the VM call) so the user sees a
-/// crisp `cannot parse "abc" as Int for parameter `n`` error rather
-/// than a generic type mismatch deep in the VM.
+/// do the parse HERE (not inside the VM call) so the user sees which
+/// argument was refused and what to write, in the words native code says
+/// too (`corvid_runtime::command_line_arguments`), rather than a generic
+/// type mismatch deep in the VM.
 fn parse_args_for_entry_agent(
     ir: &IrFile,
     args: &[String],
@@ -375,13 +377,10 @@ fn parse_args_for_entry_agent(
             args.len()
         );
     };
+    // The words native code says too (`corvid_runtime::command_line_arguments`).
     if args.len() != chosen.params.len() {
-        anyhow::bail!(
-            "agent `{}` expects {} argument(s), got {} from the CLI",
-            chosen.name,
-            chosen.params.len(),
-            args.len()
-        );
+        let names: Vec<&str> = chosen.params.iter().map(|param| param.name.as_str()).collect();
+        anyhow::bail!("{}", corvid_runtime::command_line_arguments::wrong_count(&chosen.name, &names, args.len()));
     }
     // Each argument is read by the request-text rule a path segment, a
     // query field, a form field and a `corvid act` flag use, so every
@@ -393,13 +392,7 @@ fn parse_args_for_entry_agent(
         let value = match corvid_vm::public_json::decode_request_text(raw, &param.ty, &types_by_id) {
             Some(Ok(value)) => value,
             // Said in the sentence a request's value of that type is told.
-            Some(Err(why)) => anyhow::bail!(
-                "cannot parse `{raw}` as {} for parameter `{}` of agent `{}`: {}",
-                param.ty.display_name(),
-                param.name,
-                chosen.name,
-                why.message()
-            ),
+            Some(Err(why)) => anyhow::bail!("{}", corvid_runtime::command_line_arguments::refused(&chosen.name, &param.name, raw, &why)),
             None => anyhow::bail!(
                 "parameter `{}` of agent `{}` has type `{}`, which a command-line argument cannot carry; \
                  an argument is one of {}",

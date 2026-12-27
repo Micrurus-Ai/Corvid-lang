@@ -83,7 +83,7 @@ pub(super) fn emit_route_runner_main(
 }
 
 /// The plan of `ty`, as the three words a runtime call takes.
-fn plan_words(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs, ty: &Type, span: Span) -> Result<[ClValue; 3], CodegenError> {
+pub(super) fn plan_words(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs, ty: &Type, span: Span) -> Result<[ClValue; 3], CodegenError> {
     let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, ty, span)?;
     let plan = module.declare_data_in_func(plan, builder.func);
     let plan = builder.ins().symbol_value(I64, plan);
