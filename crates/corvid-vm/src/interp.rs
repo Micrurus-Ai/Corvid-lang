@@ -85,7 +85,7 @@ mod test_trace;
 
 pub use run_validate::{
     bind_and_run_agent, build_struct, run_agent, run_agent_answering_page, run_agent_reading_written_rows, run_agent_stepping,
-    run_agent_with_env,
+    run_agent_with_env, run_this_agent,
 };
 pub use tables::WrittenKeys;
 pub use form::{refused_action_form, FormField};

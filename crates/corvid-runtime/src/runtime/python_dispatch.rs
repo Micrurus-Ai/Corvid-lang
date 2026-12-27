@@ -43,7 +43,30 @@ impl Runtime {
             return Ok(());
         }
         let calls = self.python_calls.read().expect("Python calls lock poisoned").clone();
+        if calls.is_empty() {
+            return Ok(());
+        }
+        self.declare_python_library()?;
         crate::python_calls::start_check(&calls)
+    }
+
+    /// Hands the Python library the program's `corvid.toml` declares to the
+    /// plugin loader, before anything opens Python, or refuses with why the
+    /// line cannot be used. Both engines reach Python only after this, so a
+    /// declared library is the one opened on either
+    /// (`crate::python_library`).
+    fn declare_python_library(&self) -> Result<(), RuntimeError> {
+        match &self.python_library {
+            Err(reason) => Err(RuntimeError::PythonUnavailable { reason: reason.clone() }),
+            Ok(None) => Ok(()),
+            #[cfg(feature = "python")]
+            Ok(Some(path)) => {
+                crate::python_plugin::declare_library(path.clone());
+                Ok(())
+            }
+            #[cfg(not(feature = "python"))]
+            Ok(Some(_)) => Ok(()),
+        }
     }
 
     /// Make the call `name`, whose spec is `spec`: the effect policy, the
@@ -58,6 +81,9 @@ impl Runtime {
         args: &[serde_json::Value],
         revealed: Option<&crate::RevealedToolArguments>,
     ) -> Result<serde_json::Value, RuntimeError> {
+        // A built server's route runner makes its first call with no start
+        // check of its own, so the declaration is handed over here too.
+        self.declare_python_library()?;
         #[cfg(feature = "python")]
         {
             let policy = crate::PythonSandboxProfile::new(spec.effects.iter().cloned());

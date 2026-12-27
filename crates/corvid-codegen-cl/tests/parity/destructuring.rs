@@ -1,8 +1,8 @@
 //! A destructuring statement runs on both engines with the same result.
-//! The interpreter binds the pattern as `match` does; native code binds
-//! each name to its path of field reads, typed by the checker
-//! (`corvid_codegen_cl::destructure_lets`). These programs cover where the
-//! two readings could differ: a field that is itself a record, taken
+//! Both engines bind each name from the checker's typed bindings, a path of
+//! field reads: the interpreter reads each step as `value.field` does, and
+//! native code lowers the same paths (`corvid_codegen_cl::destructure_lets`).
+//! These programs cover where the two could still differ: a field that is itself a record, taken
 //! apart in turn; a field whose type is a choice, under a new name; `..`;
 //! a name that shadows an outer one of another type; names kept after the
 //! value is rebound; a loop; and a grounded record whose fields are read

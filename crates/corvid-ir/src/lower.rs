@@ -89,6 +89,9 @@ pub fn lower_with_modules(
         // error inside one is shown there (first-hour audit, stumble 16).
         for agent in &module_ir.agents {
             ir.agent_sources.insert(agent.name.clone(), module.path.clone());
+            // By id, which no two agents share, so a job of this agent is
+            // never taken for one of the same name in another file.
+            ir.agent_modules.insert(agent.id, module.path.clone());
         }
         ir.agents.extend(module_ir.agents);
         // A module's connectors travel with the operations its agents call,
@@ -761,6 +764,7 @@ impl<'a> Lowerer<'a> {
             root_dir: None,
             source_path: None,
             agent_sources: Default::default(),
+            agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
             sources: None,
@@ -1731,7 +1735,6 @@ impl<'a> Lowerer<'a> {
                 let mut bindings = Vec::new();
                 self.destructure_bindings(pattern, &value.ty, &mut Vec::new(), &mut bindings);
                 IrStmt::Destructure {
-                    pattern: self.lower_pattern(pattern),
                     value,
                     bindings,
                     span: *span,

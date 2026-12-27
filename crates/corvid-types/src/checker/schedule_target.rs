@@ -49,16 +49,13 @@ impl<'a> Checker<'a> {
     }
 }
 
-/// What a declaration of `kind` is, in a sentence's words, with the word
-/// every message uses for it (`DeclKind::label`).
+/// What a declaration of `kind` is, in a sentence's words
+/// (`import_call::decl_word`).
 fn what_it_is(kind: DeclKind, imported: bool) -> String {
     if kind == DeclKind::Import {
         return "a module imported whole".to_string();
     }
-    let label = match kind {
-        DeclKind::Fn => "calc",
-        kind => kind.label(),
-    };
+    let label = super::import_call::decl_word(kind);
     let article = if label.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
     let from = if imported { " imported with `use`" } else { "" };
     format!("{article} {label}{from}")

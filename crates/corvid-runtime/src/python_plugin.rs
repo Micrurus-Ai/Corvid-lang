@@ -6,9 +6,12 @@
 //!
 //! On Linux and macOS, Python's shared library is opened first with global
 //! symbol visibility, so the plugin's `Py*` symbols resolve against it. It
-//! is found through `CORVID_PYTHON_LIBRARY`, then the library `python3`
-//! reports, then the usual `libpython3.N` names. On Windows the plugin
-//! links `python3.dll`, the stable-ABI library every Python 3 installs.
+//! is found through `CORVID_PYTHON_LIBRARY`, then the library the program's
+//! `corvid.toml` declares (`[python] library`, [`declare_library`]), and
+//! only when neither names one, the library `python3` reports, then the
+//! usual `libpython3.N` names. On Windows the plugin links `python3.dll`,
+//! the stable-ABI library every Python 3 installs; a named one is opened by
+//! its whole path first.
 //! The plugin is found through `CORVID_PYTHON_PLUGIN`, then the binary's
 //! `../lib/`, then beside the binary.
 
@@ -96,11 +99,30 @@ fn cargo_profile_dir(exe: &std::path::Path) -> Option<PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
+/// The Python library the program's `corvid.toml` declares
+/// (`[python] library = "<path>"`), handed over before Python is opened.
+static DECLARED_LIBRARY: OnceLock<PathBuf> = OnceLock::new();
+
+/// Open `path`, and no other Python, when Python is first opened: the
+/// library the program's `corvid.toml` declares (`crate::python_library`).
+/// One program runs in a process, so the first declaration holds;
+/// `CORVID_PYTHON_LIBRARY`, set where the program runs, still overrides it.
+pub(crate) fn declare_library(path: PathBuf) {
+    let _ = DECLARED_LIBRARY.set(path);
+}
+
+/// The one library the program must open, when one is named: by
+/// `CORVID_PYTHON_LIBRARY`, else by its `corvid.toml`.
+fn named_library() -> Option<PathBuf> {
+    std::env::var_os("CORVID_PYTHON_LIBRARY").map(PathBuf::from).or_else(|| DECLARED_LIBRARY.get().cloned())
+}
+
 /// Python 3 shared libraries to try, in order (Linux and macOS).
+#[cfg_attr(windows, allow(dead_code))]
 fn python_library_candidates() -> Vec<PathBuf> {
     let mut found = Vec::new();
-    if let Some(path) = std::env::var_os("CORVID_PYTHON_LIBRARY") {
-        found.push(PathBuf::from(path));
+    if let Some(path) = named_library() {
+        found.push(path);
         return found;
     }
     // On macOS, the frameworks python.org and Homebrew install, newest
@@ -165,18 +187,42 @@ fn macos_framework_libraries() -> Vec<PathBuf> {
 #[cfg(unix)]
 fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
     use libloading::os::unix::{Library, RTLD_GLOBAL, RTLD_NOW};
+    let mut last_error = None;
     for candidate in python_library_candidates() {
-        if let Ok(library) = unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
-            return Ok(Some((library.into(), candidate)));
+        match unsafe { Library::open(Some(&candidate), RTLD_NOW | RTLD_GLOBAL) } {
+            Ok(library) => return Ok(Some((library.into(), candidate))),
+            Err(error) => last_error = Some(error.to_string()),
         }
     }
-    Err(no_python())
+    Err(named_library().map_or_else(no_python, |named| named_python_not_opened(&named, last_error.unwrap_or_default())))
 }
 
 #[cfg(windows)]
 fn open_python() -> Result<Option<(libloading::Library, PathBuf)>, RuntimeError> {
-    // The plugin links `python3.dll`; Windows finds it when the plugin loads.
-    Ok(None)
+    // The plugin links `python3.dll`, which Windows finds when the plugin
+    // loads. A named library is opened first, by its whole path, so
+    // Windows uses that one for the plugin and searches for no other.
+    match named_library() {
+        Some(named) => match unsafe { libloading::Library::new(&named) } {
+            Ok(library) => Ok(Some((library, named))),
+            Err(error) => Err(named_python_not_opened(&named, error.to_string())),
+        },
+        None => Ok(None),
+    }
+}
+
+/// The refusal for a named Python library that did not open, saying who
+/// named it.
+fn named_python_not_opened(named: &std::path::Path, error: String) -> RuntimeError {
+    let by = if std::env::var_os("CORVID_PYTHON_LIBRARY").is_some() { "`CORVID_PYTHON_LIBRARY` names" } else { "`corvid.toml` declares" };
+    RuntimeError::PythonUnavailable {
+        reason: format!(
+            "this program calls Python, and the Python library {by}, `{}`, did not open ({error}). Install Python 3.8 or \
+             newer with its shared library there ({}), or name the library this machine has",
+            named.display(),
+            python_install_hint()
+        ),
+    }
 }
 
 fn no_python() -> RuntimeError {
@@ -370,11 +416,49 @@ fn on_python_thread<T: Send + 'static>(
     reply.recv().map_err(|_| RuntimeError::Marshal("the thread Python calls run on has stopped".into()))?
 }
 
+/// Sends the plugin's request text and returns its reply text. A route
+/// runner a built server gave a Python host sends it there, and the host
+/// answers it through this same function; every other process hands it
+/// to its own plugin, loading it (and Python) first, on the thread every
+/// Python call runs on.
+pub(crate) fn request_text(text: &str) -> Result<String, RuntimeError> {
+    if let Some((address, token)) = crate::python_host::assigned() {
+        return crate::python_host::call(&address, &token, text).map_err(host_failure_error);
+    }
+    let text = CString::new(text).map_err(|e| RuntimeError::Marshal(e.to_string()))?;
+    on_python_thread(move || send_here(&text))
+}
+
+/// The error a call through the host failed with, as the same error it is
+/// in-process, so `try` treats it alike on `corvid serve` and on a built
+/// server. Every failure of the host itself is an outage, never a Python
+/// exception.
+fn host_failure_error(failure: crate::python_host::HostFailure) -> RuntimeError {
+    use crate::python_host::HostFailure;
+    match failure {
+        HostFailure::Unavailable(reason) => RuntimeError::PythonUnavailable { reason },
+        HostFailure::Failed(message) => RuntimeError::Marshal(message),
+        other => RuntimeError::PythonUnavailable { reason: format!("this program calls Python, and {other}") },
+    }
+}
+
+/// The host's answer to one request text: the plugin's reply, or the
+/// outage that kept the plugin from giving one, which the route runner
+/// turns back into the same error ([`request_text`]).
+pub fn answer_for_host(text: &str) -> crate::python_host::HostAnswer {
+    use crate::python_host::HostAnswer;
+    match request_text(text) {
+        Ok(reply) => HostAnswer::Reply(reply),
+        Err(RuntimeError::PythonUnavailable { reason }) => HostAnswer::Unavailable(reason),
+        Err(RuntimeError::Marshal(message)) => HostAnswer::Failed(message),
+        Err(other) => HostAnswer::Failed(other.to_string()),
+    }
+}
+
 /// Sends one request to the plugin, loading it (and Python) first, on the
 /// thread every Python call runs on.
 pub(crate) fn request(request: &Value) -> Result<Result<Value, PythonError>, RuntimeError> {
-    let text = CString::new(request.to_string()).map_err(|e| RuntimeError::Marshal(e.to_string()))?;
-    let reply = on_python_thread(move || send_here(&text))?;
+    let reply = request_text(&request.to_string())?;
     let mut reply: Value = serde_json::from_str(&reply).map_err(|e| RuntimeError::Marshal(format!("python plugin reply: {e}")))?;
     if let Some(ok) = reply.get_mut("ok") {
         return Ok(Ok(ok.take()));
@@ -391,6 +475,25 @@ pub fn python_status() -> Result<PathBuf, String> {
     Ok(plugin_path().unwrap_or_default())
 }
 
+
+#[cfg(test)]
+mod host_failure_tests {
+    use super::host_failure_error;
+    use crate::errors::RuntimeError;
+    use crate::python_host::HostFailure;
+
+    /// A host that cannot use Python answers a route runner with the
+    /// outage `corvid serve` gives, never a Python exception.
+    #[test]
+    fn a_host_side_outage_is_the_same_outage_for_the_route_runner() {
+        let reason = "this program calls Python, and no Python 3 shared library was found".to_string();
+        assert!(matches!(host_failure_error(HostFailure::Unavailable(reason.clone())), RuntimeError::PythonUnavailable { reason: said } if said == reason));
+        assert!(matches!(host_failure_error(HostFailure::Failed("python plugin reply: x".into())), RuntimeError::Marshal(_)));
+        for failure in [HostFailure::Refused, HostFailure::TooLarge(1), HostFailure::NotReached("x".into()), HostFailure::Unanswered("x".into())] {
+            assert!(matches!(host_failure_error(failure), RuntimeError::PythonUnavailable { .. }));
+        }
+    }
+}
 
 #[cfg(test)]
 mod cargo_profile_tests {

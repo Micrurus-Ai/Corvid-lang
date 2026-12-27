@@ -50,7 +50,7 @@ pub(crate) fn runner_table(
     let mut unsupported = Vec::new();
     for agent in &ir.agents {
         if ir.actions.iter().any(|action| action.agent == agent.id) {
-            actions.push(serde_json::json!(agent.name));
+            actions.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent) }));
             continue;
         }
         // A `Caller` has no JSON form, so the interpreter's executor refuses
@@ -60,7 +60,7 @@ pub(crate) fn runner_table(
             let before = &agent.params[..index];
             if before.iter().all(|param| native_public_json_type(&param.ty, &ir.types)) {
                 let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
-                agents.push(serde_json::json!({ "name": agent.name, "params": params }));
+                agents.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "params": params }));
                 runnable.push(RunnerEntry::RefuseArgument {
                     before: before.iter().map(|param| (param.ty.clone(), param.span)).collect(),
                     index,
@@ -71,10 +71,10 @@ pub(crate) fn runner_table(
         }
         let refusal = excluded.get(&agent.id).cloned().or_else(|| job_boundary_refusal(agent, &ir.types));
         match refusal {
-            Some(reason) => unsupported.push(serde_json::json!({ "name": agent.name, "reason": reason })),
+            Some(reason) => unsupported.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "reason": reason })),
             None => {
                 let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
-                agents.push(serde_json::json!({ "name": agent.name, "params": params }));
+                agents.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "params": params }));
                 runnable.push(RunnerEntry::Run(agent.id));
             }
         }

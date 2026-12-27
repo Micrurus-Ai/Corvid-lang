@@ -215,6 +215,11 @@ pub struct Runtime {
     /// by the interpreter for the program it runs (`install_python_calls`);
     /// shared across `Runtime` clones.
     python_calls: std::sync::Arc<std::sync::RwLock<crate::python_calls::PythonCalls>>,
+    /// The Python shared library `[python] library` names in the
+    /// `corvid.toml` the program runs with (`None` for `"found"`, or no
+    /// line), or why that line cannot be used. Read before the first
+    /// Python call and by the start check.
+    python_library: Result<Option<std::path::PathBuf>, String>,
     /// Slice 52g-3c-5: per-connector client-side rate-limit windows
     /// (`connector name -> (window_start_ms, count)`), shared across
     /// `Runtime` clones. Consulted before a real request is sent so an

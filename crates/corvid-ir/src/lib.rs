@@ -36,6 +36,8 @@ mod plain_variants;
 pub use plain_variants::has_plain_variants;
 mod type_names;
 pub use type_names::type_name_among;
+mod job_names;
+pub use job_names::{job_target, module_job_name, JobTarget};
 pub mod readable_label;
 pub mod types;
 

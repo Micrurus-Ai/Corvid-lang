@@ -41,8 +41,13 @@ pub enum NotNativeReason {
     },
     /// A `Page(items, next_cursor)` response, which `corvid serve` serves.
     PageResponse,
-    PythonImport {
+    /// A Python function whose declared effects need approval. The
+    /// interpreter keeps which call was approved in its own environment,
+    /// so a built program has nothing to check it against yet
+    /// (`docs/proposals/python-in-a-built-program.md`, slice 5).
+    PythonApprovalNotNative {
         module: String,
+        function: String,
     },
     /// A local model file (B51), which runs on the interpreter for now.
     /// A prompt clause native code does not honour yet, by name.
@@ -169,9 +174,9 @@ pub enum NotNativeReason {
 impl std::fmt::Display for NotNativeReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::PythonImport { module } => write!(
+            Self::PythonApprovalNotNative { module, function } => write!(
                 f,
-                "program imports Python module `{module}` - native Python FFI is not implemented yet"
+                "`{function}` from the Python module `{module}` needs approval before it runs; a Python call that needs approval runs on the interpreter for now, and native support is planned"
             ),
             Self::ModelImport { file } => write!(
                 f,
@@ -602,8 +607,13 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, prompts: &ir.prompts, place };
-    if let Some(python) = ir.tools.iter().find_map(|tool| tool.python.as_ref()) {
-        return Err(NotNativeReason::PythonImport { module: python.module.clone() });
+    // A built program calls Python through the runtime as the interpreter
+    // does (`corvid_runtime::python_calls`), except a call whose effects
+    // need approval: which call was approved lives in the interpreter's
+    // environment until it moves into the runtime.
+    if let Some((tool, python)) = ir.tools.iter().filter(|tool| tool.python_approval_required).find_map(|tool| Some((tool, tool.python.as_ref()?))) {
+        place.span.set(Some(tool.span));
+        return Err(NotNativeReason::PythonApprovalNotNative { module: python.module.clone(), function: python.member.clone() });
     }
     // A call to a standard tool native code does not run is refused by its
     // module before anything else in an agent is judged, so the refusal
@@ -690,11 +700,8 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     }
     for import in &ir.imports {
         match import.source {
-            IrImportSource::Python => {
-                return Err(NotNativeReason::PythonImport {
-                    module: import.module.clone(),
-                });
-            }
+            // Its calls were judged above, as runtime calls.
+            IrImportSource::Python => {}
             // Native local models: the kinds native code calls, imported by
             // the program's own file (NL-2b) or by a module under the
             // program's directory (NL-6), and run on the built-in engine;
@@ -2418,6 +2425,7 @@ agent main() -> String:
             root_dir: None,
             source_path: None,
             agent_sources: Default::default(),
+            agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
             sources: None,

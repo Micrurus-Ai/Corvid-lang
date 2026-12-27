@@ -95,8 +95,10 @@ pub(crate) fn cmd_jobs_enqueue(
 /// N)`: N - 1, or none without `@retry`. A task names an agent, or an action,
 /// whose `@retry` is its agent's.
 fn declared_retries_for(ir: &corvid_ir::IrFile, task: &str) -> Option<u64> {
-    let agent_name = ir.actions.iter().find(|action| action.name == task).and_then(|action| ir.agents.iter().find(|agent| agent.id == action.agent)).map(|agent| agent.name.as_str()).unwrap_or(task);
-    let agent = ir.agents.iter().find(|agent| agent.name == agent_name)?;
+    let agent = match ir.actions.iter().find(|action| action.name == task) {
+        Some(action) => ir.agents.iter().find(|agent| agent.id == action.agent)?,
+        None => ir.agent_for_job(task).ok()?,
+    };
     Some(agent.retry_max_attempts.map_or(0, |attempts| attempts.saturating_sub(1)))
 }
 

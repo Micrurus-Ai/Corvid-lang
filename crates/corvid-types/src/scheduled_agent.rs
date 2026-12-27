@@ -22,8 +22,10 @@ pub enum ScheduledAgent<'c> {
 }
 
 impl ScheduledAgent<'_> {
-    /// The agent's own name, the one the program's compiled form has it by:
-    /// a job names its agent by this.
+    /// The agent's own name, the one the program's compiled form has it by.
+    /// A job names an imported agent by its module as well
+    /// (`corvid_ir::IrFile::job_name_in`), since another file may declare
+    /// an agent of the same name.
     pub fn agent_name(&self, resolved: &Resolved) -> String {
         match self {
             ScheduledAgent::Local(id) => resolved.symbols.get(*id).name.clone(),

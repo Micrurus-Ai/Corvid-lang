@@ -38,7 +38,7 @@ use tokio::runtime::Handle;
 use crate::public_json::{decode_public_json, encode_public_json};
 use corvid_public_json::UnknownFields;
 use corvid_runtime::job_arguments;
-use crate::interp::run_agent;
+use crate::interp::run_this_agent;
 
 /// Executes one leased `QueueJob` against a Runtime. Implementors translate
 /// a job (task name + payload) into a [`JobOutcome`] the pool consumes to
@@ -139,8 +139,11 @@ impl DefaultJobRuntimeExecutor {
 
 impl JobRuntimeExecutor for DefaultJobRuntimeExecutor {
     fn execute(&self, runtime: &Runtime, job: &QueueJob) -> Result<JobOutcome, RuntimeError> {
-        let Some(agent) = self.ir.agents.iter().find(|a| a.name == job.task) else {
-            return Ok(JobOutcome::Skip);
+        // The agent the task names by its job name, which carries an
+        // imported agent's module: the rule a built job runner follows.
+        let agent = match self.ir.agent_for_job(&job.task) {
+            Ok(agent) => agent,
+            Err(target) => return Ok(job_arguments::no_one_agent(&job.task, target)),
         };
         if self.ir.actions.iter().any(|action| action.agent == agent.id) {
             return Ok(job_arguments::action_body_refused(&agent.name));
@@ -164,7 +167,7 @@ impl JobRuntimeExecutor for DefaultJobRuntimeExecutor {
                 Err(error) => return Ok(job_arguments::argument_refused(&agent.name, &param.name, &error.message())),
             }
         }
-        self.run_job_agent(runtime, job, &agent.name, args)
+        self.run_found_job_agent(runtime, job, agent, args)
     }
 }
 
@@ -180,10 +183,20 @@ impl DefaultJobRuntimeExecutor {
         agent_name: &str,
         args: Vec<crate::value::Value>,
     ) -> Result<JobOutcome, RuntimeError> {
-        let Some(agent) = self.ir.agents.iter().find(|a| a.name == agent_name) else {
-            return Ok(JobOutcome::Skip);
+        let agent = match self.ir.agent_for_job(agent_name) {
+            Ok(agent) => agent,
+            Err(target) => return Ok(job_arguments::no_one_agent(agent_name, target)),
         };
+        self.run_found_job_agent(runtime, job, agent, args)
+    }
 
+    fn run_found_job_agent(
+        &self,
+        runtime: &Runtime,
+        job: &QueueJob,
+        agent: &corvid_ir::IrAgent,
+        args: Vec<crate::value::Value>,
+    ) -> Result<JobOutcome, RuntimeError> {
         // For `@replayable` agents (slice C-2), open a per-job JSONL
         // tracer at `<trace_dir>/<job_id>.jsonl` and swap it into the
         // runtime. The interpreter's `RunStarted` / `ToolCall` /
@@ -220,9 +233,8 @@ impl DefaultJobRuntimeExecutor {
         // deadlock the reactor.
         let handle = Handle::current();
         let ir = self.ir.clone();
-        let agent_name = agent.name.clone();
         let interp_result = handle.block_on(async move {
-            run_agent(ir.as_ref(), &agent_name, args, &job_runtime).await
+            run_this_agent(ir.as_ref(), agent, args, &job_runtime).await
         });
 
         match interp_result {
