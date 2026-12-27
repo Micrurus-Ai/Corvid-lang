@@ -221,6 +221,25 @@ pub fn segment_decl() -> corvid_ir::IrType {
     }
 }
 
+/// The record declaration of the compiler-known `Refused`
+/// (`docs/proposals/ask-a-rule-before-storing.md`): the reserved
+/// [`corvid_types::REFUSED_TYPE_ID`] and the String fields
+/// [`corvid_types::refused_fields`] lists, so a refusal crosses JSON as
+/// `{"field", "found", "message", "rule"}`.
+pub fn refused_decl() -> corvid_ir::IrType {
+    let span = corvid_ast::Span::new(0, 0);
+    corvid_ir::IrType {
+        id: corvid_types::REFUSED_TYPE_ID,
+        name: "Refused".into(),
+        fields: corvid_types::refused_fields()
+            .into_iter()
+            .map(|(name, ty)| corvid_ir::IrField { name: name.into(), ty, refinement: None, label: None, json_key: None, span })
+            .collect(),
+        variants: Vec::new(),
+        span,
+    }
+}
+
 /// The record declaration of the compiler-known `TextChunk` (embeddings
 /// E4b): the reserved [`corvid_types::TEXT_CHUNK_TYPE_ID`] and the fields
 /// [`corvid_types::text_chunk_fields`] lists, so a chunk crosses JSON as

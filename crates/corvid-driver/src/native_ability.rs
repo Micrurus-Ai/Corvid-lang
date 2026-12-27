@@ -152,6 +152,11 @@ pub enum NotNativeReason {
     /// A builtin method native code does not run yet; `method` names it
     /// with its receiver type.
     BuiltinMethodNotNative { method: String },
+    /// `Type.field.check(value)`, asking a field's rule, which runs on
+    /// the interpreter and `corvid serve` until native code builds it
+    /// (`docs/proposals/ask-a-rule-before-storing.md`, slice 3). `slot`
+    /// names the field as the source does (`Person.name`).
+    RuleCheckNotNative { slot: String },
     /// `Uncertain<T>` declared where it is written as JSON: a record
     /// field, a route's body or response, or an action's input or result
     /// (confidence on values CV-6). A
@@ -281,6 +286,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::BuiltinMethodNotNative { method } => {
                 write!(f, "program calls {method}, which native code does not run yet")
             }
+            Self::RuleCheckNotNative { slot } => write!(
+                f,
+                "program asks a rule with `{slot}.check(...)`, which is not built for native code yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`"
+            ),
             Self::UnsupportedMap { why } => f.write_str(why),
             Self::ToolTypeNotNative { name } => write!(
                 f,
@@ -1155,6 +1164,10 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             scan_expr(&args[0], current_return_ty, context)
         }
+        // Asking a field's rule is named as the source writes it.
+        IrExprKind::BuiltinMethod { kind: kind @ corvid_types::BuiltinMethodKind::RuleCheck, args, .. } => Err(NotNativeReason::RuleCheckNotNative {
+            slot: corvid_ir::rule_check_slot(context.types, *kind, args).unwrap_or_else(|| "a field".to_string()),
+        }),
         // A builtin written as a function is named as it is written.
         IrExprKind::BuiltinMethod { kind, .. } if corvid_types::builtin_methods::builtin_function_name(*kind).is_some() => {
             Err(NotNativeReason::BuiltinMethodNotNative {

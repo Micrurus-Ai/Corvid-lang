@@ -36,7 +36,7 @@ table Item:
 
 A `table` is a type whose rows are stored. `key id: Int numbered` lets the table number each new row. A `choice` is a value that is one of the names listed. `Option<Kind>` is a kind or nothing.
 
-The words after `where` are rules. A value that breaks one is refused wherever it comes from: a form, a JSON request, or your own code.
+The words after `where` are rules. A value that breaks one is refused wherever it comes from. A form or a JSON request is answered with what to fix. A value your own code computes stops the request instead, because the line that built it is at fault; when the value is a person's that your code only tidied, ask the rule first, with `Item.name.check(value)`, and answer them: see [Types](05-types.md#ask-a-rule-before-storing).
 
 Create the table with two commands. The first writes a file of SQL for you to read; the second applies it.
 

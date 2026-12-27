@@ -580,9 +580,15 @@ async fn run_with(
         }
         // The action ran and refused: `finish` answers with the status its
         // declared error type gives, as it answers a route's.
-        outcome => (finish(outcome, None, RouteResponseKind::Json, &state.page_scripts, None, false, reply, route), RunEnd::Returned(ended)),
+        // An action's input is its request's body, however it was sent.
+        outcome => (
+            finish(outcome, corvid_public_json::refused_input::Sent::ActionParameter, None, RouteResponseKind::Json, &state.page_scripts, None, false, reply, route),
+            RunEnd::Returned(ended),
+        ),
     };
-    if returned_error {
+    // A returned refusal is drawn as a refused input is, not as an error
+    // the action returned.
+    if returned_error && response.extensions().get::<super::reply::AnsweredAsRefusedInput>().is_none() {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
     Ran::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }

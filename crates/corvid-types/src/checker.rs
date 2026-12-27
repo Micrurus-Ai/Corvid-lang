@@ -42,6 +42,11 @@ pub struct Checked {
     /// this module or one imported from another, as the checker named it;
     /// lowering finds it in the merged program.
     pub blank_forms: HashMap<Span, Type>,
+    /// The field each `Type.field.check(value)` asks, keyed by where
+    /// `check` is written: the type that declares the field, as the
+    /// checker named it, and the field's name. Resolved once, here, and
+    /// read by lowering, which finds the type in the merged program.
+    pub rule_checks: HashMap<Span, (Type, String)>,
     /// The calc each `where <calc>` refinement runs, keyed by where the
     /// calc's name is written: resolved once, here, and read by lowering.
     pub calc_rules: HashMap<Span, DefId>,
@@ -553,6 +558,7 @@ fn typecheck_knowing_quiet_agents(
         warnings: c.warnings,
         stream_views: c.stream_views,
         blank_forms: c.blank_forms,
+        rule_checks: c.rule_checks,
         calc_rules: c.calc_rules,
         method_calls: c.method_calls,
         imported_calls: c.imported_calls,
@@ -582,6 +588,7 @@ struct Checker<'a> {
     inside_retired: bool,
     stream_views: HashMap<Span, String>,
     blank_forms: HashMap<Span, Type>,
+    rule_checks: HashMap<Span, (Type, String)>,
     calc_rules: HashMap<Span, DefId>,
     method_calls: MethodCalls,
     imported_calls: HashMap<Span, ImportedCallTarget>,
@@ -1234,6 +1241,7 @@ impl<'a> Checker<'a> {
             inside_retired: false,
             stream_views: HashMap::new(),
             blank_forms: HashMap::new(),
+            rule_checks: HashMap::new(),
             calc_rules: HashMap::new(),
             method_calls: MethodCalls::new(),
             imported_calls: HashMap::new(),
@@ -1781,6 +1789,7 @@ pub use imported_methods::record_imported_method_calls;
 mod stream_view;
 mod shown_rows;
 mod json_methods;
+mod rule_check;
 mod regex_methods;
 mod request_text;
 mod signature_types;

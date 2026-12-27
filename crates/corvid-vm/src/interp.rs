@@ -43,6 +43,8 @@ mod replay;
 mod run_validate;
 mod constant_eval;
 mod calc_rules;
+#[path = "interp/rule_check.rs"]
+mod rule_check;
 #[path = "interp/parallel_arms.rs"]
 mod parallel_arms;
 #[path = "interp/stack_room.rs"]
@@ -981,6 +983,12 @@ impl<'ir> Interpreter<'ir> {
                             .eval_higher_order_list_method(*kind, recv, arg_vals, expr.span)
                             .await
                             .map(ExprFlow::Value);
+                    }
+                    // `Person.name.check(value)`: the field's rule, held as
+                    // building a record holds it, with a refusal for an
+                    // answer in place of a stop.
+                    if *kind == Bmk::RuleCheck {
+                        return self.eval_rule_check(recv, args, expr.span).await.map(ExprFlow::Value);
                     }
                     // `T.from_json(text)` (B01): the target type is the
                     // `T` of the call's checked `Result<T, JsonError>`.

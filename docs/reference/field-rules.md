@@ -285,7 +285,106 @@ places"). The application contract carries the same as
 after `else` has them as its description in the schema, on a field of
 any type, and as `rule_message` in the application contract.
 
+## Ask a rule before storing
+
+A value your own code builds is held to its field's rule where the
+record is built, and a value that breaks it stops the run: the line
+that built it is at fault. On a server the caller is answered `500`,
+and the log names the field. That is right for a value the program
+computed wrongly. For a value a person sent and the program tidied,
+ask the rule first and answer them:
+
+```corvid
+database people:
+    engine: sqlite
+    location: "people.sqlite"
+
+table Person:
+    key id: Int numbered
+    name: String where len_between(2, 60)
+
+action add_person(name: String where not_blank) -> Result<Person, Refused> requires anyone:
+    tidy = Person.name.check(name.trim().to_upper())?
+    return Ok(Person.add(tidy))
+```
+
+`Type.field.check(value)` is `Result<T, Refused>`, where `T` is the
+field's type. It asks the rule the field declares: a built-in rule,
+joined or not, or a calc of your own, on a record's field or a table's
+column. It is `Ok(value)` when the rule takes the value and
+`Err(refused)` when it does not. It stores nothing and has no effect.
+
+`Refused` is a built-in record of four fields, all `String`:
+
+| Field | Holds | For `" a "` sent to the action above |
+| --- | --- | --- |
+| `field` | the field's name | `name` |
+| `rule` | the rule as written | `len_between(2, 60)` |
+| `message` | the sentence a refused input of that rule is told, or your words after `else` | `Write text of 2 to 60 characters.` |
+| `found` | the value as a refusal shows it: JSON for text and numbers, and a list by its length | `"A"` |
+
+An action, or a route that answers `json`, whose error is `Refused`
+answers a returned one as a refused input is answered: `400`, and the
+entry a refused parameter gets.
+
+```json
+{
+  "error": "invalid_input",
+  "detail": "`name`: Write text of 2 to 60 characters.",
+  "refused": [
+    {"path": "name", "in": "body", "label": "Name", "rule": "len_between(2, 60)",
+     "message": "Write text of 2 to 60 characters.", "found": "\"A\"", "value": "A", "missing": false}
+  ]
+}
+```
+
+- A program that sends JSON reads the shape it already reads for its
+  own input.
+- A form a person posted is drawn again, holding what they typed, with
+  the sentence beside the field named `name`. When the form has no
+  field of that name, the sentence is said in the list at the top.
+- An assistant's call is told the entry as a tool error it can correct.
+
+To refuse several fields in one answer, return `Result<T, List<Refused>>`:
+each refusal is one entry, in the list's order. The entry's `path` is
+the field's name, and its `label` is made from that name; `in` is
+`body` for an action, and for a route the part its input arrives in.
+The `error` code is the one a refused input of the same request has:
+`invalid_input` for an action.
+
+A value nobody asked about still stops the request, with `500` and
+nothing stored. The server's log says which rule to ask:
+
+```text
+corvid serve: POST /actions/add_person failed (handler_failed): `Person.name`: Write text of 2 to 60 characters (this value is "A", which `len_between(2, 60)` refuses); to answer the caller instead, ask the rule first: `Person.name.check(...)`
+```
+
+What is refused when you compile:
+
+- a field that declares no rule: there is nothing to ask;
+- a field that holds a `Secret`: a refusal shows the value it refused,
+  and a secret is never shown;
+- a field that holds `Tainted` text: the refusal would show it as plain
+  text. This is not built yet;
+- a value that is not of the field's type.
+
+Only `check` makes a `Refused`: it has no constructor and is not read
+from JSON. A program that already declares its own type named `Refused`
+keeps it, and is told where it calls `check` that the call returns the
+built-in one.
+
+A published OpenAPI document describes the `400` of such an action with
+the schema a refused input has, and its `200` as the `Ok` case alone. A
+generated client is given no status to read a typed `Err` from: it
+meets the `400` as it meets a refused input.
+
 ## What is not built yet
+
+- Asking a rule, `Type.field.check(value)`, runs on the interpreter
+  (`corvid run --target interp`) and on `corvid serve`. A native build
+  (`corvid build`, `corvid build --target=server`) refuses a program
+  that asks one, saying so by name; it is the next slice of
+  [the proposal](../proposals/ask-a-rule-before-storing.md).
 
 - A native build (`corvid build`) checks `between` (on an `Int` and a
   `Decimal`), `len_between`, `not_blank` and `at_most_places`, with the same sentence as `corvid run`. It runs a calc

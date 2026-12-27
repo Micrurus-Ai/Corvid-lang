@@ -12,7 +12,7 @@ table Person:
     name: String where len_between(2, 60)
 
 action add_person(name: String where not_blank) -> Person:
-    return Person.add(name.trim().upper())
+    return Person.add(name.trim().to_upper())
 ```
 
 A caller sends `" a "`. The input's rule passes it. The program tidies it to `"A"`, and the column's rule refuses `"A"`. Nothing is stored, which is right. The caller is answered `500 handler_failed`, "the server log has the details", on both servers. Only the log names the column.
@@ -38,7 +38,7 @@ A field that carries a rule can be asked whether it takes a value:
 
 ```corvid
 action add_person(name: String where not_blank) -> Result<Person, Refused>:
-    tidy = Person.name.check(name.trim().upper())?
+    tidy = Person.name.check(name.trim().to_upper())?
     return Ok(Person.add(tidy))
 ```
 
@@ -98,6 +98,15 @@ One test runs one program on the interpreter and as a built server and compares:
 ## Stability
 
 Nothing that works today changes. `Refused` becomes a built-in name; a program that already declares a type called `Refused` keeps its own, and the compiler says so where it uses `check`. This is checked in slice 2 with a test.
+
+## Amendments made while building slice 2
+
+- **A `Secret` is not asked.** `Type.field.check(value)` on a field whose type holds a `Secret` is a compile error (`E0410`): a refusal shows the value it refused, and a secret is never shown. Nothing better held: a refusal with `found` left empty would be a second shape of `Refused` for every reader to handle.
+- **`Tainted` text is not asked yet.** `found` is a `String`, so a refusal of a `Tainted<String>` field would hand untrusted text on as plain text. It is a compile error that says it is not built; the widening is filed with slice 2.
+- **A route that answers `json` is answered as an action is.** The status of a returned error is one rule for both (`corvid_abi::action_status`), so a route declared `-> json Result<T, Refused>` answers a returned refusal `400` with the same body. Its entries say `in` by how the route's input arrives: a posted form, else the body of a request that has one, else the query.
+- **The contract lists no returned-error status for such an action.** A generated client reads a typed `Err` from the body at each status the contract lists. A returned refusal's body is a refused input's, so the contract lists none, and a client meets the `400` as it meets a refusal of its own input. OpenAPI describes the `400` and gives `200` as the `Ok` case alone.
+- **The entry's `label` is made from the field's name.** `Refused` holds the field's name and not its `shown as`, so a refusal listed at the top of a page says "Name", where a refused input says the field's `shown as`. Beside a form's field the form's own label stands. Filed with slice 2.
+- **The examples wrote `upper()`;** the method is `to_upper()`.
 
 ## Out of scope
 

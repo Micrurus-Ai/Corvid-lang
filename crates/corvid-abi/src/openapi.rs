@@ -123,6 +123,9 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
         if operation.contains_key("requestBody") || operation.contains_key("parameters") {
             add_input_refusal(&mut responses);
         }
+        if returns_a_refusal(&route.response_type, route.returned_error_status) {
+            add_returned_refusal(&mut responses, "route");
+        }
         if let Some(verified) = &route.verified {
             responses.entry("401".to_string()).or_insert(json!({
                 "description": "The signature did not verify, or the signed time is outside the window (`webhook_signature_invalid`, `webhook_expired`)."
@@ -324,6 +327,41 @@ fn add_input_refusal(responses: &mut Map<String, Value>) {
     }
 }
 
+/// Whether a callable that returns `response_type` answers a returned
+/// `Err` as a refused input: its error is the built-in `Refused`, or a
+/// list of them (`Type.field.check(value)`). The contract lists no
+/// status of a returned error for it (`crate::action_status`), which is
+/// what tells it from a program's own type named `Refused`, whose `Err`
+/// is answered `422` with the value.
+fn returns_a_refusal(response_type: &str, returned_error_status: Option<u16>) -> bool {
+    let declared = TypeName::parse(response_type);
+    let refused = |error: &TypeName| error.head == "Refused" || (error.head == "List" && error.args.first().is_some_and(|item| item.head == "Refused"));
+    returned_error_status.is_none() && declared.head == "Result" && declared.args.len() == 2 && refused(declared.arg(1))
+}
+
+/// The `400` of an action or a route that can return a refusal: the body
+/// a refused input has, naming each field the program refused. When the
+/// `400` is already described for the request's own input, the two share
+/// the one schema, and the description says both.
+fn add_returned_refusal(responses: &mut Map<String, Value>, what: &str) {
+    let returned = format!("a value the {what} refused: the body names each field, with the rule and the sentence for a person");
+    match responses.get_mut("400") {
+        Some(response) => {
+            response["description"] = json!(format!("{}, or {returned}", response["description"].as_str().unwrap_or("Invalid request input")));
+        }
+        None => {
+            let mut description = returned;
+            if let Some(first) = description.get_mut(0..1) {
+                first.make_ascii_uppercase();
+            }
+            responses.insert("400".into(), json!({
+                "description": description,
+                "content": { "application/json": { "schema": input_refusal_schema() } }
+            }));
+        }
+    }
+}
+
 /// `POST /actions/<name>`: the input as JSON or a form, the result as JSON.
 fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> Value {
     let input = action_input_schema(action);
@@ -337,6 +375,9 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> 
         action.returned_error_status_by_case.as_ref(),
     );
     add_input_refusal(&mut responses);
+    if returns_a_refusal(&action.callable.output_type, action.returned_error_status) {
+        add_returned_refusal(&mut responses, "action");
+    }
     let mut operation = Map::new();
     operation.insert("operationId".into(), json!(action.callable.name));
     operation.insert("tags".into(), json!(["actions"]));
@@ -694,7 +735,9 @@ fn add_answers(
     returned_error_status_by_case: Option<&std::collections::BTreeMap<String, u16>>,
 ) {
     let declared = TypeName::parse(response_type);
-    let split = returned_error_status.is_some() && declared.head == "Result" && declared.args.len() == 2;
+    // A returned refusal is answered as a refused input, so `200` is only
+    // ever the `Ok` case for it too.
+    let split = (returned_error_status.is_some() || returns_a_refusal(response_type, returned_error_status)) && declared.head == "Result" && declared.args.len() == 2;
     let case = |index: usize, name: &str| {
         if split {
             corvid_public_json::schema::result_case(name, schema_for_type_expression(declared.arg(index)))
@@ -928,6 +971,79 @@ server board:
         assert!(ping.get("422").is_none() && ping.get("409").is_none(), "an action that cannot return an error lists neither: {ping}");
         assert_eq!(ping["200"]["content"]["application/json"]["schema"]["type"], "string", "{ping}");
         assert!(openapi["paths"]["/count"]["get"]["responses"].get("422").is_none());
+    }
+
+    const ASKS_A_RULE: &str = r#"
+type Person:
+    name: String where len_between(2, 60)
+
+type Refusal:
+    reason: String
+
+action add_person(name: String) -> Result<String, Refused> requires anyone:
+    return Person.name.check(name.trim())
+
+action add_people(name: String) -> Result<String, List<Refused>> requires anyone:
+    return match Person.name.check(name.trim()):
+        Ok(kept) -> Ok(kept)
+        Err(one) -> Err([one])
+
+action decline(name: String) -> Result<String, Refusal> requires anyone:
+    return Err(Refusal(name))
+
+traces: none
+
+server people:
+    route GET "/names/{name: String}" -> json Result<String, Refused>:
+        return Person.name.check(path.name)
+
+    route GET "/first" -> json Result<String, Refused>:
+        return Person.name.check("Ada")
+"#;
+
+    /// An action, or a route, whose error is a `Refused` answers a
+    /// returned one as a refused input: its `400` is described with the
+    /// body a refused input has, `200` is only its `Ok` case, and no
+    /// status is listed for a typed `Err`, so a generated client reads
+    /// none from the body.
+    #[test]
+    fn a_returned_refusal_is_described_as_the_400_a_refused_input_gets() {
+        let contract = crate::sdk_gen::tests::contract_for(ASKS_A_RULE);
+        let status_of = |name: &str| contract.actions.iter().find(|a| a.callable.name == name).unwrap().returned_error_status;
+        assert_eq!((status_of("add_person"), status_of("add_people"), status_of("decline")), (None, None, Some(422)));
+        let refused = contract.types.iter().find(|ty| ty.name == "Refused").expect("the built-in record is described");
+        let fields: Vec<&str> = refused.fields.iter().map(|field| field.name.as_str()).collect();
+        assert_eq!(fields, ["field", "rule", "message", "found"]);
+
+        let openapi = emit_openapi(&contract);
+        let action = |name: &str| openapi["paths"][format!("/actions/{name}")]["post"]["responses"].clone();
+        for name in ["add_person", "add_people"] {
+            let answers = action(name);
+            assert_eq!(
+                answers["200"]["content"]["application/json"]["schema"],
+                corvid_public_json::schema::result_case("ok", schema_for_type_name("String")),
+                "{name}: {answers}"
+            );
+            assert_eq!(answers["400"]["content"]["application/json"]["schema"], input_refusal_schema(), "{name}: {answers}");
+            assert_eq!(
+                answers["400"]["description"],
+                "Invalid request input, or a value the action refused: the body names each field, with the rule and the sentence for a person",
+                "{name}: {answers}"
+            );
+            assert!(answers.get("422").is_none(), "{name}: {answers}");
+        }
+        // A program's own error type is answered with the value, as ever.
+        let decline = action("decline");
+        assert_eq!(decline["400"]["description"], "Invalid request input", "{decline}");
+        assert_eq!(decline["422"]["content"]["application/json"]["schema"]["properties"]["err"]["$ref"], "#/components/schemas/Refusal", "{decline}");
+
+        // A route with input shares its `400`; one with none gains it.
+        let named = &openapi["paths"]["/names/{name}"]["get"]["responses"];
+        assert!(named["400"]["description"].as_str().unwrap().ends_with("or a value the route refused: the body names each field, with the rule and the sentence for a person"), "{named}");
+        let first = &openapi["paths"]["/first"]["get"]["responses"];
+        assert_eq!(first["400"]["description"], "A value the route refused: the body names each field, with the rule and the sentence for a person", "{first}");
+        assert_eq!(first["400"]["content"]["application/json"]["schema"], input_refusal_schema(), "{first}");
+        assert!(first.get("422").is_none(), "{first}");
     }
 
     #[test]

@@ -89,6 +89,34 @@ agent main() -> String:
 
 `Shelf { title: title, ..found }` copies the row with one field changed. It keeps the revision that was read, which is what `save` checks.
 
+### A value that breaks a column's rule
+
+A row is held to its columns' rules where it is built. A title of 90 characters stops the run at `Shelf(shelf, owner, title, None)`, and nothing is stored: the program built the value, so the program is at fault, and a request that reaches that line is answered `500`.
+
+When the value came from a person and the program only tidied it, answer the person instead. Ask the column's rule first:
+
+```corvid
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+
+table Shelf:
+    key shelf: Int
+    owner: String
+    title: String where len_between(1, 80)
+    note: Option<String>
+
+action add_shelf(shelf: Int, title: String) -> Result<String, Refused> requires anyone:
+    tidy = Shelf.title.check(title.trim())?
+    return match Shelf.insert(Shelf(shelf, "ana", tidy, None)):
+        Ok(stored) -> Ok("added " + stored.title)
+        Err(Taken(holder)) -> Ok("shelf " + holder.shelf.to_string() + " is already " + holder.title)
+```
+
+`Shelf.title.check(value)` is `Ok(value)` when the rule takes the value and `Err(refused)` when it does not, and `?` hands the refusal back. An action that returns it answers `400` with the field, the rule and the sentence, in the shape a refused input has; a form a person posted comes back with the sentence beside the field. The rule is written once, on the column. More in [Types](05-types.md#ask-a-rule-before-storing).
+
+Asking a rule runs on `corvid run` and `corvid serve`. A native build refuses a program that asks one, by name, until it is built there.
+
 ## Ask for many rows
 
 A query starts with `Shelf.where(...)` or `Shelf.all()`, and may add `.order_by(...)`, `.descending()` and `.take(n)`. The chain is one expression of type `List<Shelf>` and runs as one database query, so rows are filtered, sorted and limited in the database.

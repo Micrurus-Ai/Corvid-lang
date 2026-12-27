@@ -268,6 +268,23 @@ impl Refused {
         Self { path: name.into(), under: None, sent, by, value: None, value_as_sent: None, label: None }
     }
 
+    /// A value the program asked a field's rule about and returned refused
+    /// (`Type.field.check(value)`, [`crate::returned_refusal`]): the
+    /// `field`, the `rule` as the source writes it, the `message` the
+    /// check gave, which is the sentence a refused input of that rule is
+    /// told, and what was `found`, as the check showed it. The value
+    /// carried is `found` read as JSON, when it is JSON written just so
+    /// and not a `Secret`'s marker: text is text and a number a number,
+    /// while a list, shown by its length, carries none.
+    pub fn returned(sent: Sent, field: impl Into<String>, rule: impl Into<String>, message: impl Into<String>, found: impl Into<String>) -> Self {
+        let found = found.into();
+        let value = serde_json::from_str::<Value>(&found)
+            .ok()
+            .filter(|value| value.to_string() == found && value.as_str() != Some(crate::REDACTED_SECRET));
+        let by = RefusedBy::Text { why: Why::OwnRule { words: Some(message.into()) }, text: Some(found), rule: rule.into() };
+        Self { path: field.into(), under: None, sent, by, value, value_as_sent: None, label: None }
+    }
+
     /// Request text under `name` that the field's `where` rule refused,
     /// `error` being the rule's refusal and `raw` the one text sent (`None`
     /// for a list, which the rule measures as a whole). What was found is

@@ -252,6 +252,15 @@ impl<'a> Checker<'a> {
                     "decode the fields into a record you declare",
                 )),
             },
+            // A refusal crosses JSON as its four fields. Only asking a
+            // field's rule makes one, so none is read from JSON.
+            Type::Refused => match direction {
+                Direction::Encode => Ok(false),
+                Direction::Decode => Err(NoForm::new(
+                    "a `Refused` is produced by asking a field's rule with `check`, not read from JSON",
+                    "decode the fields into a record you declare",
+                )),
+            },
             Type::Segment => match direction {
                 Direction::Encode => Ok(true),
                 Direction::Decode => Err(NoForm::new(
@@ -414,7 +423,7 @@ fn type_name_of(module: &ResolvedModule, def_id: DefId) -> String {
 
 /// The receiver as the program wrote it, for diagnostics: `Order`,
 /// `Customer` or `m.Customer`.
-fn receiver_display_name(target: &Expr) -> String {
+pub(super) fn receiver_display_name(target: &Expr) -> String {
     match target {
         Expr::Ident { name, .. } => name.name.clone(),
         Expr::FieldAccess { target, field, .. } => format!("{}.{}", receiver_display_name(target), field.name),

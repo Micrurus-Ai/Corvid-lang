@@ -344,6 +344,14 @@ pub enum BuiltinMethodKind {
     /// non-finite Float, which has no JSON form. A receiver that
     /// contains `Tainted` data returns `Tainted<String>`.
     JsonEncode,
+    /// `Type.field.check(value: T) -> Result<T, Refused>`: whether the
+    /// field's declared rule takes the value
+    /// (`docs/proposals/ask-a-rule-before-storing.md`). It is called on a
+    /// field of a TYPE (`Person.name.check(text)`); the lowered receiver
+    /// is the value, and the two arguments name the field: the declaring
+    /// type's definition id and the field's name, both from the checker.
+    /// It stores nothing and has no effect.
+    RuleCheck,
     /// `Uncertain<T>.confidence() -> Float`, and on a
     /// `Grounded<T>`: how sure a model was of the value, from 0 to 1, at
     /// the least confidence of what it was computed from (confidence on
@@ -916,6 +924,23 @@ pub fn text_chunk_fields() -> [(&'static str, Type); 3] {
 /// The type id runtime `TextChunk` records carry, just below `Ranked`'s.
 pub const TEXT_CHUNK_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(u32::MAX - 5 - 65_536 - 2);
 
+/// The method a field's rule is asked with: `Person.name.check(value)`.
+pub const RULE_CHECK_METHOD: &str = "check";
+
+/// The fields of the compiler-known `Refused` record
+/// (`docs/proposals/ask-a-rule-before-storing.md`), in display order: the
+/// `field` whose rule refused the value, the `rule` as the source writes
+/// it, the `message` a person reads, and the value `found`, as text. The
+/// checker types `refused.message` from this list and the runtime builds
+/// `Refused` values from it.
+pub fn refused_fields() -> [(&'static str, Type); 4] {
+    [("field", Type::String), ("rule", Type::String), ("message", Type::String), ("found", Type::String)]
+}
+
+/// The type id runtime `Refused` records carry: the first of the free ids
+/// between the `model.Outputs` band and the `Conflict` band below it.
+pub const REFUSED_TYPE_ID: corvid_resolve::DefId = corvid_resolve::DefId(MODEL_OUTPUTS_RECORD_IDS.start - 1);
+
 /// The fields of the compiler-known `Failure` record a fallback reads
 /// (`try ... else failure -> ...`), in display order: what kind of outage
 /// it was, the tool, connector or prompt that failed, and the runtime's
@@ -1011,7 +1036,7 @@ pub const UNRESOLVED_DEF_ID: corvid_resolve::DefId = corvid_resolve::DefId(RANKE
 /// compiler-known record takes the next free id below these and joins
 /// this list; the test beside it fails if two share an id, which would
 /// make the interpreter mistake one record for the other.
-pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 11] = [
+pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 12] = [
     ("Failure", FAILURE_TYPE_ID),
     ("FailureKind", FAILURE_KIND_TYPE_ID),
     ("JsonError", JSON_ERROR_TYPE_ID),
@@ -1023,6 +1048,7 @@ pub const RESERVED_TYPE_IDS: [(&str, corvid_resolve::DefId); 11] = [
     ("Ranked", RANKED_TYPE_ID),
     ("TextChunk", TEXT_CHUNK_TYPE_ID),
     ("Upload", UPLOAD_TYPE_ID),
+    ("Refused", REFUSED_TYPE_ID),
 ];
 
 /// The ids native code gives the record it holds a `Response<Body>`
