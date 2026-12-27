@@ -476,6 +476,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         super::state::not_a_run();
         super::process_end::end_process(0);
     }
+    // The runner the server keeps to hold Python for every request, which
+    // made the same check as it started.
+    super::python_host_exports::serve_when_asked();
     // A sign-in request, or the server's check at start, is answered here
     // and ends the run.
     if std::env::var("CORVID_SIGN_IN_CHECK").ok().as_deref() == Some("1") {

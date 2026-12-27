@@ -1,0 +1,83 @@
+
+/// The one runner a server whose program imports Python keeps to hold
+/// Python for every request (`docs/proposals/a-built-server-keeps-python-warm.md`).
+///
+/// It starts before any thread does, so every route runner inherits where
+/// it listens. It runs one call at a time, as `corvid serve` does, and a
+/// module keeps what it holds between requests while it lives. When it
+/// stops, the server says so and starts it once more, where the first one
+/// listened; that one starts with fresh module state. A call that was in
+/// the stopped host is never sent again: it answers that Python is not
+/// there, since it may already have done what it does.
+mod python_host {
+    use std::io::BufRead;
+    use std::process::{Child, ChildStdin, Command, Stdio};
+    use std::sync::Mutex;
+
+    const HOST_ENV: &str = __HOST_ENV__;
+    const ADDRESS_ENV: &str = __ADDRESS_ENV__;
+    const TOKEN_ENV: &str = __TOKEN_ENV__;
+    const PORT_ENV: &str = __PORT_ENV__;
+
+    /// The host's input, held open while the server runs: when this
+    /// process ends, the host's input closes and it ends too.
+    static INPUT: Mutex<Option<ChildStdin>> = Mutex::new(None);
+
+    /// Start the host for a program that imports Python, and hand every
+    /// runner started after this where it is. A program that imports none
+    /// keeps no host and needs no Python.
+    pub fn start() -> Result<(), String> {
+        if !super::CHECKS_PYTHON {
+            return Ok(());
+        }
+        let (child, address, token) = spawn(None)?;
+        let port = address.rsplit_once(':').map(|(_, port)| port.to_string()).unwrap_or_default();
+        std::env::set_var(ADDRESS_ENV, &address);
+        std::env::set_var(TOKEN_ENV, &token);
+        std::thread::spawn(move || watch(child, port, token));
+        Ok(())
+    }
+
+    /// Start a host, the first (`None`) or again where the first listened,
+    /// with its token, and read where it listens.
+    fn spawn(again: Option<(&str, &str)>) -> Result<(Child, String, String), String> {
+        let mut command = Command::new(super::HANDLER);
+        command.env(HOST_ENV, "serve").env_remove(ADDRESS_ENV).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        match again {
+            Some((port, token)) => command.env(PORT_ENV, port).env(TOKEN_ENV, token),
+            None => command.env_remove(PORT_ENV).env_remove(TOKEN_ENV),
+        };
+        let mut child = command.spawn().map_err(|error| format!("this server cannot start: its Python host did not start: {error}"))?;
+        // The host's first line holds the token. It is read here and kept
+        // only in the environment runners inherit; it is never printed, and
+        // the host's output is read for nothing else.
+        let mut line = String::new();
+        let read = child.stdout.take().map(|out| std::io::BufReader::new(out).read_line(&mut line));
+        let Some((address, token)) = line.trim().split_once(' ').filter(|_| matches!(read, Some(Ok(n)) if n > 0)) else {
+            let _ = child.kill();
+            let out = child.wait_with_output().map(|out| String::from_utf8_lossy(&out.stderr).trim().to_string()).unwrap_or_default();
+            return Err(if out.is_empty() { "this server cannot start: its Python host stopped before it listened".to_string() } else { out });
+        };
+        let (address, token) = (address.to_string(), token.to_string());
+        // The host's error stream is read and dropped, so a full pipe never
+        // stops it; it never carries a request's text.
+        if let Some(err) = child.stderr.take() {
+            std::thread::spawn(move || for _ in std::io::BufReader::new(err).lines() {});
+        }
+        *INPUT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = child.stdin.take();
+        Ok((child, address, token))
+    }
+
+    /// Wait for the host to stop, say so, and start it once more.
+    fn watch(mut child: Child, port: String, token: String) {
+        let ended = child.wait().map(|status| status.to_string()).unwrap_or_else(|error| error.to_string());
+        eprintln!("corvid: the Python host stopped ({ended}); starting it again, with fresh module state");
+        match spawn(Some((&port, &token))) {
+            Ok((mut again, _, _)) => {
+                let ended = again.wait().map(|status| status.to_string()).unwrap_or_else(|error| error.to_string());
+                eprintln!("corvid: the Python host stopped again ({ended}); Python calls now answer that Python is not available");
+            }
+            Err(error) => eprintln!("corvid: the Python host could not start again ({error}); Python calls now answer that Python is not available"),
+        }
+    }
+}
