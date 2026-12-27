@@ -80,6 +80,12 @@ pub(crate) struct Caught {
     kind: corvid_ast::FailureKind,
     call: String,
     message: String,
+    /// What a fallback that takes this outage says on standard error, in
+    /// the interpreter's words ([`corvid_outage_taken_by_fallback`]): for a
+    /// question nobody recorded an answer for, the notice with the question
+    /// and the line to paste. Another failure a fallback should name sets
+    /// its own sentence here.
+    said_by_fallback: Option<String>,
 }
 
 impl Caught {
@@ -88,7 +94,7 @@ impl Caught {
             Some(bridge) => bridge.corvid_runtime().tracer().redact_text(message),
             None => message.to_string(),
         };
-        Self { kind, call: call.into(), message }
+        Self { kind, call: call.into(), message, said_by_fallback: None }
     }
 
     /// The `Failure` record's JSON, decoded into the native record by the
@@ -511,7 +517,13 @@ pub(crate) fn fail_error(message: String, error: &crate::RuntimeError, call: &st
     let deadline = matches!(error, crate::RuntimeError::TimedOut { .. })
         .then(|| DEADLINES.with(|stack| stack.borrow().last().map(|d| d.owner)))
         .flatten();
-    let caught = error.outage_kind().map(|kind| Caught::new(kind, call, &error.to_string()));
+    let caught = error.outage_kind().map(|kind| Caught {
+        said_by_fallback: match error {
+            crate::RuntimeError::NoRecordedAnswer { message, .. } => Some(crate::llm::recorded::fallback_notice(message)),
+            _ => None,
+        },
+        ..Caught::new(kind, call, &error.to_string())
+    });
     let typed = match error {
         crate::RuntimeError::TimedOut { milliseconds } => Some(crate::public_failure_text::TypedStop::Timeout { milliseconds: *milliseconds }),
         _ => None,
@@ -682,6 +694,20 @@ pub unsafe extern "C" fn corvid_outage_failure(plan: *const u8, plan_len: i64, t
 #[no_mangle]
 pub extern "C" fn corvid_outage_clear() {
     pending().take();
+}
+
+/// A `try`'s `else` took the outage and answers in its place: forget it,
+/// and when it was a question nobody recorded an answer for, say that a
+/// fallback answered it, with the question and the line to paste, in the
+/// interpreter's words. Before a retry, or when an `Err` stands, compiled
+/// code calls [`corvid_outage_clear`], which says nothing, as the
+/// interpreter says nothing then.
+#[no_mangle]
+pub extern "C" fn corvid_outage_taken_by_fallback() {
+    let held = pending().take();
+    if let Some(said) = held.and_then(|held| held.caught).and_then(|caught| caught.said_by_fallback) {
+        eprintln!("{said}");
+    }
 }
 
 /// An outage that nothing caught: stop with the failing call's message,

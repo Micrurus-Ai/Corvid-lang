@@ -241,11 +241,23 @@ impl LlmAdapter for RecordedAnswers {
     }
 }
 
+/// The line a program writes to standard error when a `try ... else`
+/// fallback answers a question nobody recorded: `message` is the missing
+/// answer's own, with the question and the line to paste. One wording for
+/// the interpreter and native code, so `corvid run`, `corvid serve`, a
+/// built program and a built server's log say the same.
+pub fn fallback_notice(message: &str) -> String {
+    format!("corvid: answered by a `try ... else` fallback: {message}")
+}
+
 /// What to say when a prompt asks something no answer is recorded for:
 /// the exact question, the file, and a line to paste with the answer's
 /// shape filled in from the prompt's return type, or how to record a
 /// model's answer. It used to name the prompt only, so the author had to
 /// work out both the key and the JSON form of the answer.
+///
+/// When a `try ... else` answers such a question, [`fallback_notice`] says
+/// so on standard error, on the interpreter and in native code alike.
 fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, file: &Path) -> String {
     // Written field by field so the question comes first in every build:
     // a JSON object's key order depends on a serde_json feature.

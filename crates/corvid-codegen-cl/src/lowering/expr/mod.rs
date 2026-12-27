@@ -2489,8 +2489,9 @@ fn lower_outage(
             let held = builder.ins().load(I8, clir::MemFlags::trusted(), address, 0);
             Ok(builder.ins().icmp_imm(IntCC::NotEqual, held, 0))
         }
-        corvid_ir::IrOutage::Clear => {
-            let clear = module.declare_func_in_func(runtime.outage_clear, builder.func);
+        corvid_ir::IrOutage::Clear { by_fallback } => {
+            let taken = if *by_fallback { runtime.outage_taken_by_fallback } else { runtime.outage_clear };
+            let clear = module.declare_func_in_func(taken, builder.func);
             builder.ins().call(clear, &[]);
             Ok(builder.ins().iconst(I8, 1))
         }

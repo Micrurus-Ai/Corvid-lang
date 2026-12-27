@@ -1378,7 +1378,10 @@ pub enum IrOutage {
     /// `Bool`: an outage is unwinding.
     Pending,
     /// `Bool`, always `true`: a `try` took the outage, which is forgotten.
-    Clear,
+    /// `by_fallback` when its `else` answers in the outage's place, so a
+    /// question nobody recorded an answer for says a fallback answered it,
+    /// as on the interpreter; not before a retry or when an `Err` stands.
+    Clear { by_fallback: bool },
     /// The value an unwinding function returns, or a `try` starts from:
     /// zero bits of the expression's type, which nothing reads.
     Unwind,

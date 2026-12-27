@@ -23,7 +23,7 @@ pub(super) struct Notice {
 impl Drop for Notice {
     fn drop(&mut self) {
         if !self.expected.load(Ordering::Relaxed) {
-            eprintln!("corvid: answered by a `try ... else` fallback: {}", self.message);
+            eprintln!("{}", corvid_runtime::llm::recorded::fallback_notice(&self.message));
         }
     }
 }
