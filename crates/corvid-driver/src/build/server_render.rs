@@ -105,7 +105,7 @@ pub(super) enum ServedBytes {
 /// checks before it starts so it never runs a runner another build left.
 pub(super) struct HandlerFile<'a> {
     pub beside: &'a Path,
-    pub digest: &'a str,
+    pub digest: &'a [u8; 32],
 }
 
 pub(super) fn render_axum_server_source(
@@ -175,7 +175,7 @@ pub(super) fn render_axum_server_source(
         })
         .collect();
     let handler = handler_file.beside.to_string_lossy().replace('\\', "\\\\");
-    let handler_digest = handler_file.digest;
+    let handler_digest = format!("{:?}", handler_file.digest);
     // Whether the program answers `/favicon.ico` itself.
     let declares_favicon = routes
         .iter()
@@ -344,7 +344,7 @@ type HmacSha256 = Hmac<Sha256>;
 // whatever directory it is started in.
 const HANDLER_BESIDE: &str = "{handler}";
 /// The SHA-256 of the route runner this server was built with.
-const HANDLER_SHA256: &str = "{handler_digest}";
+const HANDLER_SHA256: [u8; 32] = {handler_digest};
 
 /// The program's handlers, as `Command::new` takes a program.
 struct Handler;
@@ -3440,9 +3440,9 @@ fn validate_runtime_config() -> std::io::Result<()> {{
     // program of the same name once did: say so, never run what is there.
     let found = std::fs::read(handler_path()).map(|bytes| {{
         use sha2::Digest;
-        Sha256::digest(&bytes).iter().map(|byte| format!("{{byte:02x}}")).collect::<String>()
+        Sha256::digest(&bytes)
     }})?;
-    if found != HANDLER_SHA256 {{
+    if found.as_slice() != HANDLER_SHA256.as_slice() {{
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
             format!(

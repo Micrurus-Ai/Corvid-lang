@@ -1000,15 +1000,15 @@ pub(super) fn target_output_dir_for(source_path: &Path, target: BuildTarget) -> 
     }
 }
 
-/// The path from directory `from` to `to`, both as they are on disk, so a
-/// server can find its handlers from its own folder.
-/// The SHA-256 of `path`'s bytes, as lowercase hex.
-fn file_sha256(path: &Path) -> anyhow::Result<String> {
+/// The SHA-256 of `path`'s bytes.
+fn file_sha256(path: &Path) -> anyhow::Result<[u8; 32]> {
     use sha2::Digest;
     let bytes = std::fs::read(path).map_err(|e| anyhow::anyhow!("cannot read `{}`: {e}", path.display()))?;
-    Ok(sha2::Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(sha2::Sha256::digest(&bytes).into())
 }
 
+/// The path from directory `from` to `to`, both as they are on disk, so a
+/// server can find its handlers from its own folder.
 fn path_from(from: &Path, to: &Path) -> anyhow::Result<PathBuf> {
     let from = from.canonicalize()?;
     let to = to.canonicalize()?;
