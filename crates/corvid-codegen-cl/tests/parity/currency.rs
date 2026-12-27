@@ -14,10 +14,13 @@ agent main() -> String:
     whole: Decimal = 1234
     debt: Decimal = -12.5
     dinar: Decimal = 1.250
-    return amount.format_currency("USD", "en-US") + "|" + amount.format_currency("EUR", "de-DE") + "|" + amount.format_currency("CHF", "fr-CH") + "|" + whole.format_currency("JPY", "ja-JP") + "|" + debt.format_currency("USD", "en-US") + "|" + dinar.format_currency("KWD", "en-US")
+    return amount.format_currency("USD", "en-US") + "|" + amount.format_currency("EUR", "de-DE") + "|" + amount.format_currency("CHF", "fr-CH") + "|" + whole.format_currency("JPY", "ja-JP") + "|" + debt.format_currency("USD", "en-US") + "|" + dinar.format_currency("KWD", "en-US") + "|" + amount.format_currency("EUR", "de-AT")
 "#,
     );
-    assert_eq!(out, "$1,234.50|1.234,50\u{a0}€|1'234,50\u{a0}CHF|￥1,234|-$12.50|KWD\u{a0}1.250");
+    // Swiss French and Austrian German keep marks for money that are not
+    // their marks for plain numbers: a point where each would write a comma
+    // or a space.
+    assert_eq!(out, "$1,234.50|1.234,50\u{a0}€|1'234.50\u{a0}CHF|￥1,234|-$12.50|KWD\u{a0}1.250|€\u{a0}1.234,50");
 }
 
 #[test]

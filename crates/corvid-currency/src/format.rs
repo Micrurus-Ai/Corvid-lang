@@ -3,6 +3,7 @@
 use crate::currency::Currency;
 use crate::error::CurrencyError;
 use crate::locale::Locale;
+use crate::money_separators::CompiledDataWithMoneySeparators;
 use corvid_decimal::Decimal;
 use icu_experimental::dimension::currency::formatter::CurrencyFormatter;
 
@@ -16,7 +17,9 @@ pub fn format(amount: &Decimal, currency: Currency, locale: &Locale) -> Result<S
         return Err(CurrencyError::TooManyDigits { amount: amount.to_string(), code: currency.to_string(), digits });
     }
     let value: fixed_decimal::Decimal = amount.to_string().parse().expect("Decimal text is a valid fixed decimal");
-    let formatter = CurrencyFormatter::try_new_symbol(locale.cldr().into(), currency.cldr(), Default::default())
+    // Not `try_new_symbol`: the compiled data alone leaves out a locale's
+    // marks for money, and `money_separators` says why.
+    let formatter = CurrencyFormatter::try_new_symbol_unstable(&CompiledDataWithMoneySeparators, locale.cldr().into(), currency.cldr(), Default::default())
         .expect("CLDR currency data is compiled in for every locale Locale::parse accepts");
     let text = formatter.format_fixed_decimal(&value).to_string();
     Ok(text)
@@ -34,7 +37,8 @@ mod tests {
     fn each_locale_writes_money_its_own_way() {
         assert_eq!(formatted("1234.5", "USD", "en-US").unwrap(), "$1,234.50");
         assert_eq!(formatted("1234.5", "EUR", "de-DE").unwrap(), "1.234,50\u{a0}€");
-        assert_eq!(formatted("1234.50", "CHF", "fr-CH").unwrap(), "1'234,50\u{a0}CHF");
+        assert_eq!(formatted("1234.50", "CHF", "fr-CH").unwrap(), "1'234.50\u{a0}CHF");
+        assert_eq!(formatted("1234.50", "EUR", "de-AT").unwrap(), "€\u{a0}1.234,50");
         assert_eq!(formatted("1234", "JPY", "ja-JP").unwrap(), "￥1,234");
         assert_eq!(formatted("-12.5", "USD", "en-US").unwrap(), "-$12.50");
         assert_eq!(formatted("1.250", "KWD", "en-US").unwrap(), "KWD\u{a0}1.250");

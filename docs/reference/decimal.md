@@ -128,7 +128,7 @@ agent receipt(total: Decimal) -> String:
     return total.format_currency("EUR", "de-DE")
 ```
 
-For `1234.5` this returns `1.234,50 €`. The same amount is `$1,234.50` with `"USD", "en-US"` and `1'234,50 CHF` with `"CHF", "fr-CH"`.
+For `1234.5` this returns `1.234,50 €`. The same amount is `$1,234.50` with `"USD", "en-US"` and `1'234.50 CHF` with `"CHF", "fr-CH"`. A locale that writes money with marks of its own is written with them: Swiss French writes a plain number with a comma and money with a point, and Austrian German groups money with a point (`€ 1.234,50`).
 
 - **The currency and the locale are checked.** A string where a `Currency` is meant is an ISO 4217 code, and one where a `Locale` is meant is a BCP 47 tag. The compiler checks both, so `"EURO"` or a language CLDR has no data for is a compile error. Values chosen at run time, such as a customer's settings, go through `text.parse_currency()` and `text.parse_locale()`, which return a `Result`.
 - **There is no default locale.** The author names it, so output never depends on the machine it runs on.
