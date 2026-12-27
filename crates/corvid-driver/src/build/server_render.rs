@@ -161,6 +161,9 @@ pub(super) fn render_axum_server_source(
     let state_env = format!("{:?}", corvid_runtime::data_dir::STATE_ENV);
     let keeps_nothing = format!("{:?}", corvid_runtime::data_dir::KEEPS_NOTHING);
     let state_not_declared = format!("{:?}", corvid_runtime::data_dir::STATE_NOT_DECLARED);
+    // The settings a server refuses to start with, in the runtime's words.
+    let retired_settings = format!("{:?}", corvid_runtime::retired_settings::RETIRED);
+    let cannot_start = format!("{:?}", corvid_runtime::retired_settings::CANNOT_START);
     // Which route a path reaches, decided by the code `corvid serve` runs.
     let route_path_source = corvid_runtime::ROUTE_PATH_SOURCE;
     let live_candidates = if live.is_some() { "match_route(&path).into_iter().filter(|(index, _)| !live::ENTRIES.contains(index)).collect::<Vec<_>>()" } else { "match_route(&path)" };
@@ -523,8 +526,6 @@ static ERROR_TOTAL: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone)]
 struct AppState {{
     max_requests: Option<u64>,
-    require_auth: bool,
-    rate_limit_requests: Option<u64>,
     /// CSRF server secret. Empty means CSRF enforcement is off
     /// (default; backwards-compatible). Non-empty enables the
     /// double-submit verifier on every state-changing method.
@@ -543,7 +544,6 @@ struct AppState {{
     build_id: Arc<String>,
     /// Unix-epoch milliseconds at which this process started.
     started_unix_ms: u64,
-    rate_limit_seen: Arc<AtomicU64>,
     handled_requests: Arc<AtomicU64>,
     shutdown: Arc<Mutex<Option<oneshot::Sender<()>>>>,
 }}
@@ -560,6 +560,11 @@ const DATA_DIR_ENV: &str = {data_dir_env};
 const STATE_ENV: &str = {state_env};
 const KEEPS_NOTHING: &str = {keeps_nothing};
 const STATE_NOT_DECLARED: &str = {state_not_declared};
+/// Settings no server reads any more, each with the line said when it is
+/// set (`corvid_runtime::retired_settings`).
+const RETIRED_SETTINGS: &[(&str, &str)] = &{retired_settings};
+/// What is said above every setting this server cannot start with.
+const CANNOT_START: &str = {cannot_start};
 
 /// The directory this server made for its own run under
 /// `CORVID_SERVE_STATE=memory`, removed when it stops.
@@ -782,14 +787,11 @@ async fn serve() -> std::io::Result<()> {{
         .unwrap_or(0);
     let state = AppState {{
         max_requests: max_requests(),
-        require_auth: require_auth(),
-        rate_limit_requests: rate_limit_requests(),
         csrf_secret: Arc::new(csrf_secret()),
         ops_signing: load_ops_signing()
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?,
         build_id: Arc::new(build_id()),
         started_unix_ms,
-        rate_limit_seen: Arc::new(AtomicU64::new(0)),
         handled_requests: Arc::new(AtomicU64::new(0)),
         shutdown: Arc::new(Mutex::new(Some(shutdown_tx))),
     }};
@@ -1108,25 +1110,9 @@ async fn backend_middleware(
     let request_id = request_id();
     let method = request.method().as_str().to_string();
     let path = request.uri().path().to_string();
-    if state.require_auth
-        && request
-            .headers()
-            .get(axum::http::header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| value.starts_with("Bearer "))
-            .is_none()
-    {{
-        return error_response(
-            state,
-            401,
-            &method,
-            &path,
-            "auth_required",
-            "authorization bearer token required",
-            request_id,
-            started,
-        );
-    }}
+    // Who may call a route is its own `requires`, checked by the runner
+    // against a real session or grant. No setting closes the whole server:
+    // one that did checked nothing (`corvid_runtime::retired_settings`).
     // A program with routes is checked by its routes' own policies, as under
     // `corvid serve`; this token check guards only a
     // program served by its entry agent.
@@ -1139,21 +1125,6 @@ async fn backend_middleware(
                 &path,
                 "csrf_violation",
                 reason,
-                request_id,
-                started,
-            );
-        }}
-    }}
-    if let Some(limit) = state.rate_limit_requests {{
-        let seen = state.rate_limit_seen.fetch_add(1, Ordering::Relaxed) + 1;
-        if seen > limit {{
-            return error_response(
-                state,
-                429,
-                &method,
-                &path,
-                "rate_limited",
-                "request rate limit exceeded",
                 request_id,
                 started,
             );
@@ -1594,7 +1565,7 @@ async fn handle_app(
         }}
     }}
     let matched = if ROUTES.is_empty() {{
-        if method != Method::GET {{
+        if method != Method::GET && method != Method::HEAD {{
             return method_not_allowed(state, &method_text, &path, &["GET"], request_id, started);
         }}
         None
@@ -1604,7 +1575,10 @@ async fn handle_app(
             return error_response(state, 404, &method_text, &path, "not_found", "no route answers this path", request_id, started);
         }}
         let declared: Vec<&str> = candidates.iter().map(|(index, _)| ROUTES[*index].0).collect();
-        match candidates.into_iter().find(|(index, _)| ROUTES[*index].0 == method.as_str()) {{
+        // A `GET` route answers `HEAD` too, as `corvid serve`'s does: the
+        // handler runs and the answer goes back without its body.
+        let answers = |declared: &str| declared == method.as_str() || (method == Method::HEAD && declared == "GET");
+        match candidates.into_iter().find(|(index, _)| answers(ROUTES[*index].0)) {{
             Some(matched) => Some(matched),
             None => return method_not_allowed(state, &method_text, &path, &declared, request_id, started),
         }}
@@ -3261,20 +3235,6 @@ fn max_requests() -> Option<u64> {{
         .filter(|limit| *limit > 0)
 }}
 
-fn require_auth() -> bool {{
-    std::env::var("CORVID_REQUIRE_AUTH")
-        .ok()
-        .map(|value| value == "1" || value.eq_ignore_ascii_case("true"))
-        .unwrap_or(false)
-}}
-
-fn rate_limit_requests() -> Option<u64> {{
-    std::env::var("CORVID_RATE_LIMIT_REQUESTS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|limit| *limit > 0)
-}}
-
 fn csrf_secret() -> Vec<u8> {{
     std::env::var("CORVID_CSRF_SECRET")
         .ok()
@@ -3435,11 +3395,16 @@ fn runtime_config_problems() -> Vec<String> {{
             problems.push(not_valid("CORVID_HANDLER_TIMEOUT_MS", "a whole number of milliseconds"));
         }}
     }}
-    for name in ["CORVID_MAX_REQUESTS", "CORVID_RATE_LIMIT_REQUESTS"] {{
-        if let Ok(limit) = std::env::var(name) {{
-            if !matches!(limit.parse::<u64>(), Ok(value) if value > 0) {{
-                problems.push(not_valid(name, "a whole number above 0"));
-            }}
+    if let Ok(limit) = std::env::var("CORVID_MAX_REQUESTS") {{
+        if !matches!(limit.parse::<u64>(), Ok(value) if value > 0) {{
+            problems.push(not_valid("CORVID_MAX_REQUESTS", "a whole number above 0"));
+        }}
+    }}
+    // A setting that promised a protection it never gave is refused by
+    // name, in the words `corvid serve` refuses it with.
+    for (name, line) in RETIRED_SETTINGS {{
+        if !unset(name) {{
+            problems.push((name.to_string(), line.to_string()));
         }}
     }}
     for line in sign_in_problems() {{
@@ -3471,7 +3436,7 @@ fn validate_runtime_config() -> std::io::Result<()> {{
     }}
     Err(std::io::Error::new(
         std::io::ErrorKind::InvalidInput,
-        format!("this server cannot start until these settings are fixed:\n  {{}}", problems.join("\n  ")),
+        format!("{{CANNOT_START}}\n  {{}}", problems.join("\n  ")),
     ))
 }}
 

@@ -18,6 +18,11 @@
 //!                              declares one (slice 4, `python_bundle`)
 //! ```
 //!
+//! A library (`corvid build --target cdylib`) has its files, the plugin and
+//! its `corvid.toml` beside the library file, where it looks for them on its
+//! first call, since its host's executable can be anywhere
+//! (`docs/proposals/a-library-calls-python.md`).
+//!
 //! A built server's route runner is the program in `bin/`, so the server,
 //! the runner and a job runner (`bin/<program>-jobs`) all find the one
 //! plugin in `lib/`.
@@ -58,6 +63,25 @@ impl PythonNeeds {
     /// What `corvid build` prints, one line each: the Python, the plugin,
     /// each installed module and each of the program's files.
     pub fn lines(&self) -> Vec<String> {
+        self.lines_where(
+            &format!("  the Python plugin `lib/{}`, placed beside `bin/`", self.plugin),
+            "placed beside the binary",
+            "The program checks each of these when it starts, and refuses to start, by name, without one.",
+        )
+    }
+
+    /// What `corvid build --target cdylib` prints: the same list, with the
+    /// plugin and the files beside the library, which checks them on its
+    /// first call.
+    pub fn library_lines(&self) -> Vec<String> {
+        self.lines_where(
+            &format!("  the Python plugin `{}`, placed beside the library", self.plugin),
+            "placed beside the library",
+            "The library checks each of these on its first call, and refuses that call and every later one, by name, without one.",
+        )
+    }
+
+    fn lines_where(&self, plugin: &str, placed: &str, checked: &str) -> Vec<String> {
         let mut lines = vec!["this program calls Python; the machine it runs on needs:".to_string()];
         lines.push(match &self.library {
             PythonLibrary::Found => format!(
@@ -73,7 +97,7 @@ impl PythonNeeds {
                 self.library
             ),
         });
-        lines.push(format!("  the Python plugin `lib/{}`, placed beside `bin/`", self.plugin));
+        lines.push(plugin.to_string());
         for module in &self.modules {
             lines.push(match &self.library {
                 PythonLibrary::Bundled(_) => format!("  the module `{module}`, from the bundled Python's standard library"),
@@ -82,12 +106,12 @@ impl PythonNeeds {
         }
         for file in &self.files {
             lines.push(format!(
-                "  the file `{}` (SHA-256 {}), placed beside the binary, and the modules it imports",
+                "  the file `{}` (SHA-256 {}), {placed}, and the modules it imports",
                 slashed(&file.path),
                 file.sha256.as_deref().unwrap_or_default()
             ));
         }
-        lines.push("The program checks each of these when it starts, and refuses to start, by name, without one.".into());
+        lines.push(checked.into());
         lines
     }
 }
@@ -190,6 +214,20 @@ impl PythonBuild {
     pub(crate) fn place(&self, binary: &Path) -> anyhow::Result<PlacedPython> {
         let beside = binary.parent().unwrap_or_else(|| Path::new("."));
         let lib = beside.parent().map_or_else(|| beside.join("..").join("lib"), |build| build.join("lib"));
+        self.place_in(beside, &lib)
+    }
+
+    /// Place the plugin and each project file beside `library`, where a
+    /// library looks for them: its host's executable can be anywhere
+    /// (`docs/proposals/a-library-calls-python.md`).
+    pub(crate) fn place_beside_library(&self, library: &Path) -> anyhow::Result<PlacedPython> {
+        let beside = library.parent().unwrap_or_else(|| Path::new("."));
+        self.place_in(beside, beside)
+    }
+
+    /// Place each project file in `beside`, at its path from the project,
+    /// and the plugin in `lib`, by the one placement every build uses.
+    fn place_in(&self, beside: &Path, lib: &Path) -> anyhow::Result<PlacedPython> {
         let mut files = Vec::new();
         let mut placed_files = Vec::new();
         for file in &self.needs.files {

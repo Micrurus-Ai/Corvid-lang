@@ -59,7 +59,12 @@ pub fn native_form_with_secrets(target: &Type, types: &[corvid_ir::IrType]) -> b
 /// result the runtime holds as a secret may return one. The code
 /// generator and the driver's tier picker both ask this.
 pub fn native_runtime_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::IrType]) -> bool {
-    let result_is_native = if corvid_runtime::runtime::is_stdlib_secret_value_tool(&tool.name) {
+    // A `std:db` call passes its handle as the runtime's own object, and
+    // `db_open` answers one the runtime builds; no JSON carries either.
+    let db_call = corvid_runtime::ffi_bridge::db_exports::is_native_db_tool(&tool.name);
+    let result_is_native = if db_call && tool.return_ty == Type::Result(Box::new(Type::DbHandle), Box::new(Type::String)) {
+        true
+    } else if corvid_runtime::runtime::is_stdlib_secret_value_tool(&tool.name) {
         native_form_with_secrets(&tool.return_ty, types)
     } else {
         native_public_json_type(&tool.return_ty, types)
@@ -70,7 +75,7 @@ pub fn native_runtime_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::I
     // sources as the interpreter writes it (grounded methods GM-4c-3).
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
     let sent = Decodable { types: &by_id, secrets: true, grounded: true, embeddings: false };
-    result_is_native && tool.params.iter().all(|p| sent.check(&p.ty, &mut HashSet::new()))
+    result_is_native && tool.params.iter().all(|p| (db_call && p.ty == Type::DbHandle) || sent.check(&p.ty, &mut HashSet::new()))
 }
 
 struct Decodable<'a, 'types> {

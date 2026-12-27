@@ -171,11 +171,6 @@ fn compile_object(
         _ => None,
     };
     let ir = runner_program.as_ref().unwrap_or(ir);
-    // A library's host calls it with no runtime start of its own to check
-    // Python first, so a library that imports Python is not built yet.
-    if let Some(tool) = ir.tools.iter().find(|tool| tool.python.is_some() && matches!(entry, ObjectEntry::Library)) {
-        return Err(CodegenError::not_supported("a library that imports Python (build a program or a server)", tool.span));
-    }
     // An action that takes a `Caller` holds it against its `requires` on
     // entry. In a built program a caller comes only from where it is
     // verified: a route runner's server, or nowhere at all in a program

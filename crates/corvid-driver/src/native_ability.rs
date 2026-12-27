@@ -80,7 +80,7 @@ pub enum NotNativeReason {
         reason: &'static str,
     },
     /// A tool of a standard module that runs on the interpreter only
-    /// (`db_open` from std:db), by its name and the module that
+    /// (`db_query_rows` from std:db), by its name and the module that
     /// declares it (`crate::standard_tools`).
     StandardToolNotNative {
         name: String,
@@ -630,8 +630,8 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     }
     // A call to a standard tool native code does not run is refused by its
     // module before anything else in an agent is judged, so the refusal
-    // names `db_open` from std:db, never the `match` on the
-    // `Result<DbHandle, String>` it answers.
+    // names `db_query_rows` from std:db, never the `match` on the
+    // `Result<List<JsonValue>, String>` it answers.
     let mut standard = None;
     corvid_ir::for_each_expr(ir, &mut |agent, expr| {
         if standard.is_some() {
