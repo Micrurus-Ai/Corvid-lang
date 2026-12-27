@@ -21,7 +21,9 @@ pub enum ScheduleCommand {
         /// Worker threads executing fired jobs.
         #[arg(long, default_value_t = 1)]
         workers: usize,
-        /// Lease TTL for fired jobs, in milliseconds.
+        /// How long a fired job stays claimed once its worker stops, in
+        /// milliseconds. A working worker renews its claim, so a job may run
+        /// for longer than this.
         #[arg(long, default_value_t = 60_000)]
         lease_ttl_ms: u64,
         /// Scheduler tick interval — how often due fires are enqueued.

@@ -72,12 +72,10 @@ pub(super) fn render_module(live: &LiveSocket) -> String {
 /// The router's routes for the socket and the live client's modules.
 pub(super) fn routes(live: &LiveSocket) -> String {
     let mut routes = String::from("\n        .route(live::PATH, get(live::upgrade))");
+    // Each by the rule `corvid serve` sends a file under `/target/wasm/` by.
     for (name, mime, bytes) in &live.assets {
         let text = String::from_utf8_lossy(bytes);
-        routes.push_str(&format!(
-            "\n        .route({:?}, get(|| async {{ ([(axum::http::header::CONTENT_TYPE, {mime:?})], {text:?}).into_response() }}))",
-            format!("/target/wasm/{name}")
-        ));
+        routes.push_str(&super::server_render::fixed_text_route(&format!("/target/wasm/{name}"), mime, &text, true));
     }
     routes
 }

@@ -137,6 +137,7 @@ pub(crate) fn cmd_schedule_run(
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
         .with_dead_letter_report(super::jobs::dead_letter_lines())
+        .with_lease_lost_report(super::jobs::lease_lost_lines())
         .with_lease_ttl_ms(lease_ttl_ms)
         .with_idle_poll_ms(poll_ms.min(200).max(50));
     let drain = pool.drain_handle();

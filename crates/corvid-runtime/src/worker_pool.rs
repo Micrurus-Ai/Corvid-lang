@@ -23,6 +23,7 @@
 //! callers wire their own executor via `WorkerPool::with_executor`.
 
 use crate::errors::RuntimeError;
+use crate::held_lease::{HeldLease, LeaseSignal};
 use crate::queue::{DurableQueueRuntime, QueueJob};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -94,8 +95,13 @@ impl JobOutcome {
 /// inside it does not block the tokio reactor. Production
 /// executors that are async themselves can do the work on a
 /// dedicated runtime; the pool's contract is sync-call.
+///
+/// The pool keeps the job's lease while the executor runs
+/// (`crate::held_lease`), and hands it the lease's signal: an executor
+/// that can stop its work when the lease is lost does, and whatever it
+/// returns then is not recorded.
 pub type JobExecutor =
-    Arc<dyn Fn(&QueueJob) -> Result<JobOutcome, RuntimeError> + Send + Sync>;
+    Arc<dyn Fn(&QueueJob, &LeaseSignal) -> Result<JobOutcome, RuntimeError> + Send + Sync>;
 
 /// Told of each job the pool dead-letters, as it happens, with the job as
 /// recorded: its id, task, `failure_kind` and `failure_fingerprint`. The
@@ -103,12 +109,18 @@ pub type JobExecutor =
 /// while the worker runs, not found later in `corvid jobs dlq`.
 pub type DeadLetterReport = Arc<dyn Fn(&QueueJob) + Send + Sync>;
 
+/// Told of each job a worker of the pool stopped working on because it no
+/// longer held the job's lease, with the job's id and why. Nothing was
+/// recorded for the job: it is for whoever holds it now to finish.
+pub type LeaseLostReport = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 /// Multi-worker pool over a `DurableQueueRuntime`. Each worker is
 /// a tokio task that loops:
 ///
 ///   1. Try `lease_next_at(worker_id, lease_ttl_ms, now_ms())`.
-///   2. If a job came back, run the executor; finalise via
-///      `complete_leased` / `fail_leased` / release.
+///   2. If a job came back, run the executor, keeping the lease renewed
+///      while it runs; finalise via `complete_leased` / `fail_leased` /
+///      release, unless the lease was lost.
 ///   3. If no job or pool is paused, sleep `idle_poll_ms` and
 ///      retry until the drain flag flips.
 pub struct WorkerPool {
@@ -121,7 +133,9 @@ pub struct WorkerPool {
     counter_succeeded: Arc<AtomicU64>,
     counter_failed: Arc<AtomicU64>,
     counter_waiting: Arc<AtomicU64>,
+    counter_lost: Arc<AtomicU64>,
     dead_letter_report: Option<DeadLetterReport>,
+    lease_lost_report: Option<LeaseLostReport>,
 }
 
 impl WorkerPool {
@@ -142,7 +156,7 @@ impl WorkerPool {
         // wiring a real LLM/tool layer. Production callers
         // override via `with_executor`.
         let default_executor: JobExecutor =
-            Arc::new(|_job| Ok(JobOutcome::success()));
+            Arc::new(|_job, _lease| Ok(JobOutcome::success()));
         Self {
             queue,
             executor: default_executor,
@@ -153,7 +167,9 @@ impl WorkerPool {
             counter_succeeded: Arc::new(AtomicU64::new(0)),
             counter_failed: Arc::new(AtomicU64::new(0)),
             counter_waiting: Arc::new(AtomicU64::new(0)),
+            counter_lost: Arc::new(AtomicU64::new(0)),
             dead_letter_report: None,
+            lease_lost_report: None,
         }
     }
 
@@ -165,6 +181,13 @@ impl WorkerPool {
     /// Tell `report` of each job this pool dead-letters, when it does.
     pub fn with_dead_letter_report(mut self, report: DeadLetterReport) -> Self {
         self.dead_letter_report = Some(report);
+        self
+    }
+
+    /// Tell `report` of each job a worker of this pool stopped working on
+    /// because it lost the job's lease, when it does.
+    pub fn with_lease_lost_report(mut self, report: LeaseLostReport) -> Self {
+        self.lease_lost_report = Some(report);
         self
     }
 
@@ -193,6 +216,7 @@ impl WorkerPool {
             succeeded: self.counter_succeeded.clone(),
             failed: self.counter_failed.clone(),
             waiting: self.counter_waiting.clone(),
+            lost: self.counter_lost.clone(),
         }
     }
 
@@ -205,8 +229,13 @@ impl WorkerPool {
         // can quote a value it was given, and a job's record is read by
         // `corvid jobs dlq`, `inspect` and the line the CLI prints.
         let redaction = Arc::new(crate::redact::RedactionSet::from_env());
+        // A lease names one holder. Two pools on one queue, such as two
+        // `corvid jobs run` processes, would both have a `worker-0`, and
+        // one could then complete or renew a job the other had taken. So
+        // each pool's workers carry the pool's own random tag.
+        let pool_tag: String = crate::sign_in::pkce::random_token().chars().take(10).collect();
         for worker_index in 0..self.workers {
-            let worker_id = format!("worker-{worker_index}");
+            let worker_id = format!("worker-{worker_index}-{pool_tag}");
             let queue = self.queue.clone();
             let executor = self.executor.clone();
             let drain = self.drain.clone();
@@ -215,7 +244,9 @@ impl WorkerPool {
             let succeeded = self.counter_succeeded.clone();
             let failed = self.counter_failed.clone();
             let waiting = self.counter_waiting.clone();
+            let lost = self.counter_lost.clone();
             let report = self.dead_letter_report.clone();
+            let lost_report = self.lease_lost_report.clone();
             let redaction = redaction.clone();
             handles.push(tokio::spawn(async move {
                 worker_loop(
@@ -228,7 +259,9 @@ impl WorkerPool {
                     succeeded,
                     failed,
                     waiting,
+                    lost,
                     report,
+                    lost_report,
                     redaction,
                 )
                 .await;
@@ -255,6 +288,9 @@ pub struct WorkerPoolCounters {
     /// Runs released to wait for something outside the program, such as a
     /// provider's batch (`JobOutcome::Wait`).
     pub waiting: Arc<AtomicU64>,
+    /// Runs a worker stopped because it no longer held the job's lease.
+    /// Nothing was recorded for them, so they are in no other count.
+    pub lost: Arc<AtomicU64>,
 }
 
 impl WorkerPoolCounters {
@@ -269,6 +305,10 @@ impl WorkerPoolCounters {
     pub fn waiting(&self) -> u64 {
         self.waiting.load(Ordering::SeqCst)
     }
+    pub fn lost(&self) -> u64 {
+        self.lost.load(Ordering::SeqCst)
+    }
+    /// Every run this pool recorded an outcome for.
     pub fn total(&self) -> u64 {
         self.succeeded() + self.failed() + self.waiting()
     }
@@ -285,7 +325,9 @@ async fn worker_loop(
     succeeded: Arc<AtomicU64>,
     failed: Arc<AtomicU64>,
     waiting: Arc<AtomicU64>,
+    lost: Arc<AtomicU64>,
     report: Option<DeadLetterReport>,
+    lost_report: Option<LeaseLostReport>,
     redaction: Arc<crate::redact::RedactionSet>,
 ) {
     loop {
@@ -320,11 +362,16 @@ async fn worker_loop(
             }
         };
 
+        // The lease is kept for as long as the job runs, however long that
+        // is, and no longer: the heartbeat ends with this worker.
+        let held = HeldLease::keep(queue.clone(), job.id.clone(), worker_id.clone(), lease_ttl_ms);
+        let lease = held.signal();
+
         // Run the executor on a blocking thread so a synchronous
         // long-running tool/LLM call does not block the reactor.
         let exec = executor.clone();
         let job_for_exec = job.clone();
-        let outcome = tokio::task::spawn_blocking(move || (exec)(&job_for_exec))
+        let outcome = tokio::task::spawn_blocking(move || (exec)(&job_for_exec, &lease))
             .await
             .unwrap_or_else(|_| {
                 Err(RuntimeError::Other(format!(
@@ -332,6 +379,14 @@ async fn worker_loop(
                     job.id
                 )))
             });
+
+        // A worker that lost the lease does not complete, fail or release
+        // the job: it is for whoever holds it now. The queue kept why.
+        if held.release() {
+            lost.fetch_add(1, Ordering::SeqCst);
+            tell_lease_lost(&queue, &job.id, &worker_id, &lost_report).await;
+            continue;
+        }
 
         let queue_for_finalise = queue.clone();
         let worker_id_for_finalise = worker_id.clone();
@@ -397,12 +452,37 @@ async fn worker_loop(
                 waiting.fetch_add(1, Ordering::SeqCst);
             }
             Err(_) => {
-                // Lease will expire on its own; the next worker
-                // re-leases. Counted as failed for visibility.
-                failed.fetch_add(1, Ordering::SeqCst);
+                // The outcome was refused. When the lease went between the
+                // check above and the write, the job is another worker's
+                // and this run is lost, not failed.
+                let held_still = {
+                    let (queue, job_id, worker_id) = (queue.clone(), job.id.clone(), worker_id.clone());
+                    tokio::task::spawn_blocking(move || queue.holds_lease(&job_id, &worker_id).unwrap_or(true)).await.unwrap_or(true)
+                };
+                if held_still {
+                    // Lease will expire on its own; the next worker
+                    // re-leases. Counted as failed for visibility.
+                    failed.fetch_add(1, Ordering::SeqCst);
+                } else {
+                    lost.fetch_add(1, Ordering::SeqCst);
+                    let (queue_for_record, job_id, holder) = (queue.clone(), job.id.clone(), worker_id.clone());
+                    let _ = tokio::task::spawn_blocking(move || queue_for_record.record_lease_lost(&job_id, &holder)).await;
+                    tell_lease_lost(&queue, &job.id, &worker_id, &lost_report).await;
+                }
             }
         }
     }
+}
+
+/// Tell the pool's report that `worker_id` stopped work on `job_id`, with
+/// the reason the queue kept (`DurableQueueRuntime::record_lease_lost`).
+async fn tell_lease_lost(queue: &Arc<DurableQueueRuntime>, job_id: &str, worker_id: &str, report: &Option<LeaseLostReport>) {
+    let Some(report) = report else { return };
+    let why = {
+        let (queue, job_id, worker_id) = (queue.clone(), job_id.to_string(), worker_id.to_string());
+        tokio::task::spawn_blocking(move || queue.lease_lost_reason(&job_id, &worker_id)).await.ok().flatten()
+    };
+    report(job_id, why.as_deref().unwrap_or("its lease was lost"));
 }
 
 #[derive(Debug, Clone)]
@@ -452,7 +532,7 @@ mod tests {
 
         let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let seen_ref = seen.clone();
-        let executor: JobExecutor = Arc::new(move |job| {
+        let executor: JobExecutor = Arc::new(move |job, _| {
             seen_ref.lock().unwrap().push(job.id.clone());
             Ok(JobOutcome::success())
         });
@@ -528,7 +608,7 @@ mod tests {
         }
         // Slow executor: each call sleeps so the drain signal can
         // fire mid-flight.
-        let executor: JobExecutor = Arc::new(|_| {
+        let executor: JobExecutor = Arc::new(|_, _| {
             std::thread::sleep(Duration::from_millis(100));
             Ok(JobOutcome::success())
         });
@@ -599,7 +679,7 @@ mod tests {
 
         let observed: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let observed_ref = observed.clone();
-        let executor: JobExecutor = Arc::new(move |job| {
+        let executor: JobExecutor = Arc::new(move |job, _| {
             observed_ref.lock().unwrap().push(job.id.clone());
             Ok(JobOutcome::success())
         });
@@ -649,7 +729,7 @@ mod tests {
             .unwrap();
         let runs = Arc::new(AtomicU64::new(0));
         let runs_ref = runs.clone();
-        let executor: JobExecutor = Arc::new(move |_| {
+        let executor: JobExecutor = Arc::new(move |_, _| {
             runs_ref.fetch_add(1, Ordering::SeqCst);
             Ok(JobOutcome::Skip)
         });
@@ -695,7 +775,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let queue = open_queue(&dir.path().join("queue.db"));
         let job = queue.enqueue_typed("remember", json!([]), None, 0, 0.0, None, None).unwrap();
-        let executor: JobExecutor = Arc::new(|_| {
+        let executor: JobExecutor = Arc::new(|_, _| {
             Ok(JobOutcome::Failure {
                 failure_kind: "AgentInterpreter".into(),
                 failure_fingerprint: format!("the value \"{FAKE}\" breaks the rule"),
@@ -743,3 +823,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "worker_pool_lease_tests.rs"]
+mod lease_tests;
