@@ -64,6 +64,8 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 
 **The first build takes minutes.** It compiles the Rust libraries the server is made of, and the first time on a machine it downloads them from crates.io. Later builds reuse what was compiled, and still compile and link your program's route runner. Measured once each on one machine (a 4-core Xeon Silver 4208 under WSL2, Rust 1.98, a debug build of Corvid, 2026-12-27), with the libraries already downloaded: the first build of the [first application](21-your-first-app.md) took 1 minute 27 seconds, and the next build 1 minute 15 seconds. Five outside testers, each on a shared machine that also downloaded the libraries, waited five to seven minutes for their first build.
 
+**Several projects can share the compiled libraries.** Each project compiles the server's Rust libraries in its own `target/server/target`, so a second project pays the first build again. Set `CORVID_SERVER_BUILD_CACHE` to a folder and every server build that names it compiles its libraries there, once. The [CLI reference](../reference/cli.md) says what the folder must be.
+
 **What it writes.** The server is named for the source file: `src/shop.cor` gives `shop_server`.
 
 | File | What it is |
