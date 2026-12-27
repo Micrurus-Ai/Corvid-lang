@@ -135,7 +135,7 @@ pub(super) async fn failures_as_pages(
     let next = browser_answers::return_after_sign_in(&request, base);
     // Nobody is signed in: the answer is where to sign in, not a dead end.
     if status == StatusCode::UNAUTHORIZED {
-        if let Some(answer) = state.auth_context.as_ref().and_then(|ctx| browser_answers::sign_in(&sign_in_ways(ctx), loading_a_page, next.as_deref())) {
+        if let Some(answer) = state.auth_context.as_ref().and_then(|ctx| browser_answers::sign_in(&ctx.sign_in_ways(), loading_a_page, next.as_deref())) {
             return response(answer);
         }
     }
@@ -160,20 +160,7 @@ fn keeping_headers(mut page: Response, headers: &HeaderMap) -> Response {
 /// The ways to sign in to the served program, or none when it signs
 /// nobody in.
 pub(super) fn ways_to_sign_in(state: &super::ServeState) -> Vec<String> {
-    state.auth_context.as_ref().map(|ctx| sign_in_ways(ctx)).unwrap_or_default()
-}
-
-/// The app's sign-in links: the `/auth/<provider>/login` route of each
-/// provider that has its credentials, by name in order. Under
-/// `--dev-sign-in` the providers without credentials are one link, to
-/// the development sign-in page itself: sending a person by way of
-/// `/auth/google/login` looked as if they were being sent to Google.
-fn sign_in_ways(ctx: &crate::serve_auth::context::AuthContext) -> Vec<String> {
-    let mut ways = browser_answers::sign_in_ways(ctx.providers.keys());
-    if ctx.dev_sign_in.as_ref().is_some_and(|dev| !dev.providers.is_empty()) {
-        ways.push(crate::serve_auth::dev_sign_in::DEV_SIGN_IN_PATH.to_string());
-    }
-    ways
+    state.auth_context.as_ref().map(|ctx| ctx.sign_in_ways()).unwrap_or_default()
 }
 
 fn is_form(headers: &HeaderMap) -> bool {
