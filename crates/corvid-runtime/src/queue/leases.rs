@@ -307,6 +307,45 @@ impl DurableQueueRuntime {
         Ok(updated == 1)
     }
 
+    /// Whether `worker_id` holds the lease on job `id` now.
+    pub fn holds_lease(&self, id: &str, worker_id: &str) -> Result<bool, RuntimeError> {
+        Ok(self.get(id)?.is_some_and(|job| job.status == QueueJobStatus::Leased && job.lease_owner.as_deref() == Some(worker_id)))
+    }
+
+    /// Keep why `worker_id` stopped work on job `id` it had leased: it no
+    /// longer holds the lease (`crate::held_lease`). Written as the job's
+    /// `lease_lost` audit event, naming what the job is now; the job itself
+    /// is not changed, because it is not this worker's. Returns the reason.
+    pub fn record_lease_lost(&self, id: &str, worker_id: &str) -> Result<String, RuntimeError> {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = conn
+            .transaction()
+            .map_err(|err| RuntimeError::Other(format!("failed to record a lost lease: {err}")))?;
+        let job = Self::read_job(&tx, id)?;
+        let (status_after, reason) = match &job {
+            Some(job) if job.status == QueueJobStatus::Leased => match job.lease_owner.as_deref() {
+                Some(owner) => ("leased", format!("the lease ran out before it was renewed, and `{owner}` took the job")),
+                None => ("leased", "the lease ran out before it was renewed".to_string()),
+            },
+            Some(job) => (job.status.as_str(), format!("the job became `{}` while it ran", job.status.as_str())),
+            None => ("missing", "the job is no longer in the queue".to_string()),
+        };
+        insert_job_audit_event(&tx, id, "lease_lost", worker_id, None, "leased", status_after, Some(&reason), now_ms())?;
+        tx.commit().map_err(|err| RuntimeError::Other(format!("failed to record a lost lease: {err}")))?;
+        Ok(reason)
+    }
+
+    /// The reason kept when `worker_id` last lost its lease on job `id`
+    /// ([`Self::record_lease_lost`]), for the worker to say.
+    pub fn lease_lost_reason(&self, id: &str, worker_id: &str) -> Option<String> {
+        self.job_audit_events(id)
+            .ok()?
+            .into_iter()
+            .rev()
+            .find(|event| event.event_kind == "lease_lost" && event.actor == worker_id)
+            .and_then(|event| event.reason)
+    }
+
     /// Release a leased job that is waiting for something outside the
     /// program (batch requests BR-2): it runs again at `until_ms`, and its
     /// attempts are unchanged, because waiting is not failing.

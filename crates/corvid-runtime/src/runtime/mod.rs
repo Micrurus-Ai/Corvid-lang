@@ -240,6 +240,10 @@ pub struct Runtime {
     /// is what makes "a protocol operation requires a durable job"
     /// enforceable rather than advisory.
     durable_job: Option<DurableJobContext>,
+    /// The lease this run's worker holds on its job, when it runs as one
+    /// (`crate::held_lease`): what tells the run its worker lost the job,
+    /// so the run stops.
+    job_lease: Option<crate::held_lease::LeaseSignal>,
     /// The record of the request held for approval this run is a run of,
     /// when it is one (`crate::held_record`): what the request did is
     /// served from it, so each approval's run does it once.
@@ -415,6 +419,28 @@ impl Runtime {
             journal: Default::default(),
         });
         clone
+    }
+
+    /// A clone of this runtime whose run is told when its worker loses
+    /// the lease on the job it runs.
+    pub fn with_job_lease(&self, lease: crate::held_lease::LeaseSignal) -> Self {
+        let mut clone = self.clone();
+        clone.job_lease = Some(lease);
+        clone
+    }
+
+    /// The lease this run's worker holds on its job, if it runs as one.
+    pub fn job_lease(&self) -> Option<&crate::held_lease::LeaseSignal> {
+        self.job_lease.as_ref()
+    }
+
+    /// Returns when this run's worker loses the lease on its job, and
+    /// never for a run that is no job's: race a job's work against it.
+    pub async fn job_lease_lost(&self) {
+        match &self.job_lease {
+            Some(lease) => lease.lost().await,
+            None => std::future::pending().await,
+        }
     }
 
     /// The durable job this run executes under, if any (slice 52h-2).
