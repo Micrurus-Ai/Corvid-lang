@@ -258,7 +258,7 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
     match bridge().corvid_runtime().choose_rollout_recorded(prompt_name, variant, baseline, variant_percent) {
         Ok(chosen) => i64::from(std::ptr::eq(chosen, variant)),
         Err(e) => {
-            panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
+            stop_if_replay_failed(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
             super::outage::fail(prompt_failure(&prompt_name, &e), None);
             0
         }

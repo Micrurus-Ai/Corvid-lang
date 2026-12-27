@@ -20,6 +20,7 @@ mod models_beside;
 pub(crate) use models_beside::place_models_beside;
 mod python_beside;
 pub use python_beside::PythonNeeds;
+pub(crate) use python_beside::{place_python_beside, python_calls_fingerprint, undeclared_python};
 mod answers_beside;
 mod trust_beside;
 mod catalog_descriptor;

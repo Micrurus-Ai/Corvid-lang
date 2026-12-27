@@ -54,6 +54,21 @@ fn carried_mcp_servers() -> Result<std::collections::HashMap<String, crate::mcp:
     Ok(declared.map(|config| crate::mcp::servers_from_config(&config.mcp)).unwrap_or_default())
 }
 
+/// The `[io] root` the configuration a built program carries declares,
+/// anchored at that file's folder, or `CORVID_IO_ROOT`, by the rule
+/// `corvid run` follows (`IoToolPolicy::from_environment_or_config`). No
+/// file and no variable means every file call fails closed; a file that
+/// cannot be read stops the program, by name.
+fn carried_io_policy(config: Option<PathBuf>) -> Result<crate::io::IoToolPolicy, String> {
+    let Some(config) = config.filter(|path| path.is_file()) else {
+        return Ok(crate::io::IoToolPolicy::from_environment_or_config(None));
+    };
+    let declared = corvid_types::CorvidConfig::load_from_path(&config)
+        .map_err(|error| format!("corvid: `{}` cannot be read: {error}", config.display()))?;
+    let root = declared.as_ref().and_then(|declared| declared.io.root.as_deref());
+    Ok(crate::io::IoToolPolicy::from_environment_or_config(Some((config.as_path(), root))))
+}
+
 /// The certificate authorities `[http] trust` names in the configuration
 /// `config`, read from that file's directory, as `corvid run` reads them
 /// from the project's. No configuration means the built-in roots only; a
@@ -83,6 +98,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     }
     b = b.mcp_servers(carried_mcp_servers()?);
     b = b.http_trust(carried_http_trust(crate::llm::answer_source::carried_config())?);
+    b = b.io_policy(carried_io_policy(crate::llm::answer_source::carried_config())?);
 
     // Approver: interactive stdin by default; programmatic-yes if the
     // user has opted into auto-approve (useful for batch / CI runs).

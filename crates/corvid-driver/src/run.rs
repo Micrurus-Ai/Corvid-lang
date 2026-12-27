@@ -194,6 +194,14 @@ pub fn run_with_target(
             scan = Err(crate::native_ability::NotNativeReason::HostNotSupported { reason }.to_string());
         }
     }
+    // A built program runs the Python its `corvid.toml` declares, as
+    // `corvid build` requires; without the line, the program runs on the
+    // interpreter, which uses this machine's Python.
+    if scan.is_ok() {
+        if let Some(reason) = crate::build::undeclared_python(&ir, config.as_ref()) {
+            scan = Err(reason);
+        }
+    }
     // A connector's mock is a Corvid expression the interpreter evaluates.
     if scan.is_ok() && !ir.connectors.is_empty() && connector_mode == Some(corvid_ast::ConnectorMode::Mock) {
         scan = Err(crate::native_ability::NotNativeReason::ConnectorMockMode.to_string());
@@ -767,6 +775,13 @@ pub fn build_or_get_cached_native(
         Some(digest) => format!("{base}-{}", corvid_hex::encode(&digest)),
         None => base,
     };
+    // A binary embeds each of its Python files' checksums and refuses a
+    // changed one, so a changed file is a new binary, never a cached one
+    // that would refuse to start.
+    let key = match crate::build::python_calls_fingerprint(path, ir) {
+        Some(digest) => format!("{key}-{digest}"),
+        None => key,
+    };
     let cached = native_cache::cached_binary_path(&cache_dir, &key);
     if cached.exists() {
         return Ok(CachedNativeBinary {
@@ -982,12 +997,15 @@ pub enum PrepareBuiltProgramError {
     Models(String),
     /// The project's `answers` line cannot be read; the message names it.
     Answers(String),
+    /// The program's Python files or the Python plugin could not be placed
+    /// beside the binary; the message names which.
+    Python(String),
 }
 
 impl std::fmt::Display for PrepareBuiltProgramError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Models(message) | Self::Answers(message) => f.write_str(message),
+            Self::Models(message) | Self::Answers(message) | Self::Python(message) => f.write_str(message),
         }
     }
 }
@@ -1001,7 +1019,7 @@ impl std::error::Error for PrepareBuiltProgramError {}
 ///
 /// - Each model the program imports is placed beside the binary (NL-2b).
 ///   The build cache is shared, so this is done again before every start,
-///   cached binary or not.
+///   cached binary or not. So are its Python files and the Python plugin.
 /// - The project's recorded answers, when it chose them (first run offline
 ///   F3b), and the model on this computer it names for what nobody
 ///   recorded.
@@ -1020,6 +1038,9 @@ pub fn prepare_built_program(
 ) -> Result<Vec<(&'static str, String)>, PrepareBuiltProgramError> {
     crate::build::place_models_beside(source_path, ir, binary)
         .map_err(|error| PrepareBuiltProgramError::Models(error.to_string()))?;
+    // Its Python, by the function `corvid build` places it with: the
+    // project's files beside the binary and the plugin in its `../lib/`.
+    crate::build::place_python_beside(source_path, ir, binary).map_err(|error| PrepareBuiltProgramError::Python(error.to_string()))?;
     project_env_for_built_program(source_path).map_err(PrepareBuiltProgramError::Answers)
 }
 
@@ -1124,25 +1145,9 @@ pub fn load_mcp_servers(
 }
 
 pub fn load_io_tool_policy(source_path: &Path) -> IoToolPolicy {
-    // 1. Env override.
-    if let Ok(env_root) = std::env::var("CORVID_IO_ROOT") {
-        let env_root_trimmed = env_root.trim();
-        if !env_root_trimmed.is_empty() {
-            // The env override is treated relative to the
-            // current working directory if not absolute — no
-            // corvid.toml anchor is in play here.
-            return IoToolPolicy::new(Some(env_root_trimmed), None);
-        }
-    }
-
-    // 2. corvid.toml.
-    if let Some((toml_path, config)) = load_corvid_config_with_path_for(source_path) {
-        let anchor = toml_path.parent();
-        return IoToolPolicy::new(config.io.root.as_deref(), anchor);
-    }
-
-    // 3. Unconfigured — fail-closed default.
-    IoToolPolicy::unset()
+    // The rule is the runtime's, so a built program follows it too.
+    let config = load_corvid_config_with_path_for(source_path);
+    IoToolPolicy::from_environment_or_config(config.as_ref().map(|(file, config)| (file.as_path(), config.io.root.as_deref())))
 }
 
 /// Slice 33S2b — build the `HttpEgressPolicy` for a `corvid run` /

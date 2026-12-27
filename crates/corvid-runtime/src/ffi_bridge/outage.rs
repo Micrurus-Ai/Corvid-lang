@@ -315,7 +315,7 @@ fn fail_stop_held(
 /// Every runtime error that stops a program ends here, so a served
 /// action's call is ended on its person's record, and charged, by the run
 /// itself ([`super::route_runner_exports::answer_stop`]).
-pub(super) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
+pub(crate) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     eprintln!("{message}");
     super::process_end::end_process(status);

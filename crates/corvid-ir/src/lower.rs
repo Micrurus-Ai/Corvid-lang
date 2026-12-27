@@ -1731,7 +1731,6 @@ impl<'a> Lowerer<'a> {
                 let mut bindings = Vec::new();
                 self.destructure_bindings(pattern, &value.ty, &mut Vec::new(), &mut bindings);
                 IrStmt::Destructure {
-                    pattern: self.lower_pattern(pattern),
                     value,
                     bindings,
                     span: *span,

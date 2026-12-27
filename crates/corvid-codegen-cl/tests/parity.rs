@@ -133,6 +133,8 @@ mod tensors;
 mod rebinding;
 #[path = "parity/later_arms.rs"]
 mod later_arms;
+#[path = "parity/python_calls.rs"]
+mod python_calls;
 #[path = "parity/destructuring.rs"]
 mod destructuring;
 

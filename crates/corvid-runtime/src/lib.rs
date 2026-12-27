@@ -195,6 +195,7 @@ pub mod provenance {
 mod imported_python;
 pub use imported_python::PythonReturns;
 pub mod python_calls;
+mod python_library;
 #[cfg(feature = "python")]
 mod python_start_check;
 #[cfg(feature = "python")]
