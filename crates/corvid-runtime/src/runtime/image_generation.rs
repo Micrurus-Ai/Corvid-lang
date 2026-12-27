@@ -168,9 +168,9 @@ impl Painter for OpenAiPainter {
                 .json(&serde_json::json!({ "model": self.model, "prompt": prompt, "size": size, "quality": quality, "n": 1, "output_format": format.name }))
                 .send()
                 .await
-                .map_err(|error| format!("the request to the provider failed: {error}"))?;
+                .map_err(|error| format!("the request to the provider failed: {}", crate::http_redact::redacted(error)))?;
             let status = response.status();
-            let body = response.text().await.map_err(|error| format!("reading the provider's answer failed: {error}"))?;
+            let body = response.text().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::http_redact::redacted(error)))?;
             if !status.is_success() {
                 return Err(format!("the provider answered HTTP {status}: {body}"));
             }

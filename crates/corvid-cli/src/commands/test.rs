@@ -24,7 +24,7 @@ use crate::cost_frontier::{
 use anyhow::{Context, Result};
 use corvid_driver::{
     build_spec_site, file_github_issues_for_escapes, inspect_import_semantics,
-    load_corvid_config_with_path_for, load_dotenv_walking, render_adversarial_report,
+    load_dotenv_walking, render_adversarial_report,
     render_dimension_verification_report, render_import_semantic_summaries, render_spec_report,
     render_spec_site_report, render_test_report, run_adversarial_suite, run_dimension_verification,
     test_options, verify_spec_examples,
@@ -83,9 +83,8 @@ pub(crate) fn cmd_test_file(path: &Path, update_snapshots: bool, live: bool, upd
     // A check answers its prompts from the recorded answers, so it needs
     // no key, costs nothing and answers alike on every machine; asking a
     // model costs money, so it is asked for by name with `--live`.
-    let answers = (!live).then(|| {
-        std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(corvid_driver::answers_dir_for(path)))
-    });
+    let answers_dir = corvid_driver::answers_dir_for(path).map_err(anyhow::Error::msg)?;
+    let answers = (!live).then(|| std::sync::Arc::new(corvid_runtime::llm::recorded::RecordedAnswers::new(answers_dir)));
     let runtime = crate::source_runtime::source_runtime(path, answers)?;
     let source = std::fs::read_to_string(path).ok();
     let tokio = tokio::runtime::Builder::new_current_thread()
@@ -151,7 +150,9 @@ pub(crate) fn cmd_import_summary(file: &Path, json: bool) -> Result<u8> {
 pub(crate) fn cmd_test_dimensions() -> Result<u8> {
     println!("corvid test dimensions — archetype law-check suite");
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let config_with_path = load_corvid_config_with_path_for(&cwd.join("anywhere.cor"));
+    // A `corvid.toml` that cannot be read is refused, naming it, never
+    // reported as "no corvid.toml found" with its dimensions left out.
+    let config_with_path = corvid_driver::project_config_for(&cwd.join("anywhere.cor"))?;
     let config = config_with_path.as_ref().map(|(_, config)| config);
     match config {
         Some(cfg) => {

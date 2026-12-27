@@ -1954,6 +1954,17 @@ agent load(id: String) -> String:
         }
     }
 
+    /// A prompt that takes an image is refused by name: native code does
+    /// not yet send an image part, and would otherwise write the image's
+    /// JSON into the prompt's text, so the model never saw the picture.
+    #[test]
+    fn native_ability_refuses_a_prompt_that_takes_an_image() {
+        let source = "import \"std:io\" use PromptImage, io_read_image\n\ntype Caption:\n    label: String\n\nprompt describe(photo: PromptImage) -> Caption:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe(photo).label\n        Err(message) -> message\n";
+        let ir = compile_to_ir(source).expect("compile");
+        let reason = native_ability(&ir).expect_err("a build refuses it").to_string();
+        assert_eq!(reason, "prompt `describe` declares an image parameter (`PromptImage`), which runs on the interpreter for now");
+    }
+
     /// A standard function that runs on the interpreter only is refused by
     /// name, with its module and what runs it, before a `match` on what it
     /// answers is judged. It is never given the advice for a tool of the

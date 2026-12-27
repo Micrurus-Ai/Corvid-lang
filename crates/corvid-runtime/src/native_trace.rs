@@ -96,7 +96,7 @@ pub unsafe extern "C" fn corvid_trace_run_started(
     let runtime = runtime();
     runtime
         .prepare_run(&agent_name, &args)
-        .unwrap_or_else(|err| panic!("corvid_trace_run_started failed: {err}"));
+        .unwrap_or_else(|err| crate::ffi_bridge::outage::stop_program(&format!("corvid: {err}"), None));
     emit(TraceEvent::RunStarted {
         ts_ms: now_ms(),
         run_id: runtime.tracer().run_id().to_string(),
@@ -122,7 +122,7 @@ fn emit_run_completed(result: Value) {
     let runtime = runtime();
     runtime
         .complete_run(true, Some(&result), None)
-        .unwrap_or_else(|err| panic!("corvid_trace_run_completed failed: {err}"));
+        .unwrap_or_else(|err| crate::ffi_bridge::outage::stop_program(&format!("corvid: {err}"), None));
     emit(TraceEvent::RunCompleted {
         ts_ms: now_ms(),
         run_id: runtime.tracer().run_id().to_string(),

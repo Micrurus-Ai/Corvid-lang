@@ -329,6 +329,7 @@ fn native_differential_prompt_mismatch_is_replay_divergence() {
             args,
             ..
         } => TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: *ts_ms,
             run_id: run_id.clone(),
             prompt: "mutated_prompt".into(),

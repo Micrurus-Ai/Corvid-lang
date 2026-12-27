@@ -33,3 +33,5 @@ Readiness 372. Proposal: [`docs/proposals/a-built-program-reads-and-writes-files
 ## Found on the way
 
 `corvid run` treats a project `corvid.toml` that cannot be parsed as no configuration (`load_corvid_config_with_path_for` drops the error), so its `[io] root` is silently unset and every file call fails closed. A built program refuses to start with such a file. Fails closed, so not a hole, but the message points at the wrong cause. Filed as readiness 374 for the interpreter's owner.
+
+CI found a second gap: once `io_read_image` ran natively, `corvid run` took a program that sends the image to a prompt to native code, and native code wrote the image's JSON into the prompt's text, with no image part (`image_prompts.rs`, which captures the request). Native prompt calls now refuse an image parameter by name, in `prompt_support::native_prompt_refusal`, which code generation and the build's check both read, so such a program stays on the interpreter. Test: `native_ability_refuses_a_prompt_that_takes_an_image`. Sending the image from native code is filed as readiness 390.

@@ -2,6 +2,7 @@
 //! (`docs/proposals/run-receipts-on-a-built-server.md`): the generated
 //! module, filled from the runtime's own words, and the route it adds.
 
+use corvid_runtime::run_progress::RunState;
 use corvid_runtime::{ffi_bridge, kept_answer, run_receipts, streamed_result};
 
 /// The words around the size in `kept_answer::answer_not_kept`, so the
@@ -29,6 +30,11 @@ pub(super) fn render_module() -> String {
         ("__CANCEL_LINE__", format!("{:?}", run_receipts::CANCEL_LINE)),
         ("__CANCELLED_STATUS__", run_receipts::CANCELLED_STATUS.to_string()),
         ("__CANCELLED_RESULT__", format!("{:?}", run_receipts::cancelled_result().to_string())),
+        ("__RUNNING__", format!("{:?}", RunState::Running.word())),
+        ("__SUCCEEDED__", format!("{:?}", RunState::Succeeded.word())),
+        ("__RETURNED__", format!("{:?}", RunState::Returned.word())),
+        ("__FAILED__", format!("{:?}", RunState::Failed.word())),
+        ("__CANCELLED__", format!("{:?}", RunState::Cancelled.word())),
         ("__STREAM_CHUNK__", format!("{:?}", corvid_runtime::route_stream_events::CHUNK)),
         ("__STREAM_COMPLETED__", format!("{:?}", corvid_runtime::route_stream_events::COMPLETED)),
         ("__STREAM_FAILED__", format!("{:?}", corvid_runtime::route_stream_events::FAILED)),

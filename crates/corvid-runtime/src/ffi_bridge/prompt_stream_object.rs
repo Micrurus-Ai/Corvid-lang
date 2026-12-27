@@ -196,6 +196,9 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     // lists the items (empty for a stream of text), and the plan that
     // decodes one item.
     schema_json: CorvidString,
+    // The name of the type the stream's answer is read as; empty for a
+    // stream of text.
+    reply_type: CorvidString,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -225,6 +228,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
+    let reply_type = unsafe { read_corvid_string(reply_type) };
     let conversation = unsafe {
         super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered)
     };
@@ -247,6 +251,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     };
     let streams_items = schema.is_some();
     let request = crate::llm::LlmRequest {
+        output_type: (!reply_type.is_empty()).then_some(reply_type),
         cache_point,
         declared_in: None,
         prompt: prompt_name.clone(),
@@ -264,7 +269,7 @@ pub unsafe extern "C" fn corvid_prompt_stream_open(
     let chunks = match opened {
         Ok(chunks) => chunks,
         Err(e) => {
-            panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` replay failed"), &e);
+            stop_if_replay_failed(&format!("corvid prompt `{prompt_name}` replay failed"), &e);
             super::outage::fail_error(super::prompt_exports::prompt_failure(&prompt_name, &e), &e, &prompt_name);
             return std::ptr::null_mut();
         }
@@ -411,7 +416,7 @@ impl NativeStream {
             Ok(Some(Err(e))) | Err(e) => {
                 self.over = true;
                 self.chunks = None;
-                panic_if_replay_runtime_error(&format!("corvid prompt `{}` replay failed", self.prompt), &e);
+                stop_if_replay_failed(&format!("corvid prompt `{}` replay failed", self.prompt), &e);
                 super::outage::fail_error(super::prompt_exports::prompt_failure(&self.prompt, &e), &e, &self.prompt);
                 Err(Failed)
             }

@@ -36,6 +36,7 @@ async fn structured_call_sends_response_format_and_parses_json_content() {
     let adapter =
         OpenAiAdapter::new("sk-test-openai").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "decide".into(),
@@ -91,6 +92,7 @@ async fn unstructured_call_returns_raw_string() {
 
     let adapter = OpenAiAdapter::new("k").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "chat".into(),
@@ -116,6 +118,7 @@ async fn http_error_surfaces_as_adapter_failed() {
 
     let adapter = OpenAiAdapter::new("k").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "x".into(),
@@ -148,6 +151,7 @@ async fn a_non_object_answer_is_asked_for_inside_an_object_and_taken_back_out() 
     let adapter = OpenAiAdapter::new("sk-test-openai").with_base_url(server.uri());
     let list = json!({"type": "array", "items": {"type": "integer"}});
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "primes".into(),
@@ -183,6 +187,7 @@ async fn cached_prompt_tokens_are_read_from_the_usage() {
         .await;
     let adapter = OpenAiAdapter::new("sk-test-openai").with_base_url(server.uri());
     let req = LlmRequest {
+        output_type: None,
         cache_point: None,
         declared_in: None,
         prompt: "greet".into(),

@@ -127,6 +127,7 @@ fn normalize_event(event: &TraceEvent) -> TraceEvent {
             output_schema,
             ..
         } => TraceEvent::LlmCall {
+            output_type: None,
             ts_ms: 0,
             run_id: "normalized-run".into(),
             prompt: prompt.clone(),
@@ -351,6 +352,46 @@ fn native_replay_divergence_reports_mutated_step() {
     let stderr = String::from_utf8_lossy(&replayed.stderr);
     assert!(stderr.contains("replay divergence at step"));
     assert!(stderr.contains(&tool_step.to_string()));
+    assert_ends_as_a_corvid_failure(&replayed);
+}
+
+/// A divergence found only when the run ends (the recording holds a call
+/// the replay never makes) stops the program as every other divergence
+/// does: Corvid's message and the failure exit, never the toolchain's own
+/// abort.
+#[test]
+fn native_replay_divergence_found_at_the_runs_end_stops_cleanly() {
+    let ir = ir_of(REPLAY_NATIVE_SRC);
+    let tmp = tempfile::tempdir().unwrap();
+    let bin_path = tmp.path().join("refund_native");
+    let produced = build_native_refund_bot(&ir, &bin_path);
+
+    let recorded_trace = tmp.path().join("recorded.jsonl");
+    let recorded = run_native_binary(&produced, &recorded_trace, None);
+    assert!(recorded.status.success(), "record run should succeed");
+
+    let mut events = read_events_from_path(&recorded_trace).expect("read recorded trace");
+    let call = events.iter().find(|event| matches!(event, TraceEvent::ToolCall { .. })).cloned().expect("a tool call");
+    let end = events.iter().position(|event| matches!(event, TraceEvent::RunCompleted { .. })).expect("the run's end");
+    events.insert(end, call);
+    let lengthened = tmp.path().join("lengthened.jsonl");
+    write_events_to_path(&lengthened, &events).expect("write lengthened trace");
+
+    let replayed = run_native_binary(&produced, &tmp.path().join("replay.jsonl"), Some(&lengthened));
+    let stderr = String::from_utf8_lossy(&replayed.stderr);
+    assert!(stderr.contains("replay divergence at step"), "{stderr}");
+    assert!(stderr.contains("run_completed"), "{stderr}");
+    assert_ends_as_a_corvid_failure(&replayed);
+}
+
+/// The program ended through Corvid's failure path: exit status 1, and
+/// nothing on the error stream from Rust's panic machinery.
+fn assert_ends_as_a_corvid_failure(output: &std::process::Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "the failure exit, not an abort: {stderr}");
+    for toolchain in ["panicked at", "fatal runtime error", "RUST_BACKTRACE"] {
+        assert!(!stderr.contains(toolchain), "`{toolchain}` on the error stream: {stderr}");
+    }
 }
 
 #[test]

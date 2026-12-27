@@ -640,6 +640,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let register_tables_id = module
         .declare_function("corvid_register_tables", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_tables: {e}"), Span::new(0, 0)))?;
+    // corvid_register_python_calls(specs, program, check_at_start)
+    let mut register_python_calls_sig = module.make_signature();
+    for _ in 0..3 {
+        register_python_calls_sig.params.push(AbiParam::new(I64));
+    }
+    let register_python_calls_id = module
+        .declare_function("corvid_register_python_calls", Linkage::Import, &register_python_calls_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare register_python_calls: {e}"), Span::new(0, 0)))?;
     let register_models_id = module
         .declare_function("corvid_register_models", Linkage::Import, &register_connectors_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare register_models: {e}"), Span::new(0, 0)))?;
@@ -1081,8 +1089,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
 
     // The prompt bridge every native prompt call uses (B1b); its last
     // argument is 1 for a `with batch` prompt (batch requests BR-5a).
+    // Its seventh and eighth are the reply's schema and the name of the
+    // type it is read as, which a replay names when the type changes.
     let mut prompt_typed_sig = module.make_signature();
-    for _ in 0..14 {
+    for _ in 0..15 {
         prompt_typed_sig.params.push(AbiParam::new(I64));
     }
     // Then its resolved sampling: temperature, top_p (NaN for the
@@ -1157,9 +1167,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     stream_open_sig.params.push(AbiParam::new(I64));
     stream_open_sig.params.push(AbiParam::new(F64));
     stream_open_sig.params.push(AbiParam::new(F64));
-    // The cache prefix and the conversation, then a typed stream's schema
-    // and its item's plan.
-    for _ in 0..10 {
+    // The cache prefix and the conversation, then a typed stream's schema,
+    // the name of the type it is read as, and its item's plan.
+    for _ in 0..11 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
     stream_open_sig.returns.push(AbiParam::new(I64));
@@ -1433,6 +1443,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         register_connectors: register_connectors_id,
         register_models: register_models_id,
         model_declarations: None,
+        register_python_calls: register_python_calls_id,
+        python_calls: None,
+        python_checked_at_start: true,
+        shown_program: String::new(),
         register_traces: register_traces_id,
         register_local_models: register_local_models_id,
         local_models_declaration: None,

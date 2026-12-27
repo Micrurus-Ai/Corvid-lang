@@ -59,6 +59,7 @@ struct EnsembleCall<'a> {
     rendered: &'a str,
     args: &'a [serde_json::Value],
     schema: Option<&'a serde_json::Value>,
+    reply_type: Option<&'a str>,
     cacheable: bool,
     cache_point: Option<crate::llm::CachePoint>,
     messages: &'a [crate::llm::LlmMessage],
@@ -109,6 +110,7 @@ fn ensemble_answer(
             .map_err(|e| EnsembleFailure::Stop(e.to_string()))
     };
     let request = |member: &EnsembleMember| crate::llm::LlmRequest {
+        output_type: call.reply_type.map(str::to_string),
         cache_point: call.cache_point,
         declared_in: None,
         prompt: call.prompt.to_string(),
@@ -256,7 +258,7 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
     match bridge().corvid_runtime().choose_rollout_recorded(prompt_name, variant, baseline, variant_percent) {
         Ok(chosen) => i64::from(std::ptr::eq(chosen, variant)),
         Err(e) => {
-            panic_if_replay_runtime_error(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
+            stop_if_replay_failed(&format!("corvid prompt `{prompt_name}` rollout replay failed"), &e);
             super::outage::fail(prompt_failure(&prompt_name, &e), None);
             0
         }
@@ -330,6 +332,9 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     argc: i64,
     args_ptr: i64,
     schema_json: CorvidString,
+    // The name of the type the reply is read as; empty when it has no
+    // schema. Part of no identity: a replay names it when it changes.
+    reply_type: CorvidString,
     repair_attempts: i64,
     declared_cost: CorvidString,
     plan: *const u8,
@@ -451,6 +456,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         serde_json::from_str(&schema_text)
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` schema is not JSON: {err}"))
     });
+    let reply_type = unsafe { read_corvid_string(reply_type) };
+    let reply_type = (!reply_type.is_empty()).then_some(reply_type);
     let decode = |reply: serde_json::Value| {
         let reply = if items_answer != 0 {
             corvid_prompt_format::items_of_whole_answer(reply).map_err(|reason| format!("prompt `{prompt_name}`: {reason}"))?
@@ -498,6 +505,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             rendered: &rendered,
             args: &llm_args,
             schema: schema.as_ref(),
+            reply_type: reply_type.as_deref(),
             cacheable: cacheable != 0,
             cache_point,
             messages: &messages,
@@ -622,6 +630,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     // functions and every result they gave, as on the interpreter.
     let runtime = state.corvid_runtime();
     let function_request = (function_count > 0).then(|| crate::llm::LlmRequest {
+        output_type: reply_type.clone(),
         prompt: prompt_name.clone(),
         model: model.clone(),
         rendered: attempt_rendered.clone(),
@@ -689,7 +698,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                 }
             }
         } else {
-            call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), batch != 0, through_cache, cache_point, attempt_messages, sampling)
+            call_llm_structured(state, &prompt_name, &model, &attempt_rendered, &llm_args, schema.as_ref(), reply_type.as_deref(), batch != 0, through_cache, cache_point, attempt_messages, sampling)
         };
         let reply = match asked {
             Ok(response) => {
@@ -845,7 +854,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             }
                         };
                         let stronger_sampling = crate::llm::SamplingParams { temperature: to.temperature, top_p: to.top_p, max_tokens: to.max_tokens };
-                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), false, false, cache_point, &[], stronger_sampling) {
+                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), reply_type.as_deref(), false, false, cache_point, &[], stronger_sampling) {
                             Ok(response) => response,
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);

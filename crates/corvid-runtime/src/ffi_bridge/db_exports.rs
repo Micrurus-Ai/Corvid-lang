@@ -110,7 +110,7 @@ pub unsafe extern "C" fn corvid_db_call(
             super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": message }), plan, plan_len, typeinfos, payload)
         },
         Err(err) => {
-            super::panic_if_replay_runtime_error(&format!("corvid: `{name}`"), &err);
+            super::stop_if_replay_failed(&format!("corvid: `{name}`"), &err);
             let place = unsafe { super::outage::static_place(place, place_len) };
             super::outage::fail_error_at(format!("corvid: `{name}`: {err}"), &err, &name, place);
             unsafe { payload.write(0) };
