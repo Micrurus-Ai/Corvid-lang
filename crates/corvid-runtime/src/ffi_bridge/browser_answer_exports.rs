@@ -75,7 +75,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     let (ways, public_base) = match table.identity.as_ref().filter(|identity| identity.signs_in()) {
         Some(_) => {
             let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
-            (browser_answers::sign_in_ways(ctx.providers.keys()), ctx.public_base_url.clone())
+            (ctx.sign_in_ways(), ctx.public_base_url.clone())
         }
         None => (Vec::new(), None),
     };

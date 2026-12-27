@@ -42,6 +42,9 @@ pub enum EqualityLayout {
     /// two compare as their numbers do, whatever their sources, as the
     /// interpreter compares two grounded values.
     GroundedNumber,
+    /// `std:db`'s `DbHandle` object: two are equal when they hold the same
+    /// connection, compared by the runtime, which alone can read one.
+    DbHandle,
 }
 
 impl EqualityLayout {

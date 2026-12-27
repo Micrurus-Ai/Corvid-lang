@@ -158,6 +158,18 @@ pub(crate) fn cmd_serve(
         return Ok(1);
     }
 
+    // A setting that promised a protection it never gave is refused by
+    // name, as a built server refuses it: starting without a word would
+    // leave its operator believing the server is guarded.
+    let retired = corvid_runtime::retired_settings::set_in_environment();
+    if !retired.is_empty() {
+        eprintln!("error: {}", corvid_runtime::retired_settings::CANNOT_START);
+        for line in retired {
+            eprintln!("  {line}");
+        }
+        return Ok(1);
+    }
+
     // Slice 52f: durable persistence is OPT-IN via an explicit data
     // directory (`CORVID_SERVE_DATA_DIR`). When set, the approval queue,
     // sessions, and external identities persist there and survive a
@@ -1022,7 +1034,7 @@ pub(crate) fn cmd_serve(
         }
         state_for_banner.live_shutdown.send_replace(true);
         let _ = shutdown.send(());
-        eprintln!("corvid serve: draining active requests");
+        eprintln!("corvid serve: {}", corvid_runtime::server_stop::DRAINING);
         let drain = async {
             let result = server.await;
             state_for_banner.live_shutdown.closed().await;
@@ -1033,10 +1045,10 @@ pub(crate) fn cmd_serve(
             }
             result
         };
-        match tokio::time::timeout(std::time::Duration::from_secs(30), drain).await {
+        match tokio::time::timeout(std::time::Duration::from_secs(corvid_runtime::server_stop::DRAIN_SECONDS), drain).await {
             Ok(outcome) => outcome.context("drain server"),
             Err(_) => {
-                eprintln!("corvid serve: 30-second drain deadline expired");
+                eprintln!("corvid serve: {}", corvid_runtime::server_stop::deadline_passed());
                 Ok(())
             }
         }

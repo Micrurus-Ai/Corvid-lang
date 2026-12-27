@@ -1373,6 +1373,18 @@ pub(super) fn lower_expr(
                 *op, left, right, current_return_ty, env, func_ids_by_def, module, runtime,
             )
         }
+        // std:db — `==` and `!=` on two handles ask the runtime whether they
+        // hold one connection, as the interpreter compares them.
+        IrExprKind::BinOp { op, left, right }
+            if matches!(op, BinaryOp::Eq | BinaryOp::NotEq) && left.ty == Type::DbHandle =>
+        {
+            scalar_call::lower_scalar_binop(
+                builder,
+                runtime.db_handle_eq,
+                crate::text_scalar::ScalarBinary { operation: (), swapped: false, reading: crate::text_scalar::BinaryReading::Equality },
+                *op, left, right, current_return_ty, env, func_ids_by_def, module, runtime,
+            )
+        }
         // B06, B04 — time, currency, locale and `Bytes` operators are
         // runtime calls; `@wrapping` does not apply to them, and `==` on
         // `Bytes` is the runtime's constant-time comparison.

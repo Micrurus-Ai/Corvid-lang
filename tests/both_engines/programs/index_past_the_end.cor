@@ -1,0 +1,3 @@
+agent main(n: Int) -> Int:
+    items = [1, 2, 3]
+    return items[n + 5]

@@ -479,6 +479,26 @@ pub(super) fn emit_trace_run_completed(
     Ok(())
 }
 
+/// Install the program's Python calls, to be installed and checked when the
+/// runtime is built: in a program's `main`, and in a library's
+/// `corvid_library_declare` before its first call starts its runtime.
+/// Nothing for a program that imports no Python.
+pub(super) fn emit_register_python_calls(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    span: Span,
+) -> Result<(), CodegenError> {
+    if let Some(calls) = &runtime.python_calls {
+        let text = super::prompt::emit_string_const(builder, module, runtime, calls, span)?;
+        let program = super::prompt::emit_string_const(builder, module, runtime, &runtime.shown_program, span)?;
+        let checked = builder.ins().iconst(I64, i64::from(runtime.python_checked_at_start));
+        let register_ref = module.declare_func_in_func(runtime.register_python_calls, builder.func);
+        builder.ins().call(register_ref, &[text, program, checked]);
+    }
+    Ok(())
+}
+
 /// Start what the program needs before its first call: the connectors'
 /// dispatch specs and, when it uses the async runtime, the declarations
 /// the runtime is built with, the runtime itself, outage catching, budget
@@ -497,14 +517,7 @@ pub(super) fn emit_runtime_start(
         let register_ref = module.declare_func_in_func(runtime.register_connectors, builder.func);
         builder.ins().call(register_ref, &[text]);
     }
-    // The Python calls, installed and checked when the runtime is built.
-    if let Some(calls) = &runtime.python_calls {
-        let text = super::prompt::emit_string_const(builder, module, runtime, calls, span)?;
-        let program = super::prompt::emit_string_const(builder, module, runtime, &runtime.shown_program, span)?;
-        let checked = builder.ins().iconst(I64, i64::from(runtime.python_checked_at_start));
-        let register_ref = module.declare_func_in_func(runtime.register_python_calls, builder.func);
-        builder.ins().call(register_ref, &[text, program, checked]);
-    }
+    emit_register_python_calls(builder, module, runtime, span)?;
     // The program's rules, which its decoder runs on what it decodes.
     super::rule_entries::emit_register_rules(builder, module, runtime);
     if uses_runtime {

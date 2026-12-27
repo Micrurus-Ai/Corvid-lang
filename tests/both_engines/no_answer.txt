@@ -1,0 +1,18 @@
+# Programs that end without an answer, each with what it said: ones that stop
+# on purpose, and ones an unattended run cannot finish. Where native code built
+# the program, both engines said it. Held by scripts/both_engines.py: this list
+# may only shrink.
+docs/book/02-quickstart.md program 2: approval denied for `Refund` (and native code refuses it: program calls tool `refund` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+docs/book/11-prompts.md program 5: tool `browser_open_scoped` failed: set CORVID_BROWSER_URL to the start page for this run (and native code refuses it: program calls `browser_open_scoped` from std:browser, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet)
+docs/book/15-testing.md program 6: approval denied for `IssueRefund` (and native code refuses it: program calls tool `issue_refund` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+examples/backend/audit_log/src/main.cor: import `./std/effects` from `<project>/examples/backend/audit_log/src/main.cor` could not be found at `<project>/examples/backend/audit_log/src/./std/effects.cor`
+examples/backend/state_app/src/main.cor: import `./std/db` from `<project>/examples/backend/state_app/src/main.cor` could not be found at `<project>/examples/backend/state_app/src/./std/db.cor`
+examples/code_review_agent/src/main.cor: no handler registered for tool `fetch_pull_request_diff` (and native code refuses it: program calls tool `fetch_pull_request_diff` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+examples/knowledge_base_assistant/src/main.cor: no handler registered for tool `retrieve_context` (and native code refuses it: program calls tool `retrieve_context` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+examples/support_escalation_bot/src/main.cor: no handler registered for tool `lookup_order` (and native code refuses it: program calls tool `lookup_order` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+examples/tool_call.cor: no handler registered for tool `double_int` (and native code refuses it: program calls tool `double_int` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+tests/both_engines/programs/calls_nest_too_deep.cor: calls nested more than 10000 deep, so the run stopped; a recursion that never reaches its base case does this
+tests/both_engines/programs/empty_separator.cor: `split` needs a non-empty separator: to walk a string's characters, write `for c in s`
+tests/both_engines/programs/index_past_the_end.cor: index 6 out of bounds for list of length 3
+tests/both_engines/programs/missing_map_key.cor: the map has no key "b" to change: set it first, with `map[key] = value`
+tests/both_engines/programs/value_outside_its_rule.cor: `Search.limit`: Write a number between 1 and 50 (this value is 101, which `between(1, 50)` refuses)
