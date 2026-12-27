@@ -120,18 +120,21 @@ impl<'ir> Interpreter<'ir> {
             })?;
             let response =
                 response.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-            let result = self.decode_prompt_response(
-                prompt,
-                callee_name,
-                arg_values,
-                &rendered,
-                &model_name,
-                response.value,
-                response.usage,
-                response.confidence,
-                response.calibration.map(|c| c.actual_correct),
-                span,
-            )?;
+            let recorded_from = response.recorded_from;
+            let result = self
+                .decode_prompt_response(
+                    prompt,
+                    callee_name,
+                    arg_values,
+                    &rendered,
+                    &model_name,
+                    response.value,
+                    response.usage,
+                    response.confidence,
+                    response.calibration.map(|c| c.actual_correct),
+                    span,
+                )
+                .map_err(|refused| super::cost::naming_the_recorded_answer(refused, callee_name, recorded_from.as_ref()))?;
             member_results[index] = Some((model_name, result));
         }
 
@@ -199,18 +202,21 @@ impl<'ir> Interpreter<'ir> {
                     )
                     .await
                     .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
-                let result = self.decode_prompt_response(
-                    prompt,
-                    callee_name,
-                    arg_values,
-                    &rendered,
-                    &selected_model,
-                    response.value,
-                    response.usage,
-                    response.confidence,
-                    response.calibration.map(|c| c.actual_correct),
-                    span,
-                )?;
+                let recorded_from = response.recorded_from;
+                let result = self
+                    .decode_prompt_response(
+                        prompt,
+                        callee_name,
+                        arg_values,
+                        &rendered,
+                        &selected_model,
+                        response.value,
+                        response.usage,
+                        response.confidence,
+                        response.calibration.map(|c| c.actual_correct),
+                        span,
+                    )
+                    .map_err(|refused| super::cost::naming_the_recorded_answer(refused, callee_name, recorded_from.as_ref()))?;
                 total_cost = super::super::add_spend(total_cost, result.cost, span)?;
                 total_tokens += result.tokens;
                 escalated_to = Some(selected_model);

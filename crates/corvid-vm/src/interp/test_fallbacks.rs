@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub(super) struct Notice {
-    /// What the recorded answers said when they had none: the question
-    /// asked and the line to paste.
+    /// What the recorded answers said: when they had no answer, the
+    /// question asked and the line to paste; when the prompt's type
+    /// refused the answer they had, the reason and the line to correct.
     message: String,
     expected: AtomicBool,
 }

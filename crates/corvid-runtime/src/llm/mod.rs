@@ -242,9 +242,17 @@ pub struct LlmResponse {
     /// answer, which the trace records.
     pub engine: Option<String>,
     pub device: Option<String>,
+    /// For an answer read from a project's recorded answers, the file and
+    /// the line it was read from; `None` for every other answer. It
+    /// travels with the answer, so whoever refuses the answer can say
+    /// which line to correct without looking the question up again.
+    pub recorded_from: Option<recorded::RecordedSource>,
 }
 
 impl LlmResponse {
+    /// An answer and what it cost, with nothing else known about it. Every
+    /// other way to make a response starts here, so a new field is given
+    /// its empty value in this one place.
     pub fn new(value: serde_json::Value, usage: TokenUsage) -> Self {
         Self {
             value,
@@ -254,6 +262,7 @@ impl LlmResponse {
             chunk_boundaries: None,
             engine: None,
             device: None,
+            recorded_from: None,
         }
     }
 
@@ -262,15 +271,7 @@ impl LlmResponse {
         usage: TokenUsage,
         confidence: f64,
     ) -> Self {
-        Self {
-            value,
-            usage,
-            confidence: Some(confidence.clamp(0.0, 1.0)),
-            calibration: None,
-            chunk_boundaries: None,
-            engine: None,
-            device: None,
-        }
+        Self { confidence: Some(confidence.clamp(0.0, 1.0)), ..Self::new(value, usage) }
     }
 
     pub fn with_calibration(
@@ -278,15 +279,13 @@ impl LlmResponse {
         usage: TokenUsage,
         actual_correct: bool,
     ) -> Self {
-        Self {
-            value,
-            usage,
-            confidence: None,
-            calibration: Some(CalibrationObservation { actual_correct }),
-            chunk_boundaries: None,
-            engine: None,
-            device: None,
-        }
+        Self { calibration: Some(CalibrationObservation { actual_correct }), ..Self::new(value, usage) }
+    }
+
+    /// An answer read from a project's recorded answers, at `source`. It
+    /// cost nothing.
+    pub fn recorded(value: serde_json::Value, source: recorded::RecordedSource) -> Self {
+        Self { recorded_from: Some(source), ..Self::new(value, TokenUsage::default()) }
     }
 }
 

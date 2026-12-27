@@ -130,6 +130,30 @@ Everything else prints the notice, in a test that passes too: an answer no asser
 
 Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
 
+### A recorded answer the type does not accept
+
+An answer in the file can be wrong for its prompt: a misspelled option, a field left out, text where a number belongs. Suppose line 4 of `answers/triage.jsonl` holds `"answer": "Vehicle"`, and `triage` returns `Low`, `Normal` or `Urgent`. That is a mistake in your own file, so Corvid names the line.
+
+Without a `try`, the run stops, and under `corvid serve` the request fails with HTTP 500:
+
+```text
+unusable reply: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
+```
+
+Inside `try ... else`, the fallback answers, as it does for any reply a prompt's type refuses, and Corvid says so on standard error, with the same sentence:
+
+```text
+corvid: answered by a `try ... else` fallback: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
+```
+
+`corvid run` and `corvid serve` print it each time, and `corvid test` prints it by the rule above for a missing recording. With `else failure -> ...`, `failure.kind` is `Unusable` and `failure.message` is the first message.
+
+The line is counted as an editor counts it, blank lines included. A reason longer than 200 characters, as when a whole paragraph was recorded where an option belongs, is cut there and followed by its length; the line named holds the rest.
+
+A live model's reply that the type refuses prints nothing inside `try ... else`: the fallback is your program's answer to a model's mistake. Neither does a reply that a model on this computer gave to a question nobody recorded (`unrecorded`), since that reply is not a line of the file.
+
+This runs under `corvid run`, `corvid serve` and `corvid test`. Not built yet: a program or server built with `corvid build` still answers from the fallback without the notice, and stops without the file and the line. Also not yet named by line: a recorded answer that a `with judged` guard refuses, and one for a prompt that returns a `Stream`.
+
 ## A built program or server
 
 A program or server built with `corvid build` follows its project's `answers` line too. `corvid build` places the project's `corvid.toml` beside the binary, as it always has, and for a project that says `answers = "recorded"` it places the `answers/` folder there as well:

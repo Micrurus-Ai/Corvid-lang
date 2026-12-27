@@ -20,7 +20,7 @@
 //! return type decodes it exactly as it would a live model's.
 
 use crate::errors::RuntimeError;
-use crate::llm::{LlmAdapter, LlmRequestRef, LlmResponse, TokenUsage};
+use crate::llm::{LlmAdapter, LlmRequestRef, LlmResponse};
 use futures::future::BoxFuture;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -132,7 +132,9 @@ impl RecordedAnswers {
         rendered.lines().map(str::trim).collect::<Vec<_>>().join("\n").trim().to_string()
     }
 
-    fn answer(&self, prompt: &str, asked: &str) -> Result<Option<serde_json::Value>, RuntimeError> {
+    /// The answer recorded for what `prompt` asked, with the line of the
+    /// prompt's file it is on, counted from 1.
+    fn answer(&self, prompt: &str, asked: &str) -> Result<Option<(usize, serde_json::Value)>, RuntimeError> {
         let mut loaded = self.loaded.lock().map_err(|_| RuntimeError::Other("the recorded answers are unusable".into()))?;
         let path = Self::file_for(&self.dir, prompt);
         // The state is taken before the read: a write that lands between
@@ -145,8 +147,8 @@ impl RecordedAnswers {
             loaded.insert(prompt.to_string(), LoadedAnswers { file, answers: read_answers(&path)? });
         }
         let Some(held) = loaded.get(prompt) else { return Ok(None) };
-        if let Some((_, answer)) = held.answers.get(asked) {
-            return Ok(Some(answer.clone()));
+        if let Some((line, answer)) = held.answers.get(asked) {
+            return Ok(Some((*line, answer.clone())));
         }
         // A `with repair N` retry is answered by what it answers: the
         // prompt's text and the refused reply, as replay matches it, not
@@ -161,12 +163,12 @@ impl RecordedAnswers {
             .iter()
             .filter(|(recorded, _)| crate::prompt_repair::RepairRetry::ask_the_same(recorded, asked, |a, b| a == b, |a, b| a == b))
             .max_by_key(|(_, (line, _))| *line)
-            .map(|(_, (_, answer))| answer.clone()))
+            .map(|(_, (line, answer))| (*line, answer.clone())))
     }
 }
 
 /// A prompt's recorded answers, by what was asked, each with the line it
-/// is on. A missing file holds none; a line that is not an answer is
+/// is on, counted from 1. A missing file holds none; a line that is not an answer is
 /// refused with its line number.
 fn read_answers(path: &Path) -> Result<HashMap<String, (usize, serde_json::Value)>, RuntimeError> {
     let text = match std::fs::read_to_string(path) {
@@ -184,7 +186,7 @@ fn read_answers(path: &Path) -> Result<HashMap<String, (usize, serde_json::Value
         let entry: serde_json::Value = serde_json::from_str(line).map_err(|_| refused())?;
         let asked = entry.get("asked").and_then(|v| v.as_str()).ok_or_else(refused)?;
         let answer = entry.get("answer").cloned().ok_or_else(refused)?;
-        answers.insert(asked.to_string(), (index, answer));
+        answers.insert(asked.to_string(), (index + 1, answer));
     }
     Ok(answers)
 }
@@ -216,15 +218,9 @@ impl LlmAdapter for RecordedAnswers {
         Box::pin(async move {
             let asked = Self::asked(req)?;
             match self.answer(req.prompt, &asked)? {
-                Some(value) => Ok(LlmResponse {
-                    value,
-                    usage: TokenUsage::default(),
-                    confidence: None,
-                    calibration: None,
-                    chunk_boundaries: None,
-                    engine: None,
-                    device: None,
-                }),
+                // The answer says where it was read, so a reply its
+                // prompt's type refuses can name the line to correct.
+                Some((line, value)) => Ok(LlmResponse::recorded(value, RecordedSource { file: Self::file_for(&self.dir, req.prompt), line })),
                 // Nobody recorded this question. The project may name a
                 // model for it; the model is asked as a live call is, and
                 // its answer says which model gave it.
@@ -242,12 +238,61 @@ impl LlmAdapter for RecordedAnswers {
 }
 
 /// The line a program writes to standard error when a `try ... else`
-/// fallback answers a question nobody recorded: `message` is the missing
-/// answer's own, with the question and the line to paste. One wording for
-/// the interpreter and native code, so `corvid run`, `corvid serve`, a
-/// built program and a built server's log say the same.
+/// fallback answers for the recorded answers: `message` is the missing
+/// answer's own ([`missing_answer`]), with the question and the line to
+/// paste, or says which recorded answer its prompt's type refused
+/// ([`unusable_recorded_answer`]). One wording for the interpreter and
+/// native code, so `corvid run`, `corvid serve`, a built program and a
+/// built server's log say the same.
 pub fn fallback_notice(message: &str) -> String {
     format!("corvid: answered by a `try ... else` fallback: {message}")
+}
+
+/// Where a recorded answer was read from: the prompt's answers file, as
+/// the adapter was given its folder, and the line, counted from 1. An
+/// answer read from recorded answers carries it
+/// ([`LlmResponse::recorded_from`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedSource {
+    pub file: PathBuf,
+    pub line: usize,
+}
+
+impl RecordedSource {
+    /// What to say when `prompt`'s type refused the answer read from
+    /// here, for `reason`: [`unusable_recorded_answer`] for this file and
+    /// line.
+    pub fn refused(&self, prompt: &str, reason: &str) -> String {
+        unusable_recorded_answer(prompt, reason, &self.file, self.line)
+    }
+}
+
+/// What to say when a recorded answer is not a value of its prompt's
+/// return type: the prompt, why the type refused the answer, and the line
+/// of the answers file to correct. `reason` is the type's own refusal, as
+/// an unusable reply from a model is told (``at `variant`: expected one of
+/// Low, Normal, Urgent, found "Vehicle"``).
+///
+/// Such an answer is a mistake in the project's own file, where a live
+/// model's unusable reply is the model's: so this is said when the run
+/// stops for it, and, through [`fallback_notice`], when a `try ... else`
+/// answers in its place, on the interpreter and in native code alike.
+///
+/// The reason holds the value found, which may be as long as the answer.
+/// It is shown back as a refused value is everywhere: whole up to
+/// [`LONGEST_VALUE_SHOWN`](corvid_public_json::refused_input::LONGEST_VALUE_SHOWN)
+/// characters, and past that its opening and its length, since the line
+/// named holds the rest. It never holds a `Secret`: it is the sentence an
+/// unusable reply is already told in.
+pub fn unusable_recorded_answer(prompt: &str, reason: &str, file: &Path, line: usize) -> String {
+    let longest = corvid_public_json::refused_input::LONGEST_VALUE_SHOWN;
+    let length = reason.chars().count();
+    let reason = if length > longest {
+        format!("{}... ({length} characters in all)", reason.chars().take(longest).collect::<String>())
+    } else {
+        reason.to_string()
+    };
+    format!("prompt `{prompt}` has a recorded answer its type does not accept ({reason}); correct line {line} of `{}`", file.display())
 }
 
 /// What to say when a prompt asks something no answer is recorded for:
@@ -365,7 +410,7 @@ fn answer_template(schema: &serde_json::Value, root: &serde_json::Value, depth: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm::SamplingParams;
+    use crate::llm::{SamplingParams, TokenUsage};
 
     fn request<'a>(prompt: &'a str, rendered: &'a str) -> LlmRequestRef<'a> {
         LlmRequestRef {
@@ -396,15 +441,7 @@ mod tests {
         }
         fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
             Box::pin(async move {
-                Ok(LlmResponse {
-                    value: serde_json::json!(format!("{} answered {}", req.model, req.rendered)),
-                    usage: TokenUsage::default(),
-                    confidence: None,
-                    calibration: None,
-                    chunk_boundaries: None,
-                    engine: None,
-                    device: None,
-                })
+                Ok(LlmResponse::new(serde_json::json!(format!("{} answered {}", req.model, req.rendered)), TokenUsage::default()))
             })
         }
     }
@@ -429,6 +466,58 @@ mod tests {
 
         let alone = RecordedAnswers::new(dir.path());
         assert!(matches!(alone.call(&request("label", "Label: kayak")).await, Err(RuntimeError::NoRecordedAnswer { .. })));
+    }
+
+    /// A recorded answer says which file and line it was read from, by the
+    /// line's place in the file, blank lines counted; an answer a model
+    /// gave to a question nobody recorded says none.
+    #[tokio::test]
+    async fn a_recorded_answer_carries_the_file_and_line_it_was_read_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let line = |asked: &str, answer: &str| format!("{}\n", serde_json::json!({ "asked": asked, "answer": answer }));
+        let file = dir.path().join("label.jsonl");
+        std::fs::write(&file, format!("{}{}\n{}{}", line("a", "A"), line("b", "B"), line("c", "C"), line("d", "D"))).unwrap();
+        let answers = RecordedAnswers::new(dir.path()).with_unrecorded("ollama:llama3.2", std::sync::Arc::new(StandIn));
+
+        let first = answers.call(&request("label", "a")).await.unwrap();
+        assert_eq!(first.recorded_from, Some(RecordedSource { file: file.clone(), line: 1 }));
+        let after_a_blank_line = answers.call(&request("label", "c")).await.unwrap();
+        assert_eq!(after_a_blank_line.recorded_from, Some(RecordedSource { file, line: 4 }));
+        assert_eq!(after_a_blank_line.value, "C");
+
+        let asked_of_a_model = answers.call(&request("label", "z")).await.unwrap();
+        assert_eq!(asked_of_a_model.recorded_from, None, "a model's answer is not a line of the file");
+    }
+
+    /// An answer its prompt's type refuses is told with the prompt, the
+    /// type's reason, the line and the file as it was given. A reason
+    /// longer than a value shown back may be is cut, with its length: the
+    /// line named holds the rest.
+    #[test]
+    fn a_refused_recorded_answer_names_the_prompt_the_reason_the_line_and_the_file() {
+        let reason = "at `variant`: expected one of Low, Normal, Urgent, found \"Vehicle\"";
+        let said = unusable_recorded_answer("triage", reason, Path::new("answers/triage.jsonl"), 4);
+        assert_eq!(
+            said,
+            "prompt `triage` has a recorded answer its type does not accept (at `variant`: expected one of Low, Normal, Urgent, found \"Vehicle\"); correct line 4 of `answers/triage.jsonl`"
+        );
+        assert_eq!(RecordedSource { file: "answers/triage.jsonl".into(), line: 4 }.refused("triage", reason), said);
+        assert_eq!(
+            fallback_notice(&said),
+            format!("corvid: answered by a `try ... else` fallback: {said}"),
+            "a fallback's notice opens as it does for a missing answer"
+        );
+
+        let longest = corvid_public_json::refused_input::LONGEST_VALUE_SHOWN;
+        let long = format!("expected one of Low, Normal, Urgent, found \"{}\"", "é".repeat(5000));
+        let cut = unusable_recorded_answer("triage", &long, Path::new("answers/triage.jsonl"), 2);
+        let shown: String = long.chars().take(longest).collect();
+        assert_eq!(
+            cut,
+            format!("prompt `triage` has a recorded answer its type does not accept ({shown}... ({} characters in all)); correct line 2 of `answers/triage.jsonl`", long.chars().count())
+        );
+        let exactly = "x".repeat(longest);
+        assert!(unusable_recorded_answer("triage", &exactly, Path::new("a.jsonl"), 1).contains(&format!("({exactly});")), "a reason of the longest length is shown whole");
     }
 
     /// The line to paste holds a placeholder, and says so. For a choice the
