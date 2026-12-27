@@ -25,6 +25,9 @@ action sign_up(new: NewSignUp) -> String requires anyone:
 action tip(copies: Int where between(1, 9), note: String) -> String requires anyone:
     return note
 
+action rename(title: String) -> String requires anyone:
+    return title
+
 traces: none
 
 server workshop:
@@ -262,6 +265,21 @@ fn a_refusal_says_one_sentence_on_both_servers() {
         assert_eq!((from_build.0, from_build.1["detail"].as_str()), (400, Some(*detail)), "{what}: {}", from_build.1);
     }
 
+    // A body that is not an object, of every other kind, to an action of
+    // several parameters, of one parameter, of one record, and a route's
+    // JSON body:
+    // the same answer from both servers, every key alike (readiness 667).
+    for path in ["/actions/tip", "/actions/rename", "/actions/sign_up", "/sign-ups.json"] {
+        for body in [json!([]), json!([1]), json!("Bo"), json!(3), serde_json::Value::Null] {
+            let sent = body.to_string();
+            let from_serve = serve_support::request_as(served.1, "POST", path, JSON, &sent, &[]).expect("corvid serve answers");
+            let from_build = serve_support::request_as(built.1, "POST", path, JSON, &sent, &[]).expect("the built server answers");
+            assert_eq!((from_serve.0, &from_serve.2), (from_build.0, &from_build.2), "`{sent}` to {path}: corvid serve, then the built server");
+            assert_eq!(from_build.0, 400, "`{sent}` to {path}: {}", from_build.2);
+            assert_eq!(from_build.2["detail"], "Send an object.", "`{sent}` to {path}: {}", from_build.2);
+        }
+    }
+
     // The page a browser's form gets back, from both servers: the sentence
     // alone under each field, whose label is drawn above it, and the label
     // with the sentence in the list at the top. One style for both kinds
@@ -381,3 +399,4 @@ fn text_that_is_not_a_value_of_its_exact_type_is_told_what_to_write() {
     assert!(page.contains("<li><a href=\"#corvid-field-price\">Price: Write an amount such as 12.50.</a></li>"), "{page}");
     assert!(!page.contains("is not Decimal") && !page.contains("Decimal"), "{page}");
 }
+
