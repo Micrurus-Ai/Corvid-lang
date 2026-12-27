@@ -1,6 +1,6 @@
 # A recorded answer its prompt's type refuses names its line
 
-2026-12-27. Readiness 687, the runtime and interpreter half. Runs on the interpreter; native is open. **Nothing here has been compiled or run yet** (see "Not tested").
+2026-12-27. Readiness 687, the runtime and interpreter half. Runs on the interpreter; native is open.
 
 ## What was wrong
 
@@ -32,13 +32,21 @@ In `crates/corvid-runtime/src/ffi_bridge/prompt_exports.rs`, at each of the thre
 
 ## Tested
 
-Nothing yet.
+On Linux (WSL), one run each, after `origin/main` at 881d646fd was merged in:
+
+- `cargo check --workspace --tests`: finished, exit 0.
+- `cargo test -p corvid-runtime --lib llm::`: 89 passed. It holds the four new unit tests in `recorded.rs`.
+- `cargo test -p corvid-vm --lib prompt`: 22 passed; `--lib outages`: 9 passed.
+- `cargo test -p corvid-cli --test a_refused_recorded_answer_names_its_line`: 6 passed, 1 ignored (the notice under `corvid run`, in `corvid serve`'s log, the stop without a `try`, `failure.message`, accepted answers, a stand-in model's reply).
+- The existing tests of recorded answers and fallbacks: `unrecorded_answer_falls_back`, `recorded_answer_template`, `recorded_answers_for_grounded_prompts`, `serve_recorded_answers`, `test_recorded_answers`, `a_fallback_says_so_on_both_engines`: 27 passed across the six, none failed.
+- **Before and after, by hand.** The test's program run with a `corvid` built before this change printed `Urgent; not triaged yet; Normal` and nothing else, and without the `try` stopped with ``unusable reply: prompt `triage`: expected one of Low, Normal, Urgent, found "Vehicle"``. With the change it prints the notice, and the stop names line 3 of `answers/triage.jsonl`. The examples in the reference are from that run.
 
 ## Not tested
 
-- **The whole change.** The build machine's disk was under the limit the session works to (5.2 GB free where 6 GB is the floor) with other builds running, so no `cargo` command was run: not a check, not a test. The code and tests were read through for mistakes, which is not the same thing.
-- Written and waiting to run: three unit tests in `crates/corvid-runtime/src/llm/recorded.rs`, and `crates/corvid-cli/tests/a_refused_recorded_answer_names_its_line.rs` (the notice under `corvid run`, in `corvid serve`'s log, the stop without a `try`, `failure.message`, an accepted answer, a stand-in model's reply).
-- The test of both engines in that file is ignored until the native half is built.
+- **Native code.** The test of both engines, run with `--ignored`, fails as it should until the native half is built: the same answer on both, the notice on the interpreter only. It stays ignored.
+- The new tests were not run as a suite against the old binary; the before-and-after above was done by hand with the same program.
+- That a request without a `try` fails with HTTP 500 under `corvid serve` for this case.
+- The rest of the test suite, `scripts/both_engines.py`, Windows and macOS. CI runs them.
 
 ## Found on the way
 

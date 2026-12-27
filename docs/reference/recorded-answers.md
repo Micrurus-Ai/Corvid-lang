@@ -134,10 +134,10 @@ Without a `try`, an unrecorded question stops the run, and under `corvid serve` 
 
 An answer in the file can be wrong for its prompt: a misspelled option, a field left out, text where a number belongs. Suppose line 4 of `answers/triage.jsonl` holds `"answer": "Vehicle"`, and `triage` returns `Low`, `Normal` or `Urgent`. That is a mistake in your own file, so Corvid names the line.
 
-Without a `try`, the run stops, and under `corvid serve` the request fails with HTTP 500:
+Without a `try`, the run stops, with the line of your program that called the prompt shown beneath:
 
 ```text
-unusable reply: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
+error: unusable reply: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
 ```
 
 Inside `try ... else`, the fallback answers, as it does for any reply a prompt's type refuses, and Corvid says so on standard error, with the same sentence:
@@ -146,7 +146,7 @@ Inside `try ... else`, the fallback answers, as it does for any reply a prompt's
 corvid: answered by a `try ... else` fallback: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
 ```
 
-`corvid run` and `corvid serve` print it each time, and `corvid test` prints it by the rule above for a missing recording. With `else failure -> ...`, `failure.kind` is `Unusable` and `failure.message` is the first message.
+`corvid run` and `corvid serve` print it each time, and `corvid test` prints it by the rule above for a missing recording. With `else failure -> ...`, `failure.kind` is `Unusable` and `failure.message` is the first message, from `unusable reply` on.
 
 The file is named from the folder Corvid was started in when it is inside that folder, so a project's own file reads `answers/triage.jsonl`; a file anywhere else is named in full. The line is counted as an editor counts it, blank lines included. A reason longer than 200 characters, as when a whole paragraph was recorded where an option belongs, is cut there and followed by its length; the line named holds the rest.
 
