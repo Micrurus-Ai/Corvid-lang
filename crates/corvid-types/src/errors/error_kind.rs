@@ -135,8 +135,8 @@ pub enum TypeErrorKind {
     RetiredJsonDecoderTool { tool: String, replacement: String },
 
     /// `Type.field.check(value)` on a field whose rule cannot be asked:
-    /// it declares no rule, or its value may not be shown in a refusal
-    /// (a `Secret`, or text marked `Tainted`).
+    /// it declares no rule, or it holds a `Secret`, which a refusal would
+    /// show.
     RuleCannotBeAsked { slot: String, why: String, hint: String },
 
     /// A regex method (`find_regex`, `replace_regex`, ...) whose

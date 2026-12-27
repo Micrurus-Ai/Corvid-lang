@@ -116,9 +116,10 @@ fn a_field_the_type_does_not_declare_is_named() {
 }
 
 /// A refusal shows the value it refused, so a rule is never asked about a
-/// value that may not be shown.
+/// secret. Untrusted text never reaches a refusal either: a field cannot
+/// be declared to hold it, and it is not a value of a `String` field.
 #[test]
-fn a_secret_or_untrusted_field_is_refused_by_name() {
+fn a_secret_field_is_refused_by_name_and_untrusted_text_is_no_value_of_the_field() {
     let secret = check(
         "calc long_enough(key: Secret) -> Bool:
     return true
@@ -134,18 +135,8 @@ agent keep(key: Secret) -> Result<Secret, Refused>:
         messages(&secret),
         ["`Account.key.check(...)` cannot ask a rule: the field holds a `Secret`, and a refusal shows the value it refused; a secret is never shown"]
     );
-    let untrusted = check(
-        "type Comment:
-    text: Tainted<String> where len_between(1, 80)
-
-agent keep(text: Tainted<String>) -> Result<Tainted<String>, Refused>:
-    return Comment.text.check(text)
-",
-    );
-    assert_eq!(
-        messages(&untrusted),
-        ["`Comment.text.check(...)` cannot ask a rule: the field holds `Tainted` text, and a refusal would show it as plain text; this is not built yet"]
-    );
+    let untrusted = check(&format!("{PERSON}\nagent keep(heard: Segment) -> Result<String, Refused>:\n    return Person.name.check(heard.text)\n"));
+    assert_eq!(messages(&untrusted), ["type mismatch in argument to `Person.name.check`: expected `String`, got `Tainted<String>`"]);
 }
 
 /// `Refused` became a built-in name. A program that already declares a
@@ -195,8 +186,8 @@ agent tidy(name: String) -> String:
 #[test]
 fn a_refusal_is_made_only_by_asking_a_rule() {
     let built = check("agent make() -> Refused:\n    return Refused(\"name\", \"r\", \"m\", \"f\")\n");
-    assert!(built.errors.iter().any(|error| matches!(&error.kind, TypeErrorKind::TypeAsValue { name } if name == "Refused")), "{:?}", messages(&built));
-    let read = check("agent read(text: String) -> Result<Refused, JsonError>:\n    return Refused.from_json(text)\n");
+    assert_eq!(messages(&built), ["cannot call a value of type `Refused`"]);
+    let read = check("type Kept:\n    why: Refused\n\nagent read(text: String) -> Result<Kept, JsonError>:\n    return Kept.from_json(text)\n");
     assert!(
         messages(&read).iter().any(|message| message.contains("a `Refused` is produced by asking a field's rule with `check`, not read from JSON")),
         "{:?}",

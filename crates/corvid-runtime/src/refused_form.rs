@@ -184,8 +184,13 @@ fn refused_page(
     };
     // Under a field, the sentence alone: the label is drawn just above it.
     let under: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.message.clone())).collect();
-    // In the list at the top, which links to each field, the label and the sentence.
-    let listed: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.listed())).collect();
+    // In the list at the top, the label and the sentence, linked to the
+    // field when the form draws one of that name. A refusal that names no
+    // field of the form (the whole request, or a field the program refused
+    // that the form does not hold) is listed with no link to follow.
+    let drawn = |path: &str| fields.iter().any(|field| field.name == path);
+    let listed: Vec<(String, String)> =
+        refused.iter().map(|field| (if drawn(&field.path) { field.path.clone() } else { String::new() }, field.listed())).collect();
     let form = refused_form(target, &fields, &given, &under, button, own.map(|form| form.number), types)?;
     Some(browser_answers::refused_form_page(name, &form, &listed, back))
 }

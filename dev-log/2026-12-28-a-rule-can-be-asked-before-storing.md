@@ -6,7 +6,7 @@ Three of five testers wrote an action that tidies its input and stores it in a t
 
 ## What changed
 
-- `Person.name.check(value)` is `Result<T, Refused>`. The checker resolves the field through its type (a record or a table, local or imported), refuses a field with no rule, a `Secret` field, a `Tainted` field and a value of another type, and records the field for lowering, which never resolves it again.
+- `Person.name.check(value)` is `Result<T, Refused>`. The checker resolves the field through its type (a record or a table, local or imported), refuses a field with no rule, a `Secret` field and a value of another type, and records the field for lowering, which never resolves it again.
 - `Refused` is a built-in record: `field`, `rule`, `message`, `found`. A program's own `Refused` keeps its meaning, with the warning every hidden built-in gets, said again where `check` is called.
 - The interpreter asks the rule with `hold_field`, the function that holds it where a record is built or a row added, and turns its stop into the `Err`. The sentence comes from `corvid_public_json::why_a_rule_refuses`, which words a refused input.
 - An action or a `json` route whose error is `Refused`, or `List<Refused>`, answers a returned one `400` through the one writer of refusals. The status is decided in `corvid_abi::action_status`, which now says whether the body is the refusal's (`ReturnedErrorStatus::refusal`), and the body is read from the returned value's public JSON (`corvid_public_json::returned_refusal`), so a built server can call the same two functions.
@@ -25,7 +25,7 @@ Three of five testers wrote an action that tidies its input and stores it in a t
 
 ## Found and filed
 
-Reported to the integrator, who files them: `Tainted` fields cannot be asked yet; the entry's `label` does not carry `shown as`; asking every rule of a record at once and a compile-time warning for an unchecked computed value are the proposal's out-of-scope items; an approved request's answer and `corvid act` do not go through the refusal writer.
+Reported to the integrator, who files them: the entry's `label` does not carry `shown as`; asking every rule of a record at once and a compile-time warning for an unchecked computed value are the proposal's out-of-scope items; an approved request's answer and `corvid act` do not go through the refusal writer.
 
 ## Proof
 

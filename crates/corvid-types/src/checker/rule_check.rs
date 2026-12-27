@@ -43,7 +43,7 @@ impl<'a> Checker<'a> {
 
         // The record or table that declares the field, and the field.
         let (owner, declared, module) = match asked.owner {
-            TypeReceiver::Local(def_id) => (Type::Struct(def_id), self.types_by_id.get(&def_id).and_then(|decl| record_field(&decl.fields, &asked.field.name)), None),
+            TypeReceiver::Local(def_id) => (Type::Struct(def_id), self.types_by_id.get(&def_id).copied().and_then(|decl| record_field(&decl.fields, &asked.field.name)), None),
             TypeReceiver::Imported { module, def_id } => {
                 let name = module.resolved.symbols.get(def_id).name.clone();
                 (self.imported_named_type(module, def_id, &name), imported_record_field(module, def_id, &asked.field.name), Some(module))
@@ -90,16 +90,6 @@ impl<'a> Checker<'a> {
             ));
             return give_up(self);
         }
-        if field_ty.mentions(&|ty| matches!(ty, Type::Tainted(_))) {
-            self.errors.push(TypeError::new(
-                cannot(
-                    "the field holds `Tainted` text, and a refusal would show it as plain text; this is not built yet",
-                    "check the value with your own condition for now".to_string(),
-                ),
-                span,
-            ));
-            return give_up(self);
-        }
 
         let label = format!("{slot}.{RULE_CHECK_METHOD}");
         if args.len() != 1 {
@@ -121,7 +111,7 @@ impl<'a> Checker<'a> {
     /// The names of the fields the type `owner` declares, for "did you
     /// mean".
     fn fields_of(&self, owner: TypeReceiver<'_>) -> Option<Vec<String>> {
-        let names = |fields: &[Field]| fields.iter().map(|field| field.name.name.clone()).collect();
+        let names = |fields: &[Field]| -> Vec<String> { fields.iter().map(|field| field.name.name.clone()).collect() };
         match owner {
             TypeReceiver::Local(def_id) => self.types_by_id.get(&def_id).map(|decl| names(&decl.fields)),
             TypeReceiver::Imported { module, def_id } => imported_record_fields(module, def_id).map(names),

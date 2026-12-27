@@ -210,16 +210,22 @@ fn a_posted_form_is_drawn_again_with_the_sentence_beside_the_field() {
     assert_eq!(served.people(), json!(1));
 }
 
-/// A refusal that names a field the form does not have is said above the
-/// form's fields, by the field's name, and under none of them.
+/// A refusal that names a field the form does not have is said in the
+/// list above the form's fields, by the field's name, and under none of
+/// them. The list links to a field only when the form has it.
 #[test]
-fn a_refusal_of_a_field_the_form_does_not_have_is_said_on_the_page() {
+fn a_refusal_of_a_field_the_form_does_not_have_is_said_above_the_form() {
     let served = Served::start();
     let (status, page) = served.post_form("rename", "title=+a+");
     assert_eq!(status, 400, "{page}");
-    assert!(page.contains(SENTENCE), "{page}");
-    assert!(!page.contains("corvid-refused-name"), "no field is named `name`: {page}");
+    assert!(page.contains(&format!("<li>Name: {SENTENCE}</li>")), "said in the list, with no link: {page}");
+    assert!(!page.contains("corvid-refused-name") && !page.contains("corvid-field-name"), "no field is named `name`, and nothing links to one: {page}");
     assert!(!page.contains("corvid-refused-title"), "`title` was not refused: {page}");
+    assert!(page.contains("name=\"title\""), "the form again: {page}");
+
+    // A field the form does have is linked to, as before.
+    let (_, page) = served.post_form("add_person", "name=+a+");
+    assert!(page.contains(&format!("<li><a href=\"#corvid-field-name\">Name: {SENTENCE}</a></li>")), "{page}");
 }
 
 #[test]

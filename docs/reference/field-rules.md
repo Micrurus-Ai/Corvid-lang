@@ -364,8 +364,6 @@ What is refused when you compile:
 - a field that declares no rule: there is nothing to ask;
 - a field that holds a `Secret`: a refusal shows the value it refused,
   and a secret is never shown;
-- a field that holds `Tainted` text: the refusal would show it as plain
-  text. This is not built yet;
 - a value that is not of the field's type.
 
 Only `check` makes a `Refused`: it has no constructor and is not read

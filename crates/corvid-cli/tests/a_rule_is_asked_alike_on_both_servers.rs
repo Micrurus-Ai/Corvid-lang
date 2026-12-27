@@ -115,13 +115,10 @@ fn ask(port: u16, action: &str, content_type: &str, body: &str, browser: bool) -
     (status, value)
 }
 
-#[test]
-#[ignore = "native code does not build `check` yet"]
-fn a_rule_asked_before_storing_answers_alike_on_both_servers() {
-    let (served, built) = (served(), built());
-    // Each call, whether a browser's form sent it, and the status it is
-    // answered with.
-    let calls: Vec<(&str, &str, String, bool, u16)> = vec![
+/// Each call, whether a browser's form sent it, and the status it is
+/// answered with.
+fn calls() -> Vec<(&'static str, &'static str, String, bool, u16)> {
+    vec![
         // The rule takes the tidied value: stored.
         ("add_person", JSON, json!({"name": " ada "}).to_string(), false, 200),
         // The input passes its own rule, and tidied it breaks the column's.
@@ -140,14 +137,32 @@ fn a_rule_asked_before_storing_answers_alike_on_both_servers() {
         ("add_unchecked", JSON, json!({"name": " a "}).to_string(), false, 500),
         // One row was stored, by the first call.
         ("count_people", JSON, "{}".into(), false, 200),
-    ];
-    for (action, content_type, body, browser, status) in &calls {
+    ]
+}
+
+/// What the comparison below holds a built server to: `corvid serve`
+/// answers each call with the status listed, and stores one row.
+#[test]
+fn corvid_serve_answers_each_call_with_its_status() {
+    let served = served();
+    for (action, content_type, body, browser, status) in &calls() {
+        let answer = ask(served.1, action, content_type, body, *browser);
+        assert_eq!(answer.0, *status, "{action} {body}: {}", answer.1);
+    }
+    assert_eq!(ask(served.1, "count_people", JSON, "{}", false).1, json!(1));
+}
+
+#[test]
+#[ignore = "native code does not build `check` yet"]
+fn a_rule_asked_before_storing_answers_alike_on_both_servers() {
+    let (served, built) = (served(), built());
+    for (action, content_type, body, browser, status) in &calls() {
         let from_serve = ask(served.1, action, content_type, body, *browser);
         let from_built = ask(built.1, action, content_type, body, *browser);
         assert_eq!(from_serve.0, *status, "`corvid serve` on {action} {body}: {}", from_serve.1);
         assert_eq!(from_built, from_serve, "the built server answers {action} {body} as `corvid serve` does");
     }
-    assert_eq!(ask(served.1, "count_people", JSON, "{}", false).1, json!(1));
+    assert_eq!(ask(built.1, "count_people", JSON, "{}", false).1, json!(1));
 }
 
 /// Until native code builds `check`, a build says so by name and says

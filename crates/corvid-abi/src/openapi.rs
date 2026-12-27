@@ -994,7 +994,7 @@ action decline(name: String) -> Result<String, Refusal> requires anyone:
 traces: none
 
 server people:
-    route GET "/names/{name: String}" -> json Result<String, Refused>:
+    route GET "/names/{name}" -> json Result<String, Refused>:
         return Person.name.check(path.name)
 
     route GET "/first" -> json Result<String, Refused>:
