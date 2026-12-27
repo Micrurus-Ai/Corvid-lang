@@ -30,12 +30,18 @@ use corvid_ir::{IrPrompt, IrRoutePattern};
 /// confidence then depends on those values' own, which the native call
 /// does not read yet.
 pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> Option<&'static str> {
-    // An image argument is sent to the model as an image part beside the
-    // text, which the interpreter builds and native code does not yet:
-    // native code would write the image's JSON into the text, so the model
-    // would never see the picture. Refused, never sent that way.
-    if prompt.params.iter().any(|param| is_prompt_image(&param.ty, types)) {
-        return Some("an image parameter (`PromptImage`)");
+    // An image argument is sent as an image part on the user's message, by
+    // the one rule both engines attach it by. A prompt that also asks
+    // several models, or streams, sends its request another way, which does
+    // not carry the picture yet: refused, never sent without it.
+    if prompt.params.iter().any(|param| is_prompt_image(&param.ty, types))
+        && (matches!(prompt.return_ty, corvid_types::Type::Stream(_))
+            || prompt.ensemble.is_some()
+            || prompt.adversarial.is_some()
+            || !prompt.progressive.is_empty()
+            || prompt.params.iter().any(|param| matches!(param.ty, corvid_types::Type::Function { .. })))
+    {
+        return Some("an image parameter (`PromptImage`) with a stream, an ensemble, an adversarial check, progressive stages or functions");
     }
     // A type that can be encoded but not decoded holds a grounded value.
     let holds_grounded = |ty: &corvid_types::Type| {
@@ -124,7 +130,7 @@ pub fn native_prompt_model(prompt: &IrPrompt) -> Option<&str> {
 
 /// Whether `ty` is std:io's `PromptImage`, the record a prompt sends as an
 /// image, by the name the interpreter reads it by.
-fn is_prompt_image(ty: &corvid_types::Type, types: &[corvid_ir::IrType]) -> bool {
+pub(crate) fn is_prompt_image(ty: &corvid_types::Type, types: &[corvid_ir::IrType]) -> bool {
     match ty {
         corvid_types::Type::Struct(id) => types.iter().any(|declared| declared.id == *id && declared.name.rsplit('.').next() == Some("PromptImage")),
         corvid_types::Type::ImportedStruct(imported) => imported.name.rsplit('.').next() == Some("PromptImage"),
