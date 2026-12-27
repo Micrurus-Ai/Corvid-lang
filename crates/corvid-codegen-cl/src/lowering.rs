@@ -111,18 +111,7 @@ pub(crate) fn lower_file(
     let mut func_ids: HashMap<String, FuncId> = HashMap::new();
     let mut func_ids_by_def: HashMap<DefId, FuncId> = HashMap::new();
 
-    // Declare the handler a failed arithmetic operation stops the program
-    // through: `corvid_runtime_fail(kind, line)`, which does not return.
-    let mut overflow_sig = module.make_signature();
-    overflow_sig.params.clear();
-    overflow_sig.params.push(AbiParam::new(I64));
-    overflow_sig.params.push(AbiParam::new(I64));
-    overflow_sig.returns.clear();
-    let overflow_func_id = module
-        .declare_function(OVERFLOW_HANDLER_SYMBOL, Linkage::Import, &overflow_sig)
-        .map_err(|e| {
-            CodegenError::cranelift(format!("declare overflow handler: {e}"), Span::new(0, 0))
-        })?;
+    let overflow_func_id = declare_overflow_handler(module)?;
 
     // Declare the refcount + string runtime helpers. All take and
     // return `i64` (pointers / integers); we use I64 across the board
@@ -495,4 +484,17 @@ pub(crate) fn lower_file(
 #[allow(dead_code)]
 fn _force_use(_: MemFlags, _: Signature) {}
 
-
+/// Declare the handler a failed arithmetic operation stops the program
+/// through: `corvid_runtime_fail(kind, line)`, which does not return.
+pub(crate) fn declare_overflow_handler<M: Module>(module: &mut M) -> Result<FuncId, CodegenError> {
+    let mut overflow_sig = module.make_signature();
+    overflow_sig.params.clear();
+    overflow_sig.params.push(AbiParam::new(I64));
+    overflow_sig.params.push(AbiParam::new(I64));
+    overflow_sig.returns.clear();
+    module
+        .declare_function(OVERFLOW_HANDLER_SYMBOL, Linkage::Import, &overflow_sig)
+        .map_err(|e| {
+            CodegenError::cranelift(format!("declare overflow handler: {e}"), Span::new(0, 0))
+        })
+}
