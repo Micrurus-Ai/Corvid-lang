@@ -46,6 +46,7 @@ pub mod moved_on;
 pub mod page_answer;
 pub mod page_forms;
 pub mod page_icon;
+pub mod page_stream;
 /// The files a web project serves from its `assets/` folder, read by both
 /// servers.
 pub mod web_assets;
