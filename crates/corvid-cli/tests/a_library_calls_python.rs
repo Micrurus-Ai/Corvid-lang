@@ -226,7 +226,7 @@ fn a_static_library_that_imports_python_is_refused_by_name() {
     }
     let dir = project(PROGRAM);
     let built = corvid(dir.path(), &["build", "main.cor", "--target=staticlib"]);
-    assert!(!built.status.success(), "a static library that imports Python is not built: {}", said(&built));
+    assert_eq!(built.status.code(), Some(1), "a static library that imports Python is refused, as a program is: {}", said(&built));
     let words = said(&built);
     assert!(words.contains("a static library cannot call Python yet"), "{words}");
     assert!(words.contains("--target cdylib"), "the refusal says what builds: {words}");
@@ -243,7 +243,7 @@ fn a_library_that_declares_a_bundled_python_is_refused_by_name() {
     let dir = project(PROGRAM);
     std::fs::write(dir.path().join("corvid.toml"), "[python]\nbundle = \"3.12.8\"\n").unwrap();
     let built = corvid(dir.path(), &["build", "main.cor", "--target=cdylib"]);
-    assert!(!built.status.success(), "a library that declares a bundle is not built: {}", said(&built));
+    assert_eq!(built.status.code(), Some(1), "a library that declares a bundle is refused, as a program is: {}", said(&built));
     let words = said(&built);
     assert!(words.contains("a library cannot carry its own Python yet"), "{words}");
     assert!(words.contains("[python] library"), "the refusal says what builds: {words}");

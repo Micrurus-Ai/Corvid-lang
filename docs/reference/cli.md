@@ -6,6 +6,8 @@
 canonical help output lives in `corvid --help`; this page is the
 overview.
 
+A command that refuses the program it was given exits 1: a compile error, an argument its type refuses, a program with no agent to start with, or what a build cannot make yet, such as a library that carries its own Python. The program has to change. A command that could not do its work exits 2: a file it cannot read or write, or a flag it does not take. `corvid build` and `corvid run` follow this rule; other commands still exit 2 for some refusals of the program.
+
 ## Project board starter
 
 `corvid new board` creates the project board in a new `board` directory with its source and SQLite migration, and leaves it ready to serve: it runs `corvid migrate up` and `corvid run src/main.cor --target interp` there, which make the local database and add the two starting cards. If either fails it says which and prints both to run by hand. From that directory run `corvid serve --dev-sign-in` to try it on your own computer with a local sign-in page, or configure the invited-user identity provider and run `corvid serve src/main.cor`. The editor role enables the move controls. See the [project board example](../../examples/project_board/README.md).
