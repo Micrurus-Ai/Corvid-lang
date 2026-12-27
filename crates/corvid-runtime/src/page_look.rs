@@ -86,6 +86,11 @@ pub fn with_the_look_it_declares(document: &mut String, page_language: Option<&s
         crate::page_language::with_language(document, language);
     }
     crate::page_icon::with_icon(document);
+    // A button in a table's row says its row in its name. A part a script
+    // fetched is left: its rows would be numbered as the page's own are.
+    if !crate::page_part::is_part_of_a_page(document) {
+        crate::row_buttons::named_for_their_rows(document);
+    }
     if has_its_own_look(document) {
         return Ok(());
     }
@@ -179,6 +184,22 @@ mod tests {
         assert!(page.ends_with("<h1>Fish &amp; chips</h1></main></body></html>"), "{page}");
         let marked = built_in_page_with("Done", "<main data-mark>", "<p>x</p>");
         assert!(marked.contains("<body><main data-mark>"), "{marked}");
+    }
+
+    /// A button in a table's row says its row (readiness item 707), on a
+    /// page with Corvid's look or its own; a part of a page a script
+    /// fetched is left as it is.
+    #[test]
+    fn a_finished_page_names_the_buttons_in_its_tables_rows() {
+        let table = "<table><tr><td>Lamp</td><td><form data-corvid-action=\"give_away\"><button type=\"submit\">Give away</button></form></td></tr></table>";
+        let named = "<button id=\"corvid-row-1-button-1\" aria-labelledby=\"corvid-row-1-button-1 corvid-row-1\" type=\"submit\">Give away</button>";
+        assert!(finished(&format!("<!doctype html><html><head><title>x</title></head><body><main>{table}</main></body></html>")).contains(named));
+        assert!(finished(&format!("<!doctype html><html><head><style>p{{}}</style></head><body>{table}</body></html>")).contains(named));
+        // A part a person's browser loads is sent as a whole page, named.
+        assert!(finished(table).contains(named));
+        let mut fetched = table.to_string();
+        with_the_look_it_declares(&mut fetched, None, crate::page_part::PageRequest { route: "GET /rows", fetched_by_a_script: true }).expect("finished");
+        assert_eq!(fetched, table);
     }
 
     /// `ui.page` is Corvid source and cannot call [`built_in_page`], so it

@@ -54,6 +54,7 @@ pub mod page_scripts;
 pub(crate) mod page_tags;
 pub mod readable_label;
 pub mod refused_form;
+pub mod row_buttons;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
