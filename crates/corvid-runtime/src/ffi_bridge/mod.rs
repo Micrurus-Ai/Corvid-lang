@@ -58,6 +58,7 @@ mod private_dir_exports;
 pub use private_dir_exports::PRIVATE_DIR_ENV;
 mod process_end;
 mod job_runner_exports;
+mod entry_argument_exports;
 mod start_tables;
 // A streaming agent's body runs as a coroutine, which needs corosensei.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]

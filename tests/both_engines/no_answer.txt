@@ -11,6 +11,7 @@ examples/code_review_agent/src/main.cor: no handler registered for tool `fetch_p
 examples/knowledge_base_assistant/src/main.cor: no handler registered for tool `retrieve_context` (and native code refuses it: program calls tool `retrieve_context` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
 examples/support_escalation_bot/src/main.cor: no handler registered for tool `lookup_order` (and native code refuses it: program calls tool `lookup_order` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
 examples/tool_call.cor: no handler registered for tool `double_int` (and native code refuses it: program calls tool `double_int` - pass `--with-tools-lib <path>` pointing at your compiled `#[tool]` staticlib, or let auto-dispatch fall back to the interpreter)
+tests/both_engines/programs/an_argument_its_type_refuses.cor: argument `price` of agent `main` cannot be `example`: Write an amount such as 12.50.
 tests/both_engines/programs/calls_nest_too_deep.cor: calls nested more than 10000 deep, so the run stopped; a recursion that never reaches its base case does this
 tests/both_engines/programs/empty_separator.cor: `split` needs a non-empty separator: to walk a string's characters, write `for c in s`
 tests/both_engines/programs/index_past_the_end.cor: index 6 out of bounds for list of length 3

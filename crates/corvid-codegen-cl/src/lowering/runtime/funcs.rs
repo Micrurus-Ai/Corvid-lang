@@ -226,10 +226,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub weak_box_typeinfo: cranelift_module::DataId,
     // Entry helpers used by the codegen-emitted `main`.
     pub entry_init: FuncId,
-    pub entry_arity_mismatch: FuncId,
-    pub parse_i64: FuncId,
-    pub parse_f64: FuncId,
-    pub parse_bool: FuncId,
+    /// `corvid_entry_argument_count(table, given)`: stops a program given
+    /// the wrong number of arguments, in the interpreter's words.
+    pub entry_argument_count: FuncId,
+    /// `corvid_entry_argument(table, index, raw, plan, plan_len,
+    /// typeinfos) -> i64`: one argument as its parameter's native value,
+    /// read by the request-text rule the interpreter reads it by.
+    pub entry_argument: FuncId,
     pub string_from_cstr: FuncId,
     pub print_i64: FuncId,
     pub print_bool: FuncId,

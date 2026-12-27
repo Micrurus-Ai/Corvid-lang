@@ -1,0 +1,4 @@
+# An argument its type refuses: both engines name the parameter and say
+# what to write, in the same words, and exit 1 (readiness 683).
+agent main(price: Decimal) -> String:
+    return price.to_string()

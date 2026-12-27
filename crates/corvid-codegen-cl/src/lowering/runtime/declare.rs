@@ -484,23 +484,23 @@ pub(in crate::lowering) fn declare_runtime_funcs(
             CodegenError::cranelift(format!("declare corvid_init: {e}"), Span::new(0, 0))
         })?;
 
-    let mut arity_sig = module.make_signature();
-    arity_sig.params.push(AbiParam::new(I64));
-    arity_sig.params.push(AbiParam::new(I64));
-    let arity_id = module
-        .declare_function(ENTRY_ARITY_MISMATCH_SYMBOL, Linkage::Import, &arity_sig)
-        .map_err(|e| {
-            CodegenError::cranelift(format!("declare arity_mismatch: {e}"), Span::new(0, 0))
-        })?;
-
-    // parse helpers: (cstr_ptr, argv_index) -> typed value
-    let mut parse_i64_sig = module.make_signature();
-    parse_i64_sig.params.push(AbiParam::new(I64));
-    parse_i64_sig.params.push(AbiParam::new(I64));
-    parse_i64_sig.returns.push(AbiParam::new(I64));
-    let parse_i64_id = module
-        .declare_function(PARSE_I64_SYMBOL, Linkage::Import, &parse_i64_sig)
-        .map_err(|e| CodegenError::cranelift(format!("declare parse_i64: {e}"), Span::new(0, 0)))?;
+    // The command line's arguments, read as the interpreter reads them:
+    // corvid_entry_argument_count(table, given) and
+    // corvid_entry_argument(table, index, raw, plan, plan_len, typeinfos).
+    let mut argument_count_sig = module.make_signature();
+    argument_count_sig.params.push(AbiParam::new(I64));
+    argument_count_sig.params.push(AbiParam::new(I64));
+    let entry_argument_count_id = module
+        .declare_function("corvid_entry_argument_count", Linkage::Import, &argument_count_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare entry_argument_count: {e}"), Span::new(0, 0)))?;
+    let mut argument_sig = module.make_signature();
+    for _ in 0..6 {
+        argument_sig.params.push(AbiParam::new(I64));
+    }
+    argument_sig.returns.push(AbiParam::new(I64));
+    let entry_argument_id = module
+        .declare_function("corvid_entry_argument", Linkage::Import, &argument_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare entry_argument: {e}"), Span::new(0, 0)))?;
 
     let mut grounded_value_confidence_sig = module.make_signature();
     grounded_value_confidence_sig.params.push(AbiParam::new(I64));
@@ -508,24 +508,6 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let grounded_value_confidence = module
         .declare_function("corvid_grounded_value_confidence", Linkage::Import, &grounded_value_confidence_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare grounded_value_confidence: {e}"), Span::new(0, 0)))?;
-
-    let mut parse_f64_sig = module.make_signature();
-    parse_f64_sig.params.push(AbiParam::new(I64));
-    parse_f64_sig.params.push(AbiParam::new(I64));
-    parse_f64_sig.returns.push(AbiParam::new(F64));
-    let parse_f64_id = module
-        .declare_function(PARSE_F64_SYMBOL, Linkage::Import, &parse_f64_sig)
-        .map_err(|e| CodegenError::cranelift(format!("declare parse_f64: {e}"), Span::new(0, 0)))?;
-
-    let mut parse_bool_sig = module.make_signature();
-    parse_bool_sig.params.push(AbiParam::new(I64));
-    parse_bool_sig.params.push(AbiParam::new(I64));
-    parse_bool_sig.returns.push(AbiParam::new(I8));
-    let parse_bool_id = module
-        .declare_function(PARSE_BOOL_SYMBOL, Linkage::Import, &parse_bool_sig)
-        .map_err(|e| {
-            CodegenError::cranelift(format!("declare parse_bool: {e}"), Span::new(0, 0))
-        })?;
 
     // corvid_string_from_cstr(cstr_ptr) -> descriptor
     let mut from_cstr_sig = module.make_signature();
@@ -1430,10 +1412,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         map_typeinfo,
         weak_box_typeinfo: weak_box_typeinfo_id,
         entry_init: entry_init_id,
-        entry_arity_mismatch: arity_id,
-        parse_i64: parse_i64_id,
-        parse_f64: parse_f64_id,
-        parse_bool: parse_bool_id,
+        entry_argument_count: entry_argument_count_id,
+        entry_argument: entry_argument_id,
         string_from_cstr: from_cstr_id,
         print_i64: print_i64_id,
         print_bool: print_bool_id,

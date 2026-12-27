@@ -72,6 +72,7 @@ mod route_path_tests;
 /// the same code as `corvid serve`.
 pub const ROUTE_PATH_SOURCE: &str = include_str!("route_path.rs");
 pub mod readiness;
+pub mod command_line_arguments;
 pub mod sign_in;
 pub mod judged_guard;
 pub mod approval_answers;
