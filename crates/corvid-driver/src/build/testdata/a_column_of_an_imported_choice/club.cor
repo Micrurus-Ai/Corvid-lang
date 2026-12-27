@@ -1,0 +1,28 @@
+public choice Genre:
+    Fiction
+    NonFiction
+    Poetry
+    Other
+
+public type NewBook:
+    title: String where len_between(1, 120) and not_blank
+    author: String where len_between(1, 80) and not_blank
+    pages: Int where between(1, 5000)
+    suggested_by: String shown as "Who suggests it" where len_between(1, 40) and not_blank
+
+public calc genre_name(genre: Option<Genre>) -> String:
+    return match genre:
+        Some(Fiction) -> "Fiction"
+        Some(NonFiction) -> "Non-fiction"
+        Some(Poetry) -> "Poetry"
+        Some(Other) -> "Other"
+        None -> "Not sorted yet"
+
+public agent tidy_title(raw: String) -> String:
+    return raw
+
+public agent days_to_read(pages: Int) -> Int:
+    return (pages + 29) / 30
+
+public calc describe(title: String, author: String) -> String:
+    return title + " by " + author

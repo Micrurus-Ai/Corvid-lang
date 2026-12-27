@@ -1,0 +1,31 @@
+import "./club" as club
+import "./club" use NewBook, Genre, genre_name as genre_label
+
+database shelf:
+    engine: sqlite
+    location: "books.sqlite"
+
+table Book:
+    key id: Int numbered
+    title: String where len_between(1, 120) and not_blank
+    author: String where len_between(1, 80) and not_blank
+    pages: Int where between(1, 5000)
+    suggested_by: String where len_between(1, 40) and not_blank
+    genre: Option<Genre>
+    days: Int
+
+prompt classify(title: String, author: String) -> Genre:
+    "Is this book Fiction, NonFiction, Poetry or Other: {title} by {author}"
+
+agent genre_of(title: String, author: String) -> Option<Genre>:
+    return try Some(classify(title, author)) else None
+
+action suggest_book(new: NewBook) -> Book requires anyone:
+    title = club.tidy_title(new.title)
+    return Book.add(title, new.author, new.pages, new.suggested_by, genre_of(title, new.author), club.days_to_read(new.pages))
+
+traces: none
+
+server club_site:
+    route GET "/books" -> json String:
+        return "ok"
