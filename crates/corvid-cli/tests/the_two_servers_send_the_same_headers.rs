@@ -213,7 +213,9 @@ fn follows_the_shared_rule(answers: &[Answered]) {
     // asked; one person's never is.
     for compressed in ["a public page, compressed", "the contract, compressed", "an asset fetched signed in, compressed", "the page script fetched signed in, compressed", "the stream script fetched signed in, compressed"] {
         assert_eq!(header(compressed, "content-encoding").as_deref(), Some("gzip"), "{compressed}: {answers:#?}");
-        assert_eq!(header(compressed, "vary").as_deref(), Some("accept-encoding"), "{compressed}: {answers:#?}");
+        // A page carries a `vary` of its own beside this one.
+        let varies = answers.iter().find(|(said, ..)| *said == compressed).is_some_and(|(_, _, headers)| headers.iter().any(|(name, value)| name == "vary" && value == "accept-encoding"));
+        assert!(varies, "{compressed} says it varies by encoding: {answers:#?}");
     }
     assert_eq!(header("a signed-in page, asked compressed", "content-encoding"), None, "a private answer is never compressed: {answers:#?}");
     assert_eq!(header("a public page", "content-encoding"), None, "nothing is compressed unless asked: {answers:#?}");
