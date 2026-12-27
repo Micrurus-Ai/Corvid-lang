@@ -240,6 +240,7 @@ pub(super) fn render_axum_server_source(
     let keep_line = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_LINE);
     let keep_answer_env = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_ANSWER_ENV);
     let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
+    let server_listen_env = format!("{:?}", corvid_runtime::sign_in::plain_http_here::SERVER_LISTEN_ENV);
     let sign_in_route_count = corvid_runtime::sign_in::ROUTES.len();
     let sign_in_routes = corvid_runtime::sign_in::ROUTES
         .iter()
@@ -427,6 +428,17 @@ const RUN_ACTION_EXIT: i32 = {run_action_exit};
 const RUN_LINE: &str = {run_line};
 // How this server tells its runners it was started with `--dev-sign-in`.
 const DEV_SIGN_IN_ENV: &str = {dev_sign_in_env};
+/// Where every runner reads the address this server was told to listen on
+/// (`corvid_runtime::sign_in::plain_http_here`).
+const SERVER_LISTEN_ENV: &str = {server_listen_env};
+
+/// The address this server is told to listen on, as `CORVID_HOST` and
+/// `CORVID_PORT` give it.
+fn listen_address() -> String {{
+    let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
+    format!("{{host}}:{{port}}")
+}}
 // The start of the route runner's line on standard error that says its
 // answer is complete, with the answer's length.
 const ANSWER_LINE: &str = {answer_line};
@@ -590,6 +602,10 @@ fn main() {{
     }} else {{
         std::env::remove_var(DEV_SIGN_IN_ENV);
     }}
+    // Every runner decides the session cookie's `Secure` mark from the
+    // address this server listens on, by `corvid serve`'s rule; a value
+    // left in the environment never decides it.
+    std::env::set_var(SERVER_LISTEN_ENV, listen_address());
     // A refusal at start is said in plain words, never as a debug value.
     // What is kept is settled before any thread starts, so every runner
     // inherits it.
@@ -765,8 +781,6 @@ fn print_start_lines() {{
 }}
 
 async fn serve() -> std::io::Result<()> {{
-    let host = std::env::var("CORVID_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
-    let port = std::env::var("CORVID_PORT").unwrap_or_else(|_| "8080".to_string());
     validate_runtime_config()?;
     check_tables()?;
     check_webhooks()?;
@@ -774,7 +788,7 @@ async fn serve() -> std::io::Result<()> {{
     check_kept_uploads()?;
     price_contract()?;{live_start}
     // A port already taken names the address, in `corvid serve`'s words.
-    let address = format!("{{host}}:{{port}}");
+    let address = listen_address();
     let listener = TcpListener::bind(&address)
         .await
         .map_err(|error| std::io::Error::new(error.kind(), format!("bind {{address}}: {{error}}")))?;
@@ -816,6 +830,9 @@ async fn serve() -> std::io::Result<()> {{
     let stop_signals = stop_signals();
     println!("listening: http://{{addr}}");
     print_start_lines();
+    for line in SIGN_IN_NOTES.get().into_iter().flatten() {{
+        println!("{{line}}");
+    }}
     if let Some(line) = dev_sign_in {{
         println!("{{line}}");
     }}
@@ -2475,6 +2492,10 @@ fn relay_answer(state: AppState, method_text: &str, path: &str, request_id: Stri
     response
 }}
 
+/// What the runner said of how people are signed in here, to say once the
+/// server listens.
+static SIGN_IN_NOTES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
 /// Whether this deployment can sign people in: the runner builds the
 /// sign-in context as it will for each request, with each provider's
 /// credentials from the environment, so a missing one stops the server
@@ -2488,6 +2509,13 @@ fn sign_in_problems() -> Vec<String> {{
         Err(error) => return vec![format!("this server cannot sign people in: its handlers did not start: {{error}}")],
     }};
     if out.status.success() {{
+        // What the runner says of how people are signed in here, such as a
+        // session cookie left unmarked over plain HTTP, as `corvid serve`
+        // says it.
+        // It is said once the server listens, after the line that says
+        // where, as `corvid serve` says it.
+        let lines = String::from_utf8_lossy(&out.stdout).lines().filter(|line| !line.trim().is_empty()).map(|line| format!("corvid server: {{line}}")).collect();
+        let _ = SIGN_IN_NOTES.set(lines);
         return Vec::new();
     }}
     let said = String::from_utf8_lossy(&out.stderr);
