@@ -97,7 +97,9 @@ pub enum JobsCommand {
         /// Number of concurrent workers.
         #[arg(long, default_value = "1")]
         workers: usize,
-        /// Lease TTL in milliseconds.
+        /// How long a job stays claimed once its worker stops, in
+        /// milliseconds. A working worker renews its claim, so a job may run
+        /// for longer than this.
         #[arg(long, default_value = "60000")]
         lease_ttl_ms: u64,
         /// Idle poll interval when the queue is empty.

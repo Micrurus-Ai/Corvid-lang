@@ -233,9 +233,18 @@ impl DefaultJobRuntimeExecutor {
         // deadlock the reactor.
         let handle = Handle::current();
         let ir = self.ir.clone();
+        // The run is raced against its worker losing the job's lease
+        // (`corvid_runtime::held_lease`): the job is then another worker's,
+        // so this run stops at its next step and nothing is recorded.
         let interp_result = handle.block_on(async move {
-            run_this_agent(ir.as_ref(), agent, args, &job_runtime).await
+            tokio::select! {
+                result = run_this_agent(ir.as_ref(), agent, args, &job_runtime) => Some(result),
+                _ = job_runtime.job_lease_lost() => None,
+            }
         });
+        let Some(interp_result) = interp_result else {
+            return Err(RuntimeError::Other(format!("the worker no longer holds job `{}`, so its run stopped", job.id)));
+        };
 
         match interp_result {
             Ok(value) => {
@@ -263,12 +272,14 @@ impl DefaultJobRuntimeExecutor {
 /// Adapt a [`JobRuntimeExecutor`] into the sync closure shape the
 /// `WorkerPool` consumes. The `Runtime` is captured in an `Arc` so the
 /// pool's `spawn_blocking` invocations can share one immutable Runtime
-/// handle across worker threads.
+/// handle across worker threads. Each job's run is bound to the lease its
+/// worker holds (`Runtime::with_job_lease`), so the executor stops the run
+/// when the lease is lost.
 pub fn into_pool_executor(
     executor: Arc<dyn JobRuntimeExecutor>,
     runtime: Arc<Runtime>,
 ) -> JobExecutor {
-    Arc::new(move |job: &QueueJob| executor.execute(runtime.as_ref(), job))
+    Arc::new(move |job: &QueueJob, lease: &corvid_runtime::held_lease::LeaseSignal| executor.execute(&runtime.with_job_lease(lease.clone()), job))
 }
 
 #[cfg(test)]

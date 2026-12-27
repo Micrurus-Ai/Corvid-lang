@@ -260,15 +260,27 @@ pub(crate) fn dead_letter_lines() -> corvid_runtime::worker_pool::DeadLetterRepo
 /// same number while a script that reads it is given time to move: for at
 /// least two releases and six months from 2026-12-26 (`docs/stability.md`,
 /// output meant for programs keeps its field names). Then it goes.
+/// `lost=` counts the runs a worker stopped because it no longer held the
+/// job's lease; nothing was recorded for them, so `total=` leaves them out.
 pub(crate) fn result_line(counters: &corvid_runtime::worker_pool::WorkerPoolCounters) -> String {
     format!(
-        "result: succeeded={} failed={} waiting={} skipped={} total={}",
+        "result: succeeded={} failed={} waiting={} skipped={} total={} lost={}",
         counters.succeeded(),
         counters.failed(),
         counters.waiting(),
         counters.waiting(),
-        counters.total()
+        counters.total(),
+        counters.lost()
     )
+}
+
+/// What a worker says of each job it stopped working on because it no
+/// longer held the job's lease (`corvid_runtime::held_lease`), when it
+/// does. `corvid jobs run` and `corvid schedule run` both print it.
+pub(crate) fn lease_lost_lines() -> corvid_runtime::worker_pool::LeaseLostReport {
+    std::sync::Arc::new(|job: &str, why: &str| {
+        println!("job {job} is no longer this worker's, so its run stopped here and recorded nothing: {why}");
+    })
 }
 
 pub(crate) fn cmd_jobs_run(
@@ -323,6 +335,7 @@ pub(crate) fn cmd_jobs_run(
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)
         .with_dead_letter_report(dead_letter_lines())
+        .with_lease_lost_report(lease_lost_lines())
         .with_lease_ttl_ms(lease_ttl_ms)
         .with_idle_poll_ms(idle_poll_ms);
     let drain = pool.drain_handle();

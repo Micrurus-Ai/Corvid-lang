@@ -1126,17 +1126,23 @@ pub static GUARANTEE_REGISTRY: &[Guarantee] = &[
              `DurableQueueRuntime` runs N tokio tasks each \
              contesting `lease_next_at`; the SQLite UPDATE that \
              flips `pending` → `leased` is atomic, so exactly one \
-             worker wins each contention round. Lease expiry plus \
-             a fresh worker re-leasing is shipped and tested; \
-             extending a lease for a long-running step is not \
-             built yet.",
+             worker wins each contention round. A worker renews \
+             its lease for as long as it runs the job, so a job \
+             that takes longer than its lease is still run once. \
+             A worker that stops renews no more, and a fresh \
+             worker re-leases the job when the lease expires. A \
+             worker that finds its lease gone stops and records \
+             nothing for the job.",
         out_of_scope_reason: "",
         positive_test_refs: &[
             "crates/corvid-runtime/src/worker_pool.rs::t38k_pool_runs_each_job_exactly_once",
+            "crates/corvid-runtime/src/worker_pool_lease_tests.rs::a_job_longer_than_its_lease_runs_once_and_keeps_its_result",
         ],
         adversarial_test_refs: &[
             "crates/corvid-runtime/src/worker_pool.rs::t38k_two_workers_cannot_both_lease_same_job",
             "crates/corvid-runtime/src/worker_pool.rs::t38k_pool_drains_gracefully_without_claiming_new_work",
+            "crates/corvid-runtime/src/worker_pool_lease_tests.rs::a_worker_that_lost_its_lease_stops_and_records_nothing",
+            "crates/corvid-runtime/src/worker_pool_lease_tests.rs::a_stopped_workers_job_is_leased_again_after_its_lease",
         ],
     },
     Guarantee {
