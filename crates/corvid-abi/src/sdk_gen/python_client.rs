@@ -16,7 +16,7 @@ pub(super) fn emit(contract: &ApplicationContract) -> Result<String, SdkRefusal>
     for ty in &contract.types {
         if matches!(
             ty.name.as_str(),
-            "CorvidClient" | "CorvidHTTPError" | "CorvidApprovalPending"
+            "CorvidClient" | "CorvidHTTPError" | "CorvidApprovalPending" | "CorvidRefused"
         ) {
             places.push(format!(
                 "type {} would replace a Python client type",
@@ -160,6 +160,33 @@ server board:
         assert!(!call("/actions/ping").contains("returned_error_status"), "{client}");
     }
 
+    /// A returned `Refused` is answered as a refused input is, which the
+    /// client raises, so the call returns its `Ok` alone.
+    #[test]
+    fn a_call_that_can_return_a_refusal_returns_its_ok_alone() {
+        let client = emit(&contract_for(
+            r#"type Person:
+    name: String where len_between(2, 60)
+
+action rename(name: String) -> Result<String, Refused> requires anyone:
+    return Person.name.check(name.trim())
+
+action lend(days: Int) -> Result<Int, String> requires anyone:
+    return Err("too long")
+
+traces: none
+
+server people:
+    route GET "/tidy/{name}" -> json Result<String, Refused>:
+        return Person.name.check(path.name)
+"#,
+        ))
+        .unwrap();
+        assert!(client.contains("def rename(self, name: str) -> Ok[str]:"), "{client}");
+        assert!(client.contains("def get_tidy_name(self, path_name: str) -> Ok[str]:"), "{client}");
+        assert!(client.contains("def lend(self, days: int) -> Union[Ok[int], Err[str]]:"), "{client}");
+    }
+
     #[test]
     fn a_call_whose_error_cases_name_their_statuses_names_each() {
         let mut contract = contract_for(
@@ -219,6 +246,7 @@ fn route_method(route: &ContractRoute, name: &str) -> String {
         &route.response_type,
         route.response_media_type.as_deref(),
         route.approval.is_some(),
+        crate::action_status::returns_a_refusal(&route.response_type, route.returned_error_status),
     )
 }
 
@@ -270,6 +298,7 @@ fn action_method(action: &ContractAction, name: &str) -> String {
         &callable.output_type,
         reply,
         action.approval.is_some(),
+        crate::action_status::returns_a_refusal(&callable.output_type, action.returned_error_status),
     )
 }
 
@@ -280,12 +309,16 @@ fn method(
     output: &str,
     media: Option<&str>,
     approval: bool,
+    refusal: bool,
 ) -> String {
     let ty = TypeName::parse(output);
     let mut result = match media {
         Some(STREAM) => format!("_Iterator[{}]", annotation(&ty)),
         Some("text/html") => "str".into(),
         Some(_) => "bytes".into(),
+        // A returned `Refused` is answered as a refused input is, which the
+        // client raises, so the call returns its `Ok` alone.
+        None if refusal => format!("Ok[{}]", annotation(ty.arg(0))),
         None => annotation(&ty),
     };
     if let Some(media) = media {

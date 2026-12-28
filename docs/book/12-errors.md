@@ -298,6 +298,27 @@ same rule:
   caller who may not (`403`), is thrown: a `CorvidError` in TypeScript,
   a `CorvidHTTPError` in Python.
 
+One error is not returned to a client as an `Err`: the built-in
+[`Refused`](05-types.md#ask-a-rule-before-storing), which the server
+answers `400`, as it answers any refused input. The clients type such a
+call as its `Ok` alone, and throw the refusal. `error.refused` lists each
+refused value, whether the server or the action refused it, so one
+handler shows every sentence beside its field:
+
+```ts
+try {
+  const answer = await api.add_person(name);
+  show(answer.ok);
+} catch (error) {
+  if (!(error instanceof CorvidError) || error.refused.length === 0) throw error;
+  for (const { path, message } of error.refused) showBeside(path, message);
+}
+```
+
+In Python it is `except CorvidHTTPError as error`, then
+`for refused in error.refused`, with `refused.path` and
+`refused.message`. The list is empty for any other error.
+
 A case of an error choice can name its own status:
 
 ```corvid

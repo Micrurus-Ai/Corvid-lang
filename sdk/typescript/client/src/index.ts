@@ -11,7 +11,7 @@
 
 export { CorvidClient, type ApprovalPending, type CorvidClientOptions, type ReturnedErrorStatus, type RouteShape } from "./transport.js";
 export { ActionOutcomeUnknown } from "./live-actions.js";
-export { CorvidError } from "./errors.js";
+export { CorvidError, type RefusedEntry } from "./errors.js";
 export type { LiveObserver } from "./live-connection.js";
 export {
   type AgentEvent,
