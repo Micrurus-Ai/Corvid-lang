@@ -129,10 +129,9 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         // maps; a map keyed by any other type native maps hold is an array
         // of pairs, its keys built with the map's own key kind.
         Type::Map(_, value) => crate::native_string_map(ty) && decodable(value, rules, seen),
-        // The program question, so a `Result` holding a `Response`
-        // counts before `compile_to_object` rewrites the `Response` into
-        // its record (native dispatch N4); after the rewrite the two
-        // questions agree.
+        // The program question, which refuses a `TraceId` inside; every
+        // caller asks after `rewrite_types`, so a `Response` here is
+        // already its record.
         Type::Result(ok, err) => {
             is_native_value_type_for(ok, NativeTypeQuestion::Program)
                 && is_native_value_type_for(err, NativeTypeQuestion::Program)

@@ -44,11 +44,18 @@ pub(crate) fn runner_table(
     checked_tables: &[corvid_runtime::tables::DeclaredTable],
     declared_schemas: &corvid_runtime::tables::DeclaredSchemas,
 ) -> RunnerTable {
+    // Which types have a native JSON form is judged on the program native
+    // code lowers, as the route runner's table judges it
+    // (`route_runner::runner_routes`); the table's names and words are the
+    // program's as written.
+    let mut judged = ir.clone();
+    let _ = crate::native_program::rewrite_types(&mut judged);
     let mut agents = Vec::new();
     let mut runnable = Vec::new();
     let mut actions = Vec::new();
     let mut unsupported = Vec::new();
-    for agent in &ir.agents {
+    for (agent, judged_agent) in ir.agents.iter().zip(&judged.agents) {
+        debug_assert_eq!(agent.id, judged_agent.id, "rewriting a program's types keeps its agents in order");
         if ir.actions.iter().any(|action| action.agent == agent.id) {
             actions.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent) }));
             continue;
@@ -58,7 +65,7 @@ pub(crate) fn runner_table(
         // runner refuses it there too, with the same words.
         if let Some(index) = agent.params.iter().position(|param| corvid_types::action_input::is_caller(&param.ty)) {
             let before = &agent.params[..index];
-            if before.iter().all(|param| native_public_json_type(&param.ty, &ir.types)) {
+            if judged_agent.params[..index].iter().all(|param| native_public_json_type(&param.ty, &judged.types)) {
                 let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
                 agents.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "params": params }));
                 runnable.push(RunnerEntry::RefuseArgument {
@@ -69,7 +76,7 @@ pub(crate) fn runner_table(
                 continue;
             }
         }
-        let refusal = excluded.get(&agent.id).cloned().or_else(|| job_boundary_refusal(agent, &ir.types));
+        let refusal = excluded.get(&agent.id).cloned().or_else(|| job_boundary_refusal(agent, judged_agent, &ir.types, &judged.types));
         match refusal {
             Some(reason) => unsupported.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "reason": reason })),
             None => {
@@ -86,9 +93,11 @@ pub(crate) fn runner_table(
 /// Why `agent` cannot run as a compiled job, or `None`: each argument is
 /// decoded from public JSON and the result encoded to it, so each
 /// parameter's type and the result's must have a native JSON form.
-fn job_boundary_refusal(agent: &IrAgent, types: &[corvid_ir::IrType]) -> Option<String> {
-    for param in &agent.params {
-        if !native_public_json_type(&param.ty, types) {
+/// `judged` is `agent` as native code lowers it, whose types are judged;
+/// the words name `agent`'s, as the author wrote them.
+fn job_boundary_refusal(agent: &IrAgent, judged: &IrAgent, types: &[corvid_ir::IrType], judged_types: &[corvid_ir::IrType]) -> Option<String> {
+    for (param, judged_param) in agent.params.iter().zip(&judged.params) {
+        if !native_public_json_type(&judged_param.ty, judged_types) {
             return Some(format!(
                 "parameter `{}` of type `{}` has no native JSON form",
                 param.name,
@@ -96,7 +105,7 @@ fn job_boundary_refusal(agent: &IrAgent, types: &[corvid_ir::IrType]) -> Option<
             ));
         }
     }
-    if !matches!(agent.return_ty, Type::Nothing) && !native_json_encodable_type(&agent.return_ty, types) {
+    if !matches!(agent.return_ty, Type::Nothing) && !native_json_encodable_type(&judged.return_ty, judged_types) {
         return Some(format!("its result of type `{}` has no native JSON form", corvid_ir::type_name_among(types, &agent.return_ty)));
     }
     None
