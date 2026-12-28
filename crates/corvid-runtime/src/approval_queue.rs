@@ -18,7 +18,7 @@ mod sqlite;
 mod steps;
 mod whether_it_ran;
 
-pub use whether_it_ran::{WhetherItRan, NOT_NEEDED_REASON};
+pub use whether_it_ran::{WhetherItRan, NOT_NEEDED, NOT_NEEDED_DETAIL, NOT_NEEDED_REASON};
 
 pub use records::{
     ApprovalAuditCoverage, ApprovalContractRecord, ApprovalCreate, ApprovalQueueAuditEvent,

@@ -69,7 +69,8 @@ pub struct Confirmation {
 pub struct Approval {
     /// The approval queue's ID for it.
     pub id: String,
-    /// `pending`, `approved`, `denied` or `expired`.
+    /// `pending`, `approved`, `denied`, `expired` or `not_needed`: the
+    /// call ran without reaching its `approve`, so nothing was approved.
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,

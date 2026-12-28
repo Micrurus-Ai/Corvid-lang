@@ -129,6 +129,23 @@ impl ApprovalQueueRuntime {
         self.transition_status_at(id, tenant_id, actor, ApprovalTransitionKind::Deny, "denied", "denied", reason, at_ms, Some(decider.name()))
     }
 
+    /// Record the decision `decider` began as not needed: its request ran
+    /// to its end without reaching the call it was held for, so nobody
+    /// approved it and nobody denied it. Who may record it is who may
+    /// deny: the run was begun while approving was allowed, and its work is
+    /// done whether or not the approval's time has since passed.
+    pub fn close_begun_as_not_needed_at(
+        &self,
+        id: &str,
+        tenant_id: &str,
+        actor: &ApprovalActorContext,
+        at_ms: u64,
+        decider: &ApprovalDecider,
+    ) -> Result<ApprovalQueueRecord, RuntimeError> {
+        use super::whether_it_ran::{NOT_NEEDED, NOT_NEEDED_REASON};
+        self.transition_status_at(id, tenant_id, actor, ApprovalTransitionKind::Deny, NOT_NEEDED, NOT_NEEDED, Some(NOT_NEEDED_REASON), at_ms, Some(decider.name()))
+    }
+
     /// Close, as denied, an approval whose decision was begun by
     /// `begun_by` and never recorded. The caller has found that decider
     /// gone ([`ApprovalDecider::is_alive`]). The audit record names it and
