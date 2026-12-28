@@ -40,12 +40,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
-/// The names that say a variable or a query parameter holds a secret.
-const SECRET_NAMES: &[&str] = &["KEY", "TOKEN", "SECRET", "PASSWORD"];
-
-/// The shortest value, in characters, that is treated as a secret.
-/// Shorter values are skipped; see the module documentation.
-pub const MIN_SECRET_LEN: usize = 6;
+use corvid_text::secret_names::{name_looks_secret, MIN_SECRET_LEN};
 
 /// Set of secret strings that should be redacted on sight.
 #[derive(Default)]
@@ -116,7 +111,7 @@ impl RedactionSet {
         // A variable whose value is not text cannot appear in text.
         for (name, value) in std::env::vars_os() {
             let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else { continue };
-            for credential in corvid_text::library_error::address_credentials(value, &name_looks_secret) {
+            for credential in corvid_text::address_credentials::address_credentials(value, &name_looks_secret) {
                 set.insert(credential);
             }
             if name_looks_secret(name) {
@@ -340,18 +335,6 @@ pub(crate) fn replace_within_value(value: Value, replace: &dyn Fn(&str) -> Optio
 fn json_written_form(secret: &str) -> String {
     let quoted = serde_json::to_string(secret).expect("a string serializes");
     quoted[1..quoted.len() - 1].to_string()
-}
-
-/// Whether `name`, of an environment variable or a query parameter, says
-/// it holds a secret: it is one of [`SECRET_NAMES`], or ends in one after
-/// a `_` or a `-` (`OPENAI_API_KEY`, `api_key`, `access-token`, `key`).
-/// This is the one guess made from a name; see the module documentation.
-pub(crate) fn name_looks_secret(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    SECRET_NAMES.iter().any(|secret| match upper.strip_suffix(secret) {
-        Some(before) => before.is_empty() || before.ends_with(['_', '-']),
-        None => false,
-    })
 }
 
 /// The redaction every part of this process shares when it is not

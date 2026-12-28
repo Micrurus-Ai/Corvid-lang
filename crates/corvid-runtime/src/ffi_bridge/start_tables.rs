@@ -25,7 +25,7 @@ pub(super) fn refusal(tables: &[DeclaredTable], declared: &DeclaredSchemas, prog
     let asked = tables.to_vec();
     let found = super::wait(&state.tokio_handle(), async move { TablePresence::of_tables(&runtime, &asked).await });
     for warning in found.warnings() {
-        eprintln!("{warning}");
+        say!("{warning}");
     }
     if let Some(refusal) = found.refusal(program) {
         return Some(refusal);

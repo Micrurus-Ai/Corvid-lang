@@ -658,7 +658,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             // never stops the work.
             if let (true, Some(said)) = (assistant_asked, call.head.said.as_deref()) {
                 if let Err(error) = store.set_assistant_said(&id, said) {
-                    eprintln!("corvid: the activity store failed: {error}");
+                    say!("corvid: the activity store failed: {error}");
                 }
             }
             Ok((store, id))
@@ -674,7 +674,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
                 }
             }
             // The history must not stop the work, as under `corvid serve`.
-            Err(reason) => eprintln!("corvid: the activity store failed: {reason}"),
+            Err(reason) => say!("corvid: the activity store failed: {reason}"),
         }
     }
     if let Some(runtime) = super::state::bridge_if_initialized().map(|bridge| bridge.corvid_runtime()) {
@@ -741,7 +741,7 @@ fn hold_for_the_person(entry: &ActionEntry, caller: Option<&crate::route_policy:
         }
     }
     for failure in done.store_failures {
-        eprintln!("corvid: the activity store failed: {failure}");
+        say!("corvid: the activity store failed: {failure}");
     }
     answer_envelope(200, answer)
 }
@@ -752,7 +752,7 @@ fn offer_undo() {
     let Some(log) = CHANGES.get() else { return };
     if let Some((store, id)) = ACTIVITY.lock().unwrap().as_ref() {
         if let Err(error) = store.offer_undo(id, log) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 }
@@ -762,7 +762,7 @@ fn offer_undo() {
 fn end_activity(execution: impl FnOnce() -> Execution) {
     if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
         if let Err(error) = store.set_execution(&id, &execution()) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
         charge(&store, &id);
     }
@@ -776,7 +776,7 @@ fn end_activity(execution: impl FnOnce() -> Execution) {
 /// run's model calls were paid for too.
 fn charge(store: &ActivityStore, id: &str) {
     if let Err(error) = store.charge(id, &this_runs_cost()) {
-        eprintln!("corvid: the activity store failed: {error}");
+        say!("corvid: the activity store failed: {error}");
     }
 }
 
@@ -804,7 +804,7 @@ pub(super) fn waits_for_approval(approval_id: &str) {
     if let Some((store, id)) = ACTIVITY.lock().unwrap().take() {
         let approval = crate::activity::Approval { id: approval_id.to_string(), status: "pending".into(), reviewer: None, at_ms: None };
         if let Err(error) = store.set_approval(&id, &approval) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
         // The run up to its approval is charged now, as `corvid serve`
         // charges every run when it ends.
@@ -953,7 +953,7 @@ fn end_stopped_call(id: &str) -> ! {
             super::process_end::end_process(0)
         }
         Err(reason) => {
-            eprintln!("corvid: the activity store failed: {reason}");
+            say!("corvid: the activity store failed: {reason}");
             super::process_end::end_process(1)
         }
     }

@@ -44,6 +44,8 @@ use crate::abi::CorvidString;
 use crate::errors::RuntimeError;
 use std::path::PathBuf;
 
+#[macro_use]
+pub(crate) mod log_line;
 mod equality;
 mod list_sort;
 mod number_text;
@@ -233,14 +235,14 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
     // check rather than slicing into a null pointer.
     let name: &str = unsafe {
         if name_ptr.is_null() || name_len == 0 {
-            eprintln!("corvid_tool_call_sync_int: null/empty tool name");
+            say!("corvid_tool_call_sync_int: null/empty tool name");
             return i64::MIN;
         }
         let name_bytes = std::slice::from_raw_parts(name_ptr, name_len);
         match std::str::from_utf8(name_bytes) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("corvid_tool_call_sync_int: invalid UTF-8 in tool name: {e}");
+                say!("corvid_tool_call_sync_int: invalid UTF-8 in tool name: {e}");
                 return i64::MIN;
             }
         }
@@ -258,7 +260,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
         Ok(value) => match value.as_i64() {
             Some(n) => {
                 if n == i64::MIN {
-                    eprintln!(
+                    say!(
                         "corvid_tool_call_sync_int: tool `{name}` returned i64::MIN which collides with the error sentinel"
                     );
                     i64::MIN
@@ -267,7 +269,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
                 }
             }
             None => {
-                eprintln!(
+                say!(
                     "corvid_tool_call_sync_int: tool `{name}` returned non-integer JSON: {value}"
                 );
                 i64::MIN
@@ -278,7 +280,7 @@ pub unsafe extern "C" fn corvid_tool_call_sync_int(name_ptr: *const u8, name_len
                 &format!("corvid_tool_call_sync_int: tool `{name}` failed"),
                 &e,
             );
-            eprintln!("corvid_tool_call_sync_int: tool `{name}` error: {e}");
+            say!("corvid_tool_call_sync_int: tool `{name}` error: {e}");
             i64::MIN
         }
     }

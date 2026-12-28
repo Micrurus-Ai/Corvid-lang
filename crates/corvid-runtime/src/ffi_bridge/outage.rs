@@ -331,7 +331,7 @@ use super::stop_place::StopPlace;
 
 pub(crate) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
-    eprintln!("{message}");
+    say!("{message}");
     super::process_end::end_process(status);
 }
 
@@ -705,7 +705,7 @@ pub extern "C" fn corvid_outage_clear() {
 pub extern "C" fn corvid_outage_taken_by_fallback() {
     let held = pending().take();
     if let Some(said) = held.and_then(|held| held.caught).and_then(|caught| caught.said_by_fallback) {
-        eprintln!("{said}");
+        say!("{said}");
     }
 }
 
