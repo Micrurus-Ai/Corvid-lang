@@ -108,10 +108,17 @@ import sys
 
 def greet(name):
     print("talking with key " + os.environ["TALKER_API_KEY"], file=sys.stderr, flush=True)
+    print("searching with key " + os.environ["SEARCH_QUERY_KEY_PLAIN"], file=sys.stderr, flush=True)
     return 7
 "#;
 
 const TALKER_KEY: &str = "fake-talker-key-in-a-built-log";
+
+/// A key written inside an address's query, encoded there; the variable
+/// holding the address is not named like a secret, so only the address
+/// rule finds it.
+const SEARCH_URL: &str = "https://search.example/v1?api_key=fake%2Dsearch-key-in-a-built-log&page=2";
+const SEARCH_KEY: &str = "fake-search-key-in-a-built-log";
 
 /// What a built server's own process writes to its log hides the value of
 /// every variable named like a secret, by the rule the runtime's log
@@ -135,6 +142,10 @@ fn a_built_server_s_log_hides_a_variable_named_like_a_secret() {
     built
         .env("CORVID_SERVE_STATE", "memory")
         .env("TALKER_API_KEY", TALKER_KEY)
+        .env("SEARCH_URL", SEARCH_URL)
+        // What Python is given to print: the key decoded, under a name the
+        // secret-names rule does not read.
+        .env("SEARCH_QUERY_KEY_PLAIN", SEARCH_KEY)
         .stdin(Stdio::null())
         .stderr(Stdio::piped());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut built);
@@ -150,4 +161,6 @@ fn a_built_server_s_log_hides_a_variable_named_like_a_secret() {
     }
     assert!(said.contains("talking with key <redacted>"), "the built server relayed what Python wrote, with the key hidden:\n{said}");
     assert!(!said.contains(TALKER_KEY), "the built server logged the key:\n{said}");
+    assert!(said.contains("searching with key <redacted>"), "a key in an address's query is hidden too, decoded:\n{said}");
+    assert!(!said.contains(SEARCH_KEY), "the built server logged the key from an address:\n{said}");
 }

@@ -74,7 +74,7 @@ mod embedded_rule_tests {
         let events = ServedEventScripts { scripts: Vec::new(), events_tag: String::new(), quantity_tag: String::new() };
         let source = render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32], built_for_tests: false }, &[], false, false, false, false, false, "", "{}", "{}", &events, None, &[]);
         let text = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corvid-text/src");
-        for (module, file) in [("library_error", "library_error.rs"), ("secret_names", "secret_names.rs")] {
+        for (module, file) in [("library_error", "library_error.rs"), ("secret_names", "secret_names.rs"), ("address_credentials", "address_credentials.rs"), ("url_component", "url_component.rs")] {
             let on_disk = std::fs::read_to_string(text.join(file)).unwrap();
             assert!(source.contains(&format!("mod {module} {{\n{on_disk}\n}}")), "the built server carries corvid-text's {file} as it is");
         }
@@ -395,6 +395,8 @@ pub(super) fn render_axum_server_source(
     let stream_chunk = format!("{:?}", corvid_runtime::route_stream_events::CHUNK);
     let library_error_source = corvid_runtime::LIBRARY_ERROR_SOURCE;
     let secret_names_source = corvid_runtime::SECRET_NAMES_SOURCE;
+    let address_credentials_source = corvid_runtime::ADDRESS_CREDENTIALS_SOURCE;
+    let url_component_source = corvid_runtime::URL_COMPONENT_SOURCE;
     format!(
         r#"/// Every line this server writes to its log, and what it passes on from
 /// its runners: the password of any address in it replaced, and the value
@@ -414,17 +416,22 @@ fn log_said(line: &str) {{
 }}
 
 /// The values of this process's variables whose names say they hold a
-/// secret, at least `secret_names::MIN_SECRET_LEN` characters long, as
-/// `corvid_runtime::redact` reads them: longest first, so a secret that
+/// secret, and the credentials of every address among its variables (a
+/// password, and a query value named like a secret, as written and
+/// decoded), each at least `secret_names::MIN_SECRET_LEN` characters long,
+/// as `corvid_runtime::redact` reads them: longest first, so a secret that
 /// holds a shorter one is hidden whole.
 fn environment_secrets() -> &'static [String] {{
     static SECRETS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     SECRETS.get_or_init(|| {{
-        let mut secrets: Vec<String> = std::env::vars_os()
-            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-            .filter(|(name, value)| secret_names::name_looks_secret(name) && value.chars().count() >= secret_names::MIN_SECRET_LEN)
-            .map(|(_, value)| value)
-            .collect();
+        let mut secrets = Vec::new();
+        for (name, value) in std::env::vars_os().filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?))) {{
+            if secret_names::name_looks_secret(&name) {{
+                secrets.push(value.clone());
+            }}
+            secrets.extend(address_credentials::address_credentials(&value, &secret_names::name_looks_secret));
+        }}
+        secrets.retain(|secret| secret.chars().count() >= secret_names::MIN_SECRET_LEN);
         secrets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         secrets.dedup();
         secrets
@@ -448,6 +455,16 @@ mod library_error {{
 #[allow(dead_code)]
 mod secret_names {{
 {secret_names_source}
+}}
+
+#[allow(dead_code)]
+mod address_credentials {{
+{address_credentials_source}
+}}
+
+#[allow(dead_code)]
+mod url_component {{
+{url_component_source}
 }}
 
 use axum::extract::State;
