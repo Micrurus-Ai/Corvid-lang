@@ -149,7 +149,7 @@ pub fn page(ctx: &AuthContext, next: Option<&str>, host: Option<&str>, origin: O
     let Some(dev) = ctx.dev_sign_in.as_ref().filter(|_| addressed_here(host, origin)) else {
         return not_served();
     };
-    let kept = escaped(&kept_where(dev.store.as_deref()));
+    let kept = escaped(&kept_where(dev.kept_after_stop()));
     let mut roles: Vec<&String> = ctx.role_permissions.keys().collect();
     roles.sort();
     let mut role_rows = String::new();

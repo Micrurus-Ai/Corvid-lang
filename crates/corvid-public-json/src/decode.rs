@@ -269,13 +269,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
     fn decode_value(&mut self, json: &J, expected: &Type, path: &mut String) -> Result<B::Value, JsonDecodeError> {
         match expected {
             Type::Int => match json {
-                J::Number(n) => match n.as_i64() {
-                    Some(i) => Ok(self.builder.int(i)),
-                    // Read from the number's text as it was sent, never
-                    // from the float it was read into, which may be
-                    // another number (`1e-500` reads as `0.0`).
-                    None => int_from_text(path, &crate::sent_json::number_as_sent(json).unwrap_or_else(|| n.to_string())).map(|i| self.builder.int(i)),
-                },
+                J::Number(n) => int_of(path, json, n).map(|i| self.builder.int(i)),
                 other => Err(mismatch(path, "Int", other)),
             },
             Type::Float => match json {
@@ -887,7 +881,16 @@ fn rule_refuses(path: &str, ty: &Type, refinement: &corvid_ast::Refinement, raw:
         // sent as `null` or left out, always passes (`Type::ruled`).
         (Type::Option(_), J::Null) => None,
         (option @ Type::Option(_), raw) => rule_refuses(path, option.ruled(), refinement, raw),
-        (Type::Int, J::Number(n)) => n.as_i64().is_some_and(|i| !refinement.admits_int(i)).then(|| refused(Measured::Number, raw.to_string())),
+        // Read as the decoder reads it ([`int_of`]), so the rule measures
+        // the number the handler is given: `-0`, which a `Value` holds as
+        // the float `-0.0`, is the whole number 0. A number that is no
+        // `Int` was refused before this, by the type; one that reaches
+        // here all the same is refused as the type refuses it, never
+        // passed unmeasured.
+        (Type::Int, J::Number(n)) => match int_of(path, raw, n) {
+            Ok(i) => (!refinement.admits_int(i)).then(|| refused(Measured::Number, crate::sent_json::number_as_written(raw))),
+            Err(not_an_int) => Some(not_an_int),
+        },
         (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| refused(Measured::Characters, raw.to_string())),
         // A `Decimal` arrives as its text, and is compared by the digits
         // of that text, never through a float. Text that is no decimal
@@ -937,6 +940,20 @@ fn untainted(mut ty: &Type) -> &Type {
 /// Whether `ir_type` is a choice whose options all carry no data.
 pub fn is_plain_choice(ir_type: &IrType) -> bool {
     !ir_type.variants.is_empty() && ir_type.variants.iter().all(|variant| variant.fields.is_empty())
+}
+
+/// The `Int` the JSON number `n`, read as `json`, is, or its refusal: the
+/// one reading of a whole number from JSON, which the decoder builds the
+/// value from and a rule measures, so a rule is never held on another
+/// number than the one a handler is given. A number a `Value` does not
+/// hold as a 64-bit integer is read from its text as it was sent, never
+/// from the float it was read into, which may be another number (`1e-500`
+/// reads as `0.0`) or the same one held another way (`-0` as `-0.0`).
+fn int_of(path: &str, json: &J, n: &serde_json::Number) -> Result<i64, JsonDecodeError> {
+    match n.as_i64() {
+        Some(i) => Ok(i),
+        None => int_from_text(path, &crate::sent_json::number_as_written(json)),
+    }
 }
 
 /// The `Int` a JSON number written as `text` is, or its refusal, which

@@ -736,10 +736,8 @@ fn check_dev_sign_in(table: &RouteTable) -> ! {
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
         let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
-        // A server that keeps nothing removes its directory when it stops,
-        // so what the page makes ends with it, as if kept in memory.
-        let store = ctx.dev_sign_in.as_ref().and_then(|dev| dev.store.clone()).filter(|_| !crate::data_dir::keeps_nothing());
-        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), store.as_deref()));
+        let kept = ctx.dev_sign_in.as_ref().and_then(|dev| dev.kept_after_stop());
+        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), kept));
     }
     super::process_end::end_process(0)
 }

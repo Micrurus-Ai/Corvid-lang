@@ -1040,13 +1040,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
         }
         IrExprKind::Match { scrutinee, arms } => {
             let subject = context.type_name(&scrutinee.ty);
-            Err(NotNativeReason::UnsupportedMatch {
-                why: corvid_codegen_cl::result_match::why_not_native(&scrutinee.ty, &subject, arms).unwrap_or_else(|| {
-                    // The patterns and arms are ones native code runs; the
-                    // value matched on is what it does not lay out.
-                    format!("a `match` on `{subject}`, a value native code does not lay out yet")
-                }),
-            })
+            Err(NotNativeReason::UnsupportedMatch { why: corvid_codegen_cl::result_match::match_refusal(&scrutinee.ty, &subject, arms) })
         }
         // A lambda is native when its type is one native code passes and
         // its body is one the code generator lowers: both are the code
