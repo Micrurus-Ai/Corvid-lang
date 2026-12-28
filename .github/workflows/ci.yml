@@ -933,9 +933,20 @@ jobs:
       # The pages Corvid generates, at a phone's width and a desk's: no
       # page scrolls sideways, every page says its viewport, a row's button
       # is named for its row, a sent form says so in a live region, Approve
-      # and Deny look like buttons, and a corrected field loses its mark.
+      # and Deny look like buttons, and a corrected field loses its mark. A
+      # word longer than the window (the path the development sign-in
+      # names, a token on a page) is wrapped and widens no page.
       - name: Generated pages on a phone and with a screen reader
         run: python3 scripts/verify_generated_pages_on_a_phone_and_with_a_screen_reader.py --cli target/debug/corvid --channel chromium
+
+      # Corvid's look, drawn in a real browser from the stylesheet alone:
+      # text and focus are readable in light and dark, a button is drawn
+      # as a button, and a word longer than the window is wrapped wherever
+      # the look draws text, so it never makes a page scroll sideways. It
+      # ran in no workflow but one a person starts; it runs here so a
+      # change to the look is held on every pull request.
+      - name: Corvid's look in a browser
+        run: python3 scripts/verify_page_look.py --channel chromium
 
       # A form's own check, before it is sent, says the sentence the server
       # would answer, in a real browser on `corvid serve` and on a built
