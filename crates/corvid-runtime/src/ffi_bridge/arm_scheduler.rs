@@ -50,9 +50,10 @@ use std::sync::Arc;
 
 /// The size of each arm's stack. It is reserved as virtual memory, with a
 /// guard page below it, so an arm that recurses too deep stops the program
-/// loudly instead of writing into another arm's stack. Eight megabytes is
-/// the main thread's own stack on Linux.
-pub const ARM_STACK_BYTES: usize = 8 * 1024 * 1024;
+/// loudly instead of writing into another arm's stack. It is the stack the
+/// runtime's own work is done on (`work_stack`), so an arm has what a
+/// program outside a `parallel:` block has.
+pub const ARM_STACK_BYTES: usize = super::work_stack::WORK_STACK_BYTES;
 
 /// The answer to the wait an arm suspended on, type-erased for the trip
 /// through the scheduler. The first resume of an arm carries `()`.
@@ -140,7 +141,11 @@ fn not_called(what: &str, cause: Option<crate::parallel_group::StopCause>) -> St
 pub fn wait<'a, T: 'static>(handle: &tokio::runtime::Handle, future: impl Future<Output = T> + 'a) -> T {
     let current = CURRENT.with(Cell::get);
     if current.is_null() {
-        return handle.block_on(future);
+        // Boxed first, so what is carried to the work stack is a pointer
+        // and not the whole future, which can be larger than a small
+        // caller's stack.
+        let future = Box::pin(future);
+        return super::work_stack::on_work_stack(move || handle.block_on(future));
     }
     // SAFETY: `CURRENT` holds the yielder of the arm running now, set by
     // `resume` for exactly as long as that arm runs; the arm is running,
