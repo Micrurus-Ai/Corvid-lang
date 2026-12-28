@@ -409,8 +409,13 @@ pub(super) fn ended_state<E>(outcome: &Result<Value, E>) -> RunState {
     }
 }
 
+/// A run's answers are one caller's whether or not the caller is signed
+/// in: an action anyone may call gives its receipt to whoever called it.
+/// The rule every answer follows (`super::answer_headers`) covers a
+/// signed-in caller; this marks the rest, as a built server marks its
+/// run receipts.
 pub(super) fn private(headers: &mut HeaderMap) {
-    headers.insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static("private, no-store"));
+    headers.insert(header::CACHE_CONTROL, axum::http::HeaderValue::from_static(corvid_runtime::answer_headers::PRIVATE));
 }
 
 fn refusal(status: StatusCode, error: &str, detail: String) -> Response {
