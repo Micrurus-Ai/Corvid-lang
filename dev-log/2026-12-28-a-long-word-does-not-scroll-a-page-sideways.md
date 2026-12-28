@@ -45,6 +45,8 @@ In Chromium (headless, Playwright 1.66) on Linux under WSL, with `corvid` and th
 - `scripts/verify_page_look.py`, which now draws the long word in 33 shapes the look styles, at 320, 375 and 1280 px. Against the stylesheet on `main`: 30 of the 33 are wider than the window at each width (all but `pre`, a table's cell and what a field holds), and the refused one-field form fails. Against this branch: passes.
 - A page of ordinary words is drawn the same: the look's own sample page and a second page of tables, tags, rows, cards, a side panel and forms were drawn with the old stylesheet and the new at 320, 375, 768 and 1280 px, and every element's box and every pixel was the same. This comparison was run by hand and is not a check in the repository.
 - `cargo test -p corvid-cli --test pages_look_good_by_default --test keep_the_look_change_a_colour`, and `corvid-runtime`'s `page_look` and `sign_in` unit tests.
+- The other browser checks of pages with the look, with the same `corvid`: `verify_project_board.py`, `verify_refused_form_in_a_browser.py`, `verify_form_check_says_the_rules_words.py`, `verify_live_page_optional_fields.py`, `verify_dev_sign_in_page.py` and `verify_trip_calendar.py` all pass.
+- `verify_storefront.py` did not run: it stops before a page is drawn, because the program it writes has no `traces:` line (`E0723`). It runs in no workflow and has fallen behind the language. Reported, not fixed here.
 
 ## Not tested
 
