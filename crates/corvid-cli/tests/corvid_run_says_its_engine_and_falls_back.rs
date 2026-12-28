@@ -7,31 +7,14 @@
 //! `--target native` still refuses. `--show-engine` says which engine ran,
 //! and `corvid check --native` lists what native code cannot run
 //! (readiness 651).
+//!
+//! No program is known on which the check and code generation disagree
+//! any more (the last, a text matched inside `Some(...)` on a grounded
+//! value, builds since readiness 728), so the fallback's words are held by
+//! `run_engine`'s own tests, without a program.
 
 use std::path::Path;
 use std::process::{Command, Output};
-
-/// A program the check before a build passes and code generation refuses:
-/// a text matched inside `Some(...)` on an `Option` of a grounded value.
-/// The stand-in model answers the prompt, so it runs with no key.
-/// If this test fails because native code now builds it, or because the
-/// check now refuses it, the two agree on it: put another program they
-/// disagree on here, or, when there is none, remove the cases that need
-/// one. `run_engine`'s own tests hold the words without a program.
-const THE_CHECK_PASSES_AND_CODE_GENERATION_REFUSES: &str = r#"effect cited:
-    data: grounded
-
-prompt summarize() -> String uses cited:
-    "Summarize the report"
-
-agent main() -> Int:
-    summary = summarize()
-    kept = Some(summary)
-    return match kept:
-        Some("short") -> 1
-        Some(other) -> 2
-        None -> 3
-"#;
 
 const RUNS_AS_NATIVE_CODE: &str = "agent main() -> Int:\n    return 6 * 7\n";
 
@@ -69,36 +52,6 @@ fn said(output: &Output) -> String {
 
 fn printed(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
-}
-
-const REFUSAL: &str = "this pattern requires the interpreter (line 11)";
-const REPORT: &str = "`corvid check --native` did not list this, which is a bug in Corvid and not in your program; please report it at https://github.com/Micrurus-Ai/Corvid-lang/issues";
-
-#[test]
-fn a_program_code_generation_refuses_late_runs_on_the_interpreter_and_says_so() {
-    let dir = project(THE_CHECK_PASSES_AND_CODE_GENERATION_REFUSES);
-    let interpreted = corvid(dir.path(), &["run", "main.cor", "--target", "interp"]);
-    assert_eq!((interpreted.status.code(), printed(&interpreted).as_str()), (Some(0), "1"), "the interpreter runs it: {}", said(&interpreted));
-
-    let plain = corvid(dir.path(), &["run", "main.cor"]);
-    assert_eq!((plain.status.code(), printed(&plain).as_str()), (Some(0), "1"), "plain `corvid run` gives the interpreter's answer: {}", said(&plain));
-    let line = format!("↻ running via interpreter: native code could not build this program: {REFUSAL}. {REPORT}");
-    assert_eq!(said(&plain).lines().filter(|said| said.contains("could not build")).collect::<Vec<_>>(), [line.as_str()], "{}", said(&plain));
-
-    // With the engine asked for, it never says native code ran.
-    let shown = corvid(dir.path(), &["run", "main.cor", "--show-engine"]);
-    assert_eq!(shown.status.code(), Some(0), "{}", said(&shown));
-    assert!(said(&shown).contains(&line) && !said(&shown).contains("running as native code"), "{}", said(&shown));
-}
-
-#[test]
-fn asked_for_native_code_the_same_program_is_refused_and_nothing_runs() {
-    let dir = project(THE_CHECK_PASSES_AND_CODE_GENERATION_REFUSES);
-    let native = corvid(dir.path(), &["run", "main.cor", "--target", "native"]);
-    assert_eq!((native.status.code(), printed(&native).as_str()), (Some(1), ""), "{}", said(&native));
-    let line = format!("error: `--target=native` refused: {REFUSAL}. Run without `--target` to fall back to the interpreter. {REPORT}");
-    assert!(said(&native).lines().any(|said| said == line), "{}", said(&native));
-    assert!(!said(&native).contains("running via interpreter"), "{}", said(&native));
 }
 
 #[test]
