@@ -27,7 +27,7 @@ On macOS, one run each:
 - `cargo test -p corvid-cli --test a_stopped_server_finishes_its_requests`: 2 passed. `a_request_past_the_deadline_is_ended_alike_on_both_servers` now asserts `from_built == from_serve`: the same answer, words, exit status, record at the stop and record after a restart. Before this change the built server's record was held at `pending` there, so the old code fails the new assertion.
 - `cargo test -p corvid-cli --test a_request_that_never_answered_is_recorded_as_stopped`: 3 passed. `a_call_cut_off_by_a_killed_server_reads_as_stopped_once_a_server_starts` runs on `corvid serve` and on a built server, each killed mid-call with `SIGKILL`, and both read the call and an earlier release's pending call as stopped after a restart.
 - `cargo test -p corvid-driver server_start_render`: the generated module's names come from the runtime.
-- The built-server test files that touch records, approvals, receipts or stops: see the pull request for the count.
+- The 75 built-server test files that touch records, approvals, receipts, traces or stops, run together with `--no-fail-fast`: 196 passed and 1 failed on the first full run, `a_refused_caller_leaves_the_same_trace_on_both_servers` (below). After the fix it passes, and so do `a_built_server_keeps_python_warm` 3, `a_run_receipt_is_given_alike_on_both_servers` 1 and `a_runs_progress_is_followed_alike_on_both_servers` 1. `a_built_program_carries_its_own_python` reported 2 passed in no time, so it likely skipped its Python part on this machine.
 
 ## Not tested
 
@@ -37,6 +37,9 @@ On macOS, one run each:
 - `scripts/both_engines.py` and the full workspace.
 
 ## Found on the way
+
+- **A built server ran its handlers before it checked them.** The first wide run failed `a_built_server_without_its_handlers_names_where_it_looked`: with the handlers moved, the new runner failed to start before the server could say where it looked. The check that the handlers are there, and are the ones the server was built with, ran inside the server after the private directory's runner and the Python host had already been started from that file, so a replaced file was run before it was refused. It now runs first in `main`. Its own commit.
+- **A runner that lives as long as its server left a trace meanwhile.** `a_refused_caller_leaves_the_same_trace_on_both_servers` found the new runner's trace in the traces directory: a runner that is not a run removed its trace only at its end, which for a runner living as long as the server comes a moment after the server has gone, or never if it is killed. The runner holding the start, the Python host and the run checker now remove it as they start (`state::not_a_run_from_now`). Its own commit.
 
 - 720: the lock is held by a runner, so a killed parent lets go a moment late (above).
 - 426, still open: a caller that leaves a plain action on a built server lets the call run on. That is the next piece.
