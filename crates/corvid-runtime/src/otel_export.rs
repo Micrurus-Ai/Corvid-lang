@@ -75,7 +75,10 @@ pub struct OtelExportReport {
 pub enum OtelExportError {
     InvalidLineage(Vec<String>),
     InvalidHeader(String),
-    Http(reqwest::Error),
+    /// The request could not be sent or its answer read: the library's
+    /// error as `library_error::message` gives it, without the address,
+    /// which can carry credentials.
+    Http(String),
     CollectorRejected {
         signal: &'static str,
         status: u16,
@@ -105,10 +108,11 @@ impl std::fmt::Display for OtelExportError {
 
 impl std::error::Error for OtelExportError {}
 
-impl From<reqwest::Error> for OtelExportError {
-    fn from(value: reqwest::Error) -> Self {
-        Self::Http(value)
-    }
+/// A request that could not be sent, or a client that could not be made.
+/// The address is taken out before the error becomes text: a collector's
+/// address can carry a credential in its path, which no rule can find.
+fn http_failure(error: reqwest::Error) -> OtelExportError {
+    OtelExportError::Http(crate::library_error::message(&error.without_url()))
 }
 
 #[derive(Debug, Clone)]
@@ -125,7 +129,8 @@ impl OtelHttpExporter {
             .client_builder()
             .timeout(Duration::from_millis(config.timeout_ms))
             .connect_timeout(Duration::from_millis(config.connect_timeout_ms.min(config.timeout_ms)))
-            .build()?;
+            .build()
+            .map_err(http_failure)?;
         Ok(Self { config, client })
     }
 
@@ -186,7 +191,8 @@ impl OtelHttpExporter {
             .headers(headers)
             .json(payload)
             .send()
-            .await?;
+            .await
+            .map_err(http_failure)?;
         let status = response.status();
         if status.is_success() {
             return Ok(status.as_u16());

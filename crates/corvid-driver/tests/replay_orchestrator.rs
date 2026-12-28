@@ -464,6 +464,7 @@ fn differential_replay_answers_from_the_projects_recorded_answers_as_corvid_run_
             .approver(Arc::new(ProgrammaticApprover::always_yes()))
             .trace_to(&trace_dir),
         recorded_answers,
+        &corvid_runtime::test_switches::Honoured::none(),
     )
     .build();
     let ir = compile_to_ir(SRC).expect("source compiles");

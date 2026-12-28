@@ -4,11 +4,10 @@
 //! A provider may take its key in the address (Gemini's `?key=`), and an
 //! address a developer writes (an OpenAI-compatible server, `OLLAMA_BASE_URL`,
 //! an MCP server's `url`) may carry a token in its query or a password
-//! before its host. reqwest puts the whole address in every error it
-//! makes, and those errors become messages a person reads, a log line and
-//! a trace's recorded failure. Every model, embedding, speech, image,
-//! transcription and MCP error passes through here first, so the one rule
-//! is kept in one place.
+//! before its host. These are the forms for an address the runtime holds
+//! as an address. An address inside a library's error is stripped by the
+//! one function that makes such an error into text,
+//! [`crate::library_error::message`], under the same rule.
 
 /// `url` without its query, fragment, user name or password.
 pub(crate) fn address_without_secrets(url: &reqwest::Url) -> reqwest::Url {
@@ -18,15 +17,6 @@ pub(crate) fn address_without_secrets(url: &reqwest::Url) -> reqwest::Url {
     let _ = url.set_username("");
     let _ = url.set_password(None);
     url
-}
-
-/// `error` with the address it names stripped as
-/// [`address_without_secrets`] strips it, ready to print.
-pub(crate) fn redacted(error: reqwest::Error) -> reqwest::Error {
-    match error.url().map(address_without_secrets) {
-        Some(url) => error.with_url(url),
-        None => error,
-    }
 }
 
 /// An address written as text (a configured base address), stripped the

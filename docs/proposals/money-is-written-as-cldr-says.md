@@ -1,6 +1,6 @@
 # Money is written as CLDR says
 
-**Status:** decided, being built. For readiness items 765, 767, 769, 771, 773, 775 and 777 (being filed in #1508). No grammar changes. What was decided after the proposal was read is under [Decisions](#decisions).
+**Status:** built on 2026-12-28, on the interpreter and in native code, which call the one formatter. For readiness items 765, 767, 769, 771, 773, 775 and 777. No grammar changes. What was decided after the proposal was read is under [Decisions](#decisions), and what building it changed is under [Amendments made while building](#amendments-made-while-building). The numbers in "What the fixtures say" are those of the six-currency reference the proposal was written from; the full ones are in the [dev-log entry](../../dev-log/2026-12-28-money-is-written-from-cldrs-own-data.md).
 
 **Owner's approval:** not needed. The work corrects text the reference already promises and stops no program compiling. The alternative of refusing wrong pairs at compile time would have needed it, and more: see [Stability](#stability).
 
@@ -166,3 +166,12 @@ Read against `docs/stability.md`:
 - Formatting a plain number by locale. No such method exists today.
 - Parsing money that a person typed.
 - A `Result` from `format_currency`. It would break every caller.
+
+## Amendments made while building
+
+- **Six languages ICU4C has no data for are written, not refused.** The floor was for locales refused before. `ady`, `cop`, `kbd`, `kek`, `lld` and `quc` were accepted before, so refusing them would have stopped a program that compiled. They are written from CLDR's data, and the reference page says nothing else checks them.
+- **Two kinds of tag stopped compiling**, both written wrongly before: `-u-nu-arab` or `-u-nu-arabext` on a locale with no marks of its own for those digits, and `-u-nu-` with a numbering system that is not ten digits. The release record has them under "What stopped compiling". This is the one place the work goes past "stops no program compiling".
+- **`en-US-POSIX` is still written as `en-US`.** `cldr-json` leaves that locale out. It is the one wrong result left, and it is listed.
+- **Corvid differs from ICU4C in 528 values on purpose**, where ICU4C does not write what CLDR's files say: `bal-Latn`, the convertible mark in `sr-Cyrl-ME` and the escudo in `pt-CV`.
+- **A pattern CLDR gives one currency brings the marks of the locale that gives it**, as ICU4C does: `en-DE` writes the euro `€1,234,567.50`.
+- **The table is 166 KB and the reference 653 KB.** The reference is stored by shape, as proposed.

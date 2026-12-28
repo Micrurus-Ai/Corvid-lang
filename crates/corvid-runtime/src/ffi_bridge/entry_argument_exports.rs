@@ -33,7 +33,7 @@ fn arguments(table: &CorvidString) -> Arguments {
 }
 
 fn refuse(sentence: String) -> ! {
-    eprintln!("{OPENING}{sentence}");
+    say!("{OPENING}{sentence}");
     super::process_end::end_process(REFUSED_STATUS)
 }
 

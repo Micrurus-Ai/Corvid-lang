@@ -13,6 +13,7 @@ pub mod float_arith;
 pub mod int_arith;
 pub mod model_capability;
 mod model_methods;
+pub mod image_ceiling;
 pub mod model_price;
 pub mod prompt_template;
 pub mod media_formats;
@@ -32,6 +33,7 @@ pub use int_arith::{checked_int_arith, IntArithFault};
 /// apart; defined beside the trace that records them.
 pub use corvid_trace_schema::FailureKind;
 pub use model_capability::*;
+pub use image_ceiling::{image_token_ceiling, largest_image_token_ceiling};
 pub use model_price::*;
 pub use media_formats::*;
 pub use replay_expr::*;

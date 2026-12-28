@@ -268,7 +268,8 @@ pub unsafe extern "C" fn corvid_prompt_rollout_variant(
 
 /// Select the model for one call of a prompt with a `requires:` or an
 /// `output_format:` and no route, as the interpreter selects it: the
-/// cheapest model that qualifies, recorded as `ModelSelected`. An empty
+/// cheapest model that qualifies, each counting the prompt's `images` at
+/// its own ceiling, recorded as `ModelSelected`. An empty
 /// requirement is none. Answers the model's name, which the caller owns;
 /// a selection that cannot be made stops the program with the reason, or
 /// is held for a library's host, and answers an empty name.
@@ -282,6 +283,7 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
     output_format: CorvidString,
     rendered: CorvidString,
     prompt_max_tokens: i64,
+    images: i64,
 ) -> CorvidString {
     let prompt_name = unsafe { borrow_corvid_string(&prompt_name) };
     let capability = unsafe { borrow_corvid_string(&capability) };
@@ -294,7 +296,7 @@ pub unsafe extern "C" fn corvid_prompt_select_by_requirements(
         prompt_name,
         capability,
         output_format,
-        crate::estimate_tokens(rendered),
+        crate::PromptSize::new(crate::estimate_tokens(rendered), u64::try_from(images).unwrap_or(0)),
         completion,
     );
     match selected {
@@ -504,6 +506,8 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         }
         images
     };
+    // What a route's model is estimated at counts each image at its ceiling.
+    let image_count = images.len() as u64;
     let conversation = unsafe {
         super::prompt_conversation::conversation_of(&prompt_name, &message_roles, message_count, messages_ptr, history_arg, &llm_args, &rendered, images)
     };
@@ -584,7 +588,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             &prompt_name,
             &model,
             (!required_output_format.is_empty()).then_some(required_output_format),
-            crate::estimate_tokens(&rendered),
+            crate::PromptSize::new(crate::estimate_tokens(&rendered), image_count),
             completion,
             arm,
             None,
@@ -623,7 +627,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             &prompt_name,
             &model,
             (!required_output_format.is_empty()).then_some(required_output_format),
-            crate::estimate_tokens(&rendered),
+            crate::PromptSize::new(crate::estimate_tokens(&rendered), image_count),
             completion,
             None,
             Some(stage_index),

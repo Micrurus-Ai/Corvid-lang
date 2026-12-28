@@ -1,6 +1,8 @@
 //! The number methods a built program calls into the runtime for, by
 //! [`crate::number_methods`], what the interpreter computes and says.
 
+use super::stop_place::StopPlace;
+
 #[no_mangle]
 pub extern "C" fn corvid_float_min(left: f64, right: f64) -> f64 {
     crate::number_methods::float_min(left, right)
@@ -26,16 +28,17 @@ pub extern "C" fn corvid_float_rem(dividend: f64, divisor: f64) -> f64 {
 /// the slot next, so the failure is held for the host instead (library
 /// failures LF-3), as an overflowing `Int` operation's is.
 #[no_mangle]
-pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, line: i64, held: i64) {
+pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, place: i64, held: i64) {
+    let place = unsafe { StopPlace::at(place) };
     let Some(op) = corvid_ast::float_arith::op_of_code(op) else {
-        failed(format!("Float arithmetic failed (operator {op})"), line)
+        place.stop_arithmetic(&format!("Float arithmetic failed (operator {op})"))
     };
     let sentence = corvid_ast::FloatArithFault::of(op, left, right).sentence(op, left, right);
     if held == 1 {
-        super::outage::hold_arithmetic_failure(&sentence, line);
+        super::outage::hold_arithmetic_failure(&sentence, place);
         return;
     }
-    failed(sentence, line)
+    place.stop_arithmetic(&sentence)
 }
 
 /// A `Float` in a built program that `to_int_truncated()`, `floor()`,
@@ -45,43 +48,48 @@ pub extern "C" fn corvid_float_arith_failed(op: i64, left: f64, right: f64, line
 /// and stop. When `held` is 1 the conversion was hoisted in a library and
 /// the failure is held for the host instead, as an arithmetic failure is.
 #[no_mangle]
-pub extern "C" fn corvid_float_to_int_failed(method: i64, value: f64, line: i64, held: i64) {
+pub extern "C" fn corvid_float_to_int_failed(method: i64, value: f64, place: i64, held: i64) {
     use crate::number_methods::{float_to_int_failure, FloatToInt};
+    let place = unsafe { StopPlace::at(place) };
     let Some(method) = FloatToInt::of_code(method) else {
-        failed(format!("a Float cannot become an Int (method {method})"), line)
+        place.stop_arithmetic(&format!("a Float cannot become an Int (method {method})"))
     };
     let sentence = float_to_int_failure(method, value);
     if held == 1 {
-        super::outage::hold_arithmetic_failure(&sentence, line);
+        super::outage::hold_arithmetic_failure(&sentence, place);
         return;
     }
-    failed(sentence, line)
+    place.stop_arithmetic(&sentence)
 }
 
 /// A tree of `Float` arithmetic in a built program, tested once at its
 /// root, had an answer that is not a finite number. `program` is the tree
 /// in the order it runs, written `l<n>` for its `n`th leaf (read from
-/// `leaves`) and `<operator>:<line>` for an operation; it is worked out
-/// again here with the interpreter's arithmetic, and the run stops with
-/// the sentence for the first operation that fails, as it would have had
-/// each been tested where it was made. The code generator writes the
-/// program and the leaves from the same tree.
+/// `leaves`) and `<operator>:<n>` for an operation, whose place is the
+/// `n`th of `places` (a [`StopPlace`] record's address, or 0); it is
+/// worked out again here with the interpreter's arithmetic, and the run
+/// stops with the sentence for the first operation that fails, at its
+/// place, as it would have had each been tested where it was made. The
+/// code generator writes the program, the leaves and the places from the
+/// same tree.
 ///
 /// # Safety
-/// `program` must be a live Corvid string, and `leaves` must point at
-/// `count` `f64`s.
+/// `program` must be a live Corvid string, `leaves` must point at `count`
+/// `f64`s, and `places` at one `i64` for each operation.
 #[no_mangle]
-pub unsafe extern "C" fn corvid_float_tree_failed(program: crate::abi::CorvidString, leaves: *const f64, count: i64) {
+pub unsafe extern "C" fn corvid_float_tree_failed(program: crate::abi::CorvidString, leaves: *const f64, count: i64, places: *const i64) {
     let program = unsafe { super::strings::read_corvid_string(program) };
     let leaves = unsafe { std::slice::from_raw_parts(leaves, usize::try_from(count).unwrap_or(0)) };
-    if let Some((sentence, line)) = first_float_fault(&program, leaves) {
-        failed(sentence, line)
+    if let Some((sentence, operation)) = first_float_fault(&program, leaves) {
+        let place = if places.is_null() || operation < 0 { 0 } else { unsafe { *places.add(operation as usize) } };
+        unsafe { StopPlace::at(place) }.stop_arithmetic(&sentence)
     }
 }
 
-/// The sentence and line of the first operation of `program` (as
+/// The sentence of the first operation of `program` (as
 /// [`corvid_float_tree_failed`] reads it) whose answer is not a finite
-/// number, or `None` when none fails.
+/// number, with the number written after its operator, or `None` when
+/// none fails.
 fn first_float_fault(program: &str, leaves: &[f64]) -> Option<(String, i64)> {
     let mut stack: Vec<f64> = Vec::new();
     for token in program.split_whitespace() {
@@ -97,7 +105,7 @@ fn first_float_fault(program: &str, leaves: &[f64]) -> Option<(String, i64)> {
         let left = stack.pop()?;
         match corvid_ast::checked_float_arith(op, left, right)? {
             Ok(answer) => stack.push(answer),
-            Err(fault) => return Some((fault.sentence(op, left, right), line.parse().unwrap_or(0))),
+            Err(fault) => return Some((fault.sentence(op, left, right), line.parse().unwrap_or(-1))),
         }
     }
     None
@@ -127,68 +135,58 @@ mod tree_tests {
 }
 
 /// What a number method that failed says in a built program: its sentence
-/// from [`crate::number_methods`], then the line, as an overflowing `+`
+/// from [`crate::number_methods`], at its place, as an overflowing `+`
 /// says it. Held for the host inside a library call that tests next
 /// (library failures LF-3c), when the call answers 0; a stop anywhere else.
-fn failed(sentence: String, line: i64) -> ! {
-    let message = if line > 0 { format!("{sentence}, at line {line}") } else { sentence };
-    super::native_scalar::runtime_trap(&message)
-}
-
-fn held(sentence: &str, line: i64) -> bool {
-    let message = if line > 0 { format!("{sentence}, at line {line}") } else { sentence.to_owned() };
-    super::outage::hold_arithmetic_error(&message, sentence)
+fn held(sentence: &str, place: &StopPlace) -> bool {
+    super::outage::hold_arithmetic_error(&place.with_line(sentence), sentence)
 }
 
 /// `range(start, end)`'s count, before the list is built: a range more
 /// than a list can hold stops the program with the sentence the
-/// interpreter gives (`crate::list_size`), then the line.
+/// interpreter gives (`crate::list_size`), at its place.
 #[no_mangle]
-pub extern "C" fn corvid_range_length(start: i64, end: i64, line: i64) -> i64 {
-    crate::list_size::range_length(start, end).unwrap_or_else(|sentence| failed(sentence, line))
+pub extern "C" fn corvid_range_length(start: i64, end: i64, place: i64) -> i64 {
+    crate::list_size::range_length(start, end).unwrap_or_else(|sentence| unsafe { StopPlace::at(place) }.stop_arithmetic(&sentence))
 }
 
 /// `range(start, end)` a list could hold but memory could not supply:
 /// called by `corvid_list_range` in the C runtime when the system refuses
 /// the list's memory, it stops the program with the interpreter's sentence
-/// (`crate::list_size::range_out_of_memory`), then the line.
+/// (`crate::list_size::range_out_of_memory`), which the interpreter says
+/// as it is, at its place.
 #[no_mangle]
-pub extern "C" fn corvid_range_out_of_memory(start: i64, end: i64, line: i64) {
-    failed(crate::list_size::range_out_of_memory(start, end), line)
+pub extern "C" fn corvid_range_out_of_memory(start: i64, end: i64, place: i64) {
+    let sentence = crate::list_size::range_out_of_memory(start, end);
+    unsafe { StopPlace::at(place) }.stop(&sentence, &sentence)
 }
 
-#[no_mangle]
-pub extern "C" fn corvid_int_abs(n: i64, line: i64) -> i64 {
-    match crate::number_methods::int_abs(n) {
+/// A number method's answer, or its failure held or stopped at `place`.
+fn answered<T: Default>(answer: Result<T, String>, place: i64) -> T {
+    let place = unsafe { StopPlace::at(place) };
+    match answer {
         Ok(answer) => answer,
-        Err(sentence) if held(&sentence, line) => 0,
-        Err(sentence) => failed(sentence, line),
+        Err(sentence) if held(&sentence, &place) => T::default(),
+        Err(sentence) => place.stop_arithmetic(&sentence),
     }
 }
 
 #[no_mangle]
-pub extern "C" fn corvid_int_pow(base: i64, exponent: i64, line: i64) -> i64 {
-    match crate::number_methods::int_pow(base, exponent) {
-        Ok(answer) => answer,
-        Err(sentence) if held(&sentence, line) => 0,
-        Err(sentence) => failed(sentence, line),
-    }
+pub extern "C" fn corvid_int_abs(n: i64, place: i64) -> i64 {
+    answered(crate::number_methods::int_abs(n), place)
 }
 
 #[no_mangle]
-pub extern "C" fn corvid_float_pow(base: f64, exponent: f64, line: i64) -> f64 {
-    match crate::number_methods::float_pow(base, exponent) {
-        Ok(answer) => answer,
-        Err(sentence) if held(&sentence, line) => 0.0,
-        Err(sentence) => failed(sentence, line),
-    }
+pub extern "C" fn corvid_int_pow(base: i64, exponent: i64, place: i64) -> i64 {
+    answered(crate::number_methods::int_pow(base, exponent), place)
 }
 
 #[no_mangle]
-pub extern "C" fn corvid_float_sqrt(x: f64, line: i64) -> f64 {
-    match crate::number_methods::float_sqrt(x) {
-        Ok(answer) => answer,
-        Err(sentence) if held(&sentence, line) => 0.0,
-        Err(sentence) => failed(sentence, line),
-    }
+pub extern "C" fn corvid_float_pow(base: f64, exponent: f64, place: i64) -> f64 {
+    answered(crate::number_methods::float_pow(base, exponent), place)
+}
+
+#[no_mangle]
+pub extern "C" fn corvid_float_sqrt(x: f64, place: i64) -> f64 {
+    answered(crate::number_methods::float_sqrt(x), place)
 }

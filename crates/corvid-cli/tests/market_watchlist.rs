@@ -254,7 +254,7 @@ fn a_script_a_typescript_program_and_an_assistant_share_one_running_app() {
         // Each uses the same two actions, and meets the same rule.
         assert!(ran(&mut script("Acme")).contains("Watching Acme above 122.8"));
         assert!(program("Globex").contains("Watching Globex above 42.2"));
-        assert!(program("Acme").contains("Acme is already on the list."), "the script's company, refused to the program");
+        assert_eq!(program("Acme").trim(), "Acme is already on the list.", "the script's company, refused to the program as the typed `Err`, not thrown");
         let again = script("Globex").output().unwrap();
         assert!(!again.status.success() && said(&again).contains("Globex is already on the list."), "{}", said(&again));
 

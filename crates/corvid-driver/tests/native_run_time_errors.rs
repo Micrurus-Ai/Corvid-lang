@@ -35,10 +35,7 @@ async fn a_compiled_program_names_the_cause_and_the_line() {
         let output = Command::new(&binary).arg(which.to_string()).output().unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "case {which} must stop: {}", String::from_utf8_lossy(&output.stdout));
-        assert!(
-            stderr.lines().any(|shown| shown == format!("corvid: runtime error: {cause}, at line {line}")),
-            "case {which}: expected `{cause}, at line {line}` in:\n{stderr}"
-        );
+        assert!(stops_at(&stderr, &format!("arithmetic error: {cause}"), line), "case {which}: expected `{cause}` at line {line} in:\n{stderr}");
         // The interpreter gives the same cause for the same input.
         let error = run_ir_with_runtime(&ir, None, vec![Value::Int(which)], &Runtime::builder().build()).await.expect_err("the interpreter stops too");
         assert!(error.to_string().contains(cause), "case {which}: interpreter said `{error}`, native said `{cause}`");
@@ -83,7 +80,7 @@ async fn a_range_too_large_to_hold_is_refused_alike_on_both_engines() {
     let output = Command::new(&binary).arg(end.to_string()).output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "the built program stops");
-    assert!(stderr.lines().any(|shown| shown == format!("corvid: runtime error: {sentence}, at line 3")), "{stderr}");
+    assert!(stops_at(&stderr, &format!("arithmetic error: {sentence}"), 3), "{stderr}");
     let error = interpreted(end).await.expect_err("the interpreter stops too");
     assert!(error.to_string().contains(&sentence), "the interpreter said `{error}`");
 }
@@ -111,7 +108,7 @@ async fn a_range_memory_cannot_supply_is_refused_alike_on_both_engines() {
     let output = Command::new(&binary).arg(end.to_string()).output().unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "the built program stops");
-    assert!(stderr.lines().any(|shown| shown == format!("corvid: runtime error: {sentence}, at line 3")), "{stderr}");
+    assert!(stops_at(&stderr, &sentence, 3), "{stderr}");
     let error = run_ir_with_runtime(&ir, None, vec![Value::Int(end)], &Runtime::builder().build())
         .await
         .expect_err("the interpreter stops too");
@@ -160,4 +157,11 @@ async fn a_loop_over_a_range_counts_without_a_list_on_both_engines() {
         let interpreted = run_ir_with_runtime(&ir, None, vec![Value::Int(which)], &Runtime::builder().build()).await.expect("the interpreter runs it");
         assert_eq!(interpreted, Value::Int(expected), "case {which}, interpreted");
     }
+}
+
+/// Whether `stderr` is a stop the interpreter's way: `error:` and `words`,
+/// then the place, naming line `line` of the program's file.
+fn stops_at(stderr: &str, words: &str, line: usize) -> bool {
+    let mut lines = stderr.lines().filter(|shown| !shown.starts_with('\u{21bb}'));
+    lines.next() == Some(&format!("error: {words}")) && lines.next().is_some_and(|place| place.trim_start().starts_with("--> ") && place.contains(&format!(":{line}:")))
 }

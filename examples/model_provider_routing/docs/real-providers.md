@@ -14,6 +14,8 @@ clean clone.
 - `real`: live provider mode. The app may call hosted or local providers only
   when `CORVID_RUN_REAL=1` and the provider-specific environment is present.
 
+`CORVID_TEST_MOCK_LLM` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../docs/book/15-testing.md#test-switches).
+
 ## Required Environment
 
 Real mode requires the global opt-in:

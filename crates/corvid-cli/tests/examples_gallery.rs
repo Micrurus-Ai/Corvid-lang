@@ -70,7 +70,7 @@ fn get(port: u16, path: &str) -> String {
 fn the_expense_tracker_numbers_its_rows_and_adds_money_exactly() {
     let dir = project("expense_tracker");
     let mut command = corvid(dir.path());
-    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    command.args(["serve", "--for-tests", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 
     let empty = get(port, "/");
@@ -105,7 +105,7 @@ fn the_expense_tracker_numbers_its_rows_and_adds_money_exactly() {
 fn the_reading_list_summarises_a_recorded_book_and_keeps_one_it_cannot() {
     let dir = project("reading_summaries");
     let mut command = corvid(dir.path());
-    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    command.args(["serve", "--for-tests", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 
     let recorded = post_form(port, "/books", "title=Dune&author=Frank+Herbert");
@@ -133,7 +133,7 @@ fn the_reading_list_summarises_a_recorded_book_and_keeps_one_it_cannot() {
 fn the_booking_page_refuses_a_clash_however_the_time_is_written() {
     let dir = project("room_bookings");
     let mut command = corvid(dir.path());
-    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    command.args(["serve", "--for-tests", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 
     let book = |starts: &str, who: &str| post_form(port, "/book", &format!("room=Blue+room&starts={}&who={who}", starts.replace('+', "%2B").replace(':', "%3A")));
@@ -167,7 +167,7 @@ fn the_notes_answer_with_the_note_they_came_from() {
     // A stand-in for a live model that answers by quoting the note.
     let mut command = corvid(dir.path());
     command
-        .args(["serve", "--listen", "127.0.0.1:0"])
+        .args(["serve", "--for-tests", "--listen", "127.0.0.1:0"])
         .env("CORVID_ANSWERS", "live")
         .env("CORVID_MODEL", "stand-in-model")
         .env("CORVID_TEST_MOCK_LLM", "1")
@@ -196,7 +196,7 @@ fn the_notes_answer_with_the_note_they_came_from() {
 fn the_text_api_computes_its_statistics_through_a_python_library() {
     let dir = project("text_statistics");
     let mut command = corvid(dir.path());
-    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    command.args(["serve", "--for-tests", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 
     let empty = serve_support::request(port, "GET", "/stats", "", &[]).expect("answers").2;
@@ -227,7 +227,7 @@ fn the_text_api_computes_its_statistics_through_a_python_library() {
 fn the_notes_answer_from_a_recorded_answer_with_no_key() {
     let dir = project("notes_with_answers");
     let mut command = corvid(dir.path());
-    command.args(["serve", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
+    command.args(["serve", "--for-tests", "--listen", "127.0.0.1:0"]).stderr(Stdio::null());
     let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
 
     let kept = post_form(port, "/notes", "text=The+dentist+appointment+is+on+Tuesday+at+3pm.");

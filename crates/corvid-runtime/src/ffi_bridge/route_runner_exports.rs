@@ -415,7 +415,7 @@ pub(super) fn serving() -> bool {
 }
 
 pub(super) fn stop(message: String) -> ! {
-    eprintln!("corvid: {message}");
+    say!("corvid: {message}");
     super::process_end::end_process(1)
 }
 
@@ -731,7 +731,7 @@ fn check_dev_sign_in(table: &RouteTable) -> ! {
     let env = |key: &str| std::env::var(key).ok();
     let listen = env("CORVID_DEV_SIGN_IN_LISTEN").unwrap_or_default();
     if let Some(reason) = crate::sign_in::dev::refusal(&listen, env("CORVID_PUBLIC_URL").as_deref()) {
-        eprintln!("{reason}");
+        say!("{reason}");
         super::process_end::end_process(1)
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
@@ -766,7 +766,7 @@ fn check_sign_in(table: &RouteTable) -> ! {
     }
     if !unset.is_empty() {
         for (name, what) in unset {
-            eprintln!("{}", crate::sign_in::provider::setting_not_set(&name, &what));
+            say!("{}", crate::sign_in::provider::setting_not_set(&name, &what));
         }
         super::process_end::end_process(1)
     }
@@ -777,7 +777,7 @@ fn check_sign_in(table: &RouteTable) -> ! {
             let listen = env(crate::sign_in::plain_http_here::SERVER_LISTEN_ENV).unwrap_or_default();
             let public_url = env(crate::sign_in::public_address::PUBLIC_URL_ENV);
             if let Some(reason) = crate::sign_in::public_address::refusal(!ctx.providers.is_empty(), &listen, public_url.as_deref()) {
-                eprintln!("{reason}");
+                say!("{reason}");
                 super::process_end::end_process(1)
             }
             // The server says, as it starts, when the cookie is not marked.
@@ -787,7 +787,7 @@ fn check_sign_in(table: &RouteTable) -> ! {
             super::process_end::end_process(0)
         }
         Err(reason) => {
-            eprintln!("corvid: {reason}");
+            say!("corvid: {reason}");
             super::process_end::end_process(1)
         }
     }
@@ -802,7 +802,7 @@ fn check_tables(table: &RouteTable) -> ! {
     let server = std::env::var("CORVID_SERVER_NAME").ok().filter(|name| !name.trim().is_empty()).unwrap_or_else(|| "this server".to_string());
     match super::start_tables::refusal(&table.checked_tables, &table.declared_schemas, &server) {
         Some(refusal) => {
-            eprintln!("{refusal}");
+            say!("{refusal}");
             super::process_end::end_process(1)
         }
         None => super::process_end::end_process(0),
@@ -838,7 +838,7 @@ fn answer_sign_in(table: &RouteTable) -> ! {
                 .collect();
             let signed_in = crate::sign_in::dev::sign_in(&ctx, host, request.origin.as_deref(), cookie, &fields);
             if let Some(said) = signed_in.said {
-                eprintln!("corvid server: {said}");
+                say!("corvid server: {said}");
             }
             signed_in.answer
         }
@@ -1457,7 +1457,7 @@ pub unsafe extern "C" fn corvid_route_answered(
                 fetched_by_a_script: std::env::var(crate::page_part::FETCH_HEADERS_ENV).is_ok_and(|given| crate::page_part::fetched_by_a_script_from_json(&given)),
             };
             if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language, asked) {
-                eprintln!("corvid: {}: {why}", request().label());
+                say!("corvid: {}: {why}", request().label());
                 answer_text(500, format!("This page could not be shown: {why}."));
             }
             // The page's status, by the rule `corvid serve` follows: a page
@@ -1466,7 +1466,7 @@ pub unsafe extern "C" fn corvid_route_answered(
             // returned with a refusal is sent with it, and never moves on.
             match crate::page_answer::page_answer(page_status, &document) {
                 Err(why) => {
-                    eprintln!("corvid: {}: {why}", request().label());
+                    say!("corvid: {}: {why}", request().label());
                     answer_text(500, format!("This page could not be shown: {why}."));
                 }
                 Ok(crate::page_answer::PageAnswer { status: 200, location: None }) => document,
@@ -1634,7 +1634,7 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
         // A failure held for a `try` that none around the stream took.
         if let Some((message, typed)) = super::outage::held_message() {
             answer_stop(typed);
-            eprintln!("{message}");
+            say!("{message}");
             super::process_end::end_process(1);
         }
         if more == 0 {
@@ -1653,7 +1653,7 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
             Err(reason) => {
                 let (error, detail) = crate::public_failure_text::UNENCODABLE_ITEM;
                 end_stream(crate::route_stream_events::FAILED, &json!({ "error": error, "detail": detail }).to_string());
-                eprintln!("corvid: a stream item did not match the route's declared item type: {reason}");
+                say!("corvid: a stream item did not match the route's declared item type: {reason}");
                 super::process_end::end_process(1);
             }
         }

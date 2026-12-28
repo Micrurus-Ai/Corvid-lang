@@ -49,7 +49,7 @@ fn serve_with_slow_model(source: &str, replies: &Value, latency_ms: &Value, seed
     std::fs::write(&src, source).unwrap();
     let (child, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
+            .arg("serve").arg("--for-tests")
             .arg(&src)
             .arg("--listen")
             .arg("127.0.0.1:0")
@@ -670,7 +670,7 @@ fn a_restart_keeps_the_csrf_secret_a_signed_in_person_writes_with() {
     let start = || {
         serve_support::serve_on_its_own_port(
             Command::new(env!("CARGO_BIN_EXE_corvid"))
-                .arg("serve")
+                .arg("serve").arg("--for-tests")
                 .arg(&src)
                 .arg("--listen")
                 .arg("127.0.0.1:0")
@@ -699,7 +699,7 @@ fn start_up_list(source: &str) -> String {
     let src = dir.path().join("main.cor");
     std::fs::write(&src, source).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .arg("serve")
+        .arg("serve").arg("--for-tests")
         .arg(&src)
         .arg("--listen")
         .arg("127.0.0.1:0")

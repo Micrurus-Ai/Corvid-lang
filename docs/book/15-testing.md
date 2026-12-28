@@ -337,6 +337,8 @@ For example, `{"classify":[{"label":"urgent"}]}` supplies one structured
 reply. An array of replies for the same prompt is consumed in order.
 Run `corvid run --target interp main.cor`. Copy the resulting JSONL
 file from `target/trace` next to the test source as `recording.jsonl`.
+`CORVID_TEST_MOCK_LLM` is a [test switch](#test-switches), so the run
+says on standard error that it is on.
 For the example above, add this test:
 
 ```corvid-fragment
@@ -379,6 +381,46 @@ Two modules that both have a `lookup` are mocked side by side with no renaming. 
 A mock replaces only a tool or a prompt. A test runs an agent or a calc as written, so mock the tools and prompts it calls.
 
 Tests run on the interpreter, through `corvid test`. A built program carries no tests and no mocks.
+
+## Test switches
+
+Four environment variables replace a part of a running program with a stand-in. They are for tests, and a run that is not a test refuses them.
+
+| Variable | What it does |
+| --- | --- |
+| `CORVID_TEST_MOCK_LLM=1` | a stand-in answers every model call, from `CORVID_TEST_MOCK_LLM_RESPONSE`, `CORVID_TEST_MOCK_LLM_REPLIES` and the other `CORVID_TEST_MOCK_LLM_*` values |
+| `CORVID_TEST_MOCK_TOOLS` | the tools it names answer from a list: `{"lookup": {"found": true}, "next_id": [1, 2]}` |
+| `CORVID_TEST_MOCK_INT_TOOLS` | the tools it names return a fixed number: `lookup:42;count:7` |
+| `CORVID_APPROVE_AUTO=1` | every approval asked at the terminal is answered yes |
+
+A switch is set when it holds the value that turns it on: `1` for the first and the last, any text for the two lists. `CORVID_TEST_MOCK_LLM=0` sets nothing.
+
+Who honours a switch:
+
+| Command | The model and tool stand-ins | `CORVID_APPROVE_AUTO` |
+| --- | --- | --- |
+| `corvid test`, `corvid eval` | honoured | not read: a test declares its approvals with `approvals:` |
+| `corvid run`, `corvid act` | honoured | honoured only with `--for-tests`; without it, the command refuses to start |
+| `corvid replay`, and every other replay (`corvid jobs replay`, `corvid test --from-traces`, `corvid trace-diff`) | honoured | never: the command refuses to start |
+| `corvid serve`, `corvid jobs run`, `corvid schedule run` | honoured only with `--for-tests`; without it, the command refuses to start | the same. It answers nothing there: a request's approval goes to a reviewer, and a job's is refused |
+
+A run that honours a switch says so on standard error as it starts, and nothing silences the line. `corvid test` and `corvid eval` are the exception: they are test runs by what they are, and say nothing.
+
+```text
+corvid: test switches are on: CORVID_TEST_MOCK_LLM (a stand-in answers every model call). Not for production.
+```
+
+A refusal names each switch that is set, what it would have done and how to go on, and the command exits with status 1:
+
+```text
+$ CORVID_TEST_MOCK_LLM=1 corvid serve
+error: this server cannot start with a test switch set:
+  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a server started for tests reads it. Remove the setting, or start with `corvid serve --for-tests`.
+```
+
+The stand-ins need no flag on `corvid run`, because a stand-in's worst result at a developer's terminal is a wrong answer on the screen. An approval lets the next call happen, so it needs the flag on the command itself: `CORVID_APPROVE_AUTO=1 corvid run --for-tests src/main.cor`. Put `--for-tests` before the program's own arguments.
+
+Not built yet: a program, server or library made with `corvid build` still reads all four switches, whatever it was built for, and says nothing. `corvid build --for-tests` is accepted today and changes nothing. When this is built, a program built without the flag refuses to start with a switch set, as `corvid serve` does now.
 
 ## CI integration
 

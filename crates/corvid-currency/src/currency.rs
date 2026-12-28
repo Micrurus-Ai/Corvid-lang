@@ -1,18 +1,13 @@
-//! `Currency`: an ISO 4217 currency from the bundled CLDR data.
+//! `Currency`: an ISO 4217 currency CLDR names.
 
 use crate::error::CurrencyError;
-use icu_experimental::dimension::currency::CurrencyType;
-use icu_experimental::dimension::provider::currency::displayname::CurrencyDisplaynameV1;
-use icu_experimental::dimension::provider::currency::fractions::CurrencyFractionsV1;
-use icu_provider::prelude::*;
+use crate::table::{Code, TABLE};
 use std::fmt;
 
 /// An ISO 4217 currency, such as `EUR`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Currency {
-    code: CurrencyType,
-    /// The three ASCII letters, kept for display.
-    letters: [u8; 3],
+    letters: Code,
 }
 
 impl Currency {
@@ -21,18 +16,11 @@ impl Currency {
     /// guessed symbol.
     pub fn parse(code: &str) -> Result<Currency, CurrencyError> {
         let unknown = || CurrencyError::UnknownCurrency { code: code.to_string() };
-        if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_uppercase()) {
+        let letters: Code = code.as_bytes().try_into().map_err(|_| unknown())?;
+        if !letters.iter().all(u8::is_ascii_uppercase) || !TABLE.has_currency(&letters) {
             return Err(unknown());
         }
-        let currency = CurrencyType::try_from_str(code).map_err(|_| unknown())?;
-        let attributes = DataMarkerAttributes::try_from_str(code).map_err(|_| unknown())?;
-        let english = DataLocale::from(&icu_locale_core::locale!("en"));
-        let named: Result<DataResponse<CurrencyDisplaynameV1>, _> = icu_experimental::provider::Baked.load(DataRequest {
-            id: DataIdentifierBorrowed::for_marker_attributes_and_locale(attributes, &english),
-            ..Default::default()
-        });
-        let letters = [code.as_bytes()[0], code.as_bytes()[1], code.as_bytes()[2]];
-        named.map(|_| Currency { code: currency, letters }).map_err(|_| unknown())
+        Ok(Currency { letters })
     }
 
     /// Corvid's `text.parse_currency()`: trims whitespace and on
@@ -46,18 +34,14 @@ impl Currency {
         std::str::from_utf8(&self.letters).expect("validated ASCII letters")
     }
 
-    pub(crate) fn cldr(&self) -> CurrencyType {
-        self.code
+    pub(crate) fn letters(&self) -> &Code {
+        &self.letters
     }
 
     /// The digits after the point the currency shows: 2 for USD, 0 for
     /// JPY, 3 for KWD.
     pub fn minor_digits(&self) -> u8 {
-        let fractions: DataPayload<CurrencyFractionsV1> = icu_experimental::provider::Baked
-            .load(Default::default())
-            .expect("CLDR currency fractions are compiled in")
-            .payload;
-        fractions.get().resolve(self.code).digits
+        TABLE.fraction_digits(&self.letters)
     }
 }
 
@@ -87,7 +71,7 @@ mod tests {
 
     #[test]
     fn unknown_codes_are_refused() {
-        for code in ["XYZ", "usd", "US", "EURO", ""] {
+        for code in ["XYZ", "usd", "US", "EURO", "", "ÉU"] {
             assert_eq!(Currency::parse(code), Err(CurrencyError::UnknownCurrency { code: code.into() }), "{code}");
         }
     }

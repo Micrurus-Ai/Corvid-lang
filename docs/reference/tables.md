@@ -1103,6 +1103,78 @@ A name in either clause cannot also be a declared field, and each stored
 name appears in one clause. `retired` written without a colon is the
 clause, so a table may still have a field named `retired: Bool`.
 
+### Changing a column's type
+
+A stored `copies: String` cannot become `copies: Int` in one migration,
+because a row may hold text that is not a number:
+
+```text
+refused: table `Shelf`: column `copies` changes from `String` to `Int`, which does not convert every stored value exactly; add a new column, fill it from this one, then retire this one
+plan: no migration written; change the declarations as each refusal says, then plan again
+```
+
+The rows that exist are filled by the program, in three steps.
+
+**1. Add the new column as an `Option`, beside the old one.** Then
+`corvid migrate plan` and `corvid migrate up`. Stored rows have `None`
+in it.
+
+**2. Fill it.** An agent reads each row that has no value yet and saves
+it with one. What to do with a value that does not convert is the
+program's decision, so it is written here: this one leaves the row
+alone and lists it.
+
+```corvid
+database library:
+    engine: sqlite
+    location: "library.sqlite"
+
+table Shelf:
+    key shelf: Int
+    title: String
+    copies: String
+    copy_count: Option<Int>
+
+agent fill(row: Shelf) -> Bool:
+    return match row.copies.parse_int():
+        Ok(count) -> match Shelf.save(Shelf { copy_count: Some(count), ..row }):
+            Ok(_) -> true
+            Err(_) -> false
+        Err(_) -> false
+
+agent main() -> String:
+    filled = 0
+    for row in Shelf.where(s -> s.copy_count == None):
+        if fill(row):
+            filled = filled + 1
+    left = Shelf.where(s -> s.copy_count == None)
+    return filled.to_string() + " filled; still to fill: " + left.map(s -> s.title + " (" + s.copies + ")").join(", ")
+```
+
+```text
+1 filled; still to fill: Read next (many)
+```
+
+Run it until nothing is left to fill, deciding each row it lists. A row
+another request changed while the agent ran is not saved over
+(`Shelf.save` gives `Err`), and the next run fills it.
+
+**3. Make the new column required and retire the old one.**
+
+```corvid-fragment
+table Shelf:
+    key shelf: Int
+    title: String
+    copy_count: Int
+    retired copies
+```
+
+`corvid migrate plan` writes one migration for both, and `corvid migrate
+up` fails, changing nothing, while any row still has no value: fill
+that row, then run it again. To give the new column the old name, plan a
+last migration once `retired copies` is out of the source:
+`copies: Int renamed from copy_count`.
+
 ### Several databases
 
 Each database keeps its own migration history. A program with one

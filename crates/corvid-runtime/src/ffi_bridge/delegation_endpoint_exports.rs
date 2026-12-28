@@ -87,7 +87,7 @@ fn read_request() -> (DelegationsRequest, Vec<u8>) {
 fn answered((method, route): (&str, String), answer: Answer, done: Done) -> ! {
     super::route_runner_exports::record_in_its_run(method, &route, done.traces);
     for failure in done.store_failures {
-        eprintln!("corvid server: the activity store failed: {failure}");
+        say!("corvid server: the activity store failed: {failure}");
     }
     match answer.body {
         Some(body) => answer_envelope(answer.status, body),

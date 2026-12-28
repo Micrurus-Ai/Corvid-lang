@@ -141,7 +141,7 @@ fn lower_stmt(
         let mut container = builder.use_var(var);
         for outer_index in indices {
             hold_next(true);
-            let slot = super::expr::checked_list_slot(builder, module, runtime, container, outer_index);
+            let slot = super::expr::checked_list_slot(builder, module, runtime, container, outer_index, *span);
             hold_next(false);
             container = builder.ins().load(I64, MemFlags::trusted(), slot, 0);
         }
@@ -156,7 +156,7 @@ fn lower_stmt(
             };
             // Either operand can grow the list. Resolve the buffer only after both calls.
             hold_next(true);
-            let slot = super::expr::checked_list_slot(builder, module, runtime, container, index);
+            let slot = super::expr::checked_list_slot(builder, module, runtime, container, index, *span);
             hold_next(false);
             if let Some(op) = op.filter(|_| crate::text_scalar::is_text_scalar(crate::text_scalar::scalar_of(element))) {
                 // The slot's text is borrowed for the call; storing the

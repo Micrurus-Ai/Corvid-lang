@@ -44,9 +44,9 @@ pub(super) fn run_when_asked() {
         unanswered_calls::end_calls_of_start(&store, start.trim(), now_ms()).map(unanswered_calls::said_at_stop)
     };
     match said {
-        Ok(Some(said)) => eprintln!("corvid server: {said}"),
+        Ok(Some(said)) => say!("corvid server: {said}"),
         Ok(None) => {}
-        Err(problem) => eprintln!("corvid server: the activity store failed: {problem}"),
+        Err(problem) => say!("corvid server: the activity store failed: {problem}"),
     }
     super::process_end::end_process(0)
 }

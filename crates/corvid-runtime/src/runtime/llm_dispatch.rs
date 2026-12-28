@@ -1782,7 +1782,8 @@ impl Runtime {
             // Tokens the provider did not report are bounded by bytes, as a
             // stream's are (`bounded_usage`), so the ledger and a native
             // budget are charged the bound, never $0.
-            let (usage, bounded) = bounded_usage(resp.usage, req.rendered.len() as u64, reply_text_bytes(&resp.value));
+            self.check_image_ceiling(&req, &actual_model, resp.usage);
+            let (usage, bounded) = bounded_usage(resp.usage, self.unreported_prompt_bound(&req, &actual_model), reply_text_bytes(&resp.value));
             self.record_usage(req.prompt, &actual_model, actual_adapter.clone(), usage, batch, false, bounded);
         }
         if self.tracer.is_enabled() {

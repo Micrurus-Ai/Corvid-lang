@@ -155,7 +155,9 @@ enum TableConnection {
 pub fn resolve_location(location: &DatabaseLocation) -> Result<String, RuntimeError> {
     match location {
         DatabaseLocation::Path(path) => Ok(path.clone()),
-        DatabaseLocation::Env(name) => std::env::var(name).map_err(|_| {
+        // A database's address can hold its password, which is a secret
+        // from the moment the address is read.
+        DatabaseLocation::Env(name) => std::env::var(name).inspect(|address| crate::known_secrets::note_address(address)).map_err(|_| {
             RuntimeError::Other(format!(
                 "the database location comes from the environment variable `{name}`, which is not set"
             ))

@@ -78,7 +78,7 @@ impl Drop for Served {
 
 fn start(dir: &Path) -> (Served, u16) {
     let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
-    serve.arg("serve").arg(dir.join("main.cor")).arg("--listen").arg("127.0.0.1:0");
+    serve.arg("serve").arg("--for-tests").arg(dir.join("main.cor")).arg("--listen").arg("127.0.0.1:0");
     start_with(serve, dir)
 }
 

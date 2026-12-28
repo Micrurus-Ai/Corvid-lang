@@ -260,7 +260,7 @@ pub extern "C" fn corvid_runtime_init() -> i32 {
     // read, connectors without their mode, a trace export without its
     // collector) stops the binary before it runs, naming it.
     let corvid = build_corvid_runtime().unwrap_or_else(|refusal| {
-        eprintln!("{refusal}");
+        say!("{refusal}");
         super::process_end::end_process(1);
     });
     let ptr = Box::into_raw(Box::new(BridgeState {
@@ -311,7 +311,7 @@ pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
             1
         }
         Err(refusal) => {
-            eprintln!("{refusal}");
+            say!("{refusal}");
             super::process_end::end_process(1);
         }
     }
@@ -400,7 +400,7 @@ pub(super) fn not_a_run_from_now() {
     if tracer.is_enabled() {
         tracer.close();
         if let Err(e) = crate::trace_directory::remove_run(tracer.path()) {
-            eprintln!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", tracer.path().display());
+            say!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", tracer.path().display());
         }
     }
     TRACE_REMOVED.store(true, Ordering::Release);
@@ -437,7 +437,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
         let tracer = bridge.corvid.tracer().clone();
         if tracer.is_enabled() {
             if let Err(reason) = exporter.export_run_from_exit(tracer.path()) {
-                eprintln!("corvid: {reason}");
+                say!("corvid: {reason}");
             }
         }
     }
@@ -446,7 +446,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
             .corvid
             .write_replay_differential_report(PathBuf::from(path))
         {
-            eprintln!("corvid replay differential report write failed: {err}");
+            say!("corvid replay differential report write failed: {err}");
         }
     }
     if let Some(path) = std::env::var_os("CORVID_REPLAY_MUTATION_REPORT_PATH") {
@@ -454,7 +454,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
             .corvid
             .write_replay_mutation_report(PathBuf::from(path))
         {
-            eprintln!("corvid replay mutation report write failed: {err}");
+            say!("corvid replay mutation report write failed: {err}");
         }
     }
     // Closed before it is removed: other handles to the runtime may outlive
@@ -476,7 +476,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
         // Said, not swallowed: a trace that stays is a run nobody made in
         // the traces directory, and the reason is what fixes it.
         if let Err(e) = crate::trace_directory::remove_run(&trace) {
-            eprintln!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", trace.display());
+            say!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", trace.display());
         }
     }
     crate::grounded_handles::emit_debug_leak_warning();

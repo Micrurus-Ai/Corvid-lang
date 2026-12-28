@@ -35,7 +35,7 @@ pub unsafe extern "C" fn corvid_library_float_argument_refused(value: f64, slot:
         super::last_failure::record(super::outage::LibraryFailure { message, stop: super::outage::LibraryStop::Error });
         return;
     }
-    eprintln!("{message}");
+    say!("{message}");
     super::process_end::end_process(1);
 }
 

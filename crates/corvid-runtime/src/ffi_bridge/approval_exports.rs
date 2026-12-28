@@ -82,7 +82,7 @@ pub unsafe extern "C" fn corvid_approve_sync(
                 &e,
             );
             if !told {
-                eprintln!("corvid_approve_sync: approval `{label}` failed: {e}");
+                say!("corvid_approve_sync: approval `{label}` failed: {e}");
             }
             false
         }

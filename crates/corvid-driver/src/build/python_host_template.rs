@@ -70,9 +70,15 @@ mod python_host {
                 let _ = std::io::copy(&mut out, &mut std::io::stdout());
             });
         }
-        if let Some(mut err) = child.stderr.take() {
+        // What the host writes to its error stream, such as a Python
+        // traceback, reaches this server's log line by line, as every line
+        // of it does (`say!`).
+        if let Some(err) = child.stderr.take() {
             std::thread::spawn(move || {
-                let _ = std::io::copy(&mut err, &mut std::io::stderr());
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
+                    say!("{line}");
+                }
             });
         }
         *INPUT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = child.stdin.take();
@@ -82,13 +88,13 @@ mod python_host {
     /// Wait for the host to stop, say so, and start it once more.
     fn watch(mut child: Child, port: String, token: String) {
         let ended = child.wait().map(|status| status.to_string()).unwrap_or_else(|error| error.to_string());
-        eprintln!("corvid: the Python host stopped ({ended}); starting it again, with fresh module state");
+        say!("corvid: the Python host stopped ({ended}); starting it again, with fresh module state");
         match spawn(Some((&port, &token))) {
             Ok((mut again, _, _)) => {
                 let ended = again.wait().map(|status| status.to_string()).unwrap_or_else(|error| error.to_string());
-                eprintln!("corvid: the Python host stopped again ({ended}); Python calls now answer that Python is not available");
+                say!("corvid: the Python host stopped again ({ended}); Python calls now answer that Python is not available");
             }
-            Err(error) => eprintln!("corvid: the Python host could not start again ({error}); Python calls now answer that Python is not available"),
+            Err(error) => say!("corvid: the Python host could not start again ({error}); Python calls now answer that Python is not available"),
         }
     }
 }

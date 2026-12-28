@@ -26,6 +26,79 @@ use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::Value as J;
 
+/// Why what was sent is not JSON, in words for the person who sent it.
+///
+/// The one place this is put into words: a request's body on either
+/// server (`invalid_json`), the `--json` of `corvid act`, and the text
+/// `T.from_json` is given all say where the text stops being JSON from
+/// here, so none of them repeats the JSON reader's own words ("expected
+/// ident at line 1 column 2", "EOF while parsing a value").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotJson {
+    line: usize,
+    column: usize,
+    how: HowNotJson,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HowNotJson {
+    /// Nothing but white space was sent.
+    Nothing,
+    /// The text ends before the JSON does.
+    EndsEarly,
+    /// The text has something JSON does not allow.
+    Stops,
+}
+
+impl NotJson {
+    /// Why `bytes`, which the JSON reader refused with `error`, are not JSON.
+    pub fn of(error: &serde_json::Error, bytes: &[u8]) -> Self {
+        let how = if bytes.iter().all(u8::is_ascii_whitespace) {
+            HowNotJson::Nothing
+        } else if error.classify() == serde_json::error::Category::Eof {
+            HowNotJson::EndsEarly
+        } else {
+            HowNotJson::Stops
+        };
+        Self { line: error.line(), column: error.column(), how }
+    }
+
+    /// The line of the text where it stops being JSON, counted from 1.
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
+    /// The column of that line, counted from 1 (0 before any character).
+    pub fn column(&self) -> usize {
+        self.column
+    }
+
+    /// Whether the text ends before the JSON does, nothing sent included.
+    pub fn ends_early(&self) -> bool {
+        !matches!(self.how, HowNotJson::Stops)
+    }
+
+    /// What is wrong with it, to follow the name of what was sent: "it
+    /// stops being JSON at line 1, column 2".
+    pub fn what(&self) -> String {
+        match self.how {
+            HowNotJson::Nothing => "nothing was sent".to_string(),
+            HowNotJson::EndsEarly => format!("it ends early, at line {}, column {}", self.line, self.column),
+            HowNotJson::Stops => format!("it stops being JSON at line {}, column {}", self.line, self.column),
+        }
+    }
+}
+
+/// The whole sentence for a request's body, which is what both servers
+/// answer as the `detail` of `invalid_json`.
+impl std::fmt::Display for NotJson {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "The body is not JSON: {}.", self.what())
+    }
+}
+
+impl std::error::Error for NotJson {}
+
 /// JSON that was sent, and its text.
 pub struct SentJson {
     /// Boxed so a value's place stays the same when this moves: the texts
@@ -50,14 +123,14 @@ impl SentJson {
     /// decoder reads the text ([`number_as_sent`]) and refuses it, and a
     /// value that holds any JSON refuses it too ([`number_too_large_in`]).
     /// A body with no such number is read once, as before.
-    pub fn read(bytes: &[u8]) -> Result<Self, serde_json::Error> {
+    pub fn read(bytes: &[u8]) -> Result<Self, NotJson> {
         let (json, holds_too_large) = match serde_json::from_slice(bytes) {
             Ok(json) => (json, false),
             Err(error) => match holding_numbers_too_large(bytes) {
                 // Text that is not JSON for another reason is still not
                 // JSON, and is told where, as every place keeps its column.
-                Some(held) => (serde_json::from_slice(&held)?, true),
-                None => return Err(error),
+                Some(held) => (serde_json::from_slice(&held).map_err(|error| NotJson::of(&error, bytes))?, true),
+                None => return Err(NotJson::of(&error, bytes)),
             },
         };
         // JSON that reads is UTF-8 throughout.
@@ -423,9 +496,39 @@ mod tests {
         // The fault is told where it is in the text as sent.
         let error = SentJson::read(br#"{"a": 1e400 "b": 1}"#).err().expect("not JSON");
         assert_eq!((error.line(), error.column()), (1, 13), "{error}");
-        // Text with no number too large is refused as the JSON reader refuses it.
+        // Text with no number too large is refused where the JSON reader
+        // refuses it.
         let error = SentJson::read(b"{\"a\": }").err().expect("not JSON");
-        assert_eq!(error.to_string(), serde_json::from_slice::<J>(b"{\"a\": }").unwrap_err().to_string());
+        let readers = serde_json::from_slice::<J>(b"{\"a\": }").unwrap_err();
+        assert_eq!((error.line(), error.column()), (readers.line(), readers.column()));
+    }
+
+    /// Text that is not JSON is told in one plain sentence, never in the
+    /// JSON reader's words ("expected ident at line 1 column 2", "EOF
+    /// while parsing a value at line 1 column 14").
+    #[test]
+    fn text_that_is_not_json_is_told_so_in_one_plain_sentence() {
+        let told = |text: &str| SentJson::read(text.as_bytes()).err().unwrap_or_else(|| panic!("`{text}` is not JSON")).to_string();
+        assert_eq!(told("{name:\"Ada\"}"), "The body is not JSON: it stops being JSON at line 1, column 2.");
+        assert_eq!(told("{\"name\":\"Ada\","), "The body is not JSON: it ends early, at line 1, column 14.");
+        assert_eq!(told("hello"), "The body is not JSON: it stops being JSON at line 1, column 1.");
+        assert_eq!(told("nope"), "The body is not JSON: it stops being JSON at line 1, column 2.");
+        assert_eq!(told("{\"a\": 1e400,\n\"b\": tru}"), "The body is not JSON: it stops being JSON at line 2, column 9.");
+        for nothing in ["", "  ", "\n\t"] {
+            assert_eq!(told(nothing), "The body is not JSON: nothing was sent.", "`{nothing:?}`");
+        }
+        // What is wrong, without the name of what was sent, for a reader
+        // that names it another way (`--json` of `corvid act`).
+        let why = SentJson::read(b"[1, 2").err().expect("not JSON");
+        assert_eq!(why.what(), "it ends early, at line 1, column 5");
+        assert!(why.ends_early());
+        // No sentence carries the JSON reader's own words.
+        for text in ["{name:1}", "{\"a\":", "tru", "[1,]", "\"open"] {
+            let said = told(text);
+            for readers in ["expected", "EOF", "while parsing", "ident", "trailing"] {
+                assert!(!said.contains(readers), "`{text}`: {said}");
+            }
+        }
     }
 
     #[test]

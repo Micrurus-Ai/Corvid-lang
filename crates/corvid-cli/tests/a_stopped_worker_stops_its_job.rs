@@ -49,7 +49,7 @@ fn questions_after_the_worker_is_killed(tier: &str) -> usize {
     }
     let mut worker = command
         .current_dir(dir.path())
-        .args(["jobs", "run", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "1", "--lease-ttl-ms", "60000", "--max-runtime-ms", "120000"])
+        .args(["jobs", "run", "--for-tests", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "1", "--lease-ttl-ms", "60000", "--max-runtime-ms", "120000"])
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_RESPONSE", "a short summary")
         .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", json!({ "summarize": [3000, 3000] }).to_string())

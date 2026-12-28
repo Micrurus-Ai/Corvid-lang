@@ -70,6 +70,8 @@ mod local_model_errors;
 mod model_catalog;
 mod speech_calls;
 mod image_generation;
+mod image_tokens;
+pub use image_tokens::IMAGE_CEILING_PASSED_EVENT;
 mod media_generation;
 mod media_kind;
 mod rerank_calls;
@@ -729,6 +731,10 @@ mod io_http_tests;
 #[cfg(test)]
 #[path = "tests/llm.rs"]
 mod llm_tests;
+
+#[cfg(test)]
+#[path = "tests/image_tokens.rs"]
+mod image_tokens_tests;
 
 #[cfg(test)]
 #[path = "tests/approvals.rs"]
