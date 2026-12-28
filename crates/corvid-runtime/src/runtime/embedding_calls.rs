@@ -10,6 +10,7 @@ use std::sync::Arc;
 use corvid_models::{TensorData, TensorValue};
 use corvid_trace_schema::TraceEvent;
 
+use super::paid_calls::PaidCall;
 use super::Runtime;
 use crate::errors::RuntimeError;
 use crate::rag::{OllamaEmbedder, OpenAiEmbedder, RagEmbedder};
@@ -131,15 +132,18 @@ impl Runtime {
             }
             TensorValue::new(vec![u64::from(length)], TensorData::Float32(vector.values.clone())).map_err(failed)
         };
+        let read = |recorded: Vec<serde_json::Value>| {
+            let [answer] = recorded.as_slice() else {
+                return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
+            };
+            TensorValue::from_json(answer).map_err(failed)
+        };
         let vector = match self.replay_source()? {
-            None => live().await?,
+            // In a durable job, a vector an earlier attempt was given is
+            // served from the job's journal, and the provider is not asked.
+            None => self.paid_once(PaidCall::Embedding, &label, &identity, &recorded_input, |vector: &TensorValue| Some(vec![vector.to_json()]), read, live).await?,
             Some(replay) => match replay.replay_model_call(&label, &identity, &recorded_input)? {
-                ReplayedModelCall::Served(recorded) => {
-                    let [answer] = recorded.as_slice() else {
-                        return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
-                    };
-                    TensorValue::from_json(answer).map_err(failed)?
-                }
+                ReplayedModelCall::Served(recorded) => read(recorded)?,
                 ReplayedModelCall::CompareLive { step, recorded } => {
                     let fresh = live().await?;
                     replay.compare_model_outputs(step, &label, recorded, vec![fresh.to_json()]);
