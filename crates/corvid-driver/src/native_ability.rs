@@ -508,6 +508,27 @@ impl NativeRefusal {
     }
 }
 
+/// The first place a program asks a field's rule
+/// (`Type.field.check(value)`), as the refusal a native build gives for
+/// it. A server build asks this before it judges the program's routes
+/// and actions, so the build names the call itself and not what follows
+/// from it: an action whose answer is a `Refused` has no native form
+/// until the call that makes one does.
+pub(crate) fn rule_check_refusal(ir: &IrFile) -> Option<NativeRefusal> {
+    let mut found = None;
+    corvid_ir::for_each_expr(ir, &mut |agent, expr| {
+        if found.is_some() {
+            return;
+        }
+        if let IrExprKind::BuiltinMethod { kind, args, .. } = &expr.kind {
+            if let Some(slot) = corvid_ir::rule_check_slot(&ir.types, *kind, args) {
+                found = Some(NativeRefusal { reason: NotNativeReason::RuleCheckNotNative { slot }, agent: Some(agent.to_string()), declaration: None, span: Some(expr.span) });
+            }
+        }
+    });
+    found
+}
+
 /// [`native_ability_with_tools`], with where the reason was found.
 pub(crate) fn native_refusal(ir: &IrFile, has_tools_lib: bool) -> Result<(), NativeRefusal> {
     native_refusal_judged(ir, has_tools_lib, false)

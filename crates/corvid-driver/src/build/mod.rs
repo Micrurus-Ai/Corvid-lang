@@ -163,6 +163,20 @@ fn build_native_entry(
             } else {
                 Default::default()
             };
+            // Asking a field's rule is not built for native code yet. It is
+            // named here, before a server's routes and actions are judged,
+            // so the build says which call stops it.
+            if let Some(refusal) = crate::native_ability::rule_check_refusal(&ir) {
+                return Ok(NativeBuildOutput {
+                    output_path: None,
+                    server_routes: Vec::new(),
+                    checks_tables: false,
+                    checks_python: false,
+                    diagnostics: vec![native_refusal_diagnostic(&refusal, &ir, source_path, &source)],
+                    source,
+                    warnings,
+                });
+            }
             let server_routes = if serves_routes {
                 // An action that runs only as a durable job (it can reach a
                 // `with batch` prompt) is called for a run receipt, which a
@@ -245,23 +259,14 @@ fn build_native_entry(
             } else {
                 crate::native_ability::native_refusal(judged, tools_supplied)
             };
-            // The message says where, and the diagnostic points there.
-            if let Err((reason, place)) = refusal.map_err(|refusal| (refusal.describe(judged, source_path, &source), refusal.location(judged, &source))) {
+            if let Err(refusal) = refusal {
                 return Ok(NativeBuildOutput {
-                    source,
                     output_path: None,
                     server_routes: Vec::new(),
                     checks_tables: false,
                     checks_python: false,
-                    diagnostics: vec![Diagnostic {
-                        origin: place.as_ref().and_then(|located| Some((located.module.clone()?, located.source.clone()))),
-                        span: place.map_or(corvid_ast::Span::new(0, 0), |located| located.span),
-                        message: format!("`{}` cannot be built as native code yet: {reason}", source_path.display()),
-                        hint: Some(
-                            "run it with `corvid run`, serve it with `corvid serve`, or package it with `corvid build --target web`".into(),
-                        ),
-                        code: "E1001",
-                    }],
+                    diagnostics: vec![native_refusal_diagnostic(&refusal, judged, source_path, &source)],
+                    source,
                     warnings,
                 });
             }
@@ -372,6 +377,19 @@ fn build_native_entry(
                 warnings,
             })
         }
+    }
+}
+
+/// The diagnostic a native build stops with for `refusal`: the message
+/// says where it is, and the diagnostic points there.
+fn native_refusal_diagnostic(refusal: &crate::native_ability::NativeRefusal, ir: &corvid_ir::IrFile, source_path: &std::path::Path, source: &str) -> Diagnostic {
+    let place = refusal.location(ir, source);
+    Diagnostic {
+        origin: place.as_ref().and_then(|located| Some((located.module.clone()?, located.source.clone()))),
+        span: place.map_or(corvid_ast::Span::new(0, 0), |located| located.span),
+        message: format!("`{}` cannot be built as native code yet: {}", source_path.display(), refusal.describe(ir, source_path, source)),
+        hint: Some("run it with `corvid run`, serve it with `corvid serve`, or package it with `corvid build --target web`".into()),
+        code: "E1001",
     }
 }
 
