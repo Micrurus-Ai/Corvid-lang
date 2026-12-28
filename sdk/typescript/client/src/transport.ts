@@ -87,8 +87,15 @@ export class CorvidClient {
     return this.parse<T>(res, returnedErrorStatus);
   }
 
-  /** A typed low-level request against a declared route. */
-  async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  /**
+   * A typed low-level request against a declared route. For a route that
+   * answers a `Result`, pass the status its returned `Err` is answered with
+   * (`422`, or `409` for a conflict), or a list when cases of the error name
+   * statuses of their own, to receive that `Err`; without it, the `Err` is thrown
+   * as a `CorvidError`. A generated `api.route` passes it for you.
+   */
+  async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal,
+                   returnedErrorStatus?: ReturnedErrorStatus): Promise<T> {
     const res = await this.doFetch(`${this.baseUrl}${path}`, {
       method,
       credentials: "include",
@@ -96,7 +103,7 @@ export class CorvidClient {
       signal,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    return this.parse<T>(res);
+    return this.parse<T>(res, returnedErrorStatus);
   }
 
   /** Iterate over items from a concrete stream URL. */
@@ -188,9 +195,12 @@ export class CorvidClient {
     yield { kind: "interrupted" };
   }
 
-  /** Send a file to a multipart POST route. Progress counts multipart body bytes. */
+  /**
+   * Send a file to a multipart POST route. Progress counts multipart body
+   * bytes. `returnedErrorStatus` is as for `request`.
+   */
   upload<T>(path: string, file: File, onProgress: (loaded: number, total?: number) => void,
-            signal?: AbortSignal): Promise<T> {
+            signal?: AbortSignal, returnedErrorStatus?: ReturnedErrorStatus): Promise<T> {
     return new Promise((resolve, reject) => {
       signal?.throwIfAborted();
       const xhr = new XMLHttpRequest();
@@ -205,7 +215,7 @@ export class CorvidClient {
       xhr.onabort = () => reject(signal?.reason ?? new DOMException("Upload cancelled", "AbortError"));
       xhr.onload = () => {
         const response = new Response(xhr.responseText || null, { status: xhr.status });
-        resolve(this.parse<T>(response));
+        resolve(this.parse<T>(response, returnedErrorStatus));
       };
       xhr.onloadend = () => signal?.removeEventListener("abort", abort);
       xhr.send(multipartFile(file));
