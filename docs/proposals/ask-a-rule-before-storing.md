@@ -1,6 +1,6 @@
 # Ask a rule before storing
 
-**Status:** proposed, for readiness item 697. Not built. Desktop builds the checker, the interpreter and `corvid serve`; Mac builds native code and the built server.
+**Status:** for readiness item 697. Slices 1, 2 and 4 are built: the checker, the interpreter, `corvid serve` and the pages. Slice 3, native code and the built server, is open, and until it lands a native build refuses a program that asks a rule, by name. What building slice 2 changed is under [Amendments](#amendments-made-while-building-slice-2).
 
 ## What is wrong
 
