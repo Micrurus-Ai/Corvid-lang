@@ -626,6 +626,12 @@ fn main() {{
     // address this server listens on, by `corvid serve`'s rule; a value
     // left in the environment never decides it.
     std::env::set_var(SERVER_LISTEN_ENV, listen_address());
+    // The handlers are checked before anything starts one: a missing file
+    // is named, and one another build replaced is never run.
+    if let Err(error) = check_handlers() {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
     // A refusal at start is said in plain words, never as a debug value.
     // What is kept is settled before any thread starts, so every runner
     // inherits it.
@@ -3551,8 +3557,9 @@ fn runtime_config_problems() -> Vec<String> {{
     problems.into_iter().map(|(_, line)| line).collect()
 }}
 
-/// Refuse to start, naming every problem at once, in plain words.
-fn validate_runtime_config() -> std::io::Result<()> {{
+/// Refuse to start when the handlers are missing or are not the ones this
+/// server was built with. Checked first, before anything starts a runner.
+fn check_handlers() -> std::io::Result<()> {{
     // A missing file is not a setting: say where the handlers were looked
     // for, before anything tries to start them.
     if !handler_path().is_file() {{
@@ -3579,6 +3586,11 @@ fn validate_runtime_config() -> std::io::Result<()> {{
             ),
         ));
     }}
+    Ok(())
+}}
+
+/// Refuse to start, naming every problem at once, in plain words.
+fn validate_runtime_config() -> std::io::Result<()> {{
     let problems = runtime_config_problems();
     if problems.is_empty() {{
         return Ok(());
