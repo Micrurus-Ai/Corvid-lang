@@ -29,7 +29,7 @@ The same answers and the same empty line as on Windows.
 | `table_write` and `table_insert` (`tables/recorded.rs`), about 45 KB each | 90,560 |
 | the block in `table_exports::table_write` | 44,528 |
 
-Three functions hold a quarter of a megabyte each. A debug build gives every temporary in a function its own place in the frame, and each of these builds several futures and JSON values, one set for each way the write can run (live, replayed, in a job, in a job's own transaction), of which one is used. A release build was not measured. The fault is older than #1512: a built program's stack was whatever the platform gave, and nothing measured what a write needs.
+Three functions hold a quarter of a megabyte each. A debug build gives every temporary in a function its own place in the frame, and each of these builds several futures and JSON values, one set for each way the write can run (live, replayed, in a job, in a job's own transaction), of which one is used. A release build was not measured. Making those three frames smaller (`answer_write`, `recorded_table_op` and `recorded_table_write`, 200 to 250 KB each in a debug build) is readiness item 913, and is not done here. The fault is older than #1512: a built program's stack was whatever the platform gave, and nothing measured what a write needs.
 
 **Decisions.**
 
