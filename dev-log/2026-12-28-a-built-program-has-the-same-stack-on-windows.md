@@ -13,7 +13,23 @@ Issue #1546. Found while reading the Windows run for #1538: on Windows a built s
 | 2 MB | 2 passed | 3 passed |
 | 4 MB | 2 passed | 3 passed |
 
-The same answers and the same empty line as on Windows. Which commit after the 27th took a write past 1 MB was not found: finding it means building the runtime at several commits. #1512 (a job's write runs in a transaction of its own with its record) deepened the write path and is the likeliest; it did nothing wrong. The fault is older than it: a built program's stack was whatever the platform gave.
+The same answers and the same empty line as on Windows.
+
+**Which change crossed 1 MB.** A bisect on Linux between the two nightly commits (`a8b053c4d` good, `9d7c4127e` bad, first parents, `lineage_from_runs` with `ulimit -s 1024`, one run a step) ends at `d67f39a3a`, #1512, "A retried job writes its row once": its parent passes, it fails. It did nothing wrong. It put one more function between a write and the database, and the write was already close to the limit.
+
+**What is that large.** Not the futures: a write's future is 21 KB (`table_insert`, measured with `size_of`; 19 KB before #1512). It is the stack frames of the functions that poll them, in the debug build of the runtime the tests link. Read with a debugger at the fault, a built program doing one `Shelf.insert` under a 1 MB stack, at `d67f39a3a`: 24 frames, 1,047,544 bytes, of which
+
+| Frame | Bytes |
+| --- | --- |
+| `answer_write` (`ffi_bridge/table_exports.rs`) | 254,608 |
+| `recorded_table_op` (`runtime/table_replay.rs`) | 250,032 |
+| `recorded_table_write` (`runtime/table_replay.rs`), the function #1512 added | 198,768 |
+| `within_deadline` (`ffi_bridge/outage.rs`) | 67,072 |
+| `wait` (`ffi_bridge/arm_scheduler.rs`) | 65,952 |
+| `table_write` and `table_insert` (`tables/recorded.rs`), about 45 KB each | 90,560 |
+| the block in `table_exports::table_write` | 44,528 |
+
+Three functions hold a quarter of a megabyte each. A debug build gives every temporary in a function its own place in the frame, and each of these builds several futures and JSON values, one set for each way the write can run (live, replayed, in a job, in a job's own transaction), of which one is used. A release build was not measured. The fault is older than #1512: a built program's stack was whatever the platform gave, and nothing measured what a write needs.
 
 **Decisions.**
 
