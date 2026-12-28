@@ -96,6 +96,7 @@ hmac = "0.12"
 sha2 = "0.10"
 subtle = "2.6"
 ed25519-dalek = {{ version = "2", features = ["std"] }}
+getrandom = "0.3"
 base64 = "0.22"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
@@ -725,8 +726,8 @@ fn main() {{
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
-    // This server's start, held by a runner, so every runner inherits its
-    // ID and a call cut off is recorded as stopped (`server_start`).
+    // This server's start, held by this process, so every runner inherits
+    // its ID and a call cut off is recorded as stopped (`server_start`).
     if let Err(error) = server_start::begin() {{
         say!("corvid: {{error}}");
         std::process::exit(1);

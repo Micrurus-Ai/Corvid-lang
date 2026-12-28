@@ -22,9 +22,12 @@
 //!   off, before it exits, so an ordinary stop leaves nothing for the next
 //!   start to tidy.
 //!
-//! `corvid serve` calls these, and a server built with `corvid build
-//! --target=server` calls the same ones from its parent process; its route
-//! runners open their store through [`for_runner`].
+//! `corvid serve` calls these. A server built with `corvid build
+//! --target=server` holds its start's lock in its own parent process, by
+//! this runtime's lock code written into it ([`STARTS_DIR`]), and has a
+//! runner call the same two functions ([`END_ENDED_ENV`],
+//! [`END_OWN_ENV`]); its route runners open their store through
+//! [`for_runner`].
 
 use std::path::Path;
 
@@ -36,23 +39,23 @@ use crate::live_process::LiveProcess;
 /// the server's start, which the runner's records are held by.
 pub const SERVER_START_ENV: &str = "CORVID_SERVER_START";
 
-/// The setting a built server starts one runner with to hold its start for
-/// as long as the server runs: the runner begins the [`ServerStart`], ends
-/// the calls of ended starts, prints the start's ID as its first line, and
-/// holds the lock until its input closes. A built server's parent cannot
-/// hold the lock itself, since it carries no runtime.
-pub const HOLD_START_ENV: &str = "CORVID_SERVER_START_HOLD";
+/// The setting a built server starts one runner with once it holds its
+/// start's lock: the runner ends the calls of every ended start
+/// ([`end_calls_of_ended_starts`]) and exits. The server's own lock is
+/// held, so its own start is never one of them.
+pub const END_ENDED_ENV: &str = "CORVID_SERVER_START_END_ENDED";
 
-/// The line a built server writes to the runner holding its start when it
-/// stops on purpose: the runner ends the calls the start is cutting off
-/// ([`end_calls_of`]) before it lets go. An input that closes without it,
-/// because the server was killed, lets go without ending them, and the
-/// next start ends them, as for `corvid serve`.
-pub const STOP_LINE: &str = "stop";
+/// The setting a built server starts one runner with when it stops on
+/// purpose, after its requests have stopped and before it lets go of its
+/// lock: the runner ends the calls the start named in
+/// [`SERVER_START_ENV`] is cutting off ([`end_calls_of_start`]) and exits.
+/// A server that was killed starts none; the next start ends what it left.
+pub const END_OWN_ENV: &str = "CORVID_SERVER_START_END_OWN";
 
 /// The directory, inside a server's data directory, of one lock file per
-/// start.
-const STARTS_DIR: &str = "server-starts";
+/// start. A built server takes its own lock there, so the name is written
+/// into it.
+pub const STARTS_DIR: &str = "server-starts";
 
 /// One start of a server: its ID, and, with a data directory, the lock that
 /// says the process is alive for as long as this value lives.
@@ -105,7 +108,13 @@ pub fn end_calls_of_ended_starts(store: &ActivityStore, data_dir: Option<&Path>,
 /// answered, and answer how many. Called once the server has stopped
 /// running its requests and before it exits.
 pub fn end_calls_of(store: &ActivityStore, start: &ServerStart, at_ms: u64) -> Result<usize, RuntimeError> {
-    store.end_unanswered_held_by(Some(start.id()), &Execution::server_stopped(at_ms))
+    end_calls_of_start(store, start.id(), at_ms)
+}
+
+/// [`end_calls_of`], for the start called `id`, which another process
+/// holds: a built server's parent, whose runner ends its calls.
+pub fn end_calls_of_start(store: &ActivityStore, id: &str, at_ms: u64) -> Result<usize, RuntimeError> {
+    store.end_unanswered_held_by(Some(id), &Execution::server_stopped(at_ms))
 }
 
 /// What a server says at its start when it recorded `ended` calls of
