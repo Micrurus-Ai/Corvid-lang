@@ -29,7 +29,6 @@
 //! restriction. Returning a scalar extracted from the struct is the
 //! correct shape to test the prompt-bridge struct path in isolation.
 
-use corvid_codegen_cl::build_native_to_disk;
 use corvid_ir::lower;
 use corvid_resolve::resolve;
 use corvid_syntax::{lex, parse_file};
@@ -818,4 +817,14 @@ agent main(amount: Int) -> Int:
     let count = |key: &str| stderr.lines().find_map(|line| line.strip_prefix(key)).and_then(|n| n.trim().parse::<i64>().ok());
     assert!(count("ALLOCS=").is_some(), "the leak detector reported: {stderr}");
     assert_eq!(count("ALLOCS="), count("RELEASES="), "every allocation is released: {stderr}");
+}
+
+/// Built for tests: these programs are started with test switches set.
+fn build_native_to_disk(
+    ir: &corvid_ir::IrFile,
+    module_name: &str,
+    bin_path: &std::path::Path,
+    extra_tool_libs: &[&std::path::Path],
+) -> Result<std::path::PathBuf, corvid_codegen_cl::CodegenError> {
+    corvid_codegen_cl::build_native_to_disk_with(ir, module_name, bin_path, extra_tool_libs, corvid_codegen_cl::BuiltFor::for_tests())
 }

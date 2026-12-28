@@ -113,7 +113,9 @@ fn without_folder(notice: &str) -> String {
     let Some(start) = notice.find(opening).map(|at| at + opening.len()) else { return notice.to_string() };
     let end = start + notice[start..].find('`').expect("the file's closing quote");
     let file = &notice[start..end];
-    let from = file.rfind("answers/").unwrap_or_else(|| panic!("a file in answers/: {file}"));
+    // The path is written with the platform's separator.
+    let folder = format!("answers{}", std::path::MAIN_SEPARATOR);
+    let from = file.rfind(&folder).unwrap_or_else(|| panic!("a file in {folder}: {file}"));
     format!("{}{}{}", &notice[..start], &file[from..], &notice[end..])
 }
 

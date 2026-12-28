@@ -622,9 +622,8 @@ A value nobody asked about still stops the run, as above.
 Only `check` makes a `Refused`. A field with no rule has nothing to
 ask, and a field that holds a `Secret` is not asked, because a refusal
 shows the value: each is a compile error that says so. Asking a rule
-runs on `corvid run` and `corvid serve`; a native build
-(`corvid build`) refuses a program that asks one, by name, until it is
-built there.
+runs the same on `corvid run`, on `corvid serve`, in a native build
+(`corvid build`) and on a built server.
 
 ### A calc as the rule
 

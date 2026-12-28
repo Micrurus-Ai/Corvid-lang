@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_codegen_cl::build_native_to_disk;
 use corvid_ir::lower;
 use corvid_resolve::resolve;
 use corvid_runtime::{llm::mock::MockAdapter, ProgrammaticApprover, ReplayMutationReport, Runtime, TraceEvent};
@@ -402,4 +401,14 @@ async fn native_mutation_replays_an_interpreter_trace() {
         String::from_utf8_lossy(&replayed.stderr)
     );
     assert!(String::from_utf8_lossy(&replayed.stdout).contains("false"));
+}
+
+/// Built for tests: these programs are started with test switches set.
+fn build_native_to_disk(
+    ir: &corvid_ir::IrFile,
+    module_name: &str,
+    bin_path: &std::path::Path,
+    extra_tool_libs: &[&std::path::Path],
+) -> Result<std::path::PathBuf, corvid_codegen_cl::CodegenError> {
+    corvid_codegen_cl::build_native_to_disk_with(ir, module_name, bin_path, extra_tool_libs, corvid_codegen_cl::BuiltFor::for_tests())
 }

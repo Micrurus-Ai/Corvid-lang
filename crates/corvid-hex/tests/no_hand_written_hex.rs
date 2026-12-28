@@ -12,6 +12,9 @@ const HAND_WRITTEN: &[&str] = &[":02x}", ":02X}", "b\"0123456789abcdef\"", "hex:
 const EMITTED_CODE: &[&str] = &[
     // A Rust source template written into a user's generated bindings.
     "crates/corvid-bind/src/rust_backend/common_template.rs",
+    // Written into a built server as text, whose generated crate cannot
+    // depend on `corvid_hex`; its test holds it equal to `corvid_hex::encode`.
+    "crates/corvid-runtime/src/live_process.rs",
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {

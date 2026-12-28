@@ -65,6 +65,18 @@ pub struct DevSignIn {
     pub store: Option<std::path::PathBuf>,
 }
 
+impl DevSignIn {
+    /// Where the users made on the page and their sessions outlive the
+    /// server: [`DevSignIn::store`], unless the server keeps nothing past
+    /// its run (`CORVID_SERVE_STATE=memory`). A built server in that state
+    /// still opens a file, in a directory it removes when it stops, so its
+    /// processes share what the page makes; nothing of it is kept. The page
+    /// and the warning a server starts with both say where from here.
+    pub fn kept_after_stop(&self) -> Option<&std::path::Path> {
+        self.store.as_deref().filter(|_| !crate::data_dir::keeps_nothing())
+    }
+}
+
 /// Everything the auth routes read at request time.
 pub struct AuthContext {
     pub auth: Arc<SessionAuthRuntime>,

@@ -525,6 +525,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// budget for it, its refusal, and how the function being lowered
     /// counts rounds.
     pub rules: RuleFuncs,
+    /// The mark a build for tests puts where what it makes starts.
+    pub build_mark: crate::lowering::BuildMark,
     /// When true (library targets: cdylib/staticlib), a tool call is
     /// dispatched through the runtime registry
     /// (`corvid_invoke_tool_<type>`) so the binary links without the

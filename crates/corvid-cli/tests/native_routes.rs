@@ -146,10 +146,22 @@ fn write_program(dir: &Path, source: &str) -> PathBuf {
 }
 
 fn build_server(dir: &Path, source: &Path) -> std::process::Output {
+    build_server_with(dir, source, &[])
+}
+
+/// The built server for a test that sets a test switch, such as the mock
+/// model: only a server built for tests reads one, as only
+/// `corvid serve --for-tests` does.
+fn build_server_for_tests(dir: &Path, source: &Path) -> std::process::Output {
+    build_server_with(dir, source, &["--for-tests"])
+}
+
+fn build_server_with(dir: &Path, source: &Path, flags: &[&str]) -> std::process::Output {
     Command::new(corvid_bin())
         .arg("build")
         .arg(source)
         .arg("--target=server")
+        .args(flags)
         .current_dir(dir)
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
         .output()
@@ -561,7 +573,7 @@ const MOCK_MODEL: [(&str, &str); 7] = [
 fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limit() {
     let dir = tempfile::tempdir().expect("tempdir");
     let source = write_program(dir.path(), STOPS);
-    let built = build_server(dir.path(), &source);
+    let built = build_server_for_tests(dir.path(), &source);
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let (_built_server, built_addr) = start_built_with(dir.path(), &MOCK_MODEL);
     let mut serve = Command::new(corvid_bin());
@@ -1125,7 +1137,9 @@ fn both_servers(dir: &Path, source: &Path, data: &Path) -> ((ChildGuard, String)
 
 /// [`both_servers`], each started with `env` too.
 fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)]) -> ((ChildGuard, String), (ChildGuard, String)) {
-    let built = build_server(dir, source);
+    // `env` may set a test switch, such as the mock model, which only a
+    // server built for tests reads.
+    let built = if env.is_empty() { build_server(dir, source) } else { build_server_for_tests(dir, source) };
     assert!(built.status.success(), "server build failed:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     let secret = std::ffi::OsStr::new(serve_support::CSRF_SECRET);
     let mut built_env = vec![

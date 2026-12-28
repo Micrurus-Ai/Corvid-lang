@@ -45,6 +45,12 @@ action place(order: Order) -> Order requires anyone:
 action lend(days: Int, note: String) -> Result<Int, String> requires anyone:
     return Ok(days)
 
+type Name:
+    text: String where len_between(2, 60)
+
+action rename(name: String) -> Result<String, Refused> requires anyone:
+    return Name.text.check(name)
+
 agent changes() -> Stream<Line>:
     yield Line("a", 1, None)
 
@@ -77,9 +83,10 @@ public agent echo(reading: Reading) -> Reading:
 /// Code that uses the client the way a script does. It must pass too, so
 /// the types the client gives are ones a caller can work with.
 const CALLER: &str = r#"
-from models import Conflict, CorvidClient, Err, Filter, Line, Order, Shipment
+from models import Conflict, CorvidClient, CorvidHTTPError, Err, Filter, Line, Order, Shipment
 
 client = CorvidClient("http://127.0.0.1:8080")
+granted = CorvidClient("http://127.0.0.1:8080", grant="cdg_example")
 line = Line(sku="a", quantity=1, note=None)
 order = Order(
     id=1, lines=[line], tags={"x": 1}, codes={1: "one"},
@@ -90,6 +97,10 @@ placed: Order = client.place(order)
 if isinstance(placed.shipment, Shipment.Shipped):
     days: int = placed.shipment.days
 found: Line = client.get_orders_id(path_id=1, query=Filter(term="a"))
+try:
+    renamed: str = client.rename("a").value
+except CorvidHTTPError as error:
+    beside: dict[str, str] = {refused.path: refused.message for refused in error.refused}
 for change in client.follow():
     sku: str = change.sku
 "#;

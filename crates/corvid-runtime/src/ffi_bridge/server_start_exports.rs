@@ -1,75 +1,53 @@
-//! The runner a built server keeps to hold its start
-//! (`docs/proposals/a-request-that-never-answered-is-recorded.md`, "What a
-//! built server calls").
+//! What a built server's runner does for its start
+//! (`docs/proposals/a-built-server-holds-its-own-start.md`).
 //!
-//! A built server's parent carries no runtime, so one runner, started with
-//! [`HOLD_START_ENV`], holds the [`ServerStart`] for it: the lock others
-//! ask to learn whether this server is alive. The runner ends the calls of
-//! servers that have ended, prints the start's ID for the parent to hand
-//! every route runner, and holds the lock until the parent closes its
-//! input. Told [`STOP_LINE`] first, it ends the calls this start is cutting
-//! off, as `corvid serve` does when it stops.
+//! A built server's parent holds its start's lock itself, by the runtime's
+//! own lock code written into it, so the lock ends the instant the server
+//! does. Ending calls needs the activity store, which the parent does not
+//! carry, so it starts a runner for each of two short jobs:
+//!
+//! - with [`END_ENDED_ENV`], once it holds its lock: end the calls of every
+//!   start that has ended;
+//! - with [`END_OWN_ENV`], when it stops on purpose: end the calls its own
+//!   start, named in [`SERVER_START_ENV`], is cutting off.
+//!
+//! Each run says what it ended, as `corvid serve` does, and exits.
 
 use crate::activity::ActivityStore;
-use crate::unanswered_calls::{self, ServerStart, HOLD_START_ENV, STOP_LINE};
-use std::io::{BufRead, Write};
+use crate::unanswered_calls::{self, END_ENDED_ENV, END_OWN_ENV, SERVER_START_ENV};
 
-/// When the server asks this runner to hold its start, do so until the
-/// server lets it go; otherwise return.
-pub(super) fn hold_when_asked() {
-    if std::env::var(HOLD_START_ENV).ok().as_deref() != Some("1") {
+/// When the server asks this runner for one of its start's jobs, do it and
+/// exit; otherwise return.
+pub(super) fn run_when_asked() {
+    let asked = |name: &str| std::env::var(name).ok().as_deref() == Some("1");
+    let (ended_starts, own) = (asked(END_ENDED_ENV), asked(END_OWN_ENV));
+    if !ended_starts && !own {
         return;
     }
     super::state::not_a_run_from_now();
     let stop = super::route_runner_exports::stop;
-    let data_dir = crate::data_dir::from_environment().unwrap_or_else(|error| stop(format!("corvid: {error}")));
-    let start = ServerStart::begin(data_dir.as_deref()).unwrap_or_else(|error| stop(format!("corvid: this server cannot record its start: {error}")));
-    let store = match &data_dir {
-        Some(dir) => Some(
-            ActivityStore::open(dir.join("activity.sqlite"))
-                .map(|store| store.held_by(start.id()))
-                .unwrap_or_else(|error| stop(format!("corvid: the activity store failed: {error}"))),
-        ),
-        None => None,
+    let data_dir = crate::data_dir::from_environment().unwrap_or_else(|error| stop(error.to_string()));
+    let Some(data_dir) = data_dir else {
+        // A server that keeps nothing keeps no start, and asks for neither.
+        super::process_end::end_process(0)
     };
-    if let Some(store) = &store {
-        match unanswered_calls::end_calls_of_ended_starts(store, data_dir.as_deref(), now_ms()) {
-            Ok(ended) => {
-                if let Some(said) = unanswered_calls::said_at_start(ended) {
-                    say!("corvid server: {said}");
-                }
-            }
-            Err(problem) => say!("corvid server: the activity store failed: {problem}"),
-        }
+    let start = std::env::var(SERVER_START_ENV).unwrap_or_default();
+    if start.trim().is_empty() {
+        stop(format!("this server's start was not named to its runner in {SERVER_START_ENV}"));
     }
-    {
-        let mut out = std::io::stdout();
-        if writeln!(out, "{}", start.id()).and_then(|()| out.flush()).is_err() {
-            super::process_end::end_process(0);
-        }
+    let store = ActivityStore::open(data_dir.join("activity.sqlite"))
+        .map(|store| store.held_by(start.trim()))
+        .unwrap_or_else(|error| stop(format!("the activity store failed: {error}")));
+    let said = if ended_starts {
+        unanswered_calls::end_calls_of_ended_starts(&store, Some(&data_dir), now_ms()).map(unanswered_calls::said_at_start)
+    } else {
+        unanswered_calls::end_calls_of_start(&store, start.trim(), now_ms()).map(unanswered_calls::said_at_stop)
+    };
+    match said {
+        Ok(Some(said)) => say!("corvid server: {said}"),
+        Ok(None) => {}
+        Err(problem) => say!("corvid server: the activity store failed: {problem}"),
     }
-    // The server holds this runner's input open while it runs. A server
-    // that stops on purpose says so first; one that was killed just closes
-    // it, and the next start ends what it left.
-    let mut line = String::new();
-    let mut input = std::io::stdin().lock();
-    while input.read_line(&mut line).is_ok_and(|read| read > 0) {
-        if line.trim() == STOP_LINE {
-            if let Some(store) = &store {
-                match unanswered_calls::end_calls_of(store, &start, now_ms()) {
-                    Ok(ended) => {
-                        if let Some(said) = unanswered_calls::said_at_stop(ended) {
-                            say!("corvid server: {said}");
-                        }
-                    }
-                    Err(problem) => say!("corvid server: the activity store failed: {problem}"),
-                }
-            }
-            break;
-        }
-        line.clear();
-    }
-    drop(start);
     super::process_end::end_process(0)
 }
 

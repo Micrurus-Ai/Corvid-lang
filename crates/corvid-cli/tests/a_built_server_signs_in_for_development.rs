@@ -193,6 +193,35 @@ fn a_built_server_warns_as_it_starts_that_anyone_can_sign_in() {
     assert!(warning.contains("dev-sign-in.sqlite and survive a restart"), "{warning}");
 }
 
+/// A server told to keep nothing (`CORVID_SERVE_STATE=memory`) says on
+/// its page and as it starts that the users and sessions the page makes
+/// end when it stops. The built server keeps them in a file while it runs,
+/// in a directory it removes when it stops, and its page once named that
+/// file and said they survive a restart.
+#[test]
+fn a_server_that_keeps_nothing_says_its_sign_ins_end_when_it_stops() {
+    let in_memory = corvid_runtime::sign_in::dev::kept_where(None);
+    for built in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = board(dir.path(), built);
+        command.arg("--dev-sign-in").env_remove("CORVID_SERVE_DATA_DIR").env("CORVID_SERVE_STATE", "memory");
+        let (child, port, said) = serve_support::serve_on_its_own_port_saying(&mut command);
+        let _server = Guard(child);
+        let (status, _, page) = serve_support::request(port, "GET", "/auth/dev", "", &[("Accept".to_string(), "text/html".to_string())]).expect("the page answers");
+        assert_eq!(status, 200, "built: {built}: {page:?}");
+        let page = page.as_str().map(str::to_string).unwrap_or_else(|| page.to_string());
+        assert!(page.contains(&in_memory), "built: {built}: the page says they end when the server stops: {page}");
+        assert!(!page.contains("survive a restart"), "built: {built}: {page}");
+        // The warning follows the line that says where it listens.
+        let warned = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !said.contains("development sign-in is on") && std::time::Instant::now() < warned {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(said.contains(&in_memory), "built: {built}: the warning says they end when the server stops");
+        assert!(!said.contains("survive a restart"), "built: {built}");
+    }
+}
+
 /// The flag is refused on an address other machines can reach, and with a
 /// public URL that names another host, in `corvid serve`'s words.
 #[test]

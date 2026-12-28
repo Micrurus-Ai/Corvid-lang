@@ -1,6 +1,6 @@
 # Test switches work only in a test build
 
-**Status:** approved by the owner on 2026-12-28, for readiness item 633. Being built. Desktop builds the shared decision, the interpreter's commands and the documentation; Mac builds the build's mark, native code's call sites and the built server. No grammar changes. It changes what a shipped program does when a test switch is set.
+**Status:** approved by the owner on 2026-12-28, for readiness item 633. Built: slice 2 in #1519, slice 3 after it; readiness 633 is ticked. The parent's check that its handler carries the same mark waits for the built server's held start and is readiness 740. Desktop builds the shared decision, the interpreter's commands and the documentation; Mac builds the build's mark, native code's call sites and the built server. No grammar changes. It changes what a shipped program does when a test switch is set.
 
 **Owner's approval of the change of meaning: given on 2026-12-28.** Asked, in the working session, for approval of this proposal's change (the two things under [Stability](#stability)), the owner answered: "approves it". The session that asked reads that as both: the change itself, and shipping it with no warning release. If the owner meant only the first, the second is reopened here. What the change alters in this repository is listed under [What this changes in this repository's own programs](#what-this-changes-in-this-repositorys-own-programs).
 

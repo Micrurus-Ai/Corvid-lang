@@ -167,7 +167,7 @@ A role taken away applies at once: the person's sessions end, and their next req
 
 ## An assistant acting for a person
 
-When the `identity` block says how long a grant may last (`delegation: up_to 8 hours`), a signed-in person can grant an assistant some of the actions offered to assistants, with `POST /__delegations`. The answer carries a token, shown once; the assistant sends it as `Authorization: Bearer <token>`. Each call is checked against what the grant names, what the source offers to assistants, and what the person may do at that moment. Revoking the grant (`DELETE /__delegations/<id>`) stops it at once.
+When the `identity` block says how long a grant may last (`delegation: up_to 8 hours`), a signed-in person can grant an assistant some of the actions offered to assistants, with `POST /__delegations`. The answer carries a token, shown once; the assistant sends it as `Authorization: Bearer <token>`. Each call is checked against what the grant names, what the source offers to assistants, and what the person may do at that moment. Revoking the grant (`DELETE /__delegations/<id>`) stops it at once. A script can use a grant too: [the generated Python client](other-languages.md#use-your-app-from-python) takes one as `grant=`.
 
 ## Approvals
 

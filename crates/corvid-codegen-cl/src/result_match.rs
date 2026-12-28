@@ -227,6 +227,20 @@ pub fn why_not_native(ty: &Type, subject: &str, arms: &[IrMatchArm]) -> Option<S
     Some(format!("a `match` on `{subject}` is not one native code runs yet"))
 }
 
+/// Why native code does not run this `match`, in the words both the check
+/// and the code generator give: [`why_not_native`], or, when the arms are
+/// ones native code runs, that the value matched on is one it does not lay
+/// out. `subject` is the matched type as the program names it.
+pub fn match_refusal(ty: &Type, subject: &str, arms: &[IrMatchArm]) -> String {
+    why_not_native(ty, subject, arms).unwrap_or_else(|| format!("a `match` on `{subject}`, a value native code does not lay out yet"))
+}
+
+/// Why native code does not test `pattern` against a `subject` value, for
+/// a pattern [`supports_match`] takes on its own but not on that type.
+pub fn pattern_refusal(pattern: &IrPattern, subject: &str) -> String {
+    format!("a `match` arm whose pattern (`{}`) native code does not test against a `{subject}` value yet", pattern_words(pattern))
+}
+
 /// Whether `p` binds `id`: the one rule, `IrPattern::binds`, which also
 /// sees `At` and `Record` patterns.
 pub(crate) fn pattern_binds(p: &IrPattern, id: corvid_resolve::LocalId) -> bool {

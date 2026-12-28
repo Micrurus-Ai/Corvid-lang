@@ -2,7 +2,7 @@ use corvid_abi::{
     descriptor_from_embedded_section, descriptor_to_embedded_bytes, emit_catalog_abi,
     read_embedded_section_from_library, CorvidAbi, EmitOptions,
 };
-use corvid_codegen_cl::{build_library_to_disk, BuildTarget};
+use corvid_codegen_cl::{build_library_to_disk_with, BuildTarget, BuiltFor};
 use corvid_resolve::resolve;
 use corvid_runtime::approver_bridge::{
     CorvidApproverLoadStatus, CorvidPredicateResult, CorvidPredicateStatus,
@@ -80,6 +80,11 @@ fn build_catalog_library() -> BuiltLibrary {
 /// A library built from `source`, as [`build_catalog_library`] builds the
 /// shared one.
 fn build_library_from(source: &'static str) -> BuiltLibrary {
+    // Its host starts it with test switches set.
+    build_library_made_for(source, BuiltFor::for_tests())
+}
+
+fn build_library_made_for(source: &'static str, built_for: BuiltFor) -> BuiltLibrary {
     let tokens = lex(source).expect("lex");
     let (file, parse_errors) = parse_file(&tokens);
     assert!(parse_errors.is_empty(), "parse errors: {parse_errors:?}");
@@ -122,7 +127,7 @@ fn build_library_from(source: &'static str) -> BuiltLibrary {
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let requested = tmp.path().join("catalog_demo");
-    let path = build_library_to_disk(
+    let path = build_library_to_disk_with(
         &ir,
         "catalog_demo",
         &requested,
@@ -130,6 +135,7 @@ fn build_library_from(source: &'static str) -> BuiltLibrary {
         &[test_tools_lib_path().as_path()],
         Some(embedded.as_slice()),
         None,
+        built_for,
     )
     .expect("build cdylib");
 
@@ -2284,6 +2290,71 @@ agent one() -> Int:
         assert!(recorded > 0, "the call was recorded where `traces:` says");
         std::env::remove_var("CORVID_TEST_LIBRARY_TRACE_DIR");
         std::env::remove_var("CORVID_TEST_LIBRARY_COLLECTOR");
+        std::mem::forget(lib);
+    }
+}
+
+/// A plain library honours no test switch: while one is set, each call
+/// returns the refusal that names it, instead of answering from a
+/// stand-in, and once the host removes it the next call runs.
+#[test]
+fn a_plain_library_refuses_each_call_while_a_test_switch_is_set() {
+    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let built = build_library_made_for(
+        r#"
+pub extern "c"
+agent one() -> Int:
+    return 1
+"#,
+        BuiltFor::default(),
+    );
+    unsafe {
+        std::env::set_var("CORVID_TRACE_DISABLE", "1");
+        std::env::set_var("CORVID_TEST_MOCK_LLM", "1");
+        let lib = Library::new(&built.path).expect("load library");
+        let call_agent: libloading::Symbol<
+            unsafe extern "C" fn(
+                *const c_char,
+                *const c_char,
+                usize,
+                *mut *mut c_char,
+                *mut usize,
+                *mut u64,
+                *mut CorvidApprovalRequired,
+            ) -> CorvidCallStatus,
+        > = lib.get(b"corvid_call_agent").expect("resolve corvid_call_agent");
+        let call = || {
+            let agent = CString::new("one").unwrap();
+            let args = CString::new("[]").unwrap();
+            let mut result = std::ptr::null_mut();
+            let mut result_len = 0usize;
+            let mut approval = CorvidApprovalRequired {
+                site_name: std::ptr::null(),
+                predicate_json: std::ptr::null(),
+                args_json: std::ptr::null(),
+                rationale_prompt: std::ptr::null(),
+            };
+            let status = call_agent(
+                agent.as_ptr(),
+                args.as_ptr(),
+                args.as_bytes().len(),
+                &mut result,
+                &mut result_len,
+                std::ptr::null_mut(),
+                &mut approval,
+            );
+            (status, (!result.is_null()).then(|| load_string(result)))
+        };
+        for _ in 0..2 {
+            let (status, text) = call();
+            assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
+            let text = text.unwrap_or_default();
+            assert!(text.contains("`CORVID_TEST_MOCK_LLM` is set"), "names the switch: {text}");
+            assert!(text.contains("corvid build --for-tests"), "says how to go on: {text}");
+        }
+        std::env::remove_var("CORVID_TEST_MOCK_LLM");
+        assert_eq!(call(), (CorvidCallStatus::Ok, Some("1".to_string())), "the host removed it and the call runs");
+        std::env::remove_var("CORVID_TRACE_DISABLE");
         std::mem::forget(lib);
     }
 }

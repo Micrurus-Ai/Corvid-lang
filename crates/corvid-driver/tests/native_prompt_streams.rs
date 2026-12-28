@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, run_ir_with_runtime};
 use corvid_runtime::llm::{LlmChunkStream, LlmRequestRef, LlmStreamChunk};
 use corvid_runtime::{LlmResponse, Runtime, RuntimeError};
 use corvid_trace_schema::{read_events_from_path, TraceEvent};
@@ -131,7 +131,7 @@ fn written(dir: &tempfile::TempDir, program: &str) -> std::path::PathBuf {
 
 fn built(source: &std::path::Path, program: &str, ir: &corvid_ir::IrFile) -> std::path::PathBuf {
     corvid_test_paths::linked_test_tools_staticlib();
-    build_or_get_cached_native(source, program, ir, None).expect("native build").path
+    build_or_get_cached_native_for_tests(source, program, ir, None).expect("native build").path
 }
 
 fn every_allocation_released(stderr: &str) {

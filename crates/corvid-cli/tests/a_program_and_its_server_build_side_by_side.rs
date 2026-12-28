@@ -79,19 +79,45 @@ fn a_server_whose_route_runner_was_replaced_says_to_build_it_again() {
     corvid(project.path(), &["build", "main.cor", "--target=server"]);
     // Another build's file where the server's route runner was.
     std::fs::copy(bin(project.path(), "main"), bin(project.path(), "main-routes")).unwrap();
-    let mut child = server(project.path()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    refuses_another_builds_runner(project.path(), "another build's route runner");
+}
+
+/// A server checks that its route runner was built with it, so a runner
+/// built for tests beside a plain server, or a plain one beside a server
+/// built for tests, never runs: the two would disagree on which test
+/// switches they honour, and the server's refusal of a switch is the one
+/// an operator reads.
+#[test]
+fn a_server_refuses_a_route_runner_built_for_something_else() {
+    for (first, then) in [(&["--for-tests"][..], &[][..]), (&[][..], &["--for-tests"][..])] {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::write(project.path().join("main.cor"), SHOP).unwrap();
+        let build = |extra: &[&str]| corvid(project.path(), &[&["build", "main.cor", "--target=server"][..], extra].concat());
+        build(first);
+        let other = project.path().join("other-routes");
+        std::fs::copy(bin(project.path(), "main-routes"), &other).unwrap();
+        build(then);
+        std::fs::copy(&other, bin(project.path(), "main-routes")).unwrap();
+        refuses_another_builds_runner(project.path(), &format!("a route runner built with {first:?} beside a server built with {then:?}"));
+    }
+}
+
+/// Start the built server and hold that it stops at once, saying its
+/// route runner is not the one it was built with.
+fn refuses_another_builds_runner(project: &Path, what: &str) {
+    let mut child = server(project).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
     // A server that starts anyway would run until stopped: give it a minute.
     let deadline = Instant::now() + Duration::from_secs(60);
     while child.try_wait().unwrap().is_none() {
         if Instant::now() > deadline {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("the server started with another build's route runner beside it");
+            panic!("the server started with {what}");
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     let out = child.wait_with_output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "{said}");
-    assert!(said.contains("are not the ones it was built with, so another build replaced them; build the server again with `corvid build --target server`"), "{said}");
+    assert!(!out.status.success(), "{what}: {said}");
+    assert!(said.contains("are not the ones it was built with, so another build replaced them; build the server again with `corvid build --target server`"), "{what}: {said}");
 }

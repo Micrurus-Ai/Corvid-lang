@@ -1,7 +1,7 @@
 //! Both execution paths must agree with the expected answer, even when a
 //! value or call crosses several module boundaries.
 use corvid_driver::{
-    build_native_to_disk, compile_to_ir_with_config_at_path, run_ir_with_runtime, run_tests_at_path,
+    compile_to_ir_with_config_at_path, run_ir_with_runtime, run_tests_at_path,
 };
 use corvid_runtime::{MockAdapter, Runtime};
 use std::{fs, path::Path, process::Command, sync::Arc};
@@ -43,7 +43,7 @@ async fn modules_agree_on_the_interpreter_and_in_a_built_program() {
             panic!("{name}: expected text")
         };
         assert_eq!(&*text, expected, "{name}");
-        let built = build_native_to_disk(&path, &[]).expect("build");
+        let built = corvid_driver::build_native_to_disk_with(&path, &[], &corvid_driver::NativeBuildOptions::for_tests()).expect("build");
         let exe = built
             .output_path
             .unwrap_or_else(|| panic!("{name}: {:#?}", built.diagnostics));

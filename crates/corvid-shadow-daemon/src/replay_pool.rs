@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use async_trait::async_trait;
 use corvid_ast::{AgentAttribute, Decl, Effect};
 use corvid_driver::{
-    build_or_get_cached_native, compile_to_ir_with_config_at_path, load_corvid_config_for,
+    build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, load_corvid_config_for,
 };
 use corvid_ir::IrFile;
 use corvid_runtime::{
