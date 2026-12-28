@@ -993,7 +993,7 @@ pub(crate) fn cmd_serve(
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        let stores_rows = crate::missing_tables::refuse_missing_tables(
+        let stores_rows = corvid_driver::tables_at_start::refuse_missing_tables(
             "corvid serve", &state_for_banner.ir, &state_for_banner.runtime, &source, file,
         ).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;

@@ -24,14 +24,14 @@ use corvid_runtime::Runtime;
 /// stderr, and each request that uses it fails with the database named
 /// until it can be reached.
 /// Return whether the program stores rows for the server's startup message.
-pub(crate) async fn refuse_missing_tables(
+pub async fn refuse_missing_tables(
     command: &str,
     ir: &IrFile,
     runtime: &Runtime,
     source: &str,
     file: &std::path::Path,
 ) -> anyhow::Result<bool> {
-    let tables = corvid_driver::program_tables(ir, source, file);
+    let tables = crate::program_tables(ir, source, file);
     let found = corvid_vm::table_presence(ir, runtime, &tables).await;
     for warning in found.warnings() {
         eprintln!("{warning}");
@@ -45,11 +45,12 @@ pub(crate) async fn refuse_missing_tables(
     // Serve has no Postgres scratch database to replay migrations on, so
     // the first is asked of SQLite only; the second reads the live catalog.
     if !tables.is_empty() {
-        let declared = crate::migrate_plan_cmd::program_declared_schemas(source, file)?;
+        let declared = crate::declared_schemas(source, file)
+            .map_err(|diagnostics| anyhow::anyhow!("{}", crate::render_all_pretty(&diagnostics, file, source)))?;
         if let Some(refusal) = declared.start_refusal(command, std::path::Path::new("migrations"))? {
             anyhow::bail!(refusal);
         }
-        let stored = corvid_driver::declared_tables(ir, source, file);
+        let stored = crate::declared_tables(ir, source, file);
         match corvid_runtime::tables::hand_edit_refusal(runtime, &stored, &declared, command).await {
             Ok(None) => {}
             Ok(Some(refusal)) => anyhow::bail!(refusal),

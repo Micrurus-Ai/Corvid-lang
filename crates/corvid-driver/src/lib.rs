@@ -54,6 +54,7 @@ pub mod declaration_text;
 pub mod program_requirements;
 pub mod run_error;
 mod table_schema;
+pub mod tables_at_start;
 pub use table_schema::{declared_databases, declared_schemas, program_tables, sealed_tables, table_schemas, DeclaredDatabase};
 pub use program_requirements::{program_requirements, NeededWhen, ProgramRequirements, RequiredVariable, VariableReader};
 
