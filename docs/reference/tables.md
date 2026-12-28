@@ -1004,7 +1004,7 @@ before any of the program runs, on the interpreter and as native code
 alike. Each asks every database whether it holds every table the program
 declares, its own and those of the modules it imports, whether or not this
 run would use it, and refuses to start when one is missing. The words are
-the same under each command's own name, and each exits 1:
+the same under each command's own name:
 
 ```text
 error: `corvid serve` did not start: table `Ticket` of database `desk` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`

@@ -34,8 +34,8 @@ use std::path::Path;
 /// until it can be reached.
 /// Return whether the program stores rows for the server's startup message.
 ///
-/// A refusal is an error made with [`crate::refused::refused`], so the
-/// command exits 1, as a built server that refuses to start does.
+/// A refusal is a plain error, so `corvid serve` and the job workers exit 2
+/// with it, as they did; a built server that refuses exits 1.
 pub async fn refuse_missing_tables(
     command: &str,
     ir: &IrFile,
@@ -83,7 +83,7 @@ async fn refuse_unready(command: &str, ir: &IrFile, runtime: &Runtime, source: &
         eprintln!("{warning}");
     }
     if let Some(refusal) = found.refusal(command) {
-        return Err(crate::refused::refused(refusal));
+        anyhow::bail!(refusal);
     }
     // Then whether the migrations hold every SQLite declaration, and
     // whether each stored table, on either engine, is as declared: the
@@ -94,13 +94,13 @@ async fn refuse_unready(command: &str, ir: &IrFile, runtime: &Runtime, source: &
         let declared = crate::declared_schemas(source, file)
             .map_err(|diagnostics| anyhow::anyhow!("{}", crate::render_all_pretty(&diagnostics, file, source)))?;
         if let Some(refusal) = declared.start_refusal(command, Path::new("migrations"))? {
-            return Err(crate::refused::refused(refusal));
+            anyhow::bail!(refusal);
         }
         let stored = crate::declared_tables(ir, source, file);
         match corvid_runtime::tables::hand_edit_refusal(runtime, &stored, &declared, command).await {
             Ok(None) => {}
-            Ok(Some(refusal)) => return Err(crate::refused::refused(refusal)),
-            Err(reason) => return Err(crate::refused::refused(format!("`{command}` did not start: {reason}"))),
+            Ok(Some(refusal)) => anyhow::bail!(refusal),
+            Err(reason) => anyhow::bail!("`{command}` did not start: {reason}"),
         }
     }
     Ok(())

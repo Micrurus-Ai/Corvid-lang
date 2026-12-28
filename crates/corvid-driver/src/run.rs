@@ -231,7 +231,7 @@ fn run_program(
     // and nothing of the program has run.
     if let Some(refusal) = crate::tables_at_start::refusal_before_a_run("corvid run", &ir, &source, path) {
         eprintln!("error: {refusal}");
-        return Ok(crate::refused::REFUSED_STATUS);
+        return Ok(1);
     }
 
     // The reason in words, with the agent and line it was found at.

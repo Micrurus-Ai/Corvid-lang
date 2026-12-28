@@ -152,7 +152,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
     // made it when it started.
     if let Some(refusal) = corvid_driver::tables_at_start::refusal_before_a_run("corvid act", &ir, &source, file) {
         eprintln!("error: {refusal}");
-        return Ok(corvid_driver::refused::REFUSED_STATUS);
+        return Ok(1);
     }
     let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode, &switches)? else {
         return Ok(1);

@@ -39,10 +39,6 @@ The reason: which statements a run reaches depends on its input, so a check on t
 
 What to do: `corvid migrate plan`, then `corvid migrate up`, once. `corvid test` is unchanged: a test has a database of its own and needs no migration.
 
-## `corvid serve` and the job workers exit 1 when they refuse to start on their tables
-
-`corvid serve`, `corvid jobs run` and `corvid schedule run` exited 2 when a table was missing or not as declared. They exit 1, as a built server and `corvid run` do. The words are unchanged. A script that tests for a status of exactly 2 from one of them needs changing.
-
 ## An absent column is called absent
 
 An operation that meets a column the program declares and the stored table does not have says so, with the commands that add it, in place of SQLite's or PostgreSQL's own words:

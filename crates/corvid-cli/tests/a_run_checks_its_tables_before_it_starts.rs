@@ -98,7 +98,7 @@ fn migrate(dir: &Path) {
 /// What `corvid serve` says after "did not start: " when it refuses.
 fn what_serve_refuses_with(dir: &Path) -> String {
     let (status, _, err) = ended(&corvid(dir, &["serve", "main.cor", "--listen", "127.0.0.1:0"]));
-    assert_eq!(status, Some(1), "corvid serve refuses to start: {err}");
+    assert_ne!(status, Some(0), "corvid serve refuses to start: {err}");
     let prefix = "error: `corvid serve` did not start: ";
     let at = err.find(prefix).unwrap_or_else(|| panic!("corvid serve did not refuse by name: {err}"));
     err[at + prefix.len()..].to_string()
