@@ -11,7 +11,7 @@
 // `corvid serve`'s transport (`serve_cmd/live/mod.rs`, `connection.rs`,
 // `shared.rs`), which `native_live_routes` holds it to.
 mod live {
-    use super::{AnsweredAction, AppState, LiveCall, BAD_REQUEST_EXIT, FORBIDDEN_EXIT, HANDLER, ROUTES, SIGNS_IN, UNAUTHENTICATED_EXIT};
+    use super::{AnsweredAction, AppState, LiveCall, BAD_REQUEST_EXIT, FORBIDDEN_EXIT, handler_command, ROUTES, SIGNS_IN, UNAUTHENTICATED_EXIT};
     use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
     use axum::extract::State;
     use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
@@ -21,7 +21,7 @@ mod live {
     use serde::Deserialize;
     use std::collections::{BTreeMap, HashMap};
     use std::io::{BufRead, BufReader, Write};
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
     use std::time::Duration;
@@ -99,12 +99,12 @@ mod live {
     /// Start the listening runner, which stays running while the server
     /// does.
     pub fn start() -> std::io::Result<()> {
-        let mut child = Command::new(HANDLER)
+        let mut child = handler_command().and_then(|mut command| command
             .env(LISTEN_ENV, "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .spawn())?;
         let stdin = child.stdin.take().expect("the listener's input is piped");
         let stderr = child.stderr.take().expect("the listener's errors are piped");
         let _ = LISTENER.set(Listener { stdin: Mutex::new(stdin), openings: Mutex::default(), sessions: Mutex::default() });
@@ -548,12 +548,12 @@ mod live {
     /// form, from the runner, which words it as `corvid serve` does.
     async fn form_error(body: String) -> Result<String, u16> {
         tokio::task::spawn_blocking(move || {
-            let mut child = Command::new(HANDLER)
+            let mut child = handler_command().and_then(|mut command| command
                 .env(FORM_ERROR_ENV, "1")
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())
-                .spawn()
+                .spawn())
                 .map_err(|_| CLOSE_UNAVAILABLE)?;
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = stdin.write_all(body.as_bytes());
@@ -707,7 +707,7 @@ mod live {
     /// caller ends the session.
     async fn run_live<T: serde::de::DeserializeOwned + Send + 'static>(index: usize, segments: String, ask: String) -> Result<T, Failure> {
         tokio::task::spawn_blocking(move || {
-            let mut child = Command::new(HANDLER)
+            let mut child = handler_command().and_then(|mut command| command
                 .env("CORVID_ROUTE", index.to_string())
                 .env("CORVID_ROUTE_PATH", &segments)
                 .env("CORVID_ROUTE_QUERY", "")
@@ -715,7 +715,7 @@ mod live {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
-                .spawn()
+                .spawn())
                 .map_err(|_| Failure::Unavailable)?;
             if let Some(mut stdin) = child.stdin.take() {
                 let _ = writeln!(stdin, "{ask}");

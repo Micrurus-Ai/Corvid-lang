@@ -6,4 +6,4 @@ A server built with `corvid build --target server` checks, before it listens, th
 corvid: this server cannot start: the handlers at `target/bin/main-routes` are not the ones it was built with, so another build replaced them; build the server again with `corvid build --target server`
 ```
 
-Build the server and its runner together, with one `corvid build`. The check is made when the server starts; replacing the runner while it runs is not yet caught.
+Build the server and its runner together, with one `corvid build`. The same check is made before every later start of the runner, so one replaced while the server runs is refused too.

@@ -14,10 +14,10 @@ A second check of the mark would hold nothing the checksum does not, and two che
 
 ## Found on the way
 
-The checksum is compared once, at start. Each request then starts the file at that path again, so a runner replaced while the server runs is run unchecked. Filed as 752, with what stronger looks like.
+The checksum is compared once, at start. Each request then starts the file at that path again, so a runner replaced while the server runs is run unchecked. Filed as 752 and fixed in the same pull request (`2026-12-28-a-built-server-runs-only-the-runner-it-checked.md`).
 
 ## Tested
 
 - `a_server_refuses_a_route_runner_built_for_something_else` (new, in `a_program_and_its_server_build_side_by_side.rs`): a runner from a build for tests beside a plain server, and a plain runner beside a server built for tests, are each refused at start. The file's two other tests pass with it, the second now sharing the new helper.
 
-Not tested: Windows (CI runs it), and a runner replaced while the server runs (752).
+Not tested: Windows (CI runs it).
