@@ -49,7 +49,7 @@ library = "/opt/python3.12/lib/libpython3.12.so.1.0"
 
 ```text
 target/
-  bin/main                 the program, or a built server's route runner
+  bin/main                 the program (a built server's route runner is bin/main-routes)
   bin/corvid.toml          with its [python] line
   bin/python/forecast.py   each of your project's Python files, at its path from the project
   lib/libcorvid_python.so  Corvid's Python plugin (corvid_python.dll on Windows, .dylib on macOS)
