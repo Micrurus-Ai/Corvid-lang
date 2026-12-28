@@ -197,11 +197,19 @@ def one_line(text):
 STOPPED = re.compile(r"(?:\[E\d+\] )?error: (.*)|corvid: (?:runtime error: )?(.*)")
 
 
+# The line a run that honours a test switch says as it starts
+# (`corvid_runtime::test_switches`). Every program here runs with the
+# stand-in model, so each says it; it is not what a run stopped for.
+TEST_SWITCHES_ON = "corvid: test switches are on:"
+
+
 def last_words(stderr):
     """What a failed run says it stopped for, in one line: its first
     `error:` line (a compile error's follows its code), or a built
-    program's `corvid:` line, without those prefixes; else its last line."""
-    lines = [line.strip() for line in stderr.strip().splitlines() if line.strip() and not line.startswith("↻")]
+    program's `corvid:` line, without those prefixes; else its last line.
+    The line that says test switches are on is not read."""
+    lines = [line.strip() for line in stderr.strip().splitlines()
+             if line.strip() and not line.startswith(("↻", TEST_SWITCHES_ON))]
     for line in lines:
         said = STOPPED.fullmatch(line)
         if said:

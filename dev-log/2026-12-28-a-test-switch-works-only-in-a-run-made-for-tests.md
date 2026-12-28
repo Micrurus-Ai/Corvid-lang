@@ -29,4 +29,27 @@
 
 - `scripts/verify_fan_out_progress.py` starts `corvid serve` with the model stand-in. The proposal's list had it as `corvid run` only. It gains `--for-tests`.
 - `CORVID_TEST_MOCK_TOOLS` that was not a JSON object replaced no tool and said nothing. It now says so on standard error.
+- `scripts/both_engines.py` reads a failed run's first `corvid:` line as what it stopped for, and every program it runs has the stand-in model on, so each run's words became the start line and no longer matched `tests/both_engines/no_answer.txt`. CI's both-engines job failed on the first push. The script now leaves the start line out, held by a test in `scripts/test_both_engines.py` that failed before.
+- An action that can reach an `approve` must require a signed-in caller, whom `corvid act` cannot be on this machine. So on `corvid act` the variable only ever answers an approval asked while the action runs, such as an untrusted MCP server's call. The test holds the refusal and the line, not an approved `approve`.
 - Reported for filing, not filed: the three items the proposal leaves out of scope, and that `corvid run` on native code will say the line twice once a test build says its own.
+
+## Tested
+
+On Linux (WSL), one run each.
+
+- **Seen failing first.** With the change to the three crates' sources reversed, `cargo test -p corvid-cli --test a_test_switch_is_honoured_only_in_a_run_made_for_tests` gave `9 failed; 1 passed; 1 ignored`: `corvid serve` started and listened with `CORVID_TEST_MOCK_LLM=1` set, the jobs worker exited 0, `corvid run` with `CORVID_APPROVE_AUTO=1` asked the terminal and was denied, a replay with it set exited 0, and no command knew `--for-tests`. The one that passed is `corvid test`, which did not change.
+- **With the change.** The same file: `10 passed; 0 failed; 1 ignored`. `cargo test -p corvid-runtime --lib test_switches`: `13 passed`.
+- **Tests the refusal touches**, before `main` was merged in: `serve_recorded_answers` (4), `a_jobs_trace_names_its_program` (1), `doctor` (6), `act_command` (8), `help_text_has_no_internal_names` (2), `help_is_in_groups` (2), `messages_name_no_internal_tasks` (5), `test_never_waits_for_approval` (1), `serve_durable_runs` (15), `two_servers_run_an_approved_request_once` (3), `serve_actions` (25), `examples_gallery` (6), `an_assistants_action_shows_its_cost_and_reason` (2), and the driver's `replay_orchestrator` (11) and `book_snippets_compile` (7): all passed.
+- **After merging `main`** (a conflict in `run.rs`, where `main` had added `corvid run --show-engine` to the same function): `cargo check --workspace --tests` finished with no error; the new file again `10 passed; 0 failed; 1 ignored`; `corvid_run_says_its_engine_and_falls_back` (4, which runs `corvid run` on native code with the model stand-in on), `a_stopped_worker_stops_its_job` (2, the interpreter's worker and a compiled job runner, both started with `--for-tests`) and `every_ended_run_is_charged_to_its_activity` (2, `corvid serve --for-tests` and a built server) passed.
+- `python3 scripts/test_both_engines.py`: 12 tests pass. The new one failed with the script's change reversed.
+- The launch check's rule for `what-works-today.md` passes with the new row.
+
+## Not tested
+
+- **The both-engines test**, `a_test_switch_is_honoured_only_in_a_run_made_for_tests`, is ignored: a built program carries no mark. Its built half has never run.
+- **Native code and the approval.** `corvid run --target native` with `CORVID_APPROVE_AUTO=1` was not run: that the driver refuses before a build, and that a native run with `--for-tests` approves, is read from the code, not seen. The both-engines test holds it once it is no longer ignored.
+- The rest of the workspace's tests, among them the other files that gained `--for-tests` (`native_routes`, `an_assistants_cost_and_reason_are_recorded_alike_on_both_servers`, `a_job_runs_with_its_projects_settings`, `a_long_job_keeps_its_claim`, `native_jobs`), were not run here. CI runs them.
+- `scripts/both_engines.py` itself was not run here; CI's both-engines job runs it.
+- `scripts/book_runs.py` and `scripts/verify_fan_out_progress.py`, which gained `--for-tests`: not run here. The second needs a browser.
+- The examples and reference applications the proposal lists were not run by hand. CI's `demo-verify` runs them with the stand-ins on `corvid run`, `corvid test` and `corvid eval`.
+- No test compares the built server's template with the list: the template is slice 3.
