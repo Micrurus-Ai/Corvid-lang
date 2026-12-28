@@ -36,8 +36,7 @@ impl Locale {
             return Err(unknown("CLDR has no data for its language".into()));
         };
         let script = locale.id.script.map_or(usual_script.to_string(), |script| script.as_str().to_string());
-        let variants: Vec<String> = locale.id.variants.iter().map(|variant| format!("-{}", variant.as_str())).collect();
-        let variants = variants.concat();
+        let variants: String = locale.id.variants.iter().map(|variant| format!("-{}", variant.as_str())).collect();
 
         // The most exact name first. A variant CLDR has no data for names nothing, and is passed over.
         let mut keys = Vec::new();

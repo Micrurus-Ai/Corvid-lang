@@ -42,7 +42,7 @@ pub fn format(amount: &Decimal, currency: Currency, locale: &Locale) -> Result<S
     if shown > 0 {
         out.push_str(&style.decimal);
         out.extend(fraction.bytes().map(digit));
-        out.extend(std::iter::repeat(system.digits[0]).take(shown - fraction.len()));
+        out.extend(std::iter::repeat_n(system.digits[0], shown - fraction.len()));
     }
     push_affix(&mut out, suffix, symbol, system);
     Ok(out)
