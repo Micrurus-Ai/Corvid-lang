@@ -1,8 +1,8 @@
 # Money is written as CLDR says
 
-**Status:** proposed. Not built. For readiness items 765, 767, 769, 771, 773, 775 and 777 (being filed in #1508). No grammar changes.
+**Status:** decided, being built. For readiness items 765, 767, 769, 771, 773, 775 and 777 (being filed in #1508). No grammar changes. What was decided after the proposal was read is under [Decisions](#decisions).
 
-**Owner's approval:** not needed for what is recommended here, which corrects text the reference already promises and stops no program compiling. The alternative of refusing wrong pairs at compile time would need it, and more: see [Stability](#stability).
+**Owner's approval:** not needed. The work corrects text the reference already promises and stops no program compiling. The alternative of refusing wrong pairs at compile time would have needed it, and more: see [Stability](#stability).
 
 ## What is wrong
 
@@ -94,6 +94,21 @@ Read in the registry source of `icu_experimental` 0.7.0 and `icu_experimental_da
 
 "Narrow by refusing" is about what is not built. This is built and wrong, and the fix is in reach. Refusing stays as the floor of A, below.
 
+## Decisions
+
+Made on 2026-12-27, after the proposal was read. Where a line below disagrees with these, these hold.
+
+- **A is built: Corvid carries CLDR's money data and owns the formatter.** No pair is refused in the meantime.
+- **No warning slice.** The work goes straight to the formatter.
+- **The reference is ICU4C 79.1 on CLDR 49**, written by a script under `scripts/` that fetches or builds that release and compiles a small C++ program, with its usage and the version it pins, so anyone on Linux can write it again. The fixture's header says how it was made. The Node fixture stays only if it still earns its place: one reference on Corvid's own CLDR is the aim.
+- **The reference covers every currency `Currency` accepts**, in every locale, with at least two amounts, one of them negative.
+- **The generator reads a named, pinned `cldr-json` release** and records its checksum. The generated table is never edited by hand, and a test holds it to its inputs.
+- **Differences reach zero for accepted locales**, or each one left is listed with a reason.
+- **`icu_experimental`'s pin and `money_separators.rs` go** when the reference passes without them.
+- **A locale refused today is accepted only when every currency in it matches the reference**; otherwise it stays refused, in true words. `nb` is taken as Norwegian if CLDR's data says so.
+- **The Unicode notice is added with the data**, and for the ICU4X data already linked.
+- **The release notes get their own heading**, with old and new text for each kind of change.
+
 ## Recommended: A, with a warning until it lands and refusal as its floor
 
 **1. One table, generated.** `scripts/` gains a generator that reads a named CLDR release, resolves inheritance, and writes one compact table into `crates/corvid-currency`: per locale the patterns, marks, digits and grouping; per locale and currency the symbol and anything CLDR overrides for it. CLDR's JSON is downloaded by the generator, not checked in.
@@ -141,8 +156,8 @@ Read against `docs/stability.md`:
 ## Slices
 
 1. **The reference for every currency**, from ICU4C 79.1, with the script that writes it; the list of differences regenerated. No behaviour changes. The numbers in this proposal are then replaced by the full ones.
-2. **The warning** for a literal pair on the list, from the one list `corvid-currency` holds. Skipped if slice 3 is ready first.
-3. **The table and the formatter** for the locales accepted today. The list of differences for them reaches zero, and the warning goes.
+2. ~~**The warning** for a literal pair on the list.~~ Not built: see [Decisions](#decisions).
+3. **The table and the formatter** for the locales accepted today. The list of differences for them reaches zero.
 4. **The refused locales**, under the floor; the true words for the rest; `icu_experimental` and `money_separators.rs` removed; the Unicode notice added.
 
 ## Out of scope
