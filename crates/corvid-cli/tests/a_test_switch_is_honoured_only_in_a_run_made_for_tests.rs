@@ -122,9 +122,16 @@ fn err(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
 }
 
-/// The sentence that refuses `switch`, as far as the words every kind of
-/// run shares.
-fn refusal_of(switch: &str) -> String {
+/// Who reads a switch, as each kind of run that refuses one says it.
+const A_PROGRAM: &str = "only a program built for tests reads it";
+const A_SERVER: &str = "only a server started for tests reads it";
+const A_WORKER: &str = "only a worker started for tests reads it";
+const A_RUN: &str = "only a run started for tests reads it";
+const A_REPLAY: &str = "a replay never reads it";
+
+/// The sentence that refuses `switch` in a run that says `who_reads`, as
+/// far as "Remove the setting".
+fn refusal_of(switch: &str, who_reads: &str) -> String {
     let does = match switch {
         MODEL => "It makes a stand-in answer every model call",
         TOOLS => "It makes the tools it names answer from a list",
@@ -132,7 +139,7 @@ fn refusal_of(switch: &str) -> String {
         APPROVE => "It answers yes to every approval asked at the terminal",
         other => panic!("{other} is not a test switch"),
     };
-    format!("`{switch}` is set. {does}, and only a program built for tests reads it. Remove the setting")
+    format!("`{switch}` is set. {does}, and {who_reads}. Remove the setting")
 }
 
 /// The lines of `said` that are the start line.
@@ -195,7 +202,7 @@ fn corvid_serve_refuses_to_start_with_a_test_switch_set_and_names_it() {
         let said = err(&refused);
         assert_eq!(refused.status.code(), Some(1), "{switch}: {said}");
         assert!(said.contains("error: this server cannot start with a test switch set:\n"), "{switch}: {said}");
-        assert!(said.contains(&format!("  {}, or start with `corvid serve --for-tests`.\n", refusal_of(switch))), "{switch}: {said}");
+        assert!(said.contains(&format!("  {}, or start with `corvid serve --for-tests`.\n", refusal_of(switch, A_SERVER))), "{switch}: {said}");
         if value.len() > 1 {
             assert!(!said.contains(value), "{switch}: a refusal never shows the value: {said}");
         }
@@ -207,7 +214,7 @@ fn corvid_serve_refuses_to_start_with_a_test_switch_set_and_names_it() {
     all.envs(SWITCHES);
     let said = err(&ends(&mut all, dir.path()));
     for (switch, _) in SWITCHES {
-        assert!(said.contains(&refusal_of(switch)), "{switch}: {said}");
+        assert!(said.contains(&refusal_of(switch, A_SERVER)), "{switch}: {said}");
     }
 }
 
@@ -277,7 +284,7 @@ fn corvid_run_approves_from_the_environment_only_when_asked_for_a_test_run() {
     let said = err(&refused);
     assert_eq!(refused.status.code(), Some(1), "{said}");
     assert!(said.contains("error: this program cannot start with a test switch set:\n"), "{said}");
-    assert!(said.contains(&format!("  {}, or start with `corvid run --for-tests`.\n", refusal_of(APPROVE))), "{said}");
+    assert!(said.contains(&format!("  {}, or start with `corvid run --for-tests`.\n", refusal_of(APPROVE, A_RUN))), "{said}");
     assert_eq!(out(&refused), "", "nothing ran: {said}");
     assert!(start_lines(&said).is_empty(), "{said}");
 
@@ -308,7 +315,7 @@ fn corvid_act_refuses_the_approval_switch_unless_asked_for_a_test_run() {
     let said = err(&refused);
     assert_eq!(refused.status.code(), Some(1), "{said}");
     assert!(said.contains("error: this program cannot start with a test switch set:\n"), "{said}");
-    assert!(said.contains(&format!("  {}, or start with `corvid act --for-tests`.\n", refusal_of(APPROVE))), "{said}");
+    assert!(said.contains(&format!("  {}, or start with `corvid act --for-tests`.\n", refusal_of(APPROVE, A_RUN))), "{said}");
     assert_eq!(out(&refused), "", "{said}");
 
     let approved = act(&["--for-tests"]);
@@ -351,7 +358,7 @@ fn a_jobs_worker_refuses_to_start_with_a_test_switch_set_unless_it_is_for_tests(
     assert_eq!(refused.status.code(), Some(1), "{said}");
     assert!(said.contains("error: this worker cannot start with a test switch set:\n"), "{said}");
     for switch in [MODEL, APPROVE] {
-        assert!(said.contains(&format!("  {}, or start with `corvid jobs run --for-tests`.\n", refusal_of(switch))), "{switch}: {said}");
+        assert!(said.contains(&format!("  {}, or start with `corvid jobs run --for-tests`.\n", refusal_of(switch, A_WORKER))), "{switch}: {said}");
     }
 
     let started = work(true);
@@ -385,7 +392,7 @@ fn a_replay_never_approves_from_the_environment() {
     let said = err(&refused);
     assert_eq!(refused.status.code(), Some(1), "{said}");
     assert!(said.contains("this program cannot start with a test switch set:\n"), "{said}");
-    assert!(said.contains(&format!("  {}.", refusal_of(APPROVE))), "a replay has no test form, so the line ends there: {said}");
+    assert!(said.contains(&format!("  {}.", refusal_of(APPROVE, A_REPLAY))), "a replay has no test form, so the line ends there: {said}");
 }
 
 #[test]
@@ -447,15 +454,15 @@ fn a_test_switch_is_honoured_only_in_a_run_made_for_tests() {
         let program = Command::new(&plain_program).current_dir(dir.path()).stdin(Stdio::null()).env(switch, value).output().unwrap();
         let served = ends(corvid_serve(dir.path(), false).env(switch, value), dir.path());
         let built_server = ends(plain_built_server(dir.path()).env(switch, value).stdin(Stdio::null()), dir.path());
-        for (who, refused, opens, instead) in [
-            ("a built program", &program, "corvid: this program cannot start with a test switch set:\n", "build with `corvid build --for-tests`"),
-            ("corvid serve", &served, "this server cannot start with a test switch set:\n", "start with `corvid serve --for-tests`"),
-            ("a built server", &built_server, "this server cannot start with a test switch set:\n", "build with `corvid build --for-tests`"),
+        for (who, refused, opens, who_reads, instead) in [
+            ("a built program", &program, "corvid: this program cannot start with a test switch set:\n", A_PROGRAM, "build with `corvid build --for-tests`"),
+            ("corvid serve", &served, "this server cannot start with a test switch set:\n", A_SERVER, "start with `corvid serve --for-tests`"),
+            ("a built server", &built_server, "this server cannot start with a test switch set:\n", A_PROGRAM, "build with `corvid build --for-tests`"),
         ] {
             let said = err(refused);
             assert_eq!(refused.status.code(), Some(1), "{who}, {switch}: {said}");
             assert!(said.contains(opens), "{who}, {switch}: {said}");
-            assert!(said.contains(&format!("  {}, or {instead}.\n", refusal_of(switch))), "{who}, {switch}: {said}");
+            assert!(said.contains(&format!("  {}, or {instead}.\n", refusal_of(switch, who_reads))), "{who}, {switch}: {said}");
         }
     }
 
@@ -491,7 +498,7 @@ fn a_test_switch_is_honoured_only_in_a_run_made_for_tests() {
         let approval = [(NUMBERS, "double_int:10"), (APPROVE, "1")];
         let refused = run("refund.cor", &[], &approval);
         assert_eq!(refused.status.code(), Some(1), "{target}: {}", err(&refused));
-        assert!(err(&refused).contains(&format!("  {}, or start with `corvid run --for-tests`.\n", refusal_of(APPROVE))), "{target}: {}", err(&refused));
+        assert!(err(&refused).contains(&format!("  {}, or start with `corvid run --for-tests`.\n", refusal_of(APPROVE, A_RUN))), "{target}: {}", err(&refused));
         let approved = run("refund.cor", &["--for-tests"], &approval);
         assert_eq!((approved.status.code(), out(&approved).as_str()), (Some(0), "10"), "{target}: {}", err(&approved));
         assert_eq!(start_lines(&err(&approved)).len(), 1, "{target}: {}", err(&approved));

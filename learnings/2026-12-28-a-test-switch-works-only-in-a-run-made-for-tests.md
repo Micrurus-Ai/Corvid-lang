@@ -9,7 +9,7 @@
 ```text
 $ CORVID_TEST_MOCK_LLM=1 corvid serve
 error: this server cannot start with a test switch set:
-  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a program built for tests reads it. Remove the setting, or start with `corvid serve --for-tests`.
+  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a server started for tests reads it. Remove the setting, or start with `corvid serve --for-tests`.
 ```
 
 Runs on the interpreter and `corvid serve`; a built program is open. A program, server or library made with `corvid build` still reads all four switches and says nothing. `corvid build --for-tests` is accepted today and changes nothing yet.

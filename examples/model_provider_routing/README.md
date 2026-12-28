@@ -21,7 +21,7 @@ On macOS or Linux, use `export` instead of `set`.
 Expected output:
 
 ```text
-"provider routing selected the expected mocked response."
+provider routing selected the expected mocked response.
 ```
 
 ## What It Shows

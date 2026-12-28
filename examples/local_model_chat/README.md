@@ -21,7 +21,7 @@ On macOS or Linux, use `export` instead of `set`.
 Expected output:
 
 ```text
-"provider-neutral local inference with deterministic replay."
+provider-neutral local inference with deterministic replay.
 ```
 
 ## What It Shows

@@ -401,7 +401,7 @@ Who honours a switch:
 | --- | --- | --- |
 | `corvid test`, `corvid eval` | honoured | not read: a test declares its approvals with `approvals:` |
 | `corvid run`, `corvid act` | honoured | honoured only with `--for-tests`; without it, the command refuses to start |
-| `corvid replay` | honoured | never: the command refuses to start |
+| `corvid replay`, and every other replay (`corvid jobs replay`, `corvid test --from-traces`, `corvid trace-diff`) | honoured | never: the command refuses to start |
 | `corvid serve`, `corvid jobs run`, `corvid schedule run` | honoured only with `--for-tests`; without it, the command refuses to start | the same. It answers nothing there: a request's approval goes to a reviewer, and a job's is refused |
 
 A run that honours a switch says so on standard error as it starts, and nothing silences the line. `corvid test` and `corvid eval` are the exception: they are test runs by what they are, and say nothing.
@@ -415,7 +415,7 @@ A refusal names each switch that is set, what it would have done and how to go o
 ```text
 $ CORVID_TEST_MOCK_LLM=1 corvid serve
 error: this server cannot start with a test switch set:
-  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a program built for tests reads it. Remove the setting, or start with `corvid serve --for-tests`.
+  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a server started for tests reads it. Remove the setting, or start with `corvid serve --for-tests`.
 ```
 
 The stand-ins need no flag on `corvid run`, because a stand-in's worst result at a developer's terminal is a wrong answer on the screen. An approval lets the next call happen, so it needs the flag on the command itself: `CORVID_APPROVE_AUTO=1 corvid run --for-tests src/main.cor`. Put `--for-tests` before the program's own arguments.

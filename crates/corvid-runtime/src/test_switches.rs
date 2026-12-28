@@ -130,27 +130,36 @@ pub struct MadeFor {
     pub approval: Approval,
     /// What refuses to start: `program`, `server` or `worker`.
     pub what: &'static str,
+    /// Who does read the switch, as the refusal says it after "and":
+    /// "only a program built for tests reads it", or, for a replay, "a
+    /// replay never reads it". It names the kind of run that refuses, so
+    /// the sentence is true of it.
+    pub who_reads: &'static str,
     /// What to do other than remove the setting, as the refusal ends:
     /// "build with `corvid build --for-tests`". `None` when the run has
     /// no test form.
     pub instead: Option<String>,
 }
 
+/// Who reads a switch that `corvid run`, `corvid act` or `corvid test`
+/// refuses.
+const RUN_READS: &str = "only a run started for tests reads it";
+
 impl MadeFor {
     /// A built program or library, by the mark its build put in it.
     pub fn built_program(built_for_tests: bool) -> Self {
-        Self::all_or_nothing(built_for_tests, "program", "build with `corvid build --for-tests`".to_string())
+        Self::all_or_nothing(built_for_tests, "program", "only a program built for tests reads it", "build with `corvid build --for-tests`".to_string())
     }
 
     /// `corvid serve`, by its `--for-tests` flag.
     pub fn serve(for_tests: bool) -> Self {
-        Self::all_or_nothing(for_tests, "server", "start with `corvid serve --for-tests`".to_string())
+        Self::all_or_nothing(for_tests, "server", "only a server started for tests reads it", "start with `corvid serve --for-tests`".to_string())
     }
 
     /// A worker that runs durable jobs, started by `command` (`corvid
     /// jobs run`), by its `--for-tests` flag.
     pub fn worker(command: &str, for_tests: bool) -> Self {
-        Self::all_or_nothing(for_tests, "worker", format!("start with `{command} --for-tests`"))
+        Self::all_or_nothing(for_tests, "worker", "only a worker started for tests reads it", format!("start with `{command} --for-tests`"))
     }
 
     /// `corvid run` or `corvid act`, named by `command`: a developer's
@@ -161,6 +170,7 @@ impl MadeFor {
             stand_ins: true,
             approval: if for_tests { Approval::Honoured } else { Approval::Refused },
             what: "program",
+            who_reads: RUN_READS,
             instead: Some(format!("start with `{command} --for-tests`")),
         }
     }
@@ -168,21 +178,22 @@ impl MadeFor {
     /// A replay of a recorded run: the stand-ins are honoured, the
     /// approval never.
     pub fn replay() -> Self {
-        Self { stand_ins: true, approval: Approval::Refused, what: "program", instead: None }
+        Self { stand_ins: true, approval: Approval::Refused, what: "program", who_reads: "a replay never reads it", instead: None }
     }
 
     /// `corvid test` and `corvid eval`: the stand-ins are honoured, and
     /// approvals are declared in the test's source, so the variable is
     /// not read.
     pub fn test_command() -> Self {
-        Self { stand_ins: true, approval: Approval::NotRead, what: "program", instead: None }
+        Self { stand_ins: true, approval: Approval::NotRead, what: "program", who_reads: RUN_READS, instead: None }
     }
 
-    fn all_or_nothing(for_tests: bool, what: &'static str, instead: String) -> Self {
+    fn all_or_nothing(for_tests: bool, what: &'static str, who_reads: &'static str, instead: String) -> Self {
         Self {
             stand_ins: for_tests,
             approval: if for_tests { Approval::Honoured } else { Approval::Refused },
             what,
+            who_reads,
             instead: Some(instead),
         }
     }
@@ -289,14 +300,15 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The line that refuses `switch`, ending with what to do `instead` of
-/// only removing it.
-pub fn refusal_line(switch: &Switch, instead: Option<&str>) -> String {
-    let proceed = match instead {
+/// The line that refuses `switch` in a run made for `made_for`: what the
+/// switch does, who does read it, and what to do. Each part is true of the
+/// kind of run that says it.
+pub fn refusal_line(switch: &Switch, made_for: &MadeFor) -> String {
+    let proceed = match made_for.instead.as_deref() {
         Some(instead) => format!("Remove the setting, or {instead}."),
         None => "Remove the setting.".to_string(),
     };
-    format!("`{}` is set. {}, and only a program built for tests reads it. {proceed}", switch.name, switch.refusal_says)
+    format!("`{}` is set. {}, and {}. {proceed}", switch.name, switch.refusal_says, made_for.who_reads)
 }
 
 /// Decide, from this process's environment, which switches a run made
@@ -323,7 +335,7 @@ pub fn decide_from(made_for: &MadeFor, read: impl Fn(&str) -> Option<String>) ->
             },
         };
         if !honour {
-            refused.push(refusal_line(switch, made_for.instead.as_deref()));
+            refused.push(refusal_line(switch, made_for));
             continue;
         }
         match switch.name {
@@ -347,7 +359,7 @@ pub fn decide_from(made_for: &MadeFor, read: impl Fn(&str) -> Option<String>) ->
 /// build its mark replaces the call with [`decide`] and
 /// [`MadeFor::built_program`], then removes this function.
 pub fn as_before_for_native() -> Honoured {
-    decide(&MadeFor { stand_ins: true, approval: Approval::Honoured, what: "program", instead: None }).unwrap_or_default()
+    decide(&MadeFor::built_program(true)).unwrap_or_default()
 }
 
 /// Read `name1:value1;name2:value2` into each tool's fixed number. An
@@ -410,9 +422,9 @@ mod tests {
     #[test]
     fn a_run_not_made_for_tests_refuses_every_switch_and_names_each() {
         for (made_for, opens, ends) in [
-            (MadeFor::built_program(false), "this program cannot start with a test switch set:", "or build with `corvid build --for-tests`."),
-            (MadeFor::serve(false), "this server cannot start with a test switch set:", "or start with `corvid serve --for-tests`."),
-            (MadeFor::worker("corvid jobs run", false), "this worker cannot start with a test switch set:", "or start with `corvid jobs run --for-tests`."),
+            (MadeFor::built_program(false), "this program cannot start with a test switch set:", "and only a program built for tests reads it. Remove the setting, or build with `corvid build --for-tests`."),
+            (MadeFor::serve(false), "this server cannot start with a test switch set:", "and only a server started for tests reads it. Remove the setting, or start with `corvid serve --for-tests`."),
+            (MadeFor::worker("corvid jobs run", false), "this worker cannot start with a test switch set:", "and only a worker started for tests reads it. Remove the setting, or start with `corvid jobs run --for-tests`."),
         ] {
             let refusal = decide_from(&made_for, set(ALL_ON)).unwrap_err();
             assert_eq!(refusal.opens, opens);
@@ -464,7 +476,7 @@ mod tests {
         let refusal = decide_from(&MadeFor::developer_command("corvid act", false), set(ALL_ON)).unwrap_err();
         assert_eq!(
             refusal.to_string(),
-            "this program cannot start with a test switch set:\n  `CORVID_APPROVE_AUTO` is set. It answers yes to every approval asked at the terminal, and only a program built for tests reads it. Remove the setting, or start with `corvid act --for-tests`."
+            "this program cannot start with a test switch set:\n  `CORVID_APPROVE_AUTO` is set. It answers yes to every approval asked at the terminal, and only a run started for tests reads it. Remove the setting, or start with `corvid act --for-tests`."
         );
     }
 
@@ -472,7 +484,7 @@ mod tests {
     fn a_replay_honours_a_stand_in_and_never_the_approval() {
         assert!(decide_from(&MadeFor::replay(), set(&[(MODEL_STAND_IN, "1")])).unwrap().model_stand_in());
         let refusal = decide_from(&MadeFor::replay(), set(ALL_ON)).unwrap_err();
-        assert_eq!(refusal.lines, vec!["`CORVID_APPROVE_AUTO` is set. It answers yes to every approval asked at the terminal, and only a program built for tests reads it. Remove the setting.".to_string()]);
+        assert_eq!(refusal.lines, vec!["`CORVID_APPROVE_AUTO` is set. It answers yes to every approval asked at the terminal, and a replay never reads it. Remove the setting.".to_string()]);
     }
 
     #[test]

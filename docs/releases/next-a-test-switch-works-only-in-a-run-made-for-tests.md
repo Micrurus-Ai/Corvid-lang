@@ -28,7 +28,7 @@ The refusal:
 
 ```text
 error: this server cannot start with a test switch set:
-  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a program built for tests reads it. Remove the setting, or start with `corvid serve --for-tests`.
+  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a server started for tests reads it. Remove the setting, or start with `corvid serve --for-tests`.
 ```
 
 ## What to change
