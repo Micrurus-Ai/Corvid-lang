@@ -17,7 +17,7 @@ agent main() -> Int:
         None -> 3
 ```
 
-Before: `error: failed to run `p17.cor`: native codegen failed for `p17`: [243..257] native codegen does not yet support: this pattern requires the interpreter`, exit 2, from a `corvid` built from `main`. The interpreter runs it. The same match on a plain `Option<String>`, a `Result<String, String>`, an `Option<Int>` and an `Option<Option<Int>>` builds; only the grounded one disagrees. The eight programs `scripts/both_engines.py` lists as refused natively are all refused by the check, in its words, so none of them shows this.
+Before: `error: failed to run `p17.cor`: native codegen failed for `p17`: [243..257] native codegen does not yet support: this pattern requires the interpreter`, exit 2, from a `corvid` built from `main`. The interpreter starts it and then stops at the prompt, which has no grounded input to cite, so the test and the documents use the same match on a prompt that takes its grounding from an effect (`prompt summarize() -> String uses cited`), which the interpreter runs to its answer with the stand-in model. That form was run after the change only, on all three targets; its output before the change was not captured. The same match on a plain `Option<String>`, a `Result<String, String>`, an `Option<Int>` and an `Option<Option<Int>>` builds; only the grounded one disagrees. The eight programs `scripts/both_engines.py` lists as refused natively are all refused by the check, in its words, so none of them shows this.
 
 **What changed.**
 

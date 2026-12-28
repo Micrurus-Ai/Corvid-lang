@@ -5,11 +5,14 @@ Readiness item 651. `corvid run` checks a program (`native_ability`) and picks a
 A program that shows it (found 2026-12-27; the stand-in model answers the prompt):
 
 ```corvid
-prompt summarize(text: String) -> Grounded<String>:
-    """Summarize {text}"""
+effect cited:
+    data: grounded
+
+prompt summarize() -> String uses cited:
+    "Summarize the report"
 
 agent main() -> Int:
-    summary = summarize("a long report")
+    summary = summarize()
     kept = Some(summary)
     return match kept:
         Some("short") -> 1
@@ -19,7 +22,7 @@ agent main() -> Int:
 
 ```console
 $ corvid run main.cor
-error: failed to run `main.cor`: native codegen failed for `main`: [243..257] native codegen does not yet support: this pattern requires the interpreter
+error: failed to run `main.cor`: native codegen failed for `main`: [...] native codegen does not yet support: this pattern requires the interpreter
 ```
 
 ## The three tiers
@@ -32,7 +35,7 @@ The backend knows, before anything runs, every statement native code cannot run;
 
 ```console
 $ corvid run main.cor
-↻ running via interpreter: native code could not build this program: this pattern requires the interpreter (line 8). `corvid check --native` did not list this, which is a bug in Corvid and not in your program; please report it at https://github.com/Micrurus-Ai/Corvid-lang/issues
+↻ running via interpreter: native code could not build this program: this pattern requires the interpreter (line 11). `corvid check --native` did not list this, which is a bug in Corvid and not in your program; please report it at https://github.com/Micrurus-Ai/Corvid-lang/issues
 1
 ```
 

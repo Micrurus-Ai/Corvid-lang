@@ -13,15 +13,19 @@ use std::process::{Command, Output};
 
 /// A program the check before a build passes and code generation refuses:
 /// a text matched inside `Some(...)` on an `Option` of a grounded value.
+/// The stand-in model answers the prompt, so it runs with no key.
 /// If this test fails because native code now builds it, or because the
 /// check now refuses it, the two agree on it: put another program they
 /// disagree on here, or, when there is none, remove the cases that need
 /// one. `run_engine`'s own tests hold the words without a program.
-const THE_CHECK_PASSES_AND_CODE_GENERATION_REFUSES: &str = r#"prompt summarize(text: String) -> Grounded<String>:
-    """Summarize {text}"""
+const THE_CHECK_PASSES_AND_CODE_GENERATION_REFUSES: &str = r#"effect cited:
+    data: grounded
+
+prompt summarize() -> String uses cited:
+    "Summarize the report"
 
 agent main() -> Int:
-    summary = summarize("a long report")
+    summary = summarize()
     kept = Some(summary)
     return match kept:
         Some("short") -> 1
@@ -67,7 +71,7 @@ fn printed(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-const REFUSAL: &str = "this pattern requires the interpreter (line 8)";
+const REFUSAL: &str = "this pattern requires the interpreter (line 11)";
 const REPORT: &str = "`corvid check --native` did not list this, which is a bug in Corvid and not in your program; please report it at https://github.com/Micrurus-Ai/Corvid-lang/issues";
 
 #[test]
