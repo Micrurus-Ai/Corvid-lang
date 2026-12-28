@@ -18,7 +18,13 @@ The same answers and the same empty line as on Windows. Which commit after the 2
 **Decisions.**
 
 - *Which stack.* The 8 MB that Linux and macOS give, as one named constant (`MAIN_STACK_BYTES`), asked for in the Windows link: `/STACK:8388608` for Microsoft's linker, `-Wl,--stack,8388608` for GNU's. Windows reserves the address space and commits pages as they are used, so a program that needs little uses little. The other choice was to make a write need less stack. That treats one symptom: the next deep path, or a person's own deep recursion, would fail on Windows alone.
-- *Not done here.* A built program still takes its stack from the operating system on Linux and macOS, so under `ulimit -s 1024` it fails as Windows did. Running the program on a thread whose stack Corvid chooses would make it the same everywhere, whatever the platform is set to; that changes the generated `main` and the C runtime, the native session's area, and is reported, not built.
+- *The link setting is a step, not the design.* It makes Windows equal to the other two platforms' default and no more. It does not cover:
+  - a built program on Linux or macOS whose stack limit was lowered: under `ulimit -s 1024` it fails as Windows did;
+  - a built library (`--target=cdylib`), which has no main thread of its own: its calls wait on whichever thread of the host called it, with that thread's stack, and no link setting reaches that;
+  - a thread the host or the program starts with a smaller stack.
+
+  The design is for native code to wait for the runtime's work on a thread whose stack size Corvid states, on all three systems, so no platform's or host's setting decides whether a write runs. That changes how native code waits (`ffi_bridge::waiting`), the native session's area; it takes it after this lands (readiness item 750). It is not built here.
+- *Both Windows linkers.* `link.rs` links with Microsoft's linker or, where the host compiler is GNU's (mingw), with that one; each branch passes the argument in its own spelling, and the test holds both.
 - *A stopped program says so.* `corvid_runtime::process_end` turns an exit status into words: a signal on Linux and macOS, an error status of Windows' own (`0xC0000000` to `0xCFFFFFFF`) on Windows. `corvid run` prints `error: ` and the words after a native program that was stopped. A built server's failure line is what the runner wrote, or, when it wrote nothing, how it ended, and is never empty. The built server is its own crate with no `corvid-runtime` beside it, so the module's text is written into it at build time, as `route_path` and `asset_cache` are: one text, two users.
 - A code the program chose (`exit(1)`, even `exit(-1)`) is never called a Windows status.
 

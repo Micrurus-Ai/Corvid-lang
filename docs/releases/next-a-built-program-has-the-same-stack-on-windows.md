@@ -12,6 +12,8 @@ On Windows, with the runtime the tests build, a built server answered every tabl
 
 **What to do.** Build the program again with this release. Nothing in the program changes.
 
+**Not covered yet.** A library built with `--target=cdylib` runs on its host's threads, with the stack the host gave them, on every platform; and a program on Linux or macOS started with a lowered stack limit (`ulimit -s`) has that smaller stack. A deep enough call there still ends the program, and it is now said to have been stopped. Giving native code a stack of a stated size everywhere is planned.
+
 ### A program the operating system stops is said to have been stopped
 
 A program whose stack runs out, or that is killed, is ended by the operating system and writes nothing itself. What started it now says how it ended.
