@@ -47,4 +47,22 @@ Reported to the owner's list, not filed here:
 
 ## Tested
 
-RESULTS
+All in WSL on 2026-12-28; the counts are from each run's `test result:` line.
+
+- **Seen failing before.** With a `corvid` built from `main`: the 557 program checked, printed `5` on the interpreter and was refused by native code as a compiler bug; the 555 program checked and printed `5` on the interpreter; `Both(n, n) -> n` checked and printed `2`. So every refusal the new tests hold was a program accepted before. The new unit tests do not compile against `main` (the two error kinds do not exist there), so they were not run before the change; the programs in them were.
+- `cargo test -p corvid-resolve --lib`: 64 passed, 0 failed. 15 are new, in `resolver/arm_names.rs`: each refusal with its line and the line it points back at, both messages and both helps word for word, and each allowed edge.
+- `cargo test -p corvid-types --lib`: 805 passed, 0 failed.
+- `cargo test -p corvid-driver --lib`: 378 passed, 0 failed, with the error reference regenerated (`CORVID_UPDATE_SNAPSHOTS=1` on `the_error_reference_matches_the_diagnostic_kinds`, then run again without it).
+- `cargo test -p corvid-driver --test a_name_has_a_value_before_it_is_read --test book_snippets_compile`: 4 passed and 7 passed. The book's new blocks are in the second: two `corvid-error` blocks pinned to `E0346` and `E0347`, three that compile.
+- `cargo test -p corvid-vm --lib`: 350 passed, 0 failed, 1 ignored.
+- `cargo test -p corvid-cli --test a_patterns_name_belongs_to_its_arm_on_both_engines`: 5 passed. Four hold the refusals from `corvid check`, `corvid run --target interp` and `corvid run --target native`, word for word the same; one runs the program of arm-owned names on both engines: `187; 24; 8; 15; 96; 2` from each.
+- `cargo test -p corvid-cli --test a_local_keeps_one_type_across_a_branch --test messages_name_no_internal_tasks`: 3 passed and 5 passed.
+- `cargo test -p corvid-codegen-cl --test parity later_arms`: 4 passed, 495 filtered out.
+- `cargo check --workspace --tests`: exit 0. Its one warning, an unused function in `corvid-driver/src/standard_tools.rs`, is on `main`.
+- The count of refused programs in the repository, in the release record: `corvid check` on 288 `.cor` files, 161 Markdown code blocks and 514 programs in Rust test strings.
+
+## Not tested
+
+- The rest of the test suite was not run here: the other 495 native parity tests, the REPL's tests, the other tests of `corvid-cli` and `corvid-driver`, `corvid-lsp`, the playground's checker. They share the resolver, so the pull request carries `full-ci`. A search of every Corvid program written whole as a string in a Rust test found none the rule refuses outside the tests rewritten here; a program a test assembles from pieces would only show in CI.
+- The 555 program on a build from `main` was not rerun here (see above).
+- Windows and macOS: not run.
