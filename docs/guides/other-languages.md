@@ -25,7 +25,7 @@ agent main() -> Int:
 
 Write a path, such as `"./python/crunch"`, for a Python file of your own. Corvid checks what Python returns against the type you declared. Declare `Result<T, String>` for a function that can fail, and its exception is an `Err`. [Calling Python](ffi-python.md) has the rest.
 
-This runs under `corvid run` and `corvid serve`. A built program refuses it for now, and says so.
+This runs under `corvid run` and `corvid serve`, and in a built program or built server, with the same answers. A build asks which Python to open: `corvid.toml` says so under `[python]`, and the build names the line to write when it is missing.
 
 ## Call an outside tool
 

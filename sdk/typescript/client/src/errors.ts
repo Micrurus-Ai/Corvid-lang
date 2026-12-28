@@ -6,6 +6,26 @@
 // that does not fit, a caller who may not, a failure. It carries the HTTP
 // status and the parsed body.
 
+/** One value a server refused: where it is, and why. */
+export interface RefusedEntry {
+  /** Where the value is, as `name` or `lines[0].sku`. */
+  readonly path: string;
+  /** The part of the request it came in, such as `body` or `query`. */
+  readonly in: string;
+  /** The words a form shows for the field. */
+  readonly label: string;
+  /** The sentence to show a person, beside the field. */
+  readonly message: string;
+  /** What was found, in words. */
+  readonly found: string;
+  /** The rule that refused it, as the program writes it. */
+  readonly rule: string;
+  /** Whether nothing was sent. */
+  readonly missing: boolean;
+  /** The value that was sent, when the server says it. */
+  readonly value?: unknown;
+}
+
 export class CorvidError extends Error {
   /**
    * @param status HTTP status code.
@@ -18,6 +38,16 @@ export class CorvidError extends Error {
   ) {
     super(message ?? `Corvid request failed with status ${status}`);
     this.name = "CorvidError";
+  }
+
+  /**
+   * Each value the server refused, with the sentence to show beside its
+   * field, whether the request was refused before the action ran or the
+   * action itself returned a `Refused`. Empty for any other error.
+   */
+  get refused(): readonly RefusedEntry[] {
+    const listed = this.body && typeof this.body === "object" ? (this.body as { refused?: unknown }).refused : undefined;
+    return Array.isArray(listed) ? listed : [];
   }
 
   /** The variant tag of a typed error enum body, when present. */

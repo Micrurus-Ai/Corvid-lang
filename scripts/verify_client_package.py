@@ -63,6 +63,16 @@ statuses.push(409, 409, 404);
 console.log(await byHand.request<Imported>("POST", "/lists", {}, undefined, 409).then(show, refused));
 console.log(await byHand.request<Imported>("POST", "/lists", {}).then(show, refused));
 console.log(await byHand.request<Imported>("POST", "/lists", {}, undefined, [404, 422]).then(show, refused));
+
+// Each value a server refused is read from the error, and any other error
+// has none.
+const entry = { path: "name", in: "body", label: "Name", message: "Write a name.", found: "nothing", rule: "not_blank", missing: true };
+const beside = (error: unknown) =>
+  error instanceof CorvidError ? `${error.status} [${error.refused.map(({ path, message }) => `${path}: ${message}`).join()}]` : `other ${error}`;
+for (const body of [{ error: "invalid_input", refused: [entry] }, { error: "not_granted" }]) {
+  globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 400 })) as typeof fetch;
+  console.log(await new CorvidClient({ baseUrl: "http://127.0.0.1:9" }).action("rename", {}).then(() => "ok", beside));
+}
 """
 
 
@@ -141,7 +151,8 @@ def main() -> None:
         api = project / "client/api.js"
         api.write_text(api.read_text(encoding="utf-8").replace('"./types"', '"./types.js"'), encoding="utf-8")
         text = run([node, "main.js"], project)
-        by_hand = ["returned Not a list.", "refused 422", "returned No prices.", "refused 409", "returned No prices."]
+        by_hand = ["returned Not a list.", "refused 422", "returned No prices.", "refused 409", "returned No prices.",
+                   "400 [name: Write a name.]", "400 []"]
         if text.splitlines() != ["returned No prices.", "refused 403", *by_hand]:
             sys.exit(f"The installed client did not run as expected:\n{text}")
         print("The installed package runs in Node")

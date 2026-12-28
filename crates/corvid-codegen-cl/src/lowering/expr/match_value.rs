@@ -210,7 +210,7 @@ fn match_pattern(
         }
         _ => {
             return Err(CodegenError::not_supported(
-                "this pattern requires the interpreter",
+                crate::result_match::pattern_refusal(pattern, &ty.display_name()),
                 span,
             ))
         }
@@ -253,7 +253,7 @@ pub(super) fn lower_match(
         || (matches!(scrutinee.ty, Type::Result(_, _)) && !is_native_result_type(&scrutinee.ty))
     {
         return Err(CodegenError::not_supported(
-            "this match requires the interpreter",
+            crate::result_match::match_refusal(&scrutinee.ty, &scrutinee.ty.display_name(), arms),
             expr.span,
         ));
     }
