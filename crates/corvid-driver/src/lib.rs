@@ -240,16 +240,16 @@ pub async fn run_ir_answering_page(
     if ir.agents.is_empty() {
         return Err(RunError::NoAgents);
     }
-    let chosen_name = match agent {
-        Some(name) => {
-            if !ir.agents.iter().any(|a| a.name == name) {
-                return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) });
-            }
-            name.to_string()
-        }
-        // The agent a built program starts with too: the only one, or `main`.
+    let chosen = match agent {
+        Some(name) => match ir.agents.iter().find(|a| a.name == name) {
+            Some(named) => named,
+            None => return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) }),
+        },
+        // The agent a built program starts with too: the only one, or
+        // `main`. It is run as found, never looked up again by its name,
+        // which an imported module's agent may share.
         None => match ir.entry_agent() {
-            Some(entry) => entry.name.clone(),
+            Some(entry) => entry,
             None => {
                 return Err(RunError::AmbiguousAgent {
                     said: ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Run).unwrap_or_default(),
@@ -257,11 +257,6 @@ pub async fn run_ir_answering_page(
             }
         },
     };
-    let chosen = ir
-        .agents
-        .iter()
-        .find(|a| a.name == chosen_name)
-        .expect("agent presence checked above");
     if agent.is_none() && chosen.return_ty.mentions_secret() {
         return Err(RunError::EntryReturnsSecret { agent: chosen.name.clone() });
     }

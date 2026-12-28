@@ -106,21 +106,26 @@ fn an_arithmetic_error_is_placed_in_the_file_of_its_own_agent_on_both_engines() 
 }
 
 /// A program starts with its own `main`, though a module it imports has a
-/// `main` too.
+/// `main` too, and the arguments on the command line are read for that
+/// `main`: the module's takes none.
 #[test]
 fn a_program_starts_with_its_own_main_when_a_module_has_one_too() {
-    let main = "import \"./counting\" use count\n\nagent main() -> String:\n    return \"root \" + count()\n";
     let counting = "public agent count() -> String:\n    return \"counted\"\n\nagent main() -> String:\n    return \"module\"\n";
-    let project = project(main, counting);
-    for target in ["interpreter", "native"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .current_dir(project.path())
-            .args(["run", "src/main.cor", "--target", target])
-            .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib())
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{target}: {:#?}", lines(&output));
-        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "root counted", "{target}: {:#?}", lines(&output));
+    let plain = "import \"./counting\" use count\n\nagent main() -> String:\n    return \"root \" + count()\n";
+    let with_argument = "import \"./counting\" use count\n\nagent main(label: String) -> String:\n    return \"root \" + label + \" \" + count()\n";
+    for (main, argument, printed) in [(plain, None, "root counted"), (with_argument, Some("night"), "root night counted")] {
+        let project = project(main, counting);
+        for target in ["interpreter", "native"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_corvid"))
+                .current_dir(project.path())
+                .args(["run", "src/main.cor", "--target", target])
+                .args(argument)
+                .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib())
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{target}, {argument:?}: {:#?}", lines(&output));
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), printed, "{target}, {argument:?}: {:#?}", lines(&output));
+        }
     }
 }
