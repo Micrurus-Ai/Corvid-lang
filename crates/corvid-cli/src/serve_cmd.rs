@@ -262,7 +262,9 @@ pub(crate) fn cmd_serve(
         None => None,
     };
     let dev_sign_in_served = auth_context.as_ref().is_some_and(|ctx| ctx.dev_sign_in.is_some());
-    let dev_sign_in_store = auth_context.as_ref().and_then(|ctx| ctx.dev_sign_in.as_ref()?.store.clone());
+    // Where the page's users outlive this server, as its page says it
+    // (`DevSignIn::kept_after_stop`).
+    let dev_sign_in_store = auth_context.as_ref().and_then(|ctx| ctx.dev_sign_in.as_ref()?.kept_after_stop().map(std::path::Path::to_path_buf));
 
     let addr: SocketAddr = listen
         .parse()
