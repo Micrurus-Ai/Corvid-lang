@@ -12,6 +12,11 @@ missing (readiness items 705 and 707):
 
 - no page scrolls sideways: a wide table scrolls inside its own named,
   focusable region, and the keyboard scrolls it;
+- a word longer than the window is wrapped where it is drawn and widens no
+  page (readiness item 756): the path of the file the development sign-in
+  names, kept here in a folder with a long name, and a token shown in a
+  heading, a paragraph, `code`, a link, a card, a row and a refused form's
+  sentence; in a table's cell the word stays whole and the table scrolls;
 - every page Corvid writes says its viewport: the application's pages, the
   approvals pages, the development sign-in, a refused form, a failure, a
   page that says where a request stands;
@@ -116,6 +121,25 @@ calc item_row(item: Item, signed_in: Bool) -> List<View>:
         cells.append(ui.inline_text(""))
     return cells
 
+calc looks_like_address(s: String) -> Bool:
+    return s.starts_with("https://")
+
+type NewLink:
+    address: String shown as "Address" where looks_like_address else "Write an address that begins with https://, not LONG_WORD"
+
+action add_link(new: NewLink) -> String requires anyone:
+    return new.address
+
+agent long_words_page() -> String:
+    word = "LONG_WORD"
+    rows: List<List<View>> = [[ui.inline_text("Session"), ui.inline_text(word)]]
+    card = ui.section("cards", "Cards", [ui.section("card", word, [ui.text(word)])])
+    beside = ui.row([ui.text(word), ui.detail(word), ui.badge(word)])
+    in_code = ui.paragraph([ui.inline_text("Kept in "), ui.trusted_markup("<code>" + word + "</code>"), ui.inline_text(" until it is used.")])
+    listed = ui.unordered_list([ui.list_item([ui.link(word, "/")])])
+    adding = ui.section("add-link", "Add a link", [View(form_for(add_link, "Add link"))])
+    return ui.page_in_language("en", "Long words", [ui.h1(word), ui.text(word), in_code, listed, ui.table("Tokens", ["Name", "Token"], rows), card, beside, adding])
+
 agent inventory_page(signed_in: Bool) -> String:
     rows: List<List<View>> = []
     for item in Item.all().order_by(row -> row.name):
@@ -135,7 +159,23 @@ server home_inventory:
 
     route GET "/family" -> html requires permission("inventory.view"):
         return inventory_page(true)
+
+    route GET "/long-words" -> html:
+        return long_words_page()
 '''
+
+# A word no browser may break between two of its letters unless the look
+# says so: 200 characters with no space, hyphen or slash, as a token, an
+# address or a file's name is. A page shows it in a heading, a paragraph,
+# `code`, a link, a table's cell, a card, a row and a refusal's sentence.
+LONG_WORD = "0123456789abcdef" * 12 + "01234567"
+PROGRAM = PROGRAM.replace("LONG_WORD", LONG_WORD)
+
+# The folder the servers keep their state in. The development sign-in page
+# names the file its users are kept in, which is in this folder, so the
+# page shows a path that is one long word, as it does wherever a
+# temporary folder's path is long (macOS: readiness item 756).
+STATE = "state_" + "kept_where_a_path_is_one_long_word_" * 3 + "0123456789"
 
 THINGS = [
     ("Lamp", "Hall", 20, "2023-02-28"),
@@ -219,7 +259,7 @@ class Findings:
 def server_env(directory, port):
     env = {k: v for k, v in os.environ.items() if not k.startswith("CORVID_OAUTH_") and k != "CORVID_PUBLIC_URL"}
     env.pop("CORVID_RUNTIME_STATICLIB_OVERRIDE", None)
-    env["CORVID_SERVE_DATA_DIR"] = str(directory / "state")
+    env["CORVID_SERVE_DATA_DIR"] = str(directory / STATE)
     # No provider's credentials are passed on: people sign in through
     # `--dev-sign-in`. The server is told its own address all the same, as a
     # server that signs people in through a provider must be.
@@ -585,6 +625,98 @@ def check_what_is_said(found, browser, url, shots):
     context.close()
 
 
+# The element that reaches furthest past the window's right edge, outside a
+# box that scrolls by itself (a table's region, `pre`), or nothing.
+WIDEST = """() => {
+  let worst = null;
+  for (const el of document.body.querySelectorAll('*')) {
+    if (el.closest('[data-corvid-table], pre')) continue;
+    const right = el.getBoundingClientRect().right;
+    if (right > document.documentElement.clientWidth + 0.5 && (!worst || right > worst.right)) worst = { tag: el.tagName.toLowerCase(), right: Math.round(right) };
+  }
+  return worst;
+}"""
+
+
+def no_long_word_widens_the_page(page):
+    """The page is no wider than its window, and the failure names what is."""
+    wide, shown = page.evaluate("[document.documentElement.scrollWidth, document.documentElement.clientWidth]")
+    worst = page.evaluate(WIDEST)
+    past = f"; a `{worst['tag']}` reaches {worst['right']} px" if worst else ""
+    assert wide <= shown, f"{page.url} is {wide} px wide in a window of {shown} px{past}"
+
+
+def check_long_words(found, browser, url, viewport, shots):
+    """A word longer than the window (a path, a token, an address) is
+    wrapped where it is drawn, so no page scrolls sideways because of its
+    text (readiness item 756)."""
+    at = f"{viewport['width']} px"
+    context = browser.new_context(viewport=viewport)
+    page = context.new_page()
+
+    # The development sign-in names the file its users are kept in, and the
+    # path of that file is one long word.
+    page.goto(url + "/auth/dev?next=/family")
+    shot(page, shots, f"sign-in-long-path-{viewport['width']}")
+
+    def the_sign_in_shows_a_long_path():
+        expect(page.locator("main")).to_contain_text(STATE)
+
+    found.hold(f"{at}: the development sign-in names a file whose path is one long word", the_sign_in_shows_a_long_path)
+    found.hold(f"{at}: the development sign-in is not widened by that path", lambda: no_long_word_widens_the_page(page))
+
+    # A page that shows a long word in each place a program puts text.
+    page.goto(url + "/long-words")
+    shot(page, shots, f"long-words-{viewport['width']}")
+    found.hold(f"{at}: a page of long words does not scroll sideways", lambda: no_long_word_widens_the_page(page))
+
+    def the_word_is_wrapped_and_all_there():
+        for what, where in (("a heading", "main > h1"), ("a paragraph", "main > h1 + p"), ("`code`", "main p code"), ("a link", "main li a"), ("a card's title", "section section h2"), ("a card's text", "section section p")):
+            drawn = page.locator(where).first
+            expect(drawn).to_have_text(LONG_WORD)
+            # An inline box has no width of its own to be wider than.
+            lines, inner, shown = drawn.evaluate("el => [el.getClientRects().length, el.scrollWidth, el.clientWidth]")
+            box = drawn.bounding_box()
+            assert inner <= shown + 1, f"{what} is {inner} px of words in a box of {shown} px, so some are cut off or drawn past it"
+            # Wrapped, it is drawn on more lines than one: an inline box
+            # has a rectangle for each line, and a block grows taller.
+            line = drawn.evaluate("el => parseFloat(getComputedStyle(el).lineHeight) || parseFloat(getComputedStyle(el).fontSize) * 1.2")
+            assert lines > 1 or box["height"] > 1.5 * line, f"{what} draws its word on one line, {box['width']:.0f} px wide"
+
+    found.hold(f"{at}: a long word is wrapped where it is drawn, and none of it is cut off", the_word_is_wrapped_and_all_there)
+
+    def a_table_keeps_its_word_whole_and_scrolls_in_its_region():
+        # A table may be as wide as it needs, in a box of its own that
+        # scrolls: a cell's word is not broken to fit, and the page stays.
+        region = page.get_by_role("region", name="Tokens")
+        cell = region.get_by_role("cell", name=LONG_WORD, exact=True)
+        expect(cell).to_have_count(1)
+        inner, shown = region.evaluate("el => [el.scrollWidth, el.clientWidth]")
+        assert inner > shown, f"the table ({inner} px) does not scroll inside its region ({shown} px)"
+        line = cell.evaluate("el => parseFloat(getComputedStyle(el).lineHeight)")
+        height = cell.evaluate("el => el.clientHeight - parseFloat(getComputedStyle(el).paddingTop) - parseFloat(getComputedStyle(el).paddingBottom)")
+        assert height < 1.5 * line, f"the cell's word is broken over lines ({height:.0f} px tall, a line is {line:.0f} px)"
+
+    found.hold(f"{at}: a long word in a table's cell scrolls the table in its region, not the page", a_table_keeps_its_word_whole_and_scrolls_in_its_region)
+
+    # A form that holds a long word, refused with a sentence that has one.
+    page.get_by_label("Address").fill(LONG_WORD)
+    # Set the browser's own check aside, so the server refuses the form.
+    page.locator('form[data-corvid-action="add_link"]').evaluate("form => { form.noValidate = true; }")
+    with page.expect_navigation() as sent:
+        page.get_by_role("button", name="Add link").click()
+
+    def the_refusal_shows_the_word():
+        assert sent.value.status == 400, f"a refused form answers 400, got {sent.value.status}"
+        expect(page.get_by_label("Address")).to_have_value(LONG_WORD)
+        expect(page.locator("#corvid-refused-address")).to_contain_text(LONG_WORD)
+
+    found.hold(f"{at}: a refused form holds the long word it was sent and says one in its sentence", the_refusal_shows_the_word)
+    shot(page, shots, f"refused-long-word-{viewport['width']}")
+    found.hold(f"{at}: a refused form with a long word does not scroll sideways", lambda: no_long_word_widens_the_page(page))
+    context.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cli", type=Path, required=True, help="the corvid binary to serve and build with")
@@ -601,7 +733,7 @@ def main():
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "src").mkdir()
-            (root / "state").mkdir()
+            (root / STATE).mkdir()
             (root / "src/main.cor").write_text(PROGRAM)
             for step in (["migrate", "plan", "src/main.cor"], ["migrate", "up", "--program", "src/main.cor"]):
                 subprocess.run([cli, *step], cwd=root, check=True, stdout=subprocess.DEVNULL)
@@ -617,6 +749,7 @@ def main():
                     try:
                         for viewport in (PHONE, DESK):
                             check_width(found, browser, url, viewport, shots)
+                            check_long_words(found, browser, url, viewport, shots)
                         check_what_is_said(found, browser, url, shots)
                     finally:
                         browser.close()
