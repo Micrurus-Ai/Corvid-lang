@@ -234,9 +234,19 @@ fn bodies_the_contract_accepts_are_decoded_and_replies_match_the_contract() {
 
 #[test]
 fn input_refusals_match_the_advertised_response() {
-    let app = serve(r#"type Search:
+    let app = serve(r#"calc is_ok(word: String) -> Bool:
+    return word == "ok"
+
+type Tagged:
+    tag: String where is_ok
+    count: Int
+
+type Search:
     term: String
     limit: Int
+
+action tag_it(new: Tagged) -> String requires anyone:
+    return new.tag
 
 action rename(card: Int, title: String) -> String requires anyone:
     return title
@@ -244,6 +254,9 @@ action rename(card: Int, title: String) -> String requires anyone:
 traces: none
 
 server search:
+    route POST "/tagged" body Tagged -> json Tagged:
+        return body
+
     route POST "/body" body Search -> json Search:
         return body
 
@@ -261,6 +274,11 @@ server search:
         ("GET", "/find?limit=x", form, ""),
         ("POST", "/actions/rename", "application/json", "{}"),
         ("POST", "/actions/rename", form, "card=x"),
+        // A parameter of the wrong type, and a rule of the program's own
+        // first: the keys beside the list are described for each kind.
+        ("POST", "/actions/rename", "application/json", r#"{"card":"x"}"#),
+        ("POST", "/tagged", "application/json", r#"{"tag":"no"}"#),
+        ("POST", "/actions/tag_it", "application/json", r#"{"tag":"no"}"#),
     ] {
         let route = path.split('?').next().unwrap();
         let op = &spec["paths"][route][method.to_lowercase()];
@@ -269,7 +287,10 @@ server search:
         let (status, mut reply) = request_as(app.port, method, path, Some(body), media).unwrap();
         assert_eq!(status, 400, "{path}: {reply}");
         assert_eq!(reply["refused"].as_array().unwrap().len(), 2, "{path}: {reply}");
-        validate(&spec, schema, &reply, path).unwrap();
+        validate(&spec, schema, &reply, path).unwrap_or_else(|e| panic!("{path}: {reply}: {e}"));
+        for key in ["path", "rule", "message"] {
+            assert_eq!(reply[key], reply["refused"][0][key], "{path}: `{key}` beside the list is the first entry's: {reply}");
+        }
         reply["refused"][0]["message"] = json!(false);
         assert!(validate(&spec, schema, &reply, path).is_err(), "{path}");
     }

@@ -44,7 +44,7 @@ use server_render::{
 /// generator's and is named as one.
 fn native_build_failure(error: corvid_codegen_cl::CodegenError) -> anyhow::Error {
     match error.kind {
-        corvid_codegen_cl::CodegenErrorKind::NoEntryAgent(_) => anyhow::anyhow!("{error}"),
+        corvid_codegen_cl::CodegenErrorKind::NoEntryAgent(_) => crate::refused::refused(error.to_string()),
         _ => anyhow::anyhow!("native codegen failed: {error}"),
     }
 }
@@ -209,7 +209,7 @@ fn build_native_entry(
             };
             if product == NativeProduct::Entry {
                 if let Some(no_entry) = ir.no_entry_agent_sentence(Some(source_path), corvid_ir::StartedBy::Build) {
-                    anyhow::bail!(no_entry);
+                    return Err(crate::refused::refused(no_entry));
                 }
             }
             if product == NativeProduct::ServerEntry && !serves_routes {
@@ -509,17 +509,17 @@ pub fn build_target_to_disk(
             let python = match target {
                 // A library carrying its own Python is not built yet: refused
                 // by name, never placed where the library would not look.
-                BuildTarget::Cdylib if config.as_ref().is_some_and(|config| config.python.bundle.is_some()) && frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => anyhow::bail!(
+                BuildTarget::Cdylib if config.as_ref().is_some_and(|config| config.python.bundle.is_some()) && frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => return Err(crate::refused::refused(format!(
                     "`{}` imports Python and its `corvid.toml` declares `[python] bundle`, and a library cannot carry its own Python yet. \
                      Declare the Python it opens with `[python] library` instead, or build a program or a server, which can carry it",
                     source_path.display()
-                ),
+                ))),
                 BuildTarget::Cdylib => python_beside::PythonBuild::of(source_path, &frontend.ir, config.as_ref(), None, python_beside::installed_plugin)?,
-                BuildTarget::Staticlib if frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => anyhow::bail!(
+                BuildTarget::Staticlib if frontend.ir.tools.iter().any(|tool| tool.python.is_some()) => return Err(crate::refused::refused(format!(
                     "`{}` imports Python, and a static library cannot call Python yet: it has no file of its own to keep its Python \
                      files and plugin beside. Build it with `--target cdylib`",
                     source_path.display()
-                ),
+                ))),
                 _ => None,
             };
             let catalog_descriptor = if matches!(target, BuildTarget::Cdylib) {
@@ -869,7 +869,7 @@ pub fn build_server_to_disk_with(
             for script in &project.scripts {
                 let route = format!("/target/wasm/{}", script.name);
                 if answers(&route) {
-                    anyhow::bail!("{}", crate::project_event_scripts::asset_route_taken(&route));
+                    return Err(crate::refused::refused(crate::project_event_scripts::asset_route_taken(&route)));
                 }
                 let copy = assets.join(script.name);
                 std::fs::write(&copy, &script.bytes)?;

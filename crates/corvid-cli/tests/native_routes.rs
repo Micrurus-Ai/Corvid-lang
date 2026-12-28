@@ -282,7 +282,8 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     let page = request(&built_addr, "GET", "/");
     // A part of a page is sent as a whole page, named by its heading.
     assert!(page.body.starts_with("<!doctype html><html><head>") && page.body.contains("<title>Shop</title>"), "{page:?}");
-    assert!(page.body.ends_with("<body><main><h1>Shop</h1></main></body></html>"), "{page:?}");
+    let notice = corvid_runtime::page_look::NOTICE_REGION;
+    assert!(page.body.ends_with(&format!("<body><main>{notice}<h1>Shop</h1></main></body></html>")), "{page:?}");
     assert!(page.content_type.starts_with("text/html"), "{page:?}");
 }
 
@@ -797,6 +798,7 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
             ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
             ("CORVID_CSRF_SECRET", secret),
             ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+            ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://127.0.0.1")),
             ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
         ],
     );
@@ -810,6 +812,7 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
         .env("CORVID_SERVE_DATA_DIR", &data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
@@ -954,6 +957,7 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
         ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
         ("CORVID_CSRF_SECRET", std::ffi::OsStr::new(serve_support::CSRF_SECRET)),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://127.0.0.1")),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
     ];
     let (_built_server, built_addr) = start_built_with(dir.path(), &env);
@@ -992,7 +996,7 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
     let (status, location, _, _) = sign_in_request(&built_addr, "GET", "/auth/google/login", &nobody);
     assert_eq!(status, 302);
     let location = location.expect("a redirect to the provider");
-    assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2Flocalhost%2Fauth%2Fgoogle%2Fcallback"), "{location}");
+    assert!(location.starts_with("https://accounts.google.com/") && location.contains("state=") && location.contains("redirect_uri=http%3A%2F%2F127.0.0.1%2Fauth%2Fgoogle%2Fcallback"), "{location}");
 
     // The page to return to once signed in is kept alike by both servers,
     // in a cookie only the sign-in routes are sent; another site never is.
@@ -1128,6 +1132,7 @@ fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)
         ("CORVID_SERVE_DATA_DIR", data.as_os_str()),
         ("CORVID_CSRF_SECRET", secret),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID", std::ffi::OsStr::new("test-client-id")),
+        ("CORVID_PUBLIC_URL", std::ffi::OsStr::new("http://localhost")),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", std::ffi::OsStr::new("test-client-secret")),
     ];
     built_env.extend(env.iter().map(|(name, value)| (*name, std::ffi::OsStr::new(*value))));
@@ -1143,6 +1148,7 @@ fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://localhost")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret");
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     ((ChildGuard(served), format!("127.0.0.1:{port}")), built)
@@ -1361,6 +1367,8 @@ fn a_browser_is_answered_alike_by_both_servers() {
     let vic = serve_support::seed_actor(&data, "vic", "viewer");
     let without_the_permission = [&browser[..], &vic[..]].concat();
     let elsewhere = vec![browser[0].clone(), ("Referer".to_string(), "http://elsewhere.example/steal".to_string())];
+    // A form posted from the page a refused form is drawn again on.
+    let drawn_again = vec![browser[0].clone(), ("Referer".to_string(), "http://localhost/actions/spend".to_string())];
     // The page that refused them, reloaded: "Back" would answer the same.
     let reloading = [&[browser[0].clone(), ("Referer".to_string(), "http://localhost/ledger".to_string())][..], &vic[..]].concat();
 
@@ -1386,7 +1394,14 @@ fn a_browser_is_answered_alike_by_both_servers() {
         ("a page with a query nobody is signed in for", "GET", "/mine?tab=2", JSON, "", browser.clone(), 303, Some("/auth/google/login?next=%2Fmine%3Ftab%3D2"), &[]),
         ("a form nobody is signed in for", "POST", "/keep", FORM, "people=2", browser.clone(), 401, None, &["<h1>Sign in</h1>", "href=\"/auth/google/login?next=%2F%3Ffrom%3Dform\""]),
         // A form posted to an action.
-        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form"), &[]),
+        // Back to its page, with the mark that lets the page say it was sent.
+        ("an action's form that ran", "POST", "/actions/spend", FORM, "amount=3", signed_in(&browser), 303, Some("/?from=form#corvid-done"), &[]),
+        // A form drawn again after a refusal is posted from the address it
+        // posts to, and says the page it was first on: that page is the
+        // way back. It was the action's own address, which answers `405`.
+        ("a corrected form that ran", "POST", "/actions/spend", FORM, "corvid_back=%2Fledger%3Fmonth%3D3&amount=3", signed_in(&drawn_again), 303, Some("/ledger?month=3#corvid-done"), &[]),
+        ("a form from an action's address that names no page", "POST", "/actions/spend", FORM, "amount=3", signed_in(&drawn_again), 303, Some("/#corvid-done"), &[]),
+        ("a form on a page cannot choose where its sender goes", "POST", "/actions/spend", FORM, "corvid_back=%2Fledger&amount=3", signed_in(&browser), 303, Some("/?from=form#corvid-done"), &[]),
         ("an action's form that returned an error", "POST", "/actions/spend", FORM, "amount=30", signed_in(&browser), 422, None, &["<h1>Spend returned an error</h1>", "too much &lt;for now&gt;"]),
         ("an action's form that failed", "POST", "/actions/share", FORM, "among=0", signed_in(&browser), 500, None, &["<h1>Share did not run</h1>"]),
         ("an action's form nobody is signed in for", "POST", "/actions/spend", FORM, "amount=3", browser.clone(), 401, None, &["<h1>Sign in to continue</h1>", "Spend needs you to be signed in."]),
@@ -1588,7 +1603,8 @@ fn every_app_has_an_icon_from_both_servers() {
         let answer = request(addr, "GET", FAVICON_PATH);
         // Its text is a part of a page, sent as a whole page.
         assert_eq!(answer.status, 200, "{server}: {answer:?}");
-        assert!(answer.body.ends_with("<body><main>the author's icon</main></body></html>"), "{server}: {answer:?}");
+        let notice = corvid_runtime::page_look::NOTICE_REGION;
+        assert!(answer.body.ends_with(&format!("<body><main>{notice}the author's icon</main></body></html>")), "{server}: {answer:?}");
     }
 }
 

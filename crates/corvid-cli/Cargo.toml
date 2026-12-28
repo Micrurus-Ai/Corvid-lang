@@ -64,6 +64,11 @@ rusqlite = { version = "0.43", features = ["bundled", "hooks"] }
 postgres = "0.19"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "blocking"] }
 
+[target.'cfg(unix)'.dependencies]
+# A job runner whose worker lost its lease is stopped with every process
+# it started: its process group is killed (`native_jobs`).
+libc = "0.2"
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 corvid-test-paths = { workspace = true }

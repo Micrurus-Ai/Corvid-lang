@@ -186,6 +186,7 @@ fn reviewer_serve_env(data_dir: &std::path::Path) -> Vec<(String, String)> {
         ("CORVID_CSRF_SECRET".into(), TEST_CSRF_SECRET.into()),
         ("CORVID_OAUTH_GOOGLE_CLIENT_ID".into(), "test-client-id".into()),
         ("CORVID_OAUTH_GOOGLE_CLIENT_SECRET".into(), "test-client-secret".into()),
+        ("CORVID_PUBLIC_URL".into(), "http://localhost".into()),
     ]
 }
 
@@ -363,6 +364,7 @@ fn reference_apps_serve_their_schema_route() {
                 .arg("--listen")
                 .arg("127.0.0.1:0")
                 .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "reference-client-id")
+                .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
                 .env(
                     "CORVID_OAUTH_GOOGLE_CLIENT_SECRET",
                     "reference-client-secret",
@@ -1644,6 +1646,7 @@ server secure_api:
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .current_dir(repo_root())
             .stderr(std::process::Stdio::piped()),
@@ -1743,6 +1746,7 @@ fn a_route_stream_sends_typed_items_and_a_sanitized_failure() {
             .args(["--mode", "real", "--listen"])
             .arg("127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_HTTP_ALLOW", "api.example.com")
             .current_dir(repo_root())
@@ -2220,6 +2224,7 @@ server ping_api:
             .arg("--listen")
             .arg("127.0.0.1:0")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .current_dir(repo_root())
             .stderr(std::process::Stdio::piped()),
@@ -2441,6 +2446,7 @@ server admin_api:
             .arg("127.0.0.1:0")
             .env("CORVID_SERVE_DATA_DIR", &data_dir)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .current_dir(repo_root())
             .stderr(std::process::Stdio::piped()),
@@ -3677,7 +3683,8 @@ server forms:
         if status == 200 {
             // The route's text is a part of a page, sent as a whole page.
             let page = response.text().await.unwrap();
-            assert!(page.ends_with("<body><main>milk & tea</main></body></html>"), "{page}");
+            let notice = corvid_runtime::page_look::NOTICE_REGION;
+            assert!(page.ends_with(&format!("<body><main>{notice}milk & tea</main></body></html>")), "{page}");
         }
     }
 }

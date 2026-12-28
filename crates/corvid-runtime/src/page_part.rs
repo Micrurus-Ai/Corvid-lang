@@ -100,7 +100,8 @@ pub fn as_a_whole_page(document: &mut String, request: PageRequest<'_>) {
     };
     let body = if start_tag_name_end(document, "main").is_some() { document.clone() } else { format!("<main>{document}</main>") };
     *document = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">{title}</head><body>{body}</body></html>"
+        "<!doctype html><html><head>{head}{title}</head><body>{body}</body></html>",
+        head = crate::page_look::HEAD_START
     );
 }
 

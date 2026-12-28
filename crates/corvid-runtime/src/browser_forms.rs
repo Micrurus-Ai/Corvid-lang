@@ -235,7 +235,7 @@ pub fn refused_action_form(
     label: &str,
     types: &Types<'_>,
 ) -> Option<String> {
-    refused_form(FormTarget::Action(path), fields, given, refused, label, None, types)
+    refused_form(FormTarget::Action(path), fields, given, refused, label, None, None, types)
 }
 
 /// Where a form posts: an action at its path (`/actions/add_card`), or a
@@ -290,6 +290,14 @@ fn numbered(mut opened: String, target: &str, number: Option<u32>) -> String {
 /// `number` is the form's own, when the post named a form of the program
 /// that posts to `target`: the form drawn again says it too, so it keeps
 /// its button when it is refused a second time.
+///
+/// `back` is the page the form first came from. The form drawn again says
+/// it in a hidden field ([`corvid_types::action_input::FORM_BACK_FIELD`]),
+/// because it is drawn at the address it posts to, which is no page to
+/// return to once it is accepted (`crate::browser_answers::back_of`). A
+/// form that only reads (`GET`) sends its fields in the address and
+/// carries none.
+#[allow(clippy::too_many_arguments)]
 pub fn refused_form(
     target: FormTarget<'_>,
     fields: &[FormField<'_>],
@@ -297,11 +305,16 @@ pub fn refused_form(
     refused: &[(String, String)],
     label: &str,
     number: Option<u32>,
+    back: Option<&str>,
     types: &Types<'_>,
 ) -> Option<String> {
     let mut html = target.open()?;
     if let Some(number) = number {
         html.push_str(&form_number_field(number));
+    }
+    let reads_only = matches!(target, FormTarget::Route(route) if route.split_once(' ').map_or(route, |(method, _)| method).eq_ignore_ascii_case("GET"));
+    if let (Some(back), false) = (back, reads_only) {
+        write!(html, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", corvid_types::action_input::FORM_BACK_FIELD, escape(back)).unwrap();
     }
     let first = fields.iter().find(|field| refused.iter().any(|(name, _)| name == field.name)).map(|field| field.name);
     for field in fields {
@@ -571,6 +584,11 @@ const INSTANT_CONTROL: &str = "placeholder=\"2026-01-31T09:30:00Z\"";
 /// never `required`.
 fn choice(html: &mut String, name: &str, options: &[String], chosen: Option<&str>, marks: &str, optional: bool) {
     let chosen = chosen.filter(|chosen| options.iter().any(|option| option == chosen));
+    // A choice drawn holding a value has no empty option, so it cannot be
+    // left empty and is not `required`: HTML asks that a `required` select
+    // open on an empty option, and here there is none to open on. A tester
+    // read the missing `required` on a form drawn again as a loss; the
+    // browser can send nothing but one of the options either way.
     match (chosen, optional) {
         (Some(_), false) => write!(html, "<select{marks} name=\"{name}\">").unwrap(),
         (None, false) => write!(html, "<select required{marks} name=\"{name}\"><option value=\"\" selected disabled></option>").unwrap(),

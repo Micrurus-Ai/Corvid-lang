@@ -54,6 +54,7 @@ fn settings<'a>(command: &'a mut Command, data: &Path, traces: &Path) -> &'a mut
         .env("CORVID_SERVE_DATA_DIR", data)
         .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
         .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+        .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
         .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
         .env("CORVID_TEST_TRACE_DIR", traces)
 }

@@ -72,6 +72,7 @@ pub mod page_scripts;
 pub(crate) mod page_tags;
 pub mod readable_label;
 pub mod refused_form;
+pub mod row_buttons;
 pub mod adversarial;
 pub mod conversation;
 pub mod prompt_stream;
@@ -194,6 +195,7 @@ pub mod models;
 pub mod native_layout;
 mod native_trace;
 pub mod observation_handles;
+pub mod live_process;
 pub mod live_socket;
 pub mod observe;
 pub mod ops_show;
@@ -257,6 +259,7 @@ pub mod tools;
 pub mod run_export;
 pub mod trace_directory;
 pub mod tracing;
+pub mod unanswered_calls;
 pub mod usage;
 
 // Re-exports consumed by `corvid-macros`-expanded code. The proc-macro

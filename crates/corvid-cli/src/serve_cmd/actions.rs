@@ -76,9 +76,11 @@ async fn run_action(
             state.ir.actions.iter().find(|declared| declared.name == endpoint.name).map_or(&[], |declared| &declared.policy.permissions);
         let ways = super::browser_form::ways_to_sign_in(&state);
         let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways };
+        // The page the form came from: for a form drawn again after a
+        // refusal, the page it was first on.
+        let back = super::browser_form::posted_back(&headers, base, &endpoint.path, &body);
         // A refused value: the form comes back with what was typed.
         let answer = if answer.status() == StatusCode::BAD_REQUEST {
-            let back = super::browser_form::back_path(&headers, base);
             match super::refused_form::answer(&state.ir, &endpoint, &body, answer, &back, &state.page_scripts).await {
                 Ok(page) => return page,
                 Err(answer) => answer,
@@ -86,7 +88,7 @@ async fn run_action(
         } else {
             answer
         };
-        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name, &facts).await;
+        return super::browser_form::page_answer(answer, back, &endpoint.name, &facts).await;
     }
     answer
 }
@@ -481,6 +483,12 @@ async fn run_with(
     // Recorded in the call's run, where a built server records it.
     opened.emit_host_event("action", event);
     let route = action_label(endpoint);
+    // A plain call belongs to its caller's connection: if the caller leaves
+    // before it is answered, this run is dropped at its next step and the
+    // record says so. A run with a receipt, and a durable job's, are bound
+    // to the person, not to a connection.
+    let plain_call = progress.is_none() && job.is_none();
+    let until_answered = super::activity_log::UntilAnswered::watch(state, activity.as_deref().filter(|_| plain_call), &route);
     // Kept until the call is answered: the same request sent meanwhile
     // waits, then joins the approval this run reaches.
     let (joined, _running) = match start_or_join(state, enforced, endpoint.approval.as_ref(), &route, &args).await {
@@ -585,6 +593,7 @@ async fn run_with(
     if returned_error {
         response.extensions_mut().insert(super::browser_form::ReturnedError);
     }
+    until_answered.answered();
     Ran::Ended { response: with_run_header(state, &runtime, response), ended, failed_to_run }
 }
 

@@ -134,6 +134,7 @@ fn a_trusted_mcp_tool_answers_alike_on_run_and_serve_and_an_untrusted_one_asks_a
             .env("CORVID_SERVE_DATA_DIR", &data)
             .env("CORVID_CSRF_SECRET", CSRF_SECRET)
             .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret"),
     );
     let _served = Served(child);

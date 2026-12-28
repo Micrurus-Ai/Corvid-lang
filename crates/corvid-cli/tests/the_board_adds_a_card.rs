@@ -117,7 +117,7 @@ fn an_editor_adds_a_card_and_a_viewer_cannot() {
     assert!(!seen_by_viewer.contains("/actions/add_card"), "{seen_by_viewer}");
     // The form adds a card and returns to the board.
     assert_eq!(added.0, 303, "{}", added.2);
-    assert!(added.1.iter().any(|(name, value)| name == "location" && value == "/"), "{:?}", added.1);
+    assert!(added.1.iter().any(|(name, value)| name == "location" && value == "/#corvid-done"), "{:?}", added.1);
     assert!(!before.contains("Write the notes") && after.contains("Write the notes"), "{after}");
     // The table numbered it: the seed run made cards 1 and 2.
     assert!(after.contains("id=\"3\""), "{after}");
