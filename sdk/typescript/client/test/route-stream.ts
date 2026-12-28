@@ -45,6 +45,13 @@ const flags = await routes.route("POST /flags", [[42, true]]);
 check(flags[0][0] === 42 && flags[0][1], "non-string map keys round trip as typed pairs");
 const nested = await routes.route("POST /nested", { text: "layered" });
 check("ok" in nested && "ok" in nested.ok && nested.ok.ok.text === "layered", "nested public result types");
+// A returned refusal arrives as a thrown error that lists each refused value.
+check((await routes.route("GET /shelves/{name}", "Poetry")).ok === "Poetry", "a value the rule allows");
+const refusal = await rejection(routes.route("GET /shelves/{name}", "P"));
+check(refusal.status === 400 && refusal.refused.length === 1, `refusal: ${JSON.stringify(refusal.body)}`);
+const [entry] = refusal.refused;
+check(entry.path === "name" && entry.rule === "len_between(2, 60)" && !entry.missing
+  && entry.message === "Write text of 2 to 60 characters.", `refused entry: ${JSON.stringify(entry)}`);
 const echo = await routes.route("POST /echo", { text: "json" });
 check(echo.text === "json", "JSON record");
 const html = await routes.route("POST /form", { text: "x + y" });
@@ -141,4 +148,4 @@ async function compileTimeChecks() {
 }
 void compileTimeChecks;
 
-console.log("Generated client passed JSON, cursor page, HTML, raw bytes, uploads, session, CSRF, approval and stream checks.");
+console.log("Generated client passed JSON, cursor page, HTML, raw bytes, uploads, session, CSRF, approval, refusal and stream checks.");

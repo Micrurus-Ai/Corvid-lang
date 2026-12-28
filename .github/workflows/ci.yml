@@ -1431,6 +1431,11 @@ jobs:
       - name: The TypeScript client installs from its package
         run: python scripts/verify_client_package.py --cli target/debug/corvid
 
+      # Calls a running `corvid serve` with the client it generates.
+      - name: The generated TypeScript client against a running server
+        timeout-minutes: 10
+        run: python scripts/verify_generated_route_stream.py --cli target/debug/corvid
+
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static
     # type-level analysis over multi-hop AI workflows; the drift
