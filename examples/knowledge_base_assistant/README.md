@@ -14,6 +14,8 @@ cargo run -q -p corvid-cli -- check
 cargo run -q -p corvid-cli -- run
 ```
 
+`CORVID_TEST_MOCK_TOOLS` and `CORVID_TEST_MOCK_LLM` are test switches. `corvid run` honours them and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../docs/book/15-testing.md#test-switches).
+
 On macOS or Linux, use `export` instead of `set`.
 
 Expected output:

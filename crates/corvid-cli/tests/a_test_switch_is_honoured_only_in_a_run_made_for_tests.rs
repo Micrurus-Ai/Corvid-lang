@@ -52,12 +52,12 @@ agent main() -> Int:
     return double_int(5)
 "#;
 
-/// The same call as an action, for `corvid act`.
-const ACTION: &str = r#"tool double_int(n: Int) -> Int dangerous
-
-action double(n: Int) -> Int requires anyone:
-    approve DoubleInt(n)
-    return double_int(n)
+/// An action for `corvid act`. An action that can reach an `approve` must
+/// require a signed-in caller, whom `corvid act` cannot be here, so this
+/// one asks for no approval: the variable is refused before it runs all
+/// the same.
+const ACTION: &str = r#"action double(n: Int) -> Int requires anyone:
+    return n + n
 "#;
 
 /// A job to run.
@@ -153,6 +153,31 @@ fn serve_and_ask(command: &mut Command, dir: &Path) -> (u16, serde_json::Value, 
     (status, body, std::fs::read_to_string(&log).unwrap())
 }
 
+/// Run `command`, which must end by itself: a server that refuses to
+/// start. One that starts instead is stopped after a minute and the test
+/// fails saying so, instead of waiting on it for ever.
+fn ends(command: &mut Command, dir: &Path) -> Output {
+    let (said, errors) = (dir.join("ends-stdout.log"), dir.join("ends-stderr.log"));
+    let mut child = command
+        .stdout(Stdio::from(std::fs::File::create(&said).unwrap()))
+        .stderr(Stdio::from(std::fs::File::create(&errors).unwrap()))
+        .spawn()
+        .unwrap();
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if started.elapsed() > std::time::Duration::from_secs(60) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("it started and did not refuse: {}{}", std::fs::read_to_string(&said).unwrap(), std::fs::read_to_string(&errors).unwrap());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    Output { status, stdout: std::fs::read(&said).unwrap(), stderr: std::fs::read(&errors).unwrap() }
+}
+
 fn corvid_serve(dir: &Path, for_tests: bool) -> Command {
     let mut command = corvid(dir);
     command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]);
@@ -166,7 +191,7 @@ fn corvid_serve(dir: &Path, for_tests: bool) -> Command {
 fn corvid_serve_refuses_to_start_with_a_test_switch_set_and_names_it() {
     let dir = project("main.cor", PROGRAM);
     for (switch, value) in SWITCHES {
-        let refused = corvid_serve(dir.path(), false).env(switch, value).output().unwrap();
+        let refused = ends(corvid_serve(dir.path(), false).env(switch, value), dir.path());
         let said = err(&refused);
         assert_eq!(refused.status.code(), Some(1), "{switch}: {said}");
         assert!(said.contains("error: this server cannot start with a test switch set:\n"), "{switch}: {said}");
@@ -180,7 +205,7 @@ fn corvid_serve_refuses_to_start_with_a_test_switch_set_and_names_it() {
     // Every switch that is set is named, in one refusal.
     let mut all = corvid_serve(dir.path(), false);
     all.envs(SWITCHES);
-    let said = err(&all.output().unwrap());
+    let said = err(&ends(&mut all, dir.path()));
     for (switch, _) in SWITCHES {
         assert!(said.contains(&refusal_of(switch)), "{switch}: {said}");
     }
@@ -274,10 +299,10 @@ fn corvid_run_approves_from_the_environment_only_when_asked_for_a_test_run() {
 }
 
 #[test]
-fn corvid_act_approves_from_the_environment_only_when_asked_for_a_test_run() {
+fn corvid_act_refuses_the_approval_switch_unless_asked_for_a_test_run() {
     let dir = project("main.cor", ACTION);
     let act = |flags: &[&str]| {
-        corvid(dir.path()).args(["act", "--file", "main.cor"]).args(flags).args(["double", "--n", "5"]).env(NUMBERS, "double_int:10").env(APPROVE, "1").output().unwrap()
+        corvid(dir.path()).args(["act", "--file", "main.cor"]).args(flags).args(["double", "--n", "5"]).env(APPROVE, "1").output().unwrap()
     };
     let refused = act(&[]);
     let said = err(&refused);
@@ -420,8 +445,8 @@ fn a_test_switch_is_honoured_only_in_a_run_made_for_tests() {
     // 1. Not made for tests: each refuses, in the same sentences, with 1.
     for (switch, value) in SWITCHES {
         let program = Command::new(&plain_program).current_dir(dir.path()).stdin(Stdio::null()).env(switch, value).output().unwrap();
-        let served = corvid_serve(dir.path(), false).env(switch, value).output().unwrap();
-        let built_server = plain_built_server(dir.path()).env(switch, value).stdin(Stdio::null()).output().unwrap();
+        let served = ends(corvid_serve(dir.path(), false).env(switch, value), dir.path());
+        let built_server = ends(plain_built_server(dir.path()).env(switch, value).stdin(Stdio::null()), dir.path());
         for (who, refused, opens, instead) in [
             ("a built program", &program, "corvid: this program cannot start with a test switch set:\n", "build with `corvid build --for-tests`"),
             ("corvid serve", &served, "this server cannot start with a test switch set:\n", "start with `corvid serve --for-tests`"),

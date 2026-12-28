@@ -21,6 +21,8 @@ explicitly opt-in.
    CORVID_MODEL=ollama:llama3.2
    ```
 
+   `CORVID_TEST_MOCK_LLM` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../docs/book/15-testing.md#test-switches).
+
 4. Build and run the app:
 
    ```text
