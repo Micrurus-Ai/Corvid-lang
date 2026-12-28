@@ -71,7 +71,7 @@ What other languages do: Rust and Go compile test code out (`#[cfg(test)]`, `_te
 | Run | Made for tests when | A switch is set otherwise |
 | --- | --- | --- |
 | A built program, library or server | built with `corvid build --for-tests` | refuses to start |
-| `corvid serve`, the jobs worker | started with `--for-tests` | refuses to start |
+| `corvid serve`, the jobs worker | started with `--for-tests` | refuses to start. A worker that starts built job programs (`corvid-cli/src/native_jobs.rs`) refuses in the worker, before it starts one |
 | `corvid run`, `corvid act`: the model and tool stand-ins | always: they run a developer's source at a developer's terminal | |
 | `corvid run`, `corvid act`: `CORVID_APPROVE_AUTO` | started with `--for-tests` | refuses to start |
 | `corvid replay` | always for the stand-ins; never for `CORVID_APPROVE_AUTO` | refuses to start |
@@ -98,19 +98,36 @@ corvid: test switches are on: CORVID_TEST_MOCK_LLM (a stand-in answers every mod
 
 Nothing silences it. A server says it once; its runners do not, since the server reads their standard error. `corvid build --for-tests` says "built for tests" when it builds.
 
+A refusal ends the process with the code a refused program already ends with, `1`, on both engines.
+
+Each process decides from its own mark. A built server starts other processes of the same build: the start holder, a runner per route, the Python host, the run checker. Each stays silent about the line, and each decides whether to honour a switch from the mark it carries. None honours a switch because the variable reached it from its parent.
+
 **3. Approval has one rule on both engines: only in a run asked for as a test run.** `CORVID_APPROVE_AUTO` is honoured by a program built with `--for-tests`, and by `corvid run --for-tests` and `corvid act --for-tests`, always with the line. Without the flag and with the variable set, `corvid run` and `corvid act` refuse to start and name it, exactly as a program not built for tests does. The interpreter never gains an approval from the environment alone. The variable replaces only the terminal's answer: a request, a job and a library are decided as they are today. `corvid test` keeps its `approvals:` line and never reads the variable.
 
 The stand-ins and the approval are treated differently on `corvid run` on purpose. A stand-in answer is wrong text on a developer's screen, and the book tells users to set it with `corvid run`. An approval lets the next call happen: money moves, a record is deleted. So a stand-in needs the line, and an approval needs the person to have asked for a test run on the command itself.
 
-Dropping the variable from both engines was considered. `corvid verify`, the shadow daemon's native replay and the benchmark runner run a program's `main`, where no `approvals:` line exists to declare the answer, and typing `y` into standard input cannot be told from a person. All three build the binary they run, so they ask for a test build. Of the 15 test files that name the variable, 12 run a built program or library with it and get a test build through rule 6 with no edit; 2 only remove it; 1 checks that a job refuses it. None passes it to `corvid run`, so the flag on `corvid run` and `corvid act` is new surface that nothing in the repository needs to adopt.
+Dropping the variable from both engines was considered. `corvid verify`, the shadow daemon's native replay and the benchmark runner run a program's `main`, where no `approvals:` line exists to declare the answer, and typing `y` into standard input cannot be told from a person. All three build the binary they run, so they ask for a test build. Of the 15 test files that name the variable, 12 run a built program or library with it and ask for a test build through the helpers in rule 6; 2 only remove it; 1 checks that a job refuses it. None passes it to `corvid run`, so the flag on `corvid run` and `corvid act` is new surface that nothing in the repository needs to adopt.
 
 Outside tests, nothing approves automatically from the environment. Source declares it: a test's `approvals:` line, a route's `@approval`, or the approver a host registers.
 
 **4. One function decides.** `corvid_runtime::test_switches` holds the list (name, what it does), `decide(made_for) -> Result<Honoured, String>`, where `made_for` says separately whether the run may honour the stand-ins and the approval, the refusal and the line. The model wiring, the tool stand-ins and the approver take the `Honoured` value and no longer read the environment themselves, so a path that skipped the decision honours nothing. The built server is not linked against the crate, so its template is rendered from the same list, as it is for retired settings (`build/server_render.rs:179`). `corvid doctor` reads the list too.
 
-**5. The mark is in the program, not beside it.** A compiled `main` already hands the runtime its declarations before the runtime is built (`corvid_register_connectors`, `corvid_register_tables`, `corvid_register_rules`). A test build emits one more call. The `corvid.toml` beside the binary cannot carry it: an operator edits that file, and `CORVID_CONFIG` can name another.
+**5. The mark is in what was built, not beside it.** One option on the build, set by `--for-tests`, puts it in each thing the build makes:
 
-**6. The repository's own tests need no edit to build.** The driver's build reads `CORVID_BUILD_FOR_TESTS=1` where it reads `--for-tests`, and `.cargo/config.toml` sets it under `[env]`, which reaches every test process and `cargo run -p corvid-cli`. It is read when a program is built and never when one runs. The tools that run a built program with switches ask for a test build through the same option. Test files that start `corvid serve` with the model stand-in (21) gain the flag.
+- **A program.** A compiled `main` already hands the runtime its declarations before the runtime is built. A test build emits one more call, beside `corvid_register_rules`.
+- **A library.** It has no `main`, so the mark is in the library's own start, where its runtime is built (`ffi_bridge/tokio_handle.rs`, near `:416`): an exported constant, or a call its constructor makes. A library built for tests and a plain one differ.
+- **A built server.** The parent is generated Rust with no runtime, so its template gets a rendered constant from the same option. The handler binary carries the emitted call. Both come from one build with one flag. The handler reports its mark through the start holder (`CORVID_SERVER_START_HOLD`), and the parent refuses to start if the two disagree.
+
+The `corvid.toml` beside the binary cannot carry the mark: an operator edits that file, and `CORVID_CONFIG` can name another.
+
+The mark is part of three cache keys: `corvid run`'s native cache, the shared server build cache (template and handler), and the per-program object cache, the last only if the mark reaches generated objects. The aim is to keep it to the one call in `main`, so objects are reused between a test build and a plain one.
+
+**6. A test asks for a test build through a helper only tests can reach. No environment variable asks for one.** There are two helpers:
+
+- a test-only constructor of the build's options, for tests that call a build function directly (`build_native_to_disk` in the driver and in `corvid-codegen-cl`);
+- a function in `corvid-test-paths` that makes the `corvid build` command and adds `--for-tests` to that child alone, for tests that run the command. `serve_support::built_server_of` calls it.
+
+Of the 75 test files that set a switch, about 27 call a build function, about 11 run `corvid build` themselves, and 9 build a server through `built_server`. The counts are by pattern and overlap. Seven of the 27 share one helper in `corvid-codegen-cl/tests/parity.rs`. So about 30 files change how they build, and 21 that start `corvid serve` gain `--for-tests` on it. The 16 that use `corvid run --target native` change nothing. The tools that run a built program with switches (`corvid verify`, the shadow daemon, the benchmark runner) set the option in their own code.
 
 ## Using all three tiers
 
@@ -126,14 +143,15 @@ Outside tests, nothing approves automatically from the environment. Source decla
 - **Leave it to deployment hygiene.** This is today, and it is item 633.
 - **Require `--for-tests` on `corvid run` for the stand-ins too.** It is the simplest rule, but it breaks the commands the book and the examples give, for a switch whose worst result on a developer's terminal is a wrong answer. The flag is required where the consequence is an action: the approval.
 - **Let `corvid run` honour `CORVID_APPROVE_AUTO` with the line alone.** It would make the engines agree by giving the interpreter a way to approve from the environment that it does not have today. Rejected in design, by the session that wrote this, not by the owner: the engines agree by both asking for the flag.
+- **Set one variable for every test in `.cargo/config.toml` under `[env]`** (`CORVID_BUILD_FOR_TESTS`), so no test file is edited. This was the first draft. The variable would also reach `cargo run -p corvid-cli -- build`, so a contributor, a CI job that builds an example and `demo-verify` would each get a test build without asking for one. The helpers cost about 30 edited files and cannot be reached from outside a test.
 
 ## Slices
 
 1. This proposal (Desktop).
 2. **Desktop:** `test_switches` with its tests; `run`, `act` and `replay` say the line for a stand-in; `run` and `act` gain `--for-tests`, honour `CORVID_APPROVE_AUTO` only with it and refuse the variable without it; `serve` and the jobs worker refuse without `--for-tests`; `corvid doctor`; the book and the examples. Native call sites pass "made for tests" unchanged until slice 3, and the list says native is open.
-3. **Mac:** `--for-tests` and `CORVID_BUILD_FOR_TESTS` in the driver's build and its cache keys; the emitted call; `ffi_bridge` decides through `test_switches`, and its two copies of the tool list become one; the built server's template; `corvid verify`, the shadow daemon and the benchmarks ask for a test build.
+3. **Mac**, about a day by its own estimate: the `--for-tests` option in the build and the three cache keys; the mark in a program, a library and a built server, and the parent's check that it agrees with its handler; `ffi_bridge` decides through `test_switches`, each runner from its own mark, and its two copies of the tool list become one; the worker's refusal in `native_jobs.rs`; the two test helpers and the test files that use them; `corvid verify`, the shadow daemon and the benchmarks ask for a test build.
 
-One test holds both engines, `a_test_switch_is_honoured_only_in_a_run_made_for_tests`. It runs one program with a prompt, a tool and an `approve`. For each switch it checks four things: a plain build and a plain `corvid serve` refuse with the same sentences; a test build and `corvid serve --for-tests` give the same answers and the same line; `corvid run` with a stand-in gives the same answers and the same line on each engine; `corvid run` with `CORVID_APPROVE_AUTO` refuses on each engine without `--for-tests` and approves with it; and with no switch set, nobody prints the line. It lands ignored in slice 2 with the reason "native is open". Item 633 is ticked when slice 3 is on `main`.
+One test holds both engines, `a_test_switch_is_honoured_only_in_a_run_made_for_tests`. It runs one program with a prompt, a tool and an `approve`. For each switch it checks five things: a plain build and a plain `corvid serve` refuse with the same sentences and both exit `1`; a test build and `corvid serve --for-tests` give the same answers and the same line; `corvid run` with a stand-in gives the same answers and the same line on each engine; `corvid run` with `CORVID_APPROVE_AUTO` refuses on each engine without `--for-tests` and approves with it; and with no switch set, nobody prints the line. It lands ignored in slice 2 with the reason "native is open". Item 633 is ticked when slice 3 is on `main`.
 
 ## What this changes in this repository's own programs
 
@@ -145,12 +163,12 @@ One test holds both engines, `a_test_switch_is_honoured_only_in_a_run_made_for_t
 | `examples/shared_library_catalog/host_c/*.c`, `host_py/demo.py`, `host_rust/src/main.rs` | 5 | the host sets the model stand-in, then loads the built library | the library is built with `corvid build --for-tests`; the example's build line and README say so. A library built without it refuses each call |
 | `docs/reference/reference-apps/*/real-providers.md` | 5 | the same variables as the examples, with `corvid run` | nothing but the sentence about the line |
 | `docs/book/15-testing.md` | 1 | model stand-in with `corvid run --target interp` | nothing but the sentence about the line |
-| `.github/workflows/demo-verify.yml` | 1 (13 steps set a switch) | model and tool stand-ins on `corvid run` (4 steps), `corvid test` and `corvid eval` | nothing. Every step runs through `cargo run`, and none sets a switch for `corvid serve` or a built program |
+| `.github/workflows/demo-verify.yml` | 1 (13 steps set a switch) | model and tool stand-ins on `corvid run` (4 steps), `corvid test` and `corvid eval` | nothing. None sets a switch for `corvid serve` or a built program, and its `corvid build` step stays a plain build |
 | `scripts/book_runs.py` | 1 | model stand-in in the environment of every command it runs, `corvid serve` among them | its `corvid serve` command gains `--for-tests` |
 | `scripts/verify_fan_out_progress.py` | 1 | model stand-in with `corvid run` | nothing |
 | `scripts/benchmark_*.py`, `scripts/verify_{browser_stream, native_authoring, reading_list, stream_renderer}.py`, `benches/analysis/application.py` | 7 | `CORVID_TEST_MOCK_LLM="0"`, which turns nothing on | nothing: a switch that is off is not set |
 | `benches/corvid/runner/src/main.rs`, `benches/corvid/README.md` | 2 | model stand-in and `CORVID_APPROVE_AUTO` on a built program | the runner builds its program for tests |
-| `crates/*/tests` | 75 | all four switches | 21 files that start `corvid serve` gain `--for-tests`; the rest build through `CORVID_BUILD_FOR_TESTS` with no edit |
+| `crates/*/tests` | 75 | all four switches | about 30 files ask for a test build through the two helpers; 21 that start `corvid serve` gain `--for-tests`; 16 that use `corvid run --target native` change nothing |
 
 No example, recipe or reference application sets `CORVID_APPROVE_AUTO`.
 
