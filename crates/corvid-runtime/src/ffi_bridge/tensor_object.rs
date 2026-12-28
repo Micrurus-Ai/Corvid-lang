@@ -102,7 +102,7 @@ unsafe fn slots(list: u64) -> Vec<u64> {
 #[no_mangle]
 pub unsafe extern "C" fn corvid_tensor_new(element: i64, items: u64, shape: u64) -> *mut c_void {
     let Some(element) = element_of(element) else {
-        eprintln!("corvid: internal compiler error: unknown tensor element code {element}");
+        say!("corvid: internal compiler error: unknown tensor element code {element}");
         std::process::abort()
     };
     let held = unsafe { slots(items) };

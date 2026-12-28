@@ -36,10 +36,10 @@ pub(super) fn hold_when_asked() {
         match unanswered_calls::end_calls_of_ended_starts(store, data_dir.as_deref(), now_ms()) {
             Ok(ended) => {
                 if let Some(said) = unanswered_calls::said_at_start(ended) {
-                    eprintln!("corvid server: {said}");
+                    say!("corvid server: {said}");
                 }
             }
-            Err(problem) => eprintln!("corvid server: the activity store failed: {problem}"),
+            Err(problem) => say!("corvid server: the activity store failed: {problem}"),
         }
     }
     {
@@ -59,10 +59,10 @@ pub(super) fn hold_when_asked() {
                 match unanswered_calls::end_calls_of(store, &start, now_ms()) {
                     Ok(ended) => {
                         if let Some(said) = unanswered_calls::said_at_stop(ended) {
-                            eprintln!("corvid server: {said}");
+                            say!("corvid server: {said}");
                         }
                     }
-                    Err(problem) => eprintln!("corvid server: the activity store failed: {problem}"),
+                    Err(problem) => say!("corvid server: the activity store failed: {problem}"),
                 }
             }
             break;

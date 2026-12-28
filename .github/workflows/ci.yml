@@ -73,6 +73,7 @@ jobs:
       SHORT_CHECK: ${{ needs.changes.outputs.full_suite == 'false' }}
       SKIPPED_FOR_DOCUMENTATION: ${{ (matrix.shard == 'native' && needs.changes.outputs.code == 'false') || (needs.changes.outputs.full_suite == 'false' && matrix.shard != 'rest') }}
       TOUCHED_PACKAGES: ${{ needs.changes.outputs.touched }}
+      DRAFT: ${{ needs.changes.outputs.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -81,7 +82,9 @@ jobs:
       - name: Nothing to test for a change to documentation alone, or in a pull request's short check
         if: env.SKIPPED_FOR_DOCUMENTATION == 'true'
         run: |
-          if [ "$SHORT_CHECK" = "true" ]; then
+          if [ "$DRAFT" = "true" ]; then
+            echo "This pull request is a draft, so its native tests wait: they run in full when it is marked ready for review."
+          elif [ "$SHORT_CHECK" = "true" ]; then
             echo "A pull request runs the short check: this leg runs in full in the merge queue. Label the pull request full-ci and push to run it here."
           else
             echo "The native shard reads no documentation, and this change is to documentation alone, so its tests are skipped."
@@ -650,7 +653,14 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - name: Platform parity runs in the merge queue
-        run: echo "Platform parity runs in the merge queue and on main, before this reaches main; for a change to documentation alone it does not run, since the installer, doctor and parity harness read none of it."
+        env:
+          DRAFT: ${{ needs.changes.outputs.draft }}
+        run: |
+          if [ "$DRAFT" = "true" ]; then
+            echo "This pull request is a draft, so platform parity waits: it runs when the pull request is marked ready for review, if it carries the full-ci label, and on main."
+          else
+            echo "Platform parity runs in the merge queue and on main, before this reaches main; for a change to documentation alone it does not run, since the installer, doctor and parity harness read none of it."
+          fi
 
   platform-parity:
     # Phase 33I: the installer, doctor, and cross-platform parity

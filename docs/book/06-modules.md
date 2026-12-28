@@ -28,6 +28,12 @@ exactly like a locally-declared effect. Every executing stdlib
 module (`std/io`, `std/http`, `std/db`, `std/json`, `std/time`,
 `std/random`) exports its effect rows this way.
 
+A `table` is the one declaration that is always private to the file that
+declares it: `public table` is an error, and another file cannot name the
+table in a `use` list. Another file reaches the rows through a `public
+agent` of the file that declares the table, so every read and write of a
+table is in one file. [Tables](20-tables.md) has the rest.
+
 ```corvid-fragment
 # src/refund.cor
 effect refund_effect:

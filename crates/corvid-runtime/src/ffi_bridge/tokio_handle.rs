@@ -171,13 +171,13 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
                 continue;
             }
             let Some((name, value_str)) = pair.split_once(':') else {
-                eprintln!(
+                say!(
                     "corvid: malformed CORVID_TEST_MOCK_INT_TOOLS entry `{pair}` (expected `name:value`); skipping"
                 );
                 continue;
             };
             let Ok(value) = value_str.trim().parse::<i64>() else {
-                eprintln!(
+                say!(
                     "corvid: CORVID_TEST_MOCK_INT_TOOLS value `{value_str}` for `{name}` isn't a valid i64; skipping"
                 );
                 continue;
@@ -426,13 +426,13 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
                 continue;
             }
             let Some((name, value_str)) = pair.split_once(':') else {
-                eprintln!(
+                say!(
                     "corvid: malformed CORVID_TEST_MOCK_INT_TOOLS entry `{pair}` (expected `name:value`); skipping"
                 );
                 continue;
             };
             let Ok(value) = value_str.trim().parse::<i64>() else {
-                eprintln!(
+                say!(
                     "corvid: CORVID_TEST_MOCK_INT_TOOLS value `{value_str}` for `{name}` isn't a valid i64; skipping"
                 );
                 continue;

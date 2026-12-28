@@ -35,7 +35,7 @@ pub(super) fn answer_when_asked() {
             super::process_end::end_process(0)
         }
         Err(why) => {
-            eprintln!("the Application Contract cannot be priced: {why}");
+            say!("the Application Contract cannot be priced: {why}");
             super::process_end::end_process(1)
         }
     }

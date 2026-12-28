@@ -108,7 +108,7 @@ fn record_refusal(run: &crate::Runtime, refused: &crate::refused_deliveries::Ref
     }
     let Some(dir) = tracer.path().parent() else { return };
     if let Err(error) = crate::refused_deliveries::record(dir, refused, corvid_trace_schema::WRITER_NATIVE, std::time::SystemTime::now()) {
-        eprintln!("corvid: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
+        say!("corvid: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
     }
     super::state::not_a_run();
 }
@@ -128,7 +128,7 @@ pub(super) fn check_when_asked<'a>(routes: impl Iterator<Item = (&'a str, Option
     for (label, entry) in routes {
         if let Some(entry) = entry {
             if let Err(reason) = entry.load(label) {
-                eprintln!("corvid: {reason}");
+                say!("corvid: {reason}");
                 super::process_end::end_process(1);
             }
         }

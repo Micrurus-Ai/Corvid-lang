@@ -8,20 +8,115 @@
 //! [`declare_runtime_funcs`] fills it, so every style of declaration is
 //! seen. The exports are read from the runtime's sources: each Rust
 //! `#[no_mangle] extern "C"` function and each C function the runtime
-//! defines. The widths of the parameters are not compared, only their
-//! number, since a narrower argument in a full register is how the
-//! calling convention passes a `Bool`.
+//! defines.
+//!
+//! Each parameter's and the answer's width is compared, not only their
+//! number: a parameter is declared at least as wide as the export reads
+//! it, and of the same kind, whole number or floating point, since a
+//! narrower argument in a full register is how the calling convention
+//! passes a `Bool`; an answer is declared no wider than the export gives
+//! it. A declared parameter narrower than the export reads, or an answer
+//! wider than the export writes, reads bits the call never set.
+//!
+//! Two imports are declared elsewhere on purpose, as neither is the
+//! runtime's: a tool's `__corvid_tool_json_<name>` entry, which the
+//! program's tool library defines (`lowering::expr`), and the C library's
+//! `atexit` (`lowering::entry`).
 
 use super::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// A function's shape at the boundary: how many parameters it takes and
-/// whether it gives a value back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A function's shape at the boundary: its parameters' widths and its
+/// answer's, if it gives one.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Shape {
-    params: usize,
-    returns: bool,
+    params: Vec<Width>,
+    returns: Option<Width>,
+}
+
+/// How a value crosses the boundary: a whole number of so many bytes, or
+/// a floating-point number of so many. A pointer is a whole number the
+/// width of a machine word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Width {
+    Whole(u8),
+    Float(u8),
+    /// A type the check does not know the width of: named as a problem, so
+    /// a new type at the boundary is added here, never passed over.
+    Unknown,
+}
+
+impl Width {
+    /// The width of a Cranelift value type.
+    fn of_declared(ty: cranelift_codegen::ir::Type) -> Width {
+        if ty.is_float() {
+            Width::Float(ty.bytes() as u8)
+        } else {
+            Width::Whole(ty.bytes() as u8)
+        }
+    }
+
+    /// The width of a Rust type as written at the boundary.
+    fn of_rust(ty: &str) -> Width {
+        let ty = ty.trim();
+        let last = ty.rsplit("::").next().unwrap_or(ty).trim();
+        if ty.starts_with('*') || ty.starts_with('&') || ty.contains("fn(") || ty.starts_with("Option<") && ty.contains("fn") {
+            return Width::Whole(8);
+        }
+        match last {
+            "i64" | "u64" | "isize" | "usize" | "c_long" | "c_ulong" | "c_longlong" | "c_ulonglong" => Width::Whole(8),
+            "i32" | "u32" | "c_int" | "c_uint" => Width::Whole(4),
+            "i16" | "u16" | "c_short" | "c_ushort" => Width::Whole(2),
+            "i8" | "u8" | "bool" | "c_char" | "c_uchar" | "c_schar" => Width::Whole(1),
+            "f64" | "c_double" => Width::Float(8),
+            "f32" | "c_float" => Width::Float(4),
+            // Each a pointer, `#[repr(transparent)]` over one, or a
+            // function pointer, at the boundary.
+            "CorvidString" | "StreamingAgentEntry" | "CompiledArm" => Width::Whole(8),
+            _ => Width::Unknown,
+        }
+    }
+
+    /// The width of a C type as written at the boundary.
+    fn of_c(ty: &str) -> Width {
+        let ty = ty.trim().trim_start_matches("const ").trim();
+        if ty.contains('*') || ty.contains("(*") {
+            return Width::Whole(8);
+        }
+        match ty {
+            "int64_t" | "uint64_t" | "long long" | "unsigned long long" | "long" | "unsigned long" | "size_t" | "ssize_t" | "intptr_t" | "uintptr_t" => Width::Whole(8),
+            "int32_t" | "uint32_t" | "int" | "unsigned" | "unsigned int" => Width::Whole(4),
+            "int16_t" | "uint16_t" | "short" => Width::Whole(2),
+            "int8_t" | "uint8_t" | "char" | "bool" | "_Bool" => Width::Whole(1),
+            "double" => Width::Float(8),
+            "float" => Width::Float(4),
+            _ => Width::Unknown,
+        }
+    }
+}
+
+/// Why a declared shape cannot call the exported one, if it cannot.
+fn disagreement(declared: &Shape, exported: &Shape) -> Option<String> {
+    if declared.params.len() != exported.params.len() {
+        return Some(format!("{} parameters declared, {} exported", declared.params.len(), exported.params.len()));
+    }
+    for (at, (declared, exported)) in declared.params.iter().zip(&exported.params).enumerate() {
+        let fits = match (declared, exported) {
+            (Width::Whole(declared), Width::Whole(exported)) => declared >= exported,
+            (declared, exported) => declared == exported && *exported != Width::Unknown,
+        };
+        if !fits {
+            return Some(format!("parameter {} declared {declared:?}, exported {exported:?}", at + 1));
+        }
+    }
+    let fits = match (&declared.returns, &exported.returns) {
+        (None, None) => true,
+        (Some(Width::Whole(declared)), Some(Width::Whole(exported))) => declared <= exported,
+        (Some(declared), Some(exported)) => declared == exported && *exported != Width::Unknown,
+        _ => false,
+    };
+    (!fits).then(|| format!("answer declared {:?}, exported {:?}", declared.returns, exported.returns))
 }
 
 fn workspace() -> PathBuf {
@@ -63,28 +158,62 @@ fn bracketed(text: &str, open: usize) -> Option<(&str, usize)> {
     None
 }
 
-/// How many parameters a parameter list holds: its commas at the top
-/// level, plus one, with an empty list, `void`, or a trailing comma
-/// counting nothing.
-fn parameter_count(list: &str) -> usize {
+/// The parameters a parameter list holds, as written, split at its
+/// commas at the top level, with an empty list, `void`, or a trailing
+/// comma holding none.
+fn parameters(list: &str) -> Vec<String> {
     let list = without_comments(list);
     let trimmed = list.trim().trim_end_matches(',').trim();
     if trimmed.is_empty() || trimmed == "void" {
-        return 0;
+        return Vec::new();
     }
     let mut depth = 0i32;
-    let mut count = 1;
+    let mut found = Vec::new();
+    let mut start = 0;
     let bytes = trimmed.as_bytes();
     for (i, c) in trimmed.char_indices() {
         match c {
             '(' | '<' | '[' => depth += 1,
             ')' | ']' => depth -= 1,
             '>' if i > 0 && bytes[i - 1] != b'-' => depth -= 1,
-            ',' if depth == 0 => count += 1,
+            ',' if depth == 0 => {
+                found.push(trimmed[start..i].trim().to_string());
+                start = i + 1;
+            }
             _ => {}
         }
     }
-    count
+    found.push(trimmed[start..].trim().to_string());
+    found
+}
+
+/// The widths of a Rust parameter list: each `name: Type`.
+fn rust_parameters(list: &str) -> Vec<Width> {
+    parameters(list).iter().map(|param| Width::of_rust(param.split_once(':').map_or(param.as_str(), |(_, ty)| ty))).collect()
+}
+
+/// The width of a Rust answer, given the text between the parameter list
+/// and the body: `-> Type`, or nothing.
+fn rust_answer(after: &str) -> Option<Width> {
+    let (_, ty) = after.split_once("->")?;
+    let ty = ty.split(" where ").next().unwrap_or(ty).trim();
+    (ty != "()").then(|| Width::of_rust(ty))
+}
+
+/// The widths of a C parameter list: each `type name`, the name the last
+/// word, any `*` on it the type's.
+fn c_parameters(list: &str) -> Vec<Width> {
+    parameters(list)
+        .iter()
+        .map(|param| {
+            if param.contains("(*") {
+                return Width::Whole(8);
+            }
+            let name_at = param.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |at| at + 1);
+            let ty = if name_at == 0 { param.as_str() } else { &param[..name_at] };
+            Width::of_c(ty)
+        })
+        .collect()
 }
 
 /// `text` with its `//` and `/* */` comments taken out, since a comment in
@@ -134,7 +263,7 @@ fn macro_exports(text: &str, exports: &mut BTreeMap<String, Shape>) {
             let Some((params, close)) = bracketed(body, paren) else { continue };
             let after = &body[close + 1..];
             let until = after.find('{').unwrap_or(after.len());
-            made.push((position, Shape { params: parameter_count(params), returns: after[..until].contains("->") }));
+            made.push((position, Shape { params: rust_parameters(params), returns: rust_answer(&after[..until]) }));
         }
         if made.is_empty() {
             continue;
@@ -149,7 +278,7 @@ fn macro_exports(text: &str, exports: &mut BTreeMap<String, Shape>) {
             let args: Vec<&str> = macro_arguments(args);
             for (position, shape) in &made {
                 if let Some(symbol) = args.get(*position) {
-                    exports.insert(symbol.to_string(), *shape);
+                    exports.insert(symbol.to_string(), shape.clone());
                 }
             }
         }
@@ -223,8 +352,7 @@ fn rust_exports(exports: &mut BTreeMap<String, Shape>) {
             let Some((params, close)) = bracketed(&text, open) else { continue };
             let after = &text[close + 1..];
             let body = after.find('{').unwrap_or(after.len());
-            let returns = after[..body].contains("->") && !after[..body].contains("-> ()");
-            exports.insert(name, Shape { params: parameter_count(params), returns });
+            exports.insert(name, Shape { params: rust_parameters(params), returns: rust_answer(&after[..body]) });
         }
     }
 }
@@ -256,8 +384,8 @@ fn c_exports(exports: &mut BTreeMap<String, Shape>) {
                 continue;
             }
             let return_type = head[..head.len() - name.len()].trim();
-            let returns = return_type != "void" && !return_type.ends_with(" void");
-            exports.insert(name, Shape { params: parameter_count(params), returns });
+            let returns = (return_type != "void" && !return_type.ends_with(" void")).then(|| Width::of_c(return_type));
+            exports.insert(name, Shape { params: c_parameters(params), returns });
         }
     }
 }
@@ -279,13 +407,39 @@ fn every_declared_runtime_function_matches_its_export() {
             continue;
         }
         let Some(name) = declaration.name.as_deref() else { continue };
-        let declared = Shape { params: declaration.signature.params.len(), returns: !declaration.signature.returns.is_empty() };
+        let declared = Shape {
+            params: declaration.signature.params.iter().map(|param| Width::of_declared(param.value_type)).collect(),
+            returns: declaration.signature.returns.first().map(|answer| Width::of_declared(answer.value_type)),
+        };
         match exports.get(name) {
             None => problems.push(format!("{name}: declared {declared:?}, and the runtime's sources define no such function")),
-            Some(exported) if *exported != declared => problems.push(format!("{name}: declared {declared:?}, exported {exported:?}")),
-            Some(_) => checked += 1,
+            Some(exported) => match disagreement(&declared, exported) {
+                Some(why) => problems.push(format!("{name}: {why}")),
+                None => checked += 1,
+            },
         }
     }
     assert!(problems.is_empty(), "{} of the declarations disagree with the runtime ({checked} agree):\n{}", problems.len(), problems.join("\n"));
     assert!(checked > 300, "the check found only {checked} declarations; it is reading less than it should");
+}
+
+/// The widths are compared as the calling convention reads them: a wider
+/// whole-number parameter carries a narrower one, as a `Bool` in a full
+/// register does, and nothing else is let through.
+#[test]
+fn a_width_the_call_does_not_set_is_a_disagreement() {
+    let shape = |params: &[Width], returns: Option<Width>| Shape { params: params.to_vec(), returns };
+    let (word, int, byte, float) = (Width::Whole(8), Width::Whole(4), Width::Whole(1), Width::Float(8));
+    assert_eq!(disagreement(&shape(&[word, word], Some(word)), &shape(&[word, byte], Some(word))), None, "a Bool in a full register");
+    assert_eq!(disagreement(&shape(&[word], Some(byte)), &shape(&[word], Some(word))), None, "an answer read narrower");
+    assert!(disagreement(&shape(&[int], None), &shape(&[word], None)).is_some(), "a parameter declared narrower");
+    assert!(disagreement(&shape(&[word], Some(word)), &shape(&[word], Some(int))).is_some(), "an answer declared wider");
+    assert!(disagreement(&shape(&[word], None), &shape(&[float], None)).is_some(), "a whole number for a float");
+    assert!(disagreement(&shape(&[word], None), &shape(&[word], Some(word))).is_some(), "an answer left out");
+    assert!(disagreement(&shape(&[word], None), &shape(&[Width::Unknown], None)).is_some(), "a width the check does not know");
+    assert_eq!(Width::of_rust("CorvidString"), word);
+    assert_eq!(Width::of_rust("*const u8"), word);
+    assert_eq!(Width::of_rust("bool"), byte);
+    assert_eq!(Width::of_c("const char *"), word);
+    assert_eq!(Width::of_c("int32_t"), int);
 }

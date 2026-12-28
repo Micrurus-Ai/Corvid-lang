@@ -41,6 +41,26 @@ pub(super) fn server_package_name(stem: &str, server_dir: &Path) -> String {
 }
 
 #[cfg(test)]
+mod embedded_rule_tests {
+    use super::{render_axum_server_source, HandlerFile, ServedEventScripts};
+    use std::path::Path;
+
+    /// A built server hides secrets in its log by the same rules as the
+    /// runtime: the files it carries are the `corvid-text` files, word for
+    /// word, so a change to a rule reaches both servers.
+    #[test]
+    fn a_built_server_carries_the_secret_rules_of_corvid_text_word_for_word() {
+        let events = ServedEventScripts { scripts: Vec::new(), events_tag: String::new(), quantity_tag: String::new() };
+        let source = render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32] }, &[], false, false, false, false, false, "", "{}", "{}", &events, None, &[]);
+        let text = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corvid-text/src");
+        for (module, file) in [("library_error", "library_error.rs"), ("secret_names", "secret_names.rs")] {
+            let on_disk = std::fs::read_to_string(text.join(file)).unwrap();
+            assert!(source.contains(&format!("mod {module} {{\n{on_disk}\n}}")), "the built server carries corvid-text's {file} as it is");
+        }
+    }
+}
+
+#[cfg(test)]
 mod package_name_tests {
     use super::server_package_name;
 
@@ -339,8 +359,64 @@ pub(super) fn render_axum_server_source(
     let stream_completed = format!("{:?}", corvid_runtime::route_stream_events::COMPLETED);
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     let stream_chunk = format!("{:?}", corvid_runtime::route_stream_events::CHUNK);
+    let library_error_source = corvid_runtime::LIBRARY_ERROR_SOURCE;
+    let secret_names_source = corvid_runtime::SECRET_NAMES_SOURCE;
     format!(
-        r#"use axum::extract::State;
+        r#"/// Every line this server writes to its log, and what it passes on from
+/// its runners: the password of any address in it replaced, and the value
+/// of every variable named like a secret, by the rules `corvid serve`'s log
+/// follows (`library_error` and `secret_names`, written here from
+/// `corvid_text` when the server is built). A runner has already replaced
+/// every secret its own process knows.
+macro_rules! say {{
+    ($($made:tt)*) => {{
+        $crate::log_said(&format!($($made)*))
+    }};
+}}
+
+fn log_said(line: &str) {{
+    let line = library_error::address_passwords_redacted(line).unwrap_or_else(|| line.to_string());
+    eprintln!("{{}}", environment_secrets_hidden(line));
+}}
+
+/// The values of this process's variables whose names say they hold a
+/// secret, at least `secret_names::MIN_SECRET_LEN` characters long, as
+/// `corvid_runtime::redact` reads them: longest first, so a secret that
+/// holds a shorter one is hidden whole.
+fn environment_secrets() -> &'static [String] {{
+    static SECRETS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    SECRETS.get_or_init(|| {{
+        let mut secrets: Vec<String> = std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+            .filter(|(name, value)| secret_names::name_looks_secret(name) && value.chars().count() >= secret_names::MIN_SECRET_LEN)
+            .map(|(_, value)| value)
+            .collect();
+        secrets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        secrets.dedup();
+        secrets
+    }})
+}}
+
+fn environment_secrets_hidden(mut line: String) -> String {{
+    for secret in environment_secrets() {{
+        if line.contains(secret.as_str()) {{
+            line = line.replace(secret.as_str(), library_error::REDACTED);
+        }}
+    }}
+    line
+}}
+
+#[allow(dead_code)]
+mod library_error {{
+{library_error_source}
+}}
+
+#[allow(dead_code)]
+mod secret_names {{
+{secret_names_source}
+}}
+
+use axum::extract::State;
 use axum::http::{{HeaderValue, Method, Request, StatusCode}};
 use axum::middleware::Next;
 use axum::response::{{IntoResponse, Response}};
@@ -622,7 +698,7 @@ fn main() {{
         match arg.as_str() {{
             "--dev-sign-in" => dev_sign_in = true,
             other => {{
-                eprintln!("corvid: this server does not take `{{other}}`; the one argument it takes is `--dev-sign-in`, and everything else is set in its environment");
+                say!("corvid: this server does not take `{{other}}`; the one argument it takes is `--dev-sign-in`, and everything else is set in its environment");
                 std::process::exit(2);
             }}
         }}
@@ -639,30 +715,30 @@ fn main() {{
     // The handlers are checked before anything starts one: a missing file
     // is named, and one another build replaced is never run.
     if let Err(error) = check_handlers() {{
-        eprintln!("corvid: {{error}}");
+        say!("corvid: {{error}}");
         std::process::exit(1);
     }}
     // A refusal at start is said in plain words, never as a debug value.
     // What is kept is settled before any thread starts, so every runner
     // inherits it.
     if let Err(error) = keep_state() {{
-        eprintln!("corvid: {{error}}");
+        say!("corvid: {{error}}");
         std::process::exit(1);
     }}
     // This server's start, held by a runner, so every runner inherits its
     // ID and a call cut off is recorded as stopped (`server_start`).
     if let Err(error) = server_start::begin() {{
-        eprintln!("corvid: {{error}}");
+        say!("corvid: {{error}}");
         std::process::exit(1);
     }}
     // The Python check, and then the one runner that holds Python, before
     // any thread starts, so every runner inherits where it is.
     if let Err(error) = check_python() {{
-        eprintln!("corvid: {{error}}");
+        say!("corvid: {{error}}");
         std::process::exit(1);
     }}
     if let Err(error) = python_host::start() {{
-        eprintln!("corvid: {{error}}");
+        say!("corvid: {{error}}");
         std::process::exit(1);
     }}
     let served = match tokio::runtime::Runtime::new() {{
@@ -672,7 +748,7 @@ fn main() {{
     server_start::end();
     remove_kept_nothing();
     if let Err(error) = served {{
-        eprintln!("corvid: {{error}}");
+        say!("corvid: {{error}}");
         std::process::exit(1);
     }}
 }}
@@ -803,10 +879,10 @@ async fn stop_asked(signals: Option<StopSignals>) {{
     // Requests in flight are finished, within the deadline `corvid serve`
     // gives them; one still open after it, such as a page's event stream,
     // does not keep the server running.
-    eprintln!("corvid server: {draining}");
+    say!("corvid server: {draining}");
     std::thread::spawn(|| {{
         std::thread::sleep(Duration::from_secs({drain_seconds}));
-        eprintln!("corvid server: {deadline_passed}");
+        say!("corvid server: {deadline_passed}");
         server_start::end();
         remove_kept_nothing();
         std::process::exit(0);
@@ -967,7 +1043,7 @@ fn price_contract() -> std::io::Result<()> {{
         let _ = CONTRACT.set(String::from_utf8_lossy(&out.stdout).trim_end().to_string());
         return Ok(());
     }}
-    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    say!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
     std::process::exit(1);
 }}
 
@@ -1150,7 +1226,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     // the browser is sent another (back to its page, or to sign in), the
     // log says that too.
     if status != parts.status {{
-        eprintln!("{{{{\"event\":\"corvid.server.browser_answer\",\"request_id\":{{}},\"status\":{{}}}}}}", json_string(&request_id), status.as_u16());
+        say!("{{{{\"event\":\"corvid.server.browser_answer\",\"request_id\":{{}},\"status\":{{}}}}}}", json_string(&request_id), status.as_u16());
     }}
     let mut response = match answer.page {{
         Some(page) => (status, axum::response::Html(page)).into_response(),
@@ -1238,7 +1314,7 @@ async fn readyz(State(state): State<AppState>, request: Request<axum::body::Body
     let (status, content_type, body) = match problem {{
         None => (200, "", String::new()),
         Some(why) => {{
-            eprintln!("corvid server: not ready: {{why}}");
+            say!("corvid server: not ready: {{why}}");
             (503, "application/json", {not_ready_body}.to_string())
         }}
     }};
@@ -2618,7 +2694,7 @@ fn check_tables() -> std::io::Result<()> {{
         pass_on(&said);
         return Ok(());
     }}
-    eprintln!("{{}}", said.trim_end());
+    say!("{{}}", said.trim_end());
     std::process::exit(1);
 }}
 
@@ -2637,7 +2713,7 @@ fn check_python() -> std::io::Result<()> {{
         pass_on(&String::from_utf8_lossy(&out.stderr));
         return Ok(());
     }}
-    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    say!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
     std::process::exit(1);
 }}
 
@@ -2652,7 +2728,7 @@ fn check_held_uploads() -> std::io::Result<()> {{
     if out.status.success() {{
         return Ok(());
     }}
-    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    say!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
     std::process::exit(1);
 }}
 
@@ -2669,7 +2745,7 @@ fn check_kept_uploads() -> std::io::Result<()> {{
     if out.status.success() {{
         return Ok(());
     }}
-    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    say!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
     std::process::exit(1);
 }}
 
@@ -2685,7 +2761,7 @@ fn check_webhooks() -> std::io::Result<()> {{
     if out.status.success() {{
         return Ok(());
     }}
-    eprintln!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
+    say!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
     std::process::exit(1);
 }}
 
@@ -2777,14 +2853,14 @@ fn maybe_shutdown(state: &AppState) -> bool {{
 fn pass_on(said: &str) {{
     let said = said.trim();
     if !said.is_empty() {{
-        eprintln!("{{said}}");
+        say!("{{said}}");
     }}
 }}
 
 /// The full text of a failure, for the operator: the public answer
 /// carries only a fixed sentence.
 fn log_failure(request_id: &str, method: &str, route: &str, kind: &str, full: &str) {{
-    eprintln!(
+    say!(
         "{{{{\"event\":\"corvid.server.failure\",\"request_id\":{{}},\"method\":{{}},\"route\":{{}},\"kind\":{{}},\"error\":{{}}}}}}",
         json_string(request_id),
         json_string(method),
@@ -2795,7 +2871,7 @@ fn log_failure(request_id: &str, method: &str, route: &str, kind: &str, full: &s
 }}
 
 fn trace_response(request_id: &str, method: &str, route: &str, status: u16, started: Instant) {{
-    eprintln!(
+    say!(
         "{{{{\"event\":\"corvid.server.request\",\"request_id\":{{}},\"method\":{{}},\"route\":{{}},\"status\":{{}},\"duration_ms\":{{}},\"effects\":[]}}}}",
         json_string(request_id),
         json_string(method),
@@ -3043,7 +3119,7 @@ async fn keep_answer(call: String, response: Response) -> Response {{
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {{
         Ok(bytes) => bytes,
         Err(error) => {{
-            eprintln!("corvid server: an answer could not be kept for retries: {{error}}");
+            say!("corvid server: an answer could not be kept for retries: {{error}}");
             return Response::from_parts(parts, axum::body::Body::empty());
         }}
     }};
@@ -3068,8 +3144,8 @@ async fn keep_answer(call: String, response: Response) -> Response {{
     .await;
     match kept {{
         Ok(Ok(())) => {{}}
-        Ok(Err(problem)) => eprintln!("corvid server: an answer could not be kept for retries: {{problem}}"),
-        Err(error) => eprintln!("corvid server: an answer could not be kept for retries: {{error}}"),
+        Ok(Err(problem)) => say!("corvid server: an answer could not be kept for retries: {{problem}}"),
+        Err(error) => say!("corvid server: an answer could not be kept for retries: {{error}}"),
     }}
     Response::from_parts(parts, axum::body::Body::from(bytes))
 }}
@@ -3085,7 +3161,7 @@ fn end_activity(id: &str, detail: &str) {{
         .stdout(Stdio::null())
         .status();
     if !ended.is_ok_and(|status| status.success()) {{
-        eprintln!("corvid server: the activity entry {{id}} could not be ended");
+        say!("corvid server: the activity entry {{id}} could not be ended");
     }}
 }}
 
@@ -3112,7 +3188,7 @@ fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
     }}
     let ended = command.stdin(Stdio::null()).stdout(Stdio::null()).status();
     if !ended.is_ok_and(|status| status.success()) {{
-        eprintln!("corvid server: the activity entry {{id}} could not be ended");
+        say!("corvid server: the activity entry {{id}} could not be ended");
     }}
 }}
 
@@ -3160,7 +3236,7 @@ fn end_caller_left(id: &str) -> bool {{
     match ended {{
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == ACTIVITY_ENDED_LINE),
         _ => {{
-            eprintln!("corvid server: the activity entry {{id}} could not be ended");
+            say!("corvid server: the activity entry {{id}} could not be ended");
             false
         }}
     }}
@@ -3398,7 +3474,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                     if let Some(id) = activity.lock().unwrap().take() {{
                         if end_caller_left(&id) {{
                             let route = left.as_ref().map(|(_, route)| route.as_str()).unwrap_or_default();
-                            eprintln!("corvid server: {{route}}: stopped, because {{CALLER_LEFT_UNANSWERED}}");
+                            say!("corvid server: {{route}}: stopped, because {{CALLER_LEFT_UNANSWERED}}");
                         }}
                     }}
                     return Err(HandlerError::CallerLeft(run));
@@ -3440,7 +3516,7 @@ fn reserve_export() -> bool {{
     EXPORTS_IN_FLIGHT.fetch_sub(1, Ordering::AcqRel);
     let waited = EXPORTS_WAITED.fetch_add(1, Ordering::Relaxed) + 1;
     if waited == 1 || waited.is_power_of_two() {{
-        eprintln!("corvid server: {{EXPORTS_BOUND}} answered runs are still sending their traces; {{waited}} answer(s) waited for theirs");
+        say!("corvid server: {{EXPORTS_BOUND}} answered runs are still sending their traces; {{waited}} answer(s) waited for theirs");
     }}
     false
 }}
@@ -3453,7 +3529,7 @@ fn finish_after_answer((mut child, stderr_reader, stderr_seen, logged): (std::pr
         match child.try_wait() {{
             Ok(Some(_)) | Err(_) => break,
             Ok(None) if started.elapsed() >= EXPORT_GRACE => {{
-                eprintln!("corvid server: a run that answered was still sending its trace after {{}} s, and was stopped", EXPORT_GRACE.as_secs());
+                say!("corvid server: a run that answered was still sending its trace after {{}} s, and was stopped", EXPORT_GRACE.as_secs());
                 let _ = child.kill();
                 let _ = child.wait();
                 break;

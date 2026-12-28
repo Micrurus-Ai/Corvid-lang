@@ -115,11 +115,11 @@ mod live {
                 } else if let Some(said) = line.strip_prefix(SESSION_LINE) {
                     session_said(said);
                 } else {
-                    eprintln!("{line}");
+                    say!("{line}");
                 }
             }
             // No session can be watched any more: every socket closes.
-            eprintln!("corvid server: the live listener stopped, so open live sockets are closed");
+            say!("corvid server: the live listener stopped, so open live sockets are closed");
             if let Some(listener) = LISTENER.get() {
                 lock(&listener.openings).clear();
                 lock(&listener.sessions).clear();
@@ -725,7 +725,7 @@ mod live {
                 Some(code) if code == BAD_REQUEST_EXIT || code == FORBIDDEN_EXIT => return Err(Failure::Forbidden),
                 Some(code) if code == UNAUTHENTICATED_EXIT => return Err(Failure::InvalidSession),
                 _ if !out.status.success() => {
-                    eprintln!("corvid server: a live query failed: {}", String::from_utf8_lossy(&out.stderr).trim());
+                    say!("corvid server: a live query failed: {}", String::from_utf8_lossy(&out.stderr).trim());
                     return Err(Failure::Unavailable);
                 }
                 _ => {}
