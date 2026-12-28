@@ -2,8 +2,11 @@
 
 A small application (a table with eight columns, a button in every row, a
 form, and an action a second person approves) is served with
-`corvid serve --dev-sign-in` and driven in a real browser at 375 px and at
-a desk's width. It holds what `AGENTS.md` asks of every generated page
+`corvid serve --dev-sign-in`, and then by the server `corvid build
+--target=server` builds, started with `--dev-sign-in`, and each is driven
+in a real browser at 375 px and at a desk's width. Both servers draw these
+pages through the same code; this holds that what reaches a person is the
+same on both. It holds what `AGENTS.md` asks of every generated page
 ("Accessible by default"), for the things a tester with a browser found
 missing (readiness items 705 and 707):
 
@@ -197,8 +200,11 @@ class Findings:
     def __init__(self):
         self.failed = []
         self.passed = 0
+        # Which server the checks are run on, written before each one.
+        self.server = ""
 
     def hold(self, what, check):
+        what = f"{self.server}: {what}" if self.server else what
         try:
             check()
         except Exception as error:  # an assertion, or the browser's own timeout
@@ -210,28 +216,52 @@ class Findings:
             print(f"ok    {what}")
 
 
-def serve(cli, directory, port):
-    if port is None:
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+def server_env(directory, port):
     env = {k: v for k, v in os.environ.items() if not k.startswith("CORVID_OAUTH_") and k != "CORVID_PUBLIC_URL"}
+    env.pop("CORVID_RUNTIME_STATICLIB_OVERRIDE", None)
     env["CORVID_SERVE_DATA_DIR"] = str(directory / "state")
     # No provider's credentials are passed on: people sign in through
     # `--dev-sign-in`. The server is told its own address all the same, as a
     # server that signs people in through a provider must be.
     env["CORVID_PUBLIC_URL"] = f"http://127.0.0.1:{port}"
-    process = subprocess.Popen([cli, "serve", "src/main.cor", "--listen", f"127.0.0.1:{port}", "--dev-sign-in"], cwd=directory, env=env)
+    return env
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def listening(command, directory, env, port, what):
+    process = subprocess.Popen(command, cwd=directory, env=env)
     for _ in range(600):
         if process.poll() is not None:
-            raise RuntimeError("corvid serve exited before listening")
+            raise RuntimeError(f"{what} exited before listening")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.2):
                 return process, f"http://127.0.0.1:{port}"
         except OSError:
             time.sleep(0.1)
     process.terminate()
-    raise TimeoutError("corvid serve did not start listening")
+    raise TimeoutError(f"{what} did not start listening")
+
+
+def serve(cli, directory, port):
+    """`corvid serve --dev-sign-in` on the project in `directory`."""
+    port = port or free_port()
+    command = [cli, "serve", "src/main.cor", "--listen", f"127.0.0.1:{port}", "--dev-sign-in"]
+    return listening(command, directory, server_env(directory, port), port, "corvid serve")
+
+
+def serve_built(cli, directory, port):
+    """The server `corvid build --target=server` builds from the project in
+    `directory`, started with `--dev-sign-in`."""
+    port = port or free_port()
+    env = server_env(directory, port)
+    subprocess.run([cli, "build", "src/main.cor", "--target=server"], cwd=directory, env=env, check=True, stdout=subprocess.DEVNULL)
+    binary = directory / "target/server" / ("main_server.exe" if os.name == "nt" else "main_server")
+    return listening([str(binary), "--dev-sign-in"], directory, dict(env, CORVID_PORT=str(port)), port, "the built server")
 
 
 def add(url, name, room, value, bought_on):
@@ -557,7 +587,7 @@ def check_what_is_said(found, browser, url, shots):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--cli", type=Path, required=True, help="the corvid binary to serve with")
+    parser.add_argument("--cli", type=Path, required=True, help="the corvid binary to serve and build with")
     parser.add_argument("--channel", default="chromium", help="the browser channel to drive")
     parser.add_argument("--port", type=int, help="the port to serve on (a free one when left out)")
     parser.add_argument("--screenshots", type=Path, help="a folder to save a screenshot of each page in")
@@ -566,34 +596,39 @@ def main():
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     found = Findings()
-    with TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / "src").mkdir()
-        (root / "state").mkdir()
-        (root / "src/main.cor").write_text(PROGRAM)
-        for step in (["migrate", "plan", "src/main.cor"], ["migrate", "up", "--program", "src/main.cor"]):
-            subprocess.run([cli, *step], cwd=root, check=True, stdout=subprocess.DEVNULL)
-        process, url = serve(cli, root, args.port)
-        try:
-            for thing in THINGS:
-                add(url, *thing)
-            with sync_playwright() as playwright:
-                browser = playwright.chromium.launch(channel=args.channel)
-                try:
-                    for viewport in (PHONE, DESK):
-                        check_width(found, browser, url, viewport, args.screenshots)
-                    check_what_is_said(found, browser, url, args.screenshots)
-                finally:
-                    browser.close()
-        finally:
-            process.terminate()
-            process.wait(timeout=10)
+    for server, start in (("corvid serve", serve), ("the built server", serve_built)):
+        found.server = server
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "src").mkdir()
+            (root / "state").mkdir()
+            (root / "src/main.cor").write_text(PROGRAM)
+            for step in (["migrate", "plan", "src/main.cor"], ["migrate", "up", "--program", "src/main.cor"]):
+                subprocess.run([cli, *step], cwd=root, check=True, stdout=subprocess.DEVNULL)
+            process, url = start(cli, root, args.port)
+            shots = args.screenshots / ("serve" if start is serve else "built") if args.screenshots else None
+            if shots:
+                shots.mkdir(parents=True, exist_ok=True)
+            try:
+                for thing in THINGS:
+                    add(url, *thing)
+                with sync_playwright() as playwright:
+                    browser = playwright.chromium.launch(channel=args.channel)
+                    try:
+                        for viewport in (PHONE, DESK):
+                            check_width(found, browser, url, viewport, shots)
+                        check_what_is_said(found, browser, url, shots)
+                    finally:
+                        browser.close()
+            finally:
+                process.terminate()
+                process.wait(timeout=10)
     if found.failed:
         print(f"\n{len(found.failed)} of {len(found.failed) + found.passed} checks failed:")
         for failure in found.failed:
             print(f"  - {failure}")
         sys.exit(1)
-    print(f"generated pages: all {found.passed} checks hold at a phone's width and a desk's, for a keyboard and in the accessibility tree")
+    print(f"generated pages: all {found.passed} checks hold on corvid serve and on the built server, at a phone's width and a desk's, for a keyboard and in the accessibility tree")
 
 
 if __name__ == "__main__":
