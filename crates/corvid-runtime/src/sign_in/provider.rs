@@ -183,6 +183,7 @@ fn read_credentials(
         .ok_or_else(|| {
             format!("missing OAuth client secret for provider `{provider_name}`: set `{secret_var}`")
         })?;
+    crate::known_secrets::note(&client_secret);
     Ok((client_id, client_secret))
 }
 

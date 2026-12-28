@@ -42,7 +42,8 @@ impl ModelProvider {
     /// The key from the environment: the first of `key_vars` that is set
     /// and not blank.
     pub fn key_from_env(&self) -> Option<String> {
-        self.key_from(&|var| std::env::var(var).ok())
+        // A provider's key is a secret whatever its variable is called.
+        self.key_from(&|var| std::env::var(var).ok()).inspect(|key| crate::known_secrets::note(key))
     }
 
     /// The key as `env` reads it: the first of `key_vars` set and not blank.

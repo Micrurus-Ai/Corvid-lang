@@ -25,6 +25,7 @@ impl OpenAiEmbedder {
 
     pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
         self.base_url = base_url.into();
+        crate::known_secrets::note_address(&self.base_url);
         self
     }
 
@@ -88,7 +89,7 @@ impl RagEmbedder for OpenAiEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.openai".to_string(),
-                    message: format!("reading response body failed: {}", crate::http_redact::redacted(err)),
+                    message: format!("reading response body failed: {}", crate::library_error::message(&err)),
                 })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {
@@ -178,7 +179,7 @@ impl RagEmbedder for OllamaEmbedder {
                 .await
                 .map_err(|err| RuntimeError::AdapterFailed {
                     adapter: "std.rag.ollama".to_string(),
-                    message: format!("reading response body failed: {}", crate::http_redact::redacted(err)),
+                    message: format!("reading response body failed: {}", crate::library_error::message(&err)),
                 })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {

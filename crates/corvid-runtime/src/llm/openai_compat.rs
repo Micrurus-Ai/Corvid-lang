@@ -100,6 +100,7 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
             let (base_url, model_name) = parse_spec(&req.model)?;
+            crate::known_secrets::note_address(base_url);
             let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
 
             let mut body = super::openai::build_request_body(req);
@@ -128,7 +129,7 @@ impl LlmAdapter for OpenAiCompatibleAdapter {
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "openai-compat".into(),
-                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
+                message: format!("reading response body failed: {}", crate::library_error::message(&e)),
             })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {

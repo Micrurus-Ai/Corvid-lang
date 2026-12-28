@@ -44,11 +44,12 @@ impl SecretRuntime {
             });
         }
         match std::env::var(&name) {
-            Ok(value) => Ok(SecretRead {
-                name,
-                present: true,
-                value: Some(value),
-            }),
+            Ok(value) => {
+                // Read as a secret, so it is known as one from here on:
+                // every trace, record and message replaces it.
+                crate::known_secrets::note(&value);
+                Ok(SecretRead { name, present: true, value: Some(value) })
+            }
             Err(std::env::VarError::NotPresent) => Ok(SecretRead {
                 name,
                 present: false,

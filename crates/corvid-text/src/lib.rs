@@ -13,6 +13,7 @@
 //! malformed input.
 
 pub mod encoding;
+pub mod library_error;
 pub mod regex;
 pub mod uuid;
 
