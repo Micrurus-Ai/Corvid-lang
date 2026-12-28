@@ -44,6 +44,32 @@ Nothing was changed under `crates/corvid-runtime/src/ffi_bridge` or `crates/corv
 
 The text in them comes from the runtime, so a library's error in it is already made by the constructor. What they lack is the last pass `corvid serve` now makes on its failure line (`redact::of_the_process().redact_within`).
 
+**A password that is public in its own address is not replaced everywhere.** `postgres://postgres:postgres@localhost/app` is an ordinary development address. Noting its password would have replaced the word `postgres` in every message and trace. A password also written elsewhere in its own address is replaced inside an address only, by its position.
+
 ## Proof
 
-See the pull request for the result lines of each run. The source scan (`every_library_error_is_made_by_one_constructor.rs`) reads every crate's `src` and fails on a call that turns an HTTP or Postgres error into text any other way; its own test feeds it each shape it must catch.
+Run locally in WSL, through the shared runtime and the interpreter's server. No built program was run locally.
+
+- Before the fix, the eight tests written first: `test result: FAILED. 2 passed; 6 failed`.
+- After, `a_secret_is_hidden_by_what_it_is` (ten tests): `test result: ok. 10 passed; 0 failed`.
+- The source scan, `every_library_error_is_made_by_one_constructor`: `test result: ok. 3 passed; 0 failed`. It reads every crate's `src` and fails on a call that turns an HTTP or Postgres error into text any other way; its own test feeds it each shape it must catch. Its first run refused ten sites.
+- `cargo test -p corvid-runtime --lib`: `test result: ok. 1226 passed; 0 failed; 2 ignored`.
+- `cargo test -p corvid-connector-runtime --lib`: `test result: ok. 99 passed; 0 failed; 1 ignored`.
+- `cargo test -p corvid-text --lib library_error`: `test result: ok. 6 passed; 0 failed`.
+- `corvid serve`'s failure line: `test result: ok. 1 passed; 0 failed`.
+- `cargo check --workspace --tests` finished.
+
+## Not tested
+
+- Only the first eight tests were seen to fail on the unfixed code. The two added after, the `Debug` form of the signing-key error and the server log line's test were written after the fix.
+- These sites are held by the source scan only, with no call that fails them: OIDC discovery, the token exchange and refresh, trace export, the connectors' real client and its refresh, `corvid act --remote`, `corvid migrate`, the shared-commit listener, `std.db`'s Postgres client.
+- No live Postgres: the connection test uses a closed port.
+- The scan matches text. It does not see a stream's items (`llm/sse.rs` is checked by name), a statement error of `corvid migrate` that leaves through `?`, or SQLite's errors, which name no address.
+
+## Left open, reported and not filed
+
+- The other lines `corvid serve` writes to its log (the activity store, durable runs, held requests, trace export) print an error as it is. One writer for the server's log that replaces secrets would hold them all.
+- The generated server's log lines, above.
+- A credential in an address's path (a webhook address, a bot token) is not found by shape. It is hidden only when the program read it as a secret.
+- Secrets noted in one process are known for the life of that process. A test that reads a secret whose value is an ordinary word (`secret`) can change what a later test in the same process sees in a trace.
+- The code scanner flags three log lines that print the *name* of the variable a sign-in secret is read from, and has the same alerts open on `main`.
