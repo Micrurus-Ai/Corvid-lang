@@ -44,6 +44,7 @@ pub mod refusal_words;
 pub mod refused_input;
 pub mod request_text;
 pub mod returned_refusal;
+mod rule_breach;
 pub mod schema;
 pub mod sent_json;
 pub mod text_scalar;
@@ -53,6 +54,7 @@ pub use calc_fields::{for_each_calc_field, CalcField};
 pub use decode::{decode, decode_entries_in_order, decode_every_refusal, decode_parameter_every_refusal, PARAMETER_MISSING, decode_text, is_result_form, no_json_form, parameter_refinement_violation, path_under, push_path_key, refinement_violation, refinement_violation_in, why_a_rule_refuses, ValueBuilder};
 pub use encode::{encode, encode_shown_to_a_model, encode_text, variant_json, ValueReader, REDACTED_SECRET};
 pub use error::{conflict_decl, failure_decl, failure_kind_decl, json_error_decl, model_outputs_decl, parse_json_text, read_json_text, ranked_decl, declared_name, refused_decl, response_mismatch, segment_decl, text_chunk_decl, unusable_answer, JsonDecodeError, UnknownFields, MOST_REFUSED};
+pub use rule_breach::{rule_breach, RuleSubject};
 pub use plan::{builder_shapes, reachable_types, DecodePlan, Shape};
 
 /// A model's reply as the JSON to decode for type `ty`. A provider that

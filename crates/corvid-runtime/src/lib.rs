@@ -106,6 +106,7 @@ pub mod approval_call;
 pub mod approval_pages;
 pub mod data_dir;
 pub mod retired_settings;
+pub mod test_switches;
 pub mod delegation_grants;
 pub mod kept_state_line;
 pub mod model_answers_line;
@@ -175,6 +176,7 @@ pub mod data_keys;
 pub mod answered_calls;
 pub mod held_upload;
 pub mod kept_uploads;
+pub mod known_secrets;
 pub mod upload_reading;
 pub mod process_lock;
 pub mod approval_decider;
@@ -218,6 +220,7 @@ pub mod provenance {
 mod imported_python;
 pub use imported_python::PythonReturns;
 pub mod python_calls;
+pub mod library_error;
 mod library_folder;
 mod python_library;
 pub mod python_bundle;
@@ -405,7 +408,7 @@ pub use llm::{
     openai_compat::OpenAiCompatibleAdapter,
     LlmAdapter, LlmRegistry, LlmRequest, LlmResponse, ProviderHealth, TokenUsage,
 };
-pub use models::{CallPrices, ModelCatalog, ModelSelection, RegisteredModel};
+pub use models::{CallPrices, ModelCatalog, ModelSelection, PromptSize, RegisteredModel};
 pub use observe::{
     approval_summary, latency_histogram, provider_observations, route_summaries,
     runtime_observation_summary, ApprovalObservationSummary, LatencyObservation,

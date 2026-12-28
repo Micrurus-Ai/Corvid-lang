@@ -35,3 +35,5 @@ CORVID_TEST_MOCK_TOOLS={"fetch_pull_request_diff":{"repo":"Micrurus-Ai/Corvid-la
 CORVID_TEST_MOCK_LLM=1
 CORVID_TEST_MOCK_LLM_REPLIES={"draft_review_comment":{"path":"examples/refund_bot/src/main.cor","line":43,"severity":"high","checklist_id":"approval-boundary","body":"shortcut_refund calls issue_refund without an approval boundary; require approve IssueRefund before the tool call."}}
 ```
+
+`CORVID_TEST_MOCK_TOOLS` and `CORVID_TEST_MOCK_LLM` are test switches. `corvid run` honours them and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../book/15-testing.md#test-switches).

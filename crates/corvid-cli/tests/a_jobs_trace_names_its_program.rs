@@ -47,7 +47,7 @@ fn worked_trace(settings: &str, envs: &[(&str, &std::ffi::OsStr)]) -> (tempfile:
 
     let mut work = corvid();
     work.current_dir(&project)
-        .args(["jobs", "run", "--state", "jobs.sqlite", "--source", "src/main.cor", "--workers", "1", "--max-runtime-ms", "4000"])
+        .args(["jobs", "run", "--for-tests", "--state", "jobs.sqlite", "--source", "src/main.cor", "--workers", "1", "--max-runtime-ms", "4000"])
         .stdin(Stdio::null());
     for (name, value) in MOCK {
         work.env(name, value);

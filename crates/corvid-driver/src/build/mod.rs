@@ -73,6 +73,23 @@ pub struct NativeBuildOptions {
     /// `[python] bundle` declares, checked against the same pin as a
     /// download. Refused when `corvid.toml` declares no bundle.
     pub python_from: Option<PathBuf>,
+    /// `corvid build --for-tests`: the build is for tests, so what it
+    /// makes may be started with a test switch set
+    /// (`corvid_runtime::test_switches`). Not built yet: the mark this
+    /// puts in what is built, and the cache keys that tell a test build
+    /// from a plain one. Until then every built program reads the
+    /// switches, whatever this says.
+    pub for_tests: bool,
+}
+
+impl NativeBuildOptions {
+    /// The options of a build for tests, for a test that calls a build
+    /// function directly. Nothing in the environment asks for a test
+    /// build: a test asks here, or with `corvid build --for-tests`
+    /// (`corvid_test_paths::corvid_build_for_tests`).
+    pub fn for_tests() -> Self {
+        Self { for_tests: true, ..Self::default() }
+    }
 }
 
 /// [`build_native_to_disk`], with `options`.
@@ -164,20 +181,6 @@ fn build_native_entry(
             } else {
                 Default::default()
             };
-            // Asking a field's rule is not built for native code yet. It is
-            // named here, before a server's routes and actions are judged,
-            // so the build says which call stops it.
-            if let Some(refusal) = crate::native_ability::rule_check_refusal(&ir) {
-                return Ok(NativeBuildOutput {
-                    output_path: None,
-                    server_routes: Vec::new(),
-                    checks_tables: false,
-                    checks_python: false,
-                    diagnostics: vec![native_refusal_diagnostic(&refusal, &ir, source_path, &source)],
-                    source,
-                    warnings,
-                });
-            }
             let server_routes = if serves_routes {
                 // An action that runs only as a durable job (it can reach a
                 // `with batch` prompt) is called for a run receipt, which a

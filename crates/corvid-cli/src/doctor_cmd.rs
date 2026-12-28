@@ -113,6 +113,17 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
         ok = false;
         println!("  XX {line}");
     }
+    // A test switch that is on here. It is right for a test and wrong for
+    // production, which only the reader knows, so it is said and not
+    // marked as something to fix. The value is never shown.
+    for switch in corvid_runtime::test_switches::SWITCHES {
+        if switch.is_on(std::env::var(switch.name).ok().as_deref()) {
+            println!(
+                "  .. {} is set, a test switch. {}. `corvid serve` and a jobs worker refuse to start with it unless they are given `--for-tests`",
+                switch.name, switch.refusal_says
+            );
+        }
+    }
     if let Ok(value) = std::env::var("CORVID_APPROVER") {
         println!("  OK CORVID_APPROVER = {value}");
     }

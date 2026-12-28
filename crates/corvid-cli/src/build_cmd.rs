@@ -35,6 +35,7 @@ pub(crate) fn cmd_build(
     sign_key_path: Option<&Path>,
     key_id: Option<&str>,
     python_from: Option<&Path>,
+    for_tests: bool,
 ) -> Result<u8> {
     let header = header || all_artifacts;
     let abi_descriptor = abi_descriptor || all_artifacts;
@@ -72,7 +73,15 @@ pub(crate) fn cmd_build(
             target.name()
         );
     }
-    let options = NativeBuildOptions { python_from: python_from.map(Path::to_path_buf) };
+    // A build for tests makes something that runs natively; a web bundle
+    // and a WebAssembly module read no test switch.
+    if for_tests && matches!(target, BuildTargetName::Web | BuildTargetName::Wasm) {
+        anyhow::bail!(
+            "`--for-tests` builds a native program, job runner, server or library that may be started with a test switch set; it is not valid for `{}`",
+            target.name()
+        );
+    }
+    let options = NativeBuildOptions { python_from: python_from.map(Path::to_path_buf), for_tests };
     match target {
         BuildTargetName::Native => {
             if header || abi_descriptor {

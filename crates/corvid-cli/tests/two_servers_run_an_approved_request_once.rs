@@ -55,7 +55,7 @@ impl Drop for Server {
 fn serve(dir: &Path, run_ms: u64) -> Server {
     let (child, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
+            .arg("serve").arg("--for-tests")
             .arg(dir.join("main.cor"))
             .arg("--listen")
             .arg("127.0.0.1:0")
@@ -140,7 +140,7 @@ fn a_request_that_failed_is_given_back_and_the_other_server_can_approve_it() {
     // A server whose model has no answer for the prompt: its run fails.
     let (failing, port) = serve_support::serve_on_its_own_port(
         Command::new(env!("CARGO_BIN_EXE_corvid"))
-            .arg("serve")
+            .arg("serve").arg("--for-tests")
             .arg(dir.path().join("main.cor"))
             .arg("--listen")
             .arg("127.0.0.1:0")

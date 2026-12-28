@@ -327,45 +327,49 @@ fn fail_stop_held(
 /// Every runtime error that stops a program ends here, so a served
 /// action's call is ended on its person's record, and charged, by the run
 /// itself ([`super::route_runner_exports::answer_stop`]).
+use super::stop_place::StopPlace;
+
 pub(crate) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     eprintln!("{message}");
     super::process_end::end_process(status);
 }
 
-/// A list read past its end. The interpreter's words (`corvid_vm::errors`),
-/// so a program stops with the same sentence on both engines.
+/// A list read past its end, at `place` (a [`StopPlace`] record's
+/// address, or 0). The interpreter's words (`corvid_vm::errors`), so a
+/// program stops with the same lines on both engines.
 #[no_mangle]
-pub extern "C" fn corvid_list_bounds_error(index: i64, length: i64) {
-    stop_program(&format!("corvid: runtime error: index {index} out of bounds for list of length {length}"), None)
+pub extern "C" fn corvid_list_bounds_error(index: i64, length: i64, place: i64) {
+    let sentence = format!("index {index} out of bounds for list of length {length}");
+    unsafe { StopPlace::at(place) }.stop(&sentence, &sentence)
 }
 
 /// Integer arithmetic failed in code compiled to hold its stops (library
 /// failures LF-3, and a calc a `show_each` row reaches): `kind` 1 is an
 /// overflow (the smallest Int divided by -1 included), 2 a division by
-/// zero, 3 a modulo by zero, 4 a Float that cannot become an Int; `line`
-/// is the source line, or 0. The words are the interpreter's. Inside a
-/// library's call or a row the failure is held, and the test the expansion
-/// placed after the operation unwinds before its result is used; anywhere
-/// else the program stops with the line, as `corvid_runtime_fail` stops it.
+/// zero, 3 a modulo by zero, 4 a Float that cannot become an Int; `place`
+/// is where the operation is written (a [`StopPlace`] record's address,
+/// or 0). The words are the interpreter's. Inside a library's call or a
+/// row the failure is held, and the test the expansion placed after the
+/// operation unwinds before its result is used; anywhere else the program
+/// stops at its place, as `corvid_runtime_fail` stops it.
 #[no_mangle]
-pub extern "C" fn corvid_library_arithmetic_failed(kind: i64, line: i64) {
-    hold_arithmetic_failure(arithmetic_failure(kind), line);
+pub extern "C" fn corvid_library_arithmetic_failed(kind: i64, place: i64) {
+    hold_arithmetic_failure(arithmetic_failure(kind), unsafe { StopPlace::at(place) });
 }
 
 /// Hold an arithmetic failure an operation hoisted in held code had, in
 /// `sentence`'s words, as [`corvid_library_arithmetic_failed`] holds one:
 /// inside a library's call or a row it is held without the line, as a
-/// library's host has always read it; anywhere else the program stops
-/// with the line, as code that does not hold stops.
-pub(crate) fn hold_arithmetic_failure(sentence: &str, line: i64) {
+/// library's host has always read it; anywhere else the program stops at
+/// its place, as code that does not hold stops.
+pub(crate) fn hold_arithmetic_failure(sentence: &str, place: StopPlace) {
     if super::library_lock::holds_stops() {
         let reason = crate::arithmetic_error::reason(sentence);
         fail_stop_because(format!("corvid: runtime error: {sentence}"), LibraryStop::Error, None, Some(reason));
         return;
     }
-    let message = if line > 0 { format!("corvid: runtime error: {sentence}, at line {line}") } else { format!("corvid: runtime error: {sentence}") };
-    stop_program(&message, None)
+    place.stop_arithmetic(sentence)
 }
 
 /// What an arithmetic failure of `kind` is, in words. The one table for
@@ -380,23 +384,12 @@ fn arithmetic_failure(kind: i64) -> &'static str {
     }
 }
 
-/// A compiled program's arithmetic failed: say what failed and on which
-/// line of the source, and stop. `line` is 0 when the compiler could not
-/// give one (the operation is in an imported module, or the program was
-/// not compiled from source text). The program printed one sentence for
-/// every cause, with no line.
+/// A compiled program's arithmetic failed: say what failed, in the
+/// interpreter's words and at its place (a [`StopPlace`] record's address,
+/// or 0 when the program was not compiled from its sources), and stop.
 #[no_mangle]
-pub extern "C" fn corvid_runtime_fail(kind: i64, line: i64) {
-    stop_program(&arithmetic_failure_message(kind, line), None)
-}
-
-fn arithmetic_failure_message(kind: i64, line: i64) -> String {
-    let what = arithmetic_failure(kind);
-    if line > 0 {
-        format!("corvid: runtime error: {what}, at line {line}")
-    } else {
-        format!("corvid: runtime error: {what}")
-    }
+pub extern "C" fn corvid_runtime_fail(kind: i64, place: i64) {
+    unsafe { StopPlace::at(place) }.stop_arithmetic(arithmetic_failure(kind))
 }
 
 /// A list index out of bounds inside a library call (LF-3b), held as

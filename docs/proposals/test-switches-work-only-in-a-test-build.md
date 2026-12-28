@@ -74,7 +74,7 @@ What other languages do: Rust and Go compile test code out (`#[cfg(test)]`, `_te
 | `corvid serve`, the jobs worker | started with `--for-tests` | refuses to start. A worker that starts built job programs (`corvid-cli/src/native_jobs.rs`) refuses in the worker, before it starts one |
 | `corvid run`, `corvid act`: the model and tool stand-ins | always: they run a developer's source at a developer's terminal | |
 | `corvid run`, `corvid act`: `CORVID_APPROVE_AUTO` | started with `--for-tests` | refuses to start |
-| `corvid replay` | always for the stand-ins; never for `CORVID_APPROVE_AUTO` | refuses to start |
+| `corvid replay`, and every other replay: `corvid jobs replay`, `corvid test --from-traces`, `corvid trace-diff`, the shadow daemon's interpreter replay | always for the stand-ins, with the line in rule 2; never for `CORVID_APPROVE_AUTO` | refuses to start |
 | `corvid test`, `corvid eval` | always, and without the line in rule 2 | |
 
 `corvid run` decides before it builds or starts anything, so both engines refuse alike. On native code it builds its cached binary for tests only when it honours a switch, and the cache key says so. `corvid deploy` and `corvid ship` never build for tests.
@@ -89,6 +89,8 @@ corvid: this program cannot start with a test switch set:
 ```
 
 `corvid serve` says the same lines under its own first line, ending "or start with `corvid serve --for-tests`". `corvid run` and `corvid act` say the `CORVID_APPROVE_AUTO` line, ending "or start with `corvid run --for-tests`". Refusing beats ignoring: an operator who set the variable believes something about the program that is not true. This is how a retired setting is already refused (`corvid-runtime/src/retired_settings.rs`).
+
+**Amended 2026-12-28, as built in slice 2.** The clause "only a program built for tests reads it" is true only of a built program, so each kind of run says who reads the switch in its own words, from one place (`MadeFor`): a built program "only a program built for tests reads it"; `corvid serve` "only a server started for tests reads it"; the jobs worker "only a worker started for tests reads it"; `corvid run` and `corvid act` "only a run started for tests reads it"; a replay, which refuses only `CORVID_APPROVE_AUTO`, "a replay never reads it", and its line ends at "Remove the setting." The rest of each line is as above. The same amendment adds the other replay paths to the table: they build their runtime in the one function `corvid replay` uses, so each says the line and refuses `CORVID_APPROVE_AUTO` (`corvid test --from-traces` included, which is a replay and not a `test` block's run).
 
 **2. A run that honours a switch says so as it starts, every time, on standard error:**
 

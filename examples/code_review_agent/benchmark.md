@@ -11,6 +11,8 @@ Local smoke measurements should focus on:
 - `corvid eval examples/code_review_agent/evals/code_review_agent.cor`
 - `corvid replay examples/code_review_agent/traces/code_review_agent_review_session.jsonl`
 
+`CORVID_TEST_MOCK_TOOLS` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../docs/book/15-testing.md#test-switches).
+
 The committed mock path is deterministic and has no provider wait. Real
 provider latency depends on GitHub API round trips, selected LLM model latency,
 diff size, and any human approval wait before posting a comment.

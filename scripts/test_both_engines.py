@@ -45,6 +45,12 @@ class Comparing(unittest.TestCase):
         self.assertEqual("database `shop`: no file", both_engines.last_words("corvid: database `shop`: no file\n"))
         self.assertEqual("division by zero", both_engines.last_words("↻ building\ncorvid: runtime error: division by zero\n"))
 
+    def test_the_line_that_says_test_switches_are_on_is_not_what_a_run_stopped_for(self):
+        on = "corvid: test switches are on: CORVID_TEST_MOCK_LLM (a stand-in answers every model call). Not for production.\n"
+        self.assertEqual("division by zero", both_engines.last_words(on + "corvid: runtime error: division by zero\n"))
+        self.assertEqual("import `./std/db` could not be found", both_engines.last_words(on + "[E0330] error: import `./std/db` could not be found\n"))
+        self.assertEqual("", both_engines.last_words(on))
+
     def test_a_trace_is_compared_without_times_ids_and_paths(self):
         with tempfile.TemporaryDirectory() as tmp:
             for engine, moment in (("interpreter", 1), ("native", 2)):

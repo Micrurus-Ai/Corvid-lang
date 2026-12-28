@@ -129,13 +129,13 @@ fn a_row_that_cannot_be_shown_is_marked_alike_on_both_engines() {
                 assert_eq!(said(&interpreted), said(&built), "the same log: {both}");
                 assert!(said(&built).iter().any(|line| line.starts_with("corvid: row 2 of 3 could not be shown by `pick_row`: index 5 out of bounds")), "{both}");
             }
-            // Each engine stops as it stopped before `show_each` existed;
-            // their stops are worded apart, so only the cause is compared.
+            // Outside a row each engine stops as it stopped before
+            // `show_each` existed, in the same words and at the same place.
             2 | 3 => {
                 assert_eq!(built.status.code(), Some(1), "outside a row the program still stops: {both}");
                 assert!(!text(&built.stdout).contains(MARK) && !text(&interpreted.stdout).contains(MARK), "{both}");
-                assert!(text(&interpreted.stderr).contains("division by zero"), "{both}");
-                assert_eq!(said(&built), ["corvid: runtime error: division by zero, at line 5"], "native stops with the line, as before: {both}");
+                assert!(text(&interpreted.stderr).starts_with("error: arithmetic error: division by zero\n"), "{both}");
+                assert_eq!(text(&built.stderr), text(&interpreted.stderr), "the same stop on both engines: {both}");
             }
             4 => {
                 assert_eq!(built.status.code(), Some(1), "the limit stops the run, not the row: {both}");

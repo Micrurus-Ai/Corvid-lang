@@ -7,15 +7,6 @@ description = "Currency formatting for Corvid's Decimal with Unicode CLDR data: 
 
 [dependencies]
 corvid-decimal = { workspace = true }
-# ICU4X, the Unicode Consortium's CLDR implementation. The currency
-# formatter is in `icu_experimental`, whose API is not yet stable, so
-# it is pinned exactly and used only from this crate.
-icu_experimental = "=0.7.0"
-icu_locale = "2.4"
-icu_locale_core = "2.4"
-icu_provider = "2.4"
-fixed_decimal = "0.7"
-# Read only by `money_separators`, which fills a gap in the pinned
-# `icu_experimental` and goes when a release closes it.
-icu_decimal = { version = "~2.4.0", features = ["alloc"] }
-zerovec = "0.11"
+# Reads a BCP 47 tag into its parts. How money is written comes from
+# `src/cldr_money.txt`, Corvid's own table of Unicode CLDR's data.
+icu_locale_core = { version = "2.4", features = ["alloc"] }

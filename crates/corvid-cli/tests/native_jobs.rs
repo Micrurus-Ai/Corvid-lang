@@ -50,7 +50,7 @@ fn project(jobs: &str) -> Project {
 fn work(project: &Project) -> Output {
     Command::new(PathBuf::from(env!("CARGO_BIN_EXE_corvid")))
         .current_dir(project.dir.path())
-        .args(["jobs", "run", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "1", "--max-runtime-ms", "4000"])
+        .args(["jobs", "run", "--for-tests", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "1", "--max-runtime-ms", "4000"])
         .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", &project.staticlib)
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_RESPONSE", "shipping")

@@ -33,7 +33,7 @@ impl<'ir> Interpreter<'ir> {
         callee_name: &str,
         model_name: &str,
         required_output_format: Option<&str>,
-        prompt_tokens: u64,
+        prompt_tokens: impl Into<corvid_runtime::PromptSize>,
         completion_tokens: u64,
         arm_index: Option<usize>,
         stage_index: Option<usize>,
@@ -60,7 +60,9 @@ impl<'ir> Interpreter<'ir> {
         arg_values: &[Value],
         span: Span,
     ) -> Result<Option<String>, InterpError> {
-        let prompt_tokens = super::super::effect_compose::estimate_tokens(rendered);
+        // Each candidate counts the prompt's images at its own ceiling, as
+        // native code counts them.
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(rendered), super::images_sent(arg_values));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);

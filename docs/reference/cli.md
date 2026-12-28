@@ -67,7 +67,10 @@ corvid build <file> --target=jobs       # a job runner: runs the agent its durab
 corvid build src/main.cor --target web  # package routes and browser assets in target/web.tar
 corvid build <file> --target=cdylib --sign <key>   # sign the library's ABI descriptor (docs/operations/receipts-and-signing.md)
 corvid build <file> --python-from <file>   # offline: the standalone Python `[python] bundle` asks for (docs/guides/ffi-python.md)
+corvid build <file> --for-tests         # build for tests (see "Test switches" below)
 corvid run <file>                       # build and run an agent
+corvid run --for-tests <file>           # a test run: honours CORVID_APPROVE_AUTO=1
+corvid serve --for-tests                # a test server: honours the test switches
 corvid run <file> --show-engine         # say which engine runs it: native code or the interpreter
 corvid check [file]                     # typecheck file or project src/main.cor
 corvid check [file] --native            # also list what native code cannot run in it yet
@@ -76,6 +79,18 @@ corvid test <file> --only refund        # run the tests with `refund` in their n
 corvid test <file> --live               # ask a model for each prompt instead (costs money)
 corvid test <file> --update-baseline    # record the evals' scores in .corvid-evals/ (docs/reference/evals.md)
 ```
+
+### Test switches
+
+`--for-tests` on `corvid serve`, `corvid run`, `corvid act`, `corvid build`, `corvid jobs run` and `corvid schedule run` asks for a run made for tests. Only such a run honours a test switch: `CORVID_TEST_MOCK_LLM=1` (a stand-in answers every model call), `CORVID_TEST_MOCK_TOOLS` and `CORVID_TEST_MOCK_INT_TOOLS` (the tools they name answer from a list, or return a fixed number) and `CORVID_APPROVE_AUTO=1` (every approval asked at the terminal is answered yes).
+
+- `corvid serve`, `corvid jobs run` and `corvid schedule run` refuse to start with a switch set unless they are given `--for-tests`. The refusal names each switch that is set and exits 1.
+- `corvid run` and `corvid act` honour the model and tool stand-ins without the flag. They honour `CORVID_APPROVE_AUTO` only with `--for-tests`, and refuse to start with it set otherwise. The flag goes before the program's arguments (`corvid run --for-tests src/main.cor 42`) and before an action's own flags; `corvid act` does not take it with `--server`.
+- `corvid replay` honours the stand-ins and refuses to start with `CORVID_APPROVE_AUTO` set.
+- `corvid test` and `corvid eval` honour the stand-ins and do not read `CORVID_APPROVE_AUTO`.
+- `corvid build --for-tests` is accepted for a native program, a job runner, a server and a library, and refused for `web` and `wasm`. Not built yet: the build does not mark what it makes, so every built program still reads all four switches and says nothing.
+
+A run that honours a switch says which on standard error as it starts, once: `corvid: test switches are on: CORVID_TEST_MOCK_LLM (a stand-in answers every model call). Not for production.` `corvid test` and `corvid eval` do not say it. `corvid doctor` names a switch that is set in its environment. The book's [testing chapter](../book/15-testing.md#test-switches) has the table of who honours what.
 
 `corvid build`, `corvid run` and `corvid serve` show the warnings `corvid check` shows, in the same words, on stderr, once: a build before it says what it wrote, a run before the program starts, a serve before it listens, and each beside the errors when it stops. A warning never stops any of them. `corvid run` prints the program's own output on stdout and nothing else there, on the interpreter and in native code alike. `corvid serve` compiles the program once, when it starts, so it shows them once, before it listens.
 

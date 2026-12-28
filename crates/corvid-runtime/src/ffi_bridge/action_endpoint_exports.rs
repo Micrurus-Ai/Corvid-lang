@@ -65,6 +65,13 @@ pub const ADMITTED_LINE: &str = "corvid-admitted: ";
 /// error instead of being sent back to its page.
 pub const RETURNED_ERROR_LINE: &str = "corvid-returned-error: ";
 
+/// Written after the status on a [`RETURNED_ERROR_LINE`] when the returned
+/// error is a refusal (`Type.field.check(value)`), answered as a refused
+/// input is (`corvid_public_json::returned_refusal`): a browser's form is
+/// drawn again with what was typed, as for its own refused input, and not
+/// shown an error, as `corvid serve` draws it.
+pub const RETURNED_REFUSAL_MARK: &str = " refused";
+
 /// An action, as the runner's table carries it.
 #[derive(Deserialize)]
 pub(super) struct ActionEntry {
@@ -827,6 +834,14 @@ pub unsafe extern "C" fn corvid_action_answered(value: i64, plan: *const u8, pla
         offer_undo();
     }
     end_activity(|| Execution::answered(answer.clone(), declared_error, now_ms()));
+    // A returned refusal is answered as a refused input is, by the one
+    // writer of refusals; an action's input is its request's body, however
+    // it was sent.
+    if let Some((status, refused)) = super::route_runner_exports::returned_refusal(&answer, Sent::ActionParameter) {
+        say_returned_refusal(status);
+        print_answer(&refused.to_json_text());
+        return 0;
+    }
     // Said before the answer is complete, which is when the server answers.
     if let Some(status) = error_status {
         say_returned_error(status);
@@ -859,6 +874,12 @@ pub(super) fn stream_ended(ended: &crate::activity::StreamEnded, items_sent: u64
 /// ([`RETURNED_ERROR_LINE`]).
 pub(super) fn say_returned_error(error_status: u16) {
     eprintln!("{RETURNED_ERROR_LINE}{error_status}");
+}
+
+/// Tell the server the answer is a returned refusal, answered
+/// `error_status` as a refused input ([`RETURNED_REFUSAL_MARK`]).
+pub(super) fn say_returned_refusal(error_status: u16) {
+    eprintln!("{RETURNED_ERROR_LINE}{error_status}{RETURNED_REFUSAL_MARK}");
 }
 
 /// The run is stopping without an answer: end the call's entry with the

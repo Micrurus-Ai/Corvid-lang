@@ -152,7 +152,9 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     // test stand-in, the recorded answers its project chose (or `corvid
     // run` hands over), `CORVID_MODEL`, then every provider.
     let recorded = crate::llm::answer_source::recorded_answers_for_built_program().map_err(|reason| format!("corvid: {reason}"))?;
-    b = crate::llm::providers::with_model_wiring(b, recorded);
+    // Until a build carries its mark, a built program honours every test
+    // switch its environment sets, as it always has.
+    b = crate::llm::providers::with_model_wiring(b, recorded, &crate::test_switches::as_before_for_native());
 
     // Test-only mock-tool registration. Format:
     //   CORVID_TEST_MOCK_INT_TOOLS="name1:value1;name2:value2"
@@ -413,7 +415,9 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     // configuration its host names chose, `CORVID_MODEL`, then every
     // provider.
     let recorded = crate::llm::answer_source::recorded_answers_for_library().map_err(|reason| format!("corvid: {reason}"))?;
-    b = crate::llm::providers::with_model_wiring(b, recorded);
+    // Until a build carries its mark, a built program honours every test
+    // switch its environment sets, as it always has.
+    b = crate::llm::providers::with_model_wiring(b, recorded, &crate::test_switches::as_before_for_native());
 
     if let Ok(spec) = std::env::var("CORVID_TEST_MOCK_INT_TOOLS") {
         for pair in spec.split(';') {

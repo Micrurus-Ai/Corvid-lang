@@ -13,6 +13,7 @@ mod match_value;
 mod operand;
 mod overflow;
 mod refinement;
+mod rule_check;
 mod scalar_call;
 mod stream_fan_out;
 mod try_propagate;
@@ -97,6 +98,7 @@ pub(super) fn checked_list_slot(
     runtime: &RuntimeFuncs,
     list: ClValue,
     index: ClValue,
+    span: Span,
 ) -> ClValue {
     let held = runtime.arith_held.replace(false);
     let length = builder.ins().load(I64, MemFlags::trusted(), list, 0);
@@ -131,7 +133,9 @@ pub(super) fn checked_list_slot(
         return builder.block_params(join)[0];
     }
     let report = module.declare_func_in_func(runtime.list_bounds_error, builder.func);
-    builder.ins().call(report, &[index, length]);
+    // Where the read is written; 0 when there is no place to show.
+    let place = crate::lowering::runtime_call::emit_stop_place(builder, module, runtime, span).unwrap_or_else(|_| builder.ins().iconst(I64, 0));
+    builder.ins().call(report, &[index, length, place]);
     builder.ins().trap(clir::TrapCode::unwrap_user(1));
     builder.switch_to_block(next);
     builder.seal_block(next);
@@ -341,7 +345,8 @@ fn lower_float_tree_test(
     builder.seal_block(failure);
     let mut leaves: Vec<&IrExpr> = Vec::new();
     let mut program = String::new();
-    write_float_tree_program(tree, runtime, &mut leaves, &mut program);
+    let mut operations: Vec<Span> = Vec::new();
+    write_float_tree_program(tree, &mut leaves, &mut operations, &mut program);
     let slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8 * leaves.len() as u32, 3));
     for (index, leaf) in leaves.iter().enumerate() {
         let mut value = lower_expr(builder, leaf, current_return_ty, env, func_ids_by_def, module, runtime)?;
@@ -353,8 +358,15 @@ fn lower_float_tree_test(
     let program = super::prompt::emit_string_const(builder, module, runtime, &program, tree.span)?;
     let leaves_at = builder.ins().stack_addr(I64, slot, 0);
     let count = builder.ins().iconst(I64, leaves.len() as i64);
+    // Each operation's place, in the order the program numbers them.
+    let places_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8 * operations.len().max(1) as u32, 3));
+    for (index, span) in operations.iter().enumerate() {
+        let place = crate::lowering::runtime_call::emit_stop_place(builder, module, runtime, *span)?;
+        builder.ins().stack_store(place, places_slot, (8 * index) as i32);
+    }
+    let places_at = builder.ins().stack_addr(I64, places_slot, 0);
     let failed = module.declare_func_in_func(runtime.float_tree_failed, builder.func);
-    builder.ins().call(failed, &[program, leaves_at, count]);
+    builder.ins().call(failed, &[program, leaves_at, count, places_at]);
     // The call stops the run: one of the tree's operations failed.
     builder.ins().trap(clir::TrapCode::INTEGER_OVERFLOW);
     builder.switch_to_block(success);
@@ -364,15 +376,16 @@ fn lower_float_tree_test(
 
 /// `tree` as the program `corvid_float_tree_failed` reads, in the order it
 /// runs: `l<n>` for each leaf (collected into `leaves`) and
-/// `<operator>:<line>` for each operation.
-fn write_float_tree_program<'a>(tree: &'a IrExpr, runtime: &RuntimeFuncs, leaves: &mut Vec<&'a IrExpr>, program: &mut String) {
+/// `<operator>:<n>` for each operation, whose span is the `n`th of
+/// `operations`.
+fn write_float_tree_program<'a>(tree: &'a IrExpr, leaves: &mut Vec<&'a IrExpr>, operations: &mut Vec<Span>, program: &mut String) {
     use std::fmt::Write;
     match &tree.kind {
         IrExprKind::BinOp { op, left, right } => {
-            write_float_tree_program(left, runtime, leaves, program);
-            write_float_tree_program(right, runtime, leaves, program);
-            let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, tree.span.start) } else { 0 };
-            let _ = write!(program, "{}:{line} ", corvid_ast::float_arith::symbol(*op));
+            write_float_tree_program(left, leaves, operations, program);
+            write_float_tree_program(right, leaves, operations, program);
+            let _ = write!(program, "{}:{} ", corvid_ast::float_arith::symbol(*op), operations.len());
+            operations.push(tree.span);
         }
         _ => {
             let _ = write!(program, "l{} ", leaves.len());
@@ -568,8 +581,10 @@ pub(super) fn lower_expr(
                 let call = builder.ins().call(func, &[a, b]);
                 builder.inst_results(call)[0]
             };
-            // The line a stop names, as an overflowing `+` names it.
-            let line = || if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, expr.span.start) } else { 0 };
+            // Where a stop is written, as an overflowing `+` names it.
+            let place = |builder: &mut FunctionBuilder, module: &mut ObjectModule| {
+                crate::lowering::runtime_call::emit_stop_place(builder, module, runtime, expr.span)
+            };
             let call = |builder: &mut FunctionBuilder, module: &mut ObjectModule, func, operands: &[ClValue]| {
                 let func = module.declare_func_in_func(func, builder.func);
                 let call = builder.ins().call(func, operands);
@@ -577,15 +592,15 @@ pub(super) fn lower_expr(
             };
             Ok(match kind {
                 IntAbs => {
-                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    let line = place(builder, module)?;
                     call(builder, module, runtime.int_abs, &[number, line])
                 }
                 IntPow => {
-                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    let line = place(builder, module)?;
                     call(builder, module, runtime.int_pow, &[number, other(), line])
                 }
                 FloatSqrt => {
-                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    let line = place(builder, module)?;
                     call(builder, module, runtime.float_sqrt, &[number, line])
                 }
                 IntMin => builder.ins().smin(number, other()),
@@ -594,7 +609,7 @@ pub(super) fn lower_expr(
                 FloatMin => float_call(builder, module, runtime.float_min, number, other()),
                 FloatMax => float_call(builder, module, runtime.float_max, number, other()),
                 FloatPow => {
-                    let line = builder.ins().iconst(I64, i64::from(line()));
+                    let line = place(builder, module)?;
                     call(builder, module, runtime.float_pow, &[number, other(), line])
                 }
                 _ => unreachable!("checked by native_number_method"),
@@ -691,8 +706,7 @@ pub(super) fn lower_expr(
                 .get(&Type::Int)
                 .ok_or_else(|| CodegenError::cranelift("missing list typeinfo for `range`", expr.span))?;
             // Refused before it is built when no list can hold it.
-            let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, expr.span.start) } else { 0 };
-            let line = builder.ins().iconst(I64, line as i64);
+            let line = crate::lowering::runtime_call::emit_stop_place(builder, module, runtime, expr.span)?;
             let length = module.declare_func_in_func(runtime.range_length, builder.func);
             builder.ins().call(length, &[start, end, line]);
             let data = module.declare_data_in_func(*info, builder.func);
@@ -1238,6 +1252,9 @@ pub(super) fn lower_expr(
                 lower_json_encode(builder, module, runtime, &receiver.ty, value, expr.span)
             }
         }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::RuleCheck, receiver, args } => rule_check::lower_rule_check(
+            builder, expr, receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
+        ),
         IrExprKind::BuiltinMethod { kind, receiver, .. } => Err(CodegenError::not_supported(
             format!(
                 "`{}` on `{}` in native code",
@@ -2113,7 +2130,7 @@ pub(super) fn lower_expr(
             if runtime.outage_plan.holds() && matches!(target.ty, Type::List(_)) {
                 runtime.arith_held.set(runtime.outage_checked.replace(false));
             }
-            let elem_addr = checked_list_slot(builder, module, runtime, list_ptr, idx_val);
+            let elem_addr = checked_list_slot(builder, module, runtime, list_ptr, idx_val, expr.span);
             runtime.arith_held.set(false);
             let elem_val = builder.ins().load(
                 elem_cl_ty,

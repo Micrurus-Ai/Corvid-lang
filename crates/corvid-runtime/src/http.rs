@@ -249,12 +249,20 @@ struct AttemptFailure {
 }
 
 impl AttemptFailure {
+    /// `message` as a failure holds it. A failure names the address the
+    /// program called, so the password inside it and every secret the
+    /// process knows are replaced here, once, for every kind of failure:
+    /// the message reaches the program, the log and the exchange's record.
+    fn printable(message: String) -> String {
+        crate::redact::of_the_process().redact_within(&message)
+    }
+
     fn transient(message: String) -> Self {
-        Self { message, retryable: true }
+        Self { message: Self::printable(message), retryable: true }
     }
 
     fn refused(message: String) -> Self {
-        Self { message, retryable: false }
+        Self { message: Self::printable(message), retryable: false }
     }
 
     fn into_error(self) -> RuntimeError {
@@ -469,17 +477,13 @@ impl HttpClient {
         let read = async {
             let (response, received_headers) = self.follow_redirects(request, &exchange).await?;
             let status = response.status().as_u16();
-            match response.text().await {
-                Ok(text) => {
-                    exchange.finish(Some(status), &received_headers, text.len() as u64, HttpExchangeOutcome::Response, None);
-                    Ok((status, received_headers, text))
-                }
-                Err(err) => {
-                    let failure = AttemptFailure::transient(format!("failed to read HTTP response body: {err}"));
-                    exchange.finish(Some(status), &received_headers, 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
-                    Err(failure)
-                }
-            }
+            let text = response.text().await.map_err(|err| {
+                let failure = AttemptFailure::transient(format!("failed to read HTTP response body: {}", crate::library_error::message(&err)));
+                exchange.finish(Some(status), &received_headers, 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
+                failure
+            })?;
+            exchange.finish(Some(status), &received_headers, text.len() as u64, HttpExchangeOutcome::Response, None);
+            Ok((status, received_headers, text))
         };
         match tokio::time::timeout(timeout, read).await {
             Ok(result) => result,
@@ -523,19 +527,16 @@ impl HttpClient {
             if let Some(body) = &body {
                 builder = builder.body(body.clone());
             }
-            let response = match builder.send().await {
-                Ok(response) => response,
-                Err(err) => {
-                    // A certificate no trusted authority signed fails the
-                    // same way on every try, so it is not retried.
-                    let failure = match crate::http_trust::refused_certificate(&err, method.as_str(), &url) {
-                        Some(message) => AttemptFailure::refused(message),
-                        None => AttemptFailure::transient(err.to_string()),
-                    };
-                    exchange.finish(None, &[], 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
-                    return Err(failure);
-                }
-            };
+            let response = builder.send().await.map_err(|err| {
+                // A certificate no trusted authority signed fails the
+                // same way on every try, so it is not retried.
+                let failure = match crate::http_trust::refused_certificate(&err, method.as_str(), &url) {
+                    Some(message) => AttemptFailure::refused(message),
+                    None => AttemptFailure::transient(crate::library_error::message(&err)),
+                };
+                exchange.finish(None, &[], 0, HttpExchangeOutcome::TransportError, Some(&failure.message));
+                failure
+            })?;
             let status = response.status().as_u16();
             let received_headers = response_headers(response.headers());
             let location = redirect_location(&response);

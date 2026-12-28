@@ -60,7 +60,7 @@ impl Tracer {
     /// verifier to force native-tier runs to write a known trace file.
     ///
     /// Every tracer starts out replacing the values of the process's
-    /// `*_KEY`, `*_TOKEN`, `*_SECRET` and `*_PASSWORD` variables
+    /// secrets, the password of any address, and its variables named like a secret
     /// ([`RedactionSet::from_env`]), so no way of opening a trace (`corvid
     /// run`, `corvid serve`, a job, a test run, a shadow replay) can write
     /// one of them. Before, each caller had to remember to ask, and most
