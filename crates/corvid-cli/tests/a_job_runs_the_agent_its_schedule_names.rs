@@ -63,8 +63,17 @@ fn each_job_ran_its_own_agent(said: &str, jobs: &[QueueJob]) {
     assert_eq!(finished(by_payload(json!(["b"]))), (QueueJobStatus::Succeeded, fingerprint("counting b")), "{said}");
     let fired: Vec<&QueueJob> = jobs.iter().filter(|job| job.payload.get("schedule_id").is_some()).collect();
     assert!(!fired.is_empty(), "the schedule fired: {said}");
+    // The schedule fires every second until the run's time is up, so its
+    // last fire may still be waiting or running when the run ends. That fire
+    // says nothing about which agent a fire runs: every fire that ended must
+    // have run the imported agent, and at least one must have ended.
+    let still_to_run = |job: &QueueJob| matches!(job.status, QueueJobStatus::Pending | QueueJobStatus::Leased);
+    assert!(fired.iter().any(|job| !still_to_run(*job)), "a fire of the schedule ended within the run: {said}");
     for job in fired {
         assert_eq!(job.task, "counting.nightly", "{job:?}");
+        if still_to_run(job) {
+            continue;
+        }
         assert_eq!(finished(job), (QueueJobStatus::Succeeded, fingerprint("counting tick")), "each fire ran the imported agent, not the root file's: {said}");
     }
 }
