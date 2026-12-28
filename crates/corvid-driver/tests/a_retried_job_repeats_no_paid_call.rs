@@ -468,7 +468,7 @@ mod in_process {
         })
         .await;
         let Value::String(vector) = vector else { panic!("text") };
-        assert!(vector.starts_with("[0.25,") || vector == "[0.25]", "the second attempt was served the journal's vector: {vector}");
+        assert!(vector.starts_with("[0.25,"), "the second attempt was served the journal's vector: {vector}");
     }
 
     /// A transcript is recorded whole when its stream ends.
