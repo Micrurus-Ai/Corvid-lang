@@ -72,3 +72,29 @@ Each is in `docs/reference/decimal.md`. The items to widen them are reported to 
 ## A finding: the Unicode notice
 
 The repository carried no Unicode licence notice of its own. While CLDR's data came in through ICU4X's crates that was covered where it matters: each release archive carries every Rust dependency's notices in `lib/corvid-rust-notices.txt`. Now the data is in Corvid's own crate, which that file lists under Corvid's licence, so the notice has to travel some other way. `THIRD-PARTY-NOTICES.md` has it, for the table and the reference, and `install/package_release.sh` and both installers carry the file beside `LICENSE`.
+
+## How the table is held to its inputs
+
+The zip the generator reads is 76 MB, so no test fetches it. Two things hold the table instead. A unit test in `table.rs` holds its header to the release and checksum the generator is pinned to, so a table from another release, or a generator moved to another release without the table, fails. And the reference holds its content: every value the table can produce for the reference's amounts is compared. A hand edit that changed what any locale writes would fail there.
+
+## Tested
+
+In WSL, on the shared target, each as `cargo test`:
+
+- `-p corvid-currency --test icu4c_reference` with the formatter of the commit before: failed, "25055 values are not what the reference or the list of differences says (25055 differences in 826 locales, 183 of them refused whole)", `af USD 1234567.50 US$1\u{a0}234\u{a0}567,50` among them. (That run was against 955 tags; the reference checked in has one more.)
+- `-p corvid-currency` with the new formatter: 13 passed in the library, 4 passed in `icu4c_reference`, the 585,072 values in 4 seconds.
+- `-p corvid-types --lib currency`: 5 passed. `page_language`: 5 passed. `amount_places`: 12 passed.
+- `-p corvid-vm --lib currency`: 4 passed.
+- `-p corvid-public-json`: 105 passed.
+
+The run of the both-engines test (`corvid-codegen-cl --test parity currency`, with a new case of one pair from each kind fixed) and of `cargo check --workspace --tests` is in the pull request.
+
+Before the Rust was written, the generator and a formatter of the same 40 lines in Python were run against the reference until only the listed differences were left. The Rust passed on its first run.
+
+## Not tested
+
+- Windows and macOS. The data is compiled in and nothing here depends on the platform; CI runs both.
+- The six languages ICU4C has no data for, and `zh-Latn`: nothing to compare them with.
+- Amounts other than the reference's two per currency are held by a handful of unit tests (no grouping below four digits, eighteen digits, Indian grouping, a zero, Spanish from five digits), not by ICU4C.
+- The installers and `install/package_release.sh` with the notices file: the change is one name in each list, and their tests were not run here.
+- A browser or a page: nothing in what a page draws changes but the text of an amount.
