@@ -584,6 +584,16 @@ agent caption_file(path: String) -> Result<String, String>:
 
 Configure the project's I/O root and select a model that accepts images. Paths passed to `io_read_image` resolve under that root. Corvid checks the file signature for PNG or JPEG and accepts up to 8 MiB per file. The provider receives the image as a media part in the user message.
 
+#### What an image counts for in a budget
+
+A provider shrinks a large image to fit its limit, so one image on a given model can only take so many tokens. Corvid counts every image at that most, the model's ceiling, never at a typical size, so a budget that holds by the count holds for any image:
+
+- `@budget` adds each image's ceiling to the worst case it checks at compile time, at the model's input price. The text around it counts `[image]` where the template places the picture.
+- The interpreter and a built program count an image at the same ceiling when they choose a model and estimate a call.
+- A model has a ceiling when it is declared with `provider: anthropic` or `provider: openai` and a `name:` that provider lists. A Claude model counts 1,568 tokens per image before Claude 4.7 and 4,784 from Claude 4.7 on. An OpenAI model counts by its family's rule at the detail Corvid sends (`auto`): from 1,190 for `gpt-5.1` to 73,800 for `gpt-4.1-nano`.
+- These numbers come from Anthropic's vision page and OpenAI's images and vision guide, read on 2026-12-28. Every family and its figure is in `crates/corvid-ast/src/image_ceiling.rs`, the one table all of the above reads. After each call the runtime checks the provider's own count against the ceilings, and says so on standard error if a provider counted more.
+- A model with no published ceiling (another provider, or a family the table does not list) leaves an image's worst case unknown. Such a budget is not checked at compile time; it is held at run time against what each call actually cost. Stating a model's own ceiling in its declaration is not built yet.
+
 ### Reading a page selected by the user
 
 ```corvid

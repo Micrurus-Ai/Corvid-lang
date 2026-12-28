@@ -13,7 +13,11 @@
 //! - **input tokens** by bytes of UTF-8, since every supported tokenizer
 //!   makes at most one token per byte: the template's fixed text exactly,
 //!   each argument it places by its widest JSON form, and a fixed allowance
-//!   for the chat framing.
+//!   for the chat framing;
+//! - **images** by each model's published ceiling for one image
+//!   (`corvid_ast::image_token_ceiling`), which the pricer reads for the
+//!   model a call goes to; a model with no published ceiling leaves the
+//!   bound unknown, naming it.
 
 use super::super::amount::{self, Decimal};
 use corvid_ast::prompt_template::{template_parts, TemplatePart};
@@ -61,6 +65,12 @@ pub struct ModelCall {
     /// requests BR-3), so it is priced at the model's batch prices.
     pub batch: bool,
     pub times: u64,
+    /// The images the call sends. The pricer counts each at the ceiling of
+    /// the model the call goes to ([`Pricing::image_tokens`]), since the
+    /// count depends on the model. Absent in a plan written before images
+    /// were counted, where an image left the bound unknown.
+    #[serde(default)]
+    pub images: u64,
 }
 
 /// Why a bound is unknown.
@@ -152,6 +162,11 @@ pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
         }
     };
     let input_tokens = input_bound(prompt, &mut unknown);
+    // Every call is counted as sending the prompt's images: each model it
+    // can reach, and an escalation, is sent them. An adversarial check's
+    // later stages send text only, so counting the images there too can
+    // only over-count, which keeps the bound sound.
+    let images = prompt.params.iter().filter(|param| is_image(&param.ty)).count() as u64;
     if prompt.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. })) {
         unknown.push(UnknownReason::new(
             UnknownKind::ToolResults,
@@ -180,6 +195,7 @@ pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
         structured_reply: !is_text_reply(&prompt.return_ty),
         batch: prompt.stream.batch.is_some(),
         times: 1,
+        images,
     };
     let mut calls = Vec::new();
     if let Some(ensemble) = &prompt.ensemble {
@@ -250,12 +266,6 @@ fn input_bound(prompt: &PromptDecl, unknown: &mut Vec<UnknownReason>) -> u64 {
                 name,
                 format!("Prompt {name} sends the conversation history {}, which no length bounds.", param.name.name),
             ));
-        } else if is_image(&param.ty) {
-            unknown.push(UnknownReason::new(
-                UnknownKind::ImageInput,
-                name,
-                format!("Prompt {name} sends the image {}, whose tokens depend on its size.", param.name.name),
-            ));
         }
     }
     let messages = templates.len() as u64;
@@ -267,6 +277,11 @@ fn input_bound(prompt: &PromptDecl, unknown: &mut Vec<UnknownReason>) -> u64 {
 /// The most bytes an argument of type `ty` takes in its JSON form, when
 /// something bounds it.
 fn placed_bytes(ty: &TypeRef, refinement: Option<&Refinement>) -> Option<u64> {
+    // An image's place in the text holds only its stand-in; the picture's
+    // own tokens are counted at its model's ceiling.
+    if is_image(ty) {
+        return Some(corvid_ast::prompt_template::IMAGE_IN_TEXT.len() as u64);
+    }
     match ty {
         TypeRef::Named { name, .. } => match name.name.as_str() {
             // Only a length range bounds a text's size; a calc says
@@ -332,6 +347,11 @@ pub trait Pricing {
     /// structured reply; `None` when the schema was not measured, which
     /// leaves the bound unknown rather than counting it as nothing.
     fn reply_schema_tokens(&self, prompt: &str) -> Option<u64>;
+    /// The most tokens `model` counts for one image: its provider's
+    /// published ceiling (`corvid_ast::image_token_ceiling`). `None` when
+    /// none is published, which leaves the bound of a call that sends an
+    /// image to it unknown rather than counting the image as nothing.
+    fn image_tokens(&self, model: &str) -> Option<u64>;
 }
 
 /// The bound of a cost tree's model calls: an exact upper bound, or why
@@ -567,6 +587,24 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
                     message: format!("Model {model} has no price, so a call to it costs an unknown amount."),
                 }),
                 ModelPrice::Priced { input_per_million, output_per_million } => {
+                    // Each image at this model's ceiling, or no bound for it.
+                    let input = if call.images == 0 {
+                        input
+                    } else {
+                        match pricing.image_tokens(model) {
+                            Some(per_image) => input.saturating_add(call.images.saturating_mul(per_image)),
+                            None => {
+                                reasons.push(UnknownReason {
+                                    kind: UnknownKind::ImageInput,
+                                    subject: subject.clone(),
+                                    message: format!(
+                                        "Prompt {subject} sends an image to model {model}, and no provider publishes the most tokens one image can take on that model, so the image's cost has no bound. A model declared with `provider: openai` or `provider: anthropic` and a `name:` that provider lists makes it known; stating a model's own count (`image_tokens:`) is not built yet."
+                                    ),
+                                });
+                                continue;
+                            }
+                        }
+                    };
                     dearest = dearest.max(call_cost(input, call.output_tokens, input_per_million, output_per_million));
                 }
             }
