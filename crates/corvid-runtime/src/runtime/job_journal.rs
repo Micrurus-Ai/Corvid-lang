@@ -18,6 +18,10 @@
 //! call to a model (an embedding, speech, an image, a transcript, a
 //! reranking, a model file's run) reaches the journal through
 //! `paid_calls`, and a streamed connector call from `connector_stream`.
+//! A read or a write of the program's tables is looked up from
+//! `table_replay`; a write's record is not kept here but in the table's
+//! own database, where it commits with the write
+//! (`crate::tables::job_record`).
 
 use serde_json::{json, Value};
 
@@ -220,7 +224,7 @@ impl Runtime {
 
     /// Record a call's result under the label [`Runtime::journal_lookup`]
     /// gave.
-    pub(super) fn journal_record(&self, label: &str, result: &Value) -> Result<(), RuntimeError> {
+    pub(crate) fn journal_record(&self, label: &str, result: &Value) -> Result<(), RuntimeError> {
         if let Some(job) = self.durable_job() {
             return job.record(label, result);
         }

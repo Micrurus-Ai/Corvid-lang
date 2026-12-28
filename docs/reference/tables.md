@@ -795,6 +795,50 @@ writes return the recorded outcomes, and the database is never opened.
 A replayed run whose table operations differ from the recording stops
 with a divergence naming the operation.
 
+## In a durable job
+
+A durable job that fails runs again from its first line. Each table
+operation an earlier attempt finished is answered as it was then, and is
+not made again:
+
+- A write answers the outcome it had: the stored row with its number and
+  revision, or the conflict (`Taken`, `Changed`, `Deleted`).
+- A read answers the rows it returned.
+- An operation is matched by its table, what it does and its arguments,
+  and by how many identical operations came before it in the attempt.
+
+An operation the earlier attempt had not reached is made, and sees the
+table as it is now.
+
+A write is recorded in its own database, in a table named
+`corvid_job_writes`, in the same transaction as the write: both are kept
+or neither is, wherever the job stops.
+
+| Where the operation is | Its record |
+| --- | --- |
+| A write outside an `atomic:` block | `corvid_job_writes`, in a transaction the write and its record share |
+| A write inside an `atomic:` block | `corvid_job_writes`, in the block's transaction, with the block's earlier reads |
+| A read inside a block, after a write | `corvid_job_writes`, in the block's transaction |
+| A read outside a block, or in a block that writes nothing | The job's journal, in the queue |
+
+The table is made the first time a job writes to the database:
+
+```sql
+CREATE TABLE IF NOT EXISTS "corvid_job_writes" (
+    "job" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "outcome" TEXT NOT NULL,
+    PRIMARY KEY ("job", "label")
+);
+```
+
+A database whose role may not create a table needs this statement run
+once by a role that may; until then a job's write fails, naming the
+table, and nothing is written. `corvid migrate plan` does not write the
+statement yet. A finished job's rows are not removed yet.
+
+Outside a durable job nothing is recorded and no such table is made.
+
 ## Storage
 
 | Field type | SQLite column | Postgres column |

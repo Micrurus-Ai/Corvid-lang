@@ -229,6 +229,31 @@ made again. The journal holds each answer in full, so a job that draws
 large pictures keeps them in the queue's database with its other rows. A
 tokenizer runs in-process in microseconds and is not journaled.
 
+A read or a write of your tables is answered the same way. A write an
+earlier attempt finished is not made again: `Invoice.add(...)` answers the
+row it stored then, with the same number and revision, and a write that
+was refused answers the same conflict. A read an earlier attempt finished
+answers the rows it returned then, so the job takes the path it took
+before; a read it had not reached sees the table as it is now. A job that
+adds a row, fails at a later step and runs again leaves one row.
+
+A write's record is not kept in the queue. It is a row of a small table,
+`corvid_job_writes`, in the same database as the table written, and it
+commits in the same transaction as the write. So a job stopped at any
+moment, its process killed included, has the row and its record or
+neither, on SQLite and on PostgreSQL. A write outside an `atomic:` block
+runs in a transaction of its own for this; a write inside a block is
+recorded with the block, together with the reads the block made before it,
+and a block that was undone leaves no record. The record table is made the
+first time a job writes to a database. If it cannot be made or written,
+the write is not kept and the job fails, naming the table.
+
+Three things are not covered yet. A write inside a function that a prompt
+calls is recorded with the function's result, in the queue, so a job
+stopped between the two repeats that write. A finished job's rows in
+`corvid_job_writes` are not removed. And a row that holds a fresh random
+token is a different row on each attempt, so it is written again.
+
 ## Examples in the wild
 
 The reference apps under `examples/backend/` ship canonical agent

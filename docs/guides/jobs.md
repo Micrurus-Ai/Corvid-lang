@@ -28,6 +28,9 @@ A durable job runner with:
   source attributes — see "Configuring retries" below).
 - Cron schedules with DST-aware timezone handling.
 - Step checkpoints for durable agent runs (resume after crash).
+- Table reads and writes made once: a job that runs again is answered
+  what its earlier attempt read and wrote, and writes no row twice (see
+  [Tables, "In a durable job"](../reference/tables.md#in-a-durable-job)).
 - Approval-wait state via `corvid jobs wait-approval` (pause, await
   operator approval, resume).
 
