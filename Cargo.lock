@@ -1187,6 +1187,7 @@ dependencies = [
  "tower-http",
  "tungstenite",
  "wasmparser 0.244.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

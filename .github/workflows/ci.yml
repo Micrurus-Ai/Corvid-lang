@@ -620,6 +620,12 @@ jobs:
       - name: cargo test -p corvid-runtime --lib a_closed_trace
         run: cargo test -p corvid-runtime --lib a_closed_trace
 
+      # A worker that loses a job's lease stops the job's runner and every
+      # process it started; on Windows they are held in a job object, which
+      # only Windows can show.
+      - name: cargo test -p corvid-cli --bin corvid native_jobs
+        run: cargo test -p corvid-cli --bin corvid native_jobs
+
       # A native refusal names a module's file with `/` on every system;
       # Windows writes `\` in a path, so only Windows shows a difference.
       - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
