@@ -1,8 +1,8 @@
 # Test switches work only in a test build
 
-**Status:** proposed, for readiness item 633. Not built. Desktop builds the shared decision, the interpreter's commands and the documentation; Mac builds the build's mark, native code's call sites and the built server. No grammar changes. It changes what a shipped program does when a test switch is set.
+**Status:** approved by the owner on 2026-12-28, for readiness item 633. Being built. Desktop builds the shared decision, the interpreter's commands and the documentation; Mac builds the build's mark, native code's call sites and the built server. No grammar changes. It changes what a shipped program does when a test switch is set.
 
-**Owner's approval of the change of meaning: not yet given.** `docs/stability.md` asks for it in writing on this proposal. What the owner is asked to approve is under [Stability](#stability), and what the change alters in this repository is listed under [What this changes in this repository's own programs](#what-this-changes-in-this-repositorys-own-programs).
+**Owner's approval of the change of meaning: given on 2026-12-28.** Asked, in the working session, for approval of this proposal's change (the two things under [Stability](#stability)), the owner answered: "approves it". The session that asked reads that as both: the change itself, and shipping it with no warning release. If the owner meant only the first, the second is reopened here. What the change alters in this repository is listed under [What this changes in this repository's own programs](#what-this-changes-in-this-repositorys-own-programs).
 
 ## What is wrong
 
@@ -176,7 +176,7 @@ No example, recipe or reference application sets `CORVID_APPROVE_AUTO`.
 
 This is a change to what a correct program does (`docs/stability.md`, "Meaning"). It gets its own heading in the release notes with the old and new behaviour side by side.
 
-**The owner is asked to approve two things, in writing, here:**
+**The owner was asked to approve two things (approved 2026-12-28, see the top of this page):**
 
 1. The change itself: a built program, `corvid serve` or the jobs worker that is started with a test switch set, and was not made for tests, refuses to start; `corvid run` and `corvid act` refuse `CORVID_APPROVE_AUTO` without `--for-tests`.
 2. That it ships with no warning release first. The stability page asks for a warning a release ahead "wherever the compiler can see the affected code". The compiler cannot see an environment, so the only possible warning is at run time. A release that warns and still honours the switch leaves production answering from stand-ins and approving everything for that release, and a warning in a container's log is what "only announce" already loses on. The choice is to refuse from the first release that has the rule.
