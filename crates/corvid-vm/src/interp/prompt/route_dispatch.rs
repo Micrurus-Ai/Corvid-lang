@@ -13,7 +13,7 @@ impl<'ir> Interpreter<'ir> {
         &mut self,
         prompt: &'ir IrPrompt,
         callee_name: &str,
-        prompt_tokens: u64,
+        prompt_tokens: corvid_runtime::PromptSize,
         completion_tokens: u64,
         span: Span,
     ) -> Result<Option<String>, InterpError> {

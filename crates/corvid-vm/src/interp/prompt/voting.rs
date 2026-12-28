@@ -57,7 +57,7 @@ impl<'ir> Interpreter<'ir> {
             }
         }
 
-        let prompt_tokens = super::super::effect_compose::estimate_tokens(&rendered);
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::super::effect_compose::estimate_tokens(&rendered), super::images_sent(arg_values));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
