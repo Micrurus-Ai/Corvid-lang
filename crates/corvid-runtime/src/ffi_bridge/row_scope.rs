@@ -52,7 +52,7 @@ pub extern "C" fn corvid_row_scope_end() {
     let Some(row) = ROWS.with(|rows| rows.borrow_mut().pop()) else {
         // An end without its begin is a compiler bug; going on would hold
         // stops nothing takes.
-        eprintln!("corvid: internal error: a row was finished without being started");
+        say!("corvid: internal error: a row was finished without being started");
         std::process::abort();
     };
     let Some((message, reason)) = super::outage::take_row_stop() else { return };
@@ -60,7 +60,7 @@ pub extern "C" fn corvid_row_scope_end() {
     let shown = crate::row_not_shown::RowNotShown { position: row.position, of: row.of, calc: &row.calc, key: None, reason };
     match super::state::bridge_if_initialized() {
         Some(bridge) => crate::row_not_shown::record(&bridge.corvid_runtime(), &shown),
-        None => eprintln!("{}", shown.log_line()),
+        None => say!("{}", shown.log_line()),
     }
 }
 

@@ -73,7 +73,7 @@ fn settings<'a>(command: &'a mut Command, data: &Path) -> &'a mut Command {
 
 fn serve(dir: &Path, data: &Path) -> Running {
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
-    command.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir);
+    command.args(["serve", "--for-tests", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir);
     let (child, port) = serve_support::serve_on_its_own_port(settings(&mut command, data));
     Running(child, port)
 }

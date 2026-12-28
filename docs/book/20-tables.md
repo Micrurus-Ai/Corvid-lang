@@ -185,6 +185,7 @@ Change the declaration, then run `corvid migrate plan` again. It compares the de
 
 - A renamed column is declared, so its data moves with it: `name: String renamed from title`.
 - A removed column is declared too: `retired legacy_note`.
+- A column's type changes in steps, because the rows that exist hold values of the old type: add a column of the new type, fill it, then retire the old one. The reference shows each step: [Changing a column's type](../reference/tables.md#changing-a-columns-type).
 
 Because rows are typed records, renaming a field reports every read of it at compile time, in every agent, route and view.
 

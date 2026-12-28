@@ -24,6 +24,7 @@ pub(crate) fn cmd_schedule_run(
     max_runtime_ms: u64,
     max_missed_per_schedule: usize,
     tools_cdylib: Option<&Path>,
+    for_tests: bool,
 ) -> Result<u8> {
     use corvid_driver::compile_program_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
@@ -105,7 +106,7 @@ pub(crate) fn cmd_schedule_run(
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    let job_executor = runtime.block_on(super::jobs::job_worker(ir, &source_text, source, queue.clone(), tools_cdylib, "corvid schedule run"))?;
+    let job_executor = runtime.block_on(super::jobs::job_worker(ir, &source_text, source, queue.clone(), tools_cdylib, "corvid schedule run", for_tests))?;
 
     println!("corvid schedule run");
     println!("state: {}", state.display());

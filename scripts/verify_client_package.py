@@ -40,6 +40,29 @@ try {
 } catch (error) {
   console.log(error instanceof CorvidError ? `refused ${error.status}` : `other ${error}`);
 }
+
+// Calls written by hand read a returned error the same way. Node has no
+// XMLHttpRequest, so this one answers each upload with a 422.
+globalThis.XMLHttpRequest = class {
+  status = 422;
+  responseText = JSON.stringify({ tag: "err", err: "Not a list." });
+  upload = {};
+  onload = () => {};
+  open() {}
+  setRequestHeader() {}
+  send() { this.onload(); }
+} as unknown as typeof XMLHttpRequest;
+type Imported = { ok: number } | { err: string };
+const byHand = new CorvidClient({ baseUrl: "http://127.0.0.1:9" });
+const file = new File(["Acme"], "list.txt", { type: "text/plain" });
+const show = (answer: Imported) => ("err" in answer ? `returned ${answer.err}` : "ok");
+const refused = (error: unknown) => (error instanceof CorvidError ? `refused ${error.status}` : `other ${error}`);
+console.log(await byHand.upload<Imported>("/lists", file, () => {}, undefined, 422).then(show, refused));
+console.log(await byHand.upload<Imported>("/lists", file, () => {}).then(show, refused));
+statuses.push(409, 409, 404);
+console.log(await byHand.request<Imported>("POST", "/lists", {}, undefined, 409).then(show, refused));
+console.log(await byHand.request<Imported>("POST", "/lists", {}).then(show, refused));
+console.log(await byHand.request<Imported>("POST", "/lists", {}, undefined, [404, 422]).then(show, refused));
 """
 
 
@@ -118,7 +141,8 @@ def main() -> None:
         api = project / "client/api.js"
         api.write_text(api.read_text(encoding="utf-8").replace('"./types"', '"./types.js"'), encoding="utf-8")
         text = run([node, "main.js"], project)
-        if text.splitlines() != ["returned No prices.", "refused 403"]:
+        by_hand = ["returned Not a list.", "refused 422", "returned No prices.", "refused 409", "returned No prices."]
+        if text.splitlines() != ["returned No prices.", "refused 403", *by_hand]:
             sys.exit(f"The installed client did not run as expected:\n{text}")
         print("The installed package runs in Node")
 

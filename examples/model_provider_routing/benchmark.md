@@ -12,6 +12,8 @@ Local smoke measurements should focus on:
 - `corvid eval examples/model_provider_routing/evals/model_provider_routing.cor`
 - `corvid replay` for each provider trace fixture
 
+`CORVID_TEST_MOCK_LLM` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../docs/book/15-testing.md#test-switches).
+
 The committed mock fixtures do not measure provider latency or quality. Real
 provider measurements should record model, provider, token counts, latency, and
 cost separately from CI fixtures so benchmark changes do not make CI

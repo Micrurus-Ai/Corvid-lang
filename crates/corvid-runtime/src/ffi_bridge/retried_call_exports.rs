@@ -118,7 +118,7 @@ pub(super) fn keep_when_asked(kept_ms: Option<u64>) {
     match store(kept_ms).and_then(|calls| calls.answer(&given.call.actor, &given.call.action, &given.call.key, &kept)) {
         Ok(()) => super::process_end::end_process(0),
         Err(problem) => {
-            eprintln!("corvid: an answer could not be kept for retries: {problem}");
+            say!("corvid: an answer could not be kept for retries: {problem}");
             super::process_end::end_process(1)
         }
     }

@@ -22,7 +22,7 @@ use corvid_types::Type;
 
 use crate::action_calls::{catalog, decode_json_input, decode_text_input, TextInputRefusal};
 
-pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Option<&str>, remote: Option<crate::act_remote::Remote<'_>>, flags: &[String]) -> Result<u8> {
+pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Option<&str>, remote: Option<crate::act_remote::Remote<'_>>, for_tests: bool, flags: &[String]) -> Result<u8> {
     let connector_mode = crate::run_cmd::parse_connector_mode(mode)?;
     let source = std::fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
     let config = load_corvid_config_for(file);
@@ -82,7 +82,10 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             }
             // Read keeping each number's text, so a refused number is
             // told as it was written.
-            let sent = corvid_public_json::sent_json::SentJson::read(text.as_bytes()).context("`--json` is not JSON")?;
+            // What is wrong is said once, in the words a server's answer
+            // says it in, after the name of what was given here.
+            let sent = corvid_public_json::sent_json::SentJson::read(text.as_bytes())
+                .map_err(|why| anyhow::anyhow!("`--json` is not JSON: {}", why.what()))?;
             match sent.reading(|value| decode_json_input(endpoint, value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None })) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
@@ -137,7 +140,13 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
         return crate::act_remote::call(&remote, &endpoint.path, &body, endpoint.durable, retries_header.as_deref());
     }
 
-    let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode)? else {
+    // Decided before the action runs: a stand-in for the model or a tool
+    // is honoured and said, and `CORVID_APPROVE_AUTO` only with
+    // `--for-tests`; without the flag the call refuses to start.
+    let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::developer_command("corvid act", for_tests))
+        .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
+    switches.say_line_once();
+    let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode, &switches)? else {
         return Ok(1);
     };
     runtime.emit_host_event("action", serde_json::json!({ "action": endpoint.name, "surface": "cli" }));

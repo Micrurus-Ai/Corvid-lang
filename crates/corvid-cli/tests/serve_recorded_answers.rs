@@ -58,7 +58,7 @@ fn serve(env: &[(&str, &str)]) -> Served {
 fn serve_project(dir: tempfile::TempDir, root: &Path, env: &[(&str, &str)]) -> Served {
     let banner = dir.path().join("banner.txt");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_corvid"));
-    cmd.arg("serve")
+    cmd.arg("serve").arg("--for-tests")
         .arg(root.join("src").join("main.cor"))
         .arg("--listen")
         .arg("127.0.0.1:0")

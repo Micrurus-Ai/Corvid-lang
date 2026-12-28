@@ -310,7 +310,7 @@ pub(super) fn answer(failure: RuntimeError) -> RuntimeError {
                 })
             };
             if let Err(error) = holding {
-                eprintln!("corvid: could not hold the request for approval `{approval_id}`: {error}");
+                say!("corvid: could not hold the request for approval `{approval_id}`: {error}");
             }
             // An action's call is recorded for its person as waiting.
             super::action_endpoint_exports::waits_for_approval(&approval_id);

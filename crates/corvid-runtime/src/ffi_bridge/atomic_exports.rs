@@ -132,7 +132,7 @@ pub(super) fn roll_back_left_open() {
 /// connection, never committed, kept nothing, so there is none to take.
 pub(super) fn take_left_open() -> Option<TableTransaction> {
     let transaction = OPEN.try_with(|open| open.borrow_mut().take()).ok().flatten()?;
-    eprintln!(
+    say!(
         "corvid: internal compiler error: the run ended inside an `atomic:` block on database `{}`; its writes were rolled back",
         transaction.database()
     );

@@ -59,7 +59,7 @@ text_decoder!(corvid_string_parse_uuid, corvid_text::parse_uuid);
 /// `Err` here is a compiler bug, not bad input: stop loudly.
 fn checked<T>(result: Result<T, String>) -> T {
     result.unwrap_or_else(|message| {
-        eprintln!("corvid: {message}");
+        say!("corvid: {message}");
         std::process::abort()
     })
 }

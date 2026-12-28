@@ -14,12 +14,14 @@ cargo run -q -p corvid-cli -- build
 cargo run -q -p corvid-cli -- run
 ```
 
+`CORVID_TEST_MOCK_LLM` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../docs/book/15-testing.md#test-switches).
+
 On macOS or Linux, use `export` instead of `set`.
 
 Expected output:
 
 ```text
-"provider-neutral local inference with deterministic replay."
+provider-neutral local inference with deterministic replay.
 ```
 
 ## What It Shows

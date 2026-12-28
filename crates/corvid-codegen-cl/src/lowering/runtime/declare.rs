@@ -60,7 +60,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let list_reverse = declare("corvid_list_reverse", 1, false)?;
     let list_sort = declare("corvid_list_sort", 2, false)?;
     let list_new = declare("corvid_list_new", 2, true)?;
-    let list_bounds_error = declare("corvid_list_bounds_error", 2, false)?;
+    let list_bounds_error = declare("corvid_list_bounds_error", 3, false)?;
     let list_append = declare("corvid_list_append", 2, false)?;
     let map_new = declare("corvid_ordered_map_new_keyed", 3, true)?;
     let map_set = declare("corvid_ordered_map_set", 3, false)?;
@@ -765,8 +765,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function("corvid_float_to_int_failed", Linkage::Import, &float_to_int_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_float_to_int_failed: {e}"), Span::new(0, 0)))?;
     // A tree of `Float` arithmetic whose one test failed: the tree as a
-    // program, its leaves, and how many there are.
+    // program, its leaves, how many there are, and each operation's place.
     let mut float_tree_sig = module.make_signature();
+    float_tree_sig.params.push(AbiParam::new(I64));
     float_tree_sig.params.push(AbiParam::new(I64));
     float_tree_sig.params.push(AbiParam::new(I64));
     float_tree_sig.params.push(AbiParam::new(I64));
@@ -1390,6 +1391,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         tables: Default::default(),
         tables_run_here: false,
         forms: super::form_funcs::declare_form_funcs(module)?,
+        refinements: super::refinement_funcs::declare_refinement_funcs(module)?,
         json_encode_typed: json_encode_typed_id,
         json_encode_shown_to_a_model,
         json_encode_tool_argument,

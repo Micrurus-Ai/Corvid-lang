@@ -240,10 +240,10 @@ impl<'a> Deciding<'a> {
             } else if let Some(spent) = line.strip_prefix(SPENT_LINE) {
                 match serde_json::from_str(spent) {
                     Ok(spent) => *self.spent.lock().unwrap() = Some(spent),
-                    Err(error) => eprintln!("corvid: what the approved run spent does not read ({error}): {spent}"),
+                    Err(error) => say!("corvid: what the approved run spent does not read ({error}): {spent}"),
                 }
             } else if ![RUN_LINE, ANSWER_LINE, RETURNED_ERROR_LINE, ACTIVITY_LINE].iter().any(|said| line.starts_with(said)) {
-                eprintln!("{line}");
+                say!("{line}");
             }
         }
         Ok((output.status, stdout, grants))
@@ -408,7 +408,7 @@ impl DecisionServer for Deciding<'_> {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::reviewed(&store, id, reviewer, approved, now_ms()).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
@@ -416,7 +416,7 @@ impl DecisionServer for Deciding<'_> {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::waits_for_next_step(&store, id, next_id).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
@@ -424,7 +424,7 @@ impl DecisionServer for Deciding<'_> {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::ran_after_approval(&store, id, ran, now_ms()).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
@@ -433,12 +433,12 @@ impl DecisionServer for Deciding<'_> {
         if let Err(error) = super::action_endpoint_exports::activity_store()
             .and_then(|store| crate::approval_activity::charge_run(&store, id, &spent).map_err(|error| error.to_string()))
         {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     }
 
     fn log_internal(&self, route: &str, code: &str, cause: &str) {
-        eprintln!("corvid: {route} failed ({code}): {cause}");
+        say!("corvid: {route} failed ({code}): {cause}");
     }
 }
 

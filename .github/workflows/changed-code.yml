@@ -71,6 +71,9 @@ on:
       touched:
         description: "The packages whose files a pull request changes, separated by spaces; empty when it is not a pull request"
         value: ${{ jobs.decide.outputs.touched }}
+      draft:
+        description: "'true' when code is 'false' because the pull request is a draft, so a skipped job can say why; otherwise 'false'"
+        value: ${{ jobs.decide.outputs.draft }}
 
 # No permissions block here: a called workflow may not ask for more than its
 # caller has, and listing a public pull request's files needs nothing more.
@@ -85,6 +88,7 @@ jobs:
       long_checks: ${{ steps.decide.outputs.long_checks }}
       full_suite: ${{ steps.decide.outputs.full_suite }}
       touched: ${{ steps.decide.outputs.touched }}
+      draft: ${{ steps.decide.outputs.draft }}
     steps:
       - id: decide
         env:
@@ -99,6 +103,7 @@ jobs:
           long_checks=true
           full_suite=true
           touched=
+          draft=false
           # A pull request labelled full-ci runs the long checks too: with
           # no merge queue to run them before main, the label is what
           # tests a pull request in full before it lands.
@@ -108,6 +113,7 @@ jobs:
           if [ "$EVENT" = "pull_request" ] && [ "$DRAFT" = "true" ]; then
             echo "a draft: the code jobs wait until it is marked ready"
             code=false
+            draft=true
           elif [ "$EVENT" = "pull_request" ] && [ -n "$PULL_REQUEST" ]; then
             if files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files" --jq '.[] | .filename, (.previous_filename // empty)'); then
               count=$(printf '%s\n' "$files" | grep -c . || true)
@@ -145,6 +151,7 @@ jobs:
           echo "code=$code dependencies=$dependencies long_checks=$long_checks full_suite=$full_suite touched=$touched"
           echo "full_suite=$full_suite" >> "$GITHUB_OUTPUT"
           echo "touched=$touched" >> "$GITHUB_OUTPUT"
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
           echo "code=$code" >> "$GITHUB_OUTPUT"
           echo "dependencies=$dependencies" >> "$GITHUB_OUTPUT"
           echo "long_checks=$long_checks" >> "$GITHUB_OUTPUT"
