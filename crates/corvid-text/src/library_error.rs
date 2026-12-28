@@ -80,10 +80,17 @@ pub fn address_passwords_replaced(text: &str) -> Option<String> {
     }
 }
 
-/// The credentials the addresses in `text` hold: each password, and the
-/// value of each query parameter `is_secret_name` says holds one. Each is
-/// given as written and, where that differs, decoded, since a library
-/// may print either.
+/// The credentials the addresses in `text` hold, to be replaced wherever
+/// they appear: each password, and the value of each query parameter
+/// `is_secret_name` says holds one. Each is given as written and, where
+/// that differs, decoded, since a library may print either.
+///
+/// A password that is also written elsewhere in its own address, as the
+/// user name, the scheme, the host or part of the path
+/// (`postgres://postgres:postgres@localhost/app`), is left out: it is
+/// public in the address itself, and replacing it wherever it appears
+/// would replace those words in every message. Inside an address it is
+/// still replaced, by its position ([`address_passwords_replaced`]).
 pub fn address_credentials(text: &str, is_secret_name: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut found = Vec::new();
     let mut keep = |written: &str| {
@@ -98,8 +105,11 @@ pub fn address_credentials(text: &str, is_secret_name: &dyn Fn(&str) -> bool) ->
         }
     };
     for address in addresses(text) {
-        if let Some((_, password)) = address.userinfo.and_then(|userinfo| userinfo.split_once(':')) {
-            keep(password);
+        if let Some((user, password)) = address.userinfo.and_then(|userinfo| userinfo.split_once(':')) {
+            let written_elsewhere = [address.scheme_and_slashes, user, address.host, address.path].iter().any(|part| part.contains(password));
+            if !written_elsewhere {
+                keep(password);
+            }
         }
         for pair in address.query.unwrap_or("").split('&') {
             if let Some((name, value)) = pair.split_once('=') {
@@ -265,5 +275,7 @@ mod tests {
         let found = address_credentials(&written, &|name| name == "api_key");
         assert_eq!(found, ["fake%2Dpassword", "fake-password", KEY]);
         assert!(address_credentials("https://example.com/x?page=2", &|_| false).is_empty());
+        // A password that is the address's own user name is not one to replace everywhere.
+        assert!(address_credentials("postgres://postgres:postgres@localhost:5432/app", &|_| false).is_empty());
     }
 }

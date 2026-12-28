@@ -35,7 +35,7 @@ This is the rule. It needs no naming convention, and it cannot be wrong about wh
 In `scheme://user:password@host/path?query`, the password is the part between the first `:` after `//` and the last `@` before the first `/`. That is how every library reads it, so the runtime can find it with no list of names.
 
 - **In a record** (a trace event, a stopped job's record, a failure's message shown to a fallback), the password of any address is replaced and everything else stays: `postgres://app:<redacted>@db/orders?sslmode=require`. This holds for an address the runtime has never seen.
-- **In the environment**, the password of every address-shaped value is noted when a trace opens, so it is also replaced where it appears on its own, outside the address.
+- **In the environment**, the password of every address-shaped value is noted when a trace opens, so it is also replaced where it appears on its own, outside the address. One exception: a password that is also written elsewhere in its own address, as in `postgres://postgres:postgres@localhost/app`, is not noted on its own. It is public in the address itself, and replacing the word everywhere would replace `postgres` in every message. Inside an address it is still replaced, by its position.
 
 ### 3. One function makes the text of a library's error
 

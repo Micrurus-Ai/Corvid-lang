@@ -85,7 +85,9 @@ replaces:
    `postgres://app:<redacted>@db.internal/orders`. The host, the port and
    the path stay, because they say which server was called. This holds
    for any address in the text, and for every address-shaped value in
-   the environment.
+   the environment. A password that is also written elsewhere in its
+   own address (`postgres://postgres:postgres@localhost/app`) is replaced
+   inside the address only, not as a word wherever it appears.
 3. **As a net under those two**, the value of an environment variable
    whose name is, or ends in, `KEY`, `TOKEN`, `SECRET` or `PASSWORD`
    (`OPENAI_API_KEY`, `DB_PASSWORD`), and the value of a query parameter
