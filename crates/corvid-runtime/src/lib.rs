@@ -198,6 +198,11 @@ pub mod held_upload;
 pub mod kept_uploads;
 pub mod known_secrets;
 pub mod upload_reading;
+pub mod process_end;
+/// The text of [`process_end`], which `corvid build` writes into the server
+/// it generates, so a built server says how a stopped handler ended in the
+/// words `corvid run` uses.
+pub const PROCESS_END_SOURCE: &str = include_str!("process_end.rs");
 pub mod process_lock;
 /// The text of [`process_lock`], which `corvid build` writes into the
 /// server it generates, so a built server holds its start by the runtime's
