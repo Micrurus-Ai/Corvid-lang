@@ -15,6 +15,7 @@ mod currency;
 mod error;
 mod format;
 mod locale;
+mod money_separators;
 
 pub use currency::Currency;
 pub use error::CurrencyError;

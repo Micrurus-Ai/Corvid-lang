@@ -15,3 +15,7 @@ icu_locale = "2.4"
 icu_locale_core = "2.4"
 icu_provider = "2.4"
 fixed_decimal = "0.7"
+# Read only by `money_separators`, which fills a gap in the pinned
+# `icu_experimental` and goes when a release closes it.
+icu_decimal = { version = "~2.4.0", features = ["alloc"] }
+zerovec = "0.11"

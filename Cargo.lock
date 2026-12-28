@@ -1217,10 +1217,12 @@ version = "0.2.7-beta.2"
 dependencies = [
  "corvid-decimal",
  "fixed_decimal",
+ "icu_decimal",
  "icu_experimental",
  "icu_locale",
  "icu_locale_core",
  "icu_provider",
+ "zerovec",
 ]
 
 [[package]]
@@ -3419,6 +3421,7 @@ dependencies = [
  "icu_pattern",
  "icu_plurals",
  "icu_provider",
+ "serde",
  "writeable",
  "zerovec",
 ]
