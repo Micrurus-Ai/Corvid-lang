@@ -12,7 +12,10 @@ class CorvidHTTPError(Exception):
     def __init__(self, status: int, body: Any) -> None:
         self.status = status
         self.body = body
-        super().__init__(f"HTTP {status}")
+        # The server's own words, so an exception nobody caught says why.
+        said = body if isinstance(body, dict) else {}
+        why = [text for text in (said.get("error"), said.get("detail")) if isinstance(text, str) and text]
+        super().__init__(": ".join([f"HTTP {status}", *why]))
 
 
 @dataclass
@@ -74,14 +77,47 @@ def _chunks(response: Any, item_type: str) -> _Iterator[Any]:
         raise WireError("Stream closed before completion")
 
 
+def _grant_token(base_url: str, grant: str) -> tuple[str, bool]:
+    """The grant's token, and whether it stays on this machine.
+
+    The token is a credential, so it goes over https, or over http only to
+    this machine, as `corvid act --server` sends it. No message repeats it.
+    """
+    token = grant.strip()
+    if not token or not token.isascii() or not token.isprintable() or " " in token:
+        raise ValueError("grant must be the token a grant was made with, and it is empty or not a token")
+    address = _url.urlsplit(base_url)
+    local = address.hostname in ("localhost", "127.0.0.1", "::1")
+    if address.scheme != "https" and not (address.scheme == "http" and local):
+        raise ValueError("A grant is sent only to an https:// address, or to this machine over http://, "
+                         "so that nobody on the network can read it")
+    return token, address.scheme == "http"
+
+
 class CorvidClient:
-    """Call the routes and actions at one server using an existing session."""
+    """Call the routes and actions at one server.
+
+    Give `session` and `csrf` to act as a signed-in person, with everything
+    they may do. Give `grant`, the token a person's grant was made with, to
+    call only the actions that grant allows. A grant covers actions: a route
+    is called without it, as someone who is not signed in.
+    """
 
     def __init__(self, base_url: str, *, session: Optional[str] = None,
-                 csrf: Optional[str] = None, timeout: Optional[float] = None) -> None:
+                 csrf: Optional[str] = None, timeout: Optional[float] = None,
+                 grant: Optional[str] = None) -> None:
         self._base = base_url.rstrip("/")
         self._timeout = timeout
-        self._opener = _http.build_opener(_NoRedirect())
+        self._grant: Optional[str] = None
+        handlers: list[_http.BaseHandler] = [_NoRedirect()]
+        if grant is not None:
+            if session is not None or csrf is not None:
+                raise ValueError("Give a grant, or a session and its csrf, not both")
+            self._grant, on_this_machine = _grant_token(base_url, grant)
+            if on_this_machine:
+                # Never through a proxy, which would read it.
+                handlers.append(_http.ProxyHandler({}))
+        self._opener = _http.build_opener(*handlers)
         # A program reading a route is fetching, as a page's script does,
         # so it says so the way a browser's fetch does: an html route then
         # answers its part as written, not finished into a whole page.
@@ -96,6 +132,8 @@ class CorvidClient:
               body: Any = None, media: Optional[str] = None, reply: Optional[str] = None,
               returned_error_status: Union[int, tuple[int, ...], None] = None) -> Any:
         headers = self._headers.copy()
+        if self._grant and path.startswith("/actions/"):
+            headers["Authorization"] = "Bearer " + self._grant
         if query:
             path += "?" + query
         if media:
