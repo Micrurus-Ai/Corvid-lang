@@ -2,7 +2,7 @@
 
 **What.** Slice 3 of [the two servers send the same headers](../docs/proposals/the-two-servers-send-the-same-headers.md), `corvid serve`'s half of readiness 671. It is stacked on the built server's half (#1492).
 
-**State when this entry was written:** the unit tests, the header comparison's rows and six both-servers tests pass. The header test file's own last run failed on one assertion of the test's, since corrected and not yet rerun; the wider serve tests and the workspace check have not run, because the build machine's disk fell under the limit the sessions share. See "Not tested".
+**State:** every test below ran. The ones this machine could not run, for lack of disk, ran on CI (run 52202751605 on commit 07ea500f7, every job passed).
 
 **How, on `corvid serve`.**
 - `serve_cmd/answer_headers.rs` holds no rule. A middleware reads whether the request carries a sign-in (`answer_headers::carries_sign_in`, with the session cookie's name from `route_policy::SESSION_COOKIE`) and whether the answer is a fixed file, asks `answer_headers::is_private`, and sets `answer_headers::PRIVATE` unless the answer already carries a `Cache-Control`. It marks the answer for the compression layer.
@@ -39,9 +39,15 @@
   - `native_routes` `a_routes_form_sent_for_approval_is_shown_a_page_by_both_servers`, with its stopgap lines removed: 1 passed.
 - `the_two_servers_send_the_same_headers.rs`, with the change: 3 failed, all three at one assertion of the test's own. It read the first `vary` header of a page, which is the page's own (`Sec-Fetch-Dest, HX-Request`), where the page carries `accept-encoding` in a second. In `the_two_servers_send_the_same_headers` that assertion comes after the comparison of all 19 rows, which passed: the two servers sent the same headers for every row. The assertion is corrected.
 
+## Ran on CI, not on this machine
+
+CI run 52202751605, on the commit with `main` merged in, every job passed:
+
+- `the_two_servers_send_the_same_headers.rs`, with the `vary` assertion corrected: `the_two_servers_send_the_same_headers` and `corvid_serve_decides_its_headers_by_the_shared_rule` passed (workspace tests, cli).
+- the rest of `corvid serve`'s tests, among them `serve_smoke`, the activity, approvals, actions, failure-page, media, held-request and stream tests, so a stream and the live socket pass through the compression layer;
+- the both-servers tests again after the merge, the built-programs and native shards, and `cargo check --workspace`.
+
 ## Not tested
 
-- `the_two_servers_send_the_same_headers.rs` after the assertion was corrected. It has not been seen to pass.
-- `serve_smoke`, the activity, approvals, actions, failure-page, media, held-request and stream tests of `corvid serve`. A stream through the compression layer and the live socket through it are therefore not checked.
-- `cargo check --workspace --tests`.
 - A browser, and a server behind a real proxy.
+- Windows and macOS beyond what CI's platform jobs run.
