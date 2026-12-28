@@ -128,7 +128,6 @@ fn corvid_differences() -> BTreeMap<(String, String, String), String> {
 }
 
 #[test]
-#[ignore = "held from the commit that brings Corvid's own formatter: today's differs in 25,055 places"]
 fn every_locale_writes_every_currency_as_the_reference_does() {
     let actual = corvid_differences();
     let listed_file = std::fs::read_to_string(DIFFERENCES_PATH).expect("the list of differences is beside the reference");
@@ -186,4 +185,63 @@ fn every_locale_writes_every_currency_as_the_reference_does() {
         refused,
         wrong.iter().take(60).cloned().collect::<Vec<_>>().join("\n")
     );
+}
+
+/// What the reference does not hold is known, by name. ICU4C has no data
+/// for six languages CLDR has, and for Chinese in Latin script; the
+/// reference's header names the tags it left out for that. Corvid writes
+/// the six from CLDR's data by the rules every other locale is held to, and
+/// `docs/reference/decimal.md` says no second implementation checks them.
+/// If this list changes, that page changes with it.
+#[test]
+fn the_locales_the_reference_cannot_hold_are_the_ones_named() {
+    let left_out = REFERENCE
+        .lines()
+        .find_map(|line| line.strip_prefix("# Locales ICU has no data for, left out: "))
+        .expect("the reference names the locales it left out")
+        .trim_end_matches('.');
+    let languages: BTreeSet<&str> = left_out.split(' ').map(|tag| tag.split('-').next().expect("a tag has a language")).collect();
+    assert_eq!(languages.into_iter().collect::<Vec<_>>(), ["ady", "cop", "kbd", "kek", "lld", "quc", "zh"], "{left_out}");
+    let hundred = Decimal::parse("1234.50").unwrap();
+    for tag in left_out.split(' ') {
+        let locale = Locale::parse(tag).unwrap_or_else(|error| panic!("{error}"));
+        format(&hundred, Currency::parse("USD").unwrap(), &locale).unwrap_or_else(|error| panic!("{tag}: {error}"));
+    }
+}
+
+/// What readiness item 679 was about. Each value is also in the reference;
+/// they are named here so the two locales with marks of their own for money
+/// are held even if the reference is regenerated or a line is listed.
+#[test]
+fn swiss_french_and_austrian_money_use_their_marks_for_money() {
+    let formatted = |amount: &str, code: &str, tag: &str| {
+        visible(&format(&Decimal::parse(amount).unwrap(), Currency::parse(code).unwrap(), &Locale::parse(tag).unwrap()).unwrap())
+    };
+    assert_eq!(formatted("1234567.50", "CHF", "fr-CH"), r"1'234'567.50\u{a0}CHF");
+    assert_eq!(formatted("-1234.50", "EUR", "fr-CH"), r"-1'234.50\u{a0}€");
+    assert_eq!(formatted("1234567.50", "EUR", "de-AT"), r"€\u{a0}1.234.567,50");
+    assert_eq!(formatted("-1234.50", "CHF", "de-AT"), r"-CHF\u{a0}1.234,50");
+    // A script that is the language's own changes nothing.
+    assert_eq!(formatted("1234.50", "CHF", "fr-Latn-CH"), formatted("1234.50", "CHF", "fr-CH"));
+    // Their neighbours have no marks of their own for money.
+    assert_eq!(formatted("1234567.50", "CHF", "de-CH"), r"CHF\u{a0}1'234'567.50");
+    assert_eq!(formatted("1234567.50", "EUR", "fr-FR"), r"1\u{202f}234\u{202f}567,50\u{a0}€");
+    assert_eq!(formatted("1234567.50", "EUR", "de-DE"), r"1.234.567,50\u{a0}€");
+}
+
+/// The table is what the generator writes, to the value: an amount the
+/// reference does not have is written by the same rules.
+#[test]
+fn amounts_the_reference_does_not_have_are_grouped_and_padded() {
+    let formatted = |amount: &str, code: &str, tag: &str| {
+        visible(&format(&Decimal::parse(amount).unwrap(), Currency::parse(code).unwrap(), &Locale::parse(tag).unwrap()).unwrap())
+    };
+    assert_eq!(formatted("0", "USD", "en-US"), "$0.00");
+    assert_eq!(formatted("999", "USD", "en-US"), "$999.00");
+    assert_eq!(formatted("1000", "USD", "en-US"), "$1,000.00");
+    assert_eq!(formatted("123456789012345678.9", "USD", "en-US"), "$123,456,789,012,345,678.90");
+    assert_eq!(formatted("123456789.5", "INR", "hi-IN"), "₹12,34,56,789.50");
+    assert_eq!(formatted("9999.5", "EUR", "es-ES"), r"9999,50\u{a0}€");
+    assert_eq!(formatted("10000.5", "EUR", "es-ES"), r"10.000,50\u{a0}€");
+    assert_eq!(formatted("-0.5", "USD", "en-US"), "-$0.50");
 }

@@ -57,12 +57,6 @@ ar-EG-u-nu-latn ar-SA-u-nu-arab bn-BD-u-nu-latn de-DE-u-nu-fullwide en-US-u-nu-a
 fa-IR-u-nu-latn hi-IN-u-nu-deva th-TH-u-nu-thai
 """.split()
 
-# Locales CLDR has data for and ICU4C does not carry, so the reference
-# cannot hold them. They are left out of the table, and Corvid refuses them,
-# until a reference can. tests/icu4c_reference.rs fails if this list and
-# the reference's own list of what it left out disagree.
-NOT_HELD_BY_THE_REFERENCE = {"ady", "cop", "kbd", "kek", "lld", "quc"}
-
 # Numbering systems CLDR's root gives marks of their own (`common/main/root.xml`
 # of the same release: `<symbols numberSystem="arab">` and `"arabext"` are
 # written out, where every other system is an alias of the Latin one).
@@ -405,8 +399,7 @@ def table(cldr, out):
         flag = "\tno-spacing" if not decimal_digits else "\town-marks" if name in ROOT_HAS_ITS_OWN_MARKS else ""
         out.write(f"system {name}\t{digits}{flag}\n")
 
-    out.write("unheld\t" + "\t".join(sorted(NOT_HELD_BY_THE_REFERENCE)) + "\n")
-    held = [tag for tag in cldr.locales() if subtags(tag)[0] not in NOT_HELD_BY_THE_REFERENCE]
+    held = cldr.locales()
     rows = set(held)
 
     # The row each name is, by its key. A locale CLDR gives a longer name

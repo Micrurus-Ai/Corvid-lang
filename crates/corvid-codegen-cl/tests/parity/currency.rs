@@ -23,6 +23,37 @@ agent main() -> String:
     assert_eq!(out, "$1,234.50|1.234,50\u{a0}€|1'234.50\u{a0}CHF|￥1,234|-$12.50|KWD\u{a0}1.250|€\u{a0}1.234,50");
 }
 
+/// One pair from each kind of text that was not what CLDR says before
+/// Corvid carried CLDR's money data itself. `corvid-currency` holds every
+/// pair to a reference; this holds that a built program writes the same.
+#[test]
+fn money_is_written_as_cldr_says_where_it_was_not() {
+    let out = assert_parity_text(
+        r#"
+agent main() -> String:
+    amount: Decimal = 1234567.5
+    whole: Decimal = 1234567
+    return amount.format_currency("USD", "it-IT") + "|" + whole.format_currency("JPY", "fr-FR") + "|" + amount.format_currency("EUR", "en-DE") + "|" + amount.format_currency("USD", "ta-IN") + "|" + amount.format_currency("NOK", "nb-NO") + "|" + amount.format_currency("CHF", "en-ZA") + "|" + amount.format_currency("USD", "ff") + "|" + amount.format_currency("PTE", "pt-PT")
+"#,
+    );
+    let parts: Vec<&str> = out.split('|').collect();
+    // A currency the locale has no symbol for is written by its code, set off by a space.
+    assert_eq!(parts[0], "1.234.567,50\u{a0}USD");
+    assert_eq!(parts[1], "1\u{202f}234\u{202f}567\u{a0}JPY");
+    // English in Europe writes the euro with a pattern of its own.
+    assert_eq!(parts[2], "€1,234,567.50");
+    // Tamil groups plain numbers the Indian way and money in threes.
+    assert_eq!(parts[3], "$\u{a0}1,234,567.50");
+    // Norwegian Bokmål was refused.
+    assert_eq!(parts[4], "1\u{a0}234\u{a0}567,50\u{a0}kr");
+    // A symbol made of letters is set off from the digits.
+    assert_eq!(parts[5], "CHF\u{a0}1\u{a0}234\u{a0}567,50");
+    // Fulah was written as the root locale writes.
+    assert_eq!(parts[6], "1\u{a0}234\u{a0}567,50\u{a0}US$");
+    // The escudo's decimal mark is `$`, and its symbol cannot be seen.
+    assert_eq!(parts[7], "1,234,567$50\u{a0}\u{200b}");
+}
+
 #[test]
 fn run_time_currencies_and_locales_parse_and_compare() {
     let out = assert_parity_text(
