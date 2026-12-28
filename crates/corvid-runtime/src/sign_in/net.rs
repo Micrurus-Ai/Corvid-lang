@@ -26,7 +26,7 @@ impl HttpProviderGateway {
             .blocking_client_builder()
             .user_agent("corvid-serve")
             .build()
-            .map_err(|e| format!("failed to build http client: {e}"))?;
+            .map_err(|e| format!("failed to build http client: {}", crate::library_error::message(&e)))?;
         Ok(Self { client })
     }
 }
@@ -53,7 +53,7 @@ impl ProviderGateway for HttpProviderGateway {
             .header(reqwest::header::ACCEPT, "application/json")
             .form(&form)
             .send()
-            .map_err(|e| format!("token exchange request failed: {e}"))?;
+            .map_err(|e| format!("token exchange request failed: {}", crate::library_error::message(&e)))?;
         if !response.status().is_success() {
             return Err(format!(
                 "token endpoint returned status {}",
@@ -62,7 +62,7 @@ impl ProviderGateway for HttpProviderGateway {
         }
         let body: serde_json::Value = response
             .json()
-            .map_err(|e| format!("token endpoint returned a non-JSON body: {e}"))?;
+            .map_err(|e| format!("token endpoint returned a non-JSON body: {}", crate::library_error::message(&e)))?;
         let access_token = body
             .get("access_token")
             .and_then(|v| v.as_str())
@@ -92,7 +92,7 @@ impl ProviderGateway for HttpProviderGateway {
             .header(reqwest::header::ACCEPT, "application/json")
             .form(&form)
             .send()
-            .map_err(|e| RefreshFailure::Unavailable(format!("token refresh request failed: {e}")))?;
+            .map_err(|e| RefreshFailure::Unavailable(format!("token refresh request failed: {}", crate::library_error::message(&e))))?;
         let status = response.status().as_u16();
         if matches!(status, 400 | 401) {
             return Err(RefreshFailure::Refused(format!("the token endpoint refused the refresh (status {status})")));
@@ -102,7 +102,7 @@ impl ProviderGateway for HttpProviderGateway {
         }
         let body: serde_json::Value = response
             .json()
-            .map_err(|e| RefreshFailure::Unavailable(format!("the token endpoint returned a non-JSON body: {e}")))?;
+            .map_err(|e| RefreshFailure::Unavailable(format!("the token endpoint returned a non-JSON body: {}", crate::library_error::message(&e))))?;
         // GitHub answers a refused refresh with 200 and an `error` field.
         if let Some(error) = body.get("error").and_then(|v| v.as_str()) {
             return Err(RefreshFailure::Refused(format!("the token endpoint refused the refresh: {error}")));
@@ -125,7 +125,7 @@ impl ProviderGateway for HttpProviderGateway {
             .bearer_auth(access_token)
             .header(reqwest::header::ACCEPT, "application/json")
             .send()
-            .map_err(|e| format!("userinfo request failed: {e}"))?;
+            .map_err(|e| format!("userinfo request failed: {}", crate::library_error::message(&e)))?;
         if !response.status().is_success() {
             return Err(format!(
                 "userinfo endpoint returned status {}",
@@ -134,7 +134,7 @@ impl ProviderGateway for HttpProviderGateway {
         }
         response
             .json()
-            .map_err(|e| format!("userinfo endpoint returned a non-JSON body: {e}"))
+            .map_err(|e| format!("userinfo endpoint returned a non-JSON body: {}", crate::library_error::message(&e)))
     }
 }
 

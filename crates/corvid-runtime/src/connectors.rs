@@ -779,6 +779,8 @@ fn build_auth_header(
             let pass = resolve(password_secret)?;
             let encoded =
                 base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}"));
+            // The encoded pair is the credential as it is sent.
+            crate::known_secrets::note(&encoded);
             Ok(("authorization".to_string(), format!("Basic {encoded}")))
         }
         ConnectorAuthSpec::BearerArgument { param } => {

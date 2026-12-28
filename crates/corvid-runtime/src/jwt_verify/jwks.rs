@@ -79,7 +79,7 @@ impl ReqwestJwksFetcher {
             .user_agent("corvid-runtime/39K")
             .build()
             .map_err(|e| {
-                JwtVerifyError::JwksFetchFailed(format!("reqwest init: {e}"))
+                JwtVerifyError::JwksFetchFailed(format!("reqwest init: {}", crate::library_error::message(&e)))
             })?;
         Ok(Self {
             client,
@@ -115,7 +115,7 @@ impl JwksFetcher for ReqwestJwksFetcher {
             .client
             .get(jwks_url)
             .send()
-            .map_err(|e| JwtVerifyError::JwksFetchFailed(format!("{e}")))?;
+            .map_err(|e| JwtVerifyError::JwksFetchFailed(crate::library_error::message(&e)))?;
         if !resp.status().is_success() {
             return Err(JwtVerifyError::JwksFetchFailed(format!(
                 "JWKS endpoint returned HTTP {}",
@@ -124,7 +124,7 @@ impl JwksFetcher for ReqwestJwksFetcher {
         }
         let keys: JsonWebKeySet = resp
             .json()
-            .map_err(|e| JwtVerifyError::JwksFetchFailed(format!("decode: {e}")))?;
+            .map_err(|e| JwtVerifyError::JwksFetchFailed(format!("decode: {}", crate::library_error::message(&e))))?;
         let mut cache = self.cache.lock().unwrap();
         cache.insert(
             jwks_url.to_string(),

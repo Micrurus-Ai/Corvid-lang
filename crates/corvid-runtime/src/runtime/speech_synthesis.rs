@@ -171,7 +171,7 @@ impl Speaker for OpenAiSpeaker {
                 .await
                 .map_err(|error| crate::http_trust::refused_or(error, "POST", |error| format!("the request to the provider failed: {error}")))?;
             let status = response.status();
-            let body = response.bytes().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::http_redact::redacted(error)))?;
+            let body = response.bytes().await.map_err(|error| format!("reading the provider's answer failed: {}", crate::library_error::message(&error)))?;
             if !status.is_success() {
                 return Err(format!("the provider answered HTTP {status}: {}", String::from_utf8_lossy(&body)));
             }

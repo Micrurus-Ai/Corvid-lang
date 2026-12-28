@@ -197,6 +197,12 @@ Adversarial test:
 seeds `"Bearer sk-live-123 for 123-45-6789"` into a span and
 asserts the SSN does not appear in the redacted JSON.
 
+A run's trace file has its own rule, applied to every event before it is
+written: every secret the program read, the password inside any address,
+and the value of an environment variable named like a secret are replaced
+with `<redacted>`. [What a trace, a record and an error replace](../reference/stdlib/secrets.md#what-a-trace-a-record-and-an-error-replace)
+lists each case and what the runtime cannot know.
+
 A source-level `obs.log.info({...})` API, letting agent code emit its
 own structured logs with the redaction policy applied, comes later.
 Today a run's authoritative record is its trace.

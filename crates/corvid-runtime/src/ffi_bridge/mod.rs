@@ -48,6 +48,8 @@ mod equality;
 mod list_sort;
 mod number_text;
 mod number_method_exports;
+mod stop_place;
+pub use stop_place::{stop_place_record, STOP_PLACE_HEADER_BYTES};
 mod rule_check_exports;
 pub(crate) mod outage;
 mod durable_job;

@@ -145,6 +145,40 @@ pub(super) fn lower_runtime_call(
     })
 }
 
+/// The lines that show where `span` is written, as the interpreter shows
+/// it (`ProgramSources::place_of`), or `None` when the compiler has no
+/// sources or the agent is one the compiler made, whose spans belong to
+/// another.
+fn place_text(runtime: &RuntimeFuncs, span: Span) -> Option<String> {
+    runtime.sources.as_ref().zip(runtime.current_agent.get()).and_then(|(sources, agent)| {
+        sources.place_of(runtime.agent_modules.get(&agent).map(|path| path.as_path()), span)
+    })
+}
+
+/// The address of the record a run-time error at `span` stops with
+/// (`corvid_runtime::ffi_bridge::stop_place_record`): the line of the
+/// root file, or 0 when the agent is not in the root file, then the lines
+/// [`place_text`] gives. 0 when there is no place to show.
+pub(super) fn emit_stop_place(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let Some(shown) = place_text(runtime, span) else {
+        return Ok(builder.ins().iconst(I64, 0));
+    };
+    let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, span.start) } else { 0 };
+    let record = corvid_runtime::ffi_bridge::stop_place_record(i64::from(line), &shown);
+    let error = |e: cranelift_module::ModuleError| CodegenError::cranelift(e.to_string(), span);
+    let mut data = DataDescription::new();
+    data.define(record.into_boxed_slice());
+    let id = module.declare_anonymous_data(false, false).map_err(error)?;
+    module.define_data(id, &data).map_err(error)?;
+    let global = module.declare_data_in_func(id, builder.func);
+    Ok(builder.ins().symbol_value(I64, global))
+}
+
 /// The lines that show where the call at `span` is written, as static text
 /// in the binary, and their length: the interpreter's lines for the same
 /// call (`ProgramSources::place_of`), so a failure nothing catches reads
@@ -156,10 +190,7 @@ pub(super) fn emit_call_place(
     runtime: &RuntimeFuncs,
     span: Span,
 ) -> Result<(ClValue, ClValue), CodegenError> {
-    let place = runtime.sources.as_ref().zip(runtime.current_agent.get()).and_then(|(sources, agent)| {
-        sources.place_of(runtime.agent_modules.get(&agent).map(|path| path.as_path()), span)
-    });
-    let Some(place) = place else {
+    let Some(place) = place_text(runtime, span) else {
         let null = builder.ins().iconst(I64, 0);
         return Ok((null, null));
     };

@@ -31,15 +31,19 @@ const MIGRATION_LOCK: i64 = 0x636f_7276_6964; // "corvid"
 pub(crate) fn connect(url: &str, engine: TableEngine) -> Result<Client> {
     let TableEngine::Postgres { tls, .. } = engine else { bail!("not a Postgres database") };
     let config = postgres::Config::from(corvid_runtime::tables::connection_config(url, tls).map_err(|e| anyhow::anyhow!("{e}"))?);
-    let client = if tls {
-        config.connect(VerifiedTls::new().map_err(|e| anyhow::anyhow!("{e}"))?)
+    if tls {
+        config.connect(VerifiedTls::new().map_err(|e| anyhow::anyhow!("{e}"))?).map_err(|e| connect_failed(e, tls))
     } else {
-        config.connect(postgres::NoTls)
-    };
-    client.map_err(|e| {
-        let hint = if tls { "; the `database` block says `tls: required`, so the server's certificate must verify" } else { "" };
-        anyhow::anyhow!("cannot connect to the Postgres database: {e}{hint}")
-    })
+        config.connect(postgres::NoTls).map_err(|e| connect_failed(e, tls))
+    }
+}
+
+/// What a person reads when the database cannot be reached. The driver's
+/// error is made into text by the one function that does it, so an
+/// address in it never shows a password.
+fn connect_failed(error: postgres::Error, tls: bool) -> anyhow::Error {
+    let hint = if tls { "; the `database` block says `tls: required`, so the server's certificate must verify" } else { "" };
+    anyhow::anyhow!("cannot connect to the Postgres database: {}{hint}", corvid_runtime::library_error::message(&error))
 }
 
 /// `corvid migrate status` and `up` against a Postgres database. Once

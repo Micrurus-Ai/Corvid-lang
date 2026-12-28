@@ -152,6 +152,10 @@ pub(crate) fn cmd_jobs_run_one(
 /// - A job naming an action runs through the action path; every other
 ///   job runs its agent.
 ///
+/// - A test switch is honoured only by a worker started with
+///   `--for-tests` (`for_tests`); any other worker started with one set
+///   refuses to start.
+///
 /// `corvid schedule run` once built its own, with none of these.
 pub(crate) async fn job_worker(
     ir: corvid_ir::IrFile,
@@ -160,9 +164,17 @@ pub(crate) async fn job_worker(
     queue: std::sync::Arc<DurableQueueRuntime>,
     tools_cdylib: Option<&Path>,
     command: &str,
+    for_tests: bool,
 ) -> Result<corvid_runtime::worker_pool::JobExecutor> {
     use corvid_vm::{into_pool_executor, DefaultJobRuntimeExecutor, JobRuntimeExecutor};
     use std::sync::Arc;
+    // A worker is a production command, as `corvid serve` is: started with
+    // a test switch set and without `--for-tests`, it refuses here, before
+    // it runs a job on the interpreter or starts a built job program. With
+    // the flag it says which switches are on, once.
+    let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::worker(command, for_tests))
+        .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
+    switches.say_line_once();
     // The program's host tools, as `corvid serve` loads them (worker tools
     // WT-1); a declared tool nothing implements fails by name when called.
     let tools = crate::host_tools::worker_tools(source_path, &ir, tools_cdylib, command)?;
@@ -183,7 +195,7 @@ pub(crate) async fn job_worker(
     // the one step `corvid run` and `corvid serve` read it with.
     let builder = corvid_driver::apply_project_config(builder, source_path)?;
     let answers = corvid_driver::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
-    let runtime = corvid_driver::apply_model_wiring(builder, answers).build();
+    let runtime = corvid_driver::apply_model_wiring(builder, answers, &switches).build();
     // A `corvid.toml` whose model catalog cannot be read stops the worker,
     // naming it, as it stops `corvid run`.
     if let Some(error) = runtime.model_catalog_error() {
@@ -291,6 +303,7 @@ pub(crate) fn cmd_jobs_run(
     idle_poll_ms: u64,
     max_runtime_ms: u64,
     tools_cdylib: Option<&Path>,
+    for_tests: bool,
 ) -> Result<u8> {
     use corvid_driver::compile_to_ir_with_config_at_path;
     use corvid_runtime::worker_pool::WorkerPool;
@@ -330,7 +343,7 @@ pub(crate) fn cmd_jobs_run(
         .thread_stack_size(crate::CLI_STACK_BYTES)
         .enable_all()
         .build()?;
-    let job_executor = runtime.block_on(job_worker(ir, &source_text, source_path, queue.clone(), tools_cdylib, "corvid jobs run"))?;
+    let job_executor = runtime.block_on(job_worker(ir, &source_text, source_path, queue.clone(), tools_cdylib, "corvid jobs run", for_tests))?;
 
     let pool = WorkerPool::new(queue.clone(), workers)
         .with_executor(job_executor)

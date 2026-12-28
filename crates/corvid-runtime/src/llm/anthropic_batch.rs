@@ -37,9 +37,9 @@ impl AnthropicAdapter {
             .header("anthropic-version", ANTHROPIC_VERSION)
             .send()
             .await
-            .map_err(|e| failed(format!("{what}: HTTP send failed: {}", crate::http_redact::redacted(e))))?;
+            .map_err(|e| failed(format!("{what}: HTTP send failed: {}", crate::library_error::message(&e))))?;
         let status = response.status();
-        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {}", crate::http_redact::redacted(e))))?;
+        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {}", crate::library_error::message(&e))))?;
         if !status.is_success() {
             return Err(failed(format!("{what}: HTTP {status}: {body}")));
         }
@@ -53,10 +53,10 @@ impl AnthropicAdapter {
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", ANTHROPIC_VERSION)
             .build()
-            .map_err(|e| failed(format!("{what}: building the request failed: {}", crate::http_redact::redacted(e))))?;
-        let response = self.client.execute(request).await.map_err(|e| failed(format!("{what}: HTTP send failed: {}", crate::http_redact::redacted(e))))?;
+            .map_err(|e| failed(format!("{what}: building the request failed: {}", crate::library_error::message(&e))))?;
+        let response = self.client.execute(request).await.map_err(|e| failed(format!("{what}: HTTP send failed: {}", crate::library_error::message(&e))))?;
         let status = response.status();
-        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {}", crate::http_redact::redacted(e))))?;
+        let body = response.text().await.map_err(|e| failed(format!("{what}: reading the response failed: {}", crate::library_error::message(&e))))?;
         if super::batch::certainly_refused(status.as_u16()) {
             return Err(RuntimeError::BatchNotSubmitted { provider: "anthropic".into(), reason: format!("{what}: HTTP {status}: {body}") });
         }

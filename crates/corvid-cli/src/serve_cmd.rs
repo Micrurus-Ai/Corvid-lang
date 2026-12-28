@@ -117,6 +117,7 @@ pub(crate) fn cmd_serve(
     mode: Option<&str>,
     access_log: bool,
     dev_sign_in: bool,
+    for_tests: bool,
 ) -> Result<u8> {
     let connector_mode = crate::run_cmd::parse_connector_mode(mode)?;
     let source =
@@ -171,6 +172,20 @@ pub(crate) fn cmd_serve(
         }
         return Ok(1);
     }
+
+    // A test switch replaces the model, a tool or an approval with a
+    // stand-in. `corvid serve` is what a deployment runs, so it honours one
+    // only when started with `--for-tests`, and then says which, once.
+    // Started with one set and without the flag, it refuses by name: an
+    // operator who set it believes the server answers from a stand-in.
+    let switches = match corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::serve(for_tests)) {
+        Ok(switches) => switches,
+        Err(refusal) => {
+            eprintln!("error: {refusal}");
+            return Ok(corvid_driver::refused::REFUSED_STATUS);
+        }
+    };
+    switches.say_line_once();
 
     // Slice 52f: durable persistence is OPT-IN via an explicit data
     // directory (`CORVID_SERVE_DATA_DIR`). When set, the approval queue,
@@ -367,6 +382,7 @@ pub(crate) fn cmd_serve(
             .connector_calls(corvid_runtime::connectors::connector_calls_from_ir(&ir))
             .python_calls(corvid_runtime::python_calls::python_calls_from_ir(&ir)),
         answers,
+        &switches,
     )
     .build();
     if let Some(error) = runtime.model_catalog_error() {

@@ -3,6 +3,8 @@
 Real provider mode is opt-in. CI and normal development use deterministic mock
 tool responses through `CORVID_TEST_MOCK_TOOLS`.
 
+`CORVID_TEST_MOCK_TOOLS` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../book/15-testing.md#test-switches).
+
 ## Order Database
 
 Environment:

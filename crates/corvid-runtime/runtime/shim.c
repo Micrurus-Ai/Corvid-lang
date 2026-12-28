@@ -6,7 +6,7 @@
  * type). This file shrinks to:
  *
  *   - `corvid_sleep_ms`. The handler a failed arithmetic operation
- *     stops the program through, `corvid_runtime_fail(kind, line)`, is
+ *     stops the program through, `corvid_runtime_fail(kind, place)`, is
  *     in the Rust runtime (`ffi_bridge/outage.rs`), beside the table of
  *     causes a library uses too.
  *

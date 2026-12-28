@@ -273,7 +273,7 @@ impl<'ir> Interpreter<'ir> {
         // runtime's, which native code escalates through too (native
         // streamed prompts NS-5b).
         let continuation_rendered = corvid_runtime::Runtime::stream_continuation(&rendered, &partial);
-        let prompt_tokens = super::effect_compose::estimate_tokens(&continuation_rendered);
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&continuation_rendered), images_sent(arg_values));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -325,7 +325,7 @@ impl<'ir> Interpreter<'ir> {
             )
             .await
         } else if let Some(spec) = &prompt.rollout {
-            let prompt_tokens = super::effect_compose::estimate_tokens(&rendered);
+            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(arg_values));
             let completion_tokens = prompt
                 .max_tokens
                 .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -356,7 +356,7 @@ impl<'ir> Interpreter<'ir> {
             )
             .await
         } else if !prompt.progressive.is_empty() {
-            let prompt_tokens = super::effect_compose::estimate_tokens(&rendered);
+            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(arg_values));
             let completion_tokens = prompt
                 .max_tokens
                 .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -613,6 +613,12 @@ pub(crate) fn build_message_segments(
         history,
         turn,
     })
+}
+
+/// How many images a prompt's arguments send: what an estimate before the
+/// call counts at each candidate model's ceiling.
+fn images_sent(arg_values: &[Value]) -> u64 {
+    arg_values.iter().filter(|value| is_prompt_image(value)).count() as u64
 }
 
 fn is_prompt_image(value: &Value) -> bool {

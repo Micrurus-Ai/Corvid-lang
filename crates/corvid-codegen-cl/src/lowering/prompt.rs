@@ -509,8 +509,12 @@ pub(super) fn lower_prompt_call(
     {
         let capability = emit_string_const(builder, module, runtime, prompt.capability_required.as_deref().unwrap_or(""), span)?;
         let own_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
+        // Each candidate counts the prompt's images at its own ceiling, so
+        // the cheapest model is the cheapest for the whole request.
+        let image_count = prompt.params.iter().filter(|param| crate::prompt_support::is_prompt_image(&param.ty, &types)).count();
+        let images = builder.ins().iconst(I64, image_count as i64);
         let select = module.declare_func_in_func(runtime.prompt_select_by_requirements, builder.func);
-        let call = builder.ins().call(select, &[prompt_name_val, capability, required_output_format, rendered, own_max_tokens]);
+        let call = builder.ins().call(select, &[prompt_name_val, capability, required_output_format, rendered, own_max_tokens, images]);
         let selected = builder.inst_results(call)[0];
         super::expr::emit_outage_stop_unless_checked(builder, module, runtime, checked);
         Some(selected)

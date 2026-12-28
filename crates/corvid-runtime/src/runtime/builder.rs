@@ -140,21 +140,30 @@ impl RuntimeBuilder {
         self
     }
 
-    /// Register deterministic mock tool handlers from
-    /// `CORVID_TEST_MOCK_TOOLS`.
+    /// Register the tool stand-ins the run honours (`switches`, decided
+    /// by [`crate::test_switches::decide`]). This reads no test switch
+    /// from the environment itself.
     ///
-    /// The env var is a JSON object whose keys are tool names. Each value may
-    /// be either a single JSON response or an array of responses consumed in
-    /// FIFO order by that tool.
-    pub fn env_mock_tools_from_env(mut self) -> Self {
-        let Some(map) = std::env::var("CORVID_TEST_MOCK_TOOLS")
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&raw).ok())
-        else {
-            return self;
-        };
-
-        self.register_mock_tool_responses(map);
+    /// `CORVID_TEST_MOCK_TOOLS` is a JSON object whose keys are tool
+    /// names. Each value may be either a single JSON response or an array
+    /// of responses consumed in FIFO order by that tool. A value that is
+    /// not such an object replaces no tool, and standard error says so.
+    ///
+    /// `CORVID_TEST_MOCK_INT_TOOLS` is `name:value;name:value`: each named
+    /// tool returns its number whatever it is given.
+    pub fn tool_stand_ins(mut self, switches: &crate::test_switches::Honoured) -> Self {
+        if let Some(raw) = switches.tool_answers() {
+            match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw) {
+                Ok(map) => self.register_mock_tool_responses(map),
+                Err(_) => eprintln!(
+                    "corvid: `{}` is not a JSON object of tool names, so it replaces no tool",
+                    crate::test_switches::TOOL_ANSWERS
+                ),
+            }
+        }
+        for (name, number) in switches.tool_numbers() {
+            self.tools.register(name, move |_| async move { Ok(serde_json::json!(number)) });
+        }
         self
     }
 

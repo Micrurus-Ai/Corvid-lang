@@ -394,7 +394,7 @@ fn discover_oidc_provider(
         .blocking_client_builder()
         .user_agent("corvid-serve")
         .build()
-        .map_err(|e| format!("failed to build discovery client: {e}"))?;
+        .map_err(|e| format!("failed to build discovery client: {}", crate::library_error::message(&e)))?;
     let doc: serde_json::Value = client
         .get(&needs.discovery_url)
         .header(reqwest::header::ACCEPT, "application/json")
@@ -403,8 +403,8 @@ fn discover_oidc_provider(
         .and_then(|r| r.json())
         .map_err(|e| {
             format!(
-                "OIDC discovery failed for `{}` ({}): {e}",
-                needs.provider_name, needs.discovery_url
+                "OIDC discovery failed for `{}` ({}): {}",
+                needs.provider_name, crate::http_redact::printable_address(&needs.discovery_url), crate::library_error::message(&e)
             )
         })?;
     let field = |key: &str| -> Result<String, String> {

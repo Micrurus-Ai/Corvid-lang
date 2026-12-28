@@ -124,8 +124,9 @@ pub(in crate::lowering) const STREAM_NEXT_SYMBOL: &str = "corvid_stream_next";
 pub(in crate::lowering) const PROMPT_ROLLOUT_VARIANT_SYMBOL: &str = "corvid_prompt_rollout_variant";
 
 /// `corvid_prompt_select_by_requirements(prompt, capability,
-/// output_format, rendered, max_tokens) -> String`: the cheapest model
-/// that meets a prompt's requirements; the runtime records the selection.
+/// output_format, rendered, max_tokens, images) -> String`: the cheapest
+/// model that meets a prompt's requirements, each counting the prompt's
+/// images at its own ceiling; the runtime records the selection.
 pub(in crate::lowering) const PROMPT_SELECT_BY_REQUIREMENTS_SYMBOL: &str = "corvid_prompt_select_by_requirements";
 
 pub(in crate::lowering) const CITATION_CHECK_SYMBOL: &str =

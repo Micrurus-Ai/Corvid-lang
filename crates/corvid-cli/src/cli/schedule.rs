@@ -42,5 +42,14 @@ pub enum ScheduleCommand {
         /// without a flag.
         #[arg(long, value_name = "PATH")]
         with_tools_cdylib: Option<PathBuf>,
+        /// Start this worker for a test. It then honours the test
+        /// switches set in its environment (`CORVID_TEST_MOCK_LLM`,
+        /// `CORVID_TEST_MOCK_TOOLS`, `CORVID_TEST_MOCK_INT_TOOLS`,
+        /// `CORVID_APPROVE_AUTO`) and says which on standard error as it
+        /// starts. Without this flag, a worker started with one of them
+        /// set refuses to start and names it. A job's approvals are
+        /// refused either way. Not for production.
+        #[arg(long)]
+        for_tests: bool,
     },
 }
