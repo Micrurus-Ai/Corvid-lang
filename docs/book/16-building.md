@@ -31,7 +31,7 @@ program. `corvid build` prints the paths it writes.
 |---|---|---|
 | Native executable (the default) | `corvid build src/main.cor` | `target/bin/main` (`main.exe` on Windows) |
 | WebAssembly | `corvid build src/main.cor --target wasm` | `target/wasm/main.wasm`, JavaScript loader, TypeScript declarations and a manifest |
-| A server that runs the program's routes and actions | `corvid build src/main.cor --target server` | `target/server/main_server` (`main_server.exe` on Windows), and the route runner it starts, under `target/bin/` |
+| A server that runs the program's routes and actions | `corvid build src/main.cor --target server` | `target/server/main_server` (`main_server.exe` on Windows), and the route runner it starts, `target/bin/main-routes` (`main-routes.exe` on Windows) |
 | Portable web application | `corvid build src/main.cor --target web` | `target/web.tar` |
 | Shared library | `corvid build src/api.cor --target cdylib --header` | Platform shared library and C header under `target/release/` |
 | Static library | `corvid build src/api.cor --target staticlib --header` | Platform static library and C header under `target/release/` |
@@ -71,7 +71,7 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 | File | What it is |
 | --- | --- |
 | `target/server/main_server` | The server. This is the file you start. |
-| The route runner, in `target/bin/` | Your program's handlers as native code. The server starts it for each request. |
+| `target/bin/main-routes` | Your program's handlers as native code. The server starts it for each request. |
 | `target/bin/corvid.toml` | The project's `corvid.toml`, which the built program reads in place of the project's. |
 | `target/bin/answers/` | A copy of the project's `answers/` folder, when `corvid.toml` says `answers = "recorded"`. The server answers prompts from this copy, so an answer added to the project's folder later is used after the next build. See [recorded answers](../reference/recorded-answers.md#a-built-program-or-server). |
 | `target/server/Cargo.toml`, `target/server/Cargo.lock`, `target/server/src/main.rs` | The Rust program the build wrote, to read if you want to see what the server is made of. |
