@@ -125,14 +125,14 @@ pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<crate::grounded_us
     }
     for agent in &ir.agents {
         if agent.params.iter().any(|param| nests_grounded_number(&param.ty)) || nests_grounded_number(&agent.return_ty) {
-            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside another value in the signature of `{}`", agent.name), agent.span, &agent.name));
+            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside another value in the signature of `{}`", agent.name), agent.span, agent.id));
         }
         if matches!(agent.extern_abi, Some(IrExternAbi::C)) {
             if agent.params.iter().any(|param| param.ty.mentions(&grounded_scalar)) {
-                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number as a parameter of exported agent `{}`", agent.name), agent.span, &agent.name));
+                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number as a parameter of exported agent `{}`", agent.name), agent.span, agent.id));
             }
             if holds_grounded_number(&agent.return_ty) {
-                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside the value exported agent `{}` returns", agent.name), agent.span, &agent.name));
+                return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded number inside the value exported agent `{}` returns", agent.name), agent.span, agent.id));
             }
         }
         let mut found = None;
@@ -142,7 +142,7 @@ pub fn unsupported_grounded_number_use(ir: &IrFile) -> Option<crate::grounded_us
             }
         });
         if let Some((found, span)) = found.or_else(|| unsupported_in_block(&agent.body)) {
-            return Some(crate::grounded_use::GroundedUse::in_agent(found, span, &agent.name));
+            return Some(crate::grounded_use::GroundedUse::in_agent(found, span, agent.id));
         }
     }
     None

@@ -2044,7 +2044,7 @@ agent load(id: String) -> String:
             refusal.reason.to_string(),
             "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
         );
-        assert_eq!(refusal.agent.as_deref(), Some("main"));
+        assert_eq!(refusal.agent_name(&ir), Some("main"));
         assert!(refusal.span.is_some());
     }
 
