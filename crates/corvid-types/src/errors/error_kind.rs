@@ -134,6 +134,11 @@ pub enum TypeErrorKind {
     /// replaced. The runtime no longer decodes JSON for it.
     RetiredJsonDecoderTool { tool: String, replacement: String },
 
+    /// `Type.field.check(value)` on a field whose rule cannot be asked:
+    /// it declares no rule, or it holds a `Secret`, which a refusal would
+    /// show.
+    RuleCannotBeAsked { slot: String, why: String, hint: String },
+
     /// A regex method (`find_regex`, `replace_regex`, ...) whose
     /// pattern is not a string literal, so the compiler cannot check it.
     RegexPatternNotLiteral { method: String },
@@ -1043,6 +1048,7 @@ impl TypeErrorKind {
             Self::ModuleHasNoVariant { .. } => "E0266",
             Self::NoJsonForm { .. } => "E0407",
             Self::RetiredJsonDecoderTool { .. } => "E0409",
+            Self::RuleCannotBeAsked { .. } => "E0410",
             Self::RegexPatternNotLiteral { .. } => "E0501",
             Self::InvalidRegexPattern { .. } => "E0502",
             Self::InvalidRegexReplacement { .. } => "E0503",
@@ -1323,6 +1329,7 @@ impl TypeErrorKind {
             Self::RetiredJsonDecoderTool { tool, .. } => format!(
                 "tool `{tool}` follows the retired `decode_<Type>_from_json` convention; the runtime no longer decodes JSON for it"
             ),
+            Self::RuleCannotBeAsked { slot, why, .. } => format!("`{slot}.check(...)` cannot ask a rule: {why}"),
             Self::RegexPatternNotLiteral { method } => format!(
                 "the pattern passed to `{method}` must be a string literal, so the compiler can check it"
             ),
@@ -2157,6 +2164,7 @@ impl TypeErrorKind {
             }
             Self::NoJsonForm { hint, .. } => Some(hint.clone()),
             Self::RetiredJsonDecoderTool { replacement, .. } => Some(replacement.clone()),
+            Self::RuleCannotBeAsked { hint, .. } => Some(hint.clone()),
             Self::RegexPatternNotLiteral { .. } => Some(
                 "write the pattern inline, such as `text.find_regex(\"[0-9]+\")`; to search for text computed at run time, use `contains`, which needs no escaping".into(),
             ),

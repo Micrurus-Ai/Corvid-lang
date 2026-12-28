@@ -76,6 +76,27 @@ fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
     }
 }
 
+/// What the server's log adds to a handler's failure, when a value the
+/// program built broke a field's rule: the line to write so the caller
+/// is answered instead of the request stopping
+/// (`docs/proposals/ask-a-rule-before-storing.md`). `types` are the
+/// program's: the line is given only for a field of a record or a table,
+/// which is what `check` asks. The caller's answer does not change: an
+/// unchecked breach is the program's fault, and stays a `500`.
+pub fn rule_to_ask_first(error: &RunError, types: &[corvid_ir::IrType]) -> Option<String> {
+    let RunError::Interp(error) = error else { return None };
+    let slot = match &error.kind {
+        InterpErrorKind::RefinementViolated { type_name, field, .. } => format!("{type_name}.{field}"),
+        InterpErrorKind::RuleRefused { slot, .. } => slot.clone(),
+        _ => return None,
+    };
+    let (owner, field) = slot.split_once('.')?;
+    let asked = types.iter().any(|declared| {
+        declared.name == owner && declared.variants.is_empty() && declared.fields.iter().any(|declared| declared.name == field && declared.refinement.is_some())
+    });
+    asked.then(|| corvid_ast::ask_the_rule_first(&slot))
+}
+
 /// The answer to any failure the mapping has no more specific code for.
 pub fn handler_failed() -> PublicFailure {
     let (error, detail) = corvid_runtime::public_failure_text::HANDLER_FAILED;
@@ -127,6 +148,46 @@ mod tests {
                 assert!(!failure.detail.contains(leak), "{leak} leaked: {}", failure.detail);
             }
         }
+    }
+
+    /// A value the program built that broke a field's rule stays the
+    /// program's fault for the caller, and the log names the line to
+    /// write. A stop that is no broken rule, or a rule of a variant's
+    /// field, which `check` does not ask, gets no line.
+    #[test]
+    fn a_broken_rule_stays_a_500_and_the_log_names_the_check() {
+        let span = Span::new(0, 0);
+        let field = |name: &str, refinement| corvid_ir::IrField { name: name.into(), ty: corvid_types::Type::String, refinement, label: None, json_key: None, span };
+        let rule = corvid_ast::Refinement::LenBetween { min: 2, max: 60, message: None };
+        let person = corvid_ir::IrType {
+            id: corvid_resolve::DefId(1),
+            name: "Person".into(),
+            fields: vec![field("name", Some(rule.clone())), field("note", None)],
+            variants: Vec::new(),
+            span,
+        };
+        let types = [person];
+        let broken = |type_name: &str, field: &str| {
+            interp(InterpErrorKind::RefinementViolated {
+                type_name: type_name.into(),
+                field: field.into(),
+                rule: rule.clone(),
+                measured: corvid_ast::Measured::Characters,
+                value: "\"A\"".into(),
+            })
+        };
+        let stop = broken("Person", "name");
+        assert_eq!((public_failure(&stop).status, public_failure(&stop).error), (500, "handler_failed"));
+        assert_eq!(
+            rule_to_ask_first(&stop, &types).as_deref(),
+            Some("to answer the caller instead, ask the rule first: `Person.name.check(...)`")
+        );
+        let by_calc = interp(InterpErrorKind::RuleRefused { slot: "Person.name".into(), rule: "tidy".into(), message: None, value: "\"A\"".into() });
+        assert!(rule_to_ask_first(&by_calc, &types).is_some());
+        assert_eq!(rule_to_ask_first(&broken("Circle", "radius"), &types), None);
+        assert_eq!(rule_to_ask_first(&broken("Person", "note"), &types), None);
+        assert_eq!(rule_to_ask_first(&interp(InterpErrorKind::Other("no".into())), &types), None);
+        assert_eq!(rule_to_ask_first(&RunError::NoAgents, &types), None);
     }
 
     #[test]

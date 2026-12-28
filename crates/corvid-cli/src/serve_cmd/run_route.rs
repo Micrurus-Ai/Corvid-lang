@@ -324,8 +324,17 @@ async fn answer_in_run(
     };
     capture_pending_invocation_if_queued(&state, &request_runtime, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
+    // Where a refusal the handler returns says its fields were sent: a
+    // posted form, or else the body of a request that has one, or else
+    // the query.
+    let sent = match (&posted_form, meta.method) {
+        (Some(_), _) => Sent::Form,
+        (None, corvid_ast::HttpMethod::Get | corvid_ast::HttpMethod::Delete | corvid_ast::HttpMethod::Head) => Sent::Query,
+        (None, _) => Sent::Body,
+    };
     let mut response = finish(
         outcome,
+        sent,
         page_status,
         meta.response_kind,
         &state.page_scripts,

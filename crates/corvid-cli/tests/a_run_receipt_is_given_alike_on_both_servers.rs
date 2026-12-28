@@ -90,6 +90,8 @@ struct Answered {
     location: Option<String>,
     cache_control: Option<String>,
     body: Value,
+    /// Every header, as both servers are held to them.
+    headers: Vec<(String, String)>,
 }
 
 fn answered(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)], run: Option<&str>) -> Answered {
@@ -105,6 +107,7 @@ fn answered(port: u16, method: &str, path: &str, body: &str, headers: &[(String,
         status,
         location: header("location").map(unnamed),
         cache_control: header("cache-control"),
+        headers: serve_support::compared_headers(&headers),
         body: serde_json::from_str(&unnamed(body.to_string())).unwrap(),
     }
 }
@@ -124,6 +127,7 @@ fn call(port: u16, action: &str, input: Value, headers: &[(String, String)]) -> 
         status,
         location: header("location").map(unnamed),
         cache_control: header("cache-control"),
+        headers: serve_support::compared_headers(&given),
         body: serde_json::from_str(&unnamed(body.to_string())).unwrap(),
     };
     (run, answer)
@@ -173,7 +177,7 @@ fn the_calls(port: u16, ana: &[(String, String)], bo: &[(String, String)]) -> Ve
     seen.push(("the same call retried with its key".to_string(), receipt));
     let replayed = serve_support::request(port, "POST", "/actions/move_card", &json!({"card": 4, "to": "Done"}).to_string(), &serve_support::with(&keyed, ("Prefer", "respond-async"))).expect("the server answers").1;
     let marked = replayed.iter().find(|(name, _)| name == "idempotent-replayed").map(|(_, value)| value.clone());
-    seen.push(("a retry is marked as replayed".to_string(), Answered { status: 0, location: marked, cache_control: None, body: Value::Null }));
+    seen.push(("a retry is marked as replayed".to_string(), Answered { status: 0, location: marked, cache_control: None, body: Value::Null, headers: Vec::new() }));
     seen.push(("a stream's call with a key".to_string(), call(port, "count", json!({"from": 1}), &serve_support::with(ana, ("Idempotency-Key", "k2"))).1));
     seen
 }
@@ -213,20 +217,6 @@ fn a_run_receipt_is_given_alike_on_both_servers() {
     assert_eq!((&failed.body["state"], &failed.body["result"]["body"]["items"]), (&json!("failed"), &json!([1])), "{failed:?}");
 
     for ((what, served), (_, built)) in from_serve.iter().zip(&from_built) {
-        // A signed-in caller's refusal is kept by no cache on a built server
-        // (`answer_headers`). `corvid serve` sends the same once its half of
-        // the shared header rule is built; until then these rows hold that
-        // one header on the built server alone. Empty this list then.
-        if SERVE_DOES_NOT_MARK_PRIVATE_YET.contains(&what.as_str()) && served.cache_control.is_none() {
-            assert_eq!(built.cache_control.as_deref(), Some(corvid_runtime::answer_headers::PRIVATE), "{what}: {built:?}");
-            let built = Answered { cache_control: None, ..built.clone() };
-            assert_eq!(served, &built, "{what}: corvid serve answered {served:?}, the built server {built:?}");
-            continue;
-        }
         assert_eq!(served, built, "{what}: corvid serve answered {served:?}, the built server {built:?}");
     }
 }
-
-/// Answers `corvid serve` does not yet mark private for a signed-in
-/// caller, where a built server does.
-const SERVE_DOES_NOT_MARK_PRIVATE_YET: [&str; 1] = ["a stream's call with a key"];

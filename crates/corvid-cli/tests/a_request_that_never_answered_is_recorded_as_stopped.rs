@@ -1,9 +1,9 @@
 //! A person's record of a call says `pending` only while something can
 //! still end it (`docs/proposals/a-request-that-never-answered-is-recorded.md`).
-//! A server killed mid-request leaves a record the next start ends as
-//! stopped, on `corvid serve` and on a built server alike. Through a real
-//! `corvid serve`: a caller that leaves a plain action stops it, and its
-//! record says so; and a call another live server is running is left
+//! On `corvid serve` and on a built server alike: a server killed
+//! mid-request leaves a record the next start ends as stopped, and a caller
+//! that leaves a plain action stops it, and its record says so. Through a
+//! real `corvid serve`: a call another live server is running is left
 //! alone. The drain deadline's half is in
 //! `a_stopped_server_finishes_its_requests`.
 #![cfg(unix)]
@@ -193,24 +193,28 @@ async fn a_call_cut_off_by_a_killed_server_reads_as_stopped_once_a_server_starts
 }
 
 /// A caller that closes its connection to a plain action stops the call,
-/// and its record says so at once, in a stream's own status.
+/// and its record says so at once, in a stream's own status. Alike on both
+/// servers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_caller_that_leaves_a_plain_action_is_recorded_as_having_left() {
     let (model, named) = held_model().await;
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
-    let data = dir.path().join("data");
-    std::fs::create_dir_all(&data).unwrap();
-    let ana = serve_support::seed_actor(&data, "ana", "editor");
+    let _ = serve_support::built_server(dir.path());
+    for server in [Server::Serve, Server::Built] {
+        let data = dir.path().join(format!("{server:?}"));
+        std::fs::create_dir_all(&data).unwrap();
+        let ana = serve_support::seed_actor(&data, "ana", "editor");
 
-    let (child, port) = serve(dir.path(), &data, &named);
-    let connection = serve_support::open_post(port, "/actions/ponder", &ana).expect("the call is sent");
-    asked(&model).await;
-    assert_eq!(executions(port, &ana), [pending()], "the call is running");
-    drop(connection);
-    let read = executions_once(port, &ana, |read| read != [pending()]).await;
-    stop(child);
-    assert_eq!(read, [json!({"status": "cancelled", "reason": CALLER_LEFT_UNANSWERED})]);
+        let (child, port) = start(server, dir.path(), &data, &named);
+        let connection = serve_support::open_post(port, "/actions/ponder", &ana).expect("the call is sent");
+        asked(&model).await;
+        assert_eq!(executions(port, &ana), [pending()], "{server:?}: the call is running");
+        drop(connection);
+        let read = executions_once(port, &ana, |read| read != [pending()]).await;
+        stop(child);
+        assert_eq!(read, [json!({"status": "cancelled", "reason": CALLER_LEFT_UNANSWERED})], "{server:?}");
+    }
 }
 
 /// Two servers may share one data directory. A server that starts leaves a

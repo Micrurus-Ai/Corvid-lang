@@ -94,7 +94,14 @@ pub enum Command {
         with_python_tools: bool,
     },
     /// Type-check a source file or the current project's src/main.cor.
-    Check { file: Option<PathBuf> },
+    Check {
+        file: Option<PathBuf>,
+        /// Also list what native code cannot run in this program yet,
+        /// each with its agent and line: what makes `corvid run` use
+        /// the interpreter and `corvid build` refuse.
+        #[arg(long)]
+        native: bool,
+    },
     /// Draw each entry point's steps, branches, loops, tool and prompt
     /// calls, approvals and worst-case cost from the compiled program, the
     /// tree `@budget` checks, and list the tools and prompts nothing reaches.
@@ -213,6 +220,10 @@ pub enum Command {
         /// Taken from the run's trace. Use with `--live`.
         #[arg(long, requires = "live")]
         record: bool,
+        /// Say on stderr which engine runs the program, native code or
+        /// the interpreter, before it starts.
+        #[arg(long)]
+        show_engine: bool,
         /// Arguments for the entry agent, one per parameter, in order:
         /// `corvid run src/main.cor world 42`. Each is read by its
         /// parameter's type, as a route reads a query value, so a

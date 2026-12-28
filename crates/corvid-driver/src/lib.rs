@@ -42,6 +42,7 @@ mod package_policy;
 mod package_registry;
 mod package_version;
 mod native_ability;
+mod run_engine;
 mod native_cache;
 mod standard_tools;
 mod render;
@@ -97,7 +98,8 @@ pub use effect_diff::{
 pub use meta_verify::{
     render_meta_report, verify_counterexample_corpus, Counterexample, MetaKind, MetaVerdict, CORPUS,
 };
-pub use native_ability::{native_ability, native_ability_with_tools, NativeRefusal, NotNativeReason};
+pub use native_ability::{native_ability, native_ability_with_tools, native_refusals_in_words, NativeRefusal, NotNativeReason};
+pub use run_engine::REPORT_AT;
 pub use render::{render_all_pretty, render_all_pretty_warnings, render_pretty, show_warnings};
 pub use spec_check::{
     extract_spec_examples, render_spec_report, verify_spec_examples, Expectation, SpecExample,
@@ -170,7 +172,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_with_target, source_for_trace, trace_dir_for,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_showing_engine, run_with_target, source_for_trace, trace_dir_for,
     CachedNativeBinary, PrepareBuiltProgramError, RunError, RunTarget,
 };
 pub use scaffold::{
@@ -240,16 +242,16 @@ pub async fn run_ir_answering_page(
     if ir.agents.is_empty() {
         return Err(RunError::NoAgents);
     }
-    let chosen_name = match agent {
-        Some(name) => {
-            if !ir.agents.iter().any(|a| a.name == name) {
-                return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) });
-            }
-            name.to_string()
-        }
-        // The agent a built program starts with too: the only one, or `main`.
+    let chosen = match agent {
+        Some(name) => match ir.agents.iter().find(|a| a.name == name) {
+            Some(named) => named,
+            None => return Err(RunError::UnknownAgent { name: name.to_string(), available: own_agents(ir) }),
+        },
+        // The agent a built program starts with too: the only one, or
+        // `main`. It is run as found, never looked up again by its name,
+        // which an imported module's agent may share.
         None => match ir.entry_agent() {
-            Some(entry) => entry.name.clone(),
+            Some(entry) => entry,
             None => {
                 return Err(RunError::AmbiguousAgent {
                     said: ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Run).unwrap_or_default(),
@@ -257,11 +259,6 @@ pub async fn run_ir_answering_page(
             }
         },
     };
-    let chosen = ir
-        .agents
-        .iter()
-        .find(|a| a.name == chosen_name)
-        .expect("agent presence checked above");
     if agent.is_none() && chosen.return_ty.mentions_secret() {
         return Err(RunError::EntryReturnsSecret { agent: chosen.name.clone() });
     }

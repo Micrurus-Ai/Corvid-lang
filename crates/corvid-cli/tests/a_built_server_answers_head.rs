@@ -36,12 +36,14 @@ struct Answered {
     content_type: Option<String>,
     allow: Option<String>,
     body: serde_json::Value,
+    /// Every header, as both servers are held to them.
+    headers: Vec<(String, String)>,
 }
 
 fn ask(port: u16, method: &str, path: &str) -> Answered {
     let (status, headers, body) = serve_support::request(port, method, path, "", &[]).expect("the server answers");
     let header = |name: &str| headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.clone());
-    Answered { status, content_type: header("content-type"), allow: header("allow"), body }
+    Answered { status, content_type: header("content-type"), allow: header("allow"), headers: serve_support::compared_headers(&headers), body }
 }
 
 fn the_requests(port: u16) -> Vec<(&'static str, Answered)> {

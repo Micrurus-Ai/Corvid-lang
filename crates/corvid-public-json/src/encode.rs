@@ -206,6 +206,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             Type::FailureKind => self.sum(&crate::failure_kind_decl(), value)?,
             Type::Segment => self.record(&crate::segment_decl(), value)?,
             Type::TextChunk => self.record(&crate::text_chunk_decl(), value)?,
+            Type::Refused => self.record(&crate::refused_decl(), value)?,
             Type::Ranked(item) => self.record(&crate::ranked_decl(item), value)?,
             Type::Tensor { .. } => self.reader.tensor(value)?.to_json(),
             Type::ModelOutputs(outputs) => self.record(&crate::model_outputs_decl(outputs), value)?,

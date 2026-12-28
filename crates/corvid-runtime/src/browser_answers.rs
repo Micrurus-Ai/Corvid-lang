@@ -205,7 +205,8 @@ fn things(count: usize) -> String {
 /// `refused` is `(field, words)`, the words being the field's label and
 /// its sentence as the refusal's entry gives them
 /// ([`crate::refused_form::RefusedField::listed`]); the form marks each
-/// field itself.
+/// field itself. An empty `field` is a refusal the form draws no field
+/// for: its words are listed with no link.
 pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)], back: &str) -> String {
     use crate::readable_label::readable_label;
     let name = readable_label(action);
@@ -217,7 +218,10 @@ pub fn refused_form_page(action: &str, form: &str, refused: &[(String, String)],
     let headings = serde_json::to_string(&headings).unwrap_or_default();
     let items: String = refused
         .iter()
-        .map(|(field, words)| format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(words)))
+        .map(|(field, words)| match field.as_str() {
+            "" => format!("<li>{}</li>", escape(words)),
+            field => format!("<li><a href=\"#{REFUSED_FIELD_ID}{}\">{}</a></li>", escape(field), escape(words)),
+        })
         .collect();
     crate::page_look::built_in_page(
         &heading,
