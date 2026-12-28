@@ -65,6 +65,8 @@ const OTHER_CODES: &[(&str, &str, &str)] = &[
 /// stays here and `no_code_in_use_is_a_retired_one` holds the rule.
 const RETIRED_CODES: &[(&str, &str, &str)] = &[
     ("E0062", "ParseErrorKind::MockOfModuleMember", "Refused a `mock` that named a tool or prompt through a module imported whole, `mock ai.lookup(...)`, before that was built. It is built: a mock names its target the way a call does."),
+    ("E0272", "TypeErrorKind::LocalTypeDependsOnArm", "Refused a read, after a `match` or in a later arm, of a name its arms bound with different types. A name a pattern binds now belongs to its arm, so every such read is `E0346`."),
+    ("E0274", "TypeErrorKind::LocalMayHaveNoValueInArm", "Refused a `match` arm that read a name only an earlier arm's pattern could give a value. A name a pattern binds now belongs to its arm, so every such read is `E0346`."),
     ("W0703", "TypeWarningKind::VariantStatusNotAnswered", "Warned that no server answered a returned error with its case's `@status(code)`. Both servers now do."),
 ];
 
