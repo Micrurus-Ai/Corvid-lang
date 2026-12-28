@@ -23,3 +23,13 @@ fn a_match_in_an_arm_matches_as_the_interpreter_does() {
     );
     assert_eq!(out, "zero, count 7, none");
 }
+
+/// A list built in an arm, of names the arms bound and of text made in the
+/// arm: each item is held once by the list, and the list is the answer.
+#[test]
+fn a_list_built_in_an_arm_matches_as_the_interpreter_does() {
+    let out = assert_parity_text(
+        "agent tags(found: Result<String, String>, kept: String) -> List<String>:\n    return match found:\n        Ok(name) -> [kept, name]\n        Err(why) -> [kept, \"no \" + why, why]\n\nagent main() -> String:\n    a = tags(Ok(\"x\" + \"y\"), \"k\")\n    b = tags(Err(\"gone\"), \"k\" + \"2\")\n    return a[0] + a[1] + \" \" + b[0] + \",\" + b[1] + \",\" + b[2] + \" \" + b.length().to_string()\n",
+    );
+    assert_eq!(out, "kxy k2,no gone,gone 3");
+}

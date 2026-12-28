@@ -256,6 +256,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // corvid_route_join_waiting() -> 0, or answers and ends the run.
     let route_join_waiting = declare_word_import("corvid_route_join_waiting", 0)?;
     let action_answered = declare_word_import("corvid_action_answered", 4)?;
+    // corvid_rule_check(value, plan, plan_len, typeinfos, field, refused)
+    // -> 1 when the field's rule refuses the value, with the four texts of
+    // its `Refused` written at `refused`, else 0.
+    let rule_check = declare_word_import("corvid_rule_check", 6)?;
     // corvid_json_decode_typed(text, plan, plan_len, typeinfos, strict, payload) -> tag
     let mut json_decode_sig = module.make_signature();
     for _ in 0..6 {
@@ -1367,6 +1371,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         route_hold_argument,
         route_join_waiting,
         action_answered,
+        rule_check,
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
         db_call: db_call_id,

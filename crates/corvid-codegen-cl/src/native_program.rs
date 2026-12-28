@@ -87,6 +87,8 @@ pub fn rewrite_types(ir: &mut IrFile) -> WrittenTypes {
     // NL-2c).
     crate::model_outputs_record::represent_model_outputs_as_records(ir);
     crate::text_chunk_record::represent_text_chunk_as_record(ir);
+    // A `Refused` answered by asking a field's rule.
+    crate::refused_record::represent_refused_as_record(ir);
     // A caught `Failure` and its `FailureKind` (failure values FV-2).
     crate::failure_record::represent_failure_as_record(ir);
     // A `Conflict<Row>` becomes a sum type per row type.

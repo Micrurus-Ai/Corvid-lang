@@ -33,3 +33,14 @@ pub fn rule_check_slot(types: &[IrType], kind: BuiltinMethodKind, args: &[IrExpr
     let owner = types.iter().find(|declared| declared.id == owner)?;
     Some(format!("{}.{field}", owner.name))
 }
+
+/// Whether `check` can ask the rule of the field `owner.field`, among the
+/// program's `types`: a field of a record or a table that has a rule. A
+/// server's log names the `check` that would have answered the caller
+/// when a value it did not ask about breaks such a rule, and only then;
+/// `corvid serve` and a built server both ask this.
+pub fn rule_can_be_asked<'a>(types: impl IntoIterator<Item = &'a IrType>, owner: &str, field: &str) -> bool {
+    types.into_iter().any(|declared| {
+        declared.name == owner && declared.variants.is_empty() && declared.fields.iter().any(|declared| declared.name == field && declared.refinement.is_some())
+    })
+}

@@ -362,6 +362,12 @@ nothing stored. The server's log says which rule to ask:
 corvid serve: POST /actions/add_person failed (handler_failed): `Person.name`: Write text of 2 to 60 characters (this value is "A", which `len_between(2, 60)` refuses); to answer the caller instead, ask the rule first: `Person.name.check(...)`
 ```
 
+`check` runs alike on the interpreter (`corvid run`, `corvid serve`,
+`corvid test`) and in a native build (`corvid build`, and a built server
+from `corvid build --target=server`): the same answer, the same `400`
+body, the same form drawn again, and the same sentence in the log, which
+a built server writes as the `error` of its JSON failure line.
+
 What is refused when you compile:
 
 - a field that declares no rule: there is nothing to ask;
@@ -380,12 +386,6 @@ generated client is given no status to read a typed `Err` from: it
 meets the `400` as it meets a refused input.
 
 ## What is not built yet
-
-- Asking a rule, `Type.field.check(value)`, runs on the interpreter
-  (`corvid run --target interp`) and on `corvid serve`. A native build
-  (`corvid build`, `corvid build --target=server`) refuses a program
-  that asks one, saying so by name; it is the next slice of
-  [the proposal](../proposals/ask-a-rule-before-storing.md).
 
 - A native build (`corvid build`) checks `between` (on an `Int` and a
   `Decimal`), `len_between`, `not_blank` and `at_most_places`, with the same sentence as `corvid run`. It runs a calc

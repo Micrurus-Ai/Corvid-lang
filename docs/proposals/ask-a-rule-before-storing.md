@@ -1,6 +1,6 @@
 # Ask a rule before storing
 
-**Status:** for readiness item 697. Slices 1, 2 and 4 are built: the checker, the interpreter, `corvid serve` and the pages. Slice 3, native code and the built server, is open, and until it lands a native build refuses a program that asks a rule, by name. What building slice 2 changed is under [Amendments](#amendments-made-while-building-slice-2).
+**Status:** built, for readiness item 697. Slices 1 to 4 are built: the checker, the interpreter, `corvid serve`, the pages, native code and the built server. What building slices 2 and 3 changed is under [Amendments](#amendments-made-while-building-slice-2) and [Amendments made while building slice 3](#amendments-made-while-building-slice-3).
 
 ## What is wrong
 
@@ -92,7 +92,7 @@ One test runs one program on the interpreter and as a built server and compares:
 
 1. This proposal (Desktop, 2026-12-28).
 2. The checker, the interpreter and `corvid serve` (Desktop, 2026-12-28): `Type.field.check`, `Refused`, the `400` for a returned `Refused`, the log line. Native code refuses `check` by name until slice 3.
-3. Native code and the built server (Mac, 2026-12-29), with the both-engines test. Item 697 is ticked when this is on `main`.
+3. Native code and the built server (Mac, 2026-12-28), with the both-engines test. Item 697 is ticked when this is on `main`.
 4. The pages (Desktop, with slice 2): the tables chapter, the first-application chapter, the field-rules reference, and the published schema, which gains the `400` for an action whose error is `Refused`.
 
 ## Stability
@@ -112,3 +112,10 @@ Nothing that works today changes. `Refused` becomes a built-in name; a program t
 
 - A compile-time warning when a computed value flows into a ruled column unchecked. The compiler could see it; it is filed with slice 2.
 - Asking every rule of a record at once (`Person.check(...)`), filed with slice 2.
+
+## Amendments made while building slice 3
+
+- **Native code asks the rule through the runtime.** Compiled code passes the value, the plan of the record that declares the field and the field's name to one runtime call, which reads the rule from the plan and asks it by the one reading of a rule the interpreter uses (`corvid_public_json::rule_breach`), or runs the calc through the program's compiled entry under its budget. Compiled code builds the `Refused` record from the four texts the call writes. Holding the check inline, as `hold_refinement` does, would have been a second way of reading each rule and of showing a refused value. A record that holds a value native code cannot write as JSON yet cannot have a field asked in a native build; that build is refused by name, as before.
+- **A built server says a returned refusal apart from a returned error.** Its runner writes its returned-error line with ` refused` after the status, so the server answers `400` and draws a posted form again holding what was typed, as `corvid serve` does, and not as an error the action returned.
+- **A built server's log names the `check`.** Compiled code names the field before it stops on a breach of a rule `check` can ask (`corvid_ir::rule_can_be_asked`, the one rule both servers ask), and a run that is serving a request adds the same sentence `corvid serve` logs. A run from the command line stops with the interpreter's words alone.
+- **A list built in a `match` arm is compiled.** The test program's `Err(scored) -> [named, scored]` was refused by native code, which did not compile a list literal in an arm. A list takes each item as a record built with named fields takes its values, so it is compiled now, held by a parity test under the leak detector. A map built in an arm is still refused by name.

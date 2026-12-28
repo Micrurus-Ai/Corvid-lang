@@ -692,10 +692,8 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             ),
             span,
         )),
-        Type::Refused => Err(CodegenError::not_supported(
-            format!(
-                "entry agent {role} of type `Refused` - asking a field's rule with `check` is not built for native code yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`."
-            ),
+        Type::Refused => Err(CodegenError::cranelift(
+            "internal compiler error: `Refused` reached native lowering; `compile_to_object` represents it as a record first",
             span,
         )),
         Type::Secret => Err(CodegenError::not_supported(
