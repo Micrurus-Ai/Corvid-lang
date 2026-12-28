@@ -68,6 +68,9 @@ struct EnsembleCall<'a> {
     calibrated: bool,
     required_output_format: Option<&'a str>,
     completion_tokens: u64,
+    /// How many images the prompt sends: each member's choice counts them
+    /// at that model's ceiling, as the interpreter's does.
+    image_count: u64,
 }
 
 /// Why an ensemble gave no answer.
@@ -102,7 +105,7 @@ fn ensemble_answer(
                 call.prompt,
                 &member.model,
                 call.required_output_format,
-                crate::estimate_tokens(call.rendered),
+                crate::PromptSize::new(crate::estimate_tokens(call.rendered), call.image_count),
                 call.completion_tokens,
                 None,
                 None,
@@ -545,6 +548,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             calibrated: calibrated != 0,
             required_output_format: (!required_output_format.is_empty()).then_some(required_output_format),
             completion_tokens: u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE),
+            image_count,
         };
         let shown = |answer: &crate::ffi_bridge::typed_json::NativeAnswer| unsafe {
             crate::ffi_bridge::typed_json::judged_text(answer, plan, plan_len, typeinfos)
