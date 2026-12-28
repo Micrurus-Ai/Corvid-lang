@@ -153,23 +153,11 @@ impl Board {
                 rows.map(|row| row.expect("a row")).collect()
             }
             TestDatabase::Postgres { client, .. } => {
-                let text = format!("SELECT row_to_json(q)::text FROM ({query}) q");
+                // A row as PostgreSQL writes a record, `(1,milk,1)`, in
+                // column order.
+                let text = format!("SELECT q::text FROM ({query}) q");
                 let rows = client.query(&text, &[]).await.expect("the query reads");
-                rows.iter()
-                    .map(|row| {
-                        let object: serde_json::Value = serde_json::from_str(row.get::<_, &str>(0)).unwrap();
-                        let cells: Vec<String> = object
-                            .as_object()
-                            .unwrap()
-                            .values()
-                            .map(|cell| match cell {
-                                serde_json::Value::String(text) => text.clone(),
-                                other => other.to_string(),
-                            })
-                            .collect();
-                        cells.join(" ")
-                    })
-                    .collect()
+                rows.iter().map(|row| row.get::<_, &str>(0).trim_matches(|c| c == '(' || c == ')').replace(',', " ")).collect()
             }
         }
     }
@@ -332,6 +320,7 @@ async fn a_write_whose_record_cannot_be_written_is_not_made() {
         let refused = run_ir_with_runtime(&board.ir, None, vec![], &job.bind(with_answer(Runtime::builder(), &attempts).build())).await;
         let error = refused.expect_err("the write is refused").to_string();
         assert!(error.contains("no record today"), "{error}");
+        assert!(error.contains("`corvid_job_writes`") && error.contains("nothing was kept of the job's operation on `Entry`"), "{error}");
         assert_eq!(board.entries().await, Vec::<String>::new(), "no entry without its record");
 
         board.database.execute("DROP TRIGGER refuse_records;").await;
