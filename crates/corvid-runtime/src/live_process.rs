@@ -104,8 +104,16 @@ pub type Draw = fn(&mut [u8; 16]) -> Result<(), String>;
 fn drawn_name(draw: Draw) -> Result<String, String> {
     let mut bytes = [0u8; 16];
     draw(&mut bytes).map_err(|e| format!("cannot draw a random name: {e}"))?;
+    Ok(lower_hex(&bytes))
+}
+
+/// `bytes` as lowercase hex digits. Written here and not taken from
+/// `corvid_hex`, because a built server carries this file as text
+/// (`LIVE_PROCESS_SOURCE`) and its generated crate cannot depend on
+/// `corvid_hex`. A test holds it equal to `corvid_hex::encode`.
+fn lower_hex(bytes: &[u8]) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    Ok(bytes.iter().flat_map(|byte| [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]]).map(char::from).collect())
+    bytes.iter().flat_map(|byte| [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]]).map(char::from).collect()
 }
 
 /// The lock file of the process called `name`, when `name` is one a
@@ -118,6 +126,12 @@ fn lock_path(dir: &Path, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawn_name_is_written_as_corvid_hex_writes_it() {
+        let every_byte: Vec<u8> = (0..=255).collect();
+        assert_eq!(lower_hex(&every_byte), corvid_hex::encode(&every_byte));
+    }
 
     #[test]
     fn a_process_is_alive_until_it_is_dropped_and_leaves_no_file() {
