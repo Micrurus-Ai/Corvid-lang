@@ -82,7 +82,10 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             }
             // Read keeping each number's text, so a refused number is
             // told as it was written.
-            let sent = corvid_public_json::sent_json::SentJson::read(text.as_bytes()).context("`--json` is not JSON")?;
+            // What is wrong is said once, in the words a server's answer
+            // says it in, after the name of what was given here.
+            let sent = corvid_public_json::sent_json::SentJson::read(text.as_bytes())
+                .map_err(|why| anyhow::anyhow!("`--json` is not JSON: {}", why.what()))?;
             match sent.reading(|value| decode_json_input(endpoint, value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None })) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
