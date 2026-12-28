@@ -29,6 +29,10 @@ pub fn tokio_handle() -> tokio::runtime::Handle {
 pub(super) fn build_tokio_runtime() -> tokio::runtime::Runtime {
     let mut builder = tokio::runtime::Builder::new_multi_thread();
     builder.enable_all();
+    // A task the runtime starts on its own threads has the stack a wait
+    // has (`work_stack`), not the two megabytes tokio would choose.
+    #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
+    builder.thread_stack_size(super::work_stack::WORK_STACK_BYTES);
     if let Ok(n) = std::env::var("CORVID_TOKIO_WORKERS") {
         if let Ok(parsed) = n.parse::<usize>() {
             if parsed > 0 {
