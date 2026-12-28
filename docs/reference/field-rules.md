@@ -358,7 +358,7 @@ The `error` code is the one a refused input of the same request has:
 A value nobody asked about still stops the request, with `500` and
 nothing stored. The server's log says which rule to ask:
 
-```text
+```console
 corvid serve: POST /actions/add_person failed (handler_failed): `Person.name`: Write text of 2 to 60 characters (this value is "A", which `len_between(2, 60)` refuses); to answer the caller instead, ask the rule first: `Person.name.check(...)`
 ```
 
