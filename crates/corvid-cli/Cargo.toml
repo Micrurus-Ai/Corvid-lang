@@ -69,6 +69,12 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # it started: its process group is killed (`native_jobs`).
 libc = "0.2"
 
+[target.'cfg(windows)'.dependencies]
+# A job runner whose worker lost its lease is stopped with every process
+# it started: it runs in a job object, and the job is stopped
+# (`job_object`).
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
 corvid-test-paths = { workspace = true }
