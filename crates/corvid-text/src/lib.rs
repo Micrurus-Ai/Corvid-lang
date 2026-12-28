@@ -13,6 +13,11 @@
 //! malformed input.
 
 pub mod address_credentials;
+/// The text of [`address_credentials`], which `corvid build` writes into
+/// the server it generates, beside [`library_error`] and
+/// [`url_component`], so a built server's own log hides a credential in
+/// an address from its environment by the rule the runtime follows.
+pub const ADDRESS_CREDENTIALS_SOURCE: &str = include_str!("address_credentials.rs");
 pub mod encoding;
 pub mod library_error;
 /// The text of [`library_error`], which `corvid build` writes into the
@@ -27,6 +32,9 @@ pub mod secret_names;
 /// follows.
 pub const SECRET_NAMES_SOURCE: &str = include_str!("secret_names.rs");
 pub mod url_component;
+/// The text of [`url_component`], which `corvid build` writes into the
+/// server it generates, for [`address_credentials`] to decode with.
+pub const URL_COMPONENT_SOURCE: &str = include_str!("url_component.rs");
 pub mod uuid;
 
 pub use encoding::{

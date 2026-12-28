@@ -67,6 +67,13 @@ pub const LIBRARY_ERROR_SOURCE: &str = corvid_text::LIBRARY_ERROR_SOURCE;
 /// into the server it generates: its own log lines hide the value of every
 /// variable named like a secret, by the rule this runtime's log follows.
 pub const SECRET_NAMES_SOURCE: &str = corvid_text::SECRET_NAMES_SOURCE;
+/// The text of `corvid_text::address_credentials` and of the decoder it
+/// reads, which `corvid build` writes into the server it generates: its
+/// own log lines hide the password of an address in its environment, and
+/// the value of each query parameter named like a secret, by the rule
+/// `known_secrets::note_address` follows.
+pub const ADDRESS_CREDENTIALS_SOURCE: &str = corvid_text::ADDRESS_CREDENTIALS_SOURCE;
+pub const URL_COMPONENT_SOURCE: &str = corvid_text::URL_COMPONENT_SOURCE;
 pub mod asset_tag;
 pub mod page_icon;
 pub mod page_stream;
