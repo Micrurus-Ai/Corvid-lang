@@ -101,11 +101,13 @@ pub fn parse(ty: &Type, text: &str) -> Result<TextScalar, String> {
 }
 
 /// How a decode error describes a JSON value that is not a string,
-/// for a text scalar. A number for a `Decimal` says why it is refused.
+/// for a text scalar. A number for a `Decimal` says why it is refused,
+/// naming the number as it was sent.
 pub fn needs_a_string(ty: &Type, found: &J) -> String {
     match (ty, found) {
-        (Type::Decimal, J::Number(n)) => format!(
-            "the number {n}; a Decimal is written as a string, such as \"19.99\", so no digit is lost"
+        (Type::Decimal, J::Number(_)) => format!(
+            "the number {}; a Decimal is written as a string, such as \"19.99\", so no digit is lost",
+            crate::sent_json::number_as_written(found)
         ),
         _ => crate::decode::json_kind(found).to_string(),
     }

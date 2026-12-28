@@ -888,7 +888,7 @@ fn rule_refuses(path: &str, ty: &Type, refinement: &corvid_ast::Refinement, raw:
         // here all the same is refused as the type refuses it, never
         // passed unmeasured.
         (Type::Int, J::Number(n)) => match int_of(path, raw, n) {
-            Ok(i) => (!refinement.admits_int(i)).then(|| refused(Measured::Number, number_as_written(raw, n))),
+            Ok(i) => (!refinement.admits_int(i)).then(|| refused(Measured::Number, crate::sent_json::number_as_written(raw))),
             Err(not_an_int) => Some(not_an_int),
         },
         (Type::String, J::String(s)) => (!refinement.admits_text(s)).then(|| refused(Measured::Characters, raw.to_string())),
@@ -942,13 +942,6 @@ pub fn is_plain_choice(ir_type: &IrType) -> bool {
     !ir_type.variants.is_empty() && ir_type.variants.iter().all(|variant| variant.fields.is_empty())
 }
 
-/// The text of `json`, the JSON number `n`, as it was sent when that is
-/// known ([`crate::sent_json::number_as_sent`]), and otherwise as a
-/// `Value` writes it: `-0`, where the `Value` holds `-0.0`.
-fn number_as_written(json: &J, n: &serde_json::Number) -> String {
-    crate::sent_json::number_as_sent(json).unwrap_or_else(|| n.to_string())
-}
-
 /// The `Int` the JSON number `n`, read as `json`, is, or its refusal: the
 /// one reading of a whole number from JSON, which the decoder builds the
 /// value from and a rule measures, so a rule is never held on another
@@ -959,7 +952,7 @@ fn number_as_written(json: &J, n: &serde_json::Number) -> String {
 fn int_of(path: &str, json: &J, n: &serde_json::Number) -> Result<i64, JsonDecodeError> {
     match n.as_i64() {
         Some(i) => Ok(i),
-        None => int_from_text(path, &number_as_written(json, n)),
+        None => int_from_text(path, &crate::sent_json::number_as_written(json)),
     }
 }
 

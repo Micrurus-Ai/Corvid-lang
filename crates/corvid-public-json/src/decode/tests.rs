@@ -876,9 +876,12 @@ fn every_number_shape_is_held_to_a_decimals_range() {
         assert_eq!(refused.why.message(), "Write a number between 1 and 30.", "{outside}");
         assert!(super::parameter_refinement_violation(&Type::Decimal, Some(&rule), &json!(outside)).is_some(), "{outside}");
     }
-    // A number where an amount's text is wanted is refused before any rule.
-    for number in ["-0", "0", "30.0", "1.0e400"] {
+    // A number where an amount's text is wanted is refused before any
+    // rule, and named as it was sent, never as the float it was read
+    // into: `-0` is not `-0.0`, and a long number keeps its digits.
+    for number in ["-0", "0", "30.0", "30.000000000000000000001", "12345678901234567890123", "1.0e400"] {
         let error = read_as_sent(number, &Type::Decimal).expect_err(number);
         assert_eq!(error.why, Why::NotA(Kind::AmountAsText), "{number}");
+        assert_eq!(error.found, format!("the number {number}; a Decimal is written as a string, such as \"19.99\", so no digit is lost"), "{number}");
     }
 }

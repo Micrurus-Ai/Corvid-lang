@@ -355,6 +355,13 @@ pub fn number_as_sent(json: &J) -> Option<String> {
     with_numbers(|numbers| numbers.get(&place(json)).map(|text| text.to_string()))
 }
 
+/// The text of `json`, a number, as it was sent when that is known (`-0`,
+/// which a `Value` holds as `-0.0`), and otherwise as a `Value` writes it:
+/// what a refusal names the number as.
+pub(crate) fn number_as_written(json: &J) -> String {
+    number_as_sent(json).unwrap_or_else(|| json.to_string())
+}
+
 /// The JSON text of `json` with each number as it was sent, when one of
 /// its numbers was sent written differently from how a `Value` writes it.
 /// `None` when a `Value` writes `json` as it was sent.

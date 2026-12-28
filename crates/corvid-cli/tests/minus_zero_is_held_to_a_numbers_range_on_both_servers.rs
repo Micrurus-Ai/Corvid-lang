@@ -295,3 +295,21 @@ fn every_number_shape_is_held_to_a_decimals_range_on_both_servers() {
         }
     }
 }
+
+/// `corvid act --json` holds the range on `-0` too, and does not run the
+/// action.
+#[test]
+fn corvid_act_holds_a_range_on_minus_zero() {
+    let dir = project();
+    let act = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_corvid")).args(["act", "--file", "main.cor"]).args(args).current_dir(dir.path()).output().expect("corvid act runs");
+        (output.status.code(), String::from_utf8_lossy(&output.stdout).to_string(), String::from_utf8_lossy(&output.stderr).to_string())
+    };
+    for action in ["by_record", "by_parameter"] {
+        let (code, stdout, stderr) = act(&["--json", "{\"n\":-0}", action]);
+        assert_eq!(code, Some(1), "{action}: {stdout} {stderr}");
+        assert!(stderr.contains(RANGE), "{action}: {stderr}");
+        let (code, stdout, stderr) = act(&["--json", "{\"n\":5}", action]);
+        assert_eq!((code, stdout.trim()), (Some(0), "5"), "{action}: {stderr}");
+    }
+}
