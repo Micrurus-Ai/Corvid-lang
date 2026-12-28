@@ -1,0 +1,2205 @@
+# How each locale writes money: Unicode CLDR 49.0.0, from cldr-49.0.0-json-full.zip
+# sha256 3b1f5d684d29c541d3acf91fe834b3fe36ae0f34775e3ee50e93558bf14ca174
+# Written by scripts/currency_table_from_cldr.py; do not edit by hand. src/table.rs says how it is read.
+# Copyright (c) Unicode, Inc. Unicode License v3; the notice is in THIRD-PARTY-NOTICES.md.
+fractions 2	ADP=0	AFN=0	ALL=0	BHD=3	BIF=0	BYR=0	CLF=4	CLP=0	COP=0	DJF=0	ESP=0	GNF=0	HUF=0	IDR=0	IQD=0	IRR=0	ISK=0	ITL=0	JOD=3	JPY=0	KMF=0	KPW=0	KRW=0	KWD=3	LAK=0	LBP=0	LUF=0	LYD=3	MGA=0	MGF=0	MMK=0	MRO=0	OMR=3	PYG=0	RWF=0	SLL=0	SOS=0	STD=0	SYP=0	TMM=0	TND=3	TRL=0	UGX=0	UYI=0	UYW=4	VND=0	VUV=0	XAF=0	XOF=0	XPF=0	YER=0	ZMK=0	ZWD=0
+currencies	ADP	AED	AFA	AFN	ALK	ALL	AMD	ANG	AOA	AOK	AON	AOR	ARA	ARL	ARM	ARP	ARS	ATS	AUD	AWG	AZM	AZN	BAD	BAM	BAN	BBD	BDT	BEC	BEF	BEL	BGL	BGM	BGN	BGO	BHD	BIF	BMD	BND	BOB	BOL	BOP	BOV	BRB	BRC	BRE	BRL	BRN	BRR	BRZ	BSD	BTN	BUK	BWP	BYB	BYN	BYR	BZD	CAD	CDF	CHE	CHF	CHW	CLE	CLF	CLP	CNH	CNY	COP	COU	CRC	CSD	CSK	CUC	CUP	CVE	CYP	CZK	DDM	DEM	DJF	DKK	DOP	DZD	ECS	ECV	EEK	EGP	ERN	ESA	ESB	ESP	ETB	EUR	FIM	FJD	FKP	FRF	GBP	GEK	GEL	GHC	GHS	GIP	GMD	GNF	GNS	GQE	GRD	GTQ	GWE	GWP	GYD	HKD	HNL	HRD	HRK	HTG	HUF	IDR	IEP	ILP	ILR	ILS	INR	IQD	IRR	ISJ	ISK	ITL	JMD	JOD	JPY	KES	KGS	KHR	KMF	KPW	KRH	KRO	KRW	KWD	KYD	KZT	LAK	LBP	LKR	LRD	LSL	LTL	LTT	LUC	LUF	LUL	LVL	LVR	LYD	MAD	MAF	MCF	MDC	MDL	MGA	MGF	MKD	MKN	MLF	MMK	MNT	MOP	MRO	MRU	MTL	MTP	MUR	MVP	MVR	MWK	MXN	MXP	MXV	MYR	MZE	MZM	MZN	NAD	NGN	NIC	NIO	NLG	NOK	NPR	NZD	OMR	PAB	PEI	PEN	PES	PGK	PHP	PKR	PLN	PLZ	PTE	PYG	QAR	RHD	ROL	RON	RSD	RUB	RUR	RWF	SAR	SBD	SCR	SDD	SDG	SDP	SEK	SGD	SHP	SIT	SKK	SLE	SLL	SOS	SRD	SRG	SSP	STD	STN	SUR	SVC	SYP	SZL	THB	TJR	TJS	TMM	TMT	TND	TOP	TPE	TRL	TRY	TTD	TWD	TZS	UAH	UAK	UGS	UGX	USD	USN	USS	UYI	UYP	UYU	UYW	UZS	VEB	VED	VEF	VES	VND	VNN	VUV	WST	XAF	XAG	XAU	XBA	XBB	XBC	XBD	XCD	XCG	XDR	XEU	XFO	XFU	XOF	XPD	XPF	XPT	XRE	XSU	XTS	XUA	XXX	YDD	YER	YUD	YUM	YUN	YUR	ZAL	ZAR	ZMK	ZMW	ZRN	ZRZ	ZWD	ZWG	ZWL	ZWR
+spacing	\u{a0}
+system adlm	𞥐𞥑𞥒𞥓𞥔𞥕𞥖𞥗𞥘𞥙
+system ahom	𑜰𑜱𑜲𑜳𑜴𑜵𑜶𑜷𑜸𑜹
+system arab	٠١٢٣٤٥٦٧٨٩	own-marks
+system arabext	۰۱۲۳۴۵۶۷۸۹	own-marks
+system bali	᭐᭑᭒᭓᭔᭕᭖᭗᭘᭙
+system beng	০১২৩৪৫৬৭৮৯
+system bhks	𑱐𑱑𑱒𑱓𑱔𑱕𑱖𑱗𑱘𑱙
+system brah	𑁦𑁧𑁨𑁩𑁪𑁫𑁬𑁭𑁮𑁯
+system cakm	𑄶𑄷𑄸𑄹𑄺𑄻𑄼𑄽𑄾𑄿
+system cham	꩐꩑꩒꩓꩔꩕꩖꩗꩘꩙
+system deva	०१२३४५६७८९
+system diak	𑥐𑥑𑥒𑥓𑥔𑥕𑥖𑥗𑥘𑥙
+system fullwide	０１２３４５６７８９
+system gara	𐵀𐵁𐵂𐵃𐵄𐵅𐵆𐵇𐵈𐵉
+system gong	𑶠𑶡𑶢𑶣𑶤𑶥𑶦𑶧𑶨𑶩
+system gonm	𑵐𑵑𑵒𑵓𑵔𑵕𑵖𑵗𑵘𑵙
+system gujr	૦૧૨૩૪૫૬૭૮૯
+system gukh	𖄰𖄱𖄲𖄳𖄴𖄵𖄶𖄷𖄸𖄹
+system guru	੦੧੨੩੪੫੬੭੮੯
+system hanidec	〇一二三四五六七八九	no-spacing
+system hmng	𖭐𖭑𖭒𖭓𖭔𖭕𖭖𖭗𖭘𖭙
+system hmnp	𞅀𞅁𞅂𞅃𞅄𞅅𞅆𞅇𞅈𞅉
+system java	꧐꧑꧒꧓꧔꧕꧖꧗꧘꧙
+system kali	꤀꤁꤂꤃꤄꤅꤆꤇꤈꤉
+system kawi	𑽐𑽑𑽒𑽓𑽔𑽕𑽖𑽗𑽘𑽙
+system khmr	០១២៣៤៥៦៧៨៩
+system knda	೦೧೨೩೪೫೬೭೮೯
+system krai	𖵰𖵱𖵲𖵳𖵴𖵵𖵶𖵷𖵸𖵹
+system lana	᪀᪁᪂᪃᪄᪅᪆᪇᪈᪉
+system lanatham	᪐᪑᪒᪓᪔᪕᪖᪗᪘᪙
+system laoo	໐໑໒໓໔໕໖໗໘໙
+system latn	0123456789
+system lepc	᱀᱁᱂᱃᱄᱅᱆᱇᱈᱉
+system limb	᥆᥇᥈᥉᥊᥋᥌᥍᥎᥏
+system mathbold	𝟎𝟏𝟐𝟑𝟒𝟓𝟔𝟕𝟖𝟗
+system mathdbl	𝟘𝟙𝟚𝟛𝟜𝟝𝟞𝟟𝟠𝟡
+system mathmono	𝟶𝟷𝟸𝟹𝟺𝟻𝟼𝟽𝟾𝟿
+system mathsanb	𝟬𝟭𝟮𝟯𝟰𝟱𝟲𝟳𝟴𝟵
+system mathsans	𝟢𝟣𝟤𝟥𝟦𝟧𝟨𝟩𝟪𝟫
+system mlym	൦൧൨൩൪൫൬൭൮൯
+system modi	𑙐𑙑𑙒𑙓𑙔𑙕𑙖𑙗𑙘𑙙
+system mong	᠐᠑᠒᠓᠔᠕᠖᠗᠘᠙
+system mroo	𖩠𖩡𖩢𖩣𖩤𖩥𖩦𖩧𖩨𖩩
+system mtei	꯰꯱꯲꯳꯴꯵꯶꯷꯸꯹
+system mymr	၀၁၂၃၄၅၆၇၈၉
+system mymrepka	𑛚𑛛𑛜𑛝𑛞𑛟𑛠𑛡𑛢𑛣
+system mymrpao	𑛐𑛑𑛒𑛓𑛔𑛕𑛖𑛗𑛘𑛙
+system mymrshan	႐႑႒႓႔႕႖႗႘႙
+system mymrtlng	꧰꧱꧲꧳꧴꧵꧶꧷꧸꧹
+system nagm	𞓰𞓱𞓲𞓳𞓴𞓵𞓶𞓷𞓸𞓹
+system newa	𑑐𑑑𑑒𑑓𑑔𑑕𑑖𑑗𑑘𑑙
+system nkoo	߀߁߂߃߄߅߆߇߈߉
+system olck	᱐᱑᱒᱓᱔᱕᱖᱗᱘᱙
+system onao	𞗱𞗲𞗳𞗴𞗵𞗶𞗷𞗸𞗹𞗺
+system orya	୦୧୨୩୪୫୬୭୮୯
+system osma	𐒠𐒡𐒢𐒣𐒤𐒥𐒦𐒧𐒨𐒩
+system outlined	𜳰𜳱𜳲𜳳𜳴𜳵𜳶𜳷𜳸𜳹
+system rohg	𐴰𐴱𐴲𐴳𐴴𐴵𐴶𐴷𐴸𐴹
+system saur	꣐꣑꣒꣓꣔꣕꣖꣗꣘꣙
+system segment	🯰🯱🯲🯳🯴🯵🯶🯷🯸🯹
+system shrd	𑇐𑇑𑇒𑇓𑇔𑇕𑇖𑇗𑇘𑇙
+system sind	𑋰𑋱𑋲𑋳𑋴𑋵𑋶𑋷𑋸𑋹
+system sinh	෦෧෨෩෪෫෬෭෮෯
+system sora	𑃰𑃱𑃲𑃳𑃴𑃵𑃶𑃷𑃸𑃹
+system sund	᮰᮱᮲᮳᮴᮵᮶᮷᮸᮹
+system sunu	𑯰𑯱𑯲𑯳𑯴𑯵𑯶𑯷𑯸𑯹
+system takr	𑛀𑛁𑛂𑛃𑛄𑛅𑛆𑛇𑛈𑛉
+system talu	᧐᧑᧒᧓᧔᧕᧖᧗᧘᧙
+system tamldec	௦௧௨௩௪௫௬௭௮௯
+system telu	౦౧౨౩౪౫౬౭౮౯
+system thai	๐๑๒๓๔๕๖๗๘๙
+system tibt	༠༡༢༣༤༥༦༧༨༩
+system tirh	𑓐𑓑𑓒𑓓𑓔𑓕𑓖𑓗𑓘𑓙
+system tnsa	𖫀𖫁𖫂𖫃𖫄𖫅𖫆𖫇𖫈𖫉
+system tols	𑷠𑷡𑷢𑷣𑷤𑷥𑷦𑷧𑷨𑷩
+system vaii	꘠꘡꘢꘣꘤꘥꘦꘧꘨꘩
+system wara	𑣠𑣡𑣢𑣣𑣤𑣥𑣦𑣧𑣨𑣩
+system wcho	𞋰𞋱𞋲𞋳𞋴𞋵𞋶𞋷𞋸𞋹
+script ady	Cyrl
+script af	Latn
+script agq	Latn
+script ak	Latn
+script am	Ethi
+script ar	Arab
+script as	Beng
+script asa	Latn
+script ast	Latn
+script az	Latn
+script ba	Cyrl
+script bal	Arab
+script bas	Latn
+script be	Cyrl
+script bem	Latn
+script bez	Latn
+script bg	Cyrl
+script bgc	Deva
+script bho	Deva
+script blo	Latn
+script bm	Latn
+script bn	Beng
+script bo	Tibt
+script br	Latn
+script brx	Deva
+script bs	Latn
+script bua	Cyrl
+script ca	Latn
+script ccp	Cakm
+script ce	Cyrl
+script ceb	Latn
+script cgg	Latn
+script chr	Cher
+script ckb	Arab
+script cop	Copt
+script cs	Latn
+script csw	Cans
+script cv	Cyrl
+script cy	Latn
+script da	Latn
+script dav	Latn
+script de	Latn
+script dje	Latn
+script doi	Deva
+script dsb	Latn
+script dua	Latn
+script dyo	Latn
+script dz	Tibt
+script ebu	Latn
+script ee	Latn
+script el	Grek
+script en	Latn
+script eo	Latn
+script es	Latn
+script et	Latn
+script eu	Latn
+script ewo	Latn
+script fa	Arab
+script ff	Latn
+script fi	Latn
+script fil	Latn
+script fo	Latn
+script fr	Latn
+script fur	Latn
+script fy	Latn
+script ga	Latn
+script gaa	Latn
+script gd	Latn
+script gl	Latn
+script gsw	Latn
+script gu	Gujr
+script guz	Latn
+script gv	Latn
+script ha	Latn
+script haw	Latn
+script he	Hebr
+script hi	Deva
+script hr	Latn
+script hsb	Latn
+script hu	Latn
+script hy	Armn
+script ia	Latn
+script id	Latn
+script ie	Latn
+script ig	Latn
+script ii	Yiii
+script is	Latn
+script it	Latn
+script ja	Jpan
+script jgo	Latn
+script jmc	Latn
+script jv	Latn
+script ka	Geor
+script kab	Latn
+script kam	Latn
+script kbd	Cyrl
+script kde	Latn
+script kea	Latn
+script kek	Latn
+script kgp	Latn
+script khq	Latn
+script ki	Latn
+script kk	Cyrl
+script kkj	Latn
+script kl	Latn
+script kln	Latn
+script km	Khmr
+script kn	Knda
+script ko	Kore
+script kok	Deva
+script ks	Arab
+script ksb	Latn
+script ksf	Latn
+script ksh	Latn
+script ku	Latn
+script kw	Latn
+script kxv	Latn
+script ky	Cyrl
+script lag	Latn
+script lb	Latn
+script lg	Latn
+script lij	Latn
+script lkt	Latn
+script lld	Latn
+script lmo	Latn
+script ln	Latn
+script lo	Laoo
+script lrc	Arab
+script lt	Latn
+script lu	Latn
+script luo	Latn
+script luy	Latn
+script lv	Latn
+script mai	Deva
+script mas	Latn
+script mer	Latn
+script mfe	Latn
+script mg	Latn
+script mgh	Latn
+script mgo	Latn
+script mi	Latn
+script mk	Cyrl
+script ml	Mlym
+script mn	Cyrl
+script mni	Beng
+script mr	Deva
+script ms	Latn
+script mt	Latn
+script mua	Latn
+script my	Mymr
+script mzn	Arab
+script naq	Latn
+script nb	Latn
+script nd	Latn
+script nds	Latn
+script ne	Deva
+script nl	Latn
+script nmg	Latn
+script nn	Latn
+script nnh	Latn
+script no	Latn
+script nqo	Nkoo
+script nso	Latn
+script nus	Latn
+script nyn	Latn
+script oc	Latn
+script om	Latn
+script or	Orya
+script os	Cyrl
+script pa	Guru
+script pcm	Latn
+script pl	Latn
+script pms	Latn
+script prg	Latn
+script ps	Arab
+script pt	Latn
+script qu	Latn
+script quc	Latn
+script raj	Deva
+script rm	Latn
+script rn	Latn
+script ro	Latn
+script rof	Latn
+script ru	Cyrl
+script rw	Latn
+script rwk	Latn
+script sa	Deva
+script sah	Cyrl
+script saq	Latn
+script sat	Olck
+script sbp	Latn
+script sc	Latn
+script scn	Latn
+script sd	Arab
+script se	Latn
+script seh	Latn
+script ses	Latn
+script sg	Latn
+script shi	Tfng
+script shn	Mymr
+script si	Sinh
+script sk	Latn
+script sl	Latn
+script smn	Latn
+script sn	Latn
+script so	Latn
+script sq	Latn
+script sr	Cyrl
+script st	Latn
+script su	Latn
+script suz	Deva
+script sv	Latn
+script sw	Latn
+script syr	Syrc
+script szl	Latn
+script ta	Taml
+script te	Telu
+script teo	Latn
+script tg	Cyrl
+script th	Thai
+script ti	Ethi
+script tk	Latn
+script tn	Latn
+script to	Latn
+script tok	Latn
+script tr	Latn
+script tt	Cyrl
+script twq	Latn
+script tyv	Cyrl
+script tzm	Latn
+script ug	Arab
+script uk	Cyrl
+script ur	Arab
+script uz	Latn
+script vai	Vaii
+script vec	Latn
+script vi	Latn
+script vmw	Latn
+script vun	Latn
+script wae	Latn
+script wo	Latn
+script xh	Latn
+script xnr	Deva
+script xog	Latn
+script yav	Latn
+script yi	Hebr
+script yo	Latn
+script yrl	Latn
+script yue	Hant
+script za	Latn
+script zgh	Tfng
+script zh	Hans
+script zu	Latn
+script az-IQ	Arab
+script az-IR	Arab
+script az-RU	Cyrl
+script ha-CM	Arab
+script ha-SD	Arab
+script kk-AF	Arab
+script kk-CN	Arab
+script kk-IR	Arab
+script kk-MN	Arab
+script ku-AM	Cyrl
+script ku-AZ	Cyrl
+script ku-GE	Cyrl
+script ku-IQ	Arab
+script ku-IR	Arab
+script ku-LB	Arab
+script ku-TM	Cyrl
+script ky-CN	Arab
+script ky-TR	Latn
+script mn-CN	Mong
+script ms-CC	Arab
+script pa-PK	Arab
+script sd-IN	Deva
+script sr-ME	Latn
+script sr-RO	Latn
+script sr-TR	Latn
+script tg-PK	Arab
+script ug-KZ	Cyrl
+script ug-MN	Cyrl
+script uz-AF	Arab
+script uz-CN	Cyrl
+script yue-CN	Hans
+script zh-AU	Hant
+script zh-BN	Hant
+script zh-GB	Hant
+script zh-GF	Hant
+script zh-HK	Hant
+script zh-ID	Hant
+script zh-MO	Hant
+script zh-PA	Hant
+script zh-PF	Hant
+script zh-PH	Hant
+script zh-SR	Hant
+script zh-TH	Hant
+script zh-TW	Hant
+script zh-US	Hant
+script zh-VN	Hant
+locale und	az-Arab	bm-Nkoo	dje-Arab	dyo-Arab	en-Dsrt	en-Shaw	ff-Arab	ha-Arab	ku-Arab	ky-Arab	ky-Latn	ml-Arab	mn-Mong	mni-Mtei	ms-Arab	sat-Deva	sd-Khoj	sd-Sind	so-Arab	sw-Arab	tg-Arab	ug-Cyrl	und	wo-Arab	yo-Arab
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ady	ady-Cyrl	ady-Cyrl-RU
+digits latn
+,	\u{a0}	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ady-JO	ady-Cyrl-JO	= ady
+locale ady-TR	ady-Cyrl-TR	= ady
+locale af	af-Latn	af-Latn-ZA
+digits latn
+,	\u{a0}	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R
+,	\u{a0}	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	NZD=NZ$	THB=฿	TWD=NT$	VND=₫	XCD=EC$	XXX=¤
+locale af-NA	af-Latn-NA
+digits latn
+,	\u{a0}	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R
+,	\u{a0}	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	NAD=$	NZD=NZ$	THB=฿	TWD=NT$	VND=₫	XCD=EC$	XXX=¤
+locale agq	agq-Latn	agq-Latn-CM
+digits latn
+,	\u{a0}	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	\u{a0}	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale ak	ak-Latn	ak-Latn-GH
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	IQD=Irak dinaa	XAF=FCFA	XCG=Cg.	XOF=AAS	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GHS=GH₵	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale am	am-Ethi	am-Ethi-ET
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ETB=ብር	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale ar	ar-Arab	ar-Arab-001
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-AE	ar-Arab-AE	= ar
+locale ar-BH	ar-Arab-BH
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-DJ	ar-Arab-DJ
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DJF=Fdj	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DJF=Fdj	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-DZ	ar-Arab-DZ
+digits latn
+,	.	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-EG	ar-Arab-EG	= ar-BH
+locale ar-EH	ar-Arab-EH	= ar
+locale ar-ER	ar-Arab-ER
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	ERN=Nfk	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	ERN=Nfk	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-IL	ar-Arab-IL	= ar-BH
+locale ar-IQ	ar-Arab-IQ	= ar-BH
+locale ar-JO	ar-Arab-JO	= ar-BH
+locale ar-KM	ar-Arab-KM
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KMF=CF	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KMF=CF	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-KW	ar-Arab-KW	= ar-BH
+locale ar-LB	ar-Arab-LB
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+,	.	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-LY	ar-Arab-LY	= ar-DZ
+locale ar-MA	ar-Arab-MA	= ar-DZ
+locale ar-MR	ar-Arab-MR
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+,	.	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-OM	ar-Arab-OM	= ar-BH
+locale ar-PS	ar-Arab-PS	= ar-BH
+locale ar-QA	ar-Arab-QA	= ar-BH
+locale ar-SA	ar-Arab-SA	= ar-BH
+locale ar-SD	ar-Arab-SD	= ar-BH
+locale ar-SO	ar-Arab-SO
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SOS=S	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=UK£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SOS=S	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-SS	ar-Arab-SS
+digits arab
+٫	٬	3,3,1	\u{200f}	\u{a0}¤	\u{61c}-\u{200f}	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=GB£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SSP=£	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}¤	\u{200f}\u{200e}-	\u{a0}¤	*	AED=د.إ.\u{200f}	AUD=AU$	BHD=د.ب.\u{200f}	BRL=R$	CAD=CA$	CNY=CN¥	DZD=د.ج.\u{200f}	EGP=ج.م.\u{200f}	EUR=€	GBP=GB£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	IRR=ر.إ.	JOD=د.أ.\u{200f}	JPY=JP¥	KRW=₩	KWD=د.ك.\u{200f}	LBP=ل.ل.\u{200f}	LYD=د.ل.\u{200f}	MAD=د.م.\u{200f}	MRU=أ.م.	MXN=MX$	NZD=NZ$	OMR=ر.ع.\u{200f}	QAR=ر.ق.\u{200f}	SAR=ر.س.\u{200f}	SDD=د.س.\u{200f}	SDG=ج.س.	SSP=£	SYP=ل.س.\u{200f}	THB=฿	TND=د.ت.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=ر.ي.\u{200f}
+locale ar-SY	ar-Arab-SY	= ar-BH
+locale ar-TD	ar-Arab-TD	= ar-BH
+locale ar-TN	ar-Arab-TN	= ar-DZ
+locale ar-YE	ar-Arab-YE	= ar-BH
+locale as	as-Beng	as-Beng-IN
+digits beng
+.	,	3,2,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,2,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale asa	asa-Latn	asa-Latn-TZ
+digits latn
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	TZS=TSh	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ast	ast-Latn	ast-Latn-ES
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+locale az	az-Latn
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	AZN=₼	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale az-Cyrl	az-Cyrl	az-Cyrl-AZ
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	AZN=₼	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale az-Latn	az-Latn-AZ	= az
+locale ba	ba-Cyrl	ba-Cyrl-RU
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	RUR=р.	TWD=NT$	USD=$	VND=₫	XCD=EC$	XCG=Cg.	XOF=F CFA	XPF=CFPF	XXX=¤
+locale bal-Latn	bal-Latn	bal-Latn-PK
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFN=AWGA	ALL=ALBL	AMD=ARMD	ANG=NLAG	AOA=ANGK	ARS=ARJP	AUD=A$	AWG=ARBF	AZN=AZRM	BAM=BHBM	BBD=BRBD	BDT=BGDT	BGN=BLGL	BIF=BRDF	BMD=BRMD	BND=BRND	BOB=BLWB	BRL=R$	BSD=BHMD	BTN=BTNN	BWP=BTSP	BYN=BLRR	BZD=BLZD	CAD=KN$	CDF=KNGF	CHF=SWZF	CNH=CNYÁ	CNY=CHNY	COP=KLBP	CRC=KRK	CUC=KBKP	CUP=CBAP	CVE=KWRE	CZK=CHKK	DJF=DJBF	DKK=DNMK	DOP=DOMP	DZD=ALJD	EGP=MSRP	ERN=ERTN	ETB=ETPB	EUR=€	GBP=BRTP	GEL=JRJL	GHS=GNAS	GIP=GBRP	GMD=GMBD	GNF=GWNF	GTQ=GTMK	HKD=HGKD	HNL=HNDL	HRK=KRSK	HTG=HTNG	HUF=HGRF	IDR=ENDR	ILS=₪	INR=HNDR	IRR=ERNR	ISK=ISLK	JMD=JMKD	JPY=¥	KES=KINS	KGS=KGSS	KHR=KMBR	KMF=KMRF	KPW=SHKW	KRW=ZBKW	KYD=KMID	KZT=KZKT	LAK=LTKK	LBP=LBNP	LKR=SRLR	LRD=LBRD	LSL=LSTL	LYD=LBYD	MAD=MRKD	MDL=MLDL	MGA=MLGA	MKD=MKDD	MMK=MNMK	MNT=MNGT	MOP=MKNP	MRU=MRTU	MUR=MURR	MVR=MLDR	MWK=MLWK	MXN=MKS$	MYR=MLRG	MZN=MZBM	NAD=NMBD	NGN=NJRN	NIO=NKGC	NOK=NRWK	NPR=NPLR	NZD=NZ$	PAB=PNMB	PEN=PRSL	PHP=PLPP	PKR=PKRS	PLN=PLNZ	PYG=PRGG	RON=RMNL	RSD=SRBD	RUB=RUSR	RWF=RWDF	SCR=SCLR	SDG=SDNP	SEK=SWDK	SGD=SGPD	SHP=SHLP	SLE=SLNL	SLL=SRLL	SOS=SÓMS	SRD=SRND	SSP=ZRSP	STN=STPD	SYP=SURP	SZL=SWZL	THB=TÁIB	TND=TNSD	TRY=TRKL	TTD=TDTD	TWD=NTWD	TZS=TNZS	UAH=YKNH	UGX=YUGS	USD=$	UYU=YRGP	UZS=OZBS	VES=WNZB	VND=WTND	XAF=DARF	XCD=RKB$	XCG=Cg.	XOF=RACF	XPF=CFPF	XXX=¤	ZAR=ZAPR	ZMW=ZMBK
+locale bas	bas-Latn	bas-Latn-CM
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale be	be-Cyrl	be-Cyrl-BY
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BYN=Br	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	RUB=₽	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale be-tarask	be-Cyrl-tarask	= be
+locale bem	bem-Latn	bem-Latn-ZM
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZMW=K
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale bez	bez-Latn	bez-Latn-TZ
+digits latn
+.	,	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	TZS=TSh	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale bg	bg-Cyrl	bg-Cyrl-BG
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	BGN=лв.	EUR=€	USD=щ.д.	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale bgc	bgc-Deva	bgc-Deva-IN
+digits deva
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale bho	bho-Deva	bho-Deva-IN
+digits deva
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale blo	blo-Latn	blo-Latn-BJ
+digits latn
+,	\u{202f}	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale bm	bm-Latn	bm-Latn-ML
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale bn	bn-Beng	bn-Beng-BD
+digits beng
+.	,	3,2,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	\0	¤	-	¤	BDT=৳	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	THB=฿	VND=₫	XXX=¤
+digits latn
+.	,	3,2,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	\0	¤	-	¤	BDT=৳	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	THB=฿	VND=₫	XXX=¤
+locale bn-IN	bn-Beng-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BDT=৳	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits beng
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BDT=৳	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale bo	bo-Tibt	bo-Tibt-CN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits tibt
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale bo-IN	bo-Tibt-IN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits tibt
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale br	br-Latn	br-Latn-FR
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=$A	CAD=$CA	EUR=€	GBP=£ RU	HKD=$ HK	INR=₹	MXN=MX$	NZD=$ ZN	USD=$ SU	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+locale brx	brx-Deva	brx-Deva-IN
+digits latn
+.	,	3,2,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AED=ए.इ.दि	ALL=अल	AMD=ए.एम.दि	ANG=ए.एन.जि	AOA=ए.अ.ए	ARS=ए.आर.एस	AUD=A$	AWG=ए.दब्ल्यु.जि	AZN=ए.जेत.एन	BAM=बि.ए.एम	BBD=बि.बि.दि	BGN=बि.जि.एन	BHD=बि.ऐत्स.दि	BIF=बि.आइ.एफ	BMD=बि.एम.डि	BOB=बि.अ.बि	BRL=R$	BSD=बि.एस.दि	BWP=बि.दब्ल्यु.पि	BYN=बि.वाई.एन	BZD=बि.जेद.डि	CAD=सि.ए $	CDF=सि.दि.एफ	CHF=सि.ऐत्स.एफ	CLP=सि.एल.पि	CNH=सि.एन.ऐत्स	CNY=सिएन¥	COP=सि.अ.पि	CRC=सि.आर.सि	CUC=सि.इउ.सि	CUP=सि.इउ.पि	CVE=सि.भि.इ	CZK=सि.जेद.के	DJF=दि.जे.एफ	DKK=दि.के.के	DOP=डि.अ.पि	DZD=दि.जेत.दि	EGP=ई.जि.पि	ERN=इ.आर.एन	ETB=इ.ति.बि	EUR=€	FKP=एफ.के.पि	GBP=£	GEL=जि.इ.एल	GHS=जि.ऐत्स.एस	GIP=जि.आइ.पि	GMD=जि.एम.दि	GNF=जि.एन.एफ	GTQ=जि.ति.किउ	GYD=जि.वाई.दि	HKD=ऐत्स.के$	HNL=ऐत्स.एन.एल	HRK=ऐत्स.आर.के	HTG=ऐत्स.ति.जि	HUF=ऐत्स.इउ.एफ	ILS=₪	INR=₹	IQD=आइ.किउ.दि	ISK=आई.एस.के	JMD=जे.एम.दि	JOD=जे.अ.दि	JPY=JP¥	KES=के.इ.एस	KGS=के.जि.एस	KMF=के.एम.एफ	KPW=के.पि.दब्ल्यु	KRW=₩	KWD=के.दब्ल्यु.दि	KYD=के.वाई.दि	KZT=के.जेत.ति	LBP=एल.बि.पि	LRD=एल.आर.दि	LSL=एल.एस.एल	LYD=एल.वाई.दि	MAD=एम.ए.दि	MDL=एम.डि.एल	MGA=एम.जि.ए	MKD=एम.के.दि	MNT=एम.एन.ति	MOP=एम.अ.पि	MRU=एम.आर.इउ	MUR=एम.इउ.आर	MWK=एम.दब्ल्यु.के	MXN=एम.एक्स $	MZN=एम.जेत.एन	NAD=एन.ए.दि	NGN=एन.जि.एन	NIO=एन.आई.अ	NOK=एन.अ.के	NZD=NZ$	OMR=अ.एम.आर	PAB=पि.ए.बि	PEN=पि.इ.एन	PHP=₱	PLN=पि.एल.एन	PYG=पि.आई.जि	QAR=किउ.ए.आर	RON=आर.अ.एन	RSD=आर.एस.दि	RUB=रूब	SAR=एस.ए.आर	SCR=एस.सि.आर	SDG=एस.दि.जि	SEK=एस.इ.के	SHP=एस.ऐत्स.पि	SLE=एस.एल.इ	SLL=एस.एल.एल	SOS=एस.अ.एस	SRD=एस.आर.डि	SSP=एस.एस.पि	STN=एस.ति.एन	SYP=एस.वाई.पि	SZL=एस.जेत.एल	TJS=ति.जे.एस	TMT=ति.एम.ति	TND=ति.एन.दि	TRY=ति.आर.वाई	TTD=ति.ति.डि	TWD=एन.ति$	TZS=ति.जेत.एस	UAH=इउ.ए.ऐत्स	UGX=इउ.जि.एक्स	USD=$	UYU=इउ.वाई.इउ	UZS=इउ.जेत.एस	VES=भि.इ.एस	VND=₫	XAF=FCFA	XCD=इ.सि $	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=वाई.इ.आर	ZAR=जेत.ए.आर
+digits deva
+.	,	3,2,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AED=ए.इ.दि	ALL=अल	AMD=ए.एम.दि	ANG=ए.एन.जि	AOA=ए.अ.ए	ARS=ए.आर.एस	AUD=A$	AWG=ए.दब्ल्यु.जि	AZN=ए.जेत.एन	BAM=बि.ए.एम	BBD=बि.बि.दि	BGN=बि.जि.एन	BHD=बि.ऐत्स.दि	BIF=बि.आइ.एफ	BMD=बि.एम.डि	BOB=बि.अ.बि	BRL=R$	BSD=बि.एस.दि	BWP=बि.दब्ल्यु.पि	BYN=बि.वाई.एन	BZD=बि.जेद.डि	CAD=सि.ए $	CDF=सि.दि.एफ	CHF=सि.ऐत्स.एफ	CLP=सि.एल.पि	CNH=सि.एन.ऐत्स	CNY=सिएन¥	COP=सि.अ.पि	CRC=सि.आर.सि	CUC=सि.इउ.सि	CUP=सि.इउ.पि	CVE=सि.भि.इ	CZK=सि.जेद.के	DJF=दि.जे.एफ	DKK=दि.के.के	DOP=डि.अ.पि	DZD=दि.जेत.दि	EGP=ई.जि.पि	ERN=इ.आर.एन	ETB=इ.ति.बि	EUR=€	FKP=एफ.के.पि	GBP=£	GEL=जि.इ.एल	GHS=जि.ऐत्स.एस	GIP=जि.आइ.पि	GMD=जि.एम.दि	GNF=जि.एन.एफ	GTQ=जि.ति.किउ	GYD=जि.वाई.दि	HKD=ऐत्स.के$	HNL=ऐत्स.एन.एल	HRK=ऐत्स.आर.के	HTG=ऐत्स.ति.जि	HUF=ऐत्स.इउ.एफ	ILS=₪	INR=₹	IQD=आइ.किउ.दि	ISK=आई.एस.के	JMD=जे.एम.दि	JOD=जे.अ.दि	JPY=JP¥	KES=के.इ.एस	KGS=के.जि.एस	KMF=के.एम.एफ	KPW=के.पि.दब्ल्यु	KRW=₩	KWD=के.दब्ल्यु.दि	KYD=के.वाई.दि	KZT=के.जेत.ति	LBP=एल.बि.पि	LRD=एल.आर.दि	LSL=एल.एस.एल	LYD=एल.वाई.दि	MAD=एम.ए.दि	MDL=एम.डि.एल	MGA=एम.जि.ए	MKD=एम.के.दि	MNT=एम.एन.ति	MOP=एम.अ.पि	MRU=एम.आर.इउ	MUR=एम.इउ.आर	MWK=एम.दब्ल्यु.के	MXN=एम.एक्स $	MZN=एम.जेत.एन	NAD=एन.ए.दि	NGN=एन.जि.एन	NIO=एन.आई.अ	NOK=एन.अ.के	NZD=NZ$	OMR=अ.एम.आर	PAB=पि.ए.बि	PEN=पि.इ.एन	PHP=₱	PLN=पि.एल.एन	PYG=पि.आई.जि	QAR=किउ.ए.आर	RON=आर.अ.एन	RSD=आर.एस.दि	RUB=रूब	SAR=एस.ए.आर	SCR=एस.सि.आर	SDG=एस.दि.जि	SEK=एस.इ.के	SHP=एस.ऐत्स.पि	SLE=एस.एल.इ	SLL=एस.एल.एल	SOS=एस.अ.एस	SRD=एस.आर.डि	SSP=एस.एस.पि	STN=एस.ति.एन	SYP=एस.वाई.पि	SZL=एस.जेत.एल	TJS=ति.जे.एस	TMT=ति.एम.ति	TND=ति.एन.दि	TRY=ति.आर.वाई	TTD=ति.ति.डि	TWD=एन.ति$	TZS=ति.जेत.एस	UAH=इउ.ए.ऐत्स	UGX=इउ.जि.एक्स	USD=$	UYU=इउ.वाई.इउ	UZS=इउ.जेत.एस	VES=भि.इ.एस	VND=₫	XAF=FCFA	XCD=इ.सि $	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	YER=वाई.इ.आर	ZAR=जेत.ए.आर
+locale bs	bs-Latn
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	BAM=KM	EUR=€	HRK=kn	INR=₹	JPY=¥	KRW=₩	RSD=din.	THB=฿	TWD=NT$	VND=₫	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XXX=¤
+locale bs-Cyrl	bs-Cyrl	bs-Cyrl-BA
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BAM=КМ	BRL=R$	CAD=CA$	CNY=CN¥	CZK=Кч	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	PLN=зл	RSD=дин.	TRY=Тл	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale bs-Latn	bs-Latn-BA	= bs
+locale bua	bua-Cyrl	bua-Cyrl-RU	= bas
+locale ca	ca-Latn	ca-Latn-ES
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	NZD=NZ$	THB=฿	TWD=NT$	VND=₫	XAF=FCFA	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	ESP=₧
+locale ca-AD	ca-Latn-AD	= ca
+locale ca-ES-valencia	ca-Latn-ES-valencia	= ca
+locale ca-FR	ca-Latn-FR
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	EUR=€	FRF=F	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	NZD=NZ$	THB=฿	TWD=NT$	VND=₫	XAF=FCFA	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	ESP=₧
+locale ca-IT	ca-Latn-IT	= ca
+locale ccp	ccp-Cakm	ccp-Cakm-BD
+digits cakm
+.	,	3,2,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	\0	¤	-	¤	BDT=৳	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	THB=฿	VND=₫	XXX=¤
+digits latn
+.	,	3,2,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	\0	¤	-	¤	BDT=৳	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	THB=฿	VND=₫	XXX=¤
+locale ccp-IN	ccp-Cakm-IN	= ccp
+locale ce	ce-Cyrl	ce-Cyrl-RU
+digits latn
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	RUB=₽	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ceb	ceb-Latn	ceb-Latn-PH
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US $	VND=₫	XCD=EC$	XXX=¤
+locale cgg	cgg-Latn	cgg-Latn-UG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	UGX=USh	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale chr	chr-Cher	chr-Cher-US
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ckb	ckb-Arab	ckb-Arab-IQ
+digits arab
+٫	٬	3,3,1	\0	\u{a0}¤	\u{200f}-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ckb-IR	ckb-Arab-IR	= ckb
+locale cop	cop-Copt	cop-Copt-EG	= bm
+locale cs	cs-Latn	cs-Latn-CZ
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	CSK=Kčs	CZK=Kč	EUR=€	GBP=£	HKD=HK$	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XEU=ECU	XOF=F\u{202f}CFA	XPF=CFPF
+locale csw	csw-Cans	csw-Cans-CA	= und
+locale cv	cv-Cyrl	cv-Cyrl-RU
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	RUB=₽	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale cy	cy-Latn	cy-Latn-GB
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale da	da-Latn	da-Latn-DK
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CNY=CN¥	DKK=kr.	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale da-GL	da-Latn-GL	= da
+locale dav	dav-Latn	dav-Latn-KE
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	KES=Ksh	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale de	de-Latn	de-Latn-DE
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ATS=öS	AUD=AU$	BGM=BGK	BGO=BGJ	BRL=R$	CAD=CA$	CNY=CN¥	DEM=DM	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+locale de-AT	de-Latn-AT
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	ATS=öS	AUD=AU$	BGM=BGK	BGO=BGJ	BRL=R$	CAD=CA$	CNY=CN¥	DEM=DM	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+locale de-BE	de-Latn-BE	= de
+locale de-CH	de-Latn-CH
+digits latn
+.	'	3,3,1	¤\u{a0}	\0	¤-	\0	*	ATS=öS	AUD=AU$	BGM=BGK	BGO=BGJ	BRL=R$	CAD=CA$	CNY=CN¥	DEM=DM	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+locale de-IT	de-Latn-IT	= de
+locale de-LI	de-Latn-LI
+digits latn
+.	'	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	ATS=öS	AUD=AU$	BGM=BGK	BGO=BGJ	BRL=R$	CAD=CA$	CNY=CN¥	DEM=DM	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+locale de-LU	de-Latn-LU
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ATS=öS	AUD=AU$	BGM=BGK	BGO=BGJ	BRL=R$	CAD=CA$	CNY=CN¥	DEM=DM	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	LUF=F
+locale dje	dje-Latn	dje-Latn-NE
+digits latn
+.	\u{a0}	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	\u{a0}	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale doi	doi-Deva	doi-Deva-IN
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits deva
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale dsb	dsb-Latn	dsb-Latn-DE
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	PLN=zł	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale dua	dua-Latn	dua-Latn-CM	= bas
+locale dyo	dyo-Latn	dyo-Latn-SN	= bas
+locale dz	dz-Tibt	dz-Tibt-BT
+digits tibt
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	BTN=Nu.	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	INR=₹	JPY=JP¥	KRW=KR₩	MXN=MX$	NZD=NZ$	PHP=₱	THB=TH฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	BTN=Nu.	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	INR=₹	JPY=JP¥	KRW=KR₩	MXN=MX$	NZD=NZ$	PHP=₱	THB=TH฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale ebu	ebu-Latn	ebu-Latn-KE	= dav
+locale ee	ee-Latn	ee-Latn-GH
+digits latn
+.	,	3,3,3	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,3	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GHS=GH₵	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale ee-TG	ee-Latn-TG	= ee
+locale el	el-Grek	el-Grek-GR
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GRD=Δρχ	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale el-CY	el-Grek-CY	= el
+locale el-polyton	el-Grek-polyton	= el
+locale en	en-Latn	en-Latn-US
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale en-001	en-Latn-001	= bm
+locale en-150	en-Latn-150
+digits latn
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-AE	en-Latn-AE	= en
+locale en-AG	en-Latn-AG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=$	XXX=¤
+locale en-AI	en-Latn-AI	= en-AG
+locale en-AS	en-Latn-AS	= en
+locale en-AT	en-Latn-AT
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale en-AU	en-Latn-AU
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	SCR=Rs	XCG=Cg.	XPF=CFP
+.	,	3,3,1	¤	\0	-¤	\0	AUD=$	XXX=¤
+locale en-BB	en-Latn-BB
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BBD=$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-BE	en-Latn-BE
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-BI	en-Latn-BI
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	BIF=FBu	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale en-BM	en-Latn-BM
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BMD=$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-BS	en-Latn-BS
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	BSD=$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-BW	en-Latn-BW
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	BWP=P	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-BZ	en-Latn-BZ
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	BZD=$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-CA	en-Latn-CA
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-CC	en-Latn-CC
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-CH	en-Latn-CH
+digits latn
+.	'	3,3,1	¤\u{a0}	\0	¤-	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-CK	en-Latn-CK
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-CM	en-Latn-CM	= bm
+locale en-CX	en-Latn-CX	= en-CC
+locale en-CY	en-Latn-CY	= bm
+locale en-CZ	en-Latn-CZ
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-DE	en-Latn-DE	= en-BE
+locale en-DG	en-Latn-DG	= bm
+locale en-DK	en-Latn-DK
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	DKK=kr.	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-DM	en-Latn-DM	= en-AG
+locale en-EE	en-Latn-EE	= en-CZ
+locale en-ER	en-Latn-ER
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ERN=Nfk	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-ES	en-Latn-ES	= en-BE
+locale en-FI	en-Latn-FI	= en-CZ
+locale en-FJ	en-Latn-FJ
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	FJD=$	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-FK	en-Latn-FK
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	FKP=£	GBP=GB£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-FM	en-Latn-FM	= bm
+locale en-FR	en-Latn-FR
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-GB	en-Latn-GB	= bm
+locale en-GD	en-Latn-GD	= en-AG
+locale en-GE	en-Latn-GE
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	GEL=₾	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-GG	en-Latn-GG	= bm
+locale en-GH	en-Latn-GH
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GHS=GH₵	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-GI	en-Latn-GI
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=GB£	GIP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-GM	en-Latn-GM
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	GMD=D	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-GS	en-Latn-GS	= bm
+locale en-GU	en-Latn-GU	= en
+locale en-GY	en-Latn-GY
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GYD=$	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-HK	en-Latn-HK	= bm
+locale en-HU	en-Latn-HU	= en-CZ
+locale en-ID	en-Latn-ID
+digits latn
+,	.	3,3,1	¤\s	\0	-¤\s	\0	*	IDR=Rp	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-IE	en-Latn-IE	= bm
+locale en-IL	en-Latn-IL	= bm
+locale en-IM	en-Latn-IM	= bm
+locale en-IN	en-Latn-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale en-IO	en-Latn-IO	= bm
+locale en-IT	en-Latn-IT	= en-BE
+locale en-JE	en-Latn-JE	= bm
+locale en-JM	en-Latn-JM
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JMD=$	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-JP	en-Latn-JP	= en
+locale en-KE	en-Latn-KE	= dav
+locale en-KI	en-Latn-KI	= en-CC
+locale en-KN	en-Latn-KN	= en-AG
+locale en-KY	en-Latn-KY
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	KYD=$	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-LC	en-Latn-LC	= en-AG
+locale en-LR	en-Latn-LR
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LRD=$	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-LS	en-Latn-LS
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-LT	en-Latn-LT	= en-CZ
+locale en-LV	en-Latn-LV	= en-CZ
+locale en-MG	en-Latn-MG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MGA=Ar	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-MH	en-Latn-MH	= en
+locale en-MO	en-Latn-MO
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MOP=MOP$	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-MP	en-Latn-MP	= en
+locale en-MS	en-Latn-MS	= en-AG
+locale en-MT	en-Latn-MT
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=GB£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-MU	en-Latn-MU
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MUR=Rs	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-MV	en-Latn-MV
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MVR=Rf	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale en-MW	en-Latn-MW
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MWK=MK	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-MY	en-Latn-MY
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MYR=RM	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-NA	en-Latn-NA
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NAD=$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-NF	en-Latn-NF	= en-CC
+locale en-NG	en-Latn-NG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-NL	en-Latn-NL
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-NO	en-Latn-NO
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NOK=kr	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-NR	en-Latn-NR	= en-CC
+locale en-NU	en-Latn-NU	= en-CK
+locale en-NZ	en-Latn-NZ	= en-CK
+locale en-PG	en-Latn-PG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	PGK=K	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-PH	en-Latn-PH	= en
+locale en-PK	en-Latn-PK
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	PKR=Rs	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-PL	en-Latn-PL	= en-BE
+locale en-PN	en-Latn-PN	= en-CK
+locale en-PR	en-Latn-PR	= en
+locale en-PT	en-Latn-PT	= en-CZ
+locale en-PW	en-Latn-PW	= bm
+locale en-RO	en-Latn-RO	= en-BE
+locale en-RW	en-Latn-RW
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	RWF=RF	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SB	en-Latn-SB
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SBD=$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SC	en-Latn-SC
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	SCR=SR	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SD	en-Latn-SD	= bm
+locale en-SE	en-Latn-SE
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SEK=kr	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	,	3,3,1	¤	\0	-¤	\0	EUR=€
+locale en-SG	en-Latn-SG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SGD=$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SH	en-Latn-SH
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=GB£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SHP=£	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SI	en-Latn-SI	= en-BE
+locale en-SK	en-Latn-SK	= en-CZ
+locale en-SL	en-Latn-SL
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	SLE=Le	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SS	en-Latn-SS
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=GB£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SSP=£	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SX	en-Latn-SX
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ANG=NAf.	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-SZ	en-Latn-SZ
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	SZL=E	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-TC	en-Latn-TC	= bm
+locale en-TK	en-Latn-TK	= en-CK
+locale en-TO	en-Latn-TO
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TOP=T$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-TT	en-Latn-TT
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TTD=$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-TV	en-Latn-TV	= en-CC
+locale en-TZ	en-Latn-TZ
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	TZS=TSh	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-UA	en-Latn-UA	= en-CZ
+locale en-UG	en-Latn-UG	= cgg
+locale en-UM	en-Latn-UM	= en
+locale en-VC	en-Latn-VC	= en-AG
+locale en-VG	en-Latn-VG	= bm
+locale en-VI	en-Latn-VI	= en
+locale en-VU	en-Latn-VU
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	VUV=VT	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-WS	en-Latn-WS
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	WST=WS$	XCD=EC$	XXX=¤
+locale en-ZA	en-Latn-ZA
+digits latn
+,	\u{a0}	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R
+,	\u{a0}	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale en-ZM	en-Latn-ZM	= bem
+locale en-ZW	en-Latn-ZW	= bm
+locale eo	eo-Latn	eo-Latn-001
+digits latn
+,	\u{202f}	3,3,1	\0	\u{202f}¤	-	\u{202f}¤	*	EUR=€	XXX=¤
+locale es	es-Latn	es-Latn-ES
+digits latn
+,	.	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	ESP=₧	EUR=€	THB=฿	USD=US$	VND=₫	XCG=Cg.	XPF=CFPF	XXX=¤
+locale es-419	es-Latn-419	es-Latn-JP
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	XXX=¤
+locale es-AR	es-Latn-AR
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	ARS=$	ESP=₧	USD=US$	XCG=Cg.	XPF=CFPF	XXX=¤
+locale es-BO	es-Latn-BO
+digits latn
+,	.	3,3,1	¤\s	\0	-¤\s	\0	*	BOB=Bs	XCG=Cg.	XPF=CFPF
+,	.	3,3,1	¤	\0	-¤	\0	ESP=₧	XXX=¤
+locale es-BR	es-Latn-BR
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	BRL=R$	ESP=₧	XXX=¤
+locale es-BZ	es-Latn-BZ
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	BZD=$	ESP=₧	XXX=¤
+locale es-CL	es-Latn-CL
+digits latn
+,	.	3,3,1	¤\s	\0	¤-	\0	*	XCG=Cg.	XPF=CFPF
+,	.	3,3,1	¤	\0	¤-	\0	CLP=$	ESP=₧	USD=US$	XXX=¤
+locale es-CO	es-Latn-CO
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	COP=$	ESP=₧	USD=US$	XCG=Cg.	XPF=CFPF	XXX=¤
+locale es-CR	es-Latn-CR
+digits latn
+,	\u{a0}	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+,	\u{a0}	3,3,1	¤	\0	-¤	\0	CRC=₡	ESP=₧	XXX=¤
+locale es-CU	es-Latn-CU
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	CUP=$	ESP=₧	USD=US$	XXX=¤
+locale es-DO	es-Latn-DO
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	DOP=RD$	ESP=₧	USD=US$	XXX=¤
+locale es-EA	es-Latn-EA	= es
+locale es-EC	es-Latn-EC
+digits latn
+,	.	3,3,1	¤\s	\0	¤-	\0	*	XCG=Cg.	XPF=CFPF
+,	.	3,3,1	¤	\0	¤-	\0	ESP=₧	USD=$	XXX=¤
+locale es-GQ	es-Latn-GQ
+digits latn
+,	.	3,3,2	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XPF=CFPF
+,	.	3,3,2	¤	\0	-¤	\0	ESP=₧	EUR=€	THB=฿	USD=US$	VND=₫	XXX=¤
+locale es-GT	es-Latn-GT
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	GTQ=Q	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	XXX=¤
+locale es-HN	es-Latn-HN
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	HNL=L	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	XXX=¤
+locale es-IC	es-Latn-IC	= es
+locale es-MX	es-Latn-MX
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MRO=MRU	MRU=UM	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	MXN=$	XXX=¤
+locale es-NI	es-Latn-NI
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	NIO=C$	XXX=¤
+locale es-PA	es-Latn-PA
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	PAB=B/.	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	XXX=¤
+locale es-PE	es-Latn-PE
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	ESP=₧	PEN=S/	XCG=Cg.	XPF=CFPF	XXX=¤
+locale es-PH	es-Latn-PH
+digits latn
+,	.	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	ESP=₧	EUR=€	PHP=₱	THB=฿	USD=US$	VND=₫	XCG=Cg.	XPF=CFPF	XXX=¤
+locale es-PR	es-Latn-PR
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	USD=$	XXX=¤
+locale es-PY	es-Latn-PY
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	ESP=₧	PYG=Gs.	XCG=Cg.	XPF=CFPF	XXX=¤
+locale es-SV	es-Latn-SV	= es-PR
+locale es-US	es-Latn-US
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XCG=Cg.	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	ESP=₧	JPY=¥	USD=$	XXX=¤
+locale es-UY	es-Latn-UY
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	ESP=₧	USD=US$	UYU=$	UYW=UP	XCG=Cg.	XPF=CFPF	XXX=¤
+locale es-VE	es-Latn-VE
+digits latn
+,	.	3,3,1	¤\s	\0	¤-	\0	*	VEF=Bs.	VES=Bs.S	XCG=Cg.	XPF=CFPF
+,	.	3,3,1	¤	\0	¤-	\0	ESP=₧	XXX=¤
+locale et	et-Latn	et-Latn-EE
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	−	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+.	\u{a0}	3,3,2	\0	\u{a0}¤	−	\u{a0}¤	EEK=kr
+locale eu	eu-Latn	eu-Latn-ES
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+,	.	3,3,1	¤\u{a0}	\0	−¤\u{a0}	\0	ESP=₧
+locale ewo	ewo-Latn	ewo-Latn-CM	= bas
+locale fa	fa-Arab	fa-Arab-IR
+digits arabext
+٫	٬	3,3,1	\u{200e}¤\s	\0	\u{200e}−\u{200e}¤\s	\0	*	CAD=$CA	CNY=¥CN	HKD=$HK	IRR=ریال	MXN=$MX	NZD=$NZ	XAF=FCFA	XCD=$EC	XOF=فرانک\u{202f}CFA	XPF=CFPF
+٫	٬	3,3,1	\u{200e}¤	\0	\u{200e}−\u{200e}¤	\0	AFN=؋	AUD=A$	BRL=R$	EUR=€	GBP=£	ILS=₪	INR=₹	JPY=¥	KRW=₩	THB=฿	TWD=NT$	USD=$	VND=₫	XXX=¤
+digits latn
+.	,	3,3,1	\u{200e}¤\u{a0}	\0	\u{200e}−\u{200e}¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=$CA	CNY=¥CN	EUR=€	GBP=£	HKD=$HK	ILS=₪	INR=₹	IRR=ریال	JPY=¥	KRW=₩	MXN=$MX	NZD=$NZ	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=$EC	XOF=فرانک\u{202f}CFA	XPF=CFPF	XXX=¤
+locale fa-AF	fa-Arab-AF
+digits arabext
+٫	٬	3,3,1	¤\u{a0}	\0	\u{200e}−¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=$CA	CNY=¥CN	EUR=€	GBP=£	HKD=$HK	ILS=₪	INR=₹	IRR=ریال	JPY=¥	KRW=₩	MXN=$MX	NZD=$NZ	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=$EC	XOF=فرانک\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	\u{200e}−¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=$CA	CNY=¥CN	EUR=€	GBP=£	HKD=$HK	ILS=₪	INR=₹	IRR=ریال	JPY=¥	KRW=₩	MXN=$MX	NZD=$NZ	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=$EC	XOF=فرانک\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ff	ff-Latn	= bas
+locale ff-Adlm	ff-Adlm	ff-Adlm-GN
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GNF=FG	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GNF=FG	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-BF	ff-Adlm-BF
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-CM	ff-Adlm-CM	= ff-Adlm-BF
+locale ff-Adlm-GH	ff-Adlm-GH
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GHS=GH₵	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GHS=GH₵	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-GM	ff-Adlm-GM
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GMD=D	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GMD=D	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-GW	ff-Adlm-GW	= ff-Adlm-BF
+locale ff-Adlm-LR	ff-Adlm-LR
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LRD=$	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LRD=$	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-MR	ff-Adlm-MR
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MRU=UM	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MRU=UM	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-NE	ff-Adlm-NE	= ff-Adlm-BF
+locale ff-Adlm-NG	ff-Adlm-NG
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-SL	ff-Adlm-SL
+digits adlm
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	SLE=Le	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+digits latn
+.	⹁	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AFA=𞤀𞤊𞤀	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=𞤐𞤐𞤘	NZD=NZ$	PGK=𞤑𞤆𞤘	PHP=𞤆𞤆𞤖	SLE=Le	TWD=NT$	USD=US$	VND=₫	XAF=𞤊𞤅𞤊𞤀	XCD=EC$	XCG=Cg.	XOF=𞤅𞤊𞤀	XPF=CFPF	XXX=¤
+locale ff-Adlm-SN	ff-Adlm-SN	= ff-Adlm-BF
+locale ff-Latn	ff-Latn-SN	= bas
+locale ff-Latn-BF	ff-Latn-BF	= bas
+locale ff-Latn-CM	ff-Latn-CM	= bas
+locale ff-Latn-GH	ff-Latn-GH
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GHS=GH₵	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ff-Latn-GM	ff-Latn-GM
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GMD=D	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ff-Latn-GN	ff-Latn-GN
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GNF=FG	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ff-Latn-GW	ff-Latn-GW	= bas
+locale ff-Latn-LR	ff-Latn-LR
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LRD=$	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ff-Latn-MR	ff-Latn-MR
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MRU=UM	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ff-Latn-NE	ff-Latn-NE	= bas
+locale ff-Latn-NG	ff-Latn-NG
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ff-Latn-SL	ff-Latn-SL
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SLE=Le	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale fi	fi-Latn	fi-Latn-FI
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	EUR=€	FIM=mk	GBP=£	JPY=¥	USD=$	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA
+locale fil	fil-Latn	fil-Latn-PH
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale fo	fo-Latn	fo-Latn-FO
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	DKK=kr	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale fo-DK	fo-Latn-DK
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	DKK=kr.	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale fr	fr-Latn	fr-Latn-FR
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-BE	fr-Latn-BE	= fr
+locale fr-BF	fr-Latn-BF	= fr
+locale fr-BI	fr-Latn-BI
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BIF=FBu	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-BJ	fr-Latn-BJ	= fr
+locale fr-BL	fr-Latn-BL	= fr
+locale fr-CA	fr-Latn-CA
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=$\u{a0}AU	BEF=FB	BRL=R$	CAD=$	CNY=CN¥	CYP=£CY	EUR=€	FRF=F	GBP=£	HKD=$\u{a0}HK	IEP=£IE	ILP=£IL	ITL=₤IT	JPY=¥	MTP=£MT	NZD=$\u{a0}NZ	RHD=$RH	SGD=$\u{a0}SG	USD=$\u{a0}US	XCG=Cg.	XXX=¤
+locale fr-CD	fr-Latn-CD
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CDF=FC	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-CF	fr-Latn-CF	= fr
+locale fr-CG	fr-Latn-CG	= fr
+locale fr-CH	fr-Latn-CH
+digits latn
+.	'	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-CI	fr-Latn-CI	= fr
+locale fr-CM	fr-Latn-CM	= fr
+locale fr-DJ	fr-Latn-DJ
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	DJF=Fdj	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-DZ	fr-Latn-DZ
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	DZD=DA	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-GA	fr-Latn-GA	= fr
+locale fr-GF	fr-Latn-GF	= fr
+locale fr-GN	fr-Latn-GN
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	GNF=FG	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-GP	fr-Latn-GP	= fr
+locale fr-GQ	fr-Latn-GQ	= fr
+locale fr-HT	fr-Latn-HT
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	HTG=G	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-KM	fr-Latn-KM
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KMF=CF	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-LU	fr-Latn-LU
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	LUF=F	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-MA	fr-Latn-MA
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-MC	fr-Latn-MC	= fr
+locale fr-MF	fr-Latn-MF	= fr
+locale fr-MG	fr-Latn-MG
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MGA=Ar	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-ML	fr-Latn-ML	= fr
+locale fr-MQ	fr-Latn-MQ	= fr
+locale fr-MR	fr-Latn-MR
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MRU=UM	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-MU	fr-Latn-MU
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MUR=Rs	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-NC	fr-Latn-NC	= fr
+locale fr-NE	fr-Latn-NE	= fr
+locale fr-PF	fr-Latn-PF	= fr
+locale fr-PM	fr-Latn-PM	= fr
+locale fr-RE	fr-Latn-RE	= fr
+locale fr-RW	fr-Latn-RW
+digits latn
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	RWF=RF	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-SC	fr-Latn-SC
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SCR=SR	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-SN	fr-Latn-SN	= fr
+locale fr-SY	fr-Latn-SY
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	SYP=LS	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-TD	fr-Latn-TD	= fr
+locale fr-TG	fr-Latn-TG	= fr
+locale fr-TN	fr-Latn-TN
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TND=DT	TTD=$TT	USD=$US	UYU=$UY	VND=₫	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-VU	fr-Latn-VU
+digits latn
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ARS=$AR	AUD=$AU	BEF=FB	BMD=$BM	BND=$BN	BRL=R$	BZD=$BZ	CAD=$CA	CLP=$CL	COP=$CO	CYP=£CY	EUR=€	FJD=$FJ	FKP=£FK	FRF=F	GBP=£GB	GIP=£GI	IEP=£IE	ILP=£IL	ILS=₪	INR=₹	ITL=₤IT	KRW=₩	LBP=£LB	MTP=£MT	MXN=$MX	NAD=$NA	NZD=$NZ	RHD=$RH	SBD=$SB	SGD=$SG	SRD=$SR	TTD=$TT	USD=$US	UYU=$UY	VND=₫	VUV=VT	WST=$WS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=FCFP	XXX=¤
+locale fr-WF	fr-Latn-WF	= fr
+locale fr-YT	fr-Latn-YT	= fr
+locale fur	fur-Latn	fur-Latn-IT	= en-AT
+locale fy	fy-Latn	fy-Latn-NL
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}	-	*	AUD=AU$	BRL=R$	CAD=C$	CNY=CN¥	EUR=€	FJD=FJ$	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SBD=SI$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XXX=¤
+locale ga	ga-Latn	ga-Latn-IE
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$
+locale ga-GB	ga-Latn-GB	= ga
+locale gaa	gaa-Latn	gaa-Latn-GH	= und
+locale gd	gd-Latn	gd-Latn-GB
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$
+locale gl	gl-Latn	gl-Latn-ES
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=$MX	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCG=ƒ	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+,	\u{202f}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	ESP=₧
+locale gsw	gsw-Latn	gsw-Latn-CH
+digits latn
+.	'	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	ATS=öS	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale gsw-FR	gsw-Latn-FR	= gsw
+locale gsw-LI	gsw-Latn-LI	= gsw
+locale gu	gu-Gujr	gu-Gujr-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits gujr
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale guz	guz-Latn	guz-Latn-KE	= dav
+locale gv	gv-Latn	gv-Latn-IM	= bm
+locale ha	ha-Latn	ha-Latn-NG
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ha-GH	ha-Latn-GH
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GHS=GH₵	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ha-NE	ha-Latn-NE	= ha
+locale haw	haw-Latn	haw-Latn-US
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale he	he-Hebr	he-Hebr-IL
+digits latn
+.	,	3,3,1	\u{200f}	\u{a0}\u{200f}¤	\u{200f}\u{200e}-	\u{a0}\u{200f}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=\u{200e}CN¥\u{200e}	EUR=€	GBP=£	HKD=HK$	ILP=ל״י	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale hi	hi-Deva	hi-Deva-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits deva
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale hi-Latn	hi-Latn	hi-Latn-IN	= en-IN
+locale hr	hr-Latn	hr-Latn-HR
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	EUR=€	HRK=kn	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA
+locale hr-BA	hr-Latn-BA
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	BAM=KM	EUR=€	HRK=kn	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA
+locale hsb	hsb-Latn	hsb-Latn-DE	= dsb
+locale hu	hu-Latn	hu-Latn-HU
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	HUF=Ft	JPY=¥	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale hy	hy-Armn	hy-Armn-AM
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AMD=֏	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ia	ia-Latn	ia-Latn-001
+digits latn
+,	.	3,3,2	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NLG=ƒ	NZD=NZ$	PHP=₱	RUB=₽	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale id	id-Latn	id-Latn-ID
+digits latn
+,	.	3,3,1	¤\s	\0	-¤\s	\0	*	IDR=Rp	INR=Rs	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale ie	ie-Latn	ie-Latn-EE
+digits latn
+,	\u{a0}	3,3,2	¤\u{a0}	\0	¤\u{a0}-	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ig	ig-Latn	ig-Latn-NG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ii	ii-Yiii	ii-Yiii-CN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale is	is-Latn	is-Latn-IS
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	CNY=CN¥	HKD=HK$	ILS=₪	ISK=kr.	JPY=JP¥	XAF=FCFA	XCD=EC$	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale it	it-Latn	it-Latn-IT
+digits latn
+,	.	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	ILS=₪	NZD=NZ$	PHP=₱	THB=฿	XAF=FCFA	XCD=EC$	XCG=Cf	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+,	.	3,3,2	¤\u{a0}	\0	-¤\u{a0}	\0	ITL
+locale it-CH	it-Latn-CH
+digits latn
+.	'	3,3,2	¤\u{a0}	\0	¤-	\0	*	AUD=A$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	ILS=₪	NZD=NZ$	PHP=₱	THB=฿	XAF=FCFA	XCD=EC$	XCG=Cf	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+,	.	3,3,2	¤\u{a0}	\0	-¤\u{a0}	\0	ITL
+locale it-SM	it-Latn-SM	= it
+locale it-VA	it-Latn-VA	= it
+locale ja	ja-Jpan	ja-Jpan-JP
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	CNY=元	XAF=FCFA	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=￥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$	VND=₫	XCD=EC$
+locale jgo	jgo-Latn	jgo-Latn-CM	= en-AT
+locale jmc	jmc-Latn	jmc-Latn-TZ	= en-TZ
+locale jv	jv-Latn	jv-Latn-ID
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	IDR=Rp	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ka	ka-Geor	ka-Geor-GE
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	BRL=R$	CAD=CA$	EUR=€	GBP=£	GEL=₾	MXN=MX$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale kab	kab-Latn	kab-Latn-DZ
+digits latn
+,	\u{a0}	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	DZD=DA	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	\u{a0}	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale kam	kam-Latn	kam-Latn-KE	= dav
+locale kbd	kbd-Cyrl	kbd-Cyrl-RU	= ady
+locale kbd-TR	kbd-Cyrl-TR	= ady
+locale kde	kde-Latn	kde-Latn-TZ	= en-TZ
+locale kea	kea-Latn	kea-Latn-CV
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	CVE=\u{200b}
+locale kek	kek-Latn	kek-Latn-GT
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	ANG=GAN	AUD=A$	AWG=GAW	BBD=DBB	BMD=DBM	BRL=R$	BSD=DBS	BZD=DBZ	CAD=$CA	CNY=CN¥	CUP=PCU	DOP=PDO	EUR=€	GBP=£	HKD=HK$	HNL=LHN	HTG=GHT	ILS=₪	INR=₹	JMD=DJM	JPY=JP¥	KRW=₩	KYD=DKY	MXN=$MX	NIO=CNI	NZD=NZ$	PAB=BPA	PHP=₱	TTD=DTT	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=$EC	XCG=gC.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale kgp	kgp-Latn	kgp-Latn-BR
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	FJD=FJC	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PTE=Vẽj.	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=CFA	XPF=CFPF	XXX=¤	ZMK=SMK
+locale khq	khq-Latn	khq-Latn-ML	= dje
+locale ki	ki-Latn	ki-Latn-KE	= dav
+locale kk	kk-Cyrl
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	KZT=₸	LSL=ЛСЛ	MXN=MX$	NZD=NZ$	RUB=₽	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale kk-Arab	kk-Arab	kk-Arab-CN
+digits latn
+.	\u{a0}	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	\u{a0}	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	KZT=₸	PHP=₱	VND=₫	XXX=¤
+locale kk-KZ	kk-Cyrl-KZ	= kk
+locale kkj	kkj-Latn	kkj-Latn-CM	= en-AT
+locale kl	kl-Latn	kl-Latn-GL
+digits latn
+,	.	3,3,1	¤\s	\0	¤-	\0	*	DKK=kr.	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	¤-	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale kln	kln-Latn	kln-Latn-KE	= dav
+locale km	km-Khmr	km-Khmr-KH
+digits latn
+.	,	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	LSL=ឡូទី	MXN=MX$	NZD=NZ$	TWD=NT$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KHR=៛	KRW=₩	THB=฿	USD=$	VND=₫	XXX=¤
+digits khmr
+,	.	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	LSL=ឡូទី	MXN=MX$	NZD=NZ$	TWD=NT$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KHR=៛	KRW=₩	THB=฿	USD=$	VND=₫	XXX=¤
+locale kn	kn-Knda	kn-Knda-IN
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits knda
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ko	ko-Kore	ko-Kore-KR
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale ko-CN	ko-Kore-CN	= ko
+locale ko-KP	ko-Kore-KP	= ko
+locale kok	kok-Deva
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	RON=रॉन	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits deva
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	RON=रॉन	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale kok-Deva	kok-Deva-IN	= kok
+locale kok-Latn	kok-Latn	kok-Latn-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale ks	ks-Arab
+digits arabext
+٫	٬	3,3,1	¤\s	\0	\u{200e}-\u{200e}¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+٫	٬	3,3,1	¤	\0	\u{200e}-\u{200e}¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits latn
+.	،	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	،	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ks-Arab	ks-Arab-IN	= ks
+locale ks-Deva	ks-Deva	ks-Deva-IN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ksb	ksb-Latn	ksb-Latn-TZ	= bez
+locale ksf	ksf-Latn	ksf-Latn-CM	= bas
+locale ksh	ksh-Latn	ksh-Latn-DE
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ku	ku-Latn
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TRY=₺	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ku-Latn-IQ	ku-Latn-IQ	= ku
+locale ku-Latn-SY	ku-Latn-SY	= ku
+locale ku-TR	ku-Latn-TR	= ku
+locale kw	kw-Latn	kw-Latn-GB	= bm
+locale kxv	kxv-Latn	= kok-Latn
+locale kxv-Deva	kxv-Deva	kxv-Deva-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits deva
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale kxv-Latn	kxv-Latn-IN	= kok-Latn
+locale kxv-Orya	kxv-Orya	kxv-Orya-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits orya
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale kxv-Telu	kxv-Telu	kxv-Telu-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits telu
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale ky	ky-Cyrl	ky-Cyrl-KG
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	CNY=CN¥	EUR=€	JPY=JP¥	KGS=сом	THB=฿	VND=₫	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale lag	lag-Latn	lag-Latn-TZ
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	TZS=TSh	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale lb	lb-Latn	lb-Latn-LU
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ATS=öS	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale lg	lg-Latn	lg-Latn-UG
+digits latn
+.	,	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	UGX=USh	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale lij	lij-Latn	lij-Latn-IT
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale lkt	lkt-Latn	lkt-Latn-US	= ks-Deva
+locale lld	lld-Latn	lld-Latn-IT	= lij
+locale lmo	lmo-Latn	lmo-Latn-IT
+digits latn
+,	'	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ln	ln-Latn	ln-Latn-CD
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CDF=FC	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ln-AO	ln-Latn-AO
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AOA=Kz	AUD=A$	BRL=R$	CAD=CA$	CDF=FC	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ln-CF	ln-Latn-CF	= ln
+locale ln-CG	ln-Latn-CG	= ln
+locale lo	lo-Laoo	lo-Laoo-LA
+digits latn
+,	.	3,3,1	¤\s	\0	¤-	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	¤-	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LAK=₭	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits laoo
+,	.	3,3,1	¤\s	\0	¤-	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	¤-	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LAK=₭	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale lrc	lrc-Arab	lrc-Arab-IR
+digits arabext
+٫	٬	3,3,1	¤\u{a0}	\0	\u{200e}-\u{200e}¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	IQD=د.ع.\u{200f}	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale lrc-IQ	lrc-Arab-IQ	= lrc
+locale lt	lt-Latn	lt-Latn-LT
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	EUR=€	XCG=Cg.	XXX=¤
+locale lu	lu-Latn	lu-Latn-CD
+digits latn
+,	.	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CDF=FC	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale luo	luo-Latn	luo-Latn-KE
+digits latn
+.	,	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	KES=Ksh	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale luy	luy-Latn	luy-Latn-KE
+digits latn
+.	,	3,3,1	¤\s	\0	¤-\u{a0}	\0	*	KES=Ksh	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	¤-\u{a0}	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale lv	lv-Latn	lv-Latn-LV
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	LVL=Ls	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mai	mai-Deva	mai-Deva-IN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits deva
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mas	mas-Latn	mas-Latn-KE	= dav
+locale mas-TZ	mas-Latn-TZ
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	KES=Ksh	TZS=TSh	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale mer	mer-Latn	mer-Latn-KE	= dav
+locale mfe	mfe-Latn	mfe-Latn-MU
+digits latn
+.	\u{a0}	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MUR=Rs	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mg	mg-Latn	mg-Latn-MG
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MGA=Ar	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mgh	mgh-Latn	mgh-Latn-MZ
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	MZN=MTn	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mgo	mgo-Latn	mgo-Latn-CM	= und
+locale mi	mi-Latn	mi-Latn-NZ
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mk	mk-Cyrl	mk-Cyrl-MK
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	BRL=R$	CAD=CA$	EUR=€	MKD=ден.	MXN=MX$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ml	ml-Mlym	ml-Mlym-IN
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits mlym
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale mn	mn-Cyrl	mn-Cyrl-MN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MNT=₮	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mni	mni-Beng
+digits beng
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mni-Beng	mni-Beng-IN	= mni
+locale mr	mr-Deva	mr-Deva-IN
+digits deva
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ms	ms-Latn	ms-Latn-MY
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MYR=RM	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	NZD=NZ$	TWD=NT$	VND=₫	XCD=EC$	XXX=¤
+locale ms-BN	ms-Latn-BN
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BND=$	BRL=R$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MYR=RM	NZD=NZ$	TWD=NT$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ms-ID	ms-Latn-ID
+digits latn
+,	.	3,3,1	¤\s	\0	-¤\s	\0	*	IDR=Rp	MYR=RM	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	NZD=NZ$	TWD=NT$	VND=₫	XCD=EC$	XXX=¤
+locale ms-SG	ms-Latn-SG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MYR=RM	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	NZD=NZ$	SGD=$	TWD=NT$	VND=₫	XCD=EC$	XXX=¤
+locale mt	mt-Latn	mt-Latn-MT
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale mua	mua-Latn	mua-Latn-CM
+digits latn
+,	.	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale my	my-Mymr	my-Mymr-MM
+digits mymr
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ANG=NAf	AUD=A$	AWG=Afl	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	HTG=G	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MMK=K	MXN=MX$	NZD=NZ$	PAB=B/.	PHP=₱	THB=฿	TTD=TT$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	ANG=NAf	AUD=A$	AWG=Afl	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	HTG=G	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MMK=K	MXN=MX$	NZD=NZ$	PAB=B/.	PHP=₱	THB=฿	TTD=TT$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale mzn	mzn-Arab	mzn-Arab-IR
+digits arabext
+٫	٬	3,3,1	¤\u{a0}	\0	\u{200e}-\u{200e}¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale naq	naq-Latn	naq-Latn-NA	= en-NA
+locale nb	nb-Latn	nb-Latn-NO
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	EUR=€	GBP=£	NOK=kr	XCG=Cg.	XOF=F\u{202f}CFA
+locale nb-SJ	nb-Latn-SJ	= nb
+locale nd	nd-Latn	nd-Latn-ZW	= bm
+locale nds	nds-Latn	nds-Latn-DE	= lij
+locale nds-NL	nds-Latn-NL	= lij
+locale ne	ne-Deva	ne-Deva-NP
+digits deva
+.	,	3,2,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NPR=नेरू	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,2,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NPR=नेरू	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ne-IN	ne-Deva-IN	= ne
+locale nl	nl-Latn	nl-Latn-NL
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	AUD=AU$	BRL=R$	CAD=C$	CNY=CN¥	EUR=€	FJD=FJ$	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	SBD=SI$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	ZWG=ZiG
+locale nl-AW	nl-Latn-AW
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	AUD=AU$	AWG=Afl.	BRL=R$	CAD=C$	CNY=CN¥	EUR=€	FJD=FJ$	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	SBD=SI$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	ZWG=ZiG
+locale nl-BE	nl-Latn-BE	= nl
+locale nl-BQ	nl-Latn-BQ
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	AUD=AU$	BRL=R$	CAD=C$	CNY=CN¥	EUR=€	FJD=FJ$	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	SBD=SI$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	ZWG=ZiG
+locale nl-CW	nl-Latn-CW
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	ANG=NAf.	AUD=AU$	BRL=R$	CAD=C$	CNY=CN¥	EUR=€	FJD=FJ$	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	SBD=SI$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	ZWG=ZiG
+locale nl-SR	nl-Latn-SR
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	¤\u{a0}-	\0	*	AUD=AU$	BRL=R$	CAD=C$	CNY=CN¥	EUR=€	FJD=FJ$	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	SBD=SI$	SRD=$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	ZWG=ZiG
+locale nl-SX	nl-Latn-SX	= nl-CW
+locale nmg	nmg-Latn	nmg-Latn-CM	= bas
+locale nn	nn-Latn	nn-Latn-NO
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	EUR=€	NOK=kr	XCG=Cg.	XOF=F\u{202f}CFA
+locale nnh	nnh-Latn	nnh-Latn-CM	= en-AT
+locale no	no-Latn	no-Latn-NO	= nb
+locale nqo	nqo-Nkoo	nqo-Nkoo-GN
+digits nkoo
+.	،	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AED=ߊߐߘ	AFN=ߊߝߊ	ALL=ߊߟߟ	AMD=ߊߡߘ	ANG=ߊ߲ߕߝ	AOA=ߊ߲ߜ߭ߎ	AON=ߊߜ߭ߞ	AOR=ߊߜ߭ߝ	ARS=ߊߖ߭ߔ	AUD=$ߐ	AWG=ߊߥߖ߭	AZN=ߊߖߣ	BAM=ߓߍߡ	BBD=ߓߓߘ	BDT=ߓߘߕ	BGN=ߓߜ߭ߟ	BHD=ߓߤߘ	BIF=ߓߙߝ	BMD=ߓߡߘ	BND=ߓߣߘ	BOB=ߓߏߓ	BRL=R$	BSD=ߓߛߘ	BTN=ߓߕߒ	BWP=ߓߥߔ	BYN=ߓߌߙ	CAD=CA$	CDF=ߞߝ	CHF=ߛߥߝ	CLP=ߛߟߔ	CNH=ߛߦߤ	CNY=ߛߣߦ	COP=ߞߐߔ	CRC=ߞߙߞ	CUC=ߞߎ߳ߞ	CUP=ߞߎ߳ߔ	CVE=ߍߛߞ	CZK=ߗߞߞ	DJF=ߖߓߝ	DKK=ߘߞߞ	DOP=ߘߏߔ	DZD=ߊߟߘ	EGP=ߡߛߔ	ERN=ߋߙߝ	ETB=ߋߗߓ	EUR=€	FJD=$ ߝߖ	FKP=ߝߞߔ	GBP=£	GEL=ߖ߭ߐߟ	GHS=ߜ߭ߛߘ	GIP=ߖ߭ߓߔ£	GMD=ߜ߭ߓߘ	GNF=߿	GNS=ߖߛ߾	GQE=ߕߖߋ	GTQ=ߜ߭ߕߞ	GWE=ߖߓߍ	GWP=ߖߓߔ	GYD=ߜ߭ߎ߳ߘ	HKD=ߤߞߘ	HNL=ߤߘߟ	HRK=ߞߛߞ	HTG=ߤߕߜ߭	HUF=ߤߜ߭ߝ	IDR=ߍ߲ߘߙ	ILS=₪	INR=₹	IQD=ߌߞߘ	IRR=ߌߙߙ	ISK=ߌߛߞ	JMD=ߖߡߘ	JOD=ߖߐߘ	JPY=ߗ߭ߔߦ	KES=ߞߋߛ	KGS=ߞߜ߭ߛ	KHR=ߞߓߙ	KMF=ߞߡߝ	KPW=ߞߞߥ	KRW=₩	KWD=ߞߥߘ	KYD=ߞߌߘ	KZT=ߞߗ߭ߕ	LAK=ߟߊߞ	LBP=ߟߓ£	LKR=ߟߞߙ	LRD=ߟ߾	LSL=ߟߛߟ	LYD=ߟߓߘ	MAD=ߡߘߤ	MAF=ߡߙߝ	MDL=ߡߘߟ	MGA=ߡߘߙ	MGF=ߡߘߝ	MKD=ߡߞߘ	MLF=ߡߝ	MMK=ߡߡߞ	MNT=ߡߣߕ	MOP=ߡߏߔ	MRO=ߡߙߏ	MRU=ߡߎߜ߭	MUR=ߡߙߔ	MVR=ߡߝ߭ߙ	MWK=ߡߟߞ	MXN=ߡߞ$	MYR=ߡߦߙ	MZE=ߡߖ߭ߋ	MZM=ߡߖߡ	MZN=ߡߖ߭ߡ	NAD=ߣߡߘ	NGN=ߖߣ	NIO=ߣߌߏ	NOK=ߣߐߞ	NPR=ߣߔߙ	NZD=$ߣߖ߭	OMR=ߏߡߙ	PAB=ߔߊߓ	PEN=ߔߋߛ	PGK=ߔߖߞ	PHP=₱	PKR=ߔߞߙ	PLN=ߔߟߗ߭	PYG=ߔߙߜ߭	QAR=ߞߊߙ	RHD=ߖ߭ߓߘ	RON=ߙߎߟ	RSD=ߙߛߘ	RUB=ߌߎߙ	RWF=ߙߥߝ	SAR=ߛߊߙ	SBD=ߛߓߘ	SCR=ߛߛߥ	SDD=ߛߘߘ	SDG=ߛߘߜ߭	SDP=ߛߘߔ	SEK=ߛߥߞ	SGD=ߛߜ߭ߘ	SHP=ߛߤߔ	SLE=ߛߙߔ	SLL=ߛߟߟ	SOS=ߛߡߛ	SRD=ߛߎߘ	SSP=ߛߛߔ	STD=ߛߕߘ	STN=ߛߔߘ	SYP=ߛߌߔ	SZL=ߛߖ߭ߟ	THB=ߕߘߓ	TJS=ߕߖߛ	TMT=ߕߡߕ	TND=ߕߣߘ	TOP=ߕߏߔ	TRY=ߕߎߟ	TTD=ߕߕߘ	TWD=ߕߥߘ	TZS=ߕߖ߭ߛ	UAH=ߌߞߤ	UGS=ߎߜ߭ߥ	UGX=ߎߜ߭ߛ	USD=ߊߞߘ$	UYU=ߎ߳ߔ	UZS=ߎߗ߭ߛ	VES=ߝ߭ߋߓ	VND=₫	VUV=ߝ߭ߕߝ߭	WST=$ߥߛ	XAF=ߝߛߝ	XCD=ߛߟߘ	XCG=Cg.	XOF=߾	XPF=߾ ߝߛߝ	XXX=¤	YER=ߦߡߙ	ZAR=ߥߝߙ	ZMK=ߖ߭ߓߞ	ZMW=ߖ߭ߓߥ	ZRN=ߖ߭ߙ	ZRZ=ߖ߭ߙߖ߭	ZWD=ߖ߭ߥߘ	ZWL=ߖ߭ߥߟ	ZWR=ߖ߭ߥߙ
+digits latn
+.	،	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AED=ߊߐߘ	AFN=ߊߝߊ	ALL=ߊߟߟ	AMD=ߊߡߘ	ANG=ߊ߲ߕߝ	AOA=ߊ߲ߜ߭ߎ	AON=ߊߜ߭ߞ	AOR=ߊߜ߭ߝ	ARS=ߊߖ߭ߔ	AUD=$ߐ	AWG=ߊߥߖ߭	AZN=ߊߖߣ	BAM=ߓߍߡ	BBD=ߓߓߘ	BDT=ߓߘߕ	BGN=ߓߜ߭ߟ	BHD=ߓߤߘ	BIF=ߓߙߝ	BMD=ߓߡߘ	BND=ߓߣߘ	BOB=ߓߏߓ	BRL=R$	BSD=ߓߛߘ	BTN=ߓߕߒ	BWP=ߓߥߔ	BYN=ߓߌߙ	CAD=CA$	CDF=ߞߝ	CHF=ߛߥߝ	CLP=ߛߟߔ	CNH=ߛߦߤ	CNY=ߛߣߦ	COP=ߞߐߔ	CRC=ߞߙߞ	CUC=ߞߎ߳ߞ	CUP=ߞߎ߳ߔ	CVE=ߍߛߞ	CZK=ߗߞߞ	DJF=ߖߓߝ	DKK=ߘߞߞ	DOP=ߘߏߔ	DZD=ߊߟߘ	EGP=ߡߛߔ	ERN=ߋߙߝ	ETB=ߋߗߓ	EUR=€	FJD=$ ߝߖ	FKP=ߝߞߔ	GBP=£	GEL=ߖ߭ߐߟ	GHS=ߜ߭ߛߘ	GIP=ߖ߭ߓߔ£	GMD=ߜ߭ߓߘ	GNF=߿	GNS=ߖߛ߾	GQE=ߕߖߋ	GTQ=ߜ߭ߕߞ	GWE=ߖߓߍ	GWP=ߖߓߔ	GYD=ߜ߭ߎ߳ߘ	HKD=ߤߞߘ	HNL=ߤߘߟ	HRK=ߞߛߞ	HTG=ߤߕߜ߭	HUF=ߤߜ߭ߝ	IDR=ߍ߲ߘߙ	ILS=₪	INR=₹	IQD=ߌߞߘ	IRR=ߌߙߙ	ISK=ߌߛߞ	JMD=ߖߡߘ	JOD=ߖߐߘ	JPY=ߗ߭ߔߦ	KES=ߞߋߛ	KGS=ߞߜ߭ߛ	KHR=ߞߓߙ	KMF=ߞߡߝ	KPW=ߞߞߥ	KRW=₩	KWD=ߞߥߘ	KYD=ߞߌߘ	KZT=ߞߗ߭ߕ	LAK=ߟߊߞ	LBP=ߟߓ£	LKR=ߟߞߙ	LRD=ߟ߾	LSL=ߟߛߟ	LYD=ߟߓߘ	MAD=ߡߘߤ	MAF=ߡߙߝ	MDL=ߡߘߟ	MGA=ߡߘߙ	MGF=ߡߘߝ	MKD=ߡߞߘ	MLF=ߡߝ	MMK=ߡߡߞ	MNT=ߡߣߕ	MOP=ߡߏߔ	MRO=ߡߙߏ	MRU=ߡߎߜ߭	MUR=ߡߙߔ	MVR=ߡߝ߭ߙ	MWK=ߡߟߞ	MXN=ߡߞ$	MYR=ߡߦߙ	MZE=ߡߖ߭ߋ	MZM=ߡߖߡ	MZN=ߡߖ߭ߡ	NAD=ߣߡߘ	NGN=ߖߣ	NIO=ߣߌߏ	NOK=ߣߐߞ	NPR=ߣߔߙ	NZD=$ߣߖ߭	OMR=ߏߡߙ	PAB=ߔߊߓ	PEN=ߔߋߛ	PGK=ߔߖߞ	PHP=₱	PKR=ߔߞߙ	PLN=ߔߟߗ߭	PYG=ߔߙߜ߭	QAR=ߞߊߙ	RHD=ߖ߭ߓߘ	RON=ߙߎߟ	RSD=ߙߛߘ	RUB=ߌߎߙ	RWF=ߙߥߝ	SAR=ߛߊߙ	SBD=ߛߓߘ	SCR=ߛߛߥ	SDD=ߛߘߘ	SDG=ߛߘߜ߭	SDP=ߛߘߔ	SEK=ߛߥߞ	SGD=ߛߜ߭ߘ	SHP=ߛߤߔ	SLE=ߛߙߔ	SLL=ߛߟߟ	SOS=ߛߡߛ	SRD=ߛߎߘ	SSP=ߛߛߔ	STD=ߛߕߘ	STN=ߛߔߘ	SYP=ߛߌߔ	SZL=ߛߖ߭ߟ	THB=ߕߘߓ	TJS=ߕߖߛ	TMT=ߕߡߕ	TND=ߕߣߘ	TOP=ߕߏߔ	TRY=ߕߎߟ	TTD=ߕߕߘ	TWD=ߕߥߘ	TZS=ߕߖ߭ߛ	UAH=ߌߞߤ	UGS=ߎߜ߭ߥ	UGX=ߎߜ߭ߛ	USD=ߊߞߘ$	UYU=ߎ߳ߔ	UZS=ߎߗ߭ߛ	VES=ߝ߭ߋߓ	VND=₫	VUV=ߝ߭ߕߝ߭	WST=$ߥߛ	XAF=ߝߛߝ	XCD=ߛߟߘ	XCG=Cg.	XOF=߾	XPF=߾ ߝߛߝ	XXX=¤	YER=ߦߡߙ	ZAR=ߥߝߙ	ZMK=ߖ߭ߓߞ	ZMW=ߖ߭ߓߥ	ZRN=ߖ߭ߙ	ZRZ=ߖ߭ߙߖ߭	ZWD=ߖ߭ߥߘ	ZWL=ߖ߭ߥߟ	ZWR=ߖ߭ߥߙ
+locale nso	nso-Latn	nso-Latn-ZA
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤	ZAR=R
+locale nus	nus-Latn	nus-Latn-SS	= en-SS
+locale nyn	nyn-Latn	nyn-Latn-UG	= cgg
+locale oc	oc-Latn	oc-Latn-FR	= agq
+locale oc-ES	oc-Latn-ES	= agq
+locale om	om-Latn	om-Latn-ET
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ETB=Br	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale om-KE	om-Latn-KE
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ETB=Br	KES=Ksh	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale or	or-Orya	or-Orya-IN
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits orya
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale os	os-Cyrl	os-Cyrl-GE
+digits latn
+,	\u{a0}	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GEL=₾	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale os-RU	os-Cyrl-RU
+digits latn
+,	\u{a0}	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	RUB=₽	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale pa	pa-Guru
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits guru
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale pa-Arab	pa-Arab	pa-Arab-PK
+digits arabext
+٫	٬	3,3,1	¤\u{a0}	\0	\u{200e}-\u{200e}¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	PKR=ر	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	\u{200e}-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	PKR=ر	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale pa-Guru	pa-Guru-IN	= pa
+locale pcm	pcm-Latn	pcm-Latn-NG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=KA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale pl	pl-Latn	pl-Latn-PL
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	BRL=R$	EUR=€	PLN=zł	XAF=FCFA	XCD=EC$	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale pms	pms-Latn	pms-Latn-IT	= lij
+locale prg	prg-Latn	prg-Latn-PL	= bas
+locale ps	ps-Arab	ps-Arab-AF
+digits arabext
+٫	٬	3,3,1	¤\u{a0}	\0	\u{200e}-\u{200e}¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	\u{200e}−¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ps-PK	ps-Arab-PK
+digits arabext
+٫	٬	3,3,1	¤\u{a0}	\0	\u{200e}-\u{200e}¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	PKR=Rs	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	\u{200e}−¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	PKR=Rs	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale pt	pt-Latn	pt-Latn-BR
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PTE=Esc.	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale pt-AO	pt-Latn-AO
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AOA=Kz	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	PTE=\u{200b}
+locale pt-CH	pt-Latn-CH
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	,	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	PTE=\u{200b}
+locale pt-CV	pt-Latn-CV
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	CVE=\u{200b}
+$	,	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	PTE
+locale pt-GQ	pt-Latn-GQ	= pt-CH
+locale pt-GW	pt-Latn-GW	= pt-CH
+locale pt-LU	pt-Latn-LU
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LUF=F	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	,	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	PTE=\u{200b}
+locale pt-MO	pt-Latn-MO
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MOP=MOP$	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	,	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	PTE=\u{200b}
+locale pt-MZ	pt-Latn-MZ
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	MZN=MTn	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	,	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	PTE=\u{200b}
+locale pt-PT	pt-Latn-FR	pt-Latn-PT	= pt-CH
+locale pt-ST	pt-Latn-ST
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	STN=Db	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+$	,	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	PTE=\u{200b}
+locale pt-TL	pt-Latn-TL	= pt-CH
+locale qu	qu-Latn	qu-Latn-PE
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BBD=BBG	BMD=DBM	BRL=R$	BZD=DBZ	CAD=$CA	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PEN=S/	TWD=NT$	USD=$US	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale qu-BO	qu-Latn-BO
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BBD=BBG	BMD=DBM	BOB=Bs	BRL=R$	BZD=DBZ	CAD=$CA	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$US	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale qu-EC	qu-Latn-EC
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BBD=BBG	BMD=DBM	BRL=R$	BZD=DBZ	CAD=$CA	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale quc	quc-Latn	quc-Latn-GT
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	GTQ=Q	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale raj	raj-Deva	raj-Deva-IN	= bgc
+locale rm	rm-Latn	rm-Latn-CH
+digits latn
+,	\u{202f}	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	\u{202f}	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale rn	rn-Latn	rn-Latn-BI
+digits latn
+,	.	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BIF=FBu	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale ro	ro-Latn	ro-Latn-RO
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ro-MD	ro-Latn-MD
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	MDL=L	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale rof	rof-Latn	rof-Latn-TZ	= en-TZ
+locale ru	ru-Cyrl	ru-Cyrl-RU
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	RUB=₽	RUR=р.	THB=฿	TMT=ТМТ	TWD=NT$	UAH=₴	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF	XXX=XXXX
+locale ru-BY	ru-Cyrl-BY
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	BYN=Br	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	RUB=₽	THB=฿	TMT=ТМТ	TWD=NT$	UAH=₴	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF	XXX=XXXX
+locale ru-KG	ru-Cyrl-KG
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KGS=сом	KRW=₩	MXN=MX$	NZD=NZ$	RUB=₽	RUR=р.	THB=฿	TMT=ТМТ	TWD=NT$	UAH=₴	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF	XXX=XXXX
+locale ru-KZ	ru-Cyrl-KZ
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	KZT=₸	MXN=MX$	NZD=NZ$	RUB=₽	RUR=р.	THB=฿	TMT=ТМТ	TWD=NT$	UAH=₴	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF	XXX=XXXX
+locale ru-MD	ru-Cyrl-MD
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MDL=L	MXN=MX$	NZD=NZ$	RUB=₽	RUR=р.	THB=฿	TMT=ТМТ	TWD=NT$	UAH=₴	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF	XXX=XXXX
+locale ru-UA	ru-Cyrl-UA
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	RUB=₽	RUR=р.	THB=฿	TMT=ТМТ	TWD=NT$	UAH=₴	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF	XXX=XXXX
+locale rw	rw-Latn	rw-Latn-RW
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	RWF=RF	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale rwk	rwk-Latn	rwk-Latn-TZ	= bez
+locale sa	sa-Deva	sa-Deva-IN
+digits deva
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale sah	sah-Cyrl	sah-Cyrl-RU
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	RUB=₽	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale saq	saq-Latn	saq-Latn-KE	= dav
+locale sat	sat-Olck
+digits olck
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sat-Olck	sat-Olck-IN	= sat
+locale sbp	sbp-Latn	sbp-Latn-TZ	= bez
+locale sc	sc-Latn	sc-Latn-IT
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XDR=DIP	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale scn	scn-Latn	scn-Latn-IT	= en-AT
+locale sd	sd-Arab
+digits arab
+.	٬	3,3,1	\0	\u{a0}¤	\u{61c}-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PKR=Rs	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PKR=Rs	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sd-Arab	sd-Arab-PK	= sd
+locale sd-Deva	sd-Deva	sd-Deva-IN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale se	se-Latn	se-Latn-NO
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	DKK=Dkr	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NOK=kr	NZD=NZ$	PHP=₱	SEK=Skr	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale se-FI	se-Latn-FI	= se
+locale se-SE	se-Latn-SE
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	DKK=Dkr	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NOK=Nkr	NZD=NZ$	PHP=₱	SEK=kr	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale seh	seh-Latn	seh-Latn-MZ
+digits latn
+,	.	3,3,1	\0	\s¤	-	\s¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	JPY=JP¥	MXN=MX$	MZN=MTn	NZD=NZ$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	\0	¤	-	¤	EUR=€	GBP=£	ILS=₪	INR=₹	KRW=₩	PHP=₱	VND=₫	XXX=¤
+locale ses	ses-Latn	ses-Latn-ML	= dje
+locale sg	sg-Latn	sg-Latn-CF
+digits latn
+,	.	3,3,1	¤\s	\0	¤-	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	¤-	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale shi	shi-Tfng	= agq
+locale shi-Latn	shi-Latn	shi-Latn-MA	= agq
+locale shi-Tfng	shi-Tfng-MA	= agq
+locale shn	shn-Mymr	shn-Mymr-MM	= und
+locale shn-TH	shn-Mymr-TH	= und
+locale si	si-Sinh	si-Sinh-LK
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	LKR=රු.	XAF=FCFA	XCG=Cg.	XOF=සිෆ්එ	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale sk	sk-Latn	sk-Latn-SK
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	EUR=€	ILS=NIS	MXN=MX$	XAF=FCFA	XCD=EC$	XCG=Cg	XOF=F\u{202f}CFA	XPF=CFPF
+locale sl	sl-Latn	sl-Latn-SI
+digits latn
+,	.	3,3,2	\0	\u{a0}¤	−	\u{a0}¤	*	CNY=CN¥	EUR=€	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	USD=$	VND=₫	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale smn	smn-Latn	smn-Latn-FI	= bas
+locale sn	sn-Latn	sn-Latn-ZW	= bm
+locale so	so-Latn	so-Latn-SO
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	BBD=DBB	SOS=S	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale so-DJ	so-Latn-DJ
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	BBD=DBB	DJF=Fdj	SOS=S	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale so-ET	so-Latn-ET
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	BBD=DBB	ETB=Br	SOS=S	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale so-KE	so-Latn-KE
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	BBD=DBB	KES=Ksh	SOS=S	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale sq	sq-Latn	sq-Latn-AL
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	ALL=Lekë	AUD=A$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=ANG	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sq-MK	sq-Latn-MK
+digits latn
+,	\u{a0}	3,3,2	\0	\u{a0}¤	-	\u{a0}¤	*	ALL=Lekë	AUD=A$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MKD=den	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=ANG	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sq-XK	sq-Latn-XK	= sq
+locale sr	sr-Cyrl
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	BAM=КМ	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	MXN=MX$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sr-Cyrl	sr-Cyrl-RS	= sr
+locale sr-Cyrl-BA	sr-Cyrl-BA	= sr
+locale sr-Cyrl-ME	sr-Cyrl-ME	= sr
+locale sr-Cyrl-XK	sr-Cyrl-XK	= sr
+locale sr-Latn	sr-Latn	sr-Latn-RS
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	BAM=KM	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	MXN=MX$	TWD=NT$	USD=US$	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sr-Latn-BA	sr-Latn-BA	= sr-Latn
+locale sr-Latn-ME	sr-Latn-ME	= sr-Latn
+locale sr-Latn-XK	sr-Latn-XK	= sr-Latn
+locale st	st-Latn	st-Latn-ZA	= en-LS
+locale st-LS	st-Latn-LS
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	LSL=M	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale su	su-Latn
+digits latn
+,	.	3,3,1	¤\s	\0	-¤\s	\0	*	IDR=Rp	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale su-Latn	su-Latn-ID	= su
+locale suz-Sunu	suz-Sunu	suz-Sunu-NP	= und
+locale sv	sv-Latn	sv-Latn-SE
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	−	\u{a0}¤	*	BBD=Bds$	BMD=BM$	BRL=BR$	BSD=BS$	BZD=BZ$	CAD=CA$	DKK=Dkr	DOP=RD$	EEK=Ekr	EGP=EG£	EUR=€	IEP=IE£	ILS=₪	ISK=Ikr	JMD=JM$	MXN=MX$	NOK=Nkr	SEK=kr	USD=US$	XAF=FCFA	XCD=EC$	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sv-AX	sv-Latn-AX	= sv
+locale sv-FI	sv-Latn-FI	= sv
+locale sw	sw-Latn	sw-Latn-TZ
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KES=Ksh	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	TZS=TSh	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sw-CD	sw-Latn-CD
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CDF=FC	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KES=Ksh	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	TZS=TSh	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sw-KE	sw-Latn-KE
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KES=Ksh	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	TZS=TSh	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale sw-UG	sw-Latn-UG
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KES=Ksh	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	TZS=TSh	UGX=USh	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale syr	syr-Syrc	syr-Syrc-IQ
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	SYP=ل.س.\u{200f}	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale syr-SY	syr-Syrc-SY	= syr
+locale szl	szl-Latn	szl-Latn-PL
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	PLN=zł	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ta	ta-Taml	ta-Taml-IN
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits tamldec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ta-LK	ta-Taml-LK
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	LKR=Rs.	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits tamldec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	LKR=Rs.	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ta-MY	ta-Taml-MY
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	MYR=RM	NZD=NZ$	SGD=S$	THB=฿	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits tamldec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MYR=RM	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	SGD=S$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ta-SG	ta-Taml-SG
+digits latn
+.	,	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	MYR=RM	NZD=NZ$	SGD=$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits tamldec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	MYR=RM	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	SGD=$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale te	te-Telu	te-Telu-IN
+digits latn
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits telu
+.	,	3,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale teo	teo-Latn	teo-Latn-UG	= cgg
+locale teo-KE	teo-Latn-KE
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	KES=Ksh	UGX=USh	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale tg	tg-Cyrl	tg-Cyrl-TJ
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TJS=сом.	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale th	th-Thai	th-Thai-TH
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits thai
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale ti	ti-Ethi	ti-Ethi-ET
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ETB=Br	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale ti-ER	ti-Ethi-ER
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ERN=Nfk	ETB=Br	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale tk	tk-Latn	tk-Latn-TM
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Kg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale tn	tn-Latn	tn-Latn-ZA	= en-LS
+locale tn-BW	tn-Latn-BW
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	BWP=P	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale to	to-Latn	to-Latn-TO
+digits latn
+.	\u{a0}	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=AUD$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZD$	PHP=₱	TOP=T$	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale tok	tok-Latn	tok-Latn-001
+digits latn
+,	\u{a0}	2,2,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	\u{a0}	2,2,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale tr	tr-Latn	tr-Latn-TR
+digits latn
+,	.	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+,	.	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TRY=₺	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale tr-CY	tr-Latn-CY	= tr
+locale tt	tt-Cyrl	tt-Cyrl-RU	= cv
+locale twq	twq-Latn	twq-Latn-NE	= dje
+locale tyv	tyv-Cyrl	tyv-Cyrl-RU
+digits latn
+.	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale tzm	tzm-Latn	tzm-Latn-MA	= bas
+locale ug	ug-Arab	ug-Arab-CN
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=￥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits arabext
+٫	٬	3,3,1	¤\s	\0	\u{200e}-\u{200e}¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+٫	٬	3,3,1	¤	\0	\u{200e}-\u{200e}¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=￥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale uk	uk-Cyrl	uk-Cyrl-UA
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	JPY=¥	UAH=₴	UAK=крб.	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale ur	ur-Arab	ur-Arab-PK
+digits latn
+.	,	3,3,1	¤\s	\0	\u{200e}-¤\s	\0	*	PKR=Rs	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	\u{200e}-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits arabext
+٫	٬	3,3,1	¤\s	\0	\u{200e}-\u{200e}¤\s	\0	*	PKR=Rs	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+٫	٬	3,3,1	¤	\0	\u{200e}-\u{200e}¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale ur-IN	ur-Arab-IN
+digits arabext
+٫	٬	3,3,1	¤\s	\0	\u{200e}-\u{200e}¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+٫	٬	3,3,1	¤	\0	\u{200e}-\u{200e}¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+digits latn
+.	,	3,3,1	¤\s	\0	\u{200e}-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	\u{200e}-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale uz	uz-Latn
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	UZS=soʻm	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale uz-Arab	uz-Arab	uz-Arab-AF
+digits arabext
+٫	٬	3,3,1	¤\u{a0}	\0	\u{200e}-\u{200e}¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	\u{200e}−¤\u{a0}	\0	*	AFN=؋	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale uz-Cyrl	uz-Cyrl	uz-Cyrl-UZ
+digits latn
+,	\u{a0}	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	THB=฿	TWD=NT$	USD=US$	UZS=сўм	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale uz-Latn	uz-Latn-UZ	= uz
+locale vai	vai-Vaii
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LRD=$	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+digits vaii
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	LRD=$	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=US$	VND=₫	XCD=EC$	XXX=¤
+locale vai-Latn	vai-Latn	vai-Latn-LR	= vai
+locale vai-Vaii	vai-Vaii-LR	= vai
+locale vec	vec-Latn	vec-Latn-IT
+digits latn
+,	\u{202f}	3,3,1	\0	\u{202f}¤	-	\u{202f}¤	*	XCG=Cf	XXX=¤
+locale vi	vi-Latn	vi-Latn-VN
+digits latn
+,	.	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+locale vmw	vmw-Latn	vmw-Latn-MZ	= lij
+locale vun	vun-Latn	vun-Latn-TZ	= en-TZ
+locale wae	wae-Latn	wae-Latn-CH
+digits latn
+,	'	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale wo	wo-Latn	wo-Latn-SN
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EGP=EGPP	EUR=€	GBP=£	GHS=GHS.	GIP=GIIP	GTQ=GT Q	HKD=HK$	HRK=HRKS	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MDL=Vote MDL	MXN=MX$	NGN=NGN.	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale xh	xh-Latn	xh-Latn-ZA
+digits latn
+.	\u{a0}	3,3,1	¤\s	\0	-¤\s	\0	*	CNH=I-CNH	XAF=FCFA	XCG=ICg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R	ZWG=IZWG
+.	\u{a0}	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale xnr	xnr-Deva	xnr-Deva-IN	= kxv-Deva
+locale xog	xog-Latn	xog-Latn-UG
+digits latn
+.	,	3,3,1	\0	\u{a0}¤	-	\u{a0}¤	*	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PHP=₱	TWD=NT$	UGX=USh	USD=US$	VND=₫	XAF=FCFA	XCD=EC$	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	XXX=¤
+locale yav	yav-Latn	yav-Latn-CM	= bas
+locale yi	yi-Hebr	yi-Hebr-UA	= und
+locale yo	yo-Latn	yo-Latn-NG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NGN=₦	NZD=NZ$	PHP=₱	RUB=₽	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤
+locale yo-BJ	yo-Latn-BJ	= yo
+locale yrl	yrl-Latn	yrl-Latn-BR
+digits latn
+,	.	3,3,1	¤\u{a0}	\0	-¤\u{a0}	\0	*	AUD=AU$	BOB=BUB	BRL=R$	CAD=CA$	CNY=CN¥	COP=$	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	PTE=Esc.	SCR=SCRu	THB=฿	TWD=NT$	USD=US$	VES=Bs.S	VND=₫	XAF=FCF	XCD=EC$	XCG=Cg.	XOF=CFA	XPF=CFP	XXX=¤
+locale yrl-CO	yrl-Latn-CO	= yrl
+locale yrl-VE	yrl-Latn-VE	= yrl
+locale yue	yue-Hant
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=￦	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=￦	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale yue-Hans	yue-Hans	yue-Hans-CN	= yue
+locale yue-Hant	yue-Hant-HK	= yue
+locale yue-Hant-CN	yue-Hant-CN	= yue
+locale yue-Hant-MO	yue-Hant-MO	= yue
+locale za	za-Latn	za-Latn-CN	= und
+locale zgh	zgh-Tfng	zgh-Tfng-MA	= agq
+locale zh	zh-Hans
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale zh-Hans	zh-Hans-CN	= zh
+locale zh-Hans-HK	zh-Hans-HK
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale zh-Hans-MO	zh-Hans-MO
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MOP=MOP$	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MOP=MOP$	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale zh-Hans-MY	zh-Hans-MY	= zh
+locale zh-Hans-SG	zh-Hans-SG
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	SGD=$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	ILR=ILS	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	SGD=$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale zh-Hant	zh-Hant	zh-Hant-TW
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=￦	MXN=MX$	NZD=NZ$	TWD=$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=￦	MXN=MX$	NZD=NZ$	TWD=$	USD=US$	VND=₫	XCD=EC$
+locale zh-Hant-HK	zh-Hant-HK
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale zh-Hant-MO	zh-Hant-MO
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MOP=MOP$	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+digits hanidec
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF
+.	,	3,3,1	¤	\0	-¤	\0	AUD=AU$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=¥	KRW=₩	MOP=MOP$	MXN=MX$	NZD=NZ$	TWD=NT$	USD=US$	VND=₫	XCD=EC$
+locale zh-Hant-MY	zh-Hant-MY	= zh-Hant
+locale zu	zu-Latn	zu-Latn-ZA
+digits latn
+.	,	3,3,1	¤\s	\0	-¤\s	\0	*	XAF=FCFA	XCG=Cg.	XOF=F\u{202f}CFA	XPF=CFPF	ZAR=R
+.	,	3,3,1	¤	\0	-¤	\0	AUD=A$	BRL=R$	CAD=CA$	CNY=CN¥	EUR=€	GBP=£	HKD=HK$	ILS=₪	INR=₹	JPY=JP¥	KRW=₩	MXN=MX$	NZD=NZ$	THB=฿	TWD=NT$	USD=$	VND=₫	XCD=EC$	XXX=¤

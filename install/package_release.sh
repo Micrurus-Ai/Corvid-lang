@@ -82,7 +82,7 @@ cp -R std "$stage/std"
 # `corvid serve` tools.py autoloader finds it at `$CORVID_HOME/runtime-py/`
 # with no PYTHONPATH or `pip install` (the package is not on PyPI).
 cp -R runtime/python "$stage/runtime-py"
-for file in LICENSE-MIT LICENSE-APACHE README.md; do
+for file in LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md README.md; do
   if [ -f "$file" ]; then cp "$file" "$stage/$file"; fi
 done
 

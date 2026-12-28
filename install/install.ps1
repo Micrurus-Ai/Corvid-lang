@@ -117,7 +117,7 @@ function Confirm-ReleaseArchive([string]$ArchiveUrl, [string]$Name, [string]$Pat
     Ok "Checked against the release's SHA-256"
 }
 
-$packageEntries = 'bin','lib','std','runtime-py','extensions','src','LICENSE','LICENSE-MIT','LICENSE-APACHE','README.md'
+$packageEntries = 'bin','lib','std','runtime-py','extensions','src','LICENSE','LICENSE-MIT','LICENSE-APACHE','THIRD-PARTY-NOTICES.md','README.md'
 $receiptName = '.corvid-package-files'
 
 function Remove-PackageEntry {
@@ -427,7 +427,7 @@ try {
         if (Test-Path -LiteralPath (Join-Path $src 'runtime/python')) {
             Copy-Item -Recurse -LiteralPath (Join-Path $src 'runtime/python') -Destination (Join-Path $stage 'runtime-py')
         }
-        foreach ($notice in 'LICENSE','LICENSE-MIT', 'LICENSE-APACHE') {
+        foreach ($notice in 'LICENSE','LICENSE-MIT', 'LICENSE-APACHE', 'THIRD-PARTY-NOTICES.md') {
             if (Test-Path -LiteralPath (Join-Path $src $notice)) {
                 Copy-Item -LiteralPath (Join-Path $src $notice) -Destination $stage
             }
