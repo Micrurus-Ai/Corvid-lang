@@ -121,11 +121,69 @@ list, or a Gemini model before 3 whose tile rule has no published ceiling.
   proposal wait (AGENTS.md, "Decide by these rules, then build") as its own
   slice. The refusal names it as not built until then.
 
-**Stability.** A program that runs today under a `@budget`, sends an image,
-and uses a model with no known ceiling will be refused after this change.
-The budget it relied on was never held for the image. Under
-[what may change](../stability.md), this is a change to what a correct
-program does, so the release notes give it its own heading.
+### When a provider changes its ceiling
+
+Every entry in the table is a true upper bound. It is the largest count the
+provider's own rule can reach, never a typical count. Each entry records
+three things in a comment beside it: the page it was read from, the date it
+was read, and the arithmetic that gives the number (for example
+`85 + 170 × 8`).
+
+A ceiling can still go stale. If a provider raises its ceiling and the table
+is not updated, the ceiling is too low and the budget is unsound again.
+Corvid catches this on the call itself. After every call, the provider
+reports the prompt's real token count. The runtime compares that count with
+an upper bound for the whole request: the text's bytes (a tokenizer makes at
+most one token per byte, the bound streamed calls already use) plus the
+images' ceilings. If the real count is higher, the ceiling is stale. The
+runtime then:
+
+- writes a loud line to standard error and to the trace, naming the model,
+  the table entry and both counts;
+- charges the real count, as it does today, so the budget's record stays
+  true.
+
+The call is not undone, because it has already been paid for. A stale
+ceiling therefore shows up on the first call that exceeds it, not silently
+on every call after. A test holds that check with a fake provider that
+reports more tokens than the ceiling allows.
+
+### Stability
+
+A program that runs today under a priced `@budget`, sends an image, and uses
+a model with no known ceiling will be refused after this change. That is
+different from what the program did before, so the
+[stability page](../stability.md) applies.
+
+Two of that page's rules fit, and both lead to the same answer:
+
+- **"Behaviour that contradicts the reference. That is a bug and is fixed,
+  even if a program came to rely on it."** A `@budget($X)` promises that the
+  agent's calls stay within `$X`. A call whose image was never counted
+  broke that promise without any message.
+- **"New refusals… a fix, not a breaking change."** The program was never
+  held to its budget for the picture. Refusing it says so. A program whose
+  budget was actually held, because its model has a known ceiling, is
+  unaffected, unless the image puts it over the budget, which is exactly
+  the case the budget exists to stop.
+
+So this is a fix, not a change of meaning. It does not need the owner's
+written approval under "Who approves a change of meaning". It still gets
+its own heading in the release notes, under what was fixed. That heading
+gives the old and new behaviour side by side and the refusal's words.
+
+The refusal names the model and the image, and says what to do. Today that
+is: choose a model whose image ceiling Corvid knows, listed in the
+reference, or call it outside a `@budget`. Once slice 3 lands, a third way
+is added: declare the model's ceiling with `image_tokens:`.
+
+While checking this, the reference was found to be out of date.
+`budget.runtime_termination` in `docs/reference/core-semantics.md` says
+runtime budget enforcement is not built, but both engines already refuse a
+call that would cross an open budget
+(`crates/corvid-cli/tests/a_counted_loop_stops_at_its_budget.rs`). That page
+is the documentation session's, so the finding is reported there and not
+changed in this slice.
 
 ## The three tiers
 
@@ -171,8 +229,16 @@ program does, so the release notes give it its own heading.
      and `adversarial.rs` (the interpreter).
    - The refusal for an unknown ceiling under a priced budget.
    - The repair retry counts the image again.
-   - One test runs an image prompt under a budget on both engines and
-     compares the refusal, and the pass of a budget large enough.
+   - The stale-ceiling check after each call.
+   - One test, `an_image_counts_in_a_budget_alike_on_both_engines`, runs
+     the same image prompt under a budget on the interpreter and as a
+     built program, against one fake vision model. It compares three
+     things across the two engines:
+     - the estimate each records before the call;
+     - the refusal when the image's ceiling puts the call over the budget;
+     - the pass when the budget is large enough.
+     The same test also compares the refusal for a model with no known
+     ceiling.
 2. **The static bound.**
    - `input_bound` adds the ceiling for an image parameter when the prompt's
      model is known at compile time and has one. It keeps `image_input`
