@@ -20,6 +20,7 @@ pub mod library_error;
 /// of an address by the rule every other part of Corvid follows.
 pub const LIBRARY_ERROR_SOURCE: &str = include_str!("library_error.rs");
 pub mod regex;
+pub mod secret_names;
 pub mod uuid;
 
 pub use encoding::{

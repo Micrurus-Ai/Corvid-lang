@@ -26,10 +26,10 @@ static KNOWN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 static GROWN: AtomicU64 = AtomicU64::new(0);
 
 /// Note `value` as a secret this process holds. A value shorter than
-/// [`crate::redact::MIN_SECRET_LEN`] characters is skipped, as a
+/// [`corvid_text::secret_names::MIN_SECRET_LEN`] characters is skipped, as a
 /// redaction set skips it.
 pub fn note(value: &str) {
-    if value.chars().count() < crate::redact::MIN_SECRET_LEN {
+    if value.chars().count() < corvid_text::secret_names::MIN_SECRET_LEN {
         return;
     }
     let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -40,9 +40,9 @@ pub fn note(value: &str) {
 
 /// Note the credentials inside `address`, a value the runtime is about to
 /// connect to: its password, and the value of each query parameter whose
-/// name says it holds a secret ([`crate::redact::name_looks_secret`]).
+/// name says it holds a secret ([`corvid_text::secret_names::name_looks_secret`]).
 pub fn note_address(address: &str) {
-    for credential in corvid_text::address_credentials::address_credentials(address, &crate::redact::name_looks_secret) {
+    for credential in corvid_text::address_credentials::address_credentials(address, &corvid_text::secret_names::name_looks_secret) {
         note(&credential);
     }
 }
