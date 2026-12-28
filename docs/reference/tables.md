@@ -994,12 +994,17 @@ tables to the declarations. It runs the new migration on that database
 before writing it, so a plan that would fail is never written. Review
 it, then apply it with `corvid migrate up`, passing the database the
 `location` names. `migrate up` runs each migration in one transaction,
-so a migration that fails changes nothing. A program that uses a table
-no migration created fails with a message naming these commands.
+so a migration that fails changes nothing. A program whose table no
+migration created does not start, and says these commands.
 
-`corvid serve` checks before it listens. It asks each database whether
-it holds every table the program declares, its own and those of the
-modules it imports, and refuses to start when one is missing:
+### What is checked before a program starts
+
+`corvid serve` checks before it listens, and `corvid run` and `corvid act`
+before any of the program runs, on the interpreter and as native code
+alike. Each asks every database whether it holds every table the program
+declares, its own and those of the modules it imports, whether or not this
+run would use it, and refuses to start when one is missing. The words are
+the same under each command's own name, and each exits 1:
 
 ```text
 error: `corvid serve` did not start: table `Ticket` of database `desk` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
@@ -1019,8 +1024,25 @@ start, because nothing is known about its tables: it is named in a
 warning, and each request that uses it fails with the database named
 until it can be reached. The live check also names missing columns.
 
-For a SQLite program, `migrate status`, `migrate up` and `serve` also
-compare the declarations with the result of replaying the migration
+A column the program declares and the stored table does not have is
+called absent, by the start check and by an operation that meets one in a
+table changed while the program runs:
+
+```text
+error: `corvid run` did not start: table `Book` of database `library` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+`corvid test` is not stopped, because a test has a database of its own,
+made from the declarations.
+
+Not yet: a program built with `corvid build` and started on its own does
+not make the check. It carries no table declarations to compare, so it
+stops at its first operation on a missing table or an absent column, with
+the same commands, and it starts on a column whose type changed. A built
+server and a built job runner do make the check.
+
+For a SQLite program, `migrate status`, `migrate up`, `serve`, `run` and
+`act` also compare the declarations with the result of replaying the migration
 files in memory. Changing `Ticket.customer` from `String` to `Int` can
 leave the same column name in place. These commands give the planner's
 reason for refusing that conversion. Add a new column, fill it from the
@@ -1028,12 +1050,13 @@ old one after checking the values, then retire the old column.
 
 The check includes indexes and embedding models. It writes no files.
 When a change has no migration, status and up exit 1. Up first applies
-pending files, and those changes stay applied. Serve looks in
-`migrations/` under the working directory and stops before listening.
+pending files, and those changes stay applied. `serve`, `run` and `act`
+look in `migrations/` under the working directory and stop before
+listening or running.
 With `--database` alone there is no program to compare.
 
 A database changed by hand after its migrations ran is caught at start.
-`serve`, `jobs run`, a built server and a built job runner compare each
+`serve`, `run`, `act`, `jobs run`, a built server and a built job runner compare each
 stored table with its declaration, on SQLite and Postgres, and refuse
 with what is stored and what is declared:
 

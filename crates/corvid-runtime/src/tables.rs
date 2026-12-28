@@ -392,7 +392,7 @@ impl Runtime {
             TableConnection::Sqlite(handle) => (
                 self.db_registry()
                     .query_table_rows(handle.handle_id, sql, params)
-                    .map(|rows| rows.rows.into_iter().map(|cells| ordered_row(table, cells)).collect()),
+                    .and_then(|rows| rows.rows.into_iter().map(|cells| ordered_row(table, cells)).collect()),
                 Duration::ZERO,
             ),
             TableConnection::Postgres(pool) => {
@@ -720,12 +720,26 @@ fn column_index(table: &TableRef<'_>, column: &str) -> usize {
 }
 
 /// A result row's cells in [`TableRef::columns`] order.
-fn ordered_row(table: &TableRef<'_>, mut cells: std::collections::BTreeMap<String, crate::db::DbCell>) -> Row {
+///
+/// A column the result does not carry is one the stored table does not
+/// have: SQLite reads a quoted name it cannot find as a piece of text, and
+/// answers with no error and a cell under another name. It was once read
+/// as `Null`, so an optional column that was never migrated read as `None`
+/// in every row, and any other was said to "hold Null". It is the failure
+/// [`absent_column`] words.
+fn ordered_row(table: &TableRef<'_>, mut cells: std::collections::BTreeMap<String, crate::db::DbCell>) -> Result<Row, RuntimeError> {
     table
         .columns
         .iter()
-        .map(|c| cells.remove(c).map(|cell| cell.value).unwrap_or(DbValue::Null))
+        .map(|column| cells.remove(column).map(|cell| cell.value).ok_or_else(|| RuntimeError::Other(absent_column(table.name, column))))
         .collect()
+}
+
+/// What a failed operation says of a column the program declares and the
+/// stored table does not have, in the words the start check refuses with
+/// (`presence`): the table, the column, and the commands that add it.
+fn absent_column(table: &str, column: &str) -> String {
+    format!("table `{table}` has no column `{column}` yet; {CREATE_TABLES_HINT}")
 }
 
 /// The row without its trailing revision, with the matching column names.
@@ -829,10 +843,13 @@ fn is_missing_table(error: &RuntimeError) -> bool {
 /// Only a name the table declares is taken, so nothing else in the
 /// engine's text is ever read as one.
 fn missing_column(engine_said: &str, declared: &[String]) -> Option<String> {
-    // The name the engine points at: what follows SQLite's phrase, or what
-    // stands between Postgres's `column` and `does not exist`. The rest of
-    // the text may quote the whole statement, with every column in it.
-    let pointed_at = match engine_said.split_once("no such column:") {
+    // The name the engine points at: what follows SQLite's phrase for a
+    // read (`no such column:`) or for a write (`has no column named`), or
+    // what stands between Postgres's `column` and `does not exist`. The
+    // rest of the text may quote the whole statement, with every column
+    // in it.
+    let sqlite = engine_said.split_once("no such column:").or_else(|| engine_said.split_once("has no column named"));
+    let pointed_at = match sqlite {
         Some((_, after)) => after,
         None => engine_said.split_once("does not exist")?.0.rsplit_once("column")?.1,
     };
@@ -854,6 +871,8 @@ fn named(table: &TableRef<'_>, error: RuntimeError) -> RuntimeError {
     let text = error.to_string();
     let message = if is_missing_table(&error) {
         format!("table `{}` does not exist in its database yet; {CREATE_TABLES_HINT}", table.name)
+    } else if let Some(column) = missing_column(&text, table.columns) {
+        absent_column(table.name, &column)
     } else {
         text
     };
@@ -877,5 +896,60 @@ mod missing_column_tests {
         assert_eq!(missing_column("db error: ERROR: column \"note\" does not exist", &declared).as_deref(), Some("note"));
         assert_eq!(missing_column("no such column: stored.other", &declared), None);
         assert_eq!(missing_column("database is locked", &declared), None);
+        let sqlite_write = "std.db sqlite error: table Ticket has no column named note in INSERT INTO \"Ticket\" (\"id\", \"subject\", \"note\")";
+        assert_eq!(missing_column(sqlite_write, &declared).as_deref(), Some("note"));
+    }
+
+    /// SQLite answers a read that names a column the table does not have
+    /// with a cell under the quoted name and no error. The row is refused
+    /// with the column called absent and the commands that add it, never
+    /// read as holding `Null`.
+    #[test]
+    fn a_column_the_result_does_not_carry_is_called_absent_not_null() {
+        use super::{ordered_row, ColumnKind, TableEngine, TableRef};
+        use crate::db::{DbCell, DbValue};
+        let columns = ["id".to_string(), "title".to_string(), "category".to_string(), "revision".to_string()];
+        let keys = ["id".to_string()];
+        let kinds = [ColumnKind::Integer, ColumnKind::Text, ColumnKind::Text, ColumnKind::Integer];
+        let location = corvid_ast::DatabaseLocation::Path("books.sqlite".into());
+        let table = TableRef { name: "Book", database: "library", keys: &keys, columns: &columns, kinds: &kinds, unique: &[], location: &location, engine: TableEngine::Sqlite, transaction: None, row_key: None };
+        let cell = |value: DbValue| DbCell { kind: String::new(), value, redacted: false };
+        // What SQLite gives for `SELECT "id", "title", "category", "revision"`
+        // on a table with no `category`: the name, quoted, and its text.
+        let given = |category: &str| -> std::collections::BTreeMap<String, DbCell> {
+            [("id", cell(DbValue::Integer(1))), ("title", cell(DbValue::Text("Dune".into()))), (category, cell(DbValue::Text("category".into()))), ("revision", cell(DbValue::Integer(1)))]
+                .into_iter()
+                .map(|(name, cell)| (name.to_string(), cell))
+                .collect()
+        };
+        let refused = ordered_row(&table, given("\"category\"")).unwrap_err().to_string();
+        assert!(
+            refused.ends_with("table `Book` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"),
+            "{refused}"
+        );
+        assert!(!refused.contains("Null"), "{refused}");
+        // A column that is there and holds nothing is still read.
+        let mut there = given("category");
+        there.insert("category".to_string(), cell(DbValue::Null));
+        assert_eq!(ordered_row(&table, there).unwrap()[2], DbValue::Null);
+    }
+
+    /// An engine's own refusal of a column that is not there is worded the
+    /// same way, with the database named.
+    #[test]
+    fn an_engine_s_refusal_of_an_absent_column_names_the_migrate_commands() {
+        use super::{named, ColumnKind, TableEngine, TableRef};
+        let columns = ["id".to_string(), "note".to_string(), "revision".to_string()];
+        let keys = ["id".to_string()];
+        let kinds = [ColumnKind::Integer, ColumnKind::Text, ColumnKind::Integer];
+        let location = corvid_ast::DatabaseLocation::Path("desk.sqlite".into());
+        let table = TableRef { name: "Ticket", database: "desk", keys: &keys, columns: &columns, kinds: &kinds, unique: &[], location: &location, engine: TableEngine::Sqlite, transaction: None, row_key: None };
+        for engine_said in ["db error: ERROR: column \"note\" does not exist", "std.db sqlite error: table Ticket has no column named note"] {
+            let said = named(&table, crate::errors::RuntimeError::Other(engine_said.to_string())).to_string();
+            assert!(
+                said.contains("database `desk`") && said.ends_with("table `Ticket` has no column `note` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`"),
+                "{said}"
+            );
+        }
     }
 }
