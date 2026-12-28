@@ -201,7 +201,7 @@ impl RedactionSet {
             out
         });
         if self.process.is_some() {
-            if let Some(by_shape) = corvid_text::library_error::address_passwords_replaced(by_value.as_deref().unwrap_or(text)) {
+            if let Some(by_shape) = corvid_text::library_error::address_passwords_redacted(by_value.as_deref().unwrap_or(text)) {
                 return Some(by_shape);
             }
         }
@@ -211,7 +211,7 @@ impl RedactionSet {
     /// Whether `text` holds anything this set replaces.
     fn holds(&self, matchers: Option<&Matchers>, text: &str) -> bool {
         matchers.is_some_and(|matchers| matchers.text.is_match(text))
-            || (self.process.is_some() && corvid_text::library_error::address_passwords_replaced(text).is_some())
+            || (self.process.is_some() && corvid_text::library_error::address_passwords_redacted(text).is_some())
     }
 
     /// Walk a JSON value and replace every known secret inside each of

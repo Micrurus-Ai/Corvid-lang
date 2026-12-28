@@ -52,7 +52,7 @@ pub fn addresses_without_credentials(text: &str) -> Cow<'_, str> {
 /// `text` with the password of every address in it replaced by
 /// [`REDACTED`], everything else kept: what a record of a value holds.
 /// `None` when no address in it has a password.
-pub fn address_passwords_replaced(text: &str) -> Option<String> {
+pub fn address_passwords_redacted(text: &str) -> Option<String> {
     match rewrite(text, |address, out| {
         let Some((user, password)) = address.userinfo.and_then(|userinfo| userinfo.split_once(':')) else { return false };
         if password.is_empty() || password == REDACTED {
@@ -90,7 +90,7 @@ pub fn address_passwords_replaced(text: &str) -> Option<String> {
 /// (`postgres://postgres:postgres@localhost/app`), is left out: it is
 /// public in the address itself, and replacing it wherever it appears
 /// would replace those words in every message. Inside an address it is
-/// still replaced, by its position ([`address_passwords_replaced`]).
+/// still replaced, by its position ([`address_passwords_redacted`]).
 pub fn address_credentials(text: &str, is_secret_name: &dyn Fn(&str) -> bool) -> Vec<String> {
     let mut found = Vec::new();
     let mut keep = |written: &str| {
@@ -255,18 +255,18 @@ mod tests {
     fn text_without_a_credential_is_returned_as_it_is() {
         for text in ["no address here", "see https://example.com/users/a@b.example for more", "a :// b", "ratio 3://4"] {
             assert!(matches!(addresses_without_credentials(text), Cow::Borrowed(_)), "{text}");
-            assert_eq!(address_passwords_replaced(text), None, "{text}");
+            assert_eq!(address_passwords_redacted(text), None, "{text}");
         }
     }
 
     #[test]
     fn a_record_keeps_the_address_and_replaces_only_the_password() {
         let written = format!("postgres://app:{PASSWORD}@db.example/orders?sslmode=require");
-        assert_eq!(address_passwords_replaced(&written).as_deref(), Some("postgres://app:<redacted>@db.example/orders?sslmode=require"));
+        assert_eq!(address_passwords_redacted(&written).as_deref(), Some("postgres://app:<redacted>@db.example/orders?sslmode=require"));
         // Replacing it again changes nothing, so a record is read as it is.
-        assert_eq!(address_passwords_replaced("postgres://app:<redacted>@db.example/orders"), None);
+        assert_eq!(address_passwords_redacted("postgres://app:<redacted>@db.example/orders"), None);
         // A user name alone is not a password.
-        assert_eq!(address_passwords_replaced("postgres://app@db.example/orders"), None);
+        assert_eq!(address_passwords_redacted("postgres://app@db.example/orders"), None);
     }
 
     #[test]
