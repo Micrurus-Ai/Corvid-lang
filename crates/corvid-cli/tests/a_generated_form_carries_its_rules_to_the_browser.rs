@@ -7,6 +7,11 @@
 //!   accepts: a `Decimal` held to `at_most_places(1)` is told "such as
 //!   12.5", never "12.50", in the form before anything is sent and in the
 //!   server's refusal alike (readiness item 867).
+//! - A text rule's lengths reach the field's control as a `pattern` that
+//!   counts characters as the server does, and never as `maxlength`,
+//!   which counts an emoji as two: the most characters the control allows
+//!   are accepted by the server and one more is refused, in letters and
+//!   in emoji (readiness item 873).
 //!
 //! What a browser does with the page is held by
 //! `scripts/verify_a_generated_form_carries_its_rules.py`, which serves
@@ -204,6 +209,59 @@ fn the_amount_a_field_is_told_to_write_is_one_its_rule_accepts_on_both_servers()
             let sentence = format!("Write an amount such as {such_as}.");
             assert!(again.contains(&format!("<p id=\"corvid-refused-{field}\" class=\"corvid-refused\">{sentence}</p>")), "{server}: {field}: {again}");
             assert_eq!(mark(control(&again, field), UNREADABLE).as_deref(), Some(sentence.as_str()), "{server}: {field}: {again}");
+        }
+        pages.push(page);
+    }
+    assert_eq!(pages[0], pages[1], "the built server draws the form `corvid serve` draws");
+}
+
+const RULE: &str = "data-corvid-refused";
+
+/// One emoji: one character to the server, two UTF-16 units to a browser's
+/// `maxlength`.
+const EMOJI: &str = "%F0%9F%98%80";
+
+/// Readiness item 873. Each text field, the least and most characters its
+/// rule allows, the check its control carries and the sentence it says.
+const LENGTHS: [(&str, usize, usize, &str, &str); 5] = [
+    ("name", 2, 20, r#" required minlength="2" pattern="[\s\S]{2,20}" "#, "Write text of 2 to 20 characters."),
+    ("code", 0, 8, r#"<input pattern="[\s\S]{0,8}" "#, "Write text of at most 8 characters."),
+    ("title", 1, 30, r#" required minlength="1" pattern="(?=[\s\S]{1,30}$)[\s\S]*\S[\s\S]*" "#, "Write text of 1 to 30 characters that is not blank."),
+    ("story", 0, 200, r#"<textarea rows="1" data-corvid-grows data-corvid-pattern="[\s\S]{0,200}" "#, "Write text of at most 200 characters."),
+    ("nick", 2, 5, r#"<input minlength="2" pattern="[\s\S]{2,5}" "#, "Write text of 2 to 5 characters."),
+];
+
+#[test]
+fn a_text_rules_length_reaches_the_browser_as_the_server_holds_it_on_both_servers() {
+    let mut pages = Vec::new();
+    for (server, app) in both_servers() {
+        let page = page_of(&app, server);
+        // No `maxlength`: it counts an emoji as two characters, so it
+        // would refuse text the server accepts.
+        assert!(!page.contains("maxlength"), "{server}: {page}");
+        let sent = |field: &str, text: &str| {
+            let (status, _, answer) = serve_support::request_as(app.port, "POST", "/orders", FORM, &form_text(&[(field, text)]), &[]).expect("the server answers");
+            (status, answer)
+        };
+        for (field, least, most, check, sentence) in LENGTHS {
+            let drawn = control(&page, field);
+            assert!(drawn.contains(check), "{server}: {field} carries `{check}`: {drawn}");
+            assert_eq!(mark(drawn, RULE).as_deref(), Some(sentence), "{server}: {field}: {drawn}");
+            // A box of several lines has no `pattern` of HTML's.
+            assert_eq!(drawn.contains(" pattern="), field != "story", "{server}: {field}: {drawn}");
+            // The lengths the control carries are the ones the server
+            // holds the field to, counted in characters: the most is
+            // accepted and one more refused, in letters and in emoji.
+            for one in ["x", EMOJI] {
+                let (status, answer) = sent(field, &one.repeat(most));
+                assert_eq!(status, 200, "{server}: {field} takes {most} of {one}: {answer}");
+                let (status, answer) = sent(field, &one.repeat(most + 1));
+                assert_eq!((status, told(&answer, field).as_str()), (400, sentence), "{server}: {field} refuses {} of {one}: {answer}", most + 1);
+                if least >= 2 {
+                    let (status, answer) = sent(field, &one.repeat(least - 1));
+                    assert_eq!((status, told(&answer, field).as_str()), (400, sentence), "{server}: {field} refuses {} of {one}: {answer}", least - 1);
+                }
+            }
         }
         pages.push(page);
     }
