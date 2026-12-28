@@ -66,6 +66,8 @@ A connector operation that declares `-> Response<Body>` (or `Result<Response<Bod
 
 Call `from_json` on a type name, such as `Order.from_json(text)`. Use a type alias to decode a list or map, such as `type Orders = List<Order>`. A `JsonError` has the `String` fields `path`, `expected`, `found` and `message`. See the [public JSON mapping](stdlib/json.md#public-json-mapping).
 
+Call `check` on a field named through its record or table, such as `Person.name.check(text)`, to ask the field's `where` rule before storing a value. It is `Ok(text)` when the rule takes the value and `Err(refused)` when it does not. A `Refused` has the `String` fields `field`, `rule`, `message` and `found`. An action that returns it answers `400`. It runs on the interpreter and `corvid serve`; a native build refuses it by name for now. See [ask a rule before storing](field-rules.md#ask-a-rule-before-storing).
+
 ## [std/crypto](../../std/crypto.cor)
 
 - `type PasswordCost` with `memory_kib: Int`, `iterations: Int`, `lanes: Int`

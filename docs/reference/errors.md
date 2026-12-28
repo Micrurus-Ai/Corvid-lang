@@ -191,6 +191,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0407` | `TypeErrorKind::NoJsonForm` | `T.from_json(text)` or `value.to_json()` on a type that has no public JSON form, or whose JSON form would drop a guarantee (`Grounded` provenance, `Tainted` marking). | Yes |
 | `E0408` | `TypeErrorKind::StructLiteralInvalid` | A malformed named struct literal or destructuring pattern : unknown/duplicate/missing fields, non-record targets, bare `..` in expression position. | Yes |
 | `E0409` | `TypeErrorKind::RetiredJsonDecoderTool` | A tool declared as `decode_<Type>_from_json(text: String) -> Result<T, String>`, the retired convention `T.from_json` replaced. The runtime no longer decodes JSON for it. | Yes |
+| `E0410` | `TypeErrorKind::RuleCannotBeAsked` | `Type.field.check(value)` on a field whose rule cannot be asked: it declares no rule, or it holds a `Secret`, which a refusal would show. | Yes |
 
 ## E05xx: Scalars: decimals, time, currency, bytes, text
 

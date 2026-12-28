@@ -180,6 +180,7 @@ pub mod upload_reading;
 pub mod process_lock;
 pub mod approval_decider;
 pub mod approval_decision;
+pub mod request_id;
 pub mod request_run;
 pub mod approval_decisions;
 pub mod approval_activity;

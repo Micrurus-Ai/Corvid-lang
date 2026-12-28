@@ -10,6 +10,7 @@
 
 use corvid_trace_schema::TraceEvent;
 
+use super::paid_calls::PaidCall;
 use super::Runtime;
 use crate::errors::RuntimeError;
 use crate::replay::ReplayedModelCall;
@@ -21,6 +22,8 @@ pub(super) struct MediaCall {
     pub label: String,
     /// What the trace calls the model's format: `speech` or `image`.
     pub kind: &'static str,
+    /// The kind of call it is in a durable job's journal.
+    pub paid: PaidCall,
     /// The model's identity, which a replay must match.
     pub identity: String,
     pub inputs: Vec<serde_json::Value>,
@@ -52,6 +55,15 @@ impl MediaCall {
                 self.format.name
             ))),
         }
+    }
+
+    /// The media a trace, or a durable job's journal, recorded.
+    fn recorded_media(&self, recorded: Vec<serde_json::Value>) -> Result<Vec<u8>, RuntimeError> {
+        let [answer] = recorded.as_slice() else {
+            return Err(self.failed(format!("the recorded call has {} answers, not one", recorded.len())));
+        };
+        let text = answer.get("media").and_then(serde_json::Value::as_str).ok_or_else(|| self.failed("the recorded answer holds no media".to_string()))?;
+        Ok(corvid_crypto::Bytes::from_base64(text).map_err(|message| self.failed(message))?.as_slice().to_vec())
     }
 
     /// The trace's record of the media: the bytes, which a replay gives
@@ -88,18 +100,15 @@ impl Runtime {
         }
         let started = std::time::Instant::now();
         let media = match self.replay_source()? {
-            None => call.held_to_format(live().await?)?,
+            // In a durable job, media an earlier attempt was given is
+            // served from the job's journal, and the provider is not asked.
+            None => {
+                let held = || async { call.held_to_format(live().await?) };
+                let recorded_as = |media: &Vec<u8>| Some(vec![call.record(media)]);
+                self.paid_once(call.paid, &call.label, &call.identity, &call.inputs, recorded_as, |recorded| call.recorded_media(recorded), held).await?
+            }
             Some(replay) => match replay.replay_model_call(&call.label, &call.identity, &call.inputs)? {
-                ReplayedModelCall::Served(recorded) => {
-                    let [answer] = recorded.as_slice() else {
-                        return Err(call.failed(format!("the recorded call has {} answers, not one", recorded.len())));
-                    };
-                    let text = answer
-                        .get("media")
-                        .and_then(serde_json::Value::as_str)
-                        .ok_or_else(|| call.failed("the recorded answer holds no media".to_string()))?;
-                    corvid_crypto::Bytes::from_base64(text).map_err(|message| call.failed(message))?.as_slice().to_vec()
-                }
+                ReplayedModelCall::Served(recorded) => call.recorded_media(recorded)?,
                 ReplayedModelCall::CompareLive { step, recorded } => {
                     let fresh = call.held_to_format(live().await?)?;
                     replay.compare_model_outputs(step, &call.label, recorded, vec![call.record(&fresh)]);

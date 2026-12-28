@@ -13,7 +13,7 @@
 
 use anyhow::{Context, Result};
 use corvid_ast::ConnectorMode;
-use corvid_driver::{load_corvid_config_for, run_with_target, RunTarget};
+use corvid_driver::{load_corvid_config_for, run_showing_engine, RunTarget};
 use std::path::Path;
 
 /// Parse the `--mode` value into a connector execution mode. `None`
@@ -39,6 +39,7 @@ pub(crate) fn cmd_run(
     target: &str,
     tools_lib: Option<&Path>,
     mode: Option<&str>,
+    show_engine: bool,
     args: &[String],
 ) -> Result<u8> {
     let connector_mode = parse_connector_mode(mode)?;
@@ -77,6 +78,6 @@ pub(crate) fn cmd_run(
     // Interpreter otherwise (with a stderr notice). Native-required
     // and interpreter-forced are the explicit overrides. See
     // `RunTarget` docs in corvid-driver for the exact semantics.
-    run_with_target(file, rt, tools_lib, args, connector_mode)
+    run_showing_engine(file, rt, tools_lib, args, connector_mode, show_engine)
         .with_context(|| format!("failed to run `{}`", file.display()))
 }

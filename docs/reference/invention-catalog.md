@@ -554,7 +554,7 @@ agent sort_overnight(tickets: List<String>) -> Int:
 ```
 
 - **Waiting costs nothing.** The prompt runs in a durable job. The job submits and waits without holding a worker, and checks the batch after 1, 2 and 4 minutes, then every 10.
-- **Nothing runs twice.** Every model and tool call in a durable job is journaled. A job that runs again, after a wait, a failure or an approval, is served each recorded result instead of calling again, streamed answers included.
+- **Nothing runs twice.** Every model and tool call in a durable job is journaled: a prompt, a tool, an embedding, speech, an image, a transcript, a reranking, a local model file's run. A job that runs again, after a wait, a failure or an approval, is served each recorded result instead of calling again, streamed answers included.
 - **A batch is never paid for twice.** The intent is recorded before anything is sent. A job that stopped after submitting finds its batch by its custom id, on OpenAI by the batch's metadata. On Anthropic, whose batches cannot be searched that way, it is refused by name, naming the request to look for. A submission the provider clearly refused is simply sent again.
 - **The batch price, everywhere.** `batch_input_cost_per_million` and `batch_output_cost_per_million` price the call for `@budget`, the usage record and the contract's published cost bound. Without them, the ordinary price, which can only over-count.
 - **Refused, never degraded.** Outside a durable job, to a provider with no batch API, or on a prompt that streams (`E0260`), the prompt is refused by name. It is never sent as an ordinary call at the ordinary price.
@@ -564,7 +564,7 @@ agent sort_overnight(tickets: List<String>) -> Int:
 Spec: [batch requests](../book/11-prompts.md#batch-requests), [the job journal](../book/10-agents.md), [durable action runs](../proposals/durable-action-runs.md)
 Tour: `corvid tour --topic batch-requests`
 Roadmap: [batch requests](../proposals/batch-requests.md)
-Proof: [batch_prompts](../../crates/corvid-driver/tests/batch_prompts.rs) + [openai_batch](../../crates/corvid-driver/tests/openai_batch.rs) + [anthropic_batch](../../crates/corvid-driver/tests/anthropic_batch.rs) + [job_journal](../../crates/corvid-driver/tests/job_journal.rs) + [contract_cost](../../crates/corvid-driver/tests/contract_cost.rs) + [serve_durable_runs](../../crates/corvid-cli/tests/serve_durable_runs.rs) + [native_durable_jobs](../../crates/corvid-driver/tests/native_durable_jobs.rs) + [native_job_runner](../../crates/corvid-driver/tests/native_job_runner.rs)
+Proof: [batch_prompts](../../crates/corvid-driver/tests/batch_prompts.rs) + [openai_batch](../../crates/corvid-driver/tests/openai_batch.rs) + [anthropic_batch](../../crates/corvid-driver/tests/anthropic_batch.rs) + [job_journal](../../crates/corvid-driver/tests/job_journal.rs) + [a_retried_job_repeats_no_paid_call](../../crates/corvid-driver/tests/a_retried_job_repeats_no_paid_call.rs) + [contract_cost](../../crates/corvid-driver/tests/contract_cost.rs) + [serve_durable_runs](../../crates/corvid-cli/tests/serve_durable_runs.rs) + [native_durable_jobs](../../crates/corvid-driver/tests/native_durable_jobs.rs) + [native_job_runner](../../crates/corvid-driver/tests/native_job_runner.rs)
 Non-scope: the interpreter only, as native and WebAssembly builds refuse a batch prompt by name; grouping calls into one provider batch, and Gemini's batch mode are later steps; how many durable runs work at once is one count for the program (`runs at once:`), with a count per action proposed.
 
 #### Every Kind of Model, One Declaration
@@ -1538,6 +1538,14 @@ agent store(renamed: Shelf) -> String:
         Err(Changed(current)) -> "someone else changed the shelf first"
         Err(Deleted) -> "the shelf was removed"
 ```
+
+A column's rule can be asked before a row is built:
+`Shelf.title.check(text)` is `Ok(text)` or a `Refused` naming the field,
+the rule and the sentence for a person, and an action that returns the
+refusal answers its caller `400` in the shape a refused input has. It
+runs on the interpreter and `corvid serve`; a native build refuses it by
+name until it is built there
+([field rules](./field-rules.md#ask-a-rule-before-storing)).
 
 Try it: `corvid tour --topic tables`. Reference: [Tables](./tables.md).
 

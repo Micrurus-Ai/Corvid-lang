@@ -20,7 +20,8 @@ use std::sync::Arc;
 use corvid_trace_schema::TraceEvent;
 use futures::future::BoxFuture;
 
-use super::speech_calls::{replayed, AudioInput, TranscriptSegment, TranscriptStream};
+use super::paid_calls::PaidCall;
+use super::speech_calls::{recorded_transcript, replayed, AudioInput, TranscriptSegment, TranscriptStream};
 use super::Runtime;
 use crate::errors::RuntimeError;
 use crate::replay::ReplayedModelCall;
@@ -99,7 +100,21 @@ impl Runtime {
             Ok::<_, RuntimeError>(transcriber.transcribe(&audio).await)
         };
         let answer = match self.replay_source()? {
-            None => live().await?,
+            // In a durable job, a transcript an earlier attempt was given
+            // is served from the job's journal, and the provider is not
+            // asked. Only a transcript is recorded: a failure is asked
+            // about again.
+            None => {
+                let recorded_as = |answer: &Result<Vec<TranscriptSegment>, String>| answer.is_ok().then(|| vec![record(answer)]);
+                let read = |recorded: Vec<serde_json::Value>| -> Result<Result<Vec<TranscriptSegment>, String>, RuntimeError> {
+                    let (segments, error) = recorded_transcript(&label, recorded)?;
+                    Ok(match error {
+                        None => Ok(segments),
+                        Some(message) => Err(message),
+                    })
+                };
+                self.paid_once(PaidCall::Transcription, &label, &identity, &inputs, recorded_as, read, live).await?
+            }
             Some(replay) => match replay.replay_model_stream(&label, &identity, &inputs)? {
                 ReplayedModelCall::Served(recorded) => return replayed(&label, recorded),
                 ReplayedModelCall::CompareLive { step, recorded } => {

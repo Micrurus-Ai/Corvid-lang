@@ -13,6 +13,7 @@ use corvid_models::RerankerModel;
 use corvid_trace_schema::TraceEvent;
 
 use super::local_model_errors::local_model_error;
+use super::paid_calls::PaidCall;
 use super::Runtime;
 use crate::errors::RuntimeError;
 use crate::replay::ReplayedModelCall;
@@ -61,15 +62,21 @@ impl Runtime {
                 .map(|score| score.as_f64().ok_or_else(|| failed("a recorded score is not a number".to_string())))
                 .collect()
         };
+        let read_one = |recorded: Vec<serde_json::Value>| {
+            let [answer] = recorded.as_slice() else {
+                return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
+            };
+            read(answer)
+        };
         let scores = match self.replay_source()? {
-            None => live().await?,
+            // In a durable job, scores an earlier attempt computed are
+            // served from the job's journal, and the model is not run.
+            None => {
+                let recorded_as = |scores: &Vec<f64>| Some(vec![serde_json::json!({ "scores": scores })]);
+                self.paid_once(PaidCall::Rerank, &label, &identity.sha256, &inputs, recorded_as, read_one, live).await?
+            }
             Some(replay) => match replay.replay_model_call(&label, &identity.sha256, &inputs)? {
-                ReplayedModelCall::Served(recorded) => {
-                    let [answer] = recorded.as_slice() else {
-                        return Err(failed(format!("the recorded call has {} answers, not one", recorded.len())));
-                    };
-                    read(answer)?
-                }
+                ReplayedModelCall::Served(recorded) => read_one(recorded)?,
                 ReplayedModelCall::CompareLive { step, recorded } => {
                     let fresh = live().await?;
                     replay.compare_model_outputs(step, &label, recorded, vec![serde_json::json!({ "scores": fresh })]);

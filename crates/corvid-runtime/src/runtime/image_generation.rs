@@ -97,6 +97,7 @@ impl Runtime {
         let call = MediaCall {
             label,
             kind: "image",
+            paid: super::paid_calls::PaidCall::Image,
             identity: model.identity(),
             inputs: vec![serde_json::json!({ "prompt": prompt })],
             backend: format!("{}:{}", model.provider, model.model_id),

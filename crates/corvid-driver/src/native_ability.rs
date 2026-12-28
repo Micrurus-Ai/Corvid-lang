@@ -152,6 +152,11 @@ pub enum NotNativeReason {
     /// A builtin method native code does not run yet; `method` names it
     /// with its receiver type.
     BuiltinMethodNotNative { method: String },
+    /// `Type.field.check(value)`, asking a field's rule, which runs on
+    /// the interpreter and `corvid serve` until native code builds it
+    /// (`docs/proposals/ask-a-rule-before-storing.md`, slice 3). `slot`
+    /// names the field as the source does (`Person.name`).
+    RuleCheckNotNative { slot: String },
     /// `Uncertain<T>` declared where it is written as JSON: a record
     /// field, a route's body or response, or an action's input or result
     /// (confidence on values CV-6). A
@@ -281,6 +286,10 @@ impl std::fmt::Display for NotNativeReason {
             Self::BuiltinMethodNotNative { method } => {
                 write!(f, "program calls {method}, which native code does not run yet")
             }
+            Self::RuleCheckNotNative { slot } => write!(
+                f,
+                "program asks a rule with `{slot}.check(...)`, which is not built for native code yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`"
+            ),
             Self::UnsupportedMap { why } => f.write_str(why),
             Self::ToolTypeNotNative { name } => write!(
                 f,
@@ -468,6 +477,29 @@ struct RefusalPlace {
     /// The type, tool or prompt declaration whose text holds the span,
     /// when no agent does.
     declaration: std::cell::RefCell<Option<String>>,
+    /// Every refusal found so far, when the scan lists them all
+    /// ([`native_refusals`]); `None` when it stops at the first.
+    listed: std::cell::RefCell<Option<Vec<NativeRefusal>>>,
+}
+
+impl RefusalPlace {
+    /// A refusal found outside an agent's statements, with where it is.
+    /// A scan that stops at the first is handed it back with the place
+    /// set; a scan that lists them all keeps it and goes on.
+    fn refuse(&self, reason: NotNativeReason, span: Option<corvid_ast::Span>, agent: Option<String>, declaration: Option<String>) -> Result<(), NotNativeReason> {
+        match self.listed.borrow_mut().as_mut() {
+            Some(listed) => {
+                listed.push(NativeRefusal { reason, agent, declaration, span });
+                Ok(())
+            }
+            None => {
+                self.span.set(span);
+                *self.agent.borrow_mut() = agent;
+                *self.declaration.borrow_mut() = declaration;
+                Err(reason)
+            }
+        }
+    }
 }
 
 impl NativeRefusal {
@@ -502,6 +534,27 @@ impl NativeRefusal {
     }
 }
 
+/// The first place a program asks a field's rule
+/// (`Type.field.check(value)`), as the refusal a native build gives for
+/// it. A server build asks this before it judges the program's routes
+/// and actions, so the build names the call itself and not what follows
+/// from it: an action whose answer is a `Refused` has no native form
+/// until the call that makes one does.
+pub(crate) fn rule_check_refusal(ir: &IrFile) -> Option<NativeRefusal> {
+    let mut found = None;
+    corvid_ir::for_each_expr(ir, &mut |agent, expr| {
+        if found.is_some() {
+            return;
+        }
+        if let IrExprKind::BuiltinMethod { kind, args, .. } = &expr.kind {
+            if let Some(slot) = corvid_ir::rule_check_slot(&ir.types, *kind, args) {
+                found = Some(NativeRefusal { reason: NotNativeReason::RuleCheckNotNative { slot }, agent: Some(agent.to_string()), declaration: None, span: Some(expr.span) });
+            }
+        }
+    });
+    found
+}
+
 /// [`native_ability_with_tools`], with where the reason was found.
 pub(crate) fn native_refusal(ir: &IrFile, has_tools_lib: bool) -> Result<(), NativeRefusal> {
     native_refusal_judged(ir, has_tools_lib, false)
@@ -512,6 +565,41 @@ pub(crate) fn native_refusal(ir: &IrFile, has_tools_lib: bool) -> Result<(), Nat
 /// it is not refused. Any other `Caller` still is.
 pub(crate) fn native_refusal_for_route_runner(ir: &IrFile, has_tools_lib: bool) -> Result<(), NativeRefusal> {
     native_refusal_judged(ir, has_tools_lib, true)
+}
+
+/// Everything the check finds that native code cannot run in `ir`, in the
+/// order the check meets it: [`native_refusal`]'s answer first, then what
+/// it would have found had that one been removed. One scan gives both, so
+/// the list and the check `corvid run` and `corvid build` make cannot
+/// disagree. Each statement of an agent gives at most one refusal, its
+/// first; a use of a grounded number, a grounded `Option` or a local
+/// bound again with another type gives the first in the program, as code
+/// generation's own lists answer with one.
+pub(crate) fn native_refusals(ir: &IrFile, has_tools_lib: bool) -> Vec<NativeRefusal> {
+    let place = RefusalPlace { listed: std::cell::RefCell::new(Some(Vec::new())), ..RefusalPlace::default() };
+    let stopped = scan_program(ir, has_tools_lib, &place, false);
+    let mut listed = place.listed.take().unwrap_or_default();
+    // A listing scan keeps each refusal and goes on; one that still came
+    // back is kept too, so nothing found is left out.
+    if let Err(reason) = stopped {
+        listed.push(NativeRefusal { reason, agent: place.agent.take(), declaration: place.declaration.take(), span: place.span.take() });
+    }
+    listed
+}
+
+/// What `corvid check --native` lists for the program at `root`: each
+/// refusal of [`native_refusals`] in the words `corvid run` and
+/// `corvid build` give it, with its agent and line, then what the entry
+/// agent's command line cannot carry. A sentence is listed once.
+pub fn native_refusals_in_words(ir: &IrFile, root: &std::path::Path, source: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let entry = corvid_codegen_cl::native_entry_refusal(ir).map(|reason| NotNativeReason::EntryBoundary { reason }.to_string());
+    for said in native_refusals(ir, false).iter().map(|refusal| refusal.describe(ir, root, source)).chain(entry) {
+        if !words.contains(&said) {
+            words.push(said);
+        }
+    }
+    words
 }
 
 fn native_refusal_judged(ir: &IrFile, has_tools_lib: bool, route_runner: bool) -> Result<(), NativeRefusal> {
@@ -533,12 +621,29 @@ struct ScanContext<'a> {
     checked_tools: &'a [corvid_ir::IrTool],
     prompts: &'a [corvid_ir::IrPrompt],
     place: &'a RefusalPlace,
+    /// The agent whose body is being scanned.
+    agent: Option<&'a str>,
     /// Which record the rewrites made for which type as written, so a
     /// refusal says `Response<String>` and not `Response`.
     written: &'a corvid_codegen_cl::WrittenTypes,
 }
 
 impl ScanContext<'_> {
+    /// What a statement or a condition was found to be. A scan that lists
+    /// every refusal keeps this one, with the agent and the innermost
+    /// expression refused, and goes on to the next statement; a scan that
+    /// stops at the first is handed it back.
+    fn found(&self, scanned: Result<(), NotNativeReason>) -> Result<(), NotNativeReason> {
+        let Err(reason) = scanned else { return Ok(()) };
+        match self.place.listed.borrow_mut().as_mut() {
+            Some(listed) => {
+                listed.push(NativeRefusal { reason, agent: self.agent.map(str::to_owned), declaration: None, span: self.place.span.take() });
+                Ok(())
+            }
+            None => Err(reason),
+        }
+    }
+
     /// `ty` named as the author wrote it.
     fn type_name(&self, ty: &Type) -> String {
         self.written.name_among(self.types, ty)
@@ -632,14 +737,13 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
     let ir = lifted.as_ref().unwrap_or(ir);
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
-    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, checked_tools: &checked.tools, prompts: &ir.prompts, place, written: &written };
+    let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, checked_tools: &checked.tools, prompts: &ir.prompts, place, agent: None, written: &written };
     // A built program calls Python through the runtime as the interpreter
     // does (`corvid_runtime::python_calls`), except a call whose effects
     // need approval: which call was approved lives in the interpreter's
     // environment until it moves into the runtime.
     if let Some((tool, python)) = ir.tools.iter().filter(|tool| tool.python_approval_required).find_map(|tool| Some((tool, tool.python.as_ref()?))) {
-        place.span.set(Some(tool.span));
-        return Err(NotNativeReason::PythonApprovalNotNative { module: python.module.clone(), function: python.member.clone() });
+        place.refuse(NotNativeReason::PythonApprovalNotNative { module: python.module.clone(), function: python.member.clone() }, Some(tool.span), None, None)?;
     }
     // A call to a standard tool native code does not run is refused by its
     // module before anything else in an agent is judged, so the refusal
@@ -659,9 +763,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         }
     });
     if let Some((reason, agent, span)) = standard {
-        place.span.set(Some(span));
-        *place.agent.borrow_mut() = Some(agent);
-        return Err(reason);
+        place.refuse(reason, Some(span), Some(agent), None)?;
     }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route
@@ -685,10 +787,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         })
     };
     if let Some((words, span, agent, declaration)) = in_type.or_else(in_route).or_else(in_action) {
-        place.span.set(Some(span));
-        *place.agent.borrow_mut() = agent;
-        *place.declaration.borrow_mut() = declaration;
-        return Err(NotNativeReason::UncertainInJson { place: words });
+        place.refuse(NotNativeReason::UncertainInJson { place: words }, Some(span), agent, declaration)?;
     }
     // A grounded number is a heap value natively, and the code generator
     // lists the uses of one it compiles (grounded methods GM-4a). Its list
@@ -701,28 +800,21 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // wrong one.
     // Each answer names the declaration or agent it is written in, so the
     // refusal is placed in that one's file, in a program of any size.
-    let found_at = |found: &corvid_codegen_cl::GroundedUse| {
-        place.span.set(Some(found.span));
-        match &found.written_in {
-            corvid_codegen_cl::WrittenIn::Agent(agent) => *place.agent.borrow_mut() = Some(agent.clone()),
-            corvid_codegen_cl::WrittenIn::Declaration(name) => *place.declaration.borrow_mut() = Some(name.clone()),
-        }
+    let found_at = |found: &corvid_codegen_cl::GroundedUse, reason: NotNativeReason| match &found.written_in {
+        corvid_codegen_cl::WrittenIn::Agent(agent) => place.refuse(reason, Some(found.span), Some(agent.clone()), None),
+        corvid_codegen_cl::WrittenIn::Declaration(name) => place.refuse(reason, Some(found.span), None, Some(name.clone())),
     };
     // A local bound again with a value of another type is renamed by the
     // code generator; where it cannot be, its own check says so here, so
     // the scan and the lowering cannot disagree.
     if let Some(refused) = corvid_codegen_cl::retyped_locals::refusal(ir) {
-        place.span.set(Some(refused.span));
-        *place.agent.borrow_mut() = Some(refused.agent.clone());
-        return Err(NotNativeReason::RetypedLocal { message: refused.message() });
+        place.refuse(NotNativeReason::RetypedLocal { message: refused.message() }, Some(refused.span), Some(refused.agent.clone()), None)?;
     }
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
-        found_at(&found);
-        return Err(NotNativeReason::GroundedNumber { found: found.found });
+        found_at(&found, NotNativeReason::GroundedNumber { found: found.found.clone() })?;
     }
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
-        found_at(&found);
-        return Err(NotNativeReason::GroundedOption { found: found.found });
+        found_at(&found, NotNativeReason::GroundedOption { found: found.found.clone() })?;
     }
     for import in &ir.imports {
         match import.source {
@@ -735,7 +827,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             // interpreter.
             IrImportSource::Model => {
                 if let Some(reason) = model_import_not_native(import, ir.root_dir.as_deref()) {
-                    return Err(NotNativeReason::ModelNotNative { file: import.module.clone(), reason });
+                    place.refuse(NotNativeReason::ModelNotNative { file: import.module.clone(), reason }, None, None, None)?;
                 }
             }
             IrImportSource::Corvid
@@ -750,7 +842,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // refused.
     for route in ir.servers.iter().flat_map(|server| &server.routes).filter(|_| !route_runner) {
         if route.verified.is_some() && ir.agents.iter().any(|agent| agent.name == route.handler_agent) {
-            return Err(NotNativeReason::VerifiedRouteNotNative { path: route.path.clone() });
+            place.refuse(NotNativeReason::VerifiedRouteNotNative { path: route.path.clone() }, None, None, None)?;
         }
     }
     // A `Caller` comes only from a verified sign-in. An action that takes
@@ -763,9 +855,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         // record of its own, which no longer reads as one.
         if let Some(entry) = corvid_codegen_cl::entry_agent(checked) {
             if entry.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
-                *place.agent.borrow_mut() = Some(entry.name.clone());
-                place.span.set(Some(entry.span));
-                return Err(NotNativeReason::CallerNotNative { agent: entry.name.clone() });
+                place.refuse(NotNativeReason::CallerNotNative { agent: entry.name.clone() }, Some(entry.span), Some(entry.name.clone()), None)?;
             }
         }
     }
@@ -774,17 +864,20 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             .find(|ty| matches!(ty, Type::Map(_, _)) && !corvid_codegen_cl::native_string_map(ty)) {
             // The map is in the agent's signature: say which agent, and
             // point at it.
-            *place.agent.borrow_mut() = Some(agent.name.clone());
-            place.span.set(Some(agent.span));
-            return Err(NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| written.name_among(&ir.types, ty)) });
+            place.refuse(
+                NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| written.name_among(&ir.types, ty)) },
+                Some(agent.span),
+                Some(agent.name.clone()),
+                None,
+            )?;
         }
         // An agent may hand a prompt's stream to its caller (native streamed
         // prompts NS-6a); one that yields, or a stream of another kind, is
         // still refused.
         if matches!(agent.return_ty, Type::Stream(_)) && !corvid_codegen_cl::native_stream_type(&agent.return_ty) {
-            return Err(NotNativeReason::StreamLoweringNotImplemented);
+            place.refuse(NotNativeReason::StreamLoweringNotImplemented, None, None, None)?;
         }
-        if let Err(reason) = scan_block(&agent.body, &agent.return_ty, context) {
+        if let Err(reason) = scan_block(&agent.body, &agent.return_ty, ScanContext { agent: Some(&agent.name), ..context }) {
             *place.agent.borrow_mut() = Some(agent.name.clone());
             return Err(reason);
         }
@@ -794,7 +887,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
 
 fn scan_block(block: &IrBlock, current_return_ty: &Type, context: ScanContext<'_>) -> Result<(), NotNativeReason> {
     for stmt in &block.stmts {
-        scan_stmt(stmt, current_return_ty, context)?;
+        context.found(scan_stmt(stmt, current_return_ty, context))?;
     }
     Ok(())
 }
@@ -827,7 +920,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             else_block,
             ..
         } => {
-            scan_expr(cond, current_return_ty, context)?;
+            context.found(scan_expr(cond, current_return_ty, context))?;
             scan_block(then_block, current_return_ty, context)?;
             if let Some(b) = else_block {
                 scan_block(b, current_return_ty, context)?;
@@ -835,7 +928,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
             Ok(())
         }
         IrStmt::For { iter, body, .. } => {
-            scan_expr(iter, current_return_ty, context)?;
+            context.found(scan_expr(iter, current_return_ty, context))?;
             scan_block(body, current_return_ty, context)
         }
         // Rewritten into plain bindings before the scan
@@ -850,7 +943,7 @@ fn scan_stmt(stmt: &IrStmt, current_return_ty: &Type, context: ScanContext<'_>) 
         // committed and rolled back through the runtime's own functions.
         IrStmt::Atomic { body, .. } => scan_block(body, current_return_ty, context),
         IrStmt::While { cond, body, .. } => {
-            scan_expr(cond, current_return_ty, context)?;
+            context.found(scan_expr(cond, current_return_ty, context))?;
             scan_block(body, current_return_ty, context)
         }
         IrStmt::Approve { args, .. } => {
@@ -1158,6 +1251,10 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)?;
             scan_expr(&args[0], current_return_ty, context)
         }
+        // Asking a field's rule is named as the source writes it.
+        IrExprKind::BuiltinMethod { kind: kind @ corvid_types::BuiltinMethodKind::RuleCheck, args, .. } => Err(NotNativeReason::RuleCheckNotNative {
+            slot: corvid_ir::rule_check_slot(context.types, *kind, args).unwrap_or_else(|| "a field".to_string()),
+        }),
         // A builtin written as a function is named as it is written.
         IrExprKind::BuiltinMethod { kind, .. } if corvid_types::builtin_methods::builtin_function_name(*kind).is_some() => {
             Err(NotNativeReason::BuiltinMethodNotNative {

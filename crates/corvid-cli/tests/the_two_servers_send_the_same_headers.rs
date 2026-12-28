@@ -20,6 +20,11 @@ const SHOP: &str = r#"identity users:
     roles:
         reviewer: "approvals.decide"
 
+@approval(role: "reviewer", risk: "stock_change", data: "internal", expires_ms: 900000, max_cost_usd: $1.0, irreversible: false)
+action restock(amount: Int) -> Int requires authenticated:
+    approve Restock(amount)
+    return amount
+
 traces: none
 
 server shop:
@@ -65,15 +70,29 @@ fn start(mut command: Command, dir: &Path) -> (Guard, u16) {
     (Guard(child), port)
 }
 
+fn serve(dir: &Path) -> (Guard, u16) {
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    serve.args(["serve", "src/main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir);
+    start(serve, dir)
+}
+
+/// One request both servers are sent: what it is called, its method, its
+/// path, its body and its headers.
+type Asked = (&'static str, &'static str, &'static str, &'static str, Vec<(String, String)>);
+
+/// One answer: what its request is called, its status and its headers.
+type Answered = (&'static str, u16, Vec<(String, String)>);
+
 /// The status and the headers of an answer, each header's name in lower
 /// case. The body is not read as text: a compressed one is not.
-fn headers_of(port: u16, method: &str, path: &str, headers: &[(String, String)]) -> (u16, Vec<(String, String)>) {
+fn headers_of(port: u16, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> (u16, Vec<(String, String)>) {
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connect");
-    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n");
+    let mut request = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
     for (name, value) in headers {
         request.push_str(&format!("{name}: {value}\r\n"));
     }
     request.push_str("\r\n");
+    request.push_str(body);
     stream.write_all(request.as_bytes()).unwrap();
     let mut raw = Vec::new();
     stream.read_to_end(&mut raw).unwrap();
@@ -115,114 +134,145 @@ fn keeps_the_connection(port: u16) -> bool {
     stream.read_exact(&mut second).is_ok() && second.starts_with(b"HTTP/1.1 200")
 }
 
-/// An answer's headers as the two servers are held to them: `date` left
-/// out, a request's id kept as whether it is there, and a cookie as its
-/// name, since each server makes its own.
-fn compared(headers: Vec<(String, String)>) -> Vec<(String, String)> {
-    let mut kept: Vec<(String, String)> = headers
-        .into_iter()
-        // `date` differs by the moment; `connection: close` echoes the test's
-        // own request.
-        .filter(|(name, _)| name != "date" && name != "connection")
-        .map(|(name, value)| match name.as_str() {
-            "x-corvid-request-id" => (name, if value.is_empty() { "(empty)" } else { "(an id)" }.to_string()),
-            "set-cookie" => (name, value.split('=').next().unwrap_or("").to_string()),
-            _ => (name, value),
-        })
-        .collect();
-    kept.sort();
-    kept
-}
-
-fn asked(state: &Path) -> Vec<(&'static str, &'static str, &'static str, Vec<(String, String)>)> {
+fn asked(state: &Path) -> Vec<Asked> {
     let reviewer = serve_support::seed_actor(state, "rhea", "reviewer");
     let gzip = |headers: &[(String, String)]| serve_support::with(headers, ("Accept-Encoding", "gzip"));
     let page = |headers: &[(String, String)]| serve_support::with(headers, ("Accept", "text/html"));
+    let json = |headers: &[(String, String)]| serve_support::with(headers, ("Content-Type", "application/json"));
+    // A form a person's browser posts from a page.
+    let form = |headers: &[(String, String)]| serve_support::with(&page(headers), ("Content-Type", "application/x-www-form-urlencoded"));
+    let script = corvid_runtime::page_forms::FORMS_SCRIPT_PATH;
     vec![
-        ("a public page", "GET", "/", page(&[])),
-        ("a public page, compressed", "GET", "/", gzip(&page(&[]))),
-        ("a public JSON answer", "GET", "/stock", vec![]),
-        ("a signed-in page", "GET", "/", page(&reviewer)),
-        ("a signed-in page, asked compressed", "GET", "/", gzip(&page(&reviewer))),
-        ("a reviewer's approvals", "GET", "/__approvals", reviewer.clone()),
-        ("a reviewer's approvals page", "GET", "/__approvals", page(&reviewer)),
-        ("an asset", "GET", "/assets/notice.txt", vec![]),
-        ("an asset fetched signed in", "GET", "/assets/notice.txt", reviewer.clone()),
-        ("an asset fetched signed in, compressed", "GET", "/assets/notice.txt", gzip(&reviewer)),
-        ("a POST to an asset", "POST", "/assets/notice.txt", vec![]),
-        ("the API document", "GET", "/openapi.json", vec![]),
-        ("the page stream script, signed in and compressed", "GET", corvid_runtime::page_stream::SCRIPT_PATH, gzip(&reviewer)),
+        ("a public page", "GET", "/", "", page(&[])),
+        ("a public page, compressed", "GET", "/", "", gzip(&page(&[]))),
+        ("a public JSON answer", "GET", "/stock", "", vec![]),
+        ("the contract, compressed", "GET", "/.well-known/corvid", "", gzip(&[])),
+        ("the API document", "GET", "/openapi.json", "", vec![]),
+        ("a signed-in page", "GET", "/", "", page(&reviewer)),
+        ("a signed-in page, asked compressed", "GET", "/", "", gzip(&page(&reviewer))),
+        ("approvals asked with no sign-in", "GET", "/__approvals", "", vec![]),
+        ("a reviewer's approvals", "GET", "/__approvals", "", reviewer.clone()),
+        ("a reviewer's approvals page", "GET", "/__approvals", "", page(&reviewer)),
+        ("a held action, from JSON", "POST", "/actions/restock", r#"{"amount": 3}"#, json(&reviewer)),
+        ("a held action, from a page", "POST", "/actions/restock", "amount=4", form(&reviewer)),
+        ("an asset", "GET", "/assets/notice.txt", "", vec![]),
+        ("an asset fetched signed in", "GET", "/assets/notice.txt", "", reviewer.clone()),
+        ("an asset fetched signed in, compressed", "GET", "/assets/notice.txt", "", gzip(&reviewer)),
+        ("the page script fetched signed in", "GET", script, "", reviewer.clone()),
+        ("the page script fetched signed in, compressed", "GET", script, "", gzip(&reviewer)),
+        ("the stream script fetched signed in, compressed", "GET", corvid_runtime::page_stream::SCRIPT_PATH, "", gzip(&reviewer)),
+        ("a POST to an asset", "POST", "/assets/notice.txt", "", vec![]),
     ]
 }
 
-fn answers(port: u16, state: &Path) -> Vec<(&'static str, u16, Vec<(String, String)>)> {
+fn answers(port: u16, state: &Path) -> Vec<Answered> {
     asked(state)
         .into_iter()
-        .map(|(what, method, path, headers)| {
-            let (status, headers) = headers_of(port, method, path, &headers);
-            (what, status, compared(headers))
+        .map(|(what, method, path, body, headers)| {
+            let (status, headers) = headers_of(port, method, path, body, &headers);
+            (what, status, serve_support::compared_headers(&headers))
         })
         .collect()
 }
 
+/// The value of the header `name` on the answer called `what`.
+fn header(answers: &[Answered], what: &str, name: &str) -> Option<String> {
+    let (_, _, headers) = answers.iter().find(|(said, ..)| *said == what).unwrap_or_else(|| panic!("{what}"));
+    headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.clone())
+}
+
+fn status(answers: &[Answered], what: &str) -> u16 {
+    answers.iter().find(|(said, ..)| *said == what).map(|(_, status, _)| *status).unwrap_or_else(|| panic!("{what}"))
+}
+
+/// What both servers are held to, asked of one server's answers.
+fn follows_the_shared_rule(answers: &[Answered]) {
+    let header = |what: &str, name: &str| header(answers, what, name);
+    // Rule 1: one person's answer is kept by no cache; a fixed file keeps
+    // its own policy, whoever asks.
+    assert_eq!(header("a signed-in page", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
+    assert_eq!(header("a reviewer's approvals", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
+    assert_eq!(header("a reviewer's approvals page", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
+    assert_eq!(header("a public page", "cache-control"), None, "{answers:#?}");
+    assert_eq!(header("an asset fetched signed in", "cache-control"), header("an asset", "cache-control"), "{answers:#?}");
+    assert_eq!(header("the page script fetched signed in", "cache-control").as_deref(), Some("no-cache"), "{answers:#?}");
+    // Rule 2: an action held for approval says where to read it, from a
+    // page as from JSON.
+    for held in ["a held action, from JSON", "a held action, from a page"] {
+        assert_eq!(status(answers, held), 202, "{held}: {answers:#?}");
+        assert_eq!(header(held, "location").as_deref(), Some("/__approvals/<id>"), "{held}: {answers:#?}");
+    }
+    assert!(header("a held action, from a page", "content-type").is_some_and(|kind| kind.starts_with("text/html")), "{answers:#?}");
+    // Rule 3: an answer names its request.
+    assert_eq!(header("a public JSON answer", "x-corvid-request-id").as_deref(), Some("(an id)"), "{answers:#?}");
+    assert_eq!(header("a signed-in page", "x-corvid-request-id").as_deref(), Some("(an id)"), "{answers:#?}");
+    for named in ["an asset", "the API document", "the contract, compressed", "the page script fetched signed in"] {
+        assert_eq!(header(named, "x-corvid-request-id").as_deref(), Some("(an id)"), "{named} names its request: {answers:#?}");
+    }
+    // Rule 4: an answer that is the same for everyone is compressed when
+    // asked; one person's never is.
+    for compressed in ["a public page, compressed", "the contract, compressed", "an asset fetched signed in, compressed", "the page script fetched signed in, compressed", "the stream script fetched signed in, compressed"] {
+        assert_eq!(header(compressed, "content-encoding").as_deref(), Some("gzip"), "{compressed}: {answers:#?}");
+        // A page carries a `vary` of its own beside this one.
+        let varies = answers.iter().find(|(said, ..)| *said == compressed).is_some_and(|(_, _, headers)| headers.iter().any(|(name, value)| name == "vary" && value == "accept-encoding"));
+        assert!(varies, "{compressed} says it varies by encoding: {answers:#?}");
+    }
+    assert_eq!(header("a signed-in page, asked compressed", "content-encoding"), None, "a private answer is never compressed: {answers:#?}");
+    assert_eq!(header("a public page", "content-encoding"), None, "nothing is compressed unless asked: {answers:#?}");
+    // Rule 6: a method an asset does not take is refused with the failure
+    // body.
+    assert_eq!(status(answers, "a POST to an asset"), 405, "{answers:#?}");
+    assert_eq!(header("a POST to an asset", "content-type").as_deref(), Some("application/json"), "{answers:#?}");
+    assert!(header("a POST to an asset", "allow").is_some_and(|allow| allow.contains("GET")), "{answers:#?}");
+}
+
 #[test]
-#[ignore = "corvid serve's half is not built: it does not yet decide its headers by answer_headers"]
 fn the_two_servers_send_the_same_headers() {
     let served_project = project();
     let built_project = project();
-    let (_served, served_port) = {
-        let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
-        serve.args(["serve", "src/main.cor", "--listen", "127.0.0.1:0"]).current_dir(served_project.path());
-        start(serve, served_project.path())
-    };
+    let (_served, served_port) = serve(served_project.path());
     let (_built, built_port) = start(serve_support::built_server_of(built_project.path(), "src/main.cor"), built_project.path());
     let from_serve = answers(served_port, &served_project.path().join("state"));
     let from_built = answers(built_port, &built_project.path().join("state"));
 
-    let header = |answers: &[(&str, u16, Vec<(String, String)>)], what: &str, name: &str| {
-        let (_, _, headers) = answers.iter().find(|(said, ..)| *said == what).unwrap_or_else(|| panic!("{what}"));
-        headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.clone())
-    };
+    // Every request is compared before any is reported, so one run names
+    // every answer the two servers differ on.
+    let differing: Vec<String> = from_serve
+        .iter()
+        .zip(&from_built)
+        .filter(|((_, served_status, served), (_, built_status, built))| (served_status, served) != (built_status, built))
+        .map(|((what, served_status, served), (_, built_status, built))| format!("{what}:\n  corvid serve answered {served_status} {served:?}\n  the built server answered {built_status} {built:?}"))
+        .collect();
+    assert!(differing.is_empty(), "corvid serve and the built server differ on {} of {} answers:\n{}", differing.len(), from_serve.len(), differing.join("\n"));
     for answers in [&from_built, &from_serve] {
-        assert_eq!(header(answers, "a signed-in page", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
-        assert_eq!(header(answers, "a signed-in page, asked compressed", "content-encoding"), None, "{answers:#?}");
-        assert_eq!(header(answers, "a public page, compressed", "content-encoding").as_deref(), Some("gzip"), "{answers:#?}");
-        assert_eq!(header(answers, "an asset fetched signed in, compressed", "content-encoding").as_deref(), Some("gzip"), "{answers:#?}");
-        assert_ne!(header(answers, "an asset fetched signed in", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
-        assert_eq!(header(answers, "a public JSON answer", "x-corvid-request-id").as_deref(), Some("(an id)"), "{answers:#?}");
-        assert_eq!(header(answers, "a POST to an asset", "content-type").as_deref(), Some("application/json"), "{answers:#?}");
+        follows_the_shared_rule(answers);
     }
+    // Rule 5: a connection stays open.
     assert!(keeps_the_connection(built_port) && keeps_the_connection(served_port), "both servers keep a connection open");
-    for ((what, served_status, served), (_, built_status, built)) in from_serve.iter().zip(&from_built) {
-        assert_eq!((served_status, served), (built_status, built), "{what}: corvid serve and the built server differ");
-    }
 }
 
-/// The built server's half, held on its own until `corvid serve`'s is
-/// built: the same rules, asked of the built server alone.
+/// `corvid serve`'s half on its own, which needs no server to be built:
+/// the same rules, asked of `corvid serve` alone.
+#[test]
+fn corvid_serve_decides_its_headers_by_the_shared_rule() {
+    let served_project = project();
+    let (_served, port) = serve(served_project.path());
+    let answers = answers(port, &served_project.path().join("state"));
+    follows_the_shared_rule(&answers);
+    // Every answer names its request: a fixed file and a refusal too.
+    for (what, _, headers) in &answers {
+        assert!(headers.iter().any(|(name, value)| name == "x-corvid-request-id" && value == "(an id)"), "{what}: {headers:?}");
+    }
+    assert!(keeps_the_connection(port), "the connection stays open after an answer");
+}
+
+/// The built server's half on its own: the same rules, asked of the built
+/// server alone.
 #[test]
 fn a_built_server_decides_its_headers_by_the_shared_rule() {
     let built_project = project();
     let (_built, port) = start(serve_support::built_server_of(built_project.path(), "src/main.cor"), built_project.path());
     let answers = answers(port, &built_project.path().join("state"));
-    let header = |what: &str, name: &str| {
-        let (_, _, headers) = answers.iter().find(|(said, ..)| *said == what).unwrap_or_else(|| panic!("{what}"));
-        headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.clone())
-    };
-    let status = |what: &str| answers.iter().find(|(said, ..)| *said == what).map(|(_, status, _)| *status);
-    assert_eq!(header("a signed-in page", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
-    assert_eq!(header("a signed-in page, asked compressed", "content-encoding"), None, "a private answer is never compressed: {answers:#?}");
-    assert_eq!(header("a public page", "cache-control"), None, "{answers:#?}");
-    assert_eq!(header("a public page, compressed", "content-encoding").as_deref(), Some("gzip"), "{answers:#?}");
-    assert_eq!(header("an asset fetched signed in, compressed", "content-encoding").as_deref(), Some("gzip"), "{answers:#?}");
-    assert_eq!(header("an asset fetched signed in", "cache-control"), header("an asset", "cache-control"), "{answers:#?}");
-    assert_eq!(header("a reviewer's approvals", "cache-control").as_deref(), Some("private, no-store"), "{answers:#?}");
+    follows_the_shared_rule(&answers);
     assert!(keeps_the_connection(port), "the connection stays open after an answer");
-    for what in ["an asset", "the API document", "a public JSON answer", "a signed-in page"] {
-        assert_eq!(header(what, "x-corvid-request-id").as_deref(), Some("(an id)"), "{what} names its request: {answers:#?}");
-    }
-    assert_eq!(header("the page stream script, signed in and compressed", "content-encoding").as_deref(), Some("gzip"), "the page script is the same for everyone: {answers:#?}");
-    assert_eq!(status("a POST to an asset"), Some(405), "{answers:#?}");
-    assert_eq!(header("a POST to an asset", "content-type").as_deref(), Some("application/json"), "{answers:#?}");
-    assert!(header("a POST to an asset", "allow").is_some_and(|allow| allow.contains("GET")), "{answers:#?}");
 }

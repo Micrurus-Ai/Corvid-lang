@@ -820,6 +820,9 @@ pub(super) fn eval_builtin_method(
             })
         }
 
+        // Asking a rule may run the program's own calc, so
+        // `Interpreter::eval_rule_check` runs it.
+        RuleCheck => Err(InterpError::new(InterpErrorKind::Other("a rule was asked where it cannot be run".into()), span)),
         // These need checked types, so `eval_json_decode` and
         // `eval_json_encode` run them.
         JsonDecode | JsonDecodeStrict | JsonEncode => Err(InterpError::new(

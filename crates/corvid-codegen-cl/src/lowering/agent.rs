@@ -573,6 +573,7 @@ pub(crate) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
             "internal compiler error: `JsonError` reached native lowering; `compile_to_object` represents it as a record first",
             span,
         )),
+        Type::Refused => Err(CodegenError::not_supported("`Refused` - asking a field's rule with `check` is not built for native code yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`.", span)),
         Type::RegexMatch => Err(CodegenError::cranelift(
             "`RegexMatch` reached lowering before `compile_to_object` rewrote it as its record",
             span,
