@@ -687,6 +687,41 @@ From [the round of 2026-12-27](outsider-test/ai-testers-2026-12-27-on-the-nightl
 - [ ] **859. A migration that makes a column required fails in the database's words** while a row has no value: "NOT NULL constraint failed: Shelf__corvid_rebuild.copy_count". It names a table the author never wrote and not the row to fill.
 - [ ] **861. Three messages that mislead.** `Err(_) -> pass` in a match arm is told `pass` is a word the language keeps and to pick another name; `12.5.abs().format_currency(...)` is told `Float` has no such method, not that a bare `12.5` is a `Float` and money is a `Decimal`; and delegation grants answer a body that is not JSON in their own sentence, with no place.
 
+### Found by the five AI testers on the nightly of 2026-12-28
+
+Five testers, each building an application of its own from the public pages alone. All five built all seven parts, and `corvid serve` and a built server answered alike in every comparison they made. The round does not pass: it found three wrong results (863, 865, and the built server's sign-in page, which the native session files). The same round met 685, 693 and 695 again.
+
+- [ ] **863. `-0` in a JSON body gets past a number's range.** **Wrong result.** `{"n":-0}` for `n: Int where between(1, 30)` reaches the handler as 0, status 200, on both servers; with the rule on an action's own parameter the answer is `500 handler_failed`. A form's `n=-0` and `corvid run` refuse it. Stronger: no shape of number in a request skips its field's rule, for `Int`, `Float` and `Decimal`, wherever a number arrives.
+- [ ] **865. An approval that was not needed reads `denied` to the person who asked.** **Wrong result.** The reviewer is told `not_needed` and the request ran; `GET /__approvals/<id>` says `"status":"denied"` beside `"ran":"yes"`. Stronger: the requester's read, the page and the record say what the reviewer was told.
+- [ ] **867. A field's hint shows more decimal places than its rule allows.** A `Decimal` with `at_most_places(1)` is hinted "such as 12.50".
+- [ ] **869. `corvid migrate plan` speaks of "existing rows" on a table that has none.**
+- [ ] **871. A failed test can show two sides that look the same.** The difference was a no-break space (U+00A0) in formatted money. Stronger: a difference the eye cannot see is named.
+- [ ] **873. A generated form does not carry a text rule's length to the browser.** No `maxlength` for `len_between`, so the person learns after sending.
+- [ ] **875. An action that returns `Result<T, Refused>` answers `{"ok": …, "tag": "ok"}`, and no page says so.** A caller written for the plain value breaks when the return type changes.
+- [ ] **877. `corvid act` exits 0 when the action returned an error.**
+- [ ] **879. A rule's refusal in a built program names no place.** `corvid run` shows the file and line; the built program shows the sentence alone. Not on the list of refusals the native session placed (#1522).
+- [ ] **881. A refused form has no `expected` and `found` at the top of its answer,** where a refused JSON body has them.
+- [ ] **883. The first build of a server takes five to six and a half minutes,** with nothing saying how long is left. Beside the native session's 744, 746 and 748.
+- [ ] **885. The command reference has paragraphs too long to find a flag in.** `docs/reference/cli.md`.
+- [ ] **887. The approval pages name one request two ways.** "Accept is waiting for someone to approve it" after the button, "Accept talk is waiting…" on the page it links to.
+- [ ] **889. A reviewer's page shows a request as `MarkLost(1)`.** A number tells a reviewer nothing. Decided for after launch: words the author declares.
+- [ ] **891. A button on a generated page is small to press on a phone.** "Report lost" in a table row.
+- [ ] **893. A refusal the browser shows is not marked on its field.** No `aria-invalid`; a screen reader is told the sentence and not which field.
+- [ ] **895. The building chapter does not say a built server needs its `migrations` folder beside it.** `docs/book/16-building.md`.
+- [ ] **897. A Python function named `nothing` cannot be imported.** The name is a word Corvid keeps, and the import has no way to give it another.
+- [ ] **899. Five pages said what was no longer true.** The other-languages guide and two chapters of the book said a built program does not run Python or ask a rule; the Python guide named a file that is not written; the decimal reference showed an Italian amount the program does not print. Being corrected in #1540.
+
+### Found by the Windows run of the command line's tests (2026-12-28)
+
+The nightly run had failed since 2026-12-25 and nobody saw. Eight of its failures were a built program writing `\r\n` for `\n` (#1538).
+
+- [ ] **901. On Windows a built server answers every table write `500 handler_failed`.** **Wrong result.** Reads answer; the log's line has an empty error. It passed on 2026-12-27 and fails on `main` of the 28th (run 52286458286). Fix before launch.
+- [ ] **903. A failure can be logged with no words.** `"kind":"handler_failed","error":""`. Stronger: a failure says what failed, on every system.
+- [ ] **905. A built library has no `corvid_last_failure` on Windows.** The tests of a library that calls Python fail there on the missing name.
+- [ ] **907. A test helper removes `\r\n` on Windows,** `crates/corvid-driver/tests/support/printed_text.rs`, which would hide the fault #1538 fixed if it came back.
+- [ ] **909. One test of a 3.5-second run takes about nine minutes.** `a_job_runs_the_agent_its_schedule_names`, on both systems.
+- [ ] **911. The nightly Windows run fails and tells nobody.** Stronger: a failed run opens or updates one issue, and a pull request labelled `full-ci` runs it.
+
 ### What the launch needs to be seen, tried and joined
 
 From the owner's aim of 2026-12-11: a developer who sees the launch says "wow", tries it, finds it works, contributes, and tells others.
