@@ -89,12 +89,13 @@ In WSL, on the shared target, each as `cargo test`:
 
 - `-p corvid-driver --test the_compiler_says_where_an_amount_cannot_be_shown`, which runs on both engines: 4 passed.
 
-The run of the both-engines parity test (`corvid-codegen-cl --test parity currency`, with a new case of one pair from each kind fixed) is in the pull request. `cargo check --workspace` was left to CI: the shared build disk was near full.
+`cargo check --workspace` was left to CI: the shared build disk was near full.
 
 Before the Rust was written, the generator and a formatter of the same 40 lines in Python were run against the reference until only the listed differences were left. The Rust passed on its first run.
 
 ## Not tested
 
+- **The both-engines parity test, here.** `corvid-codegen-cl --test parity currency`, with a new case of one pair from each kind fixed, was run three times and failed each time before any program ran: all seven tests the filter chose, the five that were there before among them, stopped at "compile + link" with "`libcorvid_test_tools.a` holds a different corvid-runtime than this compiler was built with". The test builds that library itself, and on this machine's shared build folder its log shows it built from another session's worktree. Rebuilding the library from this tree under the build lock did not help, because the test builds it again. So nothing here says a built program writes the new text, except the driver test above, which builds programs that call `format_currency`. CI's native shard runs the parity test; its result is in the pull request.
 - Windows and macOS. The data is compiled in and nothing here depends on the platform; CI runs both.
 - The six languages ICU4C has no data for, and `zh-Latn`: nothing to compare them with.
 - Amounts other than the reference's two per currency are held by a handful of unit tests (no grouping below four digits, eighteen digits, Indian grouping, a zero, Spanish from five digits), not by ICU4C.
