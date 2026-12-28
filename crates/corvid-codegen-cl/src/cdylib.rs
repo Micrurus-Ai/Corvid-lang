@@ -192,29 +192,6 @@ fn exported_symbols(ir: &IrFile, has_attestation: bool) -> Vec<String> {
     exports
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_library_exports_what_its_runtime_looks_up_before_it_starts() {
-        let source = "agent answer() -> Int:\n    return 1\n";
-        let tokens = corvid_syntax::lex(source).expect("lex");
-        let (file, errors) = corvid_syntax::parse_file(&tokens);
-        assert!(errors.is_empty(), "{errors:?}");
-        let resolved = corvid_resolve::resolve(&file);
-        let checked = corvid_types::typecheck(&file, &resolved);
-        assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-        let ir = corvid_ir::lower(&file, &resolved, &checked);
-        let exports = exported_symbols(&ir, false);
-        assert!(
-            exports.iter().any(|symbol| symbol == crate::lowering::LIBRARY_DECLARE_SYMBOL),
-            "a library must export `{}`, or a Windows library starts without its declarations: {exports:?}",
-            crate::lowering::LIBRARY_DECLARE_SYMBOL,
-        );
-    }
-}
-
 fn link_shared_library(
     object_path: &Path,
     output_path: &Path,
@@ -430,5 +407,18 @@ mod tests {
         let exported = exported_symbols(&ir, false);
         let missing: Vec<&String> = declared.iter().filter(|name| !exported.contains(name)).collect();
         assert!(missing.is_empty(), "declared in the header and not exported: {missing:?}");
+    }
+
+    /// The runtime looks up `corvid_library_declare` as a library starts,
+    /// before any agent is called, so a Windows library that does not
+    /// export it starts without its declarations.
+    #[test]
+    fn a_library_exports_what_its_runtime_looks_up_before_it_starts() {
+        let exports = exported_symbols(&checked("agent answer() -> Int:\n    return 1\n"), false);
+        assert!(
+            exports.iter().any(|symbol| symbol == crate::lowering::LIBRARY_DECLARE_SYMBOL),
+            "a library must export `{}`, or a Windows library starts without its declarations: {exports:?}",
+            crate::lowering::LIBRARY_DECLARE_SYMBOL,
+        );
     }
 }
