@@ -41,6 +41,26 @@ pub(super) fn server_package_name(stem: &str, server_dir: &Path) -> String {
 }
 
 #[cfg(test)]
+mod embedded_rule_tests {
+    use super::{render_axum_server_source, HandlerFile, ServedEventScripts};
+    use std::path::Path;
+
+    /// A built server hides secrets in its log by the same rules as the
+    /// runtime: the files it carries are the `corvid-text` files, word for
+    /// word, so a change to a rule reaches both servers.
+    #[test]
+    fn a_built_server_carries_the_secret_rules_of_corvid_text_word_for_word() {
+        let events = ServedEventScripts { scripts: Vec::new(), events_tag: String::new(), quantity_tag: String::new() };
+        let source = render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32] }, &[], false, false, false, false, false, "", "{}", "{}", &events, None, &[]);
+        let text = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corvid-text/src");
+        for (module, file) in [("library_error", "library_error.rs"), ("secret_names", "secret_names.rs")] {
+            let on_disk = std::fs::read_to_string(text.join(file)).unwrap();
+            assert!(source.contains(&format!("mod {module} {{\n{on_disk}\n}}")), "the built server carries corvid-text's {file} as it is");
+        }
+    }
+}
+
+#[cfg(test)]
 mod package_name_tests {
     use super::server_package_name;
 
@@ -340,12 +360,14 @@ pub(super) fn render_axum_server_source(
     let stream_failed = format!("{:?}", corvid_runtime::route_stream_events::FAILED);
     let stream_chunk = format!("{:?}", corvid_runtime::route_stream_events::CHUNK);
     let library_error_source = corvid_runtime::LIBRARY_ERROR_SOURCE;
+    let secret_names_source = corvid_runtime::SECRET_NAMES_SOURCE;
     format!(
         r#"/// Every line this server writes to its log, and what it passes on from
-/// its runners: the password of any address in it replaced, by the rule
-/// `corvid serve`'s log follows (`library_error`, written here from
-/// `corvid_text::library_error` when the server is built). A runner has
-/// already replaced every secret its own process knows.
+/// its runners: the password of any address in it replaced, and the value
+/// of every variable named like a secret, by the rules `corvid serve`'s log
+/// follows (`library_error` and `secret_names`, written here from
+/// `corvid_text` when the server is built). A runner has already replaced
+/// every secret its own process knows.
 macro_rules! say {{
     ($($made:tt)*) => {{
         $crate::log_said(&format!($($made)*))
@@ -353,15 +375,45 @@ macro_rules! say {{
 }}
 
 fn log_said(line: &str) {{
-    match library_error::address_passwords_redacted(line) {{
-        Some(redacted) => eprintln!("{{redacted}}"),
-        None => eprintln!("{{line}}"),
+    let line = library_error::address_passwords_redacted(line).unwrap_or_else(|| line.to_string());
+    eprintln!("{{}}", environment_secrets_hidden(line));
+}}
+
+/// The values of this process's variables whose names say they hold a
+/// secret, at least `secret_names::MIN_SECRET_LEN` characters long, as
+/// `corvid_runtime::redact` reads them: longest first, so a secret that
+/// holds a shorter one is hidden whole.
+fn environment_secrets() -> &'static [String] {{
+    static SECRETS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    SECRETS.get_or_init(|| {{
+        let mut secrets: Vec<String> = std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+            .filter(|(name, value)| secret_names::name_looks_secret(name) && value.chars().count() >= secret_names::MIN_SECRET_LEN)
+            .map(|(_, value)| value)
+            .collect();
+        secrets.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
+        secrets.dedup();
+        secrets
+    }})
+}}
+
+fn environment_secrets_hidden(mut line: String) -> String {{
+    for secret in environment_secrets() {{
+        if line.contains(secret.as_str()) {{
+            line = line.replace(secret.as_str(), library_error::REDACTED);
+        }}
     }}
+    line
 }}
 
 #[allow(dead_code)]
 mod library_error {{
 {library_error_source}
+}}
+
+#[allow(dead_code)]
+mod secret_names {{
+{secret_names_source}
 }}
 
 use axum::extract::State;

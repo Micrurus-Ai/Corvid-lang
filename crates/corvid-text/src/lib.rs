@@ -21,6 +21,11 @@ pub mod library_error;
 pub const LIBRARY_ERROR_SOURCE: &str = include_str!("library_error.rs");
 pub mod regex;
 pub mod secret_names;
+/// The text of [`secret_names`], which `corvid build` writes into the
+/// server it generates, so a built server's own log hides the value of a
+/// variable named like a secret by the rule every other part of Corvid
+/// follows.
+pub const SECRET_NAMES_SOURCE: &str = include_str!("secret_names.rs");
 pub mod uuid;
 
 pub use encoding::{

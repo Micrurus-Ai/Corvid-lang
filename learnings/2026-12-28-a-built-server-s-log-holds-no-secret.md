@@ -4,4 +4,6 @@ When a request fails, the server logs the cause for the operator. Since #1515, `
 
 A server built with `corvid build --target=server` now does the same. Its log replaces the password of every address, and the program's runners replace every secret the process knows before they write.
 
-One limit remains. The built server's own start-up lines, and what Python writes to its error stream, have only address passwords replaced. A key from the environment that Python prints is not replaced yet.
+The built server's own lines, and what Python writes to its error stream, also hide the value of every environment variable whose name says it holds a secret (one that is, or ends in, `KEY`, `TOKEN`, `SECRET` or `PASSWORD` after a `_` or `-`), by the rule the runtime follows.
+
+Two limits remain. A key inside an environment address's query (`?api_key=`) is not hidden in the built server's own lines yet. And under `corvid serve`, what an imported Python function writes to its error stream reaches the log as written.

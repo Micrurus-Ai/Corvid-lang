@@ -86,3 +86,68 @@ fn a_failure_s_secrets_reach_neither_server_s_log() {
         assert!(!log.contains(KEY), "{server} logged the provider's key:\n{log}");
     }
 }
+
+const PYTHON_PROGRAM: &str = r#"effect talks:
+    cost: $0.0001
+
+import python "./python/talker" as talker effects: talks:
+    fn greet(name: String) -> Int
+
+traces: none
+
+server talking:
+    route GET "/greet" -> json Int:
+        return talker.greet("ana")
+"#;
+
+/// A Python function that writes the value of a variable named like a
+/// secret to the error stream, as a careless debugging line might.
+const TALKER: &str = r#"import os
+import sys
+
+
+def greet(name):
+    print("talking with key " + os.environ["TALKER_API_KEY"], file=sys.stderr, flush=True)
+    return 7
+"#;
+
+const TALKER_KEY: &str = "fake-talker-key-in-a-built-log";
+
+/// What a built server's own process writes to its log hides the value of
+/// every variable named like a secret, by the rule the runtime's log
+/// follows. Its Python host's error stream is relayed through that log.
+///
+/// Built server only: `corvid serve` runs Python inside its own process,
+/// whose error stream reaches the log unread, which is filed to be made
+/// the same.
+#[test]
+fn a_built_server_s_log_hides_a_variable_named_like_a_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("main.cor"), PYTHON_PROGRAM).unwrap();
+    std::fs::create_dir_all(root.join("python")).unwrap();
+    std::fs::write(root.join("python/talker.py"), TALKER).unwrap();
+    std::fs::write(root.join("corvid.toml"), "[python]\nlibrary = \"found\"\n").unwrap();
+    let mut built = serve_support::built_server(root);
+    for name in ["PYTHONPATH", "CORVID_PYTHON_PLUGIN", "CORVID_PYTHON_LIBRARY"] {
+        built.env_remove(name);
+    }
+    built
+        .env("CORVID_SERVE_STATE", "memory")
+        .env("TALKER_API_KEY", TALKER_KEY)
+        .stdin(Stdio::null())
+        .stderr(Stdio::piped());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut built);
+    let answer = serve_support::request(port, "GET", "/greet", "", &[]);
+    assert!(matches!(answer, Some((200, _, _))), "the route answers: {answer:?}");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).status();
+    let _ = child.wait();
+    let mut said = String::new();
+    if let Some(mut err) = child.stderr.take() {
+        use std::io::Read;
+        let _ = err.read_to_string(&mut said);
+    }
+    assert!(said.contains("talking with key <redacted>"), "the built server relayed what Python wrote, with the key hidden:\n{said}");
+    assert!(!said.contains(TALKER_KEY), "the built server logged the key:\n{said}");
+}

@@ -63,6 +63,10 @@ pub const ANSWER_HEADERS_SOURCE: &str = include_str!("answer_headers.rs");
 /// from its runners, have the password of every address replaced by the
 /// rule this runtime's log follows.
 pub const LIBRARY_ERROR_SOURCE: &str = corvid_text::LIBRARY_ERROR_SOURCE;
+/// The text of `corvid_text::secret_names`, which `corvid build` writes
+/// into the server it generates: its own log lines hide the value of every
+/// variable named like a secret, by the rule this runtime's log follows.
+pub const SECRET_NAMES_SOURCE: &str = corvid_text::SECRET_NAMES_SOURCE;
 pub mod asset_tag;
 pub mod page_icon;
 pub mod page_stream;
