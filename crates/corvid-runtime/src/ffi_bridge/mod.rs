@@ -50,6 +50,7 @@ mod number_text;
 mod number_method_exports;
 pub(crate) mod outage;
 mod durable_job;
+pub use durable_job::WORKER_HOLDS_INPUT_ENV;
 mod python_host_exports;
 mod run_check_exports;
 mod run_progress_exports;
