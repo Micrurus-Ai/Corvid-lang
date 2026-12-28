@@ -56,7 +56,6 @@ use corvid_runtime::approvals::ProgrammaticApprover;
 mod approval_endpoints;
 mod approval_reader;
 mod approvals_page;
-mod approve_reach;
 mod action_runs;
 mod durable_runs;
 /// The one-call approver a held request re-runs under, the runtime's.
@@ -94,7 +93,7 @@ mod webhook;
 use approval_endpoints::{
     approve_approval, deny_approval, get_approval, list_approvals,
 };
-use approve_reach::{agent_body_contains_approve, approval_gated};
+use corvid_driver::approve_reach::{agent_body_contains_approve, approval_gated};
 use browser_asset::browser_asset;
 use caller::{
     authorize_stored_actor, authorized_caller, cookie_value, enforce_grant, enforce_route_policy,
