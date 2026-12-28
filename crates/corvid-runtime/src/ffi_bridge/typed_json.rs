@@ -302,6 +302,9 @@ impl corvid_public_json::ValueReader for Shown<'_> {
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
         corvid_public_json::ValueReader::tensor(&mut self.0, value)
     }
+    fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
+        corvid_public_json::ValueReader::db_handle(&mut self.0, value)
+    }
 }
 
 /// [`native_value_from_json_checked`] keeping the decoder's whole error,
@@ -1160,6 +1163,14 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     /// A Bool occupies the low byte of its slot.
     fn bool(&mut self, value: &Slot) -> Result<bool, String> {
         Ok(value.bits & 0xff != 0)
+    }
+    /// A database handle, in the form the interpreter prints it in. Only
+    /// a run's printed result reaches here: every other place a handle
+    /// could be written to JSON is refused when the program is built
+    /// (`native_printed_result_type` in `corvid-codegen-cl`).
+    fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
+        // SAFETY: a native DbHandle slot holds a live handle object.
+        Ok(unsafe { super::db_handle_object::db_handle_of(value.bits as *const c_void) }.recorded())
     }
     /// The tensor a native tensor object holds (NL-1).
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
