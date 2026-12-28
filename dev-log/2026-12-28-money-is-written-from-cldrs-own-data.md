@@ -19,7 +19,7 @@ One reference on Corvid's own CLDR, for every currency.
 
 ## The table
 
-`scripts/currency_table_from_cldr.py` reads `cldr-49.0.0-json-full.zip`, checks its SHA-256, and writes `crates/corvid-currency/src/cldr_money.txt`, 165 KB. It does the reasoning, so the Rust side only looks things up:
+`scripts/currency_table_from_cldr.py` reads `cldr-49.0.0-json-full.zip`, checks its SHA-256, and writes `crates/corvid-currency/src/cldr_money.txt`, 166 KB. It does the reasoning, so the Rust side only looks things up:
 
 - the pattern: the locale's `standard` currency pattern for a numbering system, or the pattern CLDR gives one currency;
 - the symbol: the locale's, or the code;
@@ -28,7 +28,7 @@ One reference on Corvid's own CLDR, for every currency.
 - the minus sign of the numbering system, before the prefix where the pattern has no negative form;
 - grouping sizes from the pattern, and the locale's `minimumGroupingDigits`.
 
-Each locale's lines group the currencies by how they are written, with `*` for "every other currency", which is why 646 locales by 306 currencies fit in 165 KB.
+Each locale's lines group the currencies by how they are written, with `*` for "every other currency", which is why 646 locales by 306 currencies fit in 166 KB.
 
 How a tag finds its locale is also the generator's: each locale answers to keys of language, script and region, with the script CLDR's likely subtags give it; names CLDR lists as another locale (`en-US` is `en`, `ar-001` is `ar`) and parents CLDR names (`es-JP` under `es-419`) are keys of that locale. `Locale::parse` fills in the script and tries region, then language and script, then the root, which is what CLDR gives a language in a script it has no data for.
 
@@ -87,7 +87,9 @@ In WSL, on the shared target, each as `cargo test`:
 - `-p corvid-vm --lib currency`: 4 passed.
 - `-p corvid-public-json`: 105 passed.
 
-The run of the both-engines test (`corvid-codegen-cl --test parity currency`, with a new case of one pair from each kind fixed) and of `cargo check --workspace --tests` is in the pull request.
+- `-p corvid-driver --test the_compiler_says_where_an_amount_cannot_be_shown`, which runs on both engines: 4 passed.
+
+The run of the both-engines parity test (`corvid-codegen-cl --test parity currency`, with a new case of one pair from each kind fixed) is in the pull request. `cargo check --workspace` was left to CI: the shared build disk was near full.
 
 Before the Rust was written, the generator and a formatter of the same 40 lines in Python were run against the reference until only the listed differences were left. The Rust passed on its first run.
 
