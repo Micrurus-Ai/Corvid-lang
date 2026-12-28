@@ -2337,13 +2337,7 @@ fn a_routes_form_sent_for_approval_is_shown_a_page_by_both_servers() {
 
     for (form, name) in [("corvid_form=1&ticket=7&reason=charged+twice", "Ask for a refund"), ("ticket=8&reason=never+arrived", "Refund request")] {
         let (served, poll) = waited(&served_addr, form, &browser);
-        let (mut built, _) = waited(&built_addr, form, &browser);
-        // A signed-in person's page is kept by no cache on a built server
-        // (`answer_headers`). `corvid serve` sends the same once its half of
-        // the shared header rule is built; until then this one header is
-        // held on the built server alone, and the rest of the answer alike.
-        assert_eq!(built.cache_control.as_deref(), Some(corvid_runtime::answer_headers::PRIVATE), "{built:?}");
-        built.cache_control = served.cache_control.clone();
+        let (built, _) = waited(&built_addr, form, &browser);
         assert_eq!(served.status, 202, "{served:?}");
         assert!(served.content_type.starts_with("text/html"), "a page, not JSON: {served:?}");
         assert!(served.body.contains("<h1>Sent for approval</h1>"), "{served:?}");

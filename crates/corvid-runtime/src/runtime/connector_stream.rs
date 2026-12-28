@@ -13,6 +13,13 @@
 //! Dropping the stream also drops the HTTP response, which closes the
 //! upstream connection. Replay yields the recorded events, then the
 //! recorded error if there was one, and never opens a connection.
+//!
+//! In a durable job the call is journaled as a tool call is
+//! (`job_journal`): a stream that ends complete is recorded whole, under
+//! the name a tool call with these arguments has, and a job that runs
+//! again is given the recorded events without a request. A stream that
+//! failed, or that the program stopped reading, records nothing, so the
+//! next run opens it again.
 
 use futures::StreamExt;
 use std::pin::Pin;
@@ -23,6 +30,7 @@ use crate::http_events::{EventFramer, FramedEvent};
 use crate::tracing::{now_ms, Tracer};
 use corvid_trace_schema::TraceEvent;
 
+use super::job_journal::Journaled;
 use super::Runtime;
 
 /// The events of a streamed connector call, each a JSON value.
@@ -57,6 +65,15 @@ impl Runtime {
             .get(name)
             .ok_or_else(|| RuntimeError::UnknownTool(name.to_string()))?;
         let mut recording = StreamRecording::new(self.tracer.clone(), name);
+        let in_job = self.durable_job().map(|job| job.lookup("tool", &serde_json::json!({ "tool": name, "args": args }))).transpose()?;
+        match in_job {
+            Some(Journaled::Served(recorded)) => {
+                recording.served(recorded.clone());
+                return Ok(replayed_stream(name, recorded));
+            }
+            Some(Journaled::Record(label)) => recording.journal = Some((self.clone(), label)),
+            Some(Journaled::Off) | None => {}
+        }
         let opened = async {
             let resolve = |secret: &str| self.secrets.read_env(secret).ok().and_then(|read| read.value);
             let request = build_connector_request(spec, &implementation, &resolve).map_err(|e| e.into_runtime_error())?;
@@ -87,7 +104,7 @@ impl Runtime {
                 if let Some((variant, takes_reason)) = &on_failure {
                     let item = crate::connectors::failure_result(variant, *takes_reason, &failure_reason(&error));
                     recording.events.push(item.clone());
-                    recording.finish("complete", None);
+                    recording.complete()?;
                     return Ok(Box::pin(futures::stream::once(async move { Ok(item) })));
                 }
                 recording.finish("error", Some(error.to_string()));
@@ -111,7 +128,9 @@ impl Runtime {
                 if let Some(event) = ready.pop_front() {
                     match event {
                         FramedEvent::End => {
-                            recording.finish("complete", None);
+                            if let Err(error) = recording.complete() {
+                                yield Err(error);
+                            }
                             break;
                         }
                         FramedEvent::Data(text) => match serde_json::from_str::<serde_json::Value>(&text) {
@@ -128,8 +147,7 @@ impl Runtime {
                                 if let Some((variant, takes_reason)) = &on_failure {
                                     let item = crate::connectors::failure_result(variant, *takes_reason, &failure_reason(&error));
                                     recording.events.push(item.clone());
-                                    recording.finish("complete", None);
-                                    yield Ok(item);
+                                    yield recording.complete().map(|()| item);
                                     break;
                                 }
                                 recording.finish("error", Some(error.to_string()));
@@ -141,7 +159,9 @@ impl Runtime {
                     continue;
                 }
                 if ended {
-                    recording.finish("complete", None);
+                    if let Err(error) = recording.complete() {
+                        yield Err(error);
+                    }
                     break;
                 }
                 let framed = match tokio::time::timeout(timeout, body.next()).await {
@@ -160,8 +180,7 @@ impl Runtime {
                         if let Some((variant, takes_reason)) = &on_failure {
                             let item = crate::connectors::failure_result(variant, *takes_reason, &failure_reason(&error));
                             recording.events.push(item.clone());
-                            recording.finish("complete", None);
-                            yield Ok(item);
+                            yield recording.complete().map(|()| item);
                             break;
                         }
                         recording.finish("error", Some(error.to_string()));
@@ -210,11 +229,33 @@ struct StreamRecording {
     tool: String,
     events: Vec<serde_json::Value>,
     finished: bool,
+    /// In a durable job: the runtime bound to it and the label to record
+    /// the stream under when it ends complete.
+    journal: Option<(Runtime, String)>,
 }
 
 impl StreamRecording {
     fn new(tracer: Tracer, tool: &str) -> Self {
-        Self { tracer, tool: tool.to_string(), events: Vec::new(), finished: false }
+        Self { tracer, tool: tool.to_string(), events: Vec::new(), finished: false, journal: None }
+    }
+
+    /// The stream ended complete: record it in the job's journal, when it
+    /// runs in a job, then in the trace. A journal that cannot be written
+    /// is the stream's failure, as it is a tool call's.
+    fn complete(&mut self) -> Result<(), RuntimeError> {
+        let journaled = match self.journal.take() {
+            Some((runtime, label)) if !self.finished => runtime.journal_record(&label, &serde_json::json!({ "events": self.events, "end": "complete" })),
+            _ => Ok(()),
+        };
+        self.finish("complete", None);
+        journaled
+    }
+
+    /// The stream was served from the job's journal: its recorded result
+    /// is the trace's, and nothing more is recorded for it.
+    fn served(&mut self, recorded: serde_json::Value) {
+        self.finished = true;
+        self.emit(recorded);
     }
 
     fn finish(&mut self, end: &str, error: Option<String>) {
@@ -222,12 +263,16 @@ impl StreamRecording {
             return;
         }
         self.finished = true;
-        if !self.tracer.is_enabled() {
-            return;
-        }
         let mut result = serde_json::json!({ "events": std::mem::take(&mut self.events), "end": end });
         if let Some(error) = error {
             result["error"] = serde_json::json!(error);
+        }
+        self.emit(result);
+    }
+
+    fn emit(&self, result: serde_json::Value) {
+        if !self.tracer.is_enabled() {
+            return;
         }
         self.tracer.emit(TraceEvent::ToolResult {
             ts_ms: now_ms(),

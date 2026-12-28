@@ -3,6 +3,7 @@
 //! identity and the measured latency, and a replayed run is served the
 //! recorded outputs without building the model.
 
+use super::paid_calls::PaidCall;
 use super::Runtime;
 use crate::replay::ReplayedModelCall;
 use crate::tracing::now_ms;
@@ -58,7 +59,9 @@ impl Runtime {
             Ok::<Vec<serde_json::Value>, RuntimeError>(produced.iter().map(TensorValue::to_json).collect())
         };
         let outputs: Vec<serde_json::Value> = match self.replay_source()? {
-            None => run_live().await?,
+            // In a durable job, outputs an earlier attempt computed are
+            // served from the job's journal, and the model is not run.
+            None => self.paid_once(PaidCall::LocalModel, model, &identity.sha256, &recorded_inputs, |outputs: &Vec<serde_json::Value>| Some(outputs.clone()), Ok, run_live).await?,
             Some(replay) => match replay.replay_model_call(model, &identity.sha256, &recorded_inputs)? {
                 ReplayedModelCall::Served(outputs) => outputs,
                 // Differential replay runs the model again and keeps what it

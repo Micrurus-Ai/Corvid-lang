@@ -580,6 +580,52 @@ outside the program cannot hand on a value its column forbids. Native
 code checks refinements the same way and stops with the same message,
 so a refined program compiles with `corvid build`.
 
+### Ask a rule before storing
+
+A stop is right when the program computed the value wrongly. It is the
+wrong answer when the value came from a person and the program only
+tidied it: they sent `" a "`, the program trimmed it to `"a"`, and the
+field wants two characters. Writing the rule a second time as an `if`
+would work until the day the rule changes. Ask the field instead:
+
+```corvid
+type Person:
+    name: String where len_between(2, 60)
+
+agent tidy_name(name: String) -> Result<String, Refused>:
+    return Person.name.check(name.trim())
+
+agent greet(name: String) -> String:
+    return match Person.name.check(name.trim()):
+        Ok(kept) -> "Hello, " + kept
+        Err(refused) -> refused.message
+```
+
+`Person.name.check(value)` asks the rule `Person.name` declares, a
+built-in rule or a calc of your own. It is `Ok(value)` when the rule
+takes the value and `Err(refused)` when it does not, and it stores
+nothing. `Refused` is a built-in record with four fields, all text:
+
+| Field | Holds | For `"a"` above |
+| --- | --- | --- |
+| `field` | the field's name | `name` |
+| `rule` | the rule as written | `len_between(2, 60)` |
+| `message` | the sentence a person reads, or your words after `else` | `Write text of 2 to 60 characters.` |
+| `found` | the value, as it is shown in a refusal | `"a"` |
+
+An action that returns the refusal answers the caller `400`, in the
+shape a refused input has, and a posted form comes back with the
+sentence beside the field: see
+[the field rules reference](../reference/field-rules.md#ask-a-rule-before-storing).
+A value nobody asked about still stops the run, as above.
+
+Only `check` makes a `Refused`. A field with no rule has nothing to
+ask, and a field that holds a `Secret` is not asked, because a refusal
+shows the value: each is a compile error that says so. Asking a rule
+runs on `corvid run` and `corvid serve`; a native build
+(`corvid build`) refuses a program that asks one, by name, until it is
+built there.
+
 ### A calc as the rule
 
 A range covers numbers and lengths. For any other rule, name a `calc`

@@ -13,6 +13,11 @@
 //! turn is that prompt's, and is skipped too. Calls whose values are never
 //! recorded anywhere (secrets, random tokens) are never journaled, and a
 //! replay serves from its trace, not the journal.
+//!
+//! A prompt and a tool call are looked up from `llm_dispatch`. Every other
+//! call to a model (an embedding, speech, an image, a transcript, a
+//! reranking, a model file's run) reaches the journal through
+//! `paid_calls`, and a streamed connector call from `connector_stream`.
 
 use serde_json::{json, Value};
 
@@ -116,6 +121,27 @@ impl DurableJobContext {
         call_label(&self.conversation_counts, kind, identity)
     }
 
+    /// One call's place in this job's journal: served what an earlier
+    /// attempt recorded under the call's name, or the one earlier releases
+    /// gave it, or to be recorded. Off inside [`already_journaled`].
+    pub(super) fn lookup(&self, kind: &str, identity: &Value) -> Result<Journaled, RuntimeError> {
+        if ALREADY_JOURNALED.try_with(|_| ()).is_ok() {
+            return Ok(Journaled::Off);
+        }
+        let CallLabel { label, earlier } = self.call_label(kind, identity);
+        let recorded = match self.recorded(&label)? {
+            Some(result) => Some(result),
+            None => match earlier {
+                Some(earlier) => self.recorded(&earlier)?,
+                None => None,
+            },
+        };
+        Ok(match recorded {
+            Some(result) => Journaled::Served(result),
+            None => Journaled::Record(label),
+        })
+    }
+
     pub(super) fn recorded(&self, label: &str) -> Result<Option<Value>, RuntimeError> {
         let mut journal = self.journal.lock().unwrap();
         if journal.is_none() {
@@ -166,21 +192,7 @@ impl Runtime {
             return Ok(Journaled::Off);
         }
         if let Some(job) = self.durable_job() {
-            if ALREADY_JOURNALED.try_with(|_| ()).is_ok() {
-                return Ok(Journaled::Off);
-            }
-            let CallLabel { label, earlier } = job.call_label(kind, &identity);
-            let recorded = match job.recorded(&label)? {
-                Some(result) => Some(result),
-                None => match earlier {
-                    Some(earlier) => job.recorded(&earlier)?,
-                    None => None,
-                },
-            };
-            return Ok(match recorded {
-                Some(result) => Journaled::Served(result),
-                None => Journaled::Record(label),
-            });
+            return job.lookup(kind, &identity);
         }
         match self.held_record() {
             Some(record) => self.held_lookup(record, kind, &identity, &call_named(kind, &identity)),

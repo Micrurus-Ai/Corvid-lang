@@ -113,6 +113,7 @@ pub fn mangle_type_name(ty: &Type) -> String {
         Type::RegexMatch => "RegexMatch".into(),
         Type::Segment => "Segment".into(),
         Type::TextChunk => "TextChunk".into(),
+        Type::Refused => "Refused".into(),
         Type::ModelOutputs(outputs) => outputs.type_name(),
         Type::Embedding(of) => format!("Embedding<{}>", of.model),
         Type::Decimal => "Decimal".into(),
@@ -739,6 +740,9 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // them. False routes any program mentioning them away from the
         // native backend, mirroring `DbHandle`.
         Type::Upload(_) | Type::Page(_) => false,
+        // A `Refused` comes only from asking a field's rule, which is not
+        // built for native code yet.
+        Type::Refused => false,
         // `compile_to_object` rewrites a conflict as a sum type over its
         // row (see `conflict_record`).
         Type::Conflict(row, _) => question == NativeTypeQuestion::Program && is_native_value_type_for(row, question),

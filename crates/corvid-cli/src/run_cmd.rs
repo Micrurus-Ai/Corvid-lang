@@ -13,7 +13,7 @@
 
 use anyhow::{Context, Result};
 use corvid_ast::ConnectorMode;
-use corvid_driver::{load_corvid_config_for, run_with_target_made_for, RunTarget};
+use corvid_driver::{load_corvid_config_for, run_showing_engine, RunTarget};
 use std::path::Path;
 
 /// Parse the `--mode` value into a connector execution mode. `None`
@@ -39,6 +39,7 @@ pub(crate) fn cmd_run(
     target: &str,
     tools_lib: Option<&Path>,
     mode: Option<&str>,
+    show_engine: bool,
     args: &[String],
     for_tests: bool,
 ) -> Result<u8> {
@@ -82,6 +83,6 @@ pub(crate) fn cmd_run(
     // honoured. The driver decides, after the project's `.env` files are
     // read and before anything is built or started.
     let made_for = corvid_runtime::test_switches::MadeFor::developer_command("corvid run", for_tests);
-    run_with_target_made_for(file, rt, tools_lib, args, connector_mode, &made_for)
+    run_showing_engine(file, rt, tools_lib, args, connector_mode, show_engine, &made_for)
         .with_context(|| format!("failed to run `{}`", file.display()))
 }

@@ -60,6 +60,7 @@ mod protocol_dispatch;
 mod uuid;
 mod jobs;
 mod job_journal;
+mod paid_calls;
 mod batch_calls;
 mod llm_dispatch;
 mod python_dispatch;

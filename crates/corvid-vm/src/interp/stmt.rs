@@ -45,7 +45,7 @@ impl<'ir> Interpreter<'ir> {
         self.cost_used = super::add_spend(saved_used, spent, agent.span)?;
         // The innermost agent an error arose in owns its span.
         let flow = flow.map_err(|mut error| {
-            error.agent.get_or_insert_with(|| agent.name.clone());
+            error.agent.get_or_insert(agent.id);
             error
         });
         match flow? {

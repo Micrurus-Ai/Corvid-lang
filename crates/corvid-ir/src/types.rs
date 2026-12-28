@@ -14,7 +14,7 @@ use corvid_types::Type;
 pub struct ProgramSources {
     /// The root file.
     pub root: ShownSource,
-    /// Each imported module's file, by the path `IrFile::agent_sources`
+    /// Each imported module's file, by the path `IrFile::agent_modules`
     /// names it with.
     pub modules: std::collections::HashMap<std::path::PathBuf, ShownSource>,
     /// The project the program belongs to: the nearest directory above the
@@ -50,14 +50,12 @@ pub struct IrFile {
     pub types: Vec<IrType>,
     pub tools: Vec<IrTool>,
     pub prompts: Vec<IrPrompt>,
-    /// The file of each agent that came from an imported module, by
-    /// agent name; an agent of the root file is not listed. A span is an
-    /// offset into its agent's file, so this says which file a run
-    /// error's span is in.
-    pub agent_sources: std::collections::HashMap<String, std::path::PathBuf>,
     /// The module each agent of an imported module came from, by the
     /// agent's id, which no two agents share; an agent of the root file is
-    /// not listed. A job names an imported agent by its module
+    /// not listed. It is the one record of an agent's file, asked through
+    /// [`IrFile::agent_module`]. A span is an offset into its agent's
+    /// file, so this says which file a run error's span is in
+    /// ([`IrFile::place_of`]). A job names an imported agent by its module
     /// ([`IrFile::job_name`]), so two agents of one name in two files are
     /// two jobs' agents.
     pub agent_modules: std::collections::HashMap<DefId, std::path::PathBuf>,
@@ -2082,18 +2080,6 @@ pub enum IrCallKind {
 /// Where each line of `source` starts, for [`IrFile::line_starts`].
 pub fn line_starts_of(source: &str) -> Vec<u32> {
     std::iter::once(0).chain(source.match_indices('\n').map(|(at, _)| at as u32 + 1)).collect()
-}
-
-impl IrFile {
-    /// Where `span` is in the file of `agent`, as a person reads it
-    /// ([`corvid_ast::place_lines`]): an agent from an imported module is
-    /// shown in that module, as `IrFile::agent_sources` names it, and any
-    /// other in the root file. `None` when the program has no sources or
-    /// the span names nothing in them.
-    pub fn place_of(&self, agent: Option<&str>, span: corvid_ast::Span) -> Option<String> {
-        let module = agent.and_then(|agent| self.agent_sources.get(agent));
-        self.sources.as_ref()?.place_of(module.map(|path| path.as_path()), span)
-    }
 }
 
 impl ProgramSources {

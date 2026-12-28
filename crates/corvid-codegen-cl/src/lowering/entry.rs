@@ -692,6 +692,12 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             ),
             span,
         )),
+        Type::Refused => Err(CodegenError::not_supported(
+            format!(
+                "entry agent {role} of type `Refused` - asking a field's rule with `check` is not built for native code yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`."
+            ),
+            span,
+        )),
         Type::Secret => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `Secret` - the command line prints a result and passes arguments as text, so a secret can neither enter nor leave through it; read one with `secret(name)` inside the program"

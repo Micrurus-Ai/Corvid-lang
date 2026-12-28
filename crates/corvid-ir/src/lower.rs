@@ -88,7 +88,6 @@ pub fn lower_with_modules(
         // A module's agents keep spans in the module's own file, so a run
         // error inside one is shown there (first-hour audit, stumble 16).
         for agent in &module_ir.agents {
-            ir.agent_sources.insert(agent.name.clone(), module.path.clone());
             // By id, which no two agents share, so a job of this agent is
             // never taken for one of the same name in another file.
             ir.agent_modules.insert(agent.id, module.path.clone());
@@ -205,7 +204,7 @@ impl IrFile {
     pub fn own_agents(&self) -> impl Iterator<Item = &IrAgent> {
         self.agents
             .iter()
-            .filter(|agent| !self.agent_sources.contains_key(&agent.name) && !is_synthetic_agent_name(&agent.name))
+            .filter(|agent| !self.agent_modules.contains_key(&agent.id) && !is_synthetic_agent_name(&agent.name))
             .filter(|agent| !agent.pure_fn && !self.actions.iter().any(|action| action.agent == agent.id))
     }
 }
@@ -272,6 +271,9 @@ struct Lowerer<'a> {
     imported_def_ids: &'a HashMap<ImportedDefKey, DefId>,
     stream_views: &'a HashMap<Span, String>,
     blank_forms: &'a HashMap<Span, Type>,
+    /// [`Checked::rule_checks`]: the field each `Type.field.check(value)`
+    /// asks.
+    rule_checks: &'a HashMap<Span, (Type, String)>,
     calc_rules: &'a HashMap<Span, DefId>,
     /// [`Checked::test_caller_calls`]: the calls tests with a `caller:`
     /// line make to actions directly.
@@ -380,6 +382,7 @@ impl<'a> Lowerer<'a> {
             imported_def_ids,
             stream_views: &checked.stream_views,
             blank_forms: &checked.blank_forms,
+            rule_checks: &checked.rule_checks,
             calc_rules: &checked.calc_rules,
             test_caller_calls: &checked.test_caller_calls,
             imported_calls: &checked.imported_calls,
@@ -770,7 +773,6 @@ impl<'a> Lowerer<'a> {
         IrFile {
             root_dir: None,
             source_path: None,
-            agent_sources: Default::default(),
             agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
@@ -2555,6 +2557,9 @@ impl<'a> Lowerer<'a> {
             if let Some(rewrite) = self.tokenizer_call(target, field, args) {
                 return rewrite;
             }
+            if let Some(rewrite) = self.try_rule_check_call(field, args) {
+                return rewrite;
+            }
             if let Some(rewrite) = self.try_table_query(callee, args) {
                 return rewrite;
             }
@@ -3218,6 +3223,28 @@ impl<'a> Lowerer<'a> {
             kind: sig.kind,
             receiver: Box::new(self.lower_expr(first)),
             args: rest.iter().map(|a| self.lower_expr(a)).collect(),
+        })
+    }
+
+    /// `Person.name.check(value)`: a field's rule, asked through its type
+    /// (`docs/proposals/ask-a-rule-before-storing.md`). The checker
+    /// resolved the field and recorded it where `check` is written; the
+    /// value becomes the receiver, and the two arguments name the field:
+    /// the declaring type's id in the merged program, and the field's
+    /// name.
+    fn try_rule_check_call(&self, method: &Ident, args: &[Expr]) -> Option<IrExprKind> {
+        let (owner, field) = self.rule_checks.get(&method.span)?;
+        let [value] = args else { return None };
+        let owner = match self.remap_struct_type(owner.clone()) {
+            Type::Struct(id) => id,
+            Type::ImportedStruct(imported) => imported.def_id,
+            _ => return None,
+        };
+        let literal = |literal: IrLiteral, ty: Type| IrExpr { kind: IrExprKind::Literal(literal), ty, span: method.span };
+        Some(IrExprKind::BuiltinMethod {
+            kind: corvid_types::BuiltinMethodKind::RuleCheck,
+            receiver: Box::new(self.lower_expr(value)),
+            args: vec![literal(IrLiteral::Int(i64::from(owner.0)), Type::Int), literal(IrLiteral::String(field.clone()), Type::String)],
         })
     }
 

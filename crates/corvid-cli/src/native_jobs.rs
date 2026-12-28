@@ -83,7 +83,10 @@ impl JobRuntimeExecutor for NativeJobExecutor {
             .env("CORVID_JOB_ID", &job.id)
             .env("CORVID_JOB_OUTCOME", &record)
             .env_remove("CORVID_TOOLS_CDYLIB")
-            .stdin(Stdio::null());
+            // The runner's input is held open while this worker lives: when
+            // the worker goes, however it goes, the runner stops with
+            // everything it started (`output_until`).
+            .env(corvid_runtime::ffi_bridge::WORKER_HOLDS_INPUT_ENV, "1");
         if let Some(tools) = &self.tools {
             command.env("CORVID_TOOLS_CDYLIB", tools);
         }
@@ -136,7 +139,9 @@ fn output_while_leased(command: Command, runtime: &Runtime) -> Option<std::io::R
 }
 
 /// Run `command` to its end and give what it wrote, or `None` when `lost`
-/// ends first. The process is then killed with everything it started: on
+/// ends first. Its input is held open for as long as this waits, so a
+/// runner told [`corvid_runtime::ffi_bridge::WORKER_HOLDS_INPUT_ENV`] stops
+/// when this process ends without waiting. The process is then killed with everything it started: on
 /// Unix it leads its own process group and the whole group is killed, so a
 /// tool or Python host the runner started does not go on with a job that
 /// is now another worker's. On Windows only the process itself is killed.
@@ -146,13 +151,17 @@ async fn output_until(
 ) -> Option<std::io::Result<std::process::Output>> {
     let mut command = tokio::process::Command::from(command);
     // Dropping the wait kills the process.
-    command.kill_on_drop(true).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command.kill_on_drop(true).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     command.process_group(0);
-    let child = match command.spawn() {
+    let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => return Some(Err(error)),
     };
+    // Held until the wait ends, never written: its closing, when this
+    // process ends, is what tells the runner its worker has gone. Waiting
+    // for the output would close it at once, so it is taken first.
+    let _held_open = child.stdin.take();
     let group = child.id();
     tokio::select! {
         output = child.wait_with_output() => Some(output),

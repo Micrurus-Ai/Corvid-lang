@@ -990,6 +990,7 @@ pub fn emit_application_contract_and_plan(
         })
         .chain(builtin_segment(checked))
         .chain(builtin_text_chunk(checked))
+        .chain(builtin_refused(checked))
         .chain(builtin_failure(checked))
         .chain(model_outputs(checked))
         .collect();
@@ -1577,6 +1578,14 @@ fn builtin_text_chunk(checked: &Checked) -> Option<ContractType> {
     builtin_record(checked, "TextChunk", corvid_types::Type::TextChunk, &corvid_types::text_chunk_fields())
 }
 
+/// The compiler-known `Refused` (`Type.field.check(value)`), when the
+/// program writes it, described from the field list the checker types it
+/// by. A program's own type named `Refused` resolves to that type
+/// instead, so it is not counted.
+fn builtin_refused(checked: &Checked) -> Option<ContractType> {
+    builtin_record(checked, "Refused", corvid_types::Type::Refused, &corvid_types::refused_fields())
+}
+
 /// The compiler-known `Failure` a `try ... else failure -> ...` fallback
 /// reads, and its `FailureKind`, when the program writes either type
 /// (failure values FV-3): a route that answers with a failure, a page and
@@ -2109,9 +2118,14 @@ impl<'a> ContractTypes<'a> {
     /// The status a returned `Err` of this declared return is answered
     /// with, read from the type the checker resolved by the rule both
     /// servers answer from, so the contract cannot say another status.
+    ///
+    /// A returned `Refused` is not listed: it is answered as a refused
+    /// input is (`ReturnedErrorStatus::refusal`), with the body every
+    /// client already reads for a `400`, and never as a typed `Err` for a
+    /// client to read from the body.
     fn returned_error_status(&self, ty: &TypeRef) -> Option<crate::action_status::ReturnedErrorStatus> {
         let resolved = self.checked.type_refs.get(&ty.span())?;
-        crate::action_status::of_returned_error(resolved, &|id| self.cases.get(&id).cloned().unwrap_or_default())
+        crate::action_status::of_returned_error(resolved, &|id| self.cases.get(&id).cloned().unwrap_or_default()).filter(|answered| !answered.refusal)
     }
 
     fn pagination(&self, ty: &TypeRef) -> Option<Pagination> {

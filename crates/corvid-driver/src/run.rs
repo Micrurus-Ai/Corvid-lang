@@ -126,6 +126,27 @@ pub fn run_native(path: &Path) -> Result<u8, anyhow::Error> {
     run_with_target(path, RunTarget::Auto, None, &[], None)
 }
 
+/// [`run_with_target`], as `corvid run` was asked for it.
+///
+/// With `show_engine` (`corvid run --show-engine`) it says on stderr which
+/// engine runs the program: one line before the program starts. A run on
+/// the interpreter that `corvid run` chose says why with or without it.
+///
+/// `made_for` is what the run was made for (`corvid run --for-tests` or a
+/// plain run): a plain run refuses to start with `CORVID_APPROVE_AUTO`
+/// set, and a test run honours it.
+pub fn run_showing_engine(
+    path: &Path,
+    target: RunTarget,
+    tools_lib: Option<&Path>,
+    args: &[String],
+    connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
+    made_for: &TestSwitchesFor,
+) -> Result<u8, anyhow::Error> {
+    run_program(path, target, tools_lib, args, connector_mode, show_engine, made_for)
+}
+
 /// `corvid run <file> [--target=...] [--with-tools-lib <path>]`
 /// entry point. Dispatches by tier per `target`; when `tools_lib`
 /// is `Some`, tool-using programs gain access to the native tier
@@ -141,23 +162,20 @@ pub fn run_with_target(
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
 ) -> Result<u8, anyhow::Error> {
-    run_with_target_made_for(path, target, tools_lib, args, connector_mode, &TestSwitchesFor::developer_command("corvid run", false))
+    run_program(path, target, tools_lib, args, connector_mode, false, &TestSwitchesFor::developer_command("corvid run", false))
 }
 
-/// [`run_with_target`], for a run made for `made_for`: `corvid run
-/// --for-tests` honours `CORVID_APPROVE_AUTO`, and a plain `corvid run`
-/// refuses to start with it set.
-///
 /// The test switches are decided once, here, after the project's `.env`
 /// files are read and before anything is compiled, built or started, so
 /// the interpreter and native code refuse alike. A run that honours one
 /// says so on standard error.
-pub fn run_with_target_made_for(
+fn run_program(
     path: &Path,
     target: RunTarget,
     tools_lib: Option<&Path>,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
     made_for: &TestSwitchesFor,
 ) -> Result<u8, anyhow::Error> {
     // Env is loaded for both tiers: the native binary may read it via
@@ -247,7 +265,18 @@ pub fn run_with_target_made_for(
 
     match target {
         RunTarget::Native => match &scan {
-            Ok(()) => run_via_native_tier(path, &source, &ir, tools_lib, args, connector_mode, switches),
+            // The author asked for native code, so a program code
+            // generation cannot build is refused, never run another way.
+            Ok(()) => match run_via_native_tier(path, &source, &ir, tools_lib, args, connector_mode, show_engine, switches) {
+                Err(err) => match crate::run_engine::late_refusal(&err) {
+                    Some(refusal) => {
+                        eprintln!("{}", crate::run_engine::native_refused_line(&crate::run_engine::late_refusal_words(refusal, &ir, &source)));
+                        Ok(crate::refused::REFUSED_STATUS)
+                    }
+                    None => Err(err),
+                },
+                ran => ran,
+            },
             Err(reason) => {
                 eprintln!(
                     "error: `--target=native` refused: {reason}. Run without `--target` to fall back to the interpreter."
@@ -255,9 +284,14 @@ pub fn run_with_target_made_for(
                 Ok(1)
             }
         },
-        RunTarget::Interpreter => run_via_interpreter_tier(path, &ir, args, connector_mode, switches),
+        RunTarget::Interpreter => {
+            if show_engine {
+                eprintln!("{}", crate::run_engine::INTERPRETER_ASKED_FOR);
+            }
+            run_via_interpreter_tier(path, &ir, args, connector_mode, switches)
+        }
         RunTarget::Auto => match &scan {
-            Ok(()) => try_native_then_interpret(path, &source, &ir, tools_lib, args, connector_mode, switches),
+            Ok(()) => try_native_then_interpret(path, &source, &ir, tools_lib, args, connector_mode, show_engine, switches),
             Err(reason) => {
                 eprintln!("↻ running via interpreter: {reason}");
                 run_via_interpreter_tier(path, &ir, args, connector_mode, switches)
@@ -320,9 +354,15 @@ mod when_slow_tests {
 /// compiler to link with, or because the corvid-runtime
 /// staticlib isn't available on this host, fall back to the
 /// interpreter using the same `↻ running via interpreter:` UX prefix
-/// the eligibility-scan path emits. Any other native-build failure
-/// (linker errors unrelated to the staticlib, codegen rejections)
-/// keeps propagating — those are real bugs the user should see.
+/// the eligibility-scan path emits. Any other failure to link keeps
+/// propagating.
+///
+/// A program the check before the build passed and code generation then
+/// cannot compile also runs on the interpreter, with one line that names
+/// the refusal and asks for a report (`run_engine`): the program is
+/// correct, and the disagreement is the compiler's. Code generation fails
+/// before a binary exists, so nothing of the program has run and no effect
+/// of it happens twice.
 ///
 /// Used by the `RunTarget::Auto` arm only. `RunTarget::Native`
 /// continues to surface the actionable diagnostic from
@@ -336,10 +376,16 @@ fn try_native_then_interpret(
     tools_lib: Option<&Path>,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
     switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
-    match run_via_native_tier(path, source, ir, tools_lib, args, connector_mode, switches) {
+    match run_via_native_tier(path, source, ir, tools_lib, args, connector_mode, show_engine, switches) {
         Ok(code) => Ok(code),
+        Err(err) if crate::run_engine::late_refusal(&err).is_some() => {
+            let refusal = crate::run_engine::late_refusal(&err).expect("matched above");
+            eprintln!("{}", crate::run_engine::fell_back_line(&crate::run_engine::late_refusal_words(refusal, ir, source)));
+            run_via_interpreter_tier(path, ir, args, connector_mode, switches)
+        }
         Err(err) if is_missing_staticlib_error(&err) => {
             eprintln!("↻ running via interpreter: native staticlib unavailable");
             run_via_interpreter_tier(path, ir, args, connector_mode, switches)
@@ -394,18 +440,11 @@ fn parse_args_for_entry_agent(
     if args.is_empty() {
         return Ok(Vec::new());
     }
-    let chosen = if ir.agents.len() == 1 {
-        &ir.agents[0]
-    } else if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
-        main
-    } else {
-        anyhow::bail!(
-            "cannot pick an entry agent to receive {} CLI argument(s): \
-             this file declares multiple agents and none of them is named \
-             `main`. Use a runner that calls `run_with_runtime` with an \
-             explicit agent name.",
-            args.len()
-        );
+    // The one rule for the agent a program starts with
+    // (`IrFile::entry_agent`), so the arguments are read for the agent
+    // that is run.
+    let Some(chosen) = ir.entry_agent() else {
+        anyhow::bail!("{}", ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Run).unwrap_or_default());
     };
     // The words native code says too (`corvid_runtime::command_line_arguments`).
     if args.len() != chosen.params.len() {
@@ -677,14 +716,8 @@ fn run_entry_with_runtime(path: &Path, ir: &IrFile, args: &[String], rt: Runtime
     match result {
         Ok(corvid_vm::Value::Nothing) => Ok(0),
         Ok(value) => {
-            // The entry agent `run_ir_with_runtime` ran: the only agent,
-            // or `main`.
-            let entry = if ir.agents.len() == 1 {
-                ir.agents.first()
-            } else {
-                ir.agents.iter().find(|agent| agent.name == "main")
-            };
-            match entry {
+            // The entry agent `run_ir_with_runtime` ran.
+            match ir.entry_agent() {
                 Some(agent) => println!("{}", corvid_vm::printed_result(ir, agent, &value)),
                 None => println!("{value}"),
             }
@@ -717,6 +750,7 @@ fn run_via_native_tier(
     tools_lib: Option<&Path>,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    show_engine: bool,
     switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
     // A native program with connectors is checked as the interpreter's
@@ -773,6 +807,11 @@ fn run_via_native_tier(
         // The trace names the program it is a run of, as an interpreter
         // run's does, so `corvid replay <trace>` finds it.
         connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &trace_dir)));
+    }
+    // Said once the binary exists and before it starts, so a run that
+    // falls back to the interpreter never says it ran as native code.
+    if show_engine {
+        eprintln!("{}", crate::run_engine::RAN_AS_NATIVE_CODE);
     }
     // Slice 33Q17a: forward CLI positional args verbatim. The
     // codegen-emitted `main` decodes argv per parameter type, so the
@@ -872,7 +911,9 @@ fn cached_native(
         &target_bin,
         &extra_libs_owned,
     )
-    .map_err(|e| anyhow::anyhow!("native codegen failed for `{stem}`: {e}"))?;
+    // The error is kept under the words, so a caller can tell a program
+    // code generation refuses from a link that failed (`run_engine`).
+    .map_err(|e| anyhow::Error::new(e).context(format!("native codegen failed for `{stem}`")))?;
     let from_cache = match std::fs::rename(&produced, &cached) {
         Ok(()) => false,
         Err(_) if cached.is_file() => true,

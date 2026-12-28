@@ -410,6 +410,8 @@ impl<'a> Checker<'a> {
                 | BuiltIn::Segment
                 // A `TextChunk` comes only from `text.chunks(size)`.
                 | BuiltIn::TextChunk
+                // A `Refused` comes only from asking a field's rule.
+                | BuiltIn::Refused
                 // B01 — a `JsonError` comes only from `from_json`.
                 | BuiltIn::JsonError
                 // A `Failure` comes only from a caught outage.
@@ -662,12 +664,13 @@ impl<'a> Checker<'a> {
                 }
             }
             Type::Partial(inner) => self.check_partial_field(inner, field, span),
-            Type::JsonError | Type::RegexMatch | Type::Segment | Type::TextChunk | Type::Failure => {
+            Type::JsonError | Type::RegexMatch | Type::Segment | Type::TextChunk | Type::Failure | Type::Refused => {
                 let fields: Vec<(&str, Type)> = match target_ty {
                     Type::JsonError => crate::builtin_methods::json_error_fields().into(),
                     Type::Failure => crate::builtin_methods::failure_fields().into(),
                     Type::Segment => crate::builtin_methods::segment_fields().into(),
                     Type::TextChunk => crate::builtin_methods::text_chunk_fields().into(),
+                    Type::Refused => crate::builtin_methods::refused_fields().into(),
                     _ => crate::builtin_methods::regex_match_fields().into(),
                 };
                 match fields.into_iter().find(|(name, _)| *name == field.name) {

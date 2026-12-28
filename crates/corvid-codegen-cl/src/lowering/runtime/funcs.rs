@@ -455,13 +455,13 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// The text the program was compiled from (`IrFile::sources`), to show
     /// where a failing call is written, as the interpreter shows it.
     pub sources: Option<std::sync::Arc<corvid_ir::ProgramSources>>,
-    /// Each imported module's agents, by the file their spans are in
-    /// (`IrFile::agent_sources`).
-    pub agent_sources: HashMap<String, std::path::PathBuf>,
-    /// The agent being lowered, whose file a span is an offset into.
-    pub current_agent: std::cell::RefCell<String>,
-    /// The agents whose spans are in another file (`IrFile::agent_sources`).
-    pub module_agents: std::collections::HashSet<String>,
+    /// The file each imported module's agent has its spans in, by the
+    /// agent's id (`IrFile::agent_modules`); an agent of the root file is
+    /// not listed.
+    pub agent_modules: HashMap<DefId, std::path::PathBuf>,
+    /// The agent being lowered, whose file a span is an offset into; `None`
+    /// for one the compiler made, whose spans belong to another.
+    pub current_agent: std::cell::Cell<Option<DefId>>,
     /// Each action agent's name and `requires`, as JSON, for the check an
     /// action that takes a `Caller` makes on entry.
     pub action_policies: HashMap<DefId, String>,

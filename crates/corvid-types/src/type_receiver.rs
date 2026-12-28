@@ -27,6 +27,33 @@ pub enum TypeReceiver<'m> {
     },
 }
 
+/// A field named through its type, `Person.name`: what
+/// `Person.name.check(value)` is called on.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldOfType<'e, 'm> {
+    /// The type the field is named through.
+    pub owner: TypeReceiver<'m>,
+    /// The type as the program wrote it (`Person`, `m.Person`).
+    pub owner_expr: &'e Expr,
+    /// The field's name.
+    pub field: &'e corvid_ast::Ident,
+}
+
+/// Resolve `target` as a field named through its type: `Person.name`,
+/// where `Person` names a type as [`type_receiver`] reads one. Returns
+/// `None` for anything else, a value's field included, so ordinary
+/// dispatch applies.
+pub fn field_of_type_receiver<'e, 'm>(
+    target: &'e Expr,
+    bindings: &HashMap<Span, Binding>,
+    symbols: &SymbolTable,
+    modules: Option<&'m ModuleResolution>,
+) -> Option<FieldOfType<'e, 'm>> {
+    let Expr::FieldAccess { target: owner_expr, field, .. } = target else { return None };
+    let owner = type_receiver(owner_expr, bindings, symbols, modules)?;
+    Some(FieldOfType { owner, owner_expr, field })
+}
+
 /// Resolve `target` as a type-method receiver. Returns `None` when it
 /// does not name a type, so ordinary method dispatch applies.
 pub fn type_receiver<'m>(

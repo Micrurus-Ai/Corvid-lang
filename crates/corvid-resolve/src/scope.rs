@@ -178,6 +178,11 @@ pub enum BuiltIn {
     /// (embeddings E4b). Nameable so a helper agent can take one; only
     /// `chunks` constructs one.
     TextChunk,
+    /// `Refused`, the compiler-known record `Type.field.check(value)`
+    /// returns when the field's rule refuses the value
+    /// (`docs/proposals/ask-a-rule-before-storing.md`). Nameable so an
+    /// action can return `Result<T, Refused>`; only `check` constructs one.
+    Refused,
     /// B01 — `JsonError`, the compiler-known record `T.from_json`
     /// returns on failure. Nameable so a helper agent can take the error
     /// and a signature can return `Result<T, JsonError>`; only
@@ -356,6 +361,7 @@ impl SymbolTable {
         self.builtins.insert("RegexMatch".into(), BuiltIn::RegexMatch);
         self.builtins.insert("Segment".into(), BuiltIn::Segment);
         self.builtins.insert("TextChunk".into(), BuiltIn::TextChunk);
+        self.builtins.insert("Refused".into(), BuiltIn::Refused);
         // B01 — see the `BuiltIn::JsonError` docstring.
         self.builtins.insert("JsonError".into(), BuiltIn::JsonError);
         self.builtins.insert("Caller".into(), BuiltIn::Caller);

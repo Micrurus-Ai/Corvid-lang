@@ -78,7 +78,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             web,
             with_python_tools,
         }) => cmd_new(&name, with_python_tools, web),
-        Some(Command::Check { file }) => cmd_check(&resolve_project_source(file)?),
+        Some(Command::Check { file, native }) => cmd_check(&resolve_project_source(file)?, native),
         Some(Command::Graph { file, agent, format }) => {
             graph_cmd::run_graph(&resolve_project_source(file)?, agent.as_deref(), format)
         },
@@ -150,6 +150,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             live,
             record,
             for_tests,
+            show_engine,
             args,
         }) => {
             let file = resolve_project_source(file)?;
@@ -158,7 +159,7 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
                 // `CORVID_MODEL` overrides the model for one run.
                 std::env::set_var("CORVID_ANSWERS", "live");
             }
-            let code = cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), &args, for_tests)?;
+            let code = cmd_run(&file, &target, with_tools_lib.as_deref(), mode.as_deref(), show_engine, &args, for_tests)?;
             if record {
                 crate::answers_cmd::record_from_last_run(&file)?;
             }

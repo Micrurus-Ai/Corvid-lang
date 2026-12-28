@@ -420,6 +420,15 @@ pub enum Type {
     /// Only `chunks` makes one.
     TextChunk,
 
+    /// Compiler-known `Refused`: a value a field's rule refused, which
+    /// `Type.field.check(value)` returns as its `Err`
+    /// (`docs/proposals/ask-a-rule-before-storing.md`). A read-only record
+    /// whose fields are listed by
+    /// [`crate::builtin_methods::refused_fields`]: the `field`, the `rule`
+    /// as written, the `message` a person reads and the value `found`.
+    /// Only `check` makes one.
+    Refused,
+
     /// What a call of a model with several outputs returns (Native model
     /// inference N6), written `detector.Outputs`: a read-only record with a
     /// field per output, named and typed as the file declares it. It
@@ -523,6 +532,7 @@ impl Type {
             "RegexMatch" => Type::RegexMatch,
             "Segment" => Type::Segment,
             "TextChunk" => Type::TextChunk,
+            "Refused" => Type::Refused,
             "Caller" => Type::actor(),
             _ => return None,
         })
@@ -607,6 +617,7 @@ impl Type {
             Type::RegexMatch => "RegexMatch".into(),
             Type::Segment => "Segment".into(),
             Type::TextChunk => "TextChunk".into(),
+            Type::Refused => "Refused".into(),
             Type::ModelOutputs(outputs) => outputs.type_name(),
             Type::Embedding(of) => format!("Embedding<{}>", of.model),
             Type::RouteParams(_) if *self == Type::actor() => "Caller".into(),

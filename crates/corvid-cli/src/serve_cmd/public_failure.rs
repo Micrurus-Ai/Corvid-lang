@@ -4,7 +4,7 @@
 //! generates reads it too; this module logs the full error for the
 //! operator.
 
-pub(super) use corvid_driver::public_failure::{public_failure, unencodable_item, PublicFailure};
+pub(super) use corvid_driver::public_failure::{public_failure, rule_to_ask_first, unencodable_item, PublicFailure};
 
 /// Write the full error to the server's standard error, tagged with the
 /// route, so the operator sees what the public answer leaves out.

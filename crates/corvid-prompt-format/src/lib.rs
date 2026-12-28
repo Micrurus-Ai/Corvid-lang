@@ -307,6 +307,9 @@ fn schema_for_inner(
         // A chunk's offsets point into a text the program cut; a model has
         // no such text, so it is not a prompt result either.
         Type::TextChunk => json!({}),
+        // Only asking a field's rule makes a `Refused`; a model cannot
+        // answer one.
+        Type::Refused => json!({}),
         // A transcript's segment: its fields from the one list the checker
         // types them by, `start` and `end` as their duration text.
         Type::Segment => schema::record(
