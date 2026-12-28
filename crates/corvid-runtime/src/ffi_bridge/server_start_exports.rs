@@ -20,7 +20,7 @@ pub(super) fn hold_when_asked() {
     if std::env::var(HOLD_START_ENV).ok().as_deref() != Some("1") {
         return;
     }
-    super::state::not_a_run();
+    super::state::not_a_run_from_now();
     let stop = super::route_runner_exports::stop;
     let data_dir = crate::data_dir::from_environment().unwrap_or_else(|error| stop(format!("corvid: {error}")));
     let start = ServerStart::begin(data_dir.as_deref()).unwrap_or_else(|error| stop(format!("corvid: this server cannot record its start: {error}")));

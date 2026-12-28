@@ -384,6 +384,28 @@ pub(super) fn not_a_run() {
     NOT_A_RUN.store(true, Ordering::Release);
 }
 
+/// Set once a process that is not a run has removed its trace already
+/// ([`not_a_run_from_now`]), so its end does not remove it again.
+static TRACE_REMOVED: AtomicBool = AtomicBool::new(false);
+
+/// [`not_a_run`], for a process that answers its server for as long as the
+/// server runs, such as the runner holding its start: its trace is removed
+/// now. Its end can come a moment after its server has gone, or never if it
+/// is killed, and a trace of no run would sit in the traces directory
+/// meanwhile.
+pub(super) fn not_a_run_from_now() {
+    not_a_run();
+    let runtime = runtime();
+    let tracer = runtime.tracer();
+    if tracer.is_enabled() {
+        tracer.close();
+        if let Err(e) = crate::trace_directory::remove_run(tracer.path()) {
+            eprintln!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", tracer.path().display());
+        }
+    }
+    TRACE_REMOVED.store(true, Ordering::Release);
+}
+
 /// Undo [`not_a_run`]: the question this process answered first let the
 /// request through, and the process runs it.
 pub(super) fn a_run_after_all() {
@@ -409,7 +431,7 @@ pub extern "C" fn corvid_runtime_shutdown() {
     let not_a_run = NOT_A_RUN.load(Ordering::Acquire);
     // A process that was not a run leaves no trace of one: its trace is
     // removed once the runtime that writes it is gone.
-    let trace_to_remove = (not_a_run && bridge.corvid.tracer().is_enabled()).then(|| bridge.corvid.tracer().path().to_path_buf());
+    let trace_to_remove = (not_a_run && !TRACE_REMOVED.load(Ordering::Acquire) && bridge.corvid.tracer().is_enabled()).then(|| bridge.corvid.tracer().path().to_path_buf());
     // The run is finished: send it to the declared collector (lineage L4).
     if let Some(exporter) = super::tokio_handle::run_exporter().filter(|_| !not_a_run) {
         let tracer = bridge.corvid.tracer().clone();
