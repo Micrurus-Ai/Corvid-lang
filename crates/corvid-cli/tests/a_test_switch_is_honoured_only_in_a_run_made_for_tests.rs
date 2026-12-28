@@ -505,7 +505,13 @@ fn a_test_switch_is_honoured_only_in_a_run_made_for_tests() {
     for target in ["interp", "native"] {
         let run = |file: &str, flags: &[&str], envs: &[(&str, &str)]| {
             let mut command = corvid(dir.path());
-            command.arg("run").args(flags).args(["--target", target, file]).envs(envs.iter().copied());
+            command.arg("run").args(flags).args(["--target", target]);
+            // Native code links the program's tools, as a build does; a
+            // stand-in answers a tool only once it is linked.
+            if target == "native" {
+                command.arg("--with-tools-lib").arg(corvid_test_paths::linked_test_tools_staticlib());
+            }
+            command.arg(file).envs(envs.iter().copied());
             command.env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib());
             command.output().unwrap()
         };
