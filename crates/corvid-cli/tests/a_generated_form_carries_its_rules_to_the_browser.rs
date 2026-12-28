@@ -12,6 +12,10 @@
 //!   which counts an emoji as two: the most characters the control allows
 //!   are accepted by the server and one more is refused, in letters and
 //!   in emoji (readiness item 873).
+//! - A refused field is marked `aria-invalid` and described by the
+//!   sentence under it on the form the server draws again, and both
+//!   servers send the one script that marks a field when a refusal is
+//!   shown without loading the page again (readiness item 893).
 //!
 //! What a browser does with the page is held by
 //! `scripts/verify_a_generated_form_carries_its_rules.py`, which serves
@@ -266,4 +270,53 @@ fn a_text_rules_length_reaches_the_browser_as_the_server_holds_it_on_both_server
         pages.push(page);
     }
     assert_eq!(pages[0], pages[1], "the built server draws the form `corvid serve` draws");
+}
+
+/// Readiness item 893. A refused field is marked and tied to the sentence
+/// that says why, on the form the server draws again, and the script that
+/// marks a field when a refusal is shown without loading the page again is
+/// the same file on both servers.
+#[test]
+fn a_refused_field_is_marked_and_described_by_its_sentence_on_both_servers() {
+    let mut drawn_again = Vec::new();
+    let mut scripts = Vec::new();
+    for (server, app) in both_servers() {
+        for path in ["/orders", "/actions/order"] {
+            let body = form_text(&[("tip", "1.55"), ("name", "A")]);
+            let (status, _, again) = serve_support::request_as(app.port, "POST", path, FORM, &body, &browser()).expect("the server answers");
+            assert_eq!(status, 400, "{server}, {path}: {again}");
+            let again = again.as_str().unwrap_or_else(|| panic!("{server}, {path}: a page, not {again}")).to_string();
+            for (field, sentence) in [("tip", "Write an amount with at most 1 decimal place."), ("name", "Write text of 2 to 20 characters.")] {
+                let refused = control(&again, field);
+                assert!(refused.contains(r#" aria-invalid="true""#), "{server}, {path}: {field}: {refused}");
+                let described_by = mark(refused, "aria-describedby").unwrap_or_else(|| panic!("{server}, {path}: {field} is described: {refused}"));
+                assert!(again.contains(&format!("<p id=\"{described_by}\" class=\"corvid-refused\">{sentence}</p>")), "{server}, {path}: {field} is described by its sentence: {again}");
+            }
+            // Focus starts on the first refused field, and a field that
+            // was not refused carries no mark.
+            assert!(control(&again, "tip").contains(" autofocus") && !control(&again, "name").contains(" autofocus"), "{server}, {path}: {again}");
+            for accepted in ["fee", "code", "story"] {
+                let kept = control(&again, accepted);
+                assert!(!kept.contains("aria-invalid") && !kept.contains("aria-describedby"), "{server}, {path}: {accepted}: {kept}");
+            }
+            drawn_again.push(again);
+        }
+        // The forms script and the module that marks a refused field.
+        let page = page_of(&app, server);
+        assert!(page.contains(corvid_runtime::page_forms::FORMS_SCRIPT_PATH), "{server}: {page}");
+        for name in [corvid_runtime::page_forms::FORMS_SCRIPT_NAME, "refusals-shown.js", "refusals-clear.js", "form-checks.js"] {
+            let (status, _, script) = serve_support::request(app.port, "GET", &format!("/target/wasm/{name}"), "", &[]).expect("the server answers");
+            assert_eq!(status, 200, "{server}: {name}: {script}");
+            scripts.push((name, script.as_str().expect("a script").to_string()));
+        }
+    }
+    let (served, built) = drawn_again.split_at(2);
+    assert_eq!(served, built, "the built server draws a refused form as `corvid serve` does");
+    let (served, built) = scripts.split_at(scripts.len() / 2);
+    assert_eq!(served, built, "the built server sends the scripts `corvid serve` sends");
+    // The module is the one file both servers send, and the forms script
+    // loads it.
+    let shown = corvid_runtime::page_forms::FORMS_SCRIPT_IMPORTS.iter().find(|(name, _)| *name == "refusals-shown.js").expect("the module is sent with the forms script").1;
+    assert_eq!(served[1].1, shown);
+    assert!(served[0].1.contains("from \"./refusals-shown.js\"") && shown.contains("aria-invalid") && shown.contains("aria-describedby"));
 }

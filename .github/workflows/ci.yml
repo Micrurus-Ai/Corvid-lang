@@ -944,6 +944,15 @@ jobs:
       - name: A form's own check says the rule's words in a browser
         run: python3 scripts/verify_form_check_says_the_rules_words.py --cli target/debug/corvid --channel chromium
 
+      # What a generated form tells the browser about its fields' rules, in
+      # a real browser on `corvid serve` and on a built server: the amount
+      # a field shows is one its rule accepts, a text's length is held in
+      # the server's characters and nothing pasted is cut, and a refused
+      # field is marked and described by its sentence, on the form drawn
+      # again and when the page shows the refusal without loading again.
+      - name: A generated form carries its rules to the browser
+        run: python3 scripts/verify_a_generated_form_carries_its_rules.py --cli target/debug/corvid --channel chromium
+
       # A page that edits a record in place, with optional fields, in a real
       # browser on `corvid serve` and on a built server: each optional
       # control keeps its label and is not required, empty is `null`, and an
