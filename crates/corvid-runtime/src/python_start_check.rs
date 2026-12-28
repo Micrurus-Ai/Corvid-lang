@@ -4,15 +4,16 @@
 //! failing at the first call. The steps, in order, stopping at the first
 //! that fails:
 //!
-//! 1. Python's shared library opens;
-//! 2. the plugin is found and speaks this runtime's version;
-//! 3. each project file is there, unchanged when a build recorded its
-//!    checksum;
+//! 1. each project file is there, unchanged when a build recorded its
+//!    checksum. This needs no Python, so it comes first: a changed file
+//!    is refused at once, before Python's library is opened;
+//! 2. Python's shared library opens;
+//! 3. the plugin is found and speaks this runtime's version;
 //! 4. each installed module the program imports, and each module a
 //!    project file imports at its top level, can be found. The plugin's
 //!    `check` request answers this without running any module's code.
 //!
-//! Steps 1 and 2 use the words a call would use, from [`python_plugin`].
+//! Steps 2 and 3 use the words a call would use, from [`python_plugin`].
 
 use serde_json::{json, Value};
 
@@ -37,8 +38,8 @@ pub(crate) fn start_check<'a>(calls: impl IntoIterator<Item = &'a PythonCallSpec
     if modules.is_empty() && files.is_empty() {
         return Ok(());
     }
-    let library = python_plugin::open()?;
     crate::python_calls::check_project_files(files.values().copied())?;
+    let library = python_plugin::open()?;
     let request = json!({
         "op": "check",
         "modules": modules,

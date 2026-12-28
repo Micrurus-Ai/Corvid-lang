@@ -177,6 +177,11 @@ pub(super) struct HandlerFile<'a> {
     pub built_for_tests: bool,
 }
 
+/// What a built server whose program calls Python says before it checks
+/// and starts Python, which can take seconds, so a slow start is not taken
+/// for a hung one.
+pub(crate) const PREPARING_PYTHON: &str = "corvid: preparing Python for this program's calls; the server listens once it is ready";
+
 pub(super) fn render_axum_server_source(
     handler_file: &HandlerFile<'_>,
     routes: &[corvid_codegen_cl::route_runner::RunnerRoute],
@@ -209,6 +214,8 @@ pub(super) fn render_axum_server_source(
     let server_start_module = super::server_start_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
+    // What a server that calls Python says before preparing it.
+    let preparing_python = format!("{PREPARING_PYTHON:?}");
     // How long a stopped server gives its requests in flight: the one
     // deadline both servers keep (`corvid_runtime::server_stop`).
     let drain_seconds = corvid_runtime::server_stop::DRAIN_SECONDS;
@@ -780,7 +787,12 @@ fn main() {{
         std::process::exit(1);
     }}
     // The Python check, and then the one runner that holds Python, before
-    // any thread starts, so every runner inherits where it is.
+    // any thread starts, so every runner inherits where it is. Both can
+    // take seconds, so the server says what it is doing first: a slow
+    // start is not taken for a hung one.
+    if CHECKS_PYTHON {{
+        say!("{{}}", {preparing_python});
+    }}
     if let Err(error) = check_python() {{
         say!("corvid: {{error}}");
         std::process::exit(1);
