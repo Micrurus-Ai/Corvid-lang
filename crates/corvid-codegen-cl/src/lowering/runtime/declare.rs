@@ -1202,9 +1202,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         .declare_function(PROMPT_ROLLOUT_VARIANT_SYMBOL, Linkage::Import, &rollout_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_rollout_variant: {e}"), Span::new(0, 0)))?;
     // A selection by requirements: the prompt, the capability, the output
-    // format, the rendered text and the prompt's max_tokens.
+    // format, the rendered text, the prompt's max_tokens and how many
+    // images it sends.
     let mut select_sig = module.make_signature();
-    for _ in 0..5 {
+    for _ in 0..6 {
         select_sig.params.push(AbiParam::new(I64));
     }
     select_sig.returns.push(AbiParam::new(I64));

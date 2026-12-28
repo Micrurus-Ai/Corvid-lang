@@ -1,6 +1,6 @@
 # A prompt's images count in its cost estimate
 
-Status: proposed, 2026-12-28. Readiness item 400.
+Status: slice 1 built 2026-12-28; slices 2 and 3 open. Readiness item 400.
 
 ## What is wrong
 
