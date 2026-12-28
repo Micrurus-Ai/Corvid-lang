@@ -70,22 +70,41 @@ impl RetypedLocal {
 
 /// The first rebinding in `ir` that native code does not run, if any.
 pub fn refusal(ir: &IrFile) -> Option<RetypedLocal> {
+    refusals(ir).into_iter().next()
+}
+
+/// Every local of `ir` bound again with another type where the code
+/// generator cannot give the new binding a local of its own, in the order
+/// they are written, so a check can list them all at once.
+pub fn refusals(ir: &IrFile) -> Vec<RetypedLocal> {
     let mut ir = ir.clone();
-    rename(&mut ir).err()
+    renamed(&mut ir)
 }
 
 /// Give each rebinding of another type a local of its own, in every agent
 /// of `ir`; or the first one that cannot be.
 pub(crate) fn rename(ir: &mut IrFile) -> Result<(), RetypedLocal> {
+    match renamed(ir).into_iter().next() {
+        Some(refused) => Err(refused),
+        None => Ok(()),
+    }
+}
+
+/// Rename what can be renamed in every agent of `ir`, and give back each
+/// rebinding that cannot be.
+fn renamed(ir: &mut IrFile) -> Vec<RetypedLocal> {
     let mut next = first_unused_local(ir);
+    let mut refused = Vec::new();
     for agent in &mut ir.agents {
         let mut known = HashMap::new();
         for param in &agent.params {
             known.insert(param.local_id, Known { ty: param.ty.clone(), outer: false, across_a_loop: false });
         }
-        rename_block(&mut agent.body, known, &mut next).map_err(|refused| RetypedLocal { agent: Some(agent.id), ..refused })?;
+        let mut in_agent = Vec::new();
+        rename_block(&mut agent.body, known, &mut next, &mut in_agent);
+        refused.extend(in_agent.into_iter().map(|one| RetypedLocal { agent: Some(agent.id), ..one }));
     }
-    Ok(())
+    refused
 }
 
 /// What the renaming knows of a local where it is: its type now, whether
@@ -133,13 +152,14 @@ fn held_alike(old: &Type, new: &Type) -> bool {
 /// the locals it gave another type, with their names, so the block around
 /// it can refuse a read of one after it: a name lives for the whole body,
 /// so one first bound in `block` can be read after it too.
-fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &mut u32) -> Result<Vec<(LocalId, String)>, RetypedLocal> {
+fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &mut u32, refused: &mut Vec<RetypedLocal>) -> Vec<(LocalId, String)> {
     let mut retyped = Vec::new();
     // The locals a `Let` of this block binds first: nothing outside the
     // block bound them, so a read after the block sees whichever binding
     // ended it.
     let mut first_bound_here: std::collections::HashSet<LocalId> = std::collections::HashSet::new();
     for at in 0..block.stmts.len() {
+        let stmt_span = block.stmts[at].span();
         let (before, after) = block.stmts.split_at_mut(at + 1);
         let (earlier, rest) = before.split_at_mut(at);
         let stmt = &mut rest[0];
@@ -155,7 +175,11 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 match known.get(local_id) {
                     Some(old) if !held_alike(&old.ty, ty) => {
                         if old.across_a_loop {
-                            return Err(RetypedLocal { agent: None, name: name.clone(), span: *span, inside_a_loop: true });
+                            refused.push(RetypedLocal { agent: None, name: name.clone(), span: *span, inside_a_loop: true });
+                            // Known by its new type from here, so a later
+                            // binding of that type is not refused again.
+                            known.insert(*local_id, Known { ty: ty.clone(), ..old.clone() });
+                            continue;
                         }
                         if first_bound_here.contains(local_id) {
                             // First bound in this block: the earlier
@@ -213,9 +237,9 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 }
             }
             IrStmt::If { then_block, else_block, .. } => {
-                nested.extend(rename_block(then_block, inside(&known, false), next)?);
+                nested.extend(rename_block(then_block, inside(&known, false), next, refused));
                 if let Some(else_block) = else_block {
-                    nested.extend(rename_block(else_block, inside(&known, false), next)?);
+                    nested.extend(rename_block(else_block, inside(&known, false), next, refused));
                 }
             }
             IrStmt::For { var_local, iter, body, .. } => {
@@ -223,10 +247,10 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 if let Type::List(item) = &iter.ty {
                     entry.insert(*var_local, Known { ty: (**item).clone(), outer: false, across_a_loop: false });
                 }
-                nested.extend(rename_block(body, entry, next)?);
+                nested.extend(rename_block(body, entry, next, refused));
             }
-            IrStmt::While { body, .. } => nested.extend(rename_block(body, inside(&known, true), next)?),
-            IrStmt::Atomic { body, .. } => nested.extend(rename_block(body, inside(&known, false), next)?),
+            IrStmt::While { body, .. } => nested.extend(rename_block(body, inside(&known, true), next, refused)),
+            IrStmt::Atomic { body, .. } => nested.extend(rename_block(body, inside(&known, false), next, refused)),
             IrStmt::Parallel { arms, .. } => {
                 for arm in arms.iter() {
                     known.insert(arm.local_id, Known { ty: arm.call.ty.clone(), outer: false, across_a_loop: false });
@@ -242,7 +266,8 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 for_each_local_mut(later, &mut |seen| read_after |= *seen == local);
             }
             if read_after {
-                return Err(RetypedLocal { agent: None, name, span: block.stmts[at].span(), inside_a_loop: false });
+                refused.push(RetypedLocal { agent: None, name, span: stmt_span, inside_a_loop: false });
+                continue;
             }
             // Bound before this block, or first bound in the nested one: a
             // read after this block too would name the old local.
@@ -251,5 +276,5 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
             }
         }
     }
-    Ok(retyped)
+    retyped
 }
