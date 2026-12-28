@@ -67,9 +67,20 @@ fn match_pattern(
                     builder.def_var(var, grounded);
                     env.insert(*local_id, (var, layout));
                 }
+                // A pattern that binds no name only tests the payload, so
+                // it is matched against the plain one: nothing it makes
+                // needs the holder's sources.
+                inner_pattern if bound_by(inner_pattern).is_empty() => {
+                    let payload = if option_uses_wrapper(inner) {
+                        builder.ins().load(cl_type_for(item, span)?, MemFlags::trusted(), option, OPTION_PAYLOAD_OFFSET)
+                    } else {
+                        option
+                    };
+                    match_pattern(builder, module, runtime, inner_pattern, item, payload, miss, env, made, span)?;
+                }
                 _ => {
                     return Err(CodegenError::not_supported(
-                        "a pattern inside `Some(...)` on a grounded `Option`, other than a name or `_`, requires the interpreter",
+                        "a pattern inside `Some(...)` on a grounded `Option` that names a value inside another pattern requires the interpreter",
                         span,
                     ))
                 }
@@ -137,7 +148,12 @@ fn match_pattern(
         (IrPattern::Literal(corvid_ir::IrLiteral::Bool(flag)), Type::Bool) => {
             (builder.ins().icmp_imm(IntCC::Equal, value, i64::from(*flag)), None)
         }
-        (IrPattern::Literal(corvid_ir::IrLiteral::String(text)), Type::String) => {
+        // A grounded text is the text itself, its sources kept against its
+        // address, so it is compared as a plain one is.
+        (IrPattern::Literal(corvid_ir::IrLiteral::String(text)), Type::String)
+        | (IrPattern::Literal(corvid_ir::IrLiteral::String(text)), Type::Grounded(_))
+            if matches!(ty.ungrounded(), Type::String) =>
+        {
             let literal = lower_string_literal(builder, module, runtime, text, span)?;
             let equal = module.declare_func_in_func(runtime.string_eq, builder.func);
             let call = builder.ins().call(equal, &[value, literal]);
