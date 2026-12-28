@@ -317,8 +317,11 @@ fn build_native_entry(
             } else {
                 corvid_runtime::tables::DeclaredSchemas::default()
             };
+            // A build for tests marks what it makes; only that honours a
+            // test switch (`corvid_runtime::test_switches`).
+            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, ..Default::default() };
             let produced = match product {
-                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas),
+                NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas, built_for),
                 NativeProduct::ServerEntry if serves_routes => {
                     // Its signed-in routes are checked by the roles the
                     // program's `identity` block declares.
@@ -330,10 +333,10 @@ fn build_native_entry(
                     // The server asks its runner about these before it
                     // listens: the tables `corvid serve` checks at start.
                     let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone(), retries_answered_ms: ir.servers.iter().find_map(|server| server.retries_answered_ms), assistant_tools: assistant_tools.clone() };
-                    corvid_codegen_cl::build_route_runner_to_disk(&ir, &stem, &requested, extra_tool_libs, &facts)
+                    corvid_codegen_cl::build_route_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &facts, built_for)
                 }
                 NativeProduct::Entry | NativeProduct::ServerEntry => {
-                    corvid_codegen_cl::build_native_to_disk(&ir, &stem, &requested, extra_tool_libs)
+                    corvid_codegen_cl::build_native_to_disk_with(&ir, &stem, &requested, extra_tool_libs, built_for)
                 }
             }
             .map_err(native_build_failure)?;
@@ -496,6 +499,21 @@ pub fn build_target_to_disk(
     extra_tool_libs: &[&Path],
     signing: Option<SigningRequest>,
 ) -> anyhow::Result<TargetBuildOutput> {
+    build_target_to_disk_with(source_path, target, emit_header, emit_abi_descriptor, extra_tool_libs, signing, &NativeBuildOptions::default())
+}
+
+/// [`build_target_to_disk`], with `options`: a build for tests marks the
+/// program or library it makes.
+pub fn build_target_to_disk_with(
+    source_path: &Path,
+    target: BuildTarget,
+    emit_header: bool,
+    emit_abi_descriptor: bool,
+    extra_tool_libs: &[&Path],
+    signing: Option<SigningRequest>,
+    options: &NativeBuildOptions,
+) -> anyhow::Result<TargetBuildOutput> {
+    let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, ..Default::default() };
     if signing.is_some() && !matches!(target, BuildTarget::Cdylib) {
         return Err(anyhow::anyhow!(
             "signing is only supported for cdylib targets — descriptor attestations are bound to the embedded cdylib descriptor symbol"
@@ -577,14 +595,15 @@ pub fn build_target_to_disk(
             };
             let signed = attestation_bytes.is_some();
             let produced = match target {
-                BuildTarget::Native => corvid_codegen_cl::build_native_to_disk(
+                BuildTarget::Native => corvid_codegen_cl::build_native_to_disk_with(
                     &frontend.ir,
                     &stem,
                     &requested,
                     extra_tool_libs,
+                    built_for,
                 ),
                 BuildTarget::Cdylib | BuildTarget::Staticlib => {
-                    corvid_codegen_cl::build_library_to_disk(
+                    corvid_codegen_cl::build_library_to_disk_with(
                         &frontend.ir,
                         &stem,
                         &requested,
@@ -594,6 +613,7 @@ pub fn build_target_to_disk(
                             .as_ref()
                             .map(|descriptor| descriptor.embedded_bytes.as_slice()),
                         attestation_bytes.as_deref(),
+                        built_for,
                     )
                 }
             }
@@ -934,7 +954,7 @@ pub fn build_server_to_disk_with(
     // starts from any directory.
     let handler_beside = path_from(&server_dir, &handler_path)?;
     let handler_digest = file_sha256(&handler_path)?;
-    let handler_file = HandlerFile { beside: &handler_beside, digest: &handler_digest };
+    let handler_file = HandlerFile { beside: &handler_beside, digest: &handler_digest, built_for_tests: options.for_tests };
     std::fs::write(&source_rs, render_axum_server_source(&handler_file, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(

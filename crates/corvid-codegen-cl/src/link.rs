@@ -75,6 +75,7 @@ pub fn link_binary(
             // Make the PE deterministic so rebuild verification can
             // compare committed and rebuilt binaries byte-for-byte.
             .arg("/BREPRO")
+            .args(main_stack_link_arg(true, true))
             // Native system libs tokio + reqwest + rustls + Rust's
             // std need on MSVC. Discovered via
             //   `rustc --print native-static-libs --crate-type staticlib`
@@ -110,6 +111,7 @@ pub fn link_binary(
         for lib in extra_tool_libs {
             cmd.arg(lib);
         }
+        cmd.args(main_stack_link_arg(false, cfg!(windows)));
         cmd
             // System libs tokio + reqwest + rustls + Rust std need
             // on Linux / macOS. The set is near-identical; macOS
@@ -147,6 +149,29 @@ pub fn link_binary(
         )));
     }
     Ok(())
+}
+
+/// The stack a built program's main thread has, on every platform.
+///
+/// A built program runs on its main thread and waits there for the
+/// runtime's work (`ffi_bridge::waiting`), so that thread's stack bounds
+/// how deeply the program and the runtime under it can nest. Linux and
+/// macOS give a main thread 8 MB. Windows takes the size from the program
+/// file, and a linker that is not told writes 1 MB there: a table write ran
+/// out of it, and Windows ended the program with no word (#1546). So the
+/// Windows link asks for what the other platforms give.
+pub(crate) const MAIN_STACK_BYTES: u64 = 8 * 1024 * 1024;
+
+/// The linker argument that gives a program [`MAIN_STACK_BYTES`] of stack
+/// for its main thread, where the platform takes it from the link:
+/// Windows, in the spelling of Microsoft's linker (`msvc`) or of GNU's.
+/// Elsewhere the main thread's stack is the operating system's to give.
+pub(crate) fn main_stack_link_arg(msvc: bool, windows: bool) -> Option<String> {
+    match (windows, msvc) {
+        (false, _) => None,
+        (true, true) => Some(format!("/STACK:{MAIN_STACK_BYTES}")),
+        (true, false) => Some(format!("-Wl,--stack,{MAIN_STACK_BYTES}")),
+    }
 }
 
 /// The host output-file suffix. `.exe` on Windows, nothing elsewhere.
@@ -203,8 +228,19 @@ pub(crate) fn missing_staticlib_diagnostic(primary: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::missing_staticlib_diagnostic;
+    use super::{main_stack_link_arg, missing_staticlib_diagnostic};
     use std::path::Path;
+
+    /// A program built on Windows is given the main-thread stack Linux and
+    /// macOS give one, 8 MB, in the words of whichever linker links it.
+    /// With no such argument Windows gives 1 MB, and a built server's
+    /// table write ran out of it.
+    #[test]
+    fn a_program_built_on_windows_asks_for_the_stack_other_platforms_give() {
+        assert_eq!(main_stack_link_arg(true, true).as_deref(), Some("/STACK:8388608"));
+        assert_eq!(main_stack_link_arg(false, true).as_deref(), Some("-Wl,--stack,8388608"));
+        assert_eq!(main_stack_link_arg(false, false), None);
+    }
 
     #[test]
     fn diagnostic_names_both_recovery_paths() {

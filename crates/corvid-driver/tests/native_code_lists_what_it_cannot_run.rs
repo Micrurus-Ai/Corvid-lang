@@ -61,3 +61,28 @@ fn what_the_command_line_cannot_carry_is_listed_too() {
     let listed = listed(source);
     assert!(!listed.is_empty(), "an entry agent that takes a map is refused by `corvid build`");
 }
+
+/// Three uses of a grounded number native code does not build, in one
+/// agent. The list names each at its own line, once: the function written
+/// in place is not named again under the agent the compiler lifts it into
+/// (readiness 730). Before, the check named the first and stopped.
+const THREE_GROUNDED_USES: &str = r#"tool grounded_echo(s: String) -> Grounded<Int>
+
+agent main() -> Int:
+    g = grounded_echo("4")
+    items = [g, g]
+    items.map(n -> n)
+    if true:
+        items.map(n -> n + 1)
+    items.map(n -> n * 2)
+    return 0
+"#;
+
+#[test]
+fn every_use_of_a_grounded_number_native_code_cannot_build_is_listed_once() {
+    let listed = listed(THREE_GROUNDED_USES);
+    let grounded: Vec<&String> = listed.iter().filter(|said| said.contains("grounded number")).collect();
+    let places: Vec<&str> = grounded.iter().map(|said| &said[said.rfind(" (in `").expect("a place")..]).collect();
+    assert_eq!(places, [" (in `main`, line 6)", " (in `main`, line 8)", " (in `main`, line 9)"], "{listed:#?}");
+    assert!(listed.iter().all(|said| !said.contains("__corvid_")), "no name the compiler made is shown: {listed:#?}");
+}

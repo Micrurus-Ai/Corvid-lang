@@ -10,7 +10,7 @@
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir, compile_to_ir_with_config_at_path, run_ir_with_runtime, Runtime, Value};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir, compile_to_ir_with_config_at_path, run_ir_with_runtime, Runtime, Value};
 use corvid_runtime::MockAdapter;
 
 const SOURCES: &str = r#"
@@ -117,7 +117,7 @@ async fn a_mixed_method_runs_alike_on_both_tiers() {
     assert_eq!(interpreted.as_ref(), "Refunds within 90 days | Refunds within 30 days.");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, MIXED, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, MIXED, &ir, None).expect("native build").path;
     let output = Command::new(&binary)
         .env("CORVID_MODEL", "mock-1")
         .env("CORVID_TEST_MOCK_LLM", "1")

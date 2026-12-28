@@ -178,10 +178,10 @@ library = "/opt/python3.12/lib/libpython3.12.so.1.0"
 
 A built program, or a built server, that imports Python checks before it does any work. The check is shared runtime code, `python_plugin::start_check(&[PythonCallSpec])`, and `corvid serve` calls it too, so both servers refuse with the same words. It runs these steps in order, and stops at the first that fails, naming what failed:
 
-1. **The declared Python opens.** This uses `no_python()`'s existing words.
-2. **The plugin is found and speaks this runtime's version.** This uses the existing words of `load()`.
-3. **Each installed module the program imports can be found.** This is a new plugin request, `{"op": "check", "modules": [...], "files": [...]}`, so the plugin's version goes from 3 to 4. It uses `importlib.util.find_spec`, which runs none of the module's code.
-4. **Each project file is beside the binary, unchanged.** Its SHA-256 must match the one the program was built with. This is the same rule native local models follow (`build/models_beside.rs`). A changed file says: "`python/forecast.py` changed after this program was built; build it again".
+1. **Each project file is beside the binary, unchanged.** Its SHA-256 must match the one the program was built with. This is the same rule native local models follow (`build/models_beside.rs`). A changed file says: "`python/forecast.py` changed after this program was built; build it again". This step needs no Python, so it runs first and a changed file is refused at once (moved first on 2026-12-28; it ran fourth, after Python had opened, and a built server took 2 to 7 seconds to refuse).
+2. **The declared Python opens.** This uses `no_python()`'s existing words.
+3. **The plugin is found and speaks this runtime's version.** This uses the existing words of `load()`.
+4. **Each installed module the program imports can be found.** This is a new plugin request, `{"op": "check", "modules": [...], "files": [...]}`, so the plugin's version goes from 3 to 4. It uses `importlib.util.find_spec`, which runs none of the module's code.
 5. **The modules each project file imports at its top level can be found.** These are read with Python's own `ast` module, without running the file. An import inside `try` or `if` is skipped, because the file has its own fallback there.
 
 **A replay skips the check.** When `CORVID_REPLAY_TRACE_PATH` is set, no Python runs, so the program needs none.

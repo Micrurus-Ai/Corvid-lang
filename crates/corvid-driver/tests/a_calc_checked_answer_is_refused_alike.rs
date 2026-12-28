@@ -7,7 +7,7 @@
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, run_ir_with_runtime};
 use corvid_runtime::{MockAdapter, Runtime};
 
 /// What the interpreter said and what the built binary wrote on its error
@@ -29,7 +29,7 @@ fn compare(program: &str, runtime: Runtime, env: &[(&str, &str)], tools: bool) -
         .to_string();
     corvid_test_paths::linked_test_tools_staticlib();
     let library = tools.then(corvid_test_paths::test_tools_staticlib);
-    let binary = build_or_get_cached_native(&source, program, &ir, library.as_deref()).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, library.as_deref()).expect("native build").path;
     let output = Command::new(&binary).envs(env.iter().copied()).output().unwrap();
     assert!(!output.status.success(), "the built binary refuses the answer too");
     let native = String::from_utf8_lossy(&output.stderr).trim().trim_start_matches("corvid: ").to_string();

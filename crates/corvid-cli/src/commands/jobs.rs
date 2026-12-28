@@ -234,7 +234,7 @@ pub(crate) async fn job_worker(
                     needs_tools.join(", ")
                 );
             }
-            let runner = build_job_runner(source_path)?;
+            let runner = build_job_runner(source_path, for_tests)?;
             println!("jobs run: native ({})", runner.display());
             let traces = crate::native_jobs::JobTraces {
                 dir: trace_dir,
@@ -1029,8 +1029,12 @@ fn native_jobs_tier(source_path: &std::path::Path) -> Result<corvid_types::JobTi
 
 /// Build the program's job runner for `[jobs] run = "native"`, or refuse
 /// to start with why native code cannot run it.
-fn build_job_runner(source_path: &std::path::Path) -> Result<std::path::PathBuf> {
-    let built = corvid_driver::build_job_runner_to_disk(source_path, &[])
+/// A worker started with `--for-tests` builds its runner for tests too, so
+/// the runner reads the test switches the worker already said are on; any
+/// other worker builds a plain runner, which never reads one.
+fn build_job_runner(source_path: &std::path::Path, for_tests: bool) -> Result<std::path::PathBuf> {
+    let options = corvid_driver::NativeBuildOptions { for_tests, ..Default::default() };
+    let built = corvid_driver::build_job_runner_to_disk_with(source_path, &[], &options)
         .with_context(|| format!("`[jobs] run = \"native\"`: failed to build the job runner for `{}`", source_path.display()))?;
     match built.output_path {
         Some(runner) => Ok(runner),

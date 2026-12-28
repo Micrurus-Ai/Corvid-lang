@@ -40,9 +40,9 @@ pub mod grounded_use;
 pub use grounded_use::{GroundedUse, WrittenIn};
 pub mod untrusted;
 pub use untrusted::untainted_operation;
-pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use};
+pub use grounded_number::{grounded_operator, grounded_scalar, unsupported_grounded_number_use, unsupported_grounded_number_uses};
 pub mod grounded_option;
-pub use grounded_option::{grounded_option, unsupported_grounded_option_use};
+pub use grounded_option::{grounded_option, unsupported_grounded_option_use, unsupported_grounded_option_uses};
 mod list_transform_loop;
 mod shown_rows;
 mod rule_rounds;
@@ -104,6 +104,27 @@ use corvid_ir::IrFile;
 use cranelift_module::{DataDescription, Linkage, Module};
 use std::path::{Path, PathBuf};
 
+/// What a build was made for. A build for tests marks what it makes, and
+/// only what carries the mark honours a test switch
+/// (`corvid_runtime::test_switches`); a plain build is the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BuiltFor {
+    /// `corvid build --for-tests`.
+    pub tests: bool,
+    /// What is built is started only by a command that says which test
+    /// switches are on itself (`corvid run`'s own binary), so it keeps
+    /// that line to itself, as a server's runners do.
+    pub started_by_one_that_says_the_line: bool,
+}
+
+impl BuiltFor {
+    /// A build for tests, for a test that calls a build function
+    /// directly. Nothing in the environment asks for one.
+    pub fn for_tests() -> Self {
+        Self { tests: true, ..Self::default() }
+    }
+}
+
 /// What a compiled object's `main` runs, if it has one.
 #[derive(Clone, Copy, Debug)]
 pub enum ObjectEntry<'a> {
@@ -141,7 +162,7 @@ pub fn compile_to_object(
         Some(name) => ObjectEntry::Agent(name),
         None => ObjectEntry::Library,
     };
-    compile_object(ir, module_name, object_path, entry, embedded_descriptor, embedded_attestation, tools_via_registry)
+    compile_object(ir, module_name, object_path, entry, embedded_descriptor, embedded_attestation, tools_via_registry, BuiltFor::default())
 }
 
 /// [`compile_to_object`] for any [`ObjectEntry`].
@@ -153,6 +174,7 @@ fn compile_object(
     embedded_descriptor: Option<&[u8]>,
     embedded_attestation: Option<&[u8]>,
     tools_via_registry: bool,
+    built_for: BuiltFor,
 ) -> Result<(), CodegenError> {
     // A job runner runs the agents the program declares, as the
     // interpreter's executor sees them: its table is read from the program
@@ -219,7 +241,7 @@ fn compile_object(
 
     let mut module = module::make_host_object_module(module_name)?;
     let _func_ids =
-        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), python_calls, job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, tables)?;
+        lowering::lower_file(&ir_analyzed, &mut module, entry, tools_via_registry, connector_specs.as_deref(), python_calls, job_runner_table.as_ref(), route_runner.as_ref().map(|(routes, facts)| (routes.as_slice(), *facts)), caller_params, tables, built_for)?;
     if let Some(bytes) = embedded_descriptor {
         define_embedded_descriptor(&mut module, bytes)?;
     }
@@ -257,6 +279,17 @@ pub fn build_native_to_disk(
     bin_path: &Path,
     extra_tool_libs: &[&Path],
 ) -> Result<PathBuf, CodegenError> {
+    build_native_to_disk_with(ir, module_name, bin_path, extra_tool_libs, BuiltFor::default())
+}
+
+/// [`build_native_to_disk`], for what `built_for` says.
+pub fn build_native_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
     let entry = pick_entry_agent(ir)?;
     lowering::check_entry_boundary(entry, &ir.types)?;
     let out_bin = link::binary_path_for(
@@ -273,7 +306,7 @@ pub fn build_native_to_disk(
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
     // Native binary: tools are linked in via `extra_tool_libs`, so
     // dispatch calls the typed `__corvid_tool_<name>` wrapper directly.
-    compile_to_object(ir, module_name, &object_path, Some(&entry.name), None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::Agent(&entry.name), None, None, false, built_for)?;
     link::link_binary(&object_path, &entry.name, &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }
@@ -291,6 +324,19 @@ pub fn build_job_runner_to_disk(
     checked_tables: &[corvid_runtime::tables::DeclaredTable],
     declared_schemas: &corvid_runtime::tables::DeclaredSchemas,
 ) -> Result<PathBuf, CodegenError> {
+    build_job_runner_to_disk_with(ir, module_name, bin_path, extra_tool_libs, checked_tables, declared_schemas, BuiltFor::default())
+}
+
+/// [`build_job_runner_to_disk`], for what `built_for` says.
+pub fn build_job_runner_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    checked_tables: &[corvid_runtime::tables::DeclaredTable],
+    declared_schemas: &corvid_runtime::tables::DeclaredSchemas,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
     let out_bin = link::binary_path_for(
         bin_path.parent().unwrap_or(Path::new(".")),
         bin_path.file_stem().and_then(|s| s.to_str()).unwrap_or("jobs"),
@@ -300,7 +346,7 @@ pub fn build_job_runner_to_disk(
         .tempdir()
         .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
-    compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner(checked_tables, declared_schemas), None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::JobRunner(checked_tables, declared_schemas), None, None, false, built_for)?;
     link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }
@@ -316,6 +362,18 @@ pub fn build_route_runner_to_disk(
     extra_tool_libs: &[&Path],
     facts: &route_runner::RunnerFacts,
 ) -> Result<PathBuf, CodegenError> {
+    build_route_runner_to_disk_with(ir, module_name, bin_path, extra_tool_libs, facts, BuiltFor::default())
+}
+
+/// [`build_route_runner_to_disk`], for what `built_for` says.
+pub fn build_route_runner_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    facts: &route_runner::RunnerFacts,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
     let out_bin = link::binary_path_for(
         bin_path.parent().unwrap_or(Path::new(".")),
         bin_path.file_stem().and_then(|s| s.to_str()).unwrap_or("routes"),
@@ -325,7 +383,7 @@ pub fn build_route_runner_to_disk(
         .tempdir()
         .map_err(|e| CodegenError::io(format!("tempdir: {e}")))?;
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
-    compile_object(ir, module_name, &object_path, ObjectEntry::RouteRunner(facts), None, None, false)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::RouteRunner(facts), None, None, false, built_for)?;
     link::link_binary(&object_path, "main", &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }
@@ -339,15 +397,22 @@ pub fn build_library_to_disk(
     embedded_descriptor: Option<&[u8]>,
     embedded_attestation: Option<&[u8]>,
 ) -> Result<PathBuf, CodegenError> {
-    cdylib::build_library_to_disk(
-        ir,
-        module_name,
-        output_path,
-        target,
-        extra_tool_libs,
-        embedded_descriptor,
-        embedded_attestation,
-    )
+    build_library_to_disk_with(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, BuiltFor::default())
+}
+
+/// [`build_library_to_disk`], for what `built_for` says.
+#[allow(clippy::too_many_arguments)]
+pub fn build_library_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    output_path: &Path,
+    target: BuildTarget,
+    extra_tool_libs: &[&Path],
+    embedded_descriptor: Option<&[u8]>,
+    embedded_attestation: Option<&[u8]>,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
+    cdylib::build_library_to_disk(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, built_for)
 }
 
 fn define_embedded_attestation(

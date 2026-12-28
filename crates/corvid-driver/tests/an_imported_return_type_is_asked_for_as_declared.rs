@@ -208,7 +208,7 @@ fn a_prompt_returning_an_imported_choice_answers_alike_as_a_built_program() {
     let ir = compiled(MATCHED, &source);
     assert_eq!(corvid_driver::native_ability(&ir), Ok(()), "the program runs natively");
     corvid_test_paths::linked_test_tools_staticlib();
-    let built = corvid_driver::build_native_to_disk(&source, &[]).unwrap();
+    let built = corvid_driver::build_native_to_disk_with(&source, &[], &corvid_driver::NativeBuildOptions::for_tests()).unwrap();
     assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
     let run = |reply: &str| {
         std::process::Command::new(built.output_path.as_ref().unwrap())

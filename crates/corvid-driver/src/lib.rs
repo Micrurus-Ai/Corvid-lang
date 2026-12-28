@@ -161,7 +161,7 @@ pub use replay::{
 pub use replay_job::replay_job_from_source;
 pub use trace_fresh::run_fresh_from_source_async;
 pub use build::{
-    build_catalog_descriptor_for_source, build_job_runner_to_disk, declared_tables, build_native_to_disk, build_target_to_disk,
+    build_catalog_descriptor_for_source, build_job_runner_to_disk, declared_tables, build_native_to_disk, build_target_to_disk, build_target_to_disk_with,
     build_server_to_disk, server_build_toolchain_status, SERVER_BUILD_NEEDS_RUST, build_wasm_to_disk, build_wasm_with_component_locations, component_location, wasm_output_dir_for, AbiBuildOutput,
     BuildTarget, NativeBuildOutput, ServerBuildOutput, SigningRequest, TargetBuildOutput,
     WasmBuildOutput, PythonNeeds, NativeBuildOptions, build_native_to_disk_with, build_job_runner_to_disk_with, build_server_to_disk_with,
@@ -173,7 +173,7 @@ pub use law::{
 };
 pub use proof_replay::{replay_dimension_proof, ProofReplayResult, ProofReplayStatus};
 pub use run::{
-    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, interpreter_runtime, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_showing_engine, run_with_target, source_for_trace, trace_dir_for,
+    answers_dir_for, apply_env_llm_wiring, apply_model_wiring, apply_project_config, apply_project_policies, build_or_get_cached_native, build_or_get_cached_native_for_tests, interpreter_runtime, load_http_egress_policy, load_http_trust, load_io_tool_policy, load_rag_embedder, load_mcp_servers, load_recorded_answers, prepare_built_program, run_native, run_showing_engine, run_with_target, source_for_trace, trace_dir_for,
     CachedNativeBinary, PrepareBuiltProgramError, RunError, RunTarget,
 };
 pub use scaffold::{

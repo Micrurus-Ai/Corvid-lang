@@ -342,7 +342,8 @@ entry a refused parameter gets.
 ```
 
 - A program that sends JSON reads the shape it already reads for its
-  own input.
+  own input. The generated TypeScript and Python clients throw it, with
+  each entry in [`error.refused`](../book/12-errors.md#a-route-or-an-action-that-returns-an-error).
 - A form a person posted is drawn again, holding what they typed, with
   the sentence beside the field named `name`. When the form has no
   field of that name, the sentence is said in the list at the top.
