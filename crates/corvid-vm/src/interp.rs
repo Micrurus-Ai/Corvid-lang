@@ -1915,21 +1915,17 @@ impl<'ir> Interpreter<'ir> {
                     // fallback.
                     match fallback {
                         Some(fallback) => {
-                            let notice = match &err.kind {
-                                // The notice says itself when its last
-                                // copy goes: at once here, or, in a
-                                // test, unless the test checks the answer.
-                                InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) => {
-                                    let notice = test_fallbacks::Notice::new(message);
-                                    if self.test_fallbacks.is_some() {
-                                        Some(notice)
-                                    } else {
-                                        drop(notice);
-                                        None
-                                    }
-                                }
-                                _ => None,
+                            // What the recorded answers have to say of
+                            // this failure: no answer for the question,
+                            // or an answer the prompt's type refused.
+                            let said = match &err.kind {
+                                InterpErrorKind::Runtime(corvid_runtime::RuntimeError::NoRecordedAnswer { message, .. }) => Some(message.as_str()),
+                                _ => err.said_by_fallback.as_deref(),
                             };
+                            // The notice says itself when its last copy
+                            // goes: at once here, or, in a test, unless
+                            // the test checks the answer.
+                            let notice = said.map(test_fallbacks::Notice::new).filter(|_| self.test_fallbacks.is_some());
                             if let Some(local) = failure {
                                 let caught = self.failure_value(&err);
                                 self.env.bind(*local, caught);

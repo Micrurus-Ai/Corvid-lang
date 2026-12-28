@@ -22,11 +22,16 @@ pub struct InterpError {
     /// by its declared name, set where the call returns it. A
     /// `try ... else failure -> ...` fallback reads it as `failure.call`.
     pub call: Option<String>,
+    /// What a `try ... else` fallback says on standard error when it
+    /// answers in place of this failure, for a failure the program's
+    /// author can correct: a recorded answer its prompt's type refused.
+    /// Native code carries the same sentence with its caught failure.
+    pub said_by_fallback: Option<String>,
 }
 
 impl InterpError {
     pub fn new(kind: InterpErrorKind, span: Span) -> Self {
-        Self { kind, span, agent: None, call: None }
+        Self { kind, span, agent: None, call: None, said_by_fallback: None }
     }
 
     /// Whether this failure is the outside world's (see

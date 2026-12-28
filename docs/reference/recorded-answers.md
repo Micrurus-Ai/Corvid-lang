@@ -62,7 +62,7 @@ To answer it offline, add this line to `/home/you/desk/answers/triage.jsonl` aft
 Or record a model's answer once with `corvid run --live --record`.
 ```
 
-Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from. The template uses empty text, zeros, empty lists and the first option of each choice: its name when no option of the choice carries data (`Priority` here is `Urgent`, `Normal` or `Low`), and the object otherwise. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
+Paste the line, edit the values, and run again. The line is a template and not an answer: pasted as it is, it records empty text, zeros and first choices as if a model had said them. When the whole answer is one choice, the message names the choices to pick from; for an optional choice (`Option<Priority>`) it names them too, and says to write `null` for none. The template uses empty text, zeros, empty lists and the first option of each choice: its name when no option of the choice carries data (`Priority` here is `Urgent`, `Normal` or `Low`), and the object otherwise. An optional value is shown filled in; write `null` for none. The order of an object's fields does not matter.
 
 The message is the same from `corvid run`, `corvid test`, `corvid serve` and a native build.
 
@@ -129,6 +129,30 @@ The answer is still the fallback's answer:
 Everything else prints the notice, in a test that passes too: an answer no assertion checks; an assertion that fails; any comparison other than `==`; a value made from the answer in another way, such as its length, the answer with text added, a calculation written in the test itself (`label("Printer") + "!"`), or the result of passing it to an agent that is not a calc (`assert describe(label("Printer")) == "Not triaged yet"` prints it when `describe` is an `agent`); two fallback answers compared with each other; and every `eval`. Checking one answer leaves the notice for any other call, even if both returned the same value, and a calc given two fallbacks' answers settles the first one's notice only.
 
 Without a `try`, an unrecorded question stops the run, and under `corvid serve` the request fails with HTTP 500.
+
+### A recorded answer the type does not accept
+
+An answer in the file can be wrong for its prompt: a misspelled option, a field left out, text where a number belongs. Suppose line 4 of `answers/triage.jsonl` holds `"answer": "Vehicle"`, and `triage` returns `Low`, `Normal` or `Urgent`. That is a mistake in your own file, so Corvid names the line.
+
+Without a `try`, the run stops, with the line of your program that called the prompt shown beneath:
+
+```text
+error: unusable reply: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
+```
+
+Inside `try ... else`, the fallback answers, as it does for any reply a prompt's type refuses, and Corvid says so on standard error, with the same sentence:
+
+```text
+corvid: answered by a `try ... else` fallback: prompt `triage` has a recorded answer its type does not accept (expected one of Low, Normal, Urgent, found "Vehicle"); correct line 4 of `answers/triage.jsonl`
+```
+
+`corvid run` and `corvid serve` print it each time, and `corvid test` prints it by the rule above for a missing recording. With `else failure -> ...`, `failure.kind` is `Unusable` and `failure.message` is the first message, from `unusable reply` on.
+
+The file is named from the folder Corvid was started in when it is inside that folder, so a project's own file reads `answers/triage.jsonl`; a file anywhere else is named in full. The line is counted as an editor counts it, blank lines included. A reason longer than 200 characters, as when a whole paragraph was recorded where an option belongs, is cut there and followed by its length; the line named holds the rest.
+
+A live model's reply that the type refuses prints nothing inside `try ... else`: the fallback is your program's answer to a model's mistake. Neither does a reply that a model on this computer gave to a question nobody recorded (`unrecorded`), since that reply is not a line of the file.
+
+This runs under `corvid run`, `corvid serve` and `corvid test`, and in a program or server built with `corvid build`, with the same words. Not yet named by line: a recorded answer that a `with judged` guard refuses, and one for a prompt that returns a `Stream`.
 
 ## A built program or server
 

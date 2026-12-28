@@ -97,6 +97,12 @@ impl Caught {
         Self { kind, call: call.into(), message, said_by_fallback: None }
     }
 
+    /// This outage, with what a fallback that takes it says on standard
+    /// error ([`corvid_outage_taken_by_fallback`]).
+    pub(crate) fn said_by_fallback(self, said: String) -> Self {
+        Self { said_by_fallback: Some(said), ..self }
+    }
+
     /// The `Failure` record's JSON, decoded into the native record by the
     /// plan compiled code passes ([`corvid_outage_failure`]).
     fn record_json(&self) -> serde_json::Value {
