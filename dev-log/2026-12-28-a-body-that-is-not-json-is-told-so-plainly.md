@@ -27,6 +27,8 @@ Readiness item 709, the part two testers of 2026-12-27 met: a body that is not J
 - *A number too large for an `Int` is told the `Int`'s range.* The reader of request text refuses it before the field's rule is in reach, on both servers. Saying the field's range needs the rule at that reader, and on a built server that is a file this change does not edit.
 - *An amount with a space after it is refused.* The reference says a `Decimal`'s JSON form is "its exact digits"; trimming would accept text that is not that. The sentence it is told today is "Write an amount such as 12.50."
 
-**Tested.** See the pull request for each result line.
+**Tested.** `cargo test -p corvid-public-json --lib`: 107 passed, with `text_that_is_not_json_is_told_so_in_one_plain_sentence` new. `cargo test -p corvid-cli --test a_number_too_large_to_hold_is_refused_under_its_field_on_both_servers`: 5 passed, three of them new: the same bodies to `corvid serve` and to a built server, each answer compared whole and then held to the sentence, and `corvid act --json`. `--test a_refused_request_is_a_run_on_both_servers`: 5 passed. `cargo check --workspace --tests` finished with no error.
+
+**Not tested.** The rest of the suite. A browser: no page reads `detail` of `invalid_json` (searched the page scripts and `scripts/` for it).
 
 **How the new tests were seen to fail.** `text_that_is_not_json_for_another_reason_is_still_not_json` held the reader's words as the answer (`error.to_string()` equal to `serde_json`'s) and was changed with the code. The new tests hold the exact sentences; the answers before are the table above.
