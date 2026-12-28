@@ -125,7 +125,7 @@ Outside tests, nothing approves automatically from the environment. Source decla
 - **A setting in `corvid.toml` beside the binary.** That is the same hole moved one file over: a deployment setting, not the program's source.
 - **Leave it to deployment hygiene.** This is today, and it is item 633.
 - **Require `--for-tests` on `corvid run` for the stand-ins too.** It is the simplest rule, but it breaks the commands the book and the examples give, for a switch whose worst result on a developer's terminal is a wrong answer. The flag is required where the consequence is an action: the approval.
-- **Let `corvid run` honour `CORVID_APPROVE_AUTO` with the line alone.** It would make the engines agree by giving the interpreter a way to approve from the environment that it does not have today. Rejected by the owner: the engines agree by both asking for the flag.
+- **Let `corvid run` honour `CORVID_APPROVE_AUTO` with the line alone.** It would make the engines agree by giving the interpreter a way to approve from the environment that it does not have today. Rejected in design, by the session that wrote this, not by the owner: the engines agree by both asking for the flag.
 
 ## Slices
 
