@@ -78,6 +78,9 @@ can only be relaxed by patching the runtime source.
 
 ### 2. `[http] allow` allowlist — **required, fail-closed**
 
+**What the list covers today.** A connector's calls and `std:http`. Calls Corvid makes to a model provider, an MCP server, an embedder, a sign-in provider and a trace collector are not checked against this list yet. They go to the addresses your `corvid.toml` and environment name for them, so list those hosts in your network's own egress rules until Corvid checks them here (readiness item 639).
+
+
 The executing HTTP-client surface refuses to operate without an
 explicit `[http] allow` list declared in `corvid.toml`. The
 `corvid new`-scaffolded project carries `[http] allow = []` so

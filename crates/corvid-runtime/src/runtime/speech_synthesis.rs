@@ -89,6 +89,7 @@ impl Runtime {
         let call = MediaCall {
             label,
             kind: "speech",
+            paid: super::paid_calls::PaidCall::Speech,
             identity: model.identity(),
             inputs: vec![serde_json::json!({ "text": text })],
             backend: format!("{}:{}", model.provider, model.model_id),

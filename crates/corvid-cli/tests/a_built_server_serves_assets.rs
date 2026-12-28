@@ -37,6 +37,8 @@ struct Answered {
     etag: Option<String>,
     cache_control: Option<String>,
     body: serde_json::Value,
+    /// Every header, as both servers are held to them.
+    headers: Vec<(String, String)>,
 }
 
 fn ask(port: u16, path: &str, if_none_match: Option<&str>) -> Answered {
@@ -49,6 +51,7 @@ fn ask(port: u16, path: &str, if_none_match: Option<&str>) -> Answered {
         content_type: header("content-type"),
         etag: header("etag"),
         cache_control: header("cache-control"),
+        headers: serve_support::compared_headers(&headers),
         body,
     }
 }

@@ -62,10 +62,11 @@ fn built() -> Running {
     Running(child, port, dir)
 }
 
-/// What one request is answered: its status and its JSON.
-fn ask(port: u16, method: &str, path: &str, content_type: &str, body: &str) -> (u16, serde_json::Value) {
-    let (status, _, value) = serve_support::request_as(port, method, path, content_type, body, &[]).expect("the server answers");
-    (status, value)
+/// What one request is answered: its status, its JSON, and its headers as
+/// both servers are held to them.
+fn ask(port: u16, method: &str, path: &str, content_type: &str, body: &str) -> (u16, serde_json::Value, Vec<(String, String)>) {
+    let (status, headers, value) = serve_support::request_as(port, method, path, content_type, body, &[]).expect("the server answers");
+    (status, value, serve_support::compared_headers(&headers))
 }
 
 fn labels(refused: &serde_json::Value) -> Vec<(String, String)> {

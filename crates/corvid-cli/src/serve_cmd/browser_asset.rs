@@ -61,6 +61,9 @@ pub(super) fn browser_asset(
                 response.headers_mut().insert(header::ETAG, HeaderValue::from_str(&etag).expect("hex digest is ASCII"));
             }
             response.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(answer.cache_control));
+            // The same bytes for everyone: it keeps this cache rule and is
+            // compressed, whoever asks.
+            response.extensions_mut().insert(super::answer_headers::FixedFile);
             response
         }
     })

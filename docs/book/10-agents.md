@@ -217,6 +217,18 @@ runs again receives the same chunks; a stream that fails part-way records
 nothing, so the next run asks again. A secret read or a random token is
 never journaled.
 
+The same holds for every other call to a model: `embed`, `speak`, `draw`,
+`transcribe`, `rerank` and a call to an imported model file are each
+journaled, and so is a streamed connector call. A job that fails after
+one of them and runs again asks no provider for it a second time. The
+answer comes back from the journal as it was given: an embedding's numbers
+to the bit, a picture's or a recording's bytes unchanged. A transcript and
+a streamed connector call are journaled whole when the stream ends; one
+that failed, or that the program stopped reading, records nothing and is
+made again. The journal holds each answer in full, so a job that draws
+large pictures keeps them in the queue's database with its other rows. A
+tokenizer runs in-process in microseconds and is not journaled.
+
 ## Examples in the wild
 
 The reference apps under `examples/backend/` ship canonical agent

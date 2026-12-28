@@ -97,6 +97,48 @@ def gate_wrong_results(root: Path) -> Gate:
     return Gate(name, True)
 
 
+# A known limit is a wrong result the owner has agreed to ship with,
+# because it is said where a reader meets it. Its line on the list names
+# that page and quotes the words that say it.
+KNOWN_LIMITS_HEADING = "known limits at launch"
+STATED_IN = re.compile(r'Stated in `([^`]+)`: "([^"]+)"')
+
+
+def known_limits(list_text: str) -> list[str]:
+    """The open items under the list's "Known limits at launch" heading."""
+    section: list[str] = []
+    inside = False
+    for line in list_text.splitlines():
+        if line.startswith("#"):
+            inside = line.lstrip("#").strip().lower().startswith(KNOWN_LIMITS_HEADING)
+            continue
+        if inside and line.startswith("- [ ]"):
+            section.append(line[5:].strip())
+    return section
+
+
+def gate_known_limits(root: Path) -> Gate:
+    name = "every known limit at launch is stated on the page its line names"
+    limits = known_limits((root / LIST).read_text(encoding="utf-8"))
+    if not limits:
+        return Gate(name, True, "the list names no known limit")
+    problems = []
+    for limit in limits:
+        said = STATED_IN.findall(limit)
+        if not said:
+            problems.append(f'{limit[:80]}: its line has no `Stated in `page`: "words"`')
+            continue
+        for page, words in said:
+            path = root / page
+            if not path.is_file():
+                problems.append(f"{limit[:80]}: {page} does not exist")
+            elif words not in path.read_text(encoding="utf-8"):
+                problems.append(f'{limit[:80]}: {page} does not say "{words}"')
+    if problems:
+        return Gate(name, False, f"{len(problems)} of {len(limits)} limits:\n" + "\n".join(problems))
+    return Gate(name, True, f"{len(limits)} limits, each said on its page")
+
+
 def gate_pages_in_the_test(root: Path) -> Gate:
     name = "every page with examples is in the test that compiles them"
     guarded = guarded_pages((root / SNIPPET_TEST).read_text(encoding="utf-8"))
@@ -533,6 +575,7 @@ def check_book_examples(root: Path, cli: Path) -> Gate:
 def example_gates(root: Path, skip_tests: bool) -> list[Gate]:
     return [
         gate_wrong_results(root),
+        gate_known_limits(root),
         gate_pages_in_the_test(root),
         gate_cargo_test("every example in the checked pages compiles", ["-p", "corvid-driver", "--test", "book_snippets_compile", "--test", "book_outside_world_pipeline"], skip_tests),
         # Two claims on the front page. The lead example is run with the
@@ -566,13 +609,14 @@ def run(root: Path, skip_tests: bool) -> list[Gate]:
 def run_on_a_pull_request(root: Path) -> list[Gate]:
     """The gates a single change can break without any test failing: a
     page with examples left out of the test that compiles them, a
-    front-page claim with no evidence, and a page that says a built server
+    front-page claim with no evidence, a known limit whose page no longer
+    says it, and a page that says a built server
     lacks what the page of what works says it has. They read files only. The gates
     that run tests are CI jobs already; the book's programs run in their
     own CI step, with the `corvid` that job builds, through
     `--book-programs-with`. The ones about the state of the release (open
     wrong results, the playground) are not a pull request's to pass."""
-    return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root), gate_built_server_pages(root), gate_front_page_excerpt(root)]
+    return [gate_pages_in_the_test(root), gate_front_page_claims(root), gate_what_works_today(root), gate_built_server_pages(root), gate_front_page_excerpt(root), gate_known_limits(root)]
 
 
 def report(gates: list[Gate]) -> str:
