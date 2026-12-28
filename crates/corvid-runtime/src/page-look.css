@@ -221,8 +221,12 @@ form:has(label) > * { max-width: 100%; }
 /* One field and its button are one control: the field, with what it
    does written at its end. Nothing solid, so several of them on a page
    do not shout. */
-form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; gap: 0; margin: 0; max-width: 32rem; }
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) { align-items: end; display: flex; flex-wrap: wrap; gap: 0; margin: 0; max-width: 32rem; }
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label { flex: 1; min-width: 0; }
+/* The sentence a refused field is given goes under the control, on a line
+   of its own. In the row it took the field's room: on a phone the field
+   was left 47 px wide with the sentence drawn over it. */
+form:has(> label:only-of-type):not(:has(fieldset, textarea)) > p { flex: 0 0 100%; margin-top: .375rem; order: 1; }
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > label > input { border-radius: 9px 0 0 9px; }
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button,
 form:has(> label:only-of-type):not(:has(fieldset, textarea)) > button:hover {

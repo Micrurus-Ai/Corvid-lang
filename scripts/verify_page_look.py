@@ -16,7 +16,9 @@ draws the elements `std:ui` writes with `page-look.css` and holds it to these:
 - a word longer than the window (a path, a token, an address) is wrapped
   wherever the look draws text, so the page is never wider than its window,
   at a phone's width and a desk's; a table keeps its words whole and
-  scrolls in its own region.
+  scrolls in its own region;
+- a refused field of a one-field form keeps its room, with its sentence
+  under it.
 
 It needs no Corvid binary. It checks the stylesheet, not a served page.
 
@@ -215,6 +217,30 @@ def long_word_problems(browser):
     return found
 
 
+# A form of one field, drawn again after a refusal, as `form_for` writes
+# it: the sentence follows the label and comes before the button.
+REFUSED_FIELD = """<main><h1>Add link: one thing to fix</h1><form method="post"><label>Address<input name="address" value="example.com" aria-invalid="true" aria-describedby="said"></label><p id="said" class="corvid-refused">Write an address that begins with https://</p><button type="submit">Add link</button></form></main>"""
+
+
+def refused_field_problems(browser):
+    """A refused field of a one-field form keeps its room, with its
+    sentence under it. The sentence was a part of the row, so on a phone it
+    left the field 47 px wide and was drawn over it."""
+    found = []
+    for width in (375, 1280):
+        page = browser.new_page(viewport={"width": width, "height": 800})
+        page.set_content(f"<!doctype html><html lang=en><head><meta name=viewport content='width=device-width, initial-scale=1'><style>{LOOK.read_text(encoding='utf-8')}</style></head><body>{REFUSED_FIELD}</body></html>")
+        field, said, button, form = (page.locator(what).bounding_box() for what in ("input", "#said", "button", "form"))
+        if field["width"] < form["width"] / 2:
+            found.append(f"at {width} px a refused field of a one-field form is {field['width']:.0f} px wide in a form of {form['width']:.0f} px")
+        if said["y"] < field["y"] + field["height"]:
+            found.append(f"at {width} px a refused field's sentence is drawn beside or over the field, not under it")
+        if abs((button["y"] + button["height"]) - (field["y"] + field["height"])) > 1:
+            found.append(f"at {width} px the button of a refused one-field form is not on the field's line")
+        page.close()
+    return found
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--channel", help="an installed browser to use, such as msedge")
@@ -226,6 +252,7 @@ def main():
         for scheme in ("light", "dark"):
             found += problems(browser.new_page(color_scheme=scheme, reduced_motion="reduce"), scheme)
         found += long_word_problems(browser)
+        found += refused_field_problems(browser)
         browser.close()
     if found:
         raise SystemExit("\n".join(found))

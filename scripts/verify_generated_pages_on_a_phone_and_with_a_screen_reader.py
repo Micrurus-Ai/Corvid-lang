@@ -714,6 +714,17 @@ def check_long_words(found, browser, url, viewport, shots):
     found.hold(f"{at}: a refused form holds the long word it was sent and says one in its sentence", the_refusal_shows_the_word)
     shot(page, shots, f"refused-long-word-{viewport['width']}")
     found.hold(f"{at}: a refused form with a long word does not scroll sideways", lambda: no_long_word_widens_the_page(page))
+
+    def the_refused_field_keeps_its_room():
+        # A form of one field is the field with its button at its end. The
+        # sentence goes under them: in their row it took the field's room.
+        form = page.locator("form").filter(has=page.get_by_label("Address"))
+        field, said, button, around = (drawn.bounding_box() for drawn in (page.get_by_label("Address"), page.locator("#corvid-refused-address"), form.get_by_role("button", name="Add link"), form))
+        assert field["width"] >= around["width"] / 2, f"the refused field is {field['width']:.0f} px wide in a form of {around['width']:.0f} px"
+        assert said["y"] >= field["y"] + field["height"], "the refused field's sentence is drawn beside or over the field, not under it"
+        assert abs((button["y"] + button["height"]) - (field["y"] + field["height"])) <= 1, "the button is not on the field's line"
+
+    found.hold(f"{at}: a refused field of a one-field form keeps its room, with its sentence under it", the_refused_field_keeps_its_room)
     context.close()
 
 
