@@ -15,7 +15,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, native_ability, run_ir_with_runtime};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, native_ability, run_ir_with_runtime};
 use corvid_runtime::llm::{LlmAdapter, LlmRequestRef, LlmResponse, TokenUsage};
 use corvid_runtime::queue::DurableQueueRuntime;
 use corvid_runtime::RuntimeError;
@@ -122,7 +122,7 @@ fn project(program: &'static str) -> Project {
 fn native_binary(project: &Project) -> PathBuf {
     native_ability(&project.ir).expect("the program compiles to native code");
     corvid_test_paths::linked_test_tools_staticlib();
-    build_or_get_cached_native(&project.source, project.program, &project.ir, None).expect("native build").path
+    build_or_get_cached_native_for_tests(&project.source, project.program, &project.ir, None).expect("native build").path
 }
 
 fn queue_with_job(dir: &Path) -> (PathBuf, Arc<DurableQueueRuntime>, String) {

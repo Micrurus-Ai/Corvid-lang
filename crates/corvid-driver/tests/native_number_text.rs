@@ -7,7 +7,7 @@
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, run_ir_with_runtime};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, run_ir_with_runtime};
 use corvid_runtime::{MockAdapter, Runtime};
 use corvid_trace_schema::{read_events_from_path, TraceEvent};
 
@@ -50,7 +50,7 @@ async fn a_float_in_a_prompt_reads_the_same_on_both_tiers() {
     assert_eq!(interpreted, "Price 0.1, ratio 2.0");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, PROGRAM, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, PROGRAM, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)
@@ -89,7 +89,7 @@ async fn a_text_argument_reads_as_its_json_form_on_both_tiers() {
     assert!(interpreted[1].contains("Greet \"plain\" (3)"), "{interpreted:?}");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&source, program, &ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&source, program, &ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_TRACE_PATH", &native_trace)

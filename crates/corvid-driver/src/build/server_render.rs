@@ -72,7 +72,7 @@ mod embedded_rule_tests {
     #[test]
     fn a_built_server_carries_the_secret_rules_of_corvid_text_word_for_word() {
         let events = ServedEventScripts { scripts: Vec::new(), events_tag: String::new(), quantity_tag: String::new() };
-        let source = render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32] }, &[], false, false, false, false, false, "", "{}", "{}", &events, None, &[]);
+        let source = render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32], built_for_tests: false }, &[], false, false, false, false, false, "", "{}", "{}", &events, None, &[]);
         let text = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corvid-text/src");
         for (module, file) in [("library_error", "library_error.rs"), ("secret_names", "secret_names.rs")] {
             let on_disk = std::fs::read_to_string(text.join(file)).unwrap();
@@ -167,11 +167,14 @@ pub(super) fn fixed_text_route(path: &str, mime: &str, text: &str, versioned: bo
 }
 
 /// The route runner a server launches: where it is from the server's own
-/// binary, and the SHA-256 of the file the build made, which the server
-/// checks before it starts so it never runs a runner another build left.
+/// binary, the SHA-256 of the file the build made, which the server
+/// checks before it starts so it never runs a runner another build left,
+/// and whether the build was for tests, which the server and its runners
+/// both carry from that one build.
 pub(super) struct HandlerFile<'a> {
     pub beside: &'a Path,
     pub digest: &'a [u8; 32],
+    pub built_for_tests: bool,
 }
 
 pub(super) fn render_axum_server_source(
@@ -220,6 +223,8 @@ pub(super) fn render_axum_server_source(
     // The settings a server refuses to start with, in the runtime's words.
     let retired_settings = format!("{:?}", corvid_runtime::retired_settings::RETIRED);
     let cannot_start = format!("{:?}", corvid_runtime::retired_settings::CANNOT_START);
+    let built_for_tests = handler_file.built_for_tests;
+    let test_switches_source = corvid_runtime::TEST_SWITCHES_SOURCE;
     // Which route a path reaches, decided by the code `corvid serve` runs.
     let route_path_source = corvid_runtime::ROUTE_PATH_SOURCE;
     let live_candidates = if live.is_some() { "match_route(&path).into_iter().filter(|(index, _)| !live::ENTRIES.contains(index)).collect::<Vec<_>>()" } else { "match_route(&path)" };
@@ -705,6 +710,16 @@ const STATE_NOT_DECLARED: &str = {state_not_declared};
 const RETIRED_SETTINGS: &[(&str, &str)] = &{retired_settings};
 /// What is said above every setting this server cannot start with.
 const CANNOT_START: &str = {cannot_start};
+/// Whether this server was built with `corvid build --for-tests`, the only
+/// kind that honours a test switch. Its runners carry the same mark.
+const BUILT_FOR_TESTS: bool = {built_for_tests};
+
+/// The test switches and the one decision of which a run honours, written
+/// here from `corvid_runtime::test_switches` when the server is built.
+#[allow(dead_code)]
+mod test_switches {{
+{test_switches_source}
+}}
 
 /// The directory this server made for its own run under
 /// `CORVID_SERVE_STATE=memory`, removed when it stops.
@@ -734,6 +749,17 @@ fn main() {{
     // address this server listens on, by `corvid serve`'s rule; a value
     // left in the environment never decides it.
     std::env::set_var(SERVER_LISTEN_ENV, listen_address());
+    // A test switch is honoured only by a server built for tests: set in a
+    // plain one's environment, it is refused by name before anything
+    // starts. A server that honours one says so once; its runners decide
+    // from their own mark and keep the line to themselves.
+    match test_switches::decide(&test_switches::MadeFor::built_server(BUILT_FOR_TESTS)) {{
+        Ok(honoured) => honoured.say_line_once(),
+        Err(refusal) => {{
+            eprintln!("corvid: {{refusal}}");
+            std::process::exit(1);
+        }}
+    }}
     // The handlers are checked before anything starts one: a missing file
     // is named, and one another build replaced is never run.
     if let Err(error) = check_handlers() {{

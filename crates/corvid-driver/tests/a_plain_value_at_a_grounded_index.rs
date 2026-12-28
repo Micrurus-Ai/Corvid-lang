@@ -2,7 +2,7 @@
 //! Only the choice of slot came from a source; the slot of a `List<Int>`
 //! is an `Int`, so a plain `Int` is stored there, as at any other index.
 //! Reading the slot back through the same index stays grounded.
-use corvid_driver::{build_native_to_disk, compile_to_ir, run_ir_with_runtime, Runtime, Value};
+use corvid_driver::{compile_to_ir, run_ir_with_runtime, Runtime, Value};
 use corvid_runtime::MockAdapter;
 use serde_json::json;
 use std::process::Command;
@@ -48,7 +48,7 @@ async fn a_plain_value_is_stored_at_a_grounded_index_on_both_engines() {
     let source = dir.path().join("main.cor");
     std::fs::write(&source, PROGRAM).unwrap();
     corvid_test_paths::linked_test_tools_staticlib();
-    let built = build_native_to_disk(&source, &[]).unwrap();
+    let built = corvid_driver::build_native_to_disk_with(&source, &[], &corvid_driver::NativeBuildOptions::for_tests()).unwrap();
     assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
     let out = Command::new(built.output_path.unwrap())
         .env("CORVID_MODEL", "mock-1")

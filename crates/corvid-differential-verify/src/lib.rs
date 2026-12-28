@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use anyhow::{anyhow, bail, Context, Result};
 use corvid_ast::{BackpressurePolicy, Decl, DimensionValue, PromptDecl, ToolDecl, TypeRef};
-use corvid_codegen_cl::build_native_to_disk;
+use corvid_codegen_cl::{build_native_to_disk_with, BuiltFor};
 use corvid_driver::{
     compile_program_at_path, load_corvid_config_for, run_ir_with_runtime, MockAdapter, ProgrammaticApprover, Runtime, Tracer,
 };
@@ -287,7 +287,9 @@ fn native_report(frontend: &Frontend) -> Result<TierReport> {
     let bin_path = run_root.join("verify_program");
     let trace_path = run_root.join("native-trace.jsonl");
     let binary =
-        build_native_to_disk(&frontend.ir, "corvid_verify", &bin_path, &[]).map_err(|err| {
+        // Built for tests: it runs with the mock model and approves every
+        // call, which only a binary built for tests reads.
+        build_native_to_disk_with(&frontend.ir, "corvid_verify", &bin_path, &[], BuiltFor::for_tests()).map_err(|err| {
             anyhow!(
                 "native build failed for `{}`: {err}",
                 frontend.path.display()

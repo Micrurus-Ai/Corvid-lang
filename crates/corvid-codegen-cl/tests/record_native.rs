@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
-use corvid_codegen_cl::build_native_to_disk;
 use corvid_ir::lower;
 use corvid_resolve::resolve;
 use corvid_runtime::{
@@ -489,4 +488,14 @@ fn a_native_refusal_names_a_record_by_its_declared_name() {
     let ir = ir_of("type Note:\n    text: String\n\nagent main(notes: List<Note>) -> Int:\n    return notes.length()\n");
     let refusal = corvid_codegen_cl::native_entry_refusal(&ir).expect("a list argument is refused");
     assert!(refusal.contains("`List<Note>`"), "{refusal}");
+}
+
+/// Built for tests: these programs are started with test switches set.
+fn build_native_to_disk(
+    ir: &corvid_ir::IrFile,
+    module_name: &str,
+    bin_path: &std::path::Path,
+    extra_tool_libs: &[&std::path::Path],
+) -> Result<std::path::PathBuf, corvid_codegen_cl::CodegenError> {
+    corvid_codegen_cl::build_native_to_disk_with(ir, module_name, bin_path, extra_tool_libs, corvid_codegen_cl::BuiltFor::for_tests())
 }
