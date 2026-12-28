@@ -6,8 +6,13 @@
 //! operating system releases the lock when the process ends, however it
 //! ends, so a name whose lock can be taken belongs to a process that is
 //! gone. An approval's decider is one, and so is a server's start.
+//!
+//! This file is also written into the server `corvid build` makes
+//! (`crate::LIVE_PROCESS_SOURCE`), whose start takes its lock by this same
+//! code, so it reads nothing of the runtime but [`crate::process_lock`],
+//! written in beside it, and is handed its random bytes
+//! ([`LiveProcess::open_with`]).
 
-use crate::held_upload::random_name;
 use crate::process_lock::{self, CannotHold};
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -22,8 +27,8 @@ pub struct LiveProcess {
 
 impl LiveProcess {
     /// A process whose lock is kept in `dir`, which other processes may
-    /// share.
-    pub fn open(dir: &Path) -> Result<Self, String> {
+    /// share, named from the random bytes `draw` gives.
+    pub fn open_with(dir: &Path, draw: Draw) -> Result<Self, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot create `{}`: {e}", dir.display()))?;
         // A name is new each time, so its lock is free unless
         // [`LiveProcess::forget_ended`], run by another process, took the
@@ -32,7 +37,7 @@ impl LiveProcess {
         // is taken.
         let mut refused = String::new();
         for _ in 0..8 {
-            let name = random_name()?;
+            let name = drawn_name(draw)?;
             let path = lock_path(dir, &name).expect("a random name is a plain name");
             match process_lock::hold(&path) {
                 Ok(lock) if path.exists() => return Ok(Self { name, held: Some((path, lock)) }),
@@ -64,9 +69,9 @@ impl LiveProcess {
     }
 
     /// A process whose work is kept in its own memory, which no other
-    /// process can reach.
-    pub fn alone() -> Result<Self, String> {
-        Ok(Self { name: random_name()?, held: None })
+    /// process can reach, named from the random bytes `draw` gives.
+    pub fn alone_with(draw: Draw) -> Result<Self, String> {
+        Ok(Self { name: drawn_name(draw)?, held: None })
     }
 
     /// The name this process took.
@@ -91,6 +96,26 @@ impl Drop for LiveProcess {
     }
 }
 
+/// Fills its bytes from the operating system's random source, or says why
+/// it cannot.
+pub type Draw = fn(&mut [u8; 16]) -> Result<(), String>;
+
+/// A name drawn at random: 16 bytes as 32 lowercase hex digits.
+fn drawn_name(draw: Draw) -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    draw(&mut bytes).map_err(|e| format!("cannot draw a random name: {e}"))?;
+    Ok(lower_hex(&bytes))
+}
+
+/// `bytes` as lowercase hex digits. Written here and not taken from
+/// `corvid_hex`, because a built server carries this file as text
+/// (`LIVE_PROCESS_SOURCE`) and its generated crate cannot depend on
+/// `corvid_hex`. A test holds it equal to `corvid_hex::encode`.
+fn lower_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    bytes.iter().flat_map(|byte| [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]]).map(char::from).collect()
+}
+
 /// The lock file of the process called `name`, when `name` is one a
 /// process takes: 32 lowercase hex digits.
 fn lock_path(dir: &Path, name: &str) -> Option<PathBuf> {
@@ -101,6 +126,12 @@ fn lock_path(dir: &Path, name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_drawn_name_is_written_as_corvid_hex_writes_it() {
+        let every_byte: Vec<u8> = (0..=255).collect();
+        assert_eq!(lower_hex(&every_byte), corvid_hex::encode(&every_byte));
+    }
 
     #[test]
     fn a_process_is_alive_until_it_is_dropped_and_leaves_no_file() {
@@ -152,6 +183,22 @@ mod tests {
         assert!(LiveProcess::is_alive(dir.path(), alive.name()), "a live process keeps its lock");
         assert!(dir.path().join("notes.txt").exists());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// The name is the draw in lowercase hex, as `corvid_hex` writes it,
+    /// so a name either draws is one [`lock_path`] accepts.
+    #[test]
+    fn a_name_is_its_draw_in_lowercase_hex() {
+        let bytes: [u8; 16] = [0x00, 0x01, 0x7f, 0x80, 0xab, 0xcd, 0xef, 0xff, 9, 10, 11, 12, 13, 14, 15, 16];
+        let draw: Draw = |out| {
+            *out = [0x00, 0x01, 0x7f, 0x80, 0xab, 0xcd, 0xef, 0xff, 9, 10, 11, 12, 13, 14, 15, 16];
+            Ok(())
+        };
+        let name = drawn_name(draw).unwrap();
+        assert_eq!(name, corvid_hex::encode(&bytes));
+        assert!(lock_path(Path::new("."), &name).is_some());
+        let refused: Draw = |_| Err("no source".into());
+        assert_eq!(drawn_name(refused).unwrap_err(), "cannot draw a random name: no source");
     }
 
     #[test]

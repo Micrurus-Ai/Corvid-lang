@@ -151,6 +151,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0306` | `TypeErrorKind::UnknownImportMember` | `alias.Name` references a name that isn't declared in the imported file at all (publicly or privately). | Yes |
 | `E0307` | `TypeErrorKind::UnknownGenericHead` | A generic type application whose head is not a known generic type: `Lst<Int>`, `option<T>`. Unknown heads used to silently resolve to `Type::Unknown`. | Yes |
 | `E0308` | `TypeErrorKind::ReservedTypeName` | A declaration reuses the name of a core scalar (`Int`, `Float`, `String`, `Bool`, `Nothing`), which always means the built-in, so the program's type could never be named. | Yes |
+| `E0309` | `TypeErrorKind::ImportedNameIsATable` | `import "./store" use Shelf` where `Shelf` is a table of that file. A table is private to the file that declares it, so no other file names it; `module` is the import as written. | Yes |
 | `E0320` | `ResolveErrorKind::ExtendTargetNotAType` | `extend T:` block targets a type that doesn't exist (or isn't a type — e.g., the user wrote `extend foo:` where `foo` is an agent name). | No |
 | `E0321` | `ResolveErrorKind::DuplicateMethod` | Two methods with the same name declared inside the same `extend T:` block (or split across multiple `extend T:` blocks for the same type). | No |
 | `E0322` | `ResolveErrorKind::MethodFieldCollision` | A method's name collides with a field name on the same type. `.foo` would be ambiguous (field access vs zero-arg method call), so we reject at declaration time. | No |

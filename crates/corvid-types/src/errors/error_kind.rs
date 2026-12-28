@@ -95,6 +95,11 @@ pub enum TypeErrorKind {
         context: String,
     },
 
+    /// A value of one type where another type of the same name is required:
+    /// two files each declare a type called `name`. `expected_in` and
+    /// `got_in` say where each is declared ("`./items`", "this file").
+    TypeOfTheSameName { name: String, expected_in: String, got_in: String, context: String },
+
     /// A field that doesn't exist on the given struct.
     /// `nearest` is a declared field within two edits of `field`, for the
     /// help's "did you mean".
@@ -352,6 +357,11 @@ pub enum TypeErrorKind {
     /// private-by-default rule means imports only see declarations
     /// their owner opted to expose.
     ImportedDeclIsPrivate { alias: String, name: String },
+
+    /// `import "./store" use Shelf` where `Shelf` is a table of that file.
+    /// A table is private to the file that declares it, so no other file
+    /// names it; `module` is the import as written.
+    ImportedNameIsATable { module: String, name: String },
 
     /// `alias.Name` references a name that isn't declared in the
     /// imported file at all (publicly or privately).
@@ -1033,7 +1043,7 @@ impl TypeErrorKind {
             Self::ImpossibleConflictCase { .. } => "E0210",
             Self::InvalidAssignTarget { .. } => "E0211",
             Self::ArityMismatch { .. } => "E0201",
-            Self::TypeMismatch { .. } | Self::ConditionalSides { .. } => "E0208",
+            Self::TypeMismatch { .. } | Self::ConditionalSides { .. } | Self::TypeOfTheSameName { .. } => "E0208",
             Self::LocalMayHaveNoValue { .. } => "E0275",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
             Self::LocalTypeDependsOnArm { .. } => "E0272",
@@ -1103,6 +1113,7 @@ impl TypeErrorKind {
             Self::UnknownImportAlias { .. } => "E0304",
             Self::ImportedDeclIsPrivate { .. } => "E0305",
             Self::UnknownImportMember { .. } => "E0306",
+            Self::ImportedNameIsATable { .. } => "E0309",
             Self::YieldOutsideAgent { .. } => "E0902",
             Self::LoopFlowOutsideLoop { .. } => "E0221",
             Self::AliasCycle { .. } => "E0222",
@@ -1274,6 +1285,10 @@ impl TypeErrorKind {
                 got,
             } => {
                 format!("wrong number of arguments to `{callee}`: expected {expected}, got {got}")
+            }
+            Self::TypeOfTheSameName { name, expected_in, got_in, context } => {
+                let place = if context.is_empty() { String::new() } else { format!(" in {context}") };
+                format!("type mismatch{place}: expected the `{name}` that {expected_in} declares, got the `{name}` that {got_in} declares")
             }
             Self::ConditionalSides { then_type, else_type } => {
                 format!("the two sides of this `if ... else` are `{then_type}` and `{else_type}`")
@@ -1517,6 +1532,9 @@ impl TypeErrorKind {
                     "declaration `{name}` in the module imported as `{alias}` is private; \
                      mark it with `public` in the imported file to make it importable"
                 )
+            }
+            Self::ImportedNameIsATable { module, name } => {
+                format!("`{name}` is a table of `{module}`, and a table is private to the file that declares it")
             }
             Self::UnknownImportMember { alias, name } => {
                 format!("the module imported as `{alias}` has no declaration named `{name}`")
@@ -2076,6 +2094,9 @@ impl TypeErrorKind {
                 "`{callee}` takes {expected} argument{}",
                 if *expected == 1 { "" } else { "s" }
             )),
+            Self::TypeOfTheSameName { name, .. } => Some(format!(
+                "these are two types with one name, and a value of one is never a value of the other. Declare `{name}` in one file, mark it `public`, and import it where the other is declared"
+            )),
             Self::ConditionalSides { .. } => Some(
                 "give both sides the same type, converting one value if needed".into(),
             ),
@@ -2296,6 +2317,9 @@ impl TypeErrorKind {
             Self::ImportedDeclIsPrivate { name, .. } => Some(format!(
                 "in the imported file, add `public` before `{name}`'s declaration to export it"
             )),
+            Self::ImportedNameIsATable { module, .. } => Some(format!(
+                "take the name out of the `use` list; this file reaches the rows through an agent `{module}` exports"
+            )),
             Self::UnknownImportMember { .. } => Some(
                 "check the imported file's top-level declarations for the name you meant".into(),
             ),
@@ -2311,8 +2335,14 @@ impl TypeErrorKind {
             Self::ModelFieldInvalid { .. } => Some(
                 "sampling ranges: temperature 0..=2, top_p 0..=1, max_tokens a positive integer".into(),
             ),
+            // A Python function runs outside Corvid, so what its import
+            // declares (`effects: pure`) is its author's word, which the
+            // compiler cannot check: said, since the author wrote `pure`.
+            Self::FnBodyNotPure { what, .. } if what.starts_with("a call to Python function") => Some(
+                "a calc runs only Corvid code, which the compiler can check changes nothing; what a Python import declares, `effects: pure` included, is not checked. Call the Python function in an agent and pass its result into the calc as a parameter".into(),
+            ),
             Self::FnBodyNotPure { .. } => Some(
-                "move the effectful call into an agent, or pass its result into the fn as a parameter".into(),
+                "move the effectful call into an agent, or pass its result into the calc as a parameter".into(),
             ),
             Self::AnnotationInvalid { .. } => Some(
                 "see `@retry(max_attempts: N, backoff: linear|exponential MS)` and `@idempotency(key: param_name)`".into(),

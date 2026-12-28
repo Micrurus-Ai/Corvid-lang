@@ -95,15 +95,50 @@ impl<'a> Checker<'a> {
                     .map(|alias| alias.name.clone())
                     .unwrap_or_else(|| item.name.name.clone());
                 if modules.lookup_imported_use(&lifted).is_none() {
-                    self.errors.push(TypeError::new(
-                        TypeErrorKind::UnknownImportMember {
-                            alias: module_label.clone(),
-                            name: item.name.name.clone(),
-                        },
-                        item.span,
-                    ));
+                    // What the name is in the imported file decides what is
+                    // said: a table (never importable), a declaration that
+                    // is not `public`, or no declaration at all.
+                    let name = item.name.name.clone();
+                    let imported = modules.lookup_root_import(&import.module);
+                    let is_table = imported.is_some_and(|module| {
+                        module.file.decls.iter().any(|decl| matches!(decl, Decl::Table(table) if table.name().name == name))
+                    });
+                    let is_declared = imported.is_some_and(|module| module.resolved.symbols.lookup_def(&name).is_some());
+                    let kind = if is_table {
+                        TypeErrorKind::ImportedNameIsATable { module: module_label.clone(), name }
+                    } else if is_declared {
+                        TypeErrorKind::ImportedDeclIsPrivate { alias: module_label.clone(), name }
+                    } else {
+                        TypeErrorKind::UnknownImportMember { alias: module_label.clone(), name }
+                    };
+                    self.errors.push(TypeError::new(kind, item.span));
                 }
             }
+        }
+    }
+
+    /// Says that `name`, which a `use` list lifts into this file, names
+    /// nothing in the module it is lifted from, at one place it is read.
+    /// The import line has said so already (`validate_import_use_items`),
+    /// and that one error is the whole of it: a second at every place the
+    /// name is read only repeats it. So this adds an error only when the
+    /// import line gave none, and names the module as the import does.
+    pub(super) fn report_unresolved_use(&mut self, name: &str, span: Span) {
+        let lifted_by = self.file.decls.iter().find_map(|decl| {
+            let Decl::Import(import) = decl else { return None };
+            let item = import.use_items.iter().find(|item| item.alias.as_ref().map_or(&item.name.name, |alias| &alias.name) == name)?;
+            let module = import.alias.as_ref().map_or_else(|| import.module.clone(), |alias| alias.name.clone());
+            Some((module, item.name.name.clone()))
+        });
+        let (module, declared_as) = lifted_by.unwrap_or_else(|| ("this file's imports".to_string(), name.to_string()));
+        let said = self.errors.iter().any(|error| match &error.kind {
+            TypeErrorKind::UnknownImportMember { name, .. }
+            | TypeErrorKind::ImportedDeclIsPrivate { name, .. }
+            | TypeErrorKind::ImportedNameIsATable { name, .. } => *name == declared_as,
+            _ => false,
+        });
+        if !said {
+            self.errors.push(TypeError::new(TypeErrorKind::UnknownImportMember { alias: module, name: declared_as }, span));
         }
     }
 
@@ -316,13 +351,7 @@ impl<'a> Checker<'a> {
             for arg in args {
                 let _ = self.check_expr(arg);
             }
-            self.errors.push(TypeError::new(
-                TypeErrorKind::UnknownImportMember {
-                    alias: "<import use>".to_string(),
-                    name: name.to_string(),
-                },
-                callee_span,
-            ));
+            self.report_unresolved_use(name, callee_span);
             return Type::Unknown;
         };
         let Some(module) = modules.lookup_by_path(&target.module_path) else {

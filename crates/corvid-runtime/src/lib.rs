@@ -192,6 +192,10 @@ pub mod kept_uploads;
 pub mod known_secrets;
 pub mod upload_reading;
 pub mod process_lock;
+/// The text of [`process_lock`], which `corvid build` writes into the
+/// server it generates, so a built server holds its start by the runtime's
+/// own lock rule.
+pub const PROCESS_LOCK_SOURCE: &str = include_str!("process_lock.rs");
 pub mod approval_decider;
 pub mod approval_decision;
 pub mod request_id;
@@ -211,6 +215,11 @@ pub mod native_layout;
 mod native_trace;
 pub mod observation_handles;
 pub mod live_process;
+mod live_process_draw;
+/// The text of [`live_process`], which `corvid build` writes into the
+/// server it generates beside [`PROCESS_LOCK_SOURCE`]: the built server
+/// takes its start's lock by the code `corvid serve` takes its own by.
+pub const LIVE_PROCESS_SOURCE: &str = include_str!("live_process.rs");
 pub mod live_socket;
 pub mod observe;
 pub mod ops_show;

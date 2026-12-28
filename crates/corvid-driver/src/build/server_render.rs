@@ -41,6 +41,27 @@ pub(super) fn server_package_name(stem: &str, server_dir: &Path) -> String {
 }
 
 #[cfg(test)]
+mod caller_left_tests {
+    /// A stream's caller who leaves is recorded as having left only if the
+    /// reader that sees the runner stop also sees the caller gone. So the
+    /// stream's body closes its frames before it stops the runner: stopped
+    /// first, a reader between the two records a run that failed by itself.
+    /// The order is a window of a few instructions, which a test against a
+    /// running server meets only now and then, so it is held here.
+    #[test]
+    fn a_stream_s_body_says_its_caller_left_before_it_stops_the_runner() {
+        let source = include_str!("server_render.rs");
+        // Written in two halves so this test's own text is not found.
+        let marker = concat!("impl Drop for Runner", "Frames {{");
+        let drop = source.split(marker).nth(1).expect("the stream body stops its runner when dropped");
+        let drop = &drop[..drop.find("\n}}").expect("the drop ends")];
+        let closed = drop.find("self.frames.close();").expect("the body closes its frames when dropped");
+        let killed = drop.find(".kill()").expect("the body stops its runner when dropped");
+        assert!(closed < killed, "the frames close before the runner is stopped:\n{drop}");
+    }
+}
+
+#[cfg(test)]
 mod embedded_rule_tests {
     use super::{render_axum_server_source, HandlerFile, ServedEventScripts};
     use std::path::Path;
@@ -96,6 +117,7 @@ hmac = "0.12"
 sha2 = "0.10"
 subtle = "2.6"
 ed25519-dalek = {{ version = "2", features = ["std"] }}
+getrandom = "0.3"
 base64 = "0.22"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
@@ -751,8 +773,8 @@ fn main() {{
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
-    // This server's start, held by a runner, so every runner inherits its
-    // ID and a call cut off is recorded as stopped (`server_start`).
+    // This server's start, held by this process, so every runner inherits
+    // its ID and a call cut off is recorded as stopped (`server_start`).
     if let Err(error) = server_start::begin() {{
         say!("corvid: {{error}}");
         std::process::exit(1);
@@ -2317,6 +2339,10 @@ impl tokio_stream::Stream for RunnerFrames {{
 
 impl Drop for RunnerFrames {{
     fn drop(&mut self) {{
+        // The caller left: say so before the runner is stopped, so the
+        // reader that sees the runner end also sees the caller gone and
+        // records the call as left, not as a run that failed by itself.
+        self.frames.close();
         if !self.finished.load(Ordering::Acquire) {{
             if let Ok(mut runner) = self.runner.lock() {{
                 let _ = runner.kill();
