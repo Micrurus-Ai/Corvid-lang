@@ -13,11 +13,12 @@ use std::fmt;
 pub struct InterpError {
     pub kind: InterpErrorKind,
     pub span: Span,
-    /// The agent whose body the error arose in, set at the first agent
-    /// boundary it crosses. With the program's IR it names the file
-    /// `span` is in: an agent from an imported module has that module's
-    /// spans (`IrFile::agent_sources`).
-    pub agent: Option<String>,
+    /// The agent whose body the error arose in, by its id, set at the
+    /// first agent boundary it crosses. With the program's IR it names the
+    /// file `span` is in: an agent from an imported module has that
+    /// module's spans (`IrFile::agent_module`). An id and not a name: two
+    /// agents in two files may share a name.
+    pub agent: Option<corvid_resolve::DefId>,
     /// The tool, connector, prompt or model call an outage came out of,
     /// by its declared name, set where the call returns it. A
     /// `try ... else failure -> ...` fallback reads it as `failure.call`.

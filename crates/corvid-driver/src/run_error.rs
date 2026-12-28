@@ -10,7 +10,7 @@
 //!
 //! A span is an offset into the file of the agent whose body raised the
 //! error (`InterpError::agent`). An agent from an imported module has that
-//! module's spans, which `IrFile::agent_sources` names, so an error there
+//! module's spans, which `IrFile::agent_module` names, so an error there
 //! is shown in the module, never at a wrong line of the root file.
 
 use std::path::Path;
@@ -24,17 +24,12 @@ pub fn render_run_error(error: &InterpError, root: &Path, ir: &IrFile) -> String
     // The text the program was compiled from, as a built program shows it:
     // a file edited since the run started is not shown in its place.
     if ir.sources.is_some() {
-        return match ir.place_of(error.agent.as_deref(), error.span) {
+        return match ir.place_of(error.agent, error.span) {
             Some(place) => format!("{message}{place}"),
             None => message,
         };
     }
-    let file = error
-        .agent
-        .as_ref()
-        .and_then(|agent| ir.agent_sources.get(agent))
-        .map(|path| path.as_path())
-        .unwrap_or(root);
+    let file = error.agent.and_then(|agent| ir.agent_module(agent)).unwrap_or(root);
     let Ok(source) = std::fs::read_to_string(file) else {
         return message;
     };
@@ -63,7 +58,7 @@ mod tests {
         std::fs::write(&root, source).unwrap();
         let start = source.find("summarize").unwrap();
         let mut error = InterpError::new(InterpErrorKind::Other("no recorded answer".into()), Span::new(start, start + 18));
-        error.agent = Some("main".into());
+        error.agent = Some(corvid_resolve::DefId(0));
         let shown = render_run_error(&error, &root, &ir());
         assert!(shown.starts_with("error: no recorded answer\n"), "{shown}");
         assert!(shown.contains(&format!("{}:2:15", root.display())), "{shown}");
@@ -80,14 +75,21 @@ mod tests {
         let module = dir.path().join("helpers.cor");
         std::fs::write(&root, "import \"./helpers\" use boom\n\nagent main() -> Int:\n    return boom()\n").unwrap();
         std::fs::write(&module, "public agent boom() -> Int:\n    return 1 / 0\n").unwrap();
+        // The module's `boom` and an agent of the same name in the root
+        // file: the error names the module's by its id.
+        let (boom, root_boom) = (corvid_resolve::DefId(7), corvid_resolve::DefId(3));
         let mut ir = ir();
-        ir.agent_sources.insert("boom".into(), module.clone());
+        ir.agent_modules.insert(boom, module.clone());
         let at = "public agent boom() -> Int:\n    return ".len();
         let mut error = InterpError::new(InterpErrorKind::Other("division by zero".into()), Span::new(at, at + 5));
-        error.agent = Some("boom".into());
+        error.agent = Some(boom);
         let shown = render_run_error(&error, &root, &ir);
         assert!(shown.contains(&format!("{}:2:12", module.display())), "{shown}");
         assert!(shown.contains("return 1 / 0"), "{shown}");
+        // The same span in the root file's agent is read in the root file.
+        error.agent = Some(root_boom);
+        let shown = render_run_error(&error, &root, &ir);
+        assert!(shown.contains(&format!("{}:3:11", root.display())), "{shown}");
     }
 
     #[test]

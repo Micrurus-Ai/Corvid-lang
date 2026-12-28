@@ -6,6 +6,8 @@
 //! See `ARCHITECTURE.md` §4.
 
 mod counted_range;
+mod agent_files;
+pub use agent_files::AgentFile;
 mod entry_agent;
 pub use entry_agent::StartedBy;
 pub use counted_range::counted_range;
@@ -78,6 +80,9 @@ mod tests {
 
     #[path = "lower_replay.rs"]
     mod lower_replay;
+
+    #[path = "agent_files.rs"]
+    mod agent_files;
 
     #[path = "lower_imports.rs"]
     mod lower_imports;

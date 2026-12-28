@@ -363,18 +363,11 @@ fn parse_args_for_entry_agent(
     if args.is_empty() {
         return Ok(Vec::new());
     }
-    let chosen = if ir.agents.len() == 1 {
-        &ir.agents[0]
-    } else if let Some(main) = ir.agents.iter().find(|a| a.name == "main") {
-        main
-    } else {
-        anyhow::bail!(
-            "cannot pick an entry agent to receive {} CLI argument(s): \
-             this file declares multiple agents and none of them is named \
-             `main`. Use a runner that calls `run_with_runtime` with an \
-             explicit agent name.",
-            args.len()
-        );
+    // The one rule for the agent a program starts with
+    // (`IrFile::entry_agent`), so the arguments are read for the agent
+    // that is run.
+    let Some(chosen) = ir.entry_agent() else {
+        anyhow::bail!("{}", ir.no_entry_agent_sentence(None, corvid_ir::StartedBy::Run).unwrap_or_default());
     };
     // The words native code says too (`corvid_runtime::command_line_arguments`).
     if args.len() != chosen.params.len() {
@@ -634,14 +627,8 @@ fn run_entry_with_runtime(path: &Path, ir: &IrFile, args: &[String], rt: Runtime
     match result {
         Ok(corvid_vm::Value::Nothing) => Ok(0),
         Ok(value) => {
-            // The entry agent `run_ir_with_runtime` ran: the only agent,
-            // or `main`.
-            let entry = if ir.agents.len() == 1 {
-                ir.agents.first()
-            } else {
-                ir.agents.iter().find(|agent| agent.name == "main")
-            };
-            match entry {
+            // The entry agent `run_ir_with_runtime` ran.
+            match ir.entry_agent() {
                 Some(agent) => println!("{}", corvid_vm::printed_result(ir, agent, &value)),
                 None => println!("{value}"),
             }

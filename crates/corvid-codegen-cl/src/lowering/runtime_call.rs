@@ -156,9 +156,8 @@ pub(super) fn emit_call_place(
     runtime: &RuntimeFuncs,
     span: Span,
 ) -> Result<(ClValue, ClValue), CodegenError> {
-    let agent = runtime.current_agent.borrow().clone();
-    let place = runtime.sources.as_ref().filter(|_| !agent.starts_with("__corvid_")).and_then(|sources| {
-        sources.place_of(runtime.agent_sources.get(&agent).map(|path| path.as_path()), span)
+    let place = runtime.sources.as_ref().zip(runtime.current_agent.get()).and_then(|(sources, agent)| {
+        sources.place_of(runtime.agent_modules.get(&agent).map(|path| path.as_path()), span)
     });
     let Some(place) = place else {
         let null = builder.ins().iconst(I64, 0);

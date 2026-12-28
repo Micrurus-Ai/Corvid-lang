@@ -105,7 +105,7 @@ impl IrFile {
     /// The name a job gives `agent`: its own name for an agent of the root
     /// file, `<module>.<name>` for one of an imported module.
     pub fn job_name(&self, agent: &IrAgent) -> String {
-        self.job_name_in(self.agent_modules.get(&agent.id).map(|path| path.as_path()), &agent.name)
+        self.job_name_in(self.agent_module(agent.id), &agent.name)
     }
 
     /// The name a job gives the agent `name` of `module`, or of the root

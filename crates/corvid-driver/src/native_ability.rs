@@ -473,17 +473,20 @@ struct RefusalPlace {
 impl NativeRefusal {
     /// Where the refusal is written, given `source`, the program's own
     /// file. A span is an offset into the file of the agent that holds it:
-    /// an imported module's agent is in the module the IR records for it
-    /// (`IrFile::agent_sources`), any other agent in the program's file. A
-    /// refusal held by no agent is placed only in a program of one file,
-    /// since its span could belong to any of them.
+    /// an imported module's agent is in the module the IR records for it,
+    /// any other agent in the program's file. A refusal names its agent
+    /// and does not hold it, so when agents in more than one file share
+    /// the name (`IrFile::file_of_agents_named`) no place is given, never
+    /// a wrong one. A refusal held by no agent is placed only in a program
+    /// of one file, since its span could belong to any of them.
     pub fn location(&self, ir: &IrFile, source: &str) -> Option<RefusalLocation> {
         let span = self.span.filter(|span| span.start < span.end)?;
-        let in_module = |module: &std::path::PathBuf| Some((Some(module.clone()), std::fs::read_to_string(module).ok()?));
+        let in_module = |module: &std::path::Path| Some((Some(module.to_path_buf()), std::fs::read_to_string(module).ok()?));
         let (module, source) = match (self.written_agent(ir), &self.declaration) {
-            (Some(agent), _) => match ir.agent_sources.get(agent) {
-                Some(module) => in_module(module)?,
-                None => (None, source.to_string()),
+            (Some(agent), _) => match ir.file_of_agents_named(agent) {
+                corvid_ir::AgentFile::Module(module) => in_module(module)?,
+                corvid_ir::AgentFile::Root => (None, source.to_string()),
+                corvid_ir::AgentFile::Shared => return None,
             },
             // A declaration's file is recorded by name; a name declared in
             // more than one file gives no place.
@@ -2463,7 +2466,6 @@ agent main() -> String:
         let ir = IrFile {
             root_dir: None,
             source_path: None,
-            agent_sources: Default::default(),
             agent_modules: Default::default(),
             declaration_sources: Default::default(),
             line_starts: Default::default(),
