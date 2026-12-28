@@ -14,7 +14,7 @@
 use super::*;
 
 /// The exported name the runtime looks up in the library it runs in.
-pub(super) const LIBRARY_DECLARE_SYMBOL: &str = "corvid_library_declare";
+pub(crate) const LIBRARY_DECLARE_SYMBOL: &str = "corvid_library_declare";
 
 /// Declare `corvid_library_declare() -> ()`.
 pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<FuncId, CodegenError> {

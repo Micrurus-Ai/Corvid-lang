@@ -176,11 +176,40 @@ fn exported_symbols(ir: &IrFile, has_attestation: bool) -> Vec<String> {
             // CString::from_raw); host malloc only matches on
             // linux-gnu.
             "corvid_alloc_result",
+            // What the library declares (its models, `traces:` block,
+            // tables, Python calls and what it was built for), which its
+            // runtime looks up in the library it runs in before it starts.
+            // MSVC exports only what is named, so without this a Windows
+            // library started with none of them.
+            crate::lowering::LIBRARY_DECLARE_SYMBOL,
         ]
         .into_iter()
         .map(str::to_string),
     );
     exports
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_library_exports_what_its_runtime_looks_up_before_it_starts() {
+        let source = "agent answer() -> Int:\n    return 1\n";
+        let tokens = corvid_syntax::lex(source).expect("lex");
+        let (file, errors) = corvid_syntax::parse_file(&tokens);
+        assert!(errors.is_empty(), "{errors:?}");
+        let resolved = corvid_resolve::resolve(&file);
+        let checked = corvid_types::typecheck(&file, &resolved);
+        assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+        let ir = corvid_ir::lower(&file, &resolved, &checked);
+        let exports = exported_symbols(&ir, false);
+        assert!(
+            exports.iter().any(|symbol| symbol == crate::lowering::LIBRARY_DECLARE_SYMBOL),
+            "a library must export `{}`, or a Windows library starts without its declarations: {exports:?}",
+            crate::lowering::LIBRARY_DECLARE_SYMBOL,
+        );
+    }
 }
 
 fn link_shared_library(
