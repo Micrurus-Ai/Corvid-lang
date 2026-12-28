@@ -11,7 +11,7 @@ Readiness 728, found by Desktop with 651 (#1504): the check before a build passe
 ## Decisions
 
 - A pattern that binds a name inside `Some(...)` on a grounded `Option`, such as `Some(Some(title))`, stays refused. Its name would need the holder's sources given to a value taken out of a nested pattern, which is the GO-1b work still open in `docs/proposals/native-grounded-option.md`. Its line there now says what is built.
-- The program in Desktop's test of `corvid run`'s fallback (`corvid_run_says_its_engine_and_falls_back.rs`, #1504) is this one. That test says to swap in another disagreement when this is fixed; that is done with this change if #1504 is on `main` first.
+- The program in Desktop's test of `corvid run`'s fallback (`corvid_run_says_its_engine_and_falls_back.rs`, #1504) was this one. No other program is known on which the check passes and code generation refuses, so the two cases that needed one are removed, as that test said to do, with Desktop's agreement. The fallback's words stay held by `run_engine`'s unit tests, and the evidence on what works today points at them.
 
 ## Tested
 
