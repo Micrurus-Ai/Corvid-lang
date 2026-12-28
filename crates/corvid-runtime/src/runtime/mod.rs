@@ -268,6 +268,9 @@ pub struct DurableJobContext {
     /// The job's journaled call results, read once per attempt (batch
     /// requests BR-1): label to recorded result.
     journal: std::sync::Arc<std::sync::Mutex<Option<std::collections::HashMap<String, serde_json::Value>>>>,
+    /// The job's recorded table writes, read once per attempt from each
+    /// database it writes to (`crate::tables::job_record`).
+    pub(crate) table_records: crate::tables::JobTableRecords,
 }
 
 impl DurableJobContext {
@@ -418,6 +421,7 @@ impl Runtime {
             job_id: job_id.into(),
             conversation_counts: Default::default(),
             journal: Default::default(),
+            table_records: Default::default(),
         });
         clone
     }

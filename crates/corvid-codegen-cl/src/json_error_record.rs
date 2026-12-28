@@ -31,7 +31,7 @@ pub fn json_error_record() -> IrType {
 /// Replace `JsonError` anywhere inside `ty`; report whether it occurred.
 fn rewrite(ty: &mut Type) -> bool {
     match ty {
-        // A `Refused` is not built for native code yet, and is left as it is.
+        // A `Refused` is rewritten by `refused_record`.
         Type::Tensor { .. } | Type::Segment | Type::ModelOutputs(_) | Type::Embedding(_) | Type::Refused => false,
         Type::JsonError => {
             *ty = Type::Struct(JSON_ERROR_TYPE_ID);

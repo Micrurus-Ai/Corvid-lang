@@ -1543,9 +1543,8 @@ A column's rule can be asked before a row is built:
 `Shelf.title.check(text)` is `Ok(text)` or a `Refused` naming the field,
 the rule and the sentence for a person, and an action that returns the
 refusal answers its caller `400` in the shape a refused input has. It
-runs on the interpreter and `corvid serve`; a native build refuses it by
-name until it is built there
-([field rules](./field-rules.md#ask-a-rule-before-storing)).
+runs alike on the interpreter, `corvid serve`, a native build and a
+built server ([field rules](./field-rules.md#ask-a-rule-before-storing)).
 
 Try it: `corvid tour --topic tables`. Reference: [Tables](./tables.md).
 
