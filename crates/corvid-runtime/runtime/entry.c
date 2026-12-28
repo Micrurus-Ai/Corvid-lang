@@ -21,6 +21,11 @@
 #include <string.h>
 #include <time.h>
 
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 extern long long corvid_alloc_count;
 extern long long corvid_release_count;
 extern long long corvid_retain_call_count;
@@ -134,6 +139,17 @@ extern int corvid_stack_maps_dump_requested;
  * inspect what codegen emitted.
  */
 void corvid_init(void) {
+#ifdef _WIN32
+    /* A program's output is the bytes it wrote, the same on every
+     * platform and on both engines. On Windows the C library opens
+     * standard output and standard error in text mode, which writes
+     * every "\n" as "\r\n", those inside the program's own text too;
+     * the interpreter, and the Rust half of this runtime, write "\n".
+     * Binary mode writes what was given. Nothing has been written yet:
+     * this is the first call of the generated main. */
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
     atexit(corvid_on_exit);
     /* Dump-on-start if requested. The flag is a simple
      * int (not a getenv call here) so stack_maps.o doesn't need

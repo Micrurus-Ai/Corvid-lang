@@ -80,6 +80,7 @@ const CALLER: &str = r#"
 from models import Conflict, CorvidClient, Err, Filter, Line, Order, Shipment
 
 client = CorvidClient("http://127.0.0.1:8080")
+granted = CorvidClient("http://127.0.0.1:8080", grant="cdg_example")
 line = Line(sku="a", quantity=1, note=None)
 order = Order(
     id=1, lines=[line], tags={"x": 1}, codes={1: "one"},

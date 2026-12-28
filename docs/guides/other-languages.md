@@ -25,7 +25,7 @@ agent main() -> Int:
 
 Write a path, such as `"./python/crunch"`, for a Python file of your own. Corvid checks what Python returns against the type you declared. Declare `Result<T, String>` for a function that can fail, and its exception is an `Err`. [Calling Python](ffi-python.md) has the rest.
 
-This runs under `corvid run` and `corvid serve`. A built program refuses it for now, and says so.
+This runs under `corvid run` and `corvid serve`, and in a built program or built server, with the same answers. A build asks which Python to open: `corvid.toml` says so under `[python]`, and the build names the line to write when it is missing.
 
 ## Call an outside tool
 
@@ -45,7 +45,24 @@ corvid generate sdk --language python --out clients
 
 This writes `clients/models.py`, with a class for each type and a method for each action. It needs nothing but Python. mypy and pyright can check the code that uses it.
 
-The script acts as a signed-in person, with their session and CSRF token. It cannot use a grant yet, so it can do everything that person can.
+Give the script a grant, so it can call only the actions a person chose, until the grant ends or they revoke it:
+
+```python
+import os
+from models import CorvidClient
+
+client = CorvidClient("https://app.example", grant=os.environ["APP_GRANT"])
+```
+
+A signed-in person makes the grant with [`POST /__delegations`](auth.md#an-assistant-acting-for-a-person), for actions offered to assistants. The same rules hold as for an assistant:
+
+- An action the grant names at `allow` runs, if its own line says `assistants: allow` too.
+- An action at `confirm` is refused with `403`, because it waits for the person and this client cannot wait for them yet. An assistant can ask for it at `/mcp`.
+- Any other action is refused.
+
+A grant covers actions, not routes: the client calls a route as someone who is not signed in. It sends the token only to an `https://` address, or to your own computer.
+
+With `session=` and `csrf=` in place of `grant=`, the script acts as a signed-in person and can do everything they can.
 
 ## Use your app from TypeScript
 

@@ -498,8 +498,9 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
         .unwrap_or_else(|error| stop(format!("internal compiler error: the route runner's table does not read: {error}")));
     // The private directory a server that keeps nothing asks for at start.
     super::private_dir_exports::make_when_asked();
-    // The runner the server keeps to hold its start while it runs.
-    super::server_start_exports::hold_when_asked();
+    // A job of the server's start: end the calls of ended starts, or of
+    // its own as it stops.
+    super::server_start_exports::run_when_asked();
     // The server asked, once at start, whether this machine has what the
     // program's Python calls need. The runtime checked as it was built and
     // stopped this run, naming what is missing, if it does not.
@@ -735,10 +736,8 @@ fn check_dev_sign_in(table: &RouteTable) -> ! {
     }
     if table.identity.as_ref().and_then(|identity| identity.declaration.as_ref()).is_some() {
         let ctx = sign_in_context(table).unwrap_or_else(|reason| stop(reason));
-        // A server that keeps nothing removes its directory when it stops,
-        // so what the page makes ends with it, as if kept in memory.
-        let store = ctx.dev_sign_in.as_ref().and_then(|dev| dev.store.clone()).filter(|_| !crate::data_dir::keeps_nothing());
-        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), store.as_deref()));
+        let kept = ctx.dev_sign_in.as_ref().and_then(|dev| dev.kept_after_stop());
+        println!("{}", crate::sign_in::dev::warning(&env("CORVID_DEV_SIGN_IN_BOUND").unwrap_or(listen), kept));
     }
     super::process_end::end_process(0)
 }
