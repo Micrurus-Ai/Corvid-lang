@@ -11,7 +11,7 @@
 /// there, since it may already have done what it does.
 mod python_host {
     use std::io::BufRead;
-    use std::process::{Child, ChildStdin, Stdio};
+    use std::process::{Child, ChildStdin, Command, Stdio};
     use std::sync::Mutex;
 
     const HOST_ENV: &str = __HOST_ENV__;
@@ -41,7 +41,7 @@ mod python_host {
     /// Start a host, the first (`None`) or again where the first listened,
     /// with its token, and read where it listens.
     fn spawn(again: Option<(&str, &str)>) -> Result<(Child, String, String), String> {
-        let mut command = super::handler_command().map_err(|error| format!("this server cannot start: its Python host did not start: {error}"))?;
+        let mut command = Command::new(super::HANDLER);
         command.env(HOST_ENV, "serve").env_remove(ADDRESS_ENV).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         match again {
             Some((port, token)) => command.env(PORT_ENV, port).env(TOKEN_ENV, token),

@@ -15,7 +15,7 @@
 mod server_start {
     use crate::live_process::LiveProcess;
     use std::path::Path;
-    use std::process::Stdio;
+    use std::process::{Command, Stdio};
     use std::sync::Mutex;
 
     const SERVER_START_ENV: &str = __SERVER_START_ENV__;
@@ -37,12 +37,12 @@ mod server_start {
         let start = LiveProcess::open_with(&Path::new(&dir).join(STARTS_DIR), draw).map_err(|error| format!("this server cannot record its start: {error}"))?;
         std::env::set_var(SERVER_START_ENV, start.name());
         *HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(start);
-        let ended = super::handler_command().and_then(|mut command| command
+        let ended = Command::new(super::HANDLER)
             .env(END_ENDED_ENV, "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .output())
+            .output()
             .map_err(|error| format!("this server cannot start: the runner that ends the calls of servers that have ended did not start: {error}"))?;
         let said = String::from_utf8_lossy(&ended.stderr);
         if !ended.status.success() {
@@ -63,7 +63,7 @@ mod server_start {
         let Some(start) = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() else {
             return;
         };
-        let _ = super::handler_command().and_then(|mut command| command.env(END_OWN_ENV, "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).status());
+        let _ = Command::new(super::HANDLER).env(END_OWN_ENV, "1").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).status();
         drop(start);
     }
 

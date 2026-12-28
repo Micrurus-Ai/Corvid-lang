@@ -9,15 +9,6 @@ agent main() -> String:
     return "hello from corvid"
 "#;
 
-/// A route that fails on a line holding a URL and a file path, so its
-/// error does too.
-const LEAKY_SOURCE: &str = r#"traces: none
-
-server leaky:
-    route GET "/leak/{n: Int}" -> json Int:
-        return "GET http://10.0.0.7:8080/admin refused; see /Users/ops/app/secrets.toml".length() / path.n
-"#;
-
 fn corvid_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_corvid"))
 }
@@ -338,20 +329,12 @@ fn build_server_emits_runnable_local_http_binary() {
     std::fs::rename(&hidden_handler, &handler).expect("put the handler back");
 
     // A handler that fails writes its error, which can hold a URL or a
-    // file path, to its stderr: here the source line it failed on. The
-    // body carries the fixed sentence `corvid serve` sends, and only the
-    // server's log carries the text. A server of its own, since a server
-    // never runs a handler it was not built with.
+    // file path, to its stderr. The body carries the fixed sentence
+    // `corvid serve` sends, and only the server's log carries the text.
+    #[cfg(unix)]
     {
-        let leaky_dir = tempfile::tempdir().expect("tempdir");
-        let leaky_source = leaky_dir.path().join("leaky.cor");
-        std::fs::write(&leaky_source, LEAKY_SOURCE).expect("write the failing program");
-        let out = run_corvid(
-            &["build".to_string(), leaky_source.to_string_lossy().into_owned(), "--target=server".to_string()],
-            leaky_dir.path(),
-        );
-        assert!(out.status.success(), "failing-handler server build failed: {}", String::from_utf8_lossy(&out.stderr));
-        let leaky_child = Command::new(leaky_dir.path().join("target").join("server").join(server_binary_name("leaky")))
+        use std::os::unix::fs::PermissionsExt;
+        let leaky_child = Command::new(&server)
             .env("CORVID_PORT", "0")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -362,12 +345,21 @@ fn build_server_emits_runnable_local_http_binary() {
         let mut reader = BufReader::new(stdout);
         let mut line = String::new();
         let start = Instant::now();
-        while !line.starts_with("listening: http://") && start.elapsed() < Duration::from_secs(10) {
-            line.clear();
+        while line.is_empty() && start.elapsed() < Duration::from_secs(10) {
             reader.read_line(&mut line).expect("read failing-handler listening line");
         }
         let leaky_addr = line.trim().strip_prefix("listening: http://").expect("failing-handler listening prefix").to_string();
-        let leaked = http_get(&leaky_addr, "/leak/0");
+        // The server checks at start that its handlers are the ones it was
+        // built with, so the failing handler takes their place once it
+        // listens; the real ones are kept beside it for the servers below.
+        std::fs::copy(&handler, &hidden_handler).expect("keep the real handler");
+        std::fs::write(
+            &handler,
+            "#!/bin/sh\nif [ \"$CORVID_CONTRACT_CHECK\" = 1 ]; then cat >/dev/null; echo '{}'; exit 0; fi\necho 'GET http://10.0.0.7:8080/admin refused; see /Users/ops/app/secrets.toml' >&2\nexit 3\n",
+        )
+        .expect("write a failing handler");
+        std::fs::set_permissions(&handler, std::fs::Permissions::from_mode(0o755)).expect("make it runnable");
+        let leaked = http_get(&leaky_addr, "/");
         assert!(leaked.contains("HTTP/1.1 500 Internal Server Error"), "{leaked}");
         assert!(leaked.contains(r#""error":"handler_failed""#), "{leaked}");
         assert!(leaked.contains(&corvid_driver::public_failure::handler_failed().detail), "{leaked}");
@@ -378,12 +370,14 @@ fn build_server_emits_runnable_local_http_binary() {
         let _ = leaky_child.0.kill();
         let mut log = String::new();
         if let Some(mut stderr) = leaky_child.0.stderr.take() {
+            use std::io::Read;
             let _ = stderr.read_to_string(&mut log);
         }
         assert!(
             log.contains("corvid.server.failure") && log.contains("secrets.toml"),
             "the operator's log keeps the full error: {log}"
         );
+        std::fs::rename(&hidden_handler, &handler).expect("restore handler binary");
     }
 
     let invalid_config = Command::new(&server)

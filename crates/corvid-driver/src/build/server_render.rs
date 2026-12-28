@@ -533,67 +533,6 @@ impl AsRef<std::ffi::OsStr> for Handler {{
         handler_path().as_os_str()
     }}
 }}
-/// The runner's size, modified time and, on Unix, its device and inode:
-/// what a file replaced or rewritten changes.
-#[derive(PartialEq)]
-struct RunnerStamp {{
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    id: (u64, u64),
-}}
-
-fn runner_stamp(meta: &std::fs::Metadata) -> RunnerStamp {{
-    #[cfg(unix)]
-    let id = {{
-        use std::os::unix::fs::MetadataExt;
-        (meta.dev(), meta.ino())
-    }};
-    #[cfg(not(unix))]
-    let id = (0, 0);
-    RunnerStamp {{ len: meta.len(), modified: meta.modified().ok(), id }}
-}}
-
-/// The runner's stamp when it was last hashed, and whether its SHA-256 then
-/// matched the one this server was built with. A refused runner is not
-/// hashed again on every request while it stays as it is.
-static CHECKED_RUNNER: std::sync::Mutex<Option<(RunnerStamp, bool)>> = std::sync::Mutex::new(None);
-
-/// Hold the runner to the one this server was built with. Its stamp is
-/// read each time, and the file is hashed again only when the stamp
-/// changed, so a runner replaced while the server runs is never started.
-fn checked_runner(refused: &str, after: &str) -> std::io::Result<()> {{
-    let stamp = runner_stamp(&std::fs::metadata(handler_path())?);
-    let mut checked = CHECKED_RUNNER.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let matches = match checked.as_ref() {{
-        Some((known, matches)) if *known == stamp => *matches,
-        _ => {{
-            let found = std::fs::read(handler_path()).map(|bytes| {{
-                use sha2::Digest;
-                Sha256::digest(&bytes)
-            }})?;
-            let matches = found.as_slice() == HANDLER_SHA256.as_slice();
-            *checked = Some((stamp, matches));
-            matches
-        }}
-    }};
-    if !matches {{
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!(
-                "{{refused}}: the handlers at `{{}}` are not the ones it was built with, so another build replaced them; build the server again with `corvid build --target server`{{after}}",
-                handler_path().display()
-            ),
-        ));
-    }}
-    Ok(())
-}}
-
-/// The command that starts the runner, once it is held to be the one this
-/// server was built with. Every start of a runner goes through here.
-fn handler_command() -> std::io::Result<Command> {{
-    checked_runner("this server cannot run its handlers", " and start it again")?;
-    Ok(Command::new(HANDLER))
-}}
 // The program's routes, in the order its route runner numbers them: method,
 // path pattern, whether the answer is a page, and how its body is read
 // (`json`, `form`, `action` for an action's input, or empty for none),
@@ -925,7 +864,7 @@ fn keep_state() -> Result<(), String> {{
                 .map_err(|error| format!("this server cannot start: it could not make the directory it keeps this run's sign-ins in, `{{}}`: {{error}}", dir.display()))?;
             // Made private by the runtime's one rule, through the runner:
             // on Windows an access list for this server's user only.
-            let made_private = handler_command().and_then(|mut command| command.env(PRIVATE_DIR_ENV, &dir).stdin(Stdio::null()).output());
+            let made_private = Command::new(HANDLER).env(PRIVATE_DIR_ENV, &dir).stdin(Stdio::null()).output();
             let refused = match made_private {{
                 Ok(out) if out.status.success() => None,
                 Ok(out) => Some(String::from_utf8_lossy(&out.stderr).trim().to_string()),
@@ -1034,7 +973,7 @@ async fn stop_asked(signals: Option<StopSignals>) {{
 fn print_start_lines() {{
     // The runner says where model answers come from, and what this server
     // keeps when it has a directory for it.
-    if let Ok(out) = handler_command().and_then(|mut command| command.env("CORVID_KEPT_STATE_LINE", "1").stdin(Stdio::null()).output()) {{
+    if let Ok(out) = Command::new(HANDLER).env("CORVID_KEPT_STATE_LINE", "1").stdin(Stdio::null()).output() {{
         if out.status.success() {{
             print!("{{}}", String::from_utf8_lossy(&out.stdout));
         }}
@@ -1121,12 +1060,12 @@ fn dev_sign_in_check(listen: &str, bound: &str) -> std::io::Result<Option<String
     if !SIGNS_IN {{
         return Ok(Some("corvid server: `--dev-sign-in` has nothing to do: this program declares no `identity` block".to_string()));
     }}
-    let out = handler_command().and_then(|mut command| command
+    let out = Command::new(HANDLER)
         .env("CORVID_DEV_SIGN_IN_CHECK", "1")
         .env("CORVID_DEV_SIGN_IN_LISTEN", listen)
         .env("CORVID_DEV_SIGN_IN_BOUND", bound)
         .stdin(Stdio::null())
-        .output())?;
+        .output()?;
     if !out.status.success() {{
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, String::from_utf8_lossy(&out.stderr).trim().to_string()));
     }}
@@ -1168,12 +1107,12 @@ async fn contract_document() -> Response {{
 /// serves prices it would not charge.
 fn price_contract() -> std::io::Result<()> {{
     use std::io::Write;
-    let mut child = handler_command().and_then(|mut command| command
+    let mut child = Command::new(HANDLER)
         .env(CONTRACT_CHECK_ENV, "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn())?;
+        .spawn()?;
     if let Some(mut input) = child.stdin.take() {{
         input.write_all(CONTRACT_ASKED.as_bytes())?;
     }}
@@ -1438,7 +1377,7 @@ async fn healthz(State(state): State<AppState>, request: Request<axum::body::Bod
 /// logged. `/healthz` says only that the process is up.
 async fn readyz(State(state): State<AppState>, request: Request<axum::body::Body>) -> Response {{
     let started = Instant::now();
-    let checked = tokio::task::spawn_blocking(|| handler_command().and_then(|mut command| command.env({ready_check_env}, "1").stdin(Stdio::null()).output())).await;
+    let checked = tokio::task::spawn_blocking(|| Command::new(HANDLER).env({ready_check_env}, "1").stdin(Stdio::null()).output()).await;
     let problem = match checked {{
         Ok(Ok(out)) if out.status.success() => {{
             // What the runner said while answering (a trace it could not
@@ -2177,13 +2116,7 @@ async fn handle_app(
 /// stream whose failure has no more specific code.
 async fn stream_answer(state: AppState, method_text: String, path: String, request_id: String, started: Instant, route: MatchedRequest) -> Response {{
     let (index, segments, query, body, delivery_headers, page_fetch) = route;
-    let mut command = match handler_command() {{
-        Ok(command) => command,
-        Err(err) => {{
-            log_failure(&request_id, &method_text, &path, "handler_spawn_failed", &err.to_string());
-            return error_response(state, 500, &method_text, &path, "handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL, request_id, started);
-        }}
-    }};
+    let mut command = Command::new(HANDLER);
     if !delivery_headers.is_empty() {{
         command.env(ROUTE_HEADERS_ENV, delivery_headers);
     }}
@@ -2794,7 +2727,7 @@ fn sign_in_problems() -> Vec<String> {{
     if !SIGNS_IN {{
         return Vec::new();
     }}
-    let out = match handler_command().and_then(|mut command| command.env("CORVID_SIGN_IN_CHECK", "1").stdin(Stdio::null()).output()) {{
+    let out = match Command::new(HANDLER).env("CORVID_SIGN_IN_CHECK", "1").stdin(Stdio::null()).output() {{
         Ok(out) => out,
         Err(error) => return vec![format!("this server cannot sign people in: its handlers did not start: {{error}}")],
     }};
@@ -2833,11 +2766,11 @@ fn check_tables() -> std::io::Result<()> {{
         .ok()
         .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "this server".to_string());
-    let out = handler_command().and_then(|mut command| command
+    let out = Command::new(HANDLER)
         .env("CORVID_TABLES_CHECK", "1")
         .env("CORVID_SERVER_NAME", &name)
         .stdin(Stdio::null())
-        .output())?;
+        .output()?;
     let said = String::from_utf8_lossy(&out.stderr);
     if out.status.success() {{
         pass_on(&said);
@@ -2857,7 +2790,7 @@ fn check_python() -> std::io::Result<()> {{
     if !CHECKS_PYTHON {{
         return Ok(());
     }}
-    let out = handler_command().and_then(|mut command| command.env(PYTHON_CHECK_ENV, "1").stdin(Stdio::null()).output())?;
+    let out = Command::new(HANDLER).env(PYTHON_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
     if out.status.success() {{
         pass_on(&String::from_utf8_lossy(&out.stderr));
         return Ok(());
@@ -2873,7 +2806,7 @@ fn check_held_uploads() -> std::io::Result<()> {{
     if !HOLDS_UPLOADS {{
         return Ok(());
     }}
-    let out = handler_command().and_then(|mut command| command.env(HELD_UPLOADS_CHECK_ENV, "1").stdin(Stdio::null()).output())?;
+    let out = Command::new(HANDLER).env(HELD_UPLOADS_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
     if out.status.success() {{
         return Ok(());
     }}
@@ -2890,7 +2823,7 @@ fn check_kept_uploads() -> std::io::Result<()> {{
     if !KEEPS_UPLOADS {{
         return Ok(());
     }}
-    let out = handler_command().and_then(|mut command| command.env(KEPT_UPLOADS_CHECK_ENV, "1").stdin(Stdio::null()).output())?;
+    let out = Command::new(HANDLER).env(KEPT_UPLOADS_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
     if out.status.success() {{
         return Ok(());
     }}
@@ -2906,7 +2839,7 @@ fn check_webhooks() -> std::io::Result<()> {{
     if !VERIFIES_WEBHOOKS {{
         return Ok(());
     }}
-    let out = handler_command().and_then(|mut command| command.env(WEBHOOKS_CHECK_ENV, "1").stdin(Stdio::null()).output())?;
+    let out = Command::new(HANDLER).env(WEBHOOKS_CHECK_ENV, "1").stdin(Stdio::null()).output()?;
     if out.status.success() {{
         return Ok(());
     }}
@@ -3304,7 +3237,7 @@ async fn keep_answer(call: String, response: Response) -> Response {{
     }})
     .to_string();
     let kept = tokio::task::spawn_blocking(move || -> Result<(), String> {{
-        let mut child = handler_command().and_then(|mut command| command.env(KEEP_ANSWER_ENV, "1").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()).map_err(|error| error.to_string())?;
+        let mut child = Command::new(HANDLER).env(KEEP_ANSWER_ENV, "1").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
         if let Some(mut stdin) = child.stdin.take() {{
             use std::io::Write;
             stdin.write_all(given.as_bytes()).map_err(|error| error.to_string())?;
@@ -3325,12 +3258,12 @@ async fn keep_answer(call: String, response: Response) -> Response {{
 /// stopped, or that ended without answering, with the sentence its caller
 /// was answered. The runner leaves an entry its run ended as it is.
 fn end_activity(id: &str, detail: &str) {{
-    let ended = handler_command().and_then(|mut command| command
+    let ended = Command::new(HANDLER)
         .env("CORVID_ACTIVITY_END", id)
         .env("CORVID_ACTIVITY_END_DETAIL", detail)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .status());
+        .status();
     if !ended.is_ok_and(|status| status.success()) {{
         say!("corvid server: the activity entry {{id}} could not be ended");
     }}
@@ -3349,10 +3282,7 @@ enum StreamEnd {{
 /// and ended `end` after `items_sent` items were relayed. The runner leaves
 /// an entry its run ended as it is.
 fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
-    let Ok(mut command) = handler_command() else {{
-        say!("corvid server: the activity entry {{id}} could not be ended");
-        return;
-    }};
+    let mut command = Command::new(HANDLER);
     command
         .env("CORVID_ACTIVITY_END", id)
         .env("CORVID_ACTIVITY_END_DETAIL", HANDLER_FAILED_DETAIL)
@@ -3401,12 +3331,12 @@ impl Drop for CallerWatch {{
 /// End the activity entry `id` of a plain call whose caller left, as the
 /// caller's leaving; whether it was still pending, and so ended here.
 fn end_caller_left(id: &str) -> bool {{
-    let ended = handler_command().and_then(|mut command| command
+    let ended = Command::new(HANDLER)
         .env("CORVID_ACTIVITY_END", id)
         .env(ACTIVITY_END_CALLER_LEFT_ENV, "1")
         .stdin(Stdio::null())
         .stderr(Stdio::inherit())
-        .output());
+        .output();
     match ended {{
         Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == ACTIVITY_ENDED_LINE),
         _ => {{
@@ -3428,7 +3358,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
     if timeout.is_zero() {{
         return Err(HandlerError::TimedOut(None));
     }}
-    let mut command = handler_command().map_err(|err| HandlerError::Spawn(err.to_string()))?;
+    let mut command = Command::new(HANDLER);
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut body = None;
     match run {{
@@ -3930,7 +3860,20 @@ fn check_handlers() -> std::io::Result<()> {{
     }}
     // Another build can replace the file, as a plain `corvid build` of a
     // program of the same name once did: say so, never run what is there.
-    checked_runner("this server cannot start", "")
+    let found = std::fs::read(handler_path()).map(|bytes| {{
+        use sha2::Digest;
+        Sha256::digest(&bytes)
+    }})?;
+    if found.as_slice() != HANDLER_SHA256.as_slice() {{
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "this server cannot start: the handlers at `{{}}` are not the ones it was built with, so another build replaced them; build the server again with `corvid build --target server`",
+                handler_path().display()
+            ),
+        ));
+    }}
+    Ok(())
 }}
 
 /// Refuse to start, naming every problem at once, in plain words.

@@ -17,7 +17,7 @@
 #[allow(dead_code)]
 mod runs {
     use super::{
-        complete, failure_body, refusal_status, AppState, HandlerError, HandlerOutput, SignInEnvelope, SignInEnvelopeBody, ANSWER_EXIT, handler_command, HANDLER_FAILED_DETAIL,
+        complete, failure_body, refusal_status, AppState, HandlerError, HandlerOutput, SignInEnvelope, SignInEnvelopeBody, ANSWER_EXIT, HANDLER, HANDLER_FAILED_DETAIL,
         HANDLER_NOT_STARTED_DETAIL, ROUTES,
     };
     use axum::extract::{Path, State};
@@ -25,7 +25,7 @@ mod runs {
     use axum::response::Response;
     use std::collections::HashMap;
     use std::io::Write;
-    use std::process::Stdio;
+    use std::process::{Command, Stdio};
     use std::sync::{Arc, Mutex, OnceLock};
     use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -453,12 +453,12 @@ mod runs {
     static CHECKER: Mutex<Option<Checker>> = Mutex::new(None);
 
     fn start_checker() -> Option<Checker> {
-        let mut child = handler_command().and_then(|mut command| command
+        let mut child = Command::new(HANDLER)
             .env(RUN_CHECK_ENV, "serve")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .spawn())
+            .spawn()
             .ok()?;
         let input = child.stdin.take()?;
         let output = std::io::BufReader::new(child.stdout.take()?);
