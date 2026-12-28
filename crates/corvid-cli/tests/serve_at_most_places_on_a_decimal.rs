@@ -188,7 +188,7 @@ fn the_forms_control_takes_no_more_places_than_the_rule() {
         let (status, _, page) = serve_support::request(app.port, "GET", "/count", "", &[]).expect("the server answers");
         assert_eq!(status, 200, "{server}: {page}");
         let page = page.as_str().expect("a page");
-        assert!(page.contains(r#"<label>Units<input required inputmode="decimal" pattern="[+\-]?[0-9]+" data-corvid-refused="Write an amount with no decimal places." data-corvid-unreadable="Write an amount such as 12.50." data-corvid-readable="[+\-]?[0-9]+(\.[0-9]+)?" name="units"></label>"#), "{server}: {page}");
+        assert!(page.contains(r#"<label>Units<input required inputmode="decimal" pattern="[+\-]?[0-9]+" data-corvid-refused="Write an amount with no decimal places." data-corvid-unreadable="Write an amount such as 12." data-corvid-readable="[+\-]?[0-9]+(\.[0-9]+)?" name="units"></label>"#), "{server}: {page}");
     }
 }
 

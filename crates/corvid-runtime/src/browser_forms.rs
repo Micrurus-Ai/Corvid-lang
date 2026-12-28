@@ -488,7 +488,7 @@ fn control(
         Kind::Decimal => rule.and_then(corvid_ast::Refinement::decimal_places).is_some(),
         _ => false,
     };
-    let said = said_before_sending(&kind, ty, rule.filter(|_| browser_checks_rule), optional, types);
+    let said = said_before_sending(&kind, ty, rule, browser_checks_rule, optional, types);
     let marks = format!("{marks}{said}");
     match kind {
         Kind::Text if long => {
@@ -544,13 +544,16 @@ pub const READABLE_PATTERN: &str = "data-corvid-readable";
 /// fits why the browser refused, by `setCustomValidity`. The browser's own
 /// checks stay, so with no script the form still refuses the same text.
 ///
-/// `rule` is the field's rule when the browser checks it, and `None`
-/// otherwise: a rule the browser does not check is never said before
-/// sending. A text control has no unreadable text; any other has, and a
-/// blank one that must be filled is told what the server tells it.
-fn said_before_sending(kind: &Kind, ty: &Type, rule: Option<&corvid_ast::Refinement>, optional: bool, types: &Types<'_>) -> String {
+/// `held_to` is the field's rule. Its sentence is carried only when
+/// `browser_checks_rule`: a rule the browser does not check is never said
+/// before sending. A text control has no unreadable text; any other has,
+/// and a blank one that must be filled is told what the server tells it.
+/// That sentence is the server's for the field under its rule too: an
+/// amount it shows is one the rule accepts (`Why::in_a_place_held_to`).
+fn said_before_sending(kind: &Kind, ty: &Type, held_to: Option<&corvid_ast::Refinement>, browser_checks_rule: bool, optional: bool, types: &Types<'_>) -> String {
     use corvid_ast::Measured;
     use corvid_public_json::refusal_words::{Kind as Written, Why};
+    let rule = held_to.filter(|_| browser_checks_rule);
     let mut said = String::new();
     let measured = if matches!(kind, Kind::Text) { Measured::Characters } else { Measured::Number };
     if let Some(rule) = rule {
@@ -564,7 +567,7 @@ fn said_before_sending(kind: &Kind, ty: &Type, rule: Option<&corvid_ast::Refinem
         Kind::Truth | Kind::Choice(_) | Kind::Instant => !optional,
     };
     if let Some(written) = Written::of(ty, types).filter(|_| can_be_unreadable) {
-        write!(said, " {UNREADABLE_SAID}=\"{}\"", escape(&Why::NotA(written).message())).unwrap();
+        write!(said, " {UNREADABLE_SAID}=\"{}\"", escape(&Why::NotA(written).in_a_place_held_to(held_to).message())).unwrap();
     }
     if let (Kind::Decimal, Some(_)) = (kind, rule) {
         write!(said, " {READABLE_PATTERN}=\"{}\"", escape(&decimal_pattern(None))).unwrap();
@@ -753,6 +756,18 @@ mod tests {
         assert!(!any_text.contains("data-corvid-"), "{any_text}");
         let amount = drawn(&field("price", Type::Decimal, Some(Refinement::AtMostPlaces { places: 2, range: None, message: None })));
         assert!(amount.contains(&format!(" data-corvid-refused=\"Write an amount with at most 2 decimal places.\" data-corvid-unreadable=\"Write an amount such as 12.50.\" data-corvid-readable=\"{}\"", escape(&decimal_pattern(None)))), "{amount}");
+        // The amount a control shows as an example is one its field's
+        // rule accepts, whether or not the browser checks that rule
+        // (readiness item 867): one place, a range the usual amount is
+        // outside, and no places at all.
+        for (rule, such_as) in [
+            (Refinement::AtMostPlaces { places: 1, range: None, message: None }, "12.5"),
+            (Refinement::Between { min: 100, max: 200, message: None }, "100"),
+            (Refinement::AtMostPlaces { places: 0, range: None, message: None }, "12"),
+        ] {
+            let amount = drawn(&field("price", Type::Decimal, Some(rule)));
+            assert!(amount.contains(&format!(" data-corvid-unreadable=\"Write an amount such as {such_as}.\"")), "{amount}");
+        }
         // An optional choice may be left empty and refuses nothing.
         let pinned = drawn(&field("pinned", Type::Option(Box::new(Type::Bool)), None));
         assert!(!pinned.contains("data-corvid-"), "{pinned}");

@@ -86,6 +86,17 @@ impl JsonDecodeError {
         self
     }
 
+    /// This refusal, when it is of the very value at `place`, which is
+    /// held to `rule`: an amount it shows as an example is one the rule
+    /// accepts ([`Why::in_a_place_held_to`]). A refusal of a value deeper
+    /// in is of another place, with a rule of its own or none.
+    pub(crate) fn held_to(mut self, place: &str, rule: Option<&corvid_ast::Refinement>) -> Self {
+        if self.path == place {
+            self.why = self.why.in_a_place_held_to(rule);
+        }
+        self
+    }
+
     /// This refusal and every refusal it carries, each named `label`, what
     /// a page calls the field they are in, unless one already has a name:
     /// a record deeper in names its own fields first.

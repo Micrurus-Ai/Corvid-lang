@@ -132,7 +132,7 @@ pub fn decode_parameter_every_refusal<B: ValueBuilder>(
     let mut decoder = Decoder { types_by_id, unknown_fields, builder, every: true, entries_in_order: false };
     match given {
         Some(json) => {
-            let value = decoder.decode(json, expected, &mut String::new())?;
+            let value = decoder.decode(json, expected, &mut String::new()).map_err(|error| error.held_to("", rule))?;
             match parameter_refinement_violation(expected, rule, json) {
                 Some(error) => {
                     decoder.builder.discard(value);
@@ -645,7 +645,9 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                         }
                         None => Ok(value),
                     },
-                    Err(error) => Err(error),
+                    // What is no value of the field's type is told what to
+                    // write by the field's own rule.
+                    Err(error) => Err(error.held_to(path, field.refinement.as_ref())),
                 },
                 // `Tainted` is transparent here too: an absent
                 // `Tainted<Option<T>>` field is `None`.
@@ -749,7 +751,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     }
                     fields.push(value);
                 }
-                Err(error) => return Err(self.discard_all(fields, error.in_field(&field.shown_label()))),
+                Err(error) => return Err(self.discard_all(fields, error.held_to(path, field.refinement.as_ref()).in_field(&field.shown_label()))),
             }
             path.truncate(field_mark);
         }
