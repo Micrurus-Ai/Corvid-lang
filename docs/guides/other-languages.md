@@ -45,7 +45,24 @@ corvid generate sdk --language python --out clients
 
 This writes `clients/models.py`, with a class for each type and a method for each action. It needs nothing but Python. mypy and pyright can check the code that uses it.
 
-The script acts as a signed-in person, with their session and CSRF token. It cannot use a grant yet, so it can do everything that person can.
+Give the script a grant, so it can call only the actions a person chose, until the grant ends or they revoke it:
+
+```python
+import os
+from models import CorvidClient
+
+client = CorvidClient("https://app.example", grant=os.environ["APP_GRANT"])
+```
+
+A signed-in person makes the grant with [`POST /__delegations`](auth.md#an-assistant-acting-for-a-person), for actions offered to assistants. The same rules hold as for an assistant:
+
+- An action the grant names at `allow` runs, if its own line says `assistants: allow` too.
+- An action at `confirm` is refused with `403`, because it waits for the person and this client cannot wait for them yet. An assistant can ask for it at `/mcp`.
+- Any other action is refused.
+
+A grant covers actions, not routes: the client calls a route as someone who is not signed in. It sends the token only to an `https://` address, or to your own computer.
+
+With `session=` and `csrf=` in place of `grant=`, the script acts as a signed-in person and can do everything they can.
 
 ## Use your app from TypeScript
 
