@@ -400,7 +400,7 @@ pub fn unusable_answer(kind: &str, call: &str, problem: &str) -> String {
 /// Parse JSON text. Text that is not JSON fails at the root path,
 /// naming where the text stopped making sense.
 pub fn parse_json_text(text: &str) -> Result<J, JsonDecodeError> {
-    serde_json::from_str(text).map_err(not_json)
+    serde_json::from_str(text).map_err(|error| not_json(crate::sent_json::NotJson::of(&error, text.as_bytes())))
 }
 
 /// [`parse_json_text`], keeping the text of each number as it was sent
@@ -409,11 +409,11 @@ pub fn read_json_text(text: &str) -> Result<crate::sent_json::SentJson, JsonDeco
     crate::sent_json::SentJson::read(text.as_bytes()).map_err(not_json)
 }
 
-fn not_json(error: serde_json::Error) -> JsonDecodeError {
-    let position = format!("line {}, column {}", error.line(), error.column());
-    let found = match error.classify() {
-        serde_json::error::Category::Eof => format!("text that ends early, at {position}"),
-        _ => format!("text that is not valid JSON at {position}"),
-    };
+/// What a program is told was found where JSON text was wanted. Where the
+/// text stops being JSON is read from the one place that knows
+/// ([`crate::sent_json::NotJson`]), which words it for a request's body.
+fn not_json(why: crate::sent_json::NotJson) -> JsonDecodeError {
+    let position = format!("line {}, column {}", why.line(), why.column());
+    let found = if why.ends_early() { format!("text that ends early, at {position}") } else { format!("text that is not valid JSON at {position}") };
     JsonDecodeError::new("", "JSON text", found)
 }
