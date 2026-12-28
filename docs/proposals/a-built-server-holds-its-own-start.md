@@ -1,6 +1,6 @@
 # A built server holds its own start
 
-Status: proposed, 2026-12-28. Readiness item 720.
+Status: built 2026-12-28. Readiness item 720.
 
 ## What is wrong
 
@@ -109,7 +109,13 @@ Alternatives considered:
 
 ## Test
 
-`a_killed_built_server_s_calls_end_at_the_next_start` (CLI):
+`a_killed_built_server_s_calls_end_at_the_next_start` (CLI). As built, it
+asserts the race directly: the moment the killed server is reaped, its
+start's lock is free. That holds every time now, so one kill is enough.
+The old runner, with a 300 ms pause added before it let go, failed that
+assertion. The pause was added locally and is not in the code.
+
+As proposed:
 1. Start a built server with a data directory and make a call that waits
    for approval, so it is pending and held by this start.
 2. Kill the server's parent with SIGKILL and, with no pause, start a new
