@@ -61,6 +61,38 @@ class WrongResults(unittest.TestCase):
         self.assertIn("nothing was checked", gate.detail)
 
 
+class KnownLimits(unittest.TestCase):
+    LIMIT = '### Wrong results\n\n### Known limits at launch\n\n- [ ] **7. Money abroad.** Stated in `docs/reference/decimal.md`: "not written as CLDR says yet"\n- [x] **8. Done.**\n'
+
+    def test_a_limit_said_on_its_page_passes(self):
+        gate = launch_check.gate_known_limits(repository({"docs/reference/decimal.md": "Some pairs are not written as CLDR says yet.\n"}, self.LIMIT))
+        self.assertTrue(gate.passed, gate.detail)
+        self.assertIn("1 limits", gate.detail)
+
+    def test_a_page_that_stopped_saying_it_fails(self):
+        gate = launch_check.gate_known_limits(repository({"docs/reference/decimal.md": "Money is written as each locale writes it.\n"}, self.LIMIT))
+        self.assertFalse(gate.passed)
+        self.assertIn("does not say", gate.detail)
+
+    def test_a_page_that_is_not_there_fails(self):
+        gate = launch_check.gate_known_limits(repository({}, self.LIMIT))
+        self.assertFalse(gate.passed)
+        self.assertIn("does not exist", gate.detail)
+
+    def test_a_limit_that_names_no_page_fails(self):
+        gate = launch_check.gate_known_limits(repository({}, "### Known limits at launch\n\n- [ ] **7. Money abroad.**\n"))
+        self.assertFalse(gate.passed)
+        self.assertIn("Stated in", gate.detail)
+
+    def test_a_known_limit_is_not_counted_as_an_open_wrong_result(self):
+        self.assertEqual(launch_check.open_wrong_results(self.LIMIT), [])
+
+    def test_a_list_with_no_known_limit_passes_and_says_so(self):
+        gate = launch_check.gate_known_limits(repository({}, CLEAN_LIST))
+        self.assertTrue(gate.passed)
+        self.assertIn("names no known limit", gate.detail)
+
+
 class PagesInTheTest(unittest.TestCase):
     def test_a_page_with_examples_outside_the_test_fails_the_gate(self):
         root = repository(
@@ -428,7 +460,7 @@ class OnAPullRequest(unittest.TestCase):
         self.assertTrue(all(gate.passed for gate in launch_check.run_on_a_pull_request(root)))
         (root / "docs/reference/new-page.md").write_text(PROGRAM, encoding="utf-8")
         gates = launch_check.run_on_a_pull_request(root)
-        self.assertEqual([gate.passed for gate in gates], [False, True, True, True, True])
+        self.assertEqual([gate.passed for gate in gates], [False, True, True, True, True, True])
         self.assertIn("docs/reference/new-page.md (1)", gates[0].detail)
 
 
