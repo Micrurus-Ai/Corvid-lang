@@ -123,7 +123,7 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
         if operation.contains_key("requestBody") || operation.contains_key("parameters") {
             add_input_refusal(&mut responses);
         }
-        if returns_a_refusal(&route.response_type, route.returned_error_status) {
+        if crate::action_status::returns_a_refusal(&route.response_type, route.returned_error_status) {
             add_returned_refusal(&mut responses, "route");
         }
         if let Some(verified) = &route.verified {
@@ -347,18 +347,6 @@ fn add_input_refusal(responses: &mut Map<String, Value>) {
     }
 }
 
-/// Whether a callable that returns `response_type` answers a returned
-/// `Err` as a refused input: its error is the built-in `Refused`, or a
-/// list of them (`Type.field.check(value)`). The contract lists no
-/// status of a returned error for it (`crate::action_status`), which is
-/// what tells it from a program's own type named `Refused`, whose `Err`
-/// is answered `422` with the value.
-fn returns_a_refusal(response_type: &str, returned_error_status: Option<u16>) -> bool {
-    let declared = TypeName::parse(response_type);
-    let refused = |error: &TypeName| error.head == "Refused" || (error.head == "List" && error.args.first().is_some_and(|item| item.head == "Refused"));
-    returned_error_status.is_none() && declared.head == "Result" && declared.args.len() == 2 && refused(declared.arg(1))
-}
-
 /// The `400` of an action or a route that can return a refusal: the body
 /// a refused input has, naming each field the program refused. When the
 /// `400` is already described for the request's own input, the two share
@@ -395,7 +383,7 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> 
         action.returned_error_status_by_case.as_ref(),
     );
     add_input_refusal(&mut responses);
-    if returns_a_refusal(&action.callable.output_type, action.returned_error_status) {
+    if crate::action_status::returns_a_refusal(&action.callable.output_type, action.returned_error_status) {
         add_returned_refusal(&mut responses, "action");
     }
     let mut operation = Map::new();
@@ -757,7 +745,7 @@ fn add_answers(
     let declared = TypeName::parse(response_type);
     // A returned refusal is answered as a refused input, so `200` is only
     // ever the `Ok` case for it too.
-    let split = (returned_error_status.is_some() || returns_a_refusal(response_type, returned_error_status)) && declared.head == "Result" && declared.args.len() == 2;
+    let split = (returned_error_status.is_some() || crate::action_status::returns_a_refusal(response_type, returned_error_status)) && declared.head == "Result" && declared.args.len() == 2;
     let case = |index: usize, name: &str| {
         if split {
             corvid_public_json::schema::result_case(name, schema_for_type_expression(declared.arg(index)))
@@ -1335,6 +1323,24 @@ server people:
         assert_eq!(required.len(), 7, "{schema}");
         assert!(required.contains(&json!("label")), "`label` is always written: {schema}");
         assert!(!required.contains(&json!("value")), "`value` may be left out: {schema}");
+    }
+
+    /// The generated clients read each refused value from the error by the
+    /// keys the servers write, so a key added there is added to both.
+    #[test]
+    fn the_clients_read_every_key_of_a_refused_value() {
+        let typescript = include_str!("../../../sdk/typescript/client/src/errors.ts");
+        let python = include_str!("sdk_gen/python_http.py");
+        let of = |text: &str, start: &str, end: &str| text.split_once(start).unwrap().1.split_once(end).unwrap().0.to_string();
+        let typescript = of(typescript, "interface RefusedEntry {", "}");
+        let python = of(python, "class CorvidRefused:", "class ");
+        for sample in sample_input_refusals() {
+            for key in sample["refused"][0].as_object().unwrap().keys() {
+                assert!(typescript.contains(&format!("readonly {key}: ")) || typescript.contains(&format!("readonly {key}?: ")), "TypeScript lacks `{key}`");
+                let field = if key == "in" { "in_" } else { key };
+                assert!(python.contains(&format!("    {field}: ")), "Python lacks `{key}`");
+            }
+        }
     }
 
     /// The schema describes the body that is really sent, for every kind
