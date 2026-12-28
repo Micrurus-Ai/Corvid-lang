@@ -91,10 +91,7 @@ pub fn rule_to_ask_first(error: &RunError, types: &[corvid_ir::IrType]) -> Optio
         _ => return None,
     };
     let (owner, field) = slot.split_once('.')?;
-    let asked = types.iter().any(|declared| {
-        declared.name == owner && declared.variants.is_empty() && declared.fields.iter().any(|declared| declared.name == field && declared.refinement.is_some())
-    });
-    asked.then(|| corvid_ast::ask_the_rule_first(&slot))
+    corvid_ir::rule_can_be_asked(types, owner, field).then(|| corvid_ast::ask_the_rule_first(&slot))
 }
 
 /// The answer to any failure the mapping has no more specific code for.

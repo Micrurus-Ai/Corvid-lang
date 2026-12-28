@@ -156,6 +156,32 @@ pub(crate) unsafe fn native_value_to_shown_json(value: i64, plan: *const u8, pla
     corvid_public_json::encode(&Slot::scalar(value), &plan.root, &types_by_id, &mut reader)
 }
 
+/// `value`, a live native value of `ty`, a type reachable from the plan's
+/// root, as its public JSON (`shown` false), or as a sentence a person
+/// reads shows it, each `Secret` redacted (`shown` true).
+///
+/// # Safety
+/// `value` must be a live value of `ty`; `plan`, `plan_len` and
+/// `typeinfos` as for [`corvid_json_decode_typed`].
+pub(crate) unsafe fn native_value_of_type_to_json(
+    value: i64,
+    ty: &Type,
+    plan: *const u8,
+    plan_len: i64,
+    typeinfos: *const *const c_void,
+    shown: bool,
+) -> Result<J, String> {
+    let plan = unsafe { cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    let values = NativeValues { plan: &plan, typeinfos, accepts_secrets: false, secret_form: None, table_row: false };
+    if shown {
+        corvid_public_json::encode(&Slot::scalar(value), ty, &types_by_id, &mut Shown(values))
+    } else {
+        let mut values = values;
+        corvid_public_json::encode(&Slot::scalar(value), ty, &types_by_id, &mut values)
+    }
+}
+
 /// One field a calc rule holds inside a decoded native value: where it
 /// sits, the field and its declaring type, the rule, and its value's bits
 /// as the record holds them.

@@ -150,6 +150,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Join the same request's waiting approval before the handler runs.
     pub route_join_waiting: FuncId,
     pub action_answered: FuncId,
+    /// `corvid_rule_check`: `Type.field.check(value)`, asking the field's
+    /// rule of a value before it is stored.
+    pub rule_check: FuncId,
     /// Each streaming agent's entry, which its stream runs: takes the call's
     /// arguments from a buffer and runs the body.
     pub streaming_entries: std::collections::HashMap<DefId, FuncId>,

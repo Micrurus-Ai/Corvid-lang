@@ -25,7 +25,7 @@ mod expr_visit;
 mod form_numbers;
 mod rule_check;
 pub use form_numbers::{form_number, IrForm, IrFormTarget};
-pub use rule_check::{rule_check_field, rule_check_slot};
+pub use rule_check::{rule_can_be_asked, rule_check_field, rule_check_slot};
 mod secret_types;
 mod native_table;
 pub use native_table::table_not_native;
