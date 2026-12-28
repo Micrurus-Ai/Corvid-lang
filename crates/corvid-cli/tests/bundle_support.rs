@@ -212,9 +212,10 @@ pub fn create_fixture() -> BundleFixture {
     );
 
     let trace_safe = traces_dir.join("safe.jsonl");
+    let (_test_build, test_library) = test_build_of(&source_path, &bundled_tools);
     let safe_result = record_classify_trace(
         &root,
-        &library_path,
+        &test_library,
         &trace_safe,
         "I loved the support experience",
         "positive",
@@ -449,9 +450,10 @@ fn create_bundle_at(
     );
 
     let trace_safe = traces_dir.join("safe.jsonl");
+    let (_test_build, test_library) = test_build_of(&source_path, &bundled_tools);
     let safe_result = record_classify_trace(
         root,
-        &library_path,
+        &test_library,
         &trace_safe,
         "I loved the support experience",
         "positive",
@@ -588,6 +590,39 @@ fn rel(root: &Path, path: &Path) -> String {
         .expect("bundle child")
         .to_string_lossy()
         .replace('\\', "/")
+}
+
+/// Builds a copy of the bundle's source for tests, in a directory of its
+/// own that is removed when the returned guard drops. A trace is recorded
+/// with a stand-in model, which only a library built for tests reads; the
+/// bundle itself keeps the plain library, so `corvid bundle verify` still
+/// rebuilds it byte for byte and replays the trace against it.
+fn test_build_of(source_path: &Path, tools: &Path) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("tempdir for the test build");
+    let src_dir = dir.path().join("src");
+    fs::create_dir_all(&src_dir).expect("create test build src");
+    let copy = src_dir.join(source_path.file_name().expect("source file name"));
+    fs::copy(source_path, &copy).expect("copy source for the test build");
+    let build = run_corvid(
+        &[
+            "build",
+            copy.to_str().expect("utf8 source"),
+            "--target=cdylib",
+            "--for-tests",
+            "--with-tools-lib",
+            tools.to_str().expect("utf8 tools"),
+        ],
+        dir.path(),
+    );
+    assert!(
+        build.status.success(),
+        "test build failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let stem = copy.file_stem().and_then(|s| s.to_str()).expect("utf8 stem");
+    let library = dir.path().join("target").join("release").join(shared_library_name(stem));
+    (dir, library)
 }
 
 fn record_classify_trace(

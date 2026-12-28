@@ -1,5 +1,5 @@
 //! A local constant contributes exactly what the same literal contributes.
-use corvid_driver::{build_native_to_disk, compile_to_ir, run_ir_with_runtime, Runtime, Value};
+use corvid_driver::{compile_to_ir, run_ir_with_runtime, Runtime, Value};
 use corvid_runtime::MockAdapter;
 use serde_json::{json, Value as Json};
 use std::process::Command;
@@ -68,7 +68,7 @@ async fn constants_keep_the_document_source_on_both_tiers() {
     assert_eq!(expected["filled"]["value"], "Read 30 days");
 
     corvid_test_paths::linked_test_tools_staticlib();
-    let built = build_native_to_disk(&source, &[]).unwrap();
+    let built = corvid_driver::build_native_to_disk_with(&source, &[], &corvid_driver::NativeBuildOptions::for_tests()).unwrap();
     assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
     let out = Command::new(built.output_path.unwrap())
         .env("CORVID_MODEL", "mock-1")

@@ -155,6 +155,9 @@ fn c_recording_replays_from_python_and_bad_json_is_not_silent() {
             "--with-tools-lib",
             tools_lib.to_str().expect("utf8 tools path"),
             "--all-artifacts",
+            // The hosts set test switches, which only a library built
+            // for tests honours.
+            "--for-tests",
         ],
         &root,
     );
