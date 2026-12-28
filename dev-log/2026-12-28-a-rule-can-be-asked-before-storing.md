@@ -22,6 +22,12 @@ Three of five testers wrote an action that tidies its input and stores it in a t
 - **The contract lists no returned-error status for a refusal.** Listing `400` would make a generated client read a refused input's body as a typed `Err`, for the action's own refused input too.
 - **An action's entries say `in: body` and `invalid_input` however the input was sent.** The action's runner is shared by a JSON call, a form, an assistant and a durable run, and none of them reads the code; a form is drawn from the entries.
 - **No catalog row of its own.** Asking a rule is a commodity feature the tables entry covers; its text now says so.
+- **A server build looks for the call first.** `corvid build --target=server` judged the routes and actions before anything else, and refused such a program for an action whose answer "has no native JSON form", which names the type and not the call. The build now asks `rule_check_refusal` first, so the refusal names `Person.name.check(...)`, and one function writes the diagnostic for both places a native build stops.
+- **Untrusted text needs no refusal of its own.** A field cannot be declared to hold `Tainted` text, and `Tainted<String>` is not a value of a `String` field, so `check` is never handed it. A test holds that.
+
+## Found and fixed here
+
+- A form drawn again listed each refusal at its top with a link to the field's id, even when the form draws no field of that name: a refusal of the whole request, and now a refusal that names a field the form does not hold. Such a refusal is listed with no link.
 
 ## Found and filed
 
@@ -29,4 +35,6 @@ Reported to the integrator, who files them: the entry's `label` does not carry `
 
 ## Proof
 
-See the pull request for what ran and what did not.
+Seen failing first. With the `400` and the log's line taken out, the serve test failed five of five: `422` where `400` was asked, the body `{"err": {...}, "tag": "err"}`, a posted form answered with the page "Add person returned an error" showing the record as JSON, and the log line ending at "refuses)". Before the link was removed, the test for a field the form does not hold failed on the list item. Before the server build looked for the call first, its test failed with "its answer, `Result<Person, Refused>`, has no native JSON form".
+
+What ran and passed is listed in the pull request, with what did not run: the comparison with a built server (ignored until native code builds `check`), a browser (the page drawn again is held as HTML), an approved request's answer, `corvid act` and a durable run that returns a refusal.
