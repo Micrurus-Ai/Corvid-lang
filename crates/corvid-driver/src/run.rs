@@ -822,6 +822,11 @@ fn run_via_native_tier(
         .envs(connector_env)
         .status()
         .map_err(|e| anyhow::anyhow!("spawn native binary `{}`: {e}", binary.display()))?;
+    // A program the operating system stopped had no chance to say why, so
+    // it is said for it: a run never fails without a word.
+    if let Some(stopped) = corvid_runtime::process_end::stopped(&status) {
+        eprintln!("error: {stopped}");
+    }
     Ok(status.code().unwrap_or(1) as u8)
 }
 

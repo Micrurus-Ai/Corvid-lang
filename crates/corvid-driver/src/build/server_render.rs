@@ -343,6 +343,7 @@ pub(super) fn render_axum_server_source(
         corvid_runtime::page_stream::SCRIPT
     );
     let asset_cache_source = corvid_runtime::ASSET_CACHE_SOURCE;
+    let process_end_source = corvid_runtime::PROCESS_END_SOURCE;
     let answer_headers_source = corvid_runtime::ANSWER_HEADERS_SOURCE;
     let session_cookie = format!("{:?}", corvid_runtime::route_policy::SESSION_COOKIE);
     let feed_cache_control = format!("{:?}", corvid_runtime::activity_feed::CACHE_CONTROL);
@@ -1206,7 +1207,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
     let answer = match output {{
         Ok(out) if out.code == Some(ANSWER_EXIT) => serde_json::from_str::<BrowserEnvelope>(out.stdout.trim()).map(Some).map_err(|error| error.to_string()),
         Ok(out) if out.status_success => Ok(None),
-        Ok(out) => Err(out.stderr.trim().to_string()),
+        Ok(out) => Err(out.failure()),
         Err(HandlerError::TimedOut(_)) => Err("the runner did not answer in time".to_string()),
         Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
@@ -1972,7 +1973,7 @@ async fn handle_app(
             response
         }}
         Ok(out) => {{
-            log_failure(&request_id, &method_text, &path, "handler_failed", out.stderr.trim());
+            log_failure(&request_id, &method_text, &path, "handler_failed", &out.failure());
             error_response(
                 state,
                 500,
@@ -2558,7 +2559,7 @@ fn runner_response(state: AppState, method_text: String, path: String, request_i
             let status = refusal_status(out.code).unwrap_or(400);
             return complete(state, &method_text, &path, status, "application/json", out.stdout.trim().to_string(), request_id, started);
         }}
-        Ok(out) => Err(out.stderr.trim().to_string()),
+        Ok(out) => Err(out.failure()),
         Err(HandlerError::TimedOut(_)) => {{
             let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
             return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
@@ -2884,6 +2885,9 @@ fn trace_response(request_id: &str, method: &str, route: &str, status: u16, star
 struct HandlerOutput {{
     status_success: bool,
     code: Option<i32>,
+    /// What the operating system said when it stopped the runner, for a
+    /// runner that did not end by itself (`corvid_runtime::process_end`).
+    stopped: Option<String>,
     stdout: String,
     stderr: String,
     /// The id of the run the route runner recorded, from its first line on
@@ -2898,6 +2902,16 @@ struct HandlerOutput {{
     /// The call whose answer this server keeps for its retries, as the
     /// runner named it, when it is the first call with its key.
     keep: Option<String>,
+}}
+
+impl HandlerOutput {{
+    /// What a runner that failed has to say: what it wrote to standard
+    /// error, or, when it wrote nothing, how it ended. A runner the
+    /// operating system stops writes nothing, and a failure line with no
+    /// words tells an operator nothing.
+    fn failure(&self) -> String {{
+        process_end::failure_line(&self.stderr, self.code, self.stopped.as_deref())
+    }}
 }}
 
 /// The run id a route runner announced on `stderr`, and the rest of what it
@@ -2947,6 +2961,15 @@ fn match_route(path: &str) -> Vec<(usize, String)> {{
 #[allow(dead_code)]
 mod route_path {{
 {route_path_source}
+}}
+
+/// How a runner the operating system stopped ended, in words: the text
+/// `corvid run` says it with, written here from
+/// `corvid_runtime::process_end` when the server is built. The whole module
+/// is copied; what only another platform calls is unused here.
+#[allow(dead_code)]
+mod process_end {{
+{process_end_source}
 }}
 
 /// How a fixed file is answered: `corvid serve`'s own rule, written here
@@ -3432,6 +3455,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                 return Ok(HandlerOutput {{
                     status_success: status.success(),
                     code: status.code(),
+                    stopped: process_end::stopped(&status),
                     stdout,
                     stderr,
                     run,
@@ -3461,7 +3485,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                         // server.
                         finish_after_answer(ending);
                     }}
-                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), returned_refusal: returned_refusal.load(Ordering::Acquire), keep: keep.lock().unwrap().take() }});
+                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stopped: None, stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), returned_refusal: returned_refusal.load(Ordering::Acquire), keep: keep.lock().unwrap().take() }});
                 }}
                 // A plain call whose caller went away is stopped, as
                 // `corvid serve` drops its work; a recorded call's record
