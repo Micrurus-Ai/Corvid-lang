@@ -10,16 +10,20 @@
 use std::process::Command;
 
 /// A function that calls itself 9,000 deep, under the 10,000 a built
-/// program allows, and keeps 400 numbers across each call: more stack than
+/// program allows, and keeps 200 numbers across each call: more stack than
 /// any platform gives a main thread.
 fn needs_more_stack_than_there_is() -> String {
-    let kept: Vec<String> = (1..=400).map(|i| format!("k{i}")).collect();
+    let kept: Vec<String> = (1..=200).map(|i| format!("k{i}")).collect();
     let mut source = String::from("agent deeper(n: Int) -> Int:\n");
     for (i, name) in kept.iter().enumerate() {
         source.push_str(&format!("    {name} = n + {i}\n"));
     }
-    source.push_str("    if n > 9000:\n        return 0\n    deepest = deeper(n + 1)\n");
-    source.push_str(&format!("    return deepest + {}\n\nagent main() -> Int:\n    return deeper(0)\n", kept.join(" + ")));
+    source.push_str("    if n > 9000:\n        return 0\n    total = deeper(n + 1)\n");
+    // One addition a line: each kept number is used after the call.
+    for name in &kept {
+        source.push_str(&format!("    total = total + {name}\n"));
+    }
+    source.push_str("    return total\n\nagent main() -> Int:\n    return deeper(0)\n");
     source
 }
 

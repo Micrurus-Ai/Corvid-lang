@@ -33,4 +33,4 @@ The same answers and the same empty line as on Windows. Which commit after the 2
 
 The second row is what the logs show (a `500` with the empty line, or a silent `corvid run`); that each is the stack is shown by the Windows run on this branch, not by reading.
 
-**Tests.** `process_end`'s own (the empty line of #1546, a code the program chose, a program really killed); `link::tests::a_program_built_on_windows_asks_for_the_stack_other_platforms_give`; `a_program_the_system_stops_says_so`, a correct program that nests 9,000 calls deep with 400 numbers kept across each, more stack than any platform gives, which `corvid run` must end with a line that says the stack ran out.
+**Tests.** `process_end`'s own (the empty line of #1546, a code the program chose, a program really killed); `link::tests::a_program_built_on_windows_asks_for_the_stack_other_platforms_give`; `a_program_the_system_stops_says_so`, a correct program that nests 9,000 calls deep with 200 numbers kept across each, more stack than any platform gives, which `corvid run` must end with a line that says the stack ran out.
