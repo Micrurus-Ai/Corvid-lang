@@ -12,11 +12,13 @@ You write nothing for it. It holds for text in a heading, a paragraph, `code`, a
 - **What a field holds never widened the page** and still does not: a field has its own width, and a long value scrolls inside it.
 - **`pre` scrolls in its own box**, as before.
 
+- **A refused field of a one-field form keeps its room.** A form of one field (`form_for` with a single input) is drawn as the field with its button at its end. Drawn again after a refusal, its sentence was in the same row and took the field's room: on a phone the field was 47 px wide with the sentence over it. The sentence is now under the field and its button, on a line of its own.
+
 `corvid serve` and a built server send the same stylesheet, so both draw this alike.
 
 ## What to change
 
-Nothing. A page of ordinary words is drawn exactly as before: the change is seen only where a word did not fit, which is where the page scrolled sideways.
+Nothing. A page of ordinary words is drawn exactly as before, apart from the refused one-field form above: the change is seen only where a word did not fit, which is where the page scrolled sideways.
 
 ## What did not change
 
