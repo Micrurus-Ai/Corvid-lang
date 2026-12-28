@@ -268,6 +268,8 @@ pub(super) fn render_axum_server_source(
     let private_dir_env = format!("{:?}", corvid_runtime::ffi_bridge::PRIVATE_DIR_ENV);
     let activity_end_items_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_ITEMS_ENV);
     let activity_end_caller_left_env = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_END_CALLER_LEFT_ENV);
+    let activity_ended_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_ENDED_LINE);
+    let caller_left_unanswered = format!("{:?}", corvid_runtime::activity::CALLER_LEFT_UNANSWERED);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
     let keep_line = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_LINE);
     let keep_answer_env = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_ANSWER_ENV);
@@ -491,6 +493,9 @@ const PROGRESS_LINE: &str = {progress_line};
 const PRIVATE_DIR_ENV: &str = {private_dir_env};
 const ACTIVITY_END_ITEMS_ENV: &str = {activity_end_items_env};
 const ACTIVITY_END_CALLER_LEFT_ENV: &str = {activity_end_caller_left_env};
+const ACTIVITY_ENDED_LINE: &str = {activity_ended_line};
+/// What a call's record says when its caller left before it answered.
+const CALLER_LEFT_UNANSWERED: &str = {caller_left_unanswered};
 // The line on the runner's standard error that says an action's answer is a
 // declared error it returned.
 const RETURNED_ERROR_LINE: &str = {returned_error_line};
@@ -1122,6 +1127,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         Ok(out) if out.status_success => Ok(None),
         Ok(out) => Err(out.stderr.trim().to_string()),
         Err(HandlerError::TimedOut(_)) => Err("the runner did not answer in time".to_string()),
+        Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
     let answer = match answer {{
@@ -1790,7 +1796,7 @@ async fn handle_app(
         // come, for the run's result.
         let heard = ROUTES[index].4.then(runs::StreamHeard::new);
         let hears = heard.clone();
-        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held, hears))));
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held, hears)), None));
         let first = tokio::select! {{
             biased;
             admitted = admitted_rx => Ok(admitted.ok()),
@@ -1816,17 +1822,25 @@ async fn handle_app(
             Err(err) => Err(HandlerError::Spawn(err.to_string())),
         }}
     }} else {{
-        match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
+        // A plain call belongs to its caller's connection: when the caller
+        // leaves first, this request is dropped, and its runner is stopped
+        // and its record ended as the caller's leaving, as `corvid serve`
+        // drops the call's work (`CallerWatch`).
+        let watch = CallerWatch::new();
+        let left = (watch.left(), format!("{{method_text}} {{path}}"));
+        let output = match tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, None, Some(left))).await {{
             Ok(output) => output,
             Err(err) => Err(HandlerError::Spawn(err.to_string())),
-        }}
+        }};
+        watch.answered();
+        output
     }};
     // The run that served the request, when the program records its runs
     //, named in `Corvid-Run` as `corvid serve`
     // names it, whatever the answer.
     let run = match &output {{
         Ok(out) => out.run.clone(),
-        Err(HandlerError::TimedOut(run)) => run.clone(),
+        Err(HandlerError::TimedOut(run)) | Err(HandlerError::CallerLeft(run)) => run.clone(),
         Err(HandlerError::Spawn(_)) => None,
     }};
     let returned_error = output.as_ref().ok().and_then(|out| out.returned_error);
@@ -1897,6 +1911,9 @@ async fn handle_app(
             );
             error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started)
         }}
+        // Nobody is waiting for this answer: the caller went away, and this
+        // request was dropped before it got here.
+        Err(HandlerError::CallerLeft(_)) => Response::default(),
         Err(HandlerError::Spawn(err)) => {{
             log_failure(&request_id, &method_text, &path, "handler_spawn_failed", &err);
             error_response(
@@ -2462,6 +2479,7 @@ fn runner_response(state: AppState, method_text: String, path: String, request_i
             let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
             return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
         }}
+        Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
     match envelope {{
@@ -2918,6 +2936,10 @@ enum HandlerError {{
     Spawn(String),
     /// The handler ran past its time; the run it announced, if any.
     TimedOut(Option<String>),
+    /// The caller went away while a call it made was running, and the
+    /// runner was stopped; the run it announced, if any. Nobody is
+    /// answered.
+    CallerLeft(Option<String>),
 }}
 
 /// The route a request runs: its position, its path segments as a JSON
@@ -3084,14 +3106,60 @@ fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
 }}
 
 fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerError> {{
-    run_handler_admitting(timeout, run, None)
+    run_handler_admitting(timeout, run, None, None)
+}}
+
+/// Whether the caller of a plain call has gone away: set when the request
+/// waiting for the call's answer is dropped before it was answered.
+struct CallerWatch(Arc<std::sync::atomic::AtomicBool>, bool);
+
+impl CallerWatch {{
+    fn new() -> Self {{
+        Self(Arc::new(std::sync::atomic::AtomicBool::new(false)), false)
+    }}
+
+    /// What the runner's wait reads.
+    fn left(&self) -> Arc<std::sync::atomic::AtomicBool> {{
+        self.0.clone()
+    }}
+
+    /// The call was answered: its caller did not leave first.
+    fn answered(mut self) {{
+        self.1 = true;
+    }}
+}}
+
+impl Drop for CallerWatch {{
+    fn drop(&mut self) {{
+        if !self.1 {{
+            self.0.store(true, Ordering::Release);
+        }}
+    }}
+}}
+
+/// End the activity entry `id` of a plain call whose caller left, as the
+/// caller's leaving; whether it was still pending, and so ended here.
+fn end_caller_left(id: &str) -> bool {{
+    let ended = Command::new(HANDLER)
+        .env("CORVID_ACTIVITY_END", id)
+        .env(ACTIVITY_END_CALLER_LEFT_ENV, "1")
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output();
+    match ended {{
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).lines().any(|line| line.trim() == ACTIVITY_ENDED_LINE),
+        _ => {{
+            eprintln!("corvid server: the activity entry {{id}} could not be ended");
+            false
+        }}
+    }}
 }}
 
 /// [`run_handler`], for a call that asked for a run receipt: when its
 /// runner says it admitted the run, `admitted` is sent what it said and the
 /// run it announced, and the run then goes on past the handler's time, as
 /// a run with a receipt does under `corvid serve`.
-fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>) -> Result<HandlerOutput, HandlerError> {{
+fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>, left: Option<(Arc<std::sync::atomic::AtomicBool>, String)>) -> Result<HandlerOutput, HandlerError> {{
     let (admitted, progress, canceller, heard) = match admission {{
         Some((admitted, progress, canceller, heard)) => (Some(admitted), Some(progress), Some(canceller), heard),
         None => (None, None, None, None),
@@ -3296,6 +3364,22 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                         finish_after_answer(ending);
                     }}
                     return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), keep: keep.lock().unwrap().take() }});
+                }}
+                // A recorded call whose caller went away is stopped, and
+                // its record says the caller left. A call with no record
+                // runs on (readiness 722).
+                if left.as_ref().is_some_and(|(left, _)| left.load(Ordering::Acquire)) && activity.lock().unwrap().is_some() {{
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stderr_reader.join();
+                    let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+                    if let Some(id) = activity.lock().unwrap().take() {{
+                        if end_caller_left(&id) {{
+                            let route = left.as_ref().map(|(_, route)| route.as_str()).unwrap_or_default();
+                            eprintln!("corvid server: {{route}}: stopped, because {{CALLER_LEFT_UNANSWERED}}");
+                        }}
+                    }}
+                    return Err(HandlerError::CallerLeft(run));
                 }}
                 if started.elapsed() >= timeout && !admitted_seen.load(Ordering::Acquire) {{
                     let _ = child.kill();

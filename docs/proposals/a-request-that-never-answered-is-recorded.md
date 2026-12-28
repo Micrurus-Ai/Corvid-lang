@@ -1,6 +1,6 @@
 # A request that never answered is recorded as stopped
 
-**Status:** `corvid serve` built 2026-12-27. A built server calls the same functions (built 2026-12-28, readiness 424) through a runner that holds its start, as [What a built server calls](#what-a-built-server-calls) says; a caller that leaves a plain action on a built server (point 4, readiness 426) is open.
+**Status:** `corvid serve` built 2026-12-27. A built server calls the same functions (built 2026-12-28, readiness 424 and 426) through a runner that holds its start, as [What a built server calls](#what-a-built-server-calls) says. For point 4 the parent stops the runner, then ends the record itself through `end_if_pending`, so a record the run ended first is kept.
 
 ## The weakness
 

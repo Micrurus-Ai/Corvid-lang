@@ -883,8 +883,14 @@ pub(super) fn call_stopped_by_person() {
 /// many items the server relayed to its caller.
 pub const ACTIVITY_END_ITEMS_ENV: &str = "CORVID_ACTIVITY_END_ITEMS";
 
-/// Set with [`ACTIVITY_END_ITEMS_ENV`] when the stream's caller left.
+/// Set with `CORVID_ACTIVITY_END` when the call's caller left: with
+/// [`ACTIVITY_END_ITEMS_ENV`] its stream had opened, and without it, it was
+/// a plain call its server stopped when the caller went away.
 pub const ACTIVITY_END_CALLER_LEFT_ENV: &str = "CORVID_ACTIVITY_END_CALLER_LEFT";
+
+/// What the runner ending a call prints when it ended it, and so the call
+/// was still pending; nothing when the run had ended it first.
+pub const ACTIVITY_ENDED_LINE: &str = "corvid-activity-ended";
 
 /// What the server asks of the runner outside any route: the person's
 /// feed, or the end of a call whose run it stopped. Each is answered here
@@ -915,10 +921,16 @@ fn end_stopped_call(id: &str) -> ! {
             };
             Execution::streamed(&ended, items_sent, now_ms())
         }
+        None if std::env::var(ACTIVITY_END_CALLER_LEFT_ENV).is_ok() => Execution::caller_left(now_ms()),
         None => Execution::failed_to_answer(&detail, now_ms()),
     };
     match activity_store().and_then(|store| store.end_if_pending(id, &execution).map_err(|error| error.to_string())) {
-        Ok(_) => super::process_end::end_process(0),
+        Ok(ended) => {
+            if ended {
+                println!("{ACTIVITY_ENDED_LINE}");
+            }
+            super::process_end::end_process(0)
+        }
         Err(reason) => {
             eprintln!("corvid: the activity store failed: {reason}");
             super::process_end::end_process(1)

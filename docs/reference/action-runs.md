@@ -176,4 +176,4 @@ A person's record of a call (`GET /__activity`) says `pending` only while someth
 
 Several servers may share one data directory. Each start of a server holds a lock in `server-starts/` there for as long as it runs, and each record says which start is working on it, so a server that starts ends only the calls of servers that have ended.
 
-A server built with `corvid build --target=server` records a call cut off by a stop or a killed server in the same words, and the two kinds of server may share a data directory. Not built yet on a built server: a caller that leaves a plain action lets the call run on, as before, and its record says how it ended, not that the caller left.
+A server built with `corvid build --target=server` records each of these in the same words, and the two kinds of server may share a data directory. When the caller of a plain action leaves, a built server stops the call's runner at once, where `corvid serve` stops the call at its next step; what it did before is kept either way.
