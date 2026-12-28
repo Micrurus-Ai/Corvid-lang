@@ -136,7 +136,7 @@ To have `corvid jobs run` and `corvid schedule run` use the runner, declare it i
 run = "native"
 ```
 
-The worker then builds the runner when it starts and runs every job that names no action in a process of its own. A job naming an action still runs through the action path on the interpreter. A program native code cannot compile is refused when the worker starts, naming why. Leaving the setting out, or writing `run = "interpreter"`, runs jobs on the interpreter. Both tiers give a job the same outcome. A job whose process ends without a record, a crash or an agent's failure, fails as `AgentNative` with the end of what it wrote to standard error, and the worker goes on to the next job.
+The worker then builds the runner when it starts and runs every job that names no action in a process of its own. A job naming an action still runs through the action path on the interpreter. A program native code cannot compile is refused when the worker starts, naming why. Leaving the setting out, or writing `run = "interpreter"`, runs jobs on the interpreter. Both tiers give a job the same outcome. A job whose process ends without a record, a crash or an agent's failure, fails as `AgentNative` with the end of what it wrote to standard error, and the worker goes on to the next job. A job's process lives no longer than its worker: when the worker is killed, or its terminal closed, the process stops with everything it started, so the job is not done twice once another worker takes it. On Windows a process the job started goes on.
 
 `corvid schedule run` builds its worker the same way, so scheduled jobs follow the setting too.
 
