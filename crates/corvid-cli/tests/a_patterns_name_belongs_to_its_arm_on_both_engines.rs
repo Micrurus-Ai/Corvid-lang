@@ -32,38 +32,50 @@ fn project(source: &str) -> tempfile::TempDir {
     dir
 }
 
-/// The lines that carry `code`'s message and its help, as a person reads
-/// them, with the box drawing left out.
-fn refusal(text: &str, code: &str) -> (String, String) {
-    let message = text
+/// What a refusal says, with the drawing around it left out: the line that
+/// carries the code, the message under the place it points at, and the
+/// help.
+fn refusal(text: &str, code: &str) -> (String, String, String) {
+    let titled = text
         .lines()
-        .find(|line| line.contains(&format!("[{code}]")))
+        .find(|line| line.contains(&format!("[{code}] error:")))
         .unwrap_or_else(|| panic!("the refusal is {code}:\n{text}"))
         .trim()
         .to_string();
+    // The message hangs from the place by a corner and a rule as long as
+    // the name is wide.
+    let under_the_place = text
+        .lines()
+        .find_map(|line| line.split_once('╰').map(|(_, rest)| rest.trim_start_matches('─').trim().to_string()))
+        .unwrap_or_else(|| panic!("the refusal points at a place:\n{text}"));
     let help = text
         .lines()
-        .find_map(|line| line.split_once("Help: ").map(|(_, help)| help.trim().to_string()))
+        .find_map(|line| line.split_once("Help: ").map(|(_, rest)| rest.trim().to_string()))
         .unwrap_or_else(|| panic!("the refusal says what to write:\n{text}"));
-    (message, help)
+    (titled, under_the_place, help)
 }
 
 /// `source` is refused by `corvid check` and by `corvid run` on each
-/// engine, once, with the same message and help.
+/// engine, once, with the same words.
 fn refused_alike(source: &str, code: &str, message: &str, help: &str) {
     let dir = project(source);
+    let mut said_by_check = None;
     for args in [
         &["check", "main.cor"][..],
         &["run", "main.cor", "--target", "interp"],
         &["run", "main.cor", "--target", "native"],
     ] {
+        let asked = args.join(" ");
         let output = corvid(dir.path(), args);
         let text = said(&output);
-        assert!(!output.status.success(), "`corvid {}` refuses it:\n{text}", args.join(" "));
-        assert_eq!(text.matches("] error:").count(), 1, "one fault, said once, by `corvid {}`:\n{text}", args.join(" "));
-        let (found_message, found_help) = refusal(&text, code);
-        assert_eq!(found_message, format!("[{code}] error: {message}"), "`corvid {}`", args.join(" "));
-        assert_eq!(found_help, help, "`corvid {}`", args.join(" "));
+        assert!(!output.status.success(), "`corvid {asked}` refuses it:\n{text}");
+        assert_eq!(text.matches("] error:").count(), 1, "one fault, said once, by `corvid {asked}`:\n{text}");
+        let found = refusal(&text, code);
+        assert_eq!(found.1, message, "`corvid {asked}`");
+        assert_eq!(found.2, help, "`corvid {asked}`");
+        // Either engine says what the check says, to the letter.
+        let first = said_by_check.get_or_insert_with(|| found.clone());
+        assert_eq!(&found, first, "`corvid {asked}` and `corvid check`");
     }
 }
 
@@ -148,20 +160,21 @@ agent total(items: List<Result<Int, String>>) -> Int:
             Err(v) -> v.length()
     return sum
 
-agent nested(r: Result<Option<Int>, String>) -> String:
+agent nested(r: Result<Option<Int>, String>) -> Int:
     return match r:
         Ok(found) -> match found:
-            Some(v) -> "found " + v.to_string()
-            None -> "nothing"
-        Err(v) -> "failed: " + v
+            Some(v) -> v * 2
+            None -> 0 - 1
+        Err(v) -> v.length()
 
 agent stepped(r: Option<Int>, base: Int) -> List<Int>:
     tenfold = (x: Option<Int>) -> match x:
         Some(step) -> step * 10 + base
         None -> base
-    return match r:
-        Some(step) -> [1, 2].map(x -> x + step)
-        None -> [Some(1), None, Some(2)].map(tenfold)
+    first = match r:
+        Some(step) -> step
+        None -> 0
+    return [Some(first), None, Some(2)].map(tenfold)
 
 agent after(r: Result<Int, Int>) -> Int:
     v = match r:
@@ -179,10 +192,10 @@ agent main() -> String:
     measured = measure(Ok(40)) + measure(Err("four")) + measure(Ok(3))
     areas = area(Some(Circle(2))) + area(Some(Box(3, 4))) + area(None)
     summed = total([Ok(5), Err("ab"), Ok(1)])
-    nests = nested(Ok(Some(7))) + ", " + nested(Ok(None)) + ", " + nested(Err("no"))
+    nests = nested(Ok(Some(7))) + nested(Ok(None)) + nested(Err("no"))
     steps = sum_of(stepped(Some(5), 1)) + sum_of(stepped(None, 1))
     afters = after(Ok(4)) + after(Err(4))
-    return measured.to_string() + "; " + areas.to_string() + "; " + summed.to_string() + "; " + nests + "; " + steps.to_string() + "; " + afters.to_string()
+    return measured.to_string() + "; " + areas.to_string() + "; " + summed.to_string() + "; " + nests.to_string() + "; " + steps.to_string() + "; " + afters.to_string()
 "#;
 
 #[test]
@@ -193,8 +206,9 @@ fn arms_with_names_of_their_own_give_one_answer_on_both_engines() {
     assert!(interpreted.status.success(), "the interpreter runs it:\n{}", said(&interpreted));
     assert!(native.status.success(), "native code runs it:\n{}", said(&native));
     // measure: 80 + 4 + 103; area: 12 + 12 + 0; total: 5 + 2 + 1;
-    // stepped: (6 + 7) + (11 + 1 + 21); after: 5 + (-4 + 1).
-    let expected = "187; 24; 8; found 7, nothing, failed: no; 46; 2";
+    // nested: 14 - 1 + 2; stepped: (51 + 1 + 21) + (1 + 1 + 21);
+    // after: 5 + (-4 + 1).
+    let expected = "187; 24; 8; 15; 96; 2";
     assert_eq!(String::from_utf8_lossy(&interpreted.stdout).trim(), expected);
     assert_eq!(String::from_utf8_lossy(&native.stdout).trim(), expected);
 }

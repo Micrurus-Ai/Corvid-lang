@@ -1,5 +1,7 @@
 # A name keeps one type inside a branch or a loop
 
+**Changed on 2026-12-28.** What this entry says about a name a `match` pattern binds is no longer so: such a name belongs to its arm and is not read after the `match`. See [a pattern's name belongs to its arm](2026-12-28-a-patterns-name-belongs-to-its-arm.md). The rest stands.
+
 A name lives for the whole body: `word = ...` inside an `if` binds the same `word` as the line before it. So inside an `if`, an `else`, a `for` or `while` body, or a match arm, a name that held a value before the block can only be given a value of the same type. Giving it another type is refused with `E0271`:
 
 ```corvid
