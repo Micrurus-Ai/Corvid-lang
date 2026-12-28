@@ -11,7 +11,7 @@ Readiness item 689, issue #1557. An AI tester changed a column from `Option<Genr
 | `note: Option<String>` added, read with `Book.get(1)` | reads `None`: prints `Dune / no note`, exit 0 | not run | not run | not run |
 | no migration at all | stops at the first operation, with the migrate commands, exit 1 | the same | not run | passes |
 
-The third row was not in the report and is the worst of them: a column that is not there read as an empty one, and the run went on. `corvid serve` refused each of these at start, with exit 2. `corvid jobs run` and `corvid schedule run` already made the check. `corvid test` opens a database of its own and is right to pass.
+The third row was not in the report and is the worst of them: a column that is not there read as an empty one, and the run went on. `corvid serve` was run on the renamed column and refused it at start, with exit 2; its tests hold the other rows. `corvid jobs run` and `corvid schedule run` already called the check (read in the code; `corvid jobs run` was run after the change, `corvid schedule run` was not). `corvid test` opens a database of its own and is right to pass.
 
 **The causes.** Two.
 
