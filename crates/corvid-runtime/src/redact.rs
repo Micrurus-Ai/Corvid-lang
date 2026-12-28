@@ -116,7 +116,7 @@ impl RedactionSet {
         // A variable whose value is not text cannot appear in text.
         for (name, value) in std::env::vars_os() {
             let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else { continue };
-            for credential in corvid_text::library_error::address_credentials(value, &name_looks_secret) {
+            for credential in corvid_text::address_credentials::address_credentials(value, &name_looks_secret) {
                 set.insert(credential);
             }
             if name_looks_secret(name) {

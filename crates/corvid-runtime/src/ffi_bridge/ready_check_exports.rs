@@ -19,7 +19,7 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     match ready(table) {
         Ok(()) => super::process_end::end_process(0),
         Err(why) => {
-            eprintln!("{why}");
+            say!("{why}");
             super::process_end::end_process(1)
         }
     }

@@ -42,7 +42,7 @@ pub fn note(value: &str) {
 /// connect to: its password, and the value of each query parameter whose
 /// name says it holds a secret ([`crate::redact::name_looks_secret`]).
 pub fn note_address(address: &str) {
-    for credential in corvid_text::library_error::address_credentials(address, &crate::redact::name_looks_secret) {
+    for credential in corvid_text::address_credentials::address_credentials(address, &crate::redact::name_looks_secret) {
         note(&credential);
     }
 }

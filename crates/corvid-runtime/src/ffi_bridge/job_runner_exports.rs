@@ -74,7 +74,7 @@ fn finish(outcome: JobOutcome) -> ! {
     super::durable_job::record(&outcome);
     match outcome {
         JobOutcome::Failure { failure_kind, failure_fingerprint, .. } => {
-            eprintln!("corvid: the job is refused ({failure_kind}): {failure_fingerprint}");
+            say!("corvid: the job is refused ({failure_kind}): {failure_fingerprint}");
             super::process_end::end_process(1)
         }
         _ => super::process_end::end_process(0),
@@ -82,14 +82,14 @@ fn finish(outcome: JobOutcome) -> ! {
 }
 
 fn stop(message: String) -> ! {
-    eprintln!("corvid: {message}");
+    say!("corvid: {message}");
     super::process_end::end_process(1)
 }
 
 /// End the run with 1 and `message` as written: a refusal already in the
 /// runtime's words.
 fn stop_with(message: String) -> ! {
-    eprintln!("{message}");
+    say!("{message}");
     super::process_end::end_process(1)
 }
 

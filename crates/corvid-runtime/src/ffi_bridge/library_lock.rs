@@ -44,7 +44,7 @@ pub(crate) fn leave() {
     if held.thread != Some(me) || held.depth == 0 {
         // A leave without its enter is a compiler bug; continuing would
         // let two threads into the heap.
-        eprintln!("corvid: internal error: a library call left without entering");
+        say!("corvid: internal error: a library call left without entering");
         std::process::abort();
     }
     held.depth -= 1;

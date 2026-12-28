@@ -58,6 +58,11 @@ mod answer_headers_tests;
 /// server it generates, so both servers decide an answer's headers by one
 /// rule.
 pub const ANSWER_HEADERS_SOURCE: &str = include_str!("answer_headers.rs");
+/// The text of `corvid_text::library_error`, which `corvid build` writes
+/// into the server it generates: its own log lines, and what it passes on
+/// from its runners, have the password of every address replaced by the
+/// rule this runtime's log follows.
+pub const LIBRARY_ERROR_SOURCE: &str = corvid_text::LIBRARY_ERROR_SOURCE;
 pub mod asset_tag;
 pub mod page_icon;
 pub mod page_stream;

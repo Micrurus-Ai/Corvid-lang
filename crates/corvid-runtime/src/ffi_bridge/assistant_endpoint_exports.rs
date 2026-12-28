@@ -234,7 +234,7 @@ fn decide(table: &RouteTable, decision: &Decide, credentials: Credentials) -> ! 
 fn did_not_run(confirmed: &ConfirmedCall, reason: &str) {
     let Ok(store) = super::action_endpoint_exports::activity_store() else { return };
     if let Some(failure) = crate::assistant_confirmations::did_not_run(&store, confirmed.activity.as_deref(), reason, now_ms()) {
-        eprintln!("corvid: the activity store failed: {failure}");
+        say!("corvid: the activity store failed: {failure}");
     }
 }
 
@@ -243,7 +243,7 @@ fn did_not_run(confirmed: &ConfirmedCall, reason: &str) {
 fn told(route: &str, done: crate::delegation_grants::Done) {
     super::route_runner_exports::record_in_its_run("POST", route, done.traces);
     for failure in done.store_failures {
-        eprintln!("corvid: the activity store failed: {failure}");
+        say!("corvid: the activity store failed: {failure}");
     }
 }
 

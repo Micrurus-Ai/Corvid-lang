@@ -12,8 +12,13 @@
 //! Unicode scalar values like `String.length()`, and never panic on
 //! malformed input.
 
+pub mod address_credentials;
 pub mod encoding;
 pub mod library_error;
+/// The text of [`library_error`], which `corvid build` writes into the
+/// server it generates, so a built server's own log replaces the password
+/// of an address by the rule every other part of Corvid follows.
+pub const LIBRARY_ERROR_SOURCE: &str = include_str!("library_error.rs");
 pub mod regex;
 pub mod uuid;
 

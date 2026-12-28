@@ -43,18 +43,18 @@ pub(crate) fn record(outcome: &JobOutcome) {
     let text = match serde_json::to_string(outcome) {
         Ok(text) => text,
         Err(error) => {
-            eprintln!("corvid: the job's outcome could not be written as JSON: {error}");
+            say!("corvid: the job's outcome could not be written as JSON: {error}");
             super::process_end::end_process(1);
         }
     };
     match std::env::var_os("CORVID_JOB_OUTCOME").filter(|path| !path.is_empty()) {
         Some(path) => {
             if let Err(error) = std::fs::write(&path, &text) {
-                eprintln!("corvid: the job's outcome could not be recorded at `{}`: {error}", std::path::Path::new(&path).display());
+                say!("corvid: the job's outcome could not be recorded at `{}`: {error}", std::path::Path::new(&path).display());
                 super::process_end::end_process(1);
             }
         }
-        None => eprintln!("{text}"),
+        None => say!("{text}"),
     }
 }
 

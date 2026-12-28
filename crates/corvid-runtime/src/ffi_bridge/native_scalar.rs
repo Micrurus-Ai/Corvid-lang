@@ -33,7 +33,7 @@ pub(super) unsafe fn canonical<T, E: Display>(
     parse(text).unwrap_or_else(|error| {
         // Every native value of these types is canonical text written by
         // the compiler or the runtime, so this is a compiler bug.
-        eprintln!("corvid: internal error: a native {what} holds `{text}`, which is not {what} text: {error}");
+        say!("corvid: internal error: a native {what} holds `{text}`, which is not {what} text: {error}");
         std::process::abort()
     })
 }
