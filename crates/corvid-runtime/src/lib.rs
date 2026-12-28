@@ -106,6 +106,7 @@ pub mod approval_call;
 pub mod approval_pages;
 pub mod data_dir;
 pub mod retired_settings;
+pub mod test_switches;
 pub mod delegation_grants;
 pub mod kept_state_line;
 pub mod model_answers_line;

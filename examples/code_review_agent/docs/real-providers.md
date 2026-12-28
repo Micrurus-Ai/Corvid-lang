@@ -48,6 +48,8 @@ All modes share the `PullRequestDiff`, `ReviewComment`, `ReviewReceipt`, and
 - Real mode may call GitHub and the configured LLM only when
   `CORVID_RUN_REAL=1` is set.
 
+`CORVID_TEST_MOCK_TOOLS` is a test switch. `corvid run` honours it and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../docs/book/15-testing.md#test-switches).
+
 ## Redaction
 
 Replay traces must use redacted placeholders for repository SHAs and must never

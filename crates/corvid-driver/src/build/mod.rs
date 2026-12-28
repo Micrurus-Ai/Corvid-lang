@@ -73,6 +73,23 @@ pub struct NativeBuildOptions {
     /// `[python] bundle` declares, checked against the same pin as a
     /// download. Refused when `corvid.toml` declares no bundle.
     pub python_from: Option<PathBuf>,
+    /// `corvid build --for-tests`: the build is for tests, so what it
+    /// makes may be started with a test switch set
+    /// (`corvid_runtime::test_switches`). Not built yet: the mark this
+    /// puts in what is built, and the cache keys that tell a test build
+    /// from a plain one. Until then every built program reads the
+    /// switches, whatever this says.
+    pub for_tests: bool,
+}
+
+impl NativeBuildOptions {
+    /// The options of a build for tests, for a test that calls a build
+    /// function directly. Nothing in the environment asks for a test
+    /// build: a test asks here, or with `corvid build --for-tests`
+    /// (`corvid_test_paths::corvid_build_for_tests`).
+    pub fn for_tests() -> Self {
+        Self { for_tests: true, ..Self::default() }
+    }
 }
 
 /// [`build_native_to_disk`], with `options`.

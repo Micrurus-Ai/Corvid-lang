@@ -27,7 +27,7 @@ from urllib.request import Request, urlopen
 
 
 @contextmanager
-def serve(cli, directory, env, port=None, source="src/main.cor", mode=None):
+def serve(cli, directory, env, port=None, source="src/main.cor", mode=None, for_tests=False):
     if port is None:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -35,6 +35,9 @@ def serve(cli, directory, env, port=None, source="src/main.cor", mode=None):
     address = f"127.0.0.1:{port}"
     url = "http://" + address
     options = ["--mode", mode] if mode else []
+    # A server that answers from a stand-in model is started for a test.
+    if for_tests:
+        options.append("--for-tests")
     # A server with provider sign-in is told the address people reach it
     # at, and will not take one from a request; here that is where it
     # listens, unless the caller named another.

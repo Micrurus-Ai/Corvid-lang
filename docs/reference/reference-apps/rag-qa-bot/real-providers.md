@@ -48,5 +48,7 @@ CORVID_TEST_MOCK_LLM=1
 CORVID_TEST_MOCK_LLM_RESPONSE=Refunds over one hundred dollars require approval before money moves.
 ```
 
+`CORVID_TEST_MOCK_TOOLS` and `CORVID_TEST_MOCK_LLM` are test switches. `corvid run` honours them and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../../book/15-testing.md#test-switches).
+
 The mock returns the same grounded retrieval and answer strings consumed by the
 Corvid program; the `RagAnswer` typed surface is unchanged.

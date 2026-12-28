@@ -113,11 +113,20 @@ impl ReplayOutcome {
 /// hold are set before the providers are chosen. A project whose
 /// `answers` line cannot be read is refused by name, as `corvid run`
 /// refuses it.
+///
+/// The test switches are decided here, once for every replay, after the
+/// `.env` files are read: a replay honours the model and tool stand-ins
+/// and says so on standard error, once for the process. It never honours
+/// `CORVID_APPROVE_AUTO`: started with it set, a replay is refused by
+/// name, since a person at the terminal answers its approvals.
 pub fn replay_runtime_builder(source_path: &Path) -> Result<RuntimeBuilder> {
     load_replay_dotenv(source_path);
+    let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::replay())
+        .map_err(|refusal| crate::refused::refused(refusal.to_string()))?;
+    switches.say_line_once();
     let answers = crate::load_recorded_answers(source_path).map_err(anyhow::Error::msg)?;
     let base = Runtime::builder().approver(Arc::new(StdinApprover::new()));
-    Ok(crate::apply_model_wiring(base, answers))
+    Ok(crate::apply_model_wiring(base, answers, &switches))
 }
 
 /// The `.env` walk `corvid run` makes: up from the source file, then up

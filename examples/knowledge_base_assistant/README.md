@@ -10,16 +10,19 @@ From this directory:
 set CORVID_TEST_MOCK_TOOLS={"retrieve_context":["Refunds over one hundred dollars require approval before money moves.","Refunds over one hundred dollars require approval before money moves.","Refunds over one hundred dollars require approval before money moves."]}
 set CORVID_TEST_MOCK_LLM=1
 set CORVID_TEST_MOCK_LLM_RESPONSE=Refunds over one hundred dollars require approval before money moves.
+set CORVID_MODEL=mock-1
 cargo run -q -p corvid-cli -- check
 cargo run -q -p corvid-cli -- run
 ```
+
+`CORVID_TEST_MOCK_TOOLS` and `CORVID_TEST_MOCK_LLM` are test switches. `corvid run` honours them and says so on standard error as it starts (`corvid: test switches are on: ...`). `corvid serve` refuses to start with one set unless it is given `--for-tests`. See [test switches](../../docs/book/15-testing.md#test-switches).
 
 On macOS or Linux, use `export` instead of `set`.
 
 Expected output:
 
 ```text
-"Refunds over one hundred dollars require approval before money moves."
+Refunds over one hundred dollars require approval before money moves.
 ```
 
 ## What It Shows
@@ -43,6 +46,7 @@ From the repository root:
 set CORVID_TEST_MOCK_TOOLS={"retrieve_context":["Refunds over one hundred dollars require approval before money moves.","Refunds over one hundred dollars require approval before money moves.","Refunds over one hundred dollars require approval before money moves."]}
 set CORVID_TEST_MOCK_LLM=1
 set CORVID_TEST_MOCK_LLM_RESPONSE=Refunds over one hundred dollars require approval before money moves.
+set CORVID_MODEL=mock-1
 cargo run -q -p corvid-cli -- test examples/knowledge_base_assistant/tests/unit.cor
 cargo run -q -p corvid-cli -- test examples/knowledge_base_assistant/tests/integration.cor
 cargo run -q -p corvid-cli -- test examples/knowledge_base_assistant/tests/replay_invariant.cor
