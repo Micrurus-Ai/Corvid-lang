@@ -68,7 +68,9 @@ corvid build src/main.cor --target web  # package routes and browser assets in t
 corvid build <file> --target=cdylib --sign <key>   # sign the library's ABI descriptor (docs/operations/receipts-and-signing.md)
 corvid build <file> --python-from <file>   # offline: the standalone Python `[python] bundle` asks for (docs/guides/ffi-python.md)
 corvid run <file>                       # build and run an agent
+corvid run <file> --show-engine         # say which engine runs it: native code or the interpreter
 corvid check [file]                     # typecheck file or project src/main.cor
+corvid check [file] --native            # also list what native code cannot run in it yet
 corvid test <file>                      # run its test declarations; prompts answer from answers/
 corvid test <file> --only refund        # run the tests with `refund` in their name
 corvid test <file> --live               # ask a model for each prompt instead (costs money)
@@ -76,6 +78,12 @@ corvid test <file> --update-baseline    # record the evals' scores in .corvid-ev
 ```
 
 `corvid build`, `corvid run` and `corvid serve` show the warnings `corvid check` shows, in the same words, on stderr, once: a build before it says what it wrote, a run before the program starts, a serve before it listens, and each beside the errors when it stops. A warning never stops any of them. `corvid run` prints the program's own output on stdout and nothing else there, on the interpreter and in native code alike. `corvid serve` compiles the program once, when it starts, so it shows them once, before it listens.
+
+**Which engine `corvid run` uses.** `corvid run` checks the program first. When native code can run all of it, it builds the program once and runs it as native code; otherwise it runs it on the interpreter and says why in one line on stderr that starts `↻ running via interpreter:`. `--target native` asks for native code and refuses a program native code cannot run, naming what; `--target interpreter` asks for the interpreter. `--show-engine` prints one line on stderr before the program starts, `↻ running as native code` or `↻ running via interpreter: ...`, whichever engine was chosen and whoever chose it. Without it a run as native code says nothing.
+
+`corvid check --native` lists what that check finds, each in the words `corvid run` and `corvid build` give it, with the agent and the line: one entry for each statement native code cannot run, and one for what the entry agent's command line cannot carry. It exits 0 for a program with no errors, since a program native code cannot run yet is still a correct program. A use of a grounded number, a grounded `Option` or a name bound again with another type is listed once, at its first place, and the list is made for a plain `corvid build`: it does not say what `--target=server` or `--with-tools-lib` would change, or what this machine or `corvid.toml` adds (a missing `[python] library` line, `--mode mock`).
+
+The check and the code generator are two parts of the compiler, and they can disagree: the check passes a program the code generator then cannot build. That is a bug in Corvid, and the program is correct. Plain `corvid run` then runs it on the interpreter, and says so in one line that names what could not be built and asks for a report: ``↻ running via interpreter: native code could not build this program: this pattern requires the interpreter (line 8). `corvid check --native` did not list this, which is a bug in Corvid and not in your program; please report it at https://github.com/Micrurus-Ai/Corvid-lang/issues``. Nothing of the program has run when this happens, so nothing it does happens twice. `corvid run --target native` refuses the same program with the same sentence and exits 1, and `corvid build` still stops on it.
 
 ### Built servers
 
