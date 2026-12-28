@@ -1,0 +1,7 @@
+# Where Corvid writes money differently from fixtures/icu4c-currency-reference.txt, and why.
+#
+# tests/icu4c_reference.rs reads this file: a value that differs from the reference must be here, with one
+# of the reasons below. A line is `locale, currency, amount, what Corvid prints, reason`; `*` is every
+# currency of a locale that is refused, or every amount of a currency that is.
+#
+locale	currency	amount	corvid	reason
