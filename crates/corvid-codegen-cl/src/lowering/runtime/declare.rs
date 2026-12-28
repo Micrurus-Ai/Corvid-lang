@@ -1162,6 +1162,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for _ in 0..11 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
+    // Then the image parameters, as for the whole-answer call.
+    stream_open_sig.params.push(AbiParam::new(I64));
     stream_open_sig.returns.push(AbiParam::new(I64));
     let prompt_stream_open_id = module
         .declare_function(PROMPT_STREAM_OPEN_SYMBOL, Linkage::Import, &stream_open_sig)

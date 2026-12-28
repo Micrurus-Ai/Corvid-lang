@@ -1,16 +1,16 @@
-//! A prompt that asks several models, works in stages, checks itself or
-//! calls functions sends its picture the same way on the interpreter and in
-//! a built program.
+//! A prompt that asks several models, works in stages, checks itself, calls
+//! functions or streams its answer sends its picture the same way on the
+//! interpreter and in a built program.
 //!
-//! `corvid build` refused each of these with an image parameter before: the
-//! requests are built another way, which was thought not to carry the
-//! picture. They all attach it by the one rule a plain prompt does
+//! `corvid build` refused each of these with an image parameter before.
+//! They all attach it by the one rule a plain prompt does
 //! (`MessageSegments::attach_images`): to every member of an ensemble, at
-//! every progressive stage, in a function call's request, and to an
-//! adversarial check's proposer. Both engines run one program against the
-//! stand-in model, which writes each request it is sent with the images on
-//! each message; the two lists are the same. A prompt that streams its
-//! answer still refuses.
+//! every progressive stage, in a function call's request, to an
+//! adversarial check's proposer, to a streamed answer's request, and to the
+//! stronger model a weak streamed answer is escalated to, with what the
+//! answer so far adds as one more message. Both engines run one program
+//! against the stand-in model, which writes each request it is sent with
+//! the images on each message; the two lists are the same.
 
 use serde_json::Value;
 use std::path::Path;
@@ -23,6 +23,9 @@ model a:
 
 model b:
     temperature: 0.5
+
+model careful:
+    temperature: 0.9
 
 prompt voted(photo: PromptImage) -> String:
     ensemble [a, b] vote majority
@@ -57,16 +60,35 @@ prompt checked(photo: PromptImage) -> Verdict:
 prompt with_tools(photo: PromptImage, count: (String) -> Int) -> String:
     "Count what is in {photo}."
 
+prompt told(photo: PromptImage) -> Stream<String>:
+    "Tell me about {photo}."
+
+prompt retold(photo: PromptImage) -> Stream<String>:
+    with min_confidence 0.7
+    with escalate_to careful
+    "Retell {photo}."
+
+agent streamed(photo: PromptImage) -> String:
+    text = ""
+    for piece in told(photo):
+        text = text + piece
+    for piece in retold(photo):
+        text = text + piece
+    return text
+
 calc letters(word: String) -> Int:
     return word.length()
 
 agent main() -> String:
     return match io_read_image("photo.png"):
-        Ok(photo) -> voted(photo) + " " + staged(photo) + " " + checked(photo).rationale + " " + with_tools(photo, letters)
+        Ok(photo) -> voted(photo) + " " + staged(photo) + " " + checked(photo).rationale + " " + with_tools(photo, letters) + " " + streamed(photo)
         Err(message) -> message
 "#;
 
-const REPLIES: &str = r#"{"voted": "two", "staged": "three", "propose_caption": "a pixel", "critique": "too small", "settle": {"contradiction": false, "rationale": "fine"}, "with_tools": "one"}"#;
+const REPLIES: &str = r#"{"voted": "two", "staged": "three", "propose_caption": "a pixel", "critique": "too small", "settle": {"contradiction": false, "rationale": "fine"}, "with_tools": "one", "told": "four", "retold": "five"}"#;
+
+/// The first model is unsure of `retold`, so its answer is escalated.
+const CONFIDENCE: &str = r#"{"retold@a": 0.3}"#;
 
 const KEYS: &[&str] = &["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "CORVID_CONFIG", "CORVID_ANSWERS"];
 
@@ -83,6 +105,7 @@ fn run(command: &mut Command, project: &Path, requests: &Path) -> Output {
         .env("CORVID_IO_ROOT", project)
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_REPLIES", REPLIES)
+        .env("CORVID_TEST_MOCK_LLM_CONFIDENCE", CONFIDENCE)
         .env("CORVID_TEST_MOCK_LLM_REQUESTS", requests);
     for key in KEYS {
         command.env_remove(key);
@@ -100,7 +123,7 @@ fn requests(path: &Path) -> Vec<Value> {
         .lines()
         .map(|line| {
             let request: Value = serde_json::from_str(line).unwrap();
-            serde_json::json!({ "prompt": request["prompt"], "model": request["model"], "messages": request["messages"] })
+            serde_json::json!({ "prompt": request["prompt"], "model": request["model"], "rendered": request["rendered"], "messages": request["messages"] })
         })
         .collect();
     sent.sort_by_key(|request| request.to_string());
@@ -141,5 +164,13 @@ fn every_kind_of_prompt_sends_its_image_alike_on_both_engines() {
     }
     let asked = |prompt: &str| on_the_interpreter.iter().filter(|request| request["prompt"] == prompt).count();
     assert_eq!(asked("voted"), 2, "each member of the ensemble is asked");
-    assert!(asked("staged") >= 1 && asked("with_tools") >= 1 && asked("propose_caption") == 1, "{on_the_interpreter:#?}");
+    assert!(asked("staged") >= 1 && asked("with_tools") >= 1 && asked("propose_caption") == 1 && asked("told") == 1, "{on_the_interpreter:#?}");
+
+    // The weak streamed answer is escalated: the stronger model is sent the
+    // picture, and what the answer so far adds as the last message.
+    let retold: Vec<&Value> = on_the_interpreter.iter().filter(|request| request["prompt"] == "retold").collect();
+    assert_eq!(retold.len(), 2, "{retold:#?}");
+    let escalated = retold.iter().find(|request| request["model"] == "careful").expect("the stronger model is asked");
+    let messages = escalated["messages"].as_array().unwrap();
+    assert!(messages.len() >= 2 && messages.last().unwrap()["images"].is_null(), "{escalated:#}");
 }

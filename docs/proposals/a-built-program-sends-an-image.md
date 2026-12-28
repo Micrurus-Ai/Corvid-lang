@@ -58,6 +58,8 @@ A built program that compiled before compiles the same. A prompt with an image w
 
 1. This one, held by the test above.
 
-## Widened 2026-12-28: every prompt but a streamed one
+## Widened 2026-12-28: every prompt
 
-An ensemble, progressive stages, an adversarial check and a function call were refused with an image parameter too, on the guess that their requests did not carry it. Reading each path showed they all attach the images by `MessageSegments::attach_images` in native code, as the interpreter does, so the refusal now names only a prompt that streams its answer. No design choice was open: the one rule already ran on every path. The ensemble's choice of models now counts each picture, through `PromptSize`, as the interpreter's choice does. `every_kind_of_prompt_sends_its_image_alike` holds the four on both engines.
+An ensemble, progressive stages, an adversarial check and a function call were refused with an image parameter too, on the guess that their requests did not carry it. Reading each path showed they all attach the images by `MessageSegments::attach_images` in native code, as the interpreter does, so that refusal went. No design choice was open: the one rule already ran on every path. The ensemble's choice of models now counts each picture, through `PromptSize`, as the interpreter's choice does. `every_kind_of_prompt_sends_its_image_alike` holds the four on both engines.
+
+A streamed answer was the one path that did not carry the picture: the native stream opened with no images, and a weak answer's `escalate_to` sent the stronger model no messages. The stream now reads the images as the whole-answer call does (`prompt_conversation::images_of`, one reading for both). The escalation sends the conversation with what the answer so far adds as one more user message (`MessageSegments::continued`), fitted to the stronger model's window, which is the turn the interpreter builds from the continuation's text. Considered and not taken: reusing `retry_messages`, which keeps the conversation only when it holds an image, while the interpreter's escalation keeps role messages too.

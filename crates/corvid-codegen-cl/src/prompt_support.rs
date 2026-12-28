@@ -30,15 +30,6 @@ use corvid_ir::{IrPrompt, IrRoutePattern};
 /// confidence then depends on those values' own, which the native call
 /// does not read yet.
 pub fn native_prompt_refusal(prompt: &IrPrompt, types: &[corvid_ir::IrType]) -> Option<&'static str> {
-    // An image argument is sent as an image part on the user's message, by
-    // the one rule both engines attach it by: to every member of an
-    // ensemble, at every progressive stage, in every round of a function
-    // call, and to an adversarial check's proposer. A streamed answer is
-    // opened another way, which does not carry the picture yet: refused,
-    // never sent without it.
-    if prompt.params.iter().any(|param| is_prompt_image(&param.ty, types)) && matches!(prompt.return_ty, corvid_types::Type::Stream(_)) {
-        return Some("an image parameter (`PromptImage`) with a streamed answer");
-    }
     // A type that can be encoded but not decoded holds a grounded value.
     let holds_grounded = |ty: &corvid_types::Type| {
         crate::native_json_encodable_type(ty, types) && !crate::native_public_json_type(ty, types)

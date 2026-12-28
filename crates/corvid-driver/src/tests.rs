@@ -1967,12 +1967,10 @@ agent load(id: String) -> String:
     }
 
     /// A prompt that takes an image is built: native code sends the picture
-    /// as an image part, as the interpreter does, from a plain prompt and
-    /// from one that asks an ensemble. One that streams its answer is
-    /// opened another way, which does not carry the picture yet, and is
-    /// refused by name, never sent without it.
+    /// as an image part, as the interpreter does, from a plain prompt, from
+    /// one that asks an ensemble and from one that streams its answer.
     #[test]
-    fn native_ability_builds_a_prompt_that_takes_an_image_and_refuses_a_streamed_one() {
+    fn native_ability_builds_every_prompt_that_takes_an_image() {
         let source = "import \"std:io\" use PromptImage, io_read_image\n\ntype Caption:\n    label: String\n\nprompt describe(photo: PromptImage) -> Caption:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe(photo).label\n        Err(message) -> message\n";
         let ir = compile_to_ir(source).expect("compile");
         native_ability(&ir).expect("a prompt that takes an image builds");
@@ -1982,8 +1980,7 @@ agent load(id: String) -> String:
         native_ability(&ir).expect("an ensemble that takes an image builds");
         let streamed = "import \"std:io\" use PromptImage, io_read_image\n\nprompt describe(photo: PromptImage) -> Stream<String>:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe_all(photo)\n        Err(message) -> message\n\nagent describe_all(photo: PromptImage) -> String:\n    text = \"\"\n    for piece in describe(photo):\n        text = text + piece\n    return text\n";
         let ir = compile_to_ir(streamed).expect("compile");
-        let reason = native_ability(&ir).expect_err("a build refuses it").to_string();
-        assert!(reason.contains("declares an image parameter (`PromptImage`) with a stream"), "{reason}");
+        native_ability(&ir).expect("a streamed prompt that takes an image builds");
     }
 
     /// A standard function that runs on the interpreter only is refused by
