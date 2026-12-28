@@ -3365,10 +3365,10 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                     }}
                     return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), keep: keep.lock().unwrap().take() }});
                 }}
-                // A recorded call whose caller went away is stopped, and
-                // its record says the caller left. A call with no record
-                // runs on (readiness 722).
-                if left.as_ref().is_some_and(|(left, _)| left.load(Ordering::Acquire)) && activity.lock().unwrap().is_some() {{
+                // A plain call whose caller went away is stopped, as
+                // `corvid serve` drops its work; a recorded call's record
+                // then says the caller left.
+                if left.as_ref().is_some_and(|(left, _)| left.load(Ordering::Acquire)) {{
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = stderr_reader.join();
