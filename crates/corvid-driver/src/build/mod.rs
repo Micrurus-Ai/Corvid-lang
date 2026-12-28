@@ -31,6 +31,7 @@ mod server_render;
 mod shared_server_build;
 mod live_socket_render;
 mod python_host_render;
+mod server_start_render;
 mod run_receipts_render;
 pub use catalog_descriptor::build_catalog_descriptor_for_source;
 use catalog_descriptor::emit_catalog_descriptor;

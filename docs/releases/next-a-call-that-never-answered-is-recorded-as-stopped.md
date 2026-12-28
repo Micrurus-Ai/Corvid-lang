@@ -33,7 +33,7 @@ A person, an assistant or an operator reading `pending` could not tell a call th
 
 A program or assistant that reads `/__activity` and treats `pending` as "still running". It sees fewer calls pending. A dashboard that counts `failed` or `cancelled` counts these calls now.
 
-A built server (`corvid build --target=server`) does not do this yet: it still leaves such a call `pending`. It will record the same statuses with the same words.
+A built server (`corvid build --target=server`) records a call cut off at the drain deadline, or by a killed server, in the same words. A caller that leaves a plain action on a built server is not recorded as having left yet: the call runs on, and its record says how it ended.
 
 ## What to do
 

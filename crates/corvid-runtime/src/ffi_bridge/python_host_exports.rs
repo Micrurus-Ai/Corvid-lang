@@ -17,7 +17,7 @@ pub(super) fn serve_when_asked() {
     if std::env::var(HOST_ENV).ok().as_deref() != Some("serve") {
         return;
     }
-    super::state::not_a_run();
+    super::state::not_a_run_from_now();
     // A first host makes the token; a restarted one is given the first
     // one's, and listens where the first one did, so route runners already
     // running reach it.

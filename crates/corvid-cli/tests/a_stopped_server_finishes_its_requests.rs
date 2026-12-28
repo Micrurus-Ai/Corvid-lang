@@ -176,7 +176,7 @@ async fn cut_at_the_deadline(start: impl Fn() -> Command, data: &Path, asked: &t
     let ana = serve_support::seed_actor(data, "ana", "editor");
     let mut command = start();
     command.stderr(Stdio::piped());
-    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+    let (child, port) = serve_support::serve_on_its_own_port(&mut command);
     let person = ana.clone();
     let request = std::thread::spawn(move || serve_support::patient_post(port, "/actions/ponder", &person));
     tokio::time::timeout(Duration::from_secs(60), asked.notified()).await.expect("the model is asked");
@@ -247,19 +247,8 @@ async fn a_request_past_the_deadline_is_ended_alike_on_both_servers() {
     let stopped = json!({"status": "failed", "error": {"public": corvid_runtime::activity::SERVER_STOPPED}});
     assert_eq!(from_serve.execution_at_stop, stopped, "recorded at the deadline, before the server exits");
     assert_eq!(from_serve.record_after["activity"][0]["execution"], stopped, "{:#}", from_serve.record_after);
-    assert_eq!(
-        (&from_built.answer, from_built.exit_code, &from_built.said),
-        (&from_serve.answer, from_serve.exit_code, &from_serve.said),
-        "the built server ends a call past the deadline as corvid serve does"
-    );
-    // Not yet alike: a built server still leaves the call `pending`, until
-    // it calls `corvid_runtime::unanswered_calls` as `corvid serve` does
-    // (readiness 424, the native half). When it does, this becomes
-    // `assert_eq!(from_built, from_serve)`.
-    let pending = json!({"status": "pending"});
-    assert_eq!(
-        (&from_built.execution_at_stop, &from_built.record_after["activity"][0]["execution"]),
-        (&pending, &pending),
-        "the built server now records the call it cut off: hold it to `from_serve` here"
-    );
+    // A built server records the call it cut off as stopped before it
+    // exits, through the runner that holds its start, and a server that
+    // starts again answers the same record.
+    assert_eq!(from_built, from_serve, "the built server ends a call past the deadline as corvid serve does");
 }

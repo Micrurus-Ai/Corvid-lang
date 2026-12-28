@@ -546,10 +546,13 @@ pub(super) fn change_log() -> Option<std::sync::Arc<crate::change_log::ChangeLog
     CHANGES.get().cloned()
 }
 
-/// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`.
+/// The activity store beside the sessions, under `CORVID_SERVE_DATA_DIR`,
+/// writing for the server start that started this runner
+/// (`unanswered_calls::for_runner`), so a call it leaves unanswered is
+/// ended when that start ends.
 pub(super) fn activity_store() -> Result<ActivityStore, String> {
     let data_dir = crate::data_dir::from_environment()?.ok_or("CORVID_SERVE_DATA_DIR is not set")?;
-    ActivityStore::open(data_dir.join("activity.sqlite")).map_err(|error| error.to_string())
+    ActivityStore::open(data_dir.join("activity.sqlite")).map(crate::unanswered_calls::for_runner).map_err(|error| error.to_string())
 }
 
 /// The input is decoded: admit the call. A signed-in person's call is

@@ -161,6 +161,7 @@ pub(super) fn render_axum_server_source(
     // Always there, since `main` names it; a program that imports no
     // Python starts no host.
     let python_host_module = super::python_host_render::render_module();
+    let server_start_module = super::server_start_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
     // How long a stopped server gives its requests in flight: the one
@@ -625,10 +626,22 @@ fn main() {{
     // address this server listens on, by `corvid serve`'s rule; a value
     // left in the environment never decides it.
     std::env::set_var(SERVER_LISTEN_ENV, listen_address());
+    // The handlers are checked before anything starts one: a missing file
+    // is named, and one another build replaced is never run.
+    if let Err(error) = check_handlers() {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
     // A refusal at start is said in plain words, never as a debug value.
     // What is kept is settled before any thread starts, so every runner
     // inherits it.
     if let Err(error) = keep_state() {{
+        eprintln!("corvid: {{error}}");
+        std::process::exit(1);
+    }}
+    // This server's start, held by a runner, so every runner inherits its
+    // ID and a call cut off is recorded as stopped (`server_start`).
+    if let Err(error) = server_start::begin() {{
         eprintln!("corvid: {{error}}");
         std::process::exit(1);
     }}
@@ -646,6 +659,7 @@ fn main() {{
         Ok(runtime) => runtime.block_on(serve()),
         Err(error) => Err(error),
     }};
+    server_start::end();
     remove_kept_nothing();
     if let Err(error) = served {{
         eprintln!("corvid: {{error}}");
@@ -783,6 +797,7 @@ async fn stop_asked(signals: Option<StopSignals>) {{
     std::thread::spawn(|| {{
         std::thread::sleep(Duration::from_secs({drain_seconds}));
         eprintln!("corvid server: {deadline_passed}");
+        server_start::end();
         remove_kept_nothing();
         std::process::exit(0);
     }});
@@ -3542,8 +3557,9 @@ fn runtime_config_problems() -> Vec<String> {{
     problems.into_iter().map(|(_, line)| line).collect()
 }}
 
-/// Refuse to start, naming every problem at once, in plain words.
-fn validate_runtime_config() -> std::io::Result<()> {{
+/// Refuse to start when the handlers are missing or are not the ones this
+/// server was built with. Checked first, before anything starts a runner.
+fn check_handlers() -> std::io::Result<()> {{
     // A missing file is not a setting: say where the handlers were looked
     // for, before anything tries to start them.
     if !handler_path().is_file() {{
@@ -3570,6 +3586,11 @@ fn validate_runtime_config() -> std::io::Result<()> {{
             ),
         ));
     }}
+    Ok(())
+}}
+
+/// Refuse to start, naming every problem at once, in plain words.
+fn validate_runtime_config() -> std::io::Result<()> {{
     let problems = runtime_config_problems();
     if problems.is_empty() {{
         return Ok(());
@@ -3592,7 +3613,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-{live_module}{runs_module}{python_host_module}"#
+{live_module}{runs_module}{python_host_module}{server_start_module}"#
     )
 }
 
