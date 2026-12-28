@@ -10,28 +10,6 @@
 
 use super::*;
 
-/// The runtime handler for an `Int` outside its `between` bounds.
-const INT_HANDLER: &str = "corvid_refinement_violated_int";
-/// The runtime handler for a `String` outside its `len_between` bounds or
-/// blank where its rule is `not_blank`.
-const TEXT_HANDLER: &str = "corvid_refinement_violated_text";
-/// In a library build, the handlers that hold the failure when the code
-/// tests the slot after the construction, and otherwise stop as above
-/// (library failures LF-3c).
-const INT_HOLD_HANDLER: &str = "corvid_refinement_hold_int";
-const TEXT_HOLD_HANDLER: &str = "corvid_refinement_hold_text";
-/// The handlers for a `Decimal` outside its `between` bounds, which show it
-/// as its exact text, unquoted, as the interpreter shows a number.
-const DECIMAL_HANDLER: &str = "corvid_refinement_violated_decimal";
-const DECIMAL_HOLD_HANDLER: &str = "corvid_refinement_hold_decimal";
-/// The runtime's exact compare of a `Decimal` with its bounds, by the rule
-/// the interpreter asks (`Refinement::admits_decimal`).
-const DECIMAL_OUTSIDE: &str = "corvid_decimal_outside";
-const DECIMAL_BREAKS_PLACES: &str = "corvid_decimal_breaks_places";
-/// Names the field whose rule a value breaks, before the stop, for a
-/// server's log (`corvid_runtime::ffi_bridge::rule_to_ask`).
-const BREACHED_AT: &str = "corvid_rule_breached_at";
-
 /// Check `value`, about to become `owner.field`, against the field's
 /// refinement. A field without one, or of a type the refinement does not
 /// constrain, is not checked, as on the interpreter. `holds` when the
@@ -124,12 +102,13 @@ fn emit_refinement_check(
             return Ok(());
         }
     }
+    let calls = &runtime.refinements;
     let mut prefix = prefix.to_string();
     let mut suffix = suffix.to_string();
     // `blank`, when the rule refuses blank text: 1 when this text is.
     let mut blank = None;
     let (measured, shown, min, max, handler) = match (refinement, untainted(ty)) {
-        (Refinement::Between { min, max, .. }, Type::Int) => (value, value, *min, *max, if holds { INT_HOLD_HANDLER } else { INT_HANDLER }),
+        (Refinement::Between { min, max, .. }, Type::Int) => (value, value, *min, *max, if holds { calls.hold_int } else { calls.violated_int }),
         (Refinement::LenBetween { .. } | Refinement::NotBlank { .. }, Type::String) => {
             let count = module.declare_func_in_func(runtime.string_char_len, builder.func);
             let call = builder.ins().call(count, &[value]);
@@ -142,7 +121,7 @@ fn emit_refinement_check(
                 let call = builder.ins().call(is_blank, &[value]);
                 blank = Some(builder.inst_results(call)[0]);
             }
-            (length, value, min, max, if holds { TEXT_HOLD_HANDLER } else { TEXT_HANDLER })
+            (length, value, min, max, if holds { calls.hold_text } else { calls.violated_text })
         }
         // A list's length is the first word of its header, as `.len()`
         // reads it; it is shown as its count, as the interpreter shows it.
@@ -150,23 +129,17 @@ fn emit_refinement_check(
             let length = builder.ins().load(I64, MemFlags::trusted(), value, 0);
             prefix.push_str("a list of ");
             suffix.insert_str(0, " items");
-            (length, length, *min as i64, *max as i64, if holds { INT_HOLD_HANDLER } else { INT_HANDLER })
+            (length, length, *min as i64, *max as i64, if holds { calls.hold_int } else { calls.violated_int })
         }
         // A `Decimal` is held as its exact text; the runtime compares it with
         // the bounds as written and answers 1 when it is outside them.
         (Refinement::DecimalBetween { min, max, .. }, Type::Decimal) => {
             let min = lower_string_literal(builder, module, runtime, &min.to_string(), span)?;
             let max = lower_string_literal(builder, module, runtime, &max.to_string(), span)?;
-            let mut signature = module.make_signature();
-            signature.params.extend([AbiParam::new(I64), AbiParam::new(I64), AbiParam::new(I64)]);
-            signature.returns.push(AbiParam::new(I64));
-            let outside = module
-                .declare_function(DECIMAL_OUTSIDE, Linkage::Import, &signature)
-                .map_err(|e| CodegenError::cranelift(format!("declare {DECIMAL_OUTSIDE}: {e}"), span))?;
-            let outside = module.declare_func_in_func(outside, builder.func);
+            let outside = module.declare_func_in_func(calls.decimal_outside, builder.func);
             let call = builder.ins().call(outside, &[value, min, max]);
             let flag = builder.inst_results(call)[0];
-            (flag, value, 0, 0, if holds { DECIMAL_HOLD_HANDLER } else { DECIMAL_HANDLER })
+            (flag, value, 0, 0, if holds { calls.hold_decimal } else { calls.violated_decimal })
         }
         // At most `places` decimal places, joined to a range or not: the
         // runtime counts the places as written and compares the bounds
@@ -181,16 +154,10 @@ fn emit_refinement_check(
             let max = lower_string_literal(builder, module, runtime, &max, span)?;
             let places = builder.ins().iconst(I64, i64::from(*places));
             let ranged = builder.ins().iconst(I64, ranged);
-            let mut signature = module.make_signature();
-            signature.params.extend([AbiParam::new(I64); 5]);
-            signature.returns.push(AbiParam::new(I64));
-            let breaks = module
-                .declare_function(DECIMAL_BREAKS_PLACES, Linkage::Import, &signature)
-                .map_err(|e| CodegenError::cranelift(format!("declare {DECIMAL_BREAKS_PLACES}: {e}"), span))?;
-            let breaks = module.declare_func_in_func(breaks, builder.func);
+            let breaks = module.declare_func_in_func(calls.decimal_breaks_places, builder.func);
             let call = builder.ins().call(breaks, &[value, places, ranged, min, max]);
             let flag = builder.inst_results(call)[0];
-            (flag, value, 0, 0, if holds { DECIMAL_HOLD_HANDLER } else { DECIMAL_HANDLER })
+            (flag, value, 0, 0, if holds { calls.hold_decimal } else { calls.violated_decimal })
         }
         // A calc rule is run, not measured (`emit_rule_check`); the checker
         // refuses one on a parameter.
@@ -224,11 +191,6 @@ fn emit_refinement_check(
     builder.seal_block(stop);
     let prefix = lower_string_literal(builder, module, runtime, prefix, span)?;
     let suffix = lower_string_literal(builder, module, runtime, suffix, span)?;
-    let mut signature = module.make_signature();
-    signature.params.extend([AbiParam::new(I64), AbiParam::new(I64), AbiParam::new(I64)]);
-    let handler = module
-        .declare_function(handler, Linkage::Import, &signature)
-        .map_err(|e| CodegenError::cranelift(format!("declare {handler}: {e}"), span))?;
     let handler = module.declare_func_in_func(handler, builder.func);
     if holds {
         // The runtime may hold only during this call: the arguments were
@@ -335,12 +297,7 @@ fn emit_breached_at(
 ) -> Result<(), CodegenError> {
     let Some(slot) = asked else { return Ok(()) };
     let slot = lower_string_literal(builder, module, runtime, slot, span)?;
-    let mut signature = module.make_signature();
-    signature.params.push(AbiParam::new(I64));
-    let named = module
-        .declare_function(BREACHED_AT, Linkage::Import, &signature)
-        .map_err(|e| CodegenError::cranelift(format!("declare {BREACHED_AT}: {e}"), span))?;
-    let named = module.declare_func_in_func(named, builder.func);
+    let named = module.declare_func_in_func(runtime.refinements.breached_at, builder.func);
     builder.ins().call(named, &[slot]);
     Ok(())
 }

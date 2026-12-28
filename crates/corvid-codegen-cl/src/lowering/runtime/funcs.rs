@@ -158,6 +158,8 @@ pub(in crate::lowering) struct RuntimeFuncs {
     pub streaming_entries: std::collections::HashMap<DefId, FuncId>,
     /// The form calls: `form_for`, `button_for`, `address_for`.
     pub forms: super::FormFuncs,
+    /// The calls a built-in field rule makes.
+    pub refinements: super::RefinementFuncs,
     /// `corvid_json_encode_typed`: `value.to_json()` through the same plan.
     pub json_encode_typed: FuncId,
     /// `corvid_json_encode_shown_to_a_model`: one argument of a prompt, as

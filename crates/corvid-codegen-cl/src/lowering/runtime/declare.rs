@@ -1391,6 +1391,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         tables: Default::default(),
         tables_run_here: false,
         forms: super::form_funcs::declare_form_funcs(module)?,
+        refinements: super::refinement_funcs::declare_refinement_funcs(module)?,
         json_encode_typed: json_encode_typed_id,
         json_encode_shown_to_a_model,
         json_encode_tool_argument,
