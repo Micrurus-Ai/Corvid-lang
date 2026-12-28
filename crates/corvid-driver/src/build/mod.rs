@@ -181,20 +181,6 @@ fn build_native_entry(
             } else {
                 Default::default()
             };
-            // Asking a field's rule is not built for native code yet. It is
-            // named here, before a server's routes and actions are judged,
-            // so the build says which call stops it.
-            if let Some(refusal) = crate::native_ability::rule_check_refusal(&ir) {
-                return Ok(NativeBuildOutput {
-                    output_path: None,
-                    server_routes: Vec::new(),
-                    checks_tables: false,
-                    checks_python: false,
-                    diagnostics: vec![native_refusal_diagnostic(&refusal, &ir, source_path, &source)],
-                    source,
-                    warnings,
-                });
-            }
             let server_routes = if serves_routes {
                 // An action that runs only as a durable job (it can reach a
                 // `with batch` prompt) is called for a run receipt, which a
