@@ -434,6 +434,47 @@ async fn a_built_program_and_the_interpreter_write_a_retried_jobs_row_once() {
     assert_eq!(board.entries().await, ["1 milk 1"], "the built program was answered the interpreter's record");
 }
 
+/// Each kind of write in a built program: the job fails after its write
+/// and the built program runs it again, answering what one run answers and
+/// leaving the tables as one run leaves them, with each write recorded once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_kind_of_write_in_a_built_program_is_made_once() {
+    let mut wrong = Vec::new();
+    // Each kind, and how many writes one run makes: each is recorded once.
+    for (kind, main, seed, expected, writes) in [
+        ("insert", INSERT, "", "inserted r1", 1),
+        ("save", SAVE, SEEDED_SHELF, "saved Reading! r2", 1),
+        ("delete", DELETE, SEEDED_SHELF, "deleted Reading", 1),
+        ("two adds in an atomic block", IN_A_BLOCK, "", "1,2", 2),
+        ("a read and a write in an atomic block", READS_ITS_WRITE_IN_A_BLOCK, SEEDED_SHELF, "Reading | saved Reading! r2 | Reading!", 1),
+    ] {
+        let board = Board::sqlite(main).await;
+        if !seed.is_empty() {
+            board.database.execute(seed).await;
+        }
+        let binary = built(&board);
+        let queue = board.dir.path().join("queue.db");
+        let job = Job::at(&queue);
+        let failed = run_built(&binary, &board, &queue, &job, None).output().expect("runs");
+        assert!(!failed.status.success(), "{kind}: the first attempt fails at `answer`");
+        let finished = run_built(&binary, &board, &queue, &job, Some("7")).output().expect("runs");
+        assert!(finished.status.success(), "{kind}: stderr={}", String::from_utf8_lossy(&finished.stderr));
+        let left = (String::from_utf8_lossy(&finished.stdout).trim().to_string(), board.entries().await, board.shelves().await);
+        let one_run = board.one_run(main, seed).await;
+        assert_eq!(one_run.0, expected, "{kind}: what one run answers");
+        if left != one_run {
+            wrong.push(format!("{kind}: the built program's retried job left {left:?}, one run leaves {one_run:?}"));
+        }
+        let recorded = board.recorded(&job).await;
+        let recorded_writes = recorded.iter().filter(|label| [".add", ".insert", ".save", ".delete"].iter().any(|write| label.ends_with(write))).count();
+        if recorded_writes != writes {
+            wrong.push(format!("{kind}: the job's record holds {recorded:?}, {writes} write(s) expected"));
+        }
+        board.database.finish().await;
+    }
+    assert!(wrong.is_empty(), "a built program's retried job answers and leaves what one run does:\n{}", wrong.join("\n"));
+}
+
 /// A built program killed after its write, as a job's runner is killed
 /// with its worker: the interpreter runs the job again and adds no row.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
