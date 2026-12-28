@@ -16,6 +16,6 @@ Readiness 728, found by Desktop with 651 (#1504): the check before a build passe
 ## Tested
 
 - `a_pattern_inside_some_on_a_grounded_value_matches_alike_on_both_engines`: a text and a number in a plain `Option` and a grounded `Option`, each matched and missed, on both engines; and the refusal words for `Some(Some(title))`. Without the change, native code refused the first test's program. 2 passed.
-- `corvid-codegen-cl --lib`: 80 passed. `corvid-driver --lib native_ability`: 79 passed.
+- `corvid-codegen-cl --lib`: 80 passed. `corvid-driver --lib native_ability`: 79 passed. The parity suite, both engines: 497 passed; `grounded_refusal_location` 1; `builtin_methods_e2e` 25 and `native_prompt_json` 29 passed.
 
 Not run: Windows; the full workspace.
