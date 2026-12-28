@@ -160,6 +160,7 @@ Use `None` for an absent option. Pass a type name as the second argument to `ask
 - `T.from_json(text: String) -> Result<T, JsonError>`
 - `T.from_json_strict(text: String) -> Result<T, JsonError>`
 - `T.to_json() -> String`
+- `T.field.check(value: F) -> Result<F, Refused>`
 
 ## Uncertain
 

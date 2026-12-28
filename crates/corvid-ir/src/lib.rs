@@ -23,7 +23,9 @@ pub use source_hash::{combined_source_hash, declaration_identity, declarations_n
 pub mod parallel_profile;
 mod expr_visit;
 mod form_numbers;
+mod rule_check;
 pub use form_numbers::{form_number, IrForm, IrFormTarget};
+pub use rule_check::{rule_check_field, rule_check_slot};
 mod secret_types;
 mod native_table;
 pub use native_table::table_not_native;

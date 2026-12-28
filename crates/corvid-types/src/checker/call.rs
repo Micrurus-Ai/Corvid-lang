@@ -1178,6 +1178,10 @@ impl<'a> Checker<'a> {
         args: &[Expr],
         span: Span,
     ) -> Type {
+        // `Person.name.check(value)`: a field's rule, asked through its type.
+        if let Some(ty) = self.check_rule_check_call(target, method_name, args, span) {
+            return ty;
+        }
         // `Shelf.where(...).take(n)`: a query over a stored table (B09 P2).
         if let Some(ty) = self.check_table_query_call(target, method_name, args, span) {
             return ty;

@@ -122,6 +122,11 @@ returns the stored row with its number and revision 1.
   `id` included. It is how a row already read is rebuilt, as in
   `Card { column: "Done", ..card }`.
 - A field's `where` rule holds for a row that is added, as for any other.
+  A value that breaks it stops the run and stores nothing. To answer a
+  caller instead, ask the rule first: `Card.title.check(title)` is
+  `Ok(title)` or `Err(refused)`, and an action that returns the refusal
+  answers `400` naming the field
+  ([ask a rule before storing](field-rules.md#ask-a-rule-before-storing)).
 - `numbered` is for the table's one key, an `Int`.
 
 A replay returns the row the run was given, number included, and opens

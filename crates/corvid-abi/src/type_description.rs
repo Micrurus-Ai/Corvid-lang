@@ -161,6 +161,11 @@ pub fn emit_type_description(
         Type::TextChunk => TypeDescription::Struct {
             name: "TextChunk".to_string(),
         },
+        // A value a field's rule refused, named by its compiler-known
+        // name; the contract describes its fields.
+        Type::Refused => TypeDescription::Struct {
+            name: "Refused".to_string(),
+        },
         // A caught failure and its kind, named opaque like `RegexMatch`
         // until the contract publishes their fields (failure values FV-3).
         Type::Failure => TypeDescription::Struct {

@@ -44,6 +44,7 @@ mod runtime_approval_steps;
 mod mcp_servers_declared;
 mod method_call_effects;
 mod served_questions;
+mod rule_check;
 mod irreversible_effect_trust;
 
 fn check(src: &str) -> Checked {
