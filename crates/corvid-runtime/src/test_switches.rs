@@ -151,6 +151,13 @@ impl MadeFor {
         Self::all_or_nothing(built_for_tests, "program", "only a program built for tests reads it", "build with `corvid build --for-tests`".to_string())
     }
 
+    /// A built server, by the mark its build put in it. What refuses is a
+    /// server, and what reads the switch is a program built for tests, so
+    /// the remedy is the build's flag.
+    pub fn built_server(built_for_tests: bool) -> Self {
+        Self { what: "server", ..Self::built_program(built_for_tests) }
+    }
+
     /// `corvid serve`, by its `--for-tests` flag.
     pub fn serve(for_tests: bool) -> Self {
         Self::all_or_nothing(for_tests, "server", "only a server started for tests reads it", "start with `corvid serve --for-tests`".to_string())
@@ -351,15 +358,6 @@ pub fn decide_from(made_for: &MadeFor, read: impl Fn(&str) -> Option<String>) ->
     } else {
         Err(Refusal { opens: refusal_opens(made_for.what), lines: refused })
     }
-}
-
-/// What a built program honours until its build carries a mark: every
-/// switch its environment sets, as before this module existed, with no
-/// line. Only native code's start calls this, and the change that gives a
-/// build its mark replaces the call with [`decide`] and
-/// [`MadeFor::built_program`], then removes this function.
-pub fn as_before_for_native() -> Honoured {
-    decide(&MadeFor::built_program(true)).unwrap_or_default()
 }
 
 /// Read `name1:value1;name2:value2` into each tool's fixed number. An

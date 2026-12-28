@@ -116,6 +116,10 @@ pub mod approval_pages;
 pub mod data_dir;
 pub mod retired_settings;
 pub mod test_switches;
+/// The text of [`test_switches`], which `corvid build` writes into the
+/// server it generates: a built server decides which test switches it
+/// honours, and refuses the rest, by this one list.
+pub const TEST_SWITCHES_SOURCE: &str = include_str!("test_switches.rs");
 pub mod delegation_grants;
 pub mod kept_state_line;
 pub mod model_answers_line;

@@ -6,6 +6,19 @@ from urllib.error import HTTPError as _HTTPError
 from typing import Iterator as _Iterator
 
 
+@dataclass
+class CorvidRefused:
+    """One value a server refused: where it is, and why."""
+    path: str
+    in_: str
+    label: str
+    message: str
+    found: str
+    rule: str
+    missing: bool
+    value: Any = None
+
+
 class CorvidHTTPError(Exception):
     """A refusal outside the operation's declared Result."""
 
@@ -16,6 +29,18 @@ class CorvidHTTPError(Exception):
         said = body if isinstance(body, dict) else {}
         why = [text for text in (said.get("error"), said.get("detail")) if isinstance(text, str) and text]
         super().__init__(": ".join([f"HTTP {status}", *why]))
+
+    @property
+    def refused(self) -> list[CorvidRefused]:
+        """Each value the server refused, with the sentence to show beside
+        its field, whether the request was refused before the action ran or
+        the action itself returned a Refused. Empty for any other error."""
+        listed = self.body.get("refused") if isinstance(self.body, dict) else None
+        return [
+            CorvidRefused(path=entry["path"], in_=entry["in"], label=entry["label"], message=entry["message"],
+                          found=entry["found"], rule=entry["rule"], missing=entry["missing"], value=entry.get("value"))
+            for entry in (listed if isinstance(listed, list) else [])
+        ]
 
 
 @dataclass

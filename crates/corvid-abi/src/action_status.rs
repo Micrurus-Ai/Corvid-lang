@@ -154,6 +154,20 @@ pub fn listed_statuses(status: Option<u16>, by_case: Option<&BTreeMap<String, u1
     answered.statuses().into_iter().collect()
 }
 
+/// Whether a callable that returns `response_type` answers a returned
+/// `Err` as a refused input: its error is the built-in `Refused`, or a
+/// list of them (`Type.field.check(value)`). The contract lists no
+/// status of a returned error for it, which is what tells it from a
+/// program's own type named `Refused`, whose `Err` is answered `422` with
+/// the value. OpenAPI and every generated client ask this, so none of
+/// them describes an `Err` that never arrives.
+pub(crate) fn returns_a_refusal(response_type: &str, returned_error_status: Option<u16>) -> bool {
+    use crate::sdk_gen::TypeName;
+    let declared = TypeName::parse(response_type);
+    let refused = |error: &TypeName| error.head == "Refused" || (error.head == "List" && error.args.first().is_some_and(|item| item.head == "Refused"));
+    returned_error_status.is_none() && declared.head == "Result" && declared.args.len() == 2 && refused(declared.arg(1))
+}
+
 /// Whether `status` is one a returned error is answered with. A caller
 /// that reads a typed `Err` from the body does so for these.
 pub fn is_of_a_returned_error(status: u16) -> bool {

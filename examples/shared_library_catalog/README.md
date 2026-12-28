@@ -32,11 +32,18 @@ $tools = if ($IsWindows) {
 cargo run -q -p corvid-cli -- build `
   examples/shared_library_catalog/src/classify.cor `
   --target=cdylib `
+  --for-tests `
   --with-tools-lib $tools `
   --all-artifacts
 
 $hash = cargo run -q -p corvid-cli -- abi hash examples/shared_library_catalog/src/classify.cor
 ```
+
+`--for-tests` is there because the hosts below answer the model with a
+stand-in (`CORVID_TEST_MOCK_LLM`), which only a library built for tests
+reads. A library built without it refuses each call while the stand-in is
+set. Build a library you ship without `--for-tests`, and give it a real
+model.
 
 The build writes:
 

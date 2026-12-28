@@ -403,6 +403,7 @@ Who honours a switch:
 | `corvid run`, `corvid act` | honoured | honoured only with `--for-tests`; without it, the command refuses to start |
 | `corvid replay`, and every other replay (`corvid jobs replay`, `corvid test --from-traces`, `corvid trace-diff`) | honoured | never: the command refuses to start |
 | `corvid serve`, `corvid jobs run`, `corvid schedule run` | honoured only with `--for-tests`; without it, the command refuses to start | the same. It answers nothing there: a request's approval goes to a reviewer, and a job's is refused |
+| A program, server or library made with `corvid build` | honoured only when it was built with `corvid build --for-tests`; otherwise a program or server refuses to start, and a library refuses each call while one is set | the same |
 
 A run that honours a switch says so on standard error as it starts, and nothing silences the line. `corvid test` and `corvid eval` are the exception: they are test runs by what they are, and say nothing.
 
@@ -420,7 +421,15 @@ error: this server cannot start with a test switch set:
 
 The stand-ins need no flag on `corvid run`, because a stand-in's worst result at a developer's terminal is a wrong answer on the screen. An approval lets the next call happen, so it needs the flag on the command itself: `CORVID_APPROVE_AUTO=1 corvid run --for-tests src/main.cor`. Put `--for-tests` before the program's own arguments.
 
-Not built yet: a program, server or library made with `corvid build` still reads all four switches, whatever it was built for, and says nothing. `corvid build --for-tests` is accepted today and changes nothing. When this is built, a program built without the flag refuses to start with a switch set, as `corvid serve` does now.
+What a build is made for is in the code it makes, not in its environment or a file beside it, so nothing can turn a plain build into a test build after the fact. A program or server built with `--for-tests` says the line as it starts, as `corvid run` does. A program built without it, started with a switch set, refuses to start:
+
+```text
+$ CORVID_TEST_MOCK_LLM=1 ./target/bin/main
+corvid: this program cannot start with a test switch set:
+  `CORVID_TEST_MOCK_LLM` is set. It makes a stand-in answer every model call, and only a program built for tests reads it. Remove the setting, or build with `corvid build --for-tests`.
+```
+
+`corvid run --target native` builds its own copy for tests when the run honours a switch, and keeps it apart from the plain copy, so neither is started in the other's place.
 
 ## CI integration
 

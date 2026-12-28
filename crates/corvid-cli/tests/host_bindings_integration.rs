@@ -87,6 +87,9 @@ fn build_demo_cdylib(source: &Path, cwd: &Path, tools_lib: &Path) -> PathBuf {
             "build",
             source.to_str().expect("utf8 source"),
             "--target=cdylib",
+            // The library is called with the mock model, which only a
+            // library built for tests reads.
+            "--for-tests",
             "--with-tools-lib",
             tools_lib.to_str().expect("utf8 tools lib"),
             "--all-artifacts",

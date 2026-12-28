@@ -64,6 +64,7 @@ pub use run_check_exports::RUN_CHECK_ENV;
 mod private_dir_exports;
 pub use private_dir_exports::PRIVATE_DIR_ENV;
 mod process_end;
+pub mod build_mark;
 mod job_runner_exports;
 mod entry_argument_exports;
 mod start_tables;

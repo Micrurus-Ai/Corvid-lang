@@ -851,13 +851,25 @@ pub fn build_or_get_cached_native(
     cached_native(path, source, ir, tools_lib, false)
 }
 
+/// [`build_or_get_cached_native`], built for tests: for a tool or a test
+/// that starts the binary with a test switch set, such as the shadow
+/// daemon, which approves its own replays, or a test with the mock model.
+/// The binary does not say which switches are on; its caller knows. A
+/// plain binary refuses to start with one set.
+pub fn build_or_get_cached_native_for_tests(
+    path: &Path,
+    source: &str,
+    ir: &IrFile,
+    tools_lib: Option<&Path>,
+) -> anyhow::Result<CachedNativeBinary> {
+    cached_native(path, source, ir, tools_lib, true)
+}
+
 /// [`build_or_get_cached_native`] for `corvid run`, which builds its
 /// binary for tests only when the run honours a test switch
-/// (`for_tests`).
-///
-/// Not built yet: the build's mark in the binary, and `for_tests` in the
-/// cache key. Until both are, every built program reads the test switches
-/// its environment sets, so `for_tests` changes nothing here.
+/// (`for_tests`). A binary built for tests carries the mark, so its cache
+/// key says so: a plain run never starts a test build from the cache, nor
+/// a test run a plain one.
 fn cached_native(
     path: &Path,
     source: &str,
@@ -865,7 +877,6 @@ fn cached_native(
     tools_lib: Option<&Path>,
     for_tests: bool,
 ) -> anyhow::Result<CachedNativeBinary> {
-    let _ = for_tests;
     let cache_dir = native_cache::cache_dir_for(path);
     // Both the path and contents of a tools library distinguish cached executables.
     let tools_lib_str = tools_lib
@@ -883,6 +894,7 @@ fn cached_native(
         Some(digest) => format!("{key}-{digest}"),
         None => key,
     };
+    let key = if for_tests { format!("{key}-for-tests") } else { key };
     let cached = native_cache::cached_binary_path(&cache_dir, &key);
     if cached.exists() {
         return Ok(CachedNativeBinary {
@@ -905,11 +917,13 @@ fn cached_native(
     // `__corvid_tool_<name>` symbols resolve against the user's
     // compiled `#[tool]` implementations.
     let extra_libs_owned: Vec<&Path> = tools_lib.iter().copied().collect();
-    let produced = corvid_codegen_cl::build_native_to_disk(
+    let produced = corvid_codegen_cl::build_native_to_disk_with(
         ir,
         &module_name,
         &target_bin,
         &extra_libs_owned,
+        // `corvid run` said the line itself before it chose a tier.
+        corvid_codegen_cl::BuiltFor { tests: for_tests, started_by_one_that_says_the_line: true },
     )
     // The error is kept under the words, so a caller can tell a program
     // code generation refuses from a link that failed (`run_engine`).

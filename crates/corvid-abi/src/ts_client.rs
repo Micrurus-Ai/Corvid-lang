@@ -452,7 +452,7 @@ fn http_routes(contract: &ApplicationContract) -> HttpRoutes {
             ("stream", format!("RouteStream<{}>", ts_type(&stream.item_type)))
         } else {
             let html = route.response_media_type.as_deref() == Some("text/html");
-            let result = if html { "string".to_owned() } else { ts_type(&route.response_type) };
+            let result = if html { "string".to_owned() } else { ts_answer(&route.response_type, route.returned_error_status) };
             let pending = if route.approval.is_some() { " | ApprovalPending" } else { "" };
             (if html { "html" } else { "json" }, format!("Promise<{result}{pending}>"))
         };
@@ -555,7 +555,7 @@ fn action_method(action: &crate::app_contract::ContractAction) -> String {
             "  /** Calls the `{orig}` action and reads its stream.{deprecated}*/\n  {name}({params}): RouteStream<{item}> {{\n    return this.client.actionStream<{item}>(\"{orig}\", {input});\n  }}\n\n"
         );
     }
-    let result = ts_type(&c.output_type);
+    let result = ts_answer(&c.output_type, action.returned_error_status);
     let ret = if action.approval.is_some() { format!("{result} | ApprovalPending") } else { result.clone() };
     let cast = if action.approval.is_some() { String::new() } else { format!(" as Promise<{result}>") };
     // A returned `Err` is answered with the contract's status; passing it
@@ -578,6 +578,21 @@ fn ts_statuses(status: Option<u16>, by_case: Option<&std::collections::BTreeMap<
         [one] => Some(one.to_string()),
         many => Some(format!("[{}]", many.iter().map(u16::to_string).collect::<Vec<_>>().join(", "))),
     }
+}
+
+/// What a call resolves to, from the type its action or route declares. A
+/// returned `Refused` is answered as a refused input is, which the client
+/// throws, so that call resolves to its `Ok` alone.
+fn ts_answer(declared: &str, returned_error_status: Option<u16>) -> String {
+    if crate::action_status::returns_a_refusal(declared, returned_error_status) {
+        return ts_ok(TypeName::parse(declared).arg(0));
+    }
+    ts_type(declared)
+}
+
+/// The `Ok` of a `Result`, as its public JSON is typed.
+fn ts_ok(value: &TypeName) -> String {
+    format!("{{ tag?: \"ok\"; ok: {} }}", ts_type_expression(value))
 }
 
 /// Map a contract type name to a TypeScript type. Generic wrappers
@@ -623,13 +638,7 @@ fn ts_type_expression(name: &TypeName) -> String {
             "Ranked" => ranked_record(&ts_type_expression(inner)),
             "Upload" => "File".to_string(),
             "Result" => {
-                let ok = inner;
-                let err = name.arg(1);
-                format!(
-                    "{{ tag?: \"ok\"; ok: {} }} | {{ tag?: \"err\"; err: {} }}",
-                    ts_type_expression(ok),
-                    ts_type_expression(err)
-                )
+                format!("{} | {{ tag?: \"err\"; err: {} }}", ts_ok(inner), ts_type_expression(name.arg(1)))
             }
             "Map" => {
                 let value = ts_type_expression(name.arg(1));
@@ -693,6 +702,33 @@ fn sanitize_ident(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A returned `Refused` is answered as a refused input is, which the
+    /// client throws, so the call resolves to its `Ok` alone.
+    #[test]
+    fn a_call_that_can_return_a_refusal_resolves_to_its_ok_alone() {
+        let contract = contract_for(
+            r#"type Person:
+    name: String where len_between(2, 60)
+
+action rename(name: String) -> Result<String, Refused> requires anyone:
+    return Person.name.check(name.trim())
+
+action lend(days: Int) -> Result<Int, String> requires anyone:
+    return Err("too long")
+
+traces: none
+
+server people:
+    route GET "/tidy/{name}" -> json Result<String, Refused>:
+        return Person.name.check(path.name)
+"#,
+        );
+        let api = emit_ts_client(&contract).unwrap().into_iter().find(|f| f.filename == "api.ts").unwrap().contents;
+        assert!(api.contains("rename(name: string): Promise<{ tag?: \"ok\"; ok: string }> {"), "{api}");
+        assert!(api.contains("reply: Promise<{ tag?: \"ok\"; ok: string }> };"), "{api}");
+        assert!(api.contains("lend(days: number): Promise<{ tag?: \"ok\"; ok: number } | { tag?: \"err\"; err: string }> {"), "{api}");
+    }
 
     fn contract_for(src: &str) -> ApplicationContract {
         use crate::app_contract::{effect_decls_of, emit_application_contract, ContractOptions};
