@@ -40,6 +40,9 @@ traces: none
 server board:
     route GET "/count" -> json Int:
         return 3
+
+    route GET "/actions/history" -> json Int:
+        return 4
 "#;
 
 /// Every call prints one line, so two servers' lines can be compared.
@@ -85,7 +88,8 @@ Thread(target=server.serve_forever, daemon=True).start()
 client = CorvidClient(f"http://127.0.0.1:{server.server_port}", grant="cdg_secret")
 client.pin_card(1)
 client.get_count()
-assert seen == {"/actions/pin_card": "Bearer cdg_secret", "/count": None}, seen
+client.get_actions_history()
+assert seen == {"/actions/pin_card": "Bearer cdg_secret", "/count": None, "/actions/history": None}, seen
 
 CorvidClient("https://app.example", grant="cdg_secret")
 CorvidClient("http://localhost:8080", grant="cdg_secret")

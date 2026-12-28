@@ -257,7 +257,7 @@ fn action_method(action: &ContractAction, name: &str) -> String {
         body = format!("{{{body}}}");
     }
     let call = format!(
-        "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}{}",
+        "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}, action=True{}",
         action.path(),
         callable.output_type,
         returned_error(action.returned_error_status, action.returned_error_status_by_case.as_ref())

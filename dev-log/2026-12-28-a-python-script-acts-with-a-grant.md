@@ -16,7 +16,7 @@ The generated Python client took a person's session, so a script could do everyt
 - **A grant or a session, never both.** Which one a call used would be a guess about authority, so giving both is an error.
 - **An empty grant is an error.** A missing setting would otherwise make the script call as nobody, and fail later with a less clear message.
 - **The token goes over `https`, or to this machine.** This is the rule `corvid act --server` has, written again in Python because the generated file stands alone. A test holds it. On this machine it also goes around any proxy set in the environment, which would read it.
-- **The token goes to actions only.** A grant covers actions, and a route does not read it, so a route is called without it.
+- **The token goes to actions only.** A grant covers actions, and a route does not read it, so a route is called without it. Each generated method says whether it calls an action. The first version went by the address, and an app may declare a route of its own under `/actions/`, which was sent the token. The review of the pull request found it, and a test holds it.
 - **An action at `confirm` is refused.** The server answers `403 confirmation_required`. Waiting for the person needs a way to ask and to hear the answer, which the assistant's endpoint has and this client does not.
 - **An uncaught refusal says why.** `CorvidHTTPError` read `HTTP 403`. It now adds the server's own words. `status` and `body` are unchanged.
 

@@ -130,9 +130,12 @@ class CorvidClient:
 
     def _call(self, method: str, path: str, output: str, *, query: Optional[str] = None,
               body: Any = None, media: Optional[str] = None, reply: Optional[str] = None,
-              returned_error_status: Union[int, tuple[int, ...], None] = None) -> Any:
+              returned_error_status: Union[int, tuple[int, ...], None] = None,
+              action: bool = False) -> Any:
         headers = self._headers.copy()
-        if self._grant and path.startswith("/actions/"):
+        # The generated method says it calls an action: an app may declare a
+        # route of its own under /actions/, which a grant does not cover.
+        if self._grant and action:
             headers["Authorization"] = "Bearer " + self._grant
         if query:
             path += "?" + query
