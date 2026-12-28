@@ -1,0 +1,3 @@
+# A built program has the same stack on Windows, and a stopped program says so
+
+A program built on Windows now has 8 MB of stack for its main thread, as on Linux and macOS; it had 1 MB, and a built server's table write could run out of it. And a program the operating system stops no longer fails without a word: `corvid run` prints how it ended (`error: the program was stopped by Windows: its stack ran out (status 0xC00000FD)`), and a built server's `corvid.server.failure` line says the same where it used to hold an empty `error`. See [the release record](../docs/releases/next-a-built-program-has-the-same-stack-on-windows.md).
