@@ -29,13 +29,13 @@ pub enum NotNativeReason {
     FanOut,
     /// A use of a grounded number or boolean that native code does not
     /// compile yet (grounded methods GM-4): the code generator's own list
-    /// (`corvid_codegen_cl::unsupported_grounded_number_use`) names it.
+    /// (`corvid_codegen_cl::unsupported_grounded_number_uses`) names it.
     GroundedNumber {
         found: String,
     },
     /// A grounded `Option` used somewhere native code does not compile
     /// yet (native grounded option GO-1): the code generator's own list
-    /// (`corvid_codegen_cl::unsupported_grounded_option_use`) names it.
+    /// (`corvid_codegen_cl::unsupported_grounded_option_uses`) names it.
     GroundedOption {
         found: String,
     },
@@ -793,13 +793,15 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // A local bound again with a value of another type is renamed by the
     // code generator; where it cannot be, its own check says so here, so
     // the scan and the lowering cannot disagree.
-    if let Some(refused) = corvid_codegen_cl::retyped_locals::refusal(ir) {
+    // Each scan gives every use it refuses, so a check lists them all; a
+    // build stops at the first.
+    for refused in corvid_codegen_cl::retyped_locals::refusals(ir) {
         place.refuse(NotNativeReason::RetypedLocal { message: refused.message() }, Some(refused.span), refused.agent.and_then(author), None)?;
     }
-    if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
+    for found in corvid_codegen_cl::unsupported_grounded_number_uses(ir) {
         found_at(&found, NotNativeReason::GroundedNumber { found: found.found.clone() })?;
     }
-    if let Some(found) = corvid_codegen_cl::unsupported_grounded_option_use(ir) {
+    for found in corvid_codegen_cl::unsupported_grounded_option_uses(ir) {
         found_at(&found, NotNativeReason::GroundedOption { found: found.found.clone() })?;
     }
     for import in &ir.imports {
