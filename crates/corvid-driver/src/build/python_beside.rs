@@ -487,7 +487,7 @@ mod tests {
         use super::super::server_render::{render_axum_server_source, HandlerFile, ServedEventScripts};
         let render = |checks_python| {
             let events = ServedEventScripts { scripts: Vec::new(), events_tag: String::new(), quantity_tag: String::new() };
-            render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32] }, &[], false, false, false, false, checks_python, "", "{}", "{}", &events, None, &[])
+            render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32] }, &[], false, false, false, false, checks_python, "", "{}", "{}", &events, None, &[], &[])
         };
         let source = render(true);
         assert!(source.contains("const CHECKS_PYTHON: bool = true;"));

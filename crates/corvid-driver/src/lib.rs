@@ -10,6 +10,7 @@ pub mod agent_graph;
 pub mod adversarial;
 pub mod approver;
 pub mod approve_reach;
+pub mod start_routes;
 pub mod connector_startup;
 pub mod contract_closure;
 mod contract_time;
