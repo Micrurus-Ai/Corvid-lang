@@ -24,9 +24,9 @@ pub(crate) fn follow(client: &reqwest::blocking::Client, base: &str, bearer: &st
     let mut shown = String::new();
     let mut failed_reads = 0;
     loop {
-        let read = client.get(&status_url).bearer_auth(bearer).send().and_then(|answer| {
+        let read = client.get(&status_url).bearer_auth(bearer).send().map_err(|error| corvid_runtime::library_error::message(&error)).and_then(|answer| {
             let status = answer.status();
-            answer.json::<serde_json::Value>().map(|body| (status, body))
+            answer.json::<serde_json::Value>().map_err(|error| corvid_runtime::library_error::message(&error)).map(|body| (status, body))
         });
         let (status, snapshot) = match read {
             Ok(read) => read,

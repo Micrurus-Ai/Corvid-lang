@@ -64,9 +64,47 @@ Three properties hold together, and each is test-pinned:
 A secret read with `secret` and passed into another tool's arguments
 is recorded as `<redacted>` in that tool's trace events, and replay
 matches the redacted argument against whatever secret it re-reads.
-The text of a secret read with `secret_read` is an ordinary `String`,
-so a program that forwards it records it in that tool's events; use
-`secret` for any value that must stay out of traces.
+The text of a secret read with `secret_read` is an ordinary `String`
+the program can put anywhere. The runtime still knows it read a secret,
+so a trace replaces that text wherever it appears (see below); prefer
+`secret`, which the compiler also keeps out of logs and prompts.
+
+## What a trace, a record and an error replace
+
+A secret is replaced with `<redacted>` because of what it is, not because
+of what its environment variable is called. Wherever its text appears in
+a trace event, a stopped job's record or a failure's message, the runtime
+replaces:
+
+1. **Every secret the program or its configuration read as one**, from
+   the moment it is read: `secret(name)` and `secret_read(name)`, a
+   connector's or a collector's `auth`, a column's key, a model
+   provider's key, a sign-in provider's client secret. The variable can
+   have any name.
+2. **The password inside an address**, found by the address's shape:
+   `postgres://app:<redacted>@db.internal/orders`. The host, the port and
+   the path stay, because they say which server was called. This holds
+   for any address in the text, and for every address-shaped value in
+   the environment.
+3. **As a net under those two**, the value of an environment variable
+   whose name is, or ends in, `KEY`, `TOKEN`, `SECRET` or `PASSWORD`
+   (`OPENAI_API_KEY`, `DB_PASSWORD`), and the value of a query parameter
+   with such a name in an address in the environment (`?api_key=...`).
+   This is a guess from a name. It is kept so a secret the program holds
+   and has not read yet is still hidden.
+
+A value shorter than six characters is not replaced: it protects nothing,
+and replacing every `1` would make a trace unreadable.
+
+An error that comes from the HTTP library or the Postgres driver shows
+each address with its host and path, and without its user name, password
+or query: `error sending request for url (https://api.example/v1/items)`.
+
+**What the runtime cannot know.** A secret written as a literal in
+source, and a key in a query parameter under another name in an address
+the program builds itself (`"https://api.example/v1?auth=" + ...`), are
+ordinary text to the runtime. Read the value with `secret(name)` and it
+is known from then on.
 
 ## Related references
 

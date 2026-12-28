@@ -175,6 +175,7 @@ pub mod data_keys;
 pub mod answered_calls;
 pub mod held_upload;
 pub mod kept_uploads;
+pub mod known_secrets;
 pub mod upload_reading;
 pub mod process_lock;
 pub mod approval_decider;
@@ -217,6 +218,7 @@ pub mod provenance {
 mod imported_python;
 pub use imported_python::PythonReturns;
 pub mod python_calls;
+pub mod library_error;
 mod library_folder;
 mod python_library;
 pub mod python_bundle;

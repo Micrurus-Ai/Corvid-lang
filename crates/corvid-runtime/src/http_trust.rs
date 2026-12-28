@@ -158,10 +158,10 @@ pub(crate) fn send_failure(error: reqwest::Error, method: &str) -> String {
 /// sent, otherwise `other` of the error. Either way the address is shown
 /// without its query or credentials (`http_redact`), so a key a provider
 /// takes in the query (Gemini's `?key=`) is never printed.
-pub(crate) fn refused_or(error: reqwest::Error, method: &str, other: impl FnOnce(reqwest::Error) -> String) -> String {
+pub(crate) fn refused_or(error: reqwest::Error, method: &str, other: impl FnOnce(String) -> String) -> String {
     match refused_send(&error, method) {
         Some(refused) => refused,
-        None => other(crate::http_redact::redacted(error)),
+        None => other(crate::library_error::message(&error)),
     }
 }
 

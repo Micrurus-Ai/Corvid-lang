@@ -37,6 +37,7 @@ impl OpenAiAdapter {
 
     pub fn with_base_url(mut self, base: impl Into<String>) -> Self {
         self.base_url = base.into();
+        crate::known_secrets::note_address(&self.base_url);
         self
     }
 
@@ -116,7 +117,7 @@ impl LlmAdapter for OpenAiAdapter {
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "openai".into(),
-                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
+                message: format!("reading response body failed: {}", crate::library_error::message(&e)),
             })?;
 
             if !status.is_success() {

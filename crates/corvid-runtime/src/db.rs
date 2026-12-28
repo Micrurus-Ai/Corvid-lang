@@ -869,7 +869,7 @@ fn redacted_sql_error(err: rusqlite::Error) -> RuntimeError {
 }
 
 fn redacted_postgres_error(err: postgres::Error) -> RuntimeError {
-    RuntimeError::Other(format!("std.db postgres error: {err}; values redacted"))
+    RuntimeError::Other(format!("std.db postgres error: {}; values redacted", crate::library_error::message(&err)))
 }
 
 #[cfg(test)]

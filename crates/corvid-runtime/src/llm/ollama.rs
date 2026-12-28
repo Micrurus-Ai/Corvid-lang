@@ -39,13 +39,15 @@ impl OllamaAdapter {
     /// Build with the default base URL (`http://localhost:11434`).
     /// Override via env: `OLLAMA_BASE_URL=http://my-ollama:11434`.
     pub fn new() -> Self {
-        let base = std::env::var("OLLAMA_BASE_URL")
+        let base: String = std::env::var("OLLAMA_BASE_URL")
             .unwrap_or_else(|_| OLLAMA_DEFAULT_BASE.to_string());
+        crate::known_secrets::note_address(&base);
         Self { base_url: base, client: build_client(&crate::http_trust::HttpTrust::built_in_only()) }
     }
 
     pub fn with_base_url(mut self, base: impl Into<String>) -> Self {
         self.base_url = base.into();
+        crate::known_secrets::note_address(&self.base_url);
         self
     }
 
@@ -180,7 +182,7 @@ impl LlmAdapter for OllamaAdapter {
             let status = resp.status();
             let body_text = resp.text().await.map_err(|e| RuntimeError::AdapterFailed {
                 adapter: "ollama".into(),
-                message: format!("reading response body failed: {}", crate::http_redact::redacted(e)),
+                message: format!("reading response body failed: {}", crate::library_error::message(&e)),
             })?;
             if !status.is_success() {
                 return Err(RuntimeError::AdapterFailed {

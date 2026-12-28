@@ -180,7 +180,7 @@ impl ReqwestRealClient {
             .build()
             .map_err(|e| {
                 ConnectorRuntimeError::RealModeNotBound(format!(
-                    "reqwest client init failed: {e}"
+                    "reqwest client init failed: {}", corvid_text::library_error::message(&e)
                 ))
             })?;
         Ok(Self {
@@ -243,7 +243,7 @@ fn map_reqwest_error(err: reqwest::Error) -> ConnectorRuntimeError {
             retry_after_ms: 30_000,
         }
     } else {
-        ConnectorRuntimeError::RealModeNotBound(format!("HTTP error: {err}"))
+        ConnectorRuntimeError::RealModeNotBound(format!("HTTP error: {}", corvid_text::library_error::message(&err)))
     }
 }
 

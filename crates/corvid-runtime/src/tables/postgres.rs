@@ -79,7 +79,7 @@ impl PostgresTables {
 pub fn connection_config(url: &str, tls: bool) -> Result<tokio_postgres::Config, RuntimeError> {
     let mut config: tokio_postgres::Config = url
         .parse()
-        .map_err(|e: tokio_postgres::Error| RuntimeError::Other(format!("the Postgres connection string is not valid: {e}")))?;
+        .map_err(|e: tokio_postgres::Error| RuntimeError::Other(format!("the Postgres connection string is not valid: {}", crate::library_error::message(&e))))?;
     if tls {
         config.ssl_mode(tokio_postgres::config::SslMode::Require);
     }
@@ -92,13 +92,13 @@ fn connect_error(error: tokio_postgres::Error, tls: bool) -> RuntimeError {
     } else {
         ""
     };
-    RuntimeError::Other(format!("cannot connect to the Postgres database: {error}{hint}"))
+    RuntimeError::Other(format!("cannot connect to the Postgres database: {}{hint}", crate::library_error::message(&error)))
 }
 
 /// A failed statement. The SQL is Corvid's own and every value is a
 /// bound parameter, so the message names the cause, never the values.
 fn statement_error(error: tokio_postgres::Error) -> RuntimeError {
-    let detail = error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string());
+    let detail = crate::library_error::message(&error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string()));
     let missing = error.as_db_error().is_some_and(|db| db.code() == &tokio_postgres::error::SqlState::UNDEFINED_TABLE);
     if missing {
         // `named` in the parent module turns this into the migration hint.
