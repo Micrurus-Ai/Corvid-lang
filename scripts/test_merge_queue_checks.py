@@ -98,3 +98,30 @@ class LongChecksRunBeforeMain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ASkippedJobSaysWhy(unittest.TestCase):
+    """A draft pull request answers code=false, as documentation alone
+    does, so the steps that skip say which it was: a draft's skipped
+    native tests once said the change was documentation alone."""
+
+    def test_the_change_classifier_says_when_it_skipped_for_a_draft(self):
+        data = load("changed-code.yml")
+        outputs = data["on"]["workflow_call"]["outputs"]
+        self.assertEqual(outputs["draft"]["value"], "${{ jobs.decide.outputs.draft }}")
+        decide = data["jobs"]["decide"]
+        self.assertEqual(decide["outputs"]["draft"], "${{ steps.decide.outputs.draft }}")
+        script = decide["steps"][0]["run"]
+        self.assertIn("draft=true", script)
+        self.assertIn('echo "draft=$draft" >> "$GITHUB_OUTPUT"', script)
+
+    def test_each_skip_for_documentation_reads_the_draft_answer(self):
+        jobs = load("ci.yml")["jobs"]
+        shards = jobs["workspace-test-shards"]
+        self.assertEqual(shards["env"]["DRAFT"], "${{ needs.changes.outputs.draft }}")
+        skip = shards["steps"][0]["run"]
+        self.assertIn('if [ "$DRAFT" = "true" ]', skip)
+        self.assertIn("is a draft", skip)
+        twin = jobs["platform-parity-for-documentation"]["steps"][0]
+        self.assertEqual(twin["env"]["DRAFT"], "${{ needs.changes.outputs.draft }}")
+        self.assertIn("is a draft", twin["run"])
