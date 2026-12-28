@@ -115,7 +115,7 @@ action add_shelf(shelf: Int, title: String) -> Result<String, Refused> requires 
 
 `Shelf.title.check(value)` is `Ok(value)` when the rule takes the value and `Err(refused)` when it does not, and `?` hands the refusal back. An action that returns it answers `400` with the field, the rule and the sentence, in the shape a refused input has; a form a person posted comes back with the sentence beside the field. The rule is written once, on the column. More in [Types](05-types.md#ask-a-rule-before-storing).
 
-Asking a rule runs on `corvid run` and `corvid serve`. A native build refuses a program that asks one, by name, until it is built there.
+Asking a rule runs the same on `corvid run`, on `corvid serve`, in a native build and on a built server.
 
 ## Ask for many rows
 
