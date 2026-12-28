@@ -66,7 +66,9 @@ def serve(cli, source, options):
     if not route:
         raise ValueError("supply an offline request for this server")
     path = request_path(route[1])
-    with subprocess.Popen([cli, "serve", "main.cor", "--dev-sign-in", "--listen", "127.0.0.1:0"],
+    # `--for-tests`: the stand-in model answers, which `corvid serve` only
+    # allows a server started for a test.
+    with subprocess.Popen([cli, "serve", "main.cor", "--for-tests", "--dev-sign-in", "--listen", "127.0.0.1:0"],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           encoding="utf-8", errors="replace", **options) as process:
         port = Queue()

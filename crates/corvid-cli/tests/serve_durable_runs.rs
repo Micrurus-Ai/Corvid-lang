@@ -56,7 +56,7 @@ const KEPT: &str = "server app:\n    runs kept: 168 hours\n    runs at once: 4\n
 fn serve_command(dir: &Path, data: Option<&Path>, port: u16) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
     command
-        .arg("serve")
+        .arg("serve").arg("--for-tests")
         .arg(dir.join("main.cor"))
         .arg("--listen")
         .arg(format!("127.0.0.1:{port}"))

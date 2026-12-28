@@ -30,5 +30,12 @@ pub(crate) fn source_runtime(path: &Path, answers: Option<Arc<RecordedAnswers>>)
     // A test that takes a fallback for an unrecorded prompt often means
     // to, so one that checks the answer is told nothing; any other is
     // told the question and the line to paste.
-    Ok(apply_model_wiring(builder, answers).build().with_fallback_notices_held_for_tests())
+    //
+    // `corvid test` and `corvid eval` are test runs by what they are, so
+    // the model and tool stand-ins are honoured without the line a plain
+    // run says. `CORVID_APPROVE_AUTO` is not read: a check declares its
+    // approvals in source (`approvals: approve all`).
+    let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::test_command())
+        .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
+    Ok(apply_model_wiring(builder, answers, &switches).build().with_fallback_notices_held_for_tests())
 }

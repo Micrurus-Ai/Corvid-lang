@@ -18,6 +18,7 @@ use corvid_runtime::{
     load_dotenv_walking, HttpEgressPolicy, IoToolPolicy,
     Runtime, StdinApprover, Tracer,
 };
+use corvid_runtime::test_switches::{Honoured as HonouredSwitches, MadeFor as TestSwitchesFor};
 use corvid_vm::{InterpError, Value};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -140,6 +141,25 @@ pub fn run_with_target(
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
 ) -> Result<u8, anyhow::Error> {
+    run_with_target_made_for(path, target, tools_lib, args, connector_mode, &TestSwitchesFor::developer_command("corvid run", false))
+}
+
+/// [`run_with_target`], for a run made for `made_for`: `corvid run
+/// --for-tests` honours `CORVID_APPROVE_AUTO`, and a plain `corvid run`
+/// refuses to start with it set.
+///
+/// The test switches are decided once, here, after the project's `.env`
+/// files are read and before anything is compiled, built or started, so
+/// the interpreter and native code refuse alike. A run that honours one
+/// says so on standard error.
+pub fn run_with_target_made_for(
+    path: &Path,
+    target: RunTarget,
+    tools_lib: Option<&Path>,
+    args: &[String],
+    connector_mode: Option<corvid_ast::ConnectorMode>,
+    made_for: &TestSwitchesFor,
+) -> Result<u8, anyhow::Error> {
     // Env is loaded for both tiers: the native binary may read it via
     // libc `getenv` (the entry shim's leak-counter toggle does), and the
     // interpreter needs API keys from it.
@@ -147,6 +167,16 @@ pub fn run_with_target(
         let _ = load_dotenv_walking(parent);
     }
     let _ = load_dotenv_walking(&std::env::current_dir().unwrap_or_else(|_| Path::new(".").into()));
+
+    let switches = match corvid_runtime::test_switches::decide(made_for) {
+        Ok(switches) => switches,
+        Err(refusal) => {
+            eprintln!("error: {refusal}");
+            return Ok(crate::refused::REFUSED_STATUS);
+        }
+    };
+    switches.say_line_once();
+    let switches = &switches;
 
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -217,7 +247,7 @@ pub fn run_with_target(
 
     match target {
         RunTarget::Native => match &scan {
-            Ok(()) => run_via_native_tier(path, &source, &ir, tools_lib, args, connector_mode),
+            Ok(()) => run_via_native_tier(path, &source, &ir, tools_lib, args, connector_mode, switches),
             Err(reason) => {
                 eprintln!(
                     "error: `--target=native` refused: {reason}. Run without `--target` to fall back to the interpreter."
@@ -225,12 +255,12 @@ pub fn run_with_target(
                 Ok(1)
             }
         },
-        RunTarget::Interpreter => run_via_interpreter_tier(path, &ir, args, connector_mode),
+        RunTarget::Interpreter => run_via_interpreter_tier(path, &ir, args, connector_mode, switches),
         RunTarget::Auto => match &scan {
-            Ok(()) => try_native_then_interpret(path, &source, &ir, tools_lib, args, connector_mode),
+            Ok(()) => try_native_then_interpret(path, &source, &ir, tools_lib, args, connector_mode, switches),
             Err(reason) => {
                 eprintln!("↻ running via interpreter: {reason}");
-                run_via_interpreter_tier(path, &ir, args, connector_mode)
+                run_via_interpreter_tier(path, &ir, args, connector_mode, switches)
             }
         },
     }
@@ -306,12 +336,13 @@ fn try_native_then_interpret(
     tools_lib: Option<&Path>,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
-    match run_via_native_tier(path, source, ir, tools_lib, args, connector_mode) {
+    match run_via_native_tier(path, source, ir, tools_lib, args, connector_mode, switches) {
         Ok(code) => Ok(code),
         Err(err) if is_missing_staticlib_error(&err) => {
             eprintln!("↻ running via interpreter: native staticlib unavailable");
-            run_via_interpreter_tier(path, ir, args, connector_mode)
+            run_via_interpreter_tier(path, ir, args, connector_mode, switches)
         }
         // A machine with no C compiler cannot link a native binary. The
         // program still runs: a newcomer's first `corvid run` must not
@@ -320,7 +351,7 @@ fn try_native_then_interpret(
             // One short line, because it is printed on every run; how
             // to install a compiler is `corvid doctor`'s to say.
             eprintln!("↻ running via interpreter: no C compiler for a native build (`corvid doctor` says how to add one)");
-            run_via_interpreter_tier(path, ir, args, connector_mode)
+            run_via_interpreter_tier(path, ir, args, connector_mode, switches)
         }
         Err(err) => Err(err),
     }
@@ -411,8 +442,9 @@ fn run_via_interpreter_tier(
     ir: &IrFile,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
-    let Some(rt) = interpreter_runtime(path, ir, connector_mode)? else {
+    let Some(rt) = interpreter_runtime(path, ir, connector_mode, switches)? else {
         return Ok(1);
     };
     run_entry_with_runtime(path, ir, args, rt)
@@ -494,16 +526,27 @@ pub fn apply_project_config(mut builder: corvid_runtime::RuntimeBuilder, path: &
 /// rag and MCP policy, the connector mode and env-driven models. `None`
 /// when the connector startup check refused, with the refusals printed.
 /// `corvid run` and `corvid act` both build it here.
+///
+/// `switches` is what the command decided about the test switches
+/// (`corvid_runtime::test_switches::decide`): a stand-in for the model or
+/// for tools, and, in a run asked for with `--for-tests`, yes to every
+/// approval in place of the terminal.
 pub fn interpreter_runtime(
     path: &Path,
     ir: &IrFile,
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    switches: &HonouredSwitches,
 ) -> Result<Option<Runtime>, anyhow::Error> {
     let trace_dir = trace_dir_for(path);
     let tracer = Tracer::open(&trace_dir, corvid_runtime::fresh_run_id());
 
+    let approver: std::sync::Arc<dyn corvid_runtime::approvals::Approver> = if switches.approves_all() {
+        std::sync::Arc::new(corvid_runtime::approvals::ProgrammaticApprover::always_yes())
+    } else {
+        std::sync::Arc::new(StdinApprover::new())
+    };
     let mut builder = Runtime::builder()
-        .approver(std::sync::Arc::new(StdinApprover::new()))
+        .approver(approver)
         .tracer(tracer)
         .trace_source(Some(source_for_trace(path, &trace_dir)));
     #[cfg(feature = "python")]
@@ -524,7 +567,7 @@ pub fn interpreter_runtime(
 
     // B21: recorded answers come before every provider, so they answer
     // every model call and none reaches a provider.
-    builder = apply_model_wiring(builder, load_recorded_answers(path).map_err(anyhow::Error::msg)?);
+    builder = apply_model_wiring(builder, load_recorded_answers(path).map_err(anyhow::Error::msg)?, switches);
     let rt = builder.build();
     // A `corvid.toml` that could not be read stops the run here, naming it,
     // instead of pricing calls as if it were absent (config location CL-1).
@@ -674,6 +717,7 @@ fn run_via_native_tier(
     tools_lib: Option<&Path>,
     args: &[String],
     connector_mode: Option<corvid_ast::ConnectorMode>,
+    switches: &HonouredSwitches,
 ) -> Result<u8, anyhow::Error> {
     // A native program with connectors is checked as the interpreter's
     // is before it starts, and runs with the selected mode and the
@@ -710,7 +754,7 @@ fn run_via_native_tier(
             connector_env.push(("CORVID_HTTP_ALLOW", policy.allow_list().join(",")));
         }
     }
-    let binary = when_slow(QUIET_BUILD, || eprintln!("{FIRST_BUILD_NOTE}"), || build_or_get_cached_native(path, source, ir, tools_lib))?.path;
+    let binary = when_slow(QUIET_BUILD, || eprintln!("{FIRST_BUILD_NOTE}"), || cached_native(path, source, ir, tools_lib, switches.any()))?.path;
     // Before every run, cached or not: the binary's models are placed
     // beside it again and the project's variables are added.
     connector_env.extend(prepare_built_program(path, ir, &binary)?);
@@ -765,6 +809,24 @@ pub fn build_or_get_cached_native(
     ir: &IrFile,
     tools_lib: Option<&Path>,
 ) -> anyhow::Result<CachedNativeBinary> {
+    cached_native(path, source, ir, tools_lib, false)
+}
+
+/// [`build_or_get_cached_native`] for `corvid run`, which builds its
+/// binary for tests only when the run honours a test switch
+/// (`for_tests`).
+///
+/// Not built yet: the build's mark in the binary, and `for_tests` in the
+/// cache key. Until both are, every built program reads the test switches
+/// its environment sets, so `for_tests` changes nothing here.
+fn cached_native(
+    path: &Path,
+    source: &str,
+    ir: &IrFile,
+    tools_lib: Option<&Path>,
+    for_tests: bool,
+) -> anyhow::Result<CachedNativeBinary> {
+    let _ = for_tests;
     let cache_dir = native_cache::cache_dir_for(path);
     // Both the path and contents of a tools library distinguish cached executables.
     let tools_lib_str = tools_lib
@@ -1557,22 +1619,29 @@ mod http_policy_loader_tests {
 /// run` always had this; `corvid serve` shipped WITHOUT it, so
 /// served apps could not call models at all — every entry point
 /// must wire models identically.
-pub fn apply_env_llm_wiring(builder: corvid_runtime::RuntimeBuilder) -> corvid_runtime::RuntimeBuilder {
-    apply_model_wiring(builder, None)
+pub fn apply_env_llm_wiring(builder: corvid_runtime::RuntimeBuilder, switches: &HonouredSwitches) -> corvid_runtime::RuntimeBuilder {
+    apply_model_wiring(builder, None, switches)
 }
 
 /// The one way a runtime answers model calls: `corvid run`, `corvid act`,
 /// `corvid test`, `corvid eval`, `corvid serve` and jobs all build theirs
 /// here. In order, since the first adapter that handles a model wins:
-/// - the test stand-in, when `CORVID_TEST_MOCK_LLM=1` asks for it by name;
+/// - the test stand-in, when the command honours `CORVID_TEST_MOCK_LLM`;
 /// - B21's recorded answers, when `answers` is given, so no call reaches a
 ///   provider;
 /// - the providers whose keys are set, an OpenAI-compatible endpoint, and
 ///   a local Ollama.
+///
+/// `switches` is the command's one decision about the test switches
+/// (`corvid_runtime::test_switches::decide`). Nothing here reads a test
+/// switch from the environment, so a command that did not decide passes
+/// [`HonouredSwitches::none`] and honours none. The tool stand-ins the
+/// decision honours are registered here too.
 pub fn apply_model_wiring(
     builder: corvid_runtime::RuntimeBuilder,
     answers: Option<std::sync::Arc<corvid_runtime::llm::recorded::RecordedAnswers>>,
+    switches: &HonouredSwitches,
 ) -> corvid_runtime::RuntimeBuilder {
     // The one wiring native code takes too (first run offline F3b).
-    corvid_runtime::llm::providers::with_model_wiring(builder.env_mock_tools_from_env(), answers)
+    corvid_runtime::llm::providers::with_model_wiring(builder.tool_stand_ins(switches), answers, switches)
 }

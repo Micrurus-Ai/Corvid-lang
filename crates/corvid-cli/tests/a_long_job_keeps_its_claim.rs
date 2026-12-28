@@ -46,7 +46,7 @@ fn a_job_of_six_seconds_runs_once_under_a_lease_of_two(jobs: &str, tier: &str) {
     }
     let run = command
         .current_dir(dir.path())
-        .args(["jobs", "run", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "2", "--lease-ttl-ms", "2000", "--max-runtime-ms", "8000"])
+        .args(["jobs", "run", "--for-tests", "--state", "jobs.sqlite", "--source", "app.cor", "--workers", "2", "--lease-ttl-ms", "2000", "--max-runtime-ms", "8000"])
         .env("CORVID_TEST_MOCK_LLM", "1")
         .env("CORVID_TEST_MOCK_LLM_RESPONSE", "a short summary")
         .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", json!({ "summarize": [6000, 6000, 6000, 6000] }).to_string())

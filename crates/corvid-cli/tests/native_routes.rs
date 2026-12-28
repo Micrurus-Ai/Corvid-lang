@@ -180,7 +180,7 @@ fn the_built_server_answers_every_request_as_corvid_serve_does() {
     assert!(built.status.success(), "server build failed:\nstdout={}\nstderr={}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     let (_built_server, built_addr) = start_built(dir.path());
 
-    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
+    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
 
@@ -441,7 +441,7 @@ fn a_built_server_streams_a_routes_items_as_corvid_serve_does() {
     let built = build_server(dir.path(), &source);
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let (_built_server, built_addr) = start_built(dir.path());
-    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
+    let (served, port) = serve_support::serve_on_its_own_port(Command::new(corvid_bin()).arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()));
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
 
@@ -565,7 +565,7 @@ fn a_built_servers_stream_stops_with_the_code_corvid_serve_gives_a_declared_limi
     assert!(built.status.success(), "server build failed:\n{}", String::from_utf8_lossy(&built.stderr));
     let (_built_server, built_addr) = start_built_with(dir.path(), &MOCK_MODEL);
     let mut serve = Command::new(corvid_bin());
-    serve.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(MOCK_MODEL);
+    serve.arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(MOCK_MODEL);
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
@@ -804,7 +804,7 @@ fn a_built_server_checks_a_signed_in_route_as_corvid_serve_does() {
     );
     let mut serve = Command::new(corvid_bin());
     serve
-        .arg("serve")
+        .arg("serve").arg("--for-tests")
         .arg(&source)
         .arg("--listen")
         .arg("127.0.0.1:0")
@@ -962,7 +962,7 @@ fn a_built_server_answers_sign_in_as_corvid_serve_does() {
     ];
     let (_built_server, built_addr) = start_built_with(dir.path(), &env);
     let mut serve = Command::new(corvid_bin());
-    serve.arg("serve").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(env);
+    serve.arg("serve").arg("--for-tests").arg(&source).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path()).envs(env);
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");
@@ -1140,7 +1140,7 @@ fn both_servers_with(dir: &Path, source: &Path, data: &Path, env: &[(&str, &str)
     let mut serve = Command::new(corvid_bin());
     serve
         .envs(env.iter().copied())
-        .arg("serve")
+        .arg("serve").arg("--for-tests")
         .arg(source)
         .arg("--listen")
         .arg("127.0.0.1:0")
@@ -1894,7 +1894,7 @@ agent main() -> String:
     assert!(built.status.success(), "server build failed:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
     let (_built, built_addr) = start_built(dir.path());
     let mut serve = Command::new(corvid_bin());
-    serve.arg("serve").arg(&path).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
+    serve.arg("serve").arg("--for-tests").arg(&path).arg("--listen").arg("127.0.0.1:0").current_dir(dir.path());
     let (served, port) = serve_support::serve_on_its_own_port(&mut serve);
     let _served = ChildGuard(served);
     let served_addr = format!("127.0.0.1:{port}");

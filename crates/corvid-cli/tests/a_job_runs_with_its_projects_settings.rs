@@ -84,7 +84,7 @@ fn work(project: &Path, envs: &[(&str, &std::ffi::OsStr)]) -> Output {
     let mut command = corvid();
     command
         .current_dir(project)
-        .args(["jobs", "run", "--state", "jobs.sqlite", "--source", "src/main.cor", "--workers", "1", "--max-runtime-ms", "4000"])
+        .args(["jobs", "run", "--for-tests", "--state", "jobs.sqlite", "--source", "src/main.cor", "--workers", "1", "--max-runtime-ms", "4000"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

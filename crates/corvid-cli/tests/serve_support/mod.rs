@@ -370,8 +370,9 @@ pub fn built_server(dir: &Path) -> std::process::Command {
 /// [`built_server`] for a program whose entry is `entry`, relative to `dir`,
 /// such as a web project's `src/main.cor`.
 pub fn built_server_of(dir: &Path, entry: &str) -> std::process::Command {
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["build", entry, "--target=server"])
+    // Built for tests, since the tests that start it set test switches.
+    let out = corvid_test_paths::corvid_build_for_tests(env!("CARGO_BIN_EXE_corvid"))
+        .args([entry, "--target=server"])
         .current_dir(dir)
         .env("CORVID_SERVER_BUILD_CACHE", shared_server_build_folder())
         .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")

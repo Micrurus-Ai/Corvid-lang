@@ -175,6 +175,15 @@ pub enum Command {
         /// checked against the same pinned SHA-256 as a download.
         #[arg(long, value_name = "FILE")]
         python_from: Option<PathBuf>,
+        /// Build a program, job runner, server or library for tests: one
+        /// that may be started with a test switch set
+        /// (`CORVID_TEST_MOCK_LLM`, `CORVID_TEST_MOCK_TOOLS`,
+        /// `CORVID_TEST_MOCK_INT_TOOLS`, `CORVID_APPROVE_AUTO`). Not for
+        /// production. Not built yet: a program built without this flag
+        /// still reads those switches too, where `corvid serve` already
+        /// refuses to start with one set.
+        #[arg(long)]
+        for_tests: bool,
     },
     /// Build and run a Corvid source file. Picks the native AOT tier
     /// when the program stays within the current native command-line
@@ -213,6 +222,14 @@ pub enum Command {
         /// Taken from the run's trace. Use with `--live`.
         #[arg(long, requires = "live")]
         record: bool,
+        /// Start this run for a test: with `CORVID_APPROVE_AUTO=1` set,
+        /// every approval asked at the terminal is then answered yes.
+        /// Without this flag, a run started with that variable set
+        /// refuses to start. A run that honours a test switch says which
+        /// on standard error as it starts. Give it before the program's
+        /// own arguments. Not for production.
+        #[arg(long)]
+        for_tests: bool,
         /// Arguments for the entry agent, one per parameter, in order:
         /// `corvid run src/main.cor world 42`. Each is read by its
         /// parameter's type, as a route reads a query value, so a
@@ -248,6 +265,13 @@ pub enum Command {
         /// by you alone.
         #[arg(long, value_name = "PATH", requires = "server")]
         token_file: Option<PathBuf>,
+        /// Call the action for a test: with `CORVID_APPROVE_AUTO=1` set,
+        /// every approval asked at the terminal is then answered yes.
+        /// Without this flag, a call started with that variable set
+        /// refuses to start. Give it before the action's own flags. Not
+        /// for production, and not with `--server`.
+        #[arg(long, conflicts_with = "server")]
+        for_tests: bool,
         /// `--name value` for each input field or parameter.
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         fields: Vec<String>,
@@ -315,6 +339,14 @@ pub enum Command {
         /// where they survive a restart.
         #[arg(long)]
         dev_sign_in: bool,
+        /// Start this server for a test. It then honours the test
+        /// switches set in its environment (`CORVID_TEST_MOCK_LLM`,
+        /// `CORVID_TEST_MOCK_TOOLS`, `CORVID_TEST_MOCK_INT_TOOLS`,
+        /// `CORVID_APPROVE_AUTO`) and says which on standard error as it
+        /// starts. Without this flag, a server started with one of them
+        /// set refuses to start and names it. Not for production.
+        #[arg(long)]
+        for_tests: bool,
     },
     /// The universal contract-driven dev console. Builds the app's
     /// Application Contract and serves a single self-contained HTML

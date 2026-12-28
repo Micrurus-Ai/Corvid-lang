@@ -200,3 +200,33 @@ pub fn linked_test_tools_staticlib() -> PathBuf {
     }
     path
 }
+
+/// The flag that asks `corvid build`, `corvid serve`, `corvid run` and
+/// `corvid act` for a test run: the only way a test asks for one. No
+/// environment variable does.
+pub const FOR_TESTS_FLAG: &str = "--for-tests";
+
+/// `corvid build --for-tests`, run with the `corvid` at `corvid` (a
+/// test's `env!("CARGO_BIN_EXE_corvid")`): the build a test asks for when
+/// it will start what is built with a test switch set
+/// (`CORVID_TEST_MOCK_LLM`, `CORVID_TEST_MOCK_TOOLS`,
+/// `CORVID_TEST_MOCK_INT_TOOLS`, `CORVID_APPROVE_AUTO`). The flag goes to
+/// this one child; the caller adds the source file and the rest.
+pub fn corvid_build_for_tests(corvid: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+    let mut command = std::process::Command::new(corvid);
+    command.args(["build", FOR_TESTS_FLAG]);
+    command
+}
+
+#[cfg(test)]
+mod build_for_tests_tests {
+    use super::corvid_build_for_tests;
+
+    #[test]
+    fn the_build_command_asks_for_a_test_build_on_that_child_alone() {
+        let command = corvid_build_for_tests("corvid");
+        let args: Vec<_> = command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["build", "--for-tests"]);
+        assert_eq!(command.get_envs().count(), 0, "no environment variable asks for a test build");
+    }
+}
