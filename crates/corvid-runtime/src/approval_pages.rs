@@ -145,13 +145,7 @@ pub fn list_page(waiting: &[Waiting], reader: &str, csrf: Option<&str>, now_ms: 
             labels = labels.join(" · "),
         ));
     }
-    let html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Approvals</title></head><body><main><h1>Approvals</h1><p>Signed in as {reader}.</p>{body}</main></body></html>",
-        reader = escape(reader),
-    );
-    let mut html = html;
-    crate::page_look::with_look(&mut html);
-    html
+    crate::page_look::built_in_page("Approvals", &format!("<h1>Approvals</h1><p>Signed in as {reader}.</p>{body}", reader = escape(reader)))
 }
 
 /// The page a browser is shown after its Approve or Deny form: what
@@ -179,14 +173,15 @@ pub fn decision_page(success: bool, reason: &str, json: &serde_json::Value, deci
         let said = if text("status") == "not_needed" { format!("{}. {answered_with}", text("detail")) } else { format!("The request ran. {answered_with}") };
         let mut answered = text("result");
         crate::page_look::with_look(&mut answered);
-        let mut html = format!(
-            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><iframe sandbox title=\"What the request answered\" srcdoc=\"{page}\" style=\"border:1px solid rgba(128,128,128,.3);border-radius:12px;height:28rem;width:100%\"></iframe><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
-            h = escape(&heading),
-            d = escape(&said),
-            page = escape(&answered),
+        return crate::page_look::built_in_page(
+            &heading,
+            &format!(
+                "<h1>{h}</h1><p>{d}</p><iframe sandbox title=\"What the request answered\" srcdoc=\"{page}\" style=\"border:1px solid rgba(128,128,128,.3);border-radius:12px;height:28rem;width:100%\"></iframe><p><a href=\"/__approvals\">Back to approvals</a></p>",
+                h = escape(&heading),
+                d = escape(&said),
+                page = escape(&answered),
+            ),
         );
-        crate::page_look::with_look(&mut html);
-        return html;
     }
     let (heading, detail) = if success && text("status") == "not_needed" {
         // The request ran without reaching what was to be approved.
@@ -201,14 +196,7 @@ pub fn decision_page(success: bool, reason: &str, json: &serde_json::Value, deci
         let said = [text("detail"), text("error")].into_iter().find(|said| !said.is_empty());
         ("This was not decided".to_string(), said.unwrap_or_else(|| reason.to_string()))
     };
-    let html = format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{h}</title></head><body><main><h1>{h}</h1><p>{d}</p><p><a href=\"/__approvals\">Back to approvals</a></p></main></body></html>",
-        h = escape(&heading),
-        d = escape(&detail),
-    );
-    let mut html = html;
-    crate::page_look::with_look(&mut html);
-    html
+    crate::page_look::built_in_page(&heading, &format!("<h1>{h}</h1><p>{d}</p><p><a href=\"/__approvals\">Back to approvals</a></p>", h = escape(&heading), d = escape(&detail)))
 }
 
 fn escape(text: &str) -> String {
@@ -313,6 +301,12 @@ mod tests {
         assert!(html.starts_with("<!doctype html><html lang=\"en\">"), "{html}");
         let list = list_page(&[waiting(false)], "mo", None, 1_000_000);
         assert!(list.starts_with("<!doctype html><html lang=\"en\">"), "{list}");
+        // And their viewport, so a reviewer's phone draws them at its own
+        // width (readiness item 705).
+        let framed = decision_page(true, "OK", &serde_json::json!({"status": "approved", "result": "<h1>Done</h1>", "result_kind": "page"}), "Approved");
+        for page in [&html, &list, &framed] {
+            assert!(page.contains("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"), "{page}");
+        }
 
         // A request that answered a page is shown as that page, framed,
         // not as its markup in a paragraph.

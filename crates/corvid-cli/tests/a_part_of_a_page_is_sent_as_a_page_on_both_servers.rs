@@ -94,7 +94,9 @@ fn get(port: u16, path: &str, headers: &[(&str, &str)]) -> Answered {
 /// The page a part is finished into, as `ui.page` would write it.
 fn finished(lang: &str, title: &str, part: &str) -> String {
     format!(
-        "<!doctype html><html{lang}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>{ICON_LINK}{LOOK_LINK}</head><body><main>{part}</main></body></html>"
+        "<!doctype html><html{lang}><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>{ICON_LINK}{LOOK_LINK}</head><body><main>{notice}{part}</main></body></html>",
+        // First in `main`, the live region every page with the look has.
+        notice = corvid_runtime::page_look::NOTICE_REGION
     )
 }
 

@@ -8,7 +8,11 @@ draws the elements `std:ui` writes with `page-look.css` and holds it to these:
 - a focused control has an outline at 3:1 or more, which high-contrast mode
   keeps (it removes shadows);
 - a link in a sentence is underlined, so it is told from the words around
-  it by more than its colour, and a link in a page's navigation is not.
+  it by more than its colour, and a link in a page's navigation is not;
+- a button is drawn as a button, a filled shape, and not as words alone
+  (the controls of a card in `ui.card_columns` are the one exception);
+- a table's scrolling region shows focus, and takes no room for the
+  page's live region while that is empty.
 
 It needs no Corvid binary. It checks the stylesheet, not a served page.
 
@@ -25,7 +29,7 @@ LOOK = Path(__file__).resolve().parents[1] / "crates/corvid-runtime/src/page-loo
 # std/ui.cor writes.
 PAGE = """<header>Site</header><main><h1>Board</h1><p>Tell the board what changed.</p><h4>Minor</h4><small>3 points</small>
 <a href="#">A link</a><p>Read <a href="#" id="in-a-sentence">the guide</a> before you start.</p><nav aria-label="Pages"><a href="#" id="in-navigation">Home</a></nav><figure><svg width="9" height="9"></svg><figcaption>Figure words</figcaption></figure>
-<table><caption>Orders</caption><thead><tr><th>Name</th></tr></thead><tbody><tr><td>Cell</td></tr></tbody></table><dl><dt>When</dt><dd>Today</dd></dl>
+<div role="region" aria-label="Orders" tabindex="0" data-corvid-table><table><caption>Orders</caption><thead><tr><th>Name</th><th>Do</th></tr></thead><tbody><tr><td>Cell</td><td><form method="post"><button type="submit" id="in-a-row">Ask to give away</button></form></td></tr></tbody></table></div><p aria-live="polite" aria-atomic="true" data-corvid-notice tabindex="-1">Add to inventory: done.</p><dl><dt>When</dt><dd>Today</dd></dl>
 <section><h2>Column</h2><section><h2>Card</h2><p>Planned, position 1</p><mark>Selected</mark><form method="post"><button type="submit">Move</button></form></section></section>
 <span data-corvid-tag="blue">Feature</span><span data-corvid-tag="green">Research</span><span data-corvid-tag="amber">Fix</span><span data-corvid-tag="violet">Other</span><span data-corvid-tag="grey">Chore</span>
 <abbr data-corvid-avatar title="Ada Reyes">AR</abbr>
@@ -76,7 +80,7 @@ def problems(page, scheme):
     texts = page.evaluate(TEXT)
     assert len(texts) > 30, "the page drew too little text to judge the look by"
     found = [f"{scheme}: `{text}` ({tag}) is at {ratio:.2f}:1, below 4.5:1" for ratio, tag, text in sorted(texts) if ratio < 4.5]
-    for what in ("input[name=t]", "input[name=q]", "textarea", "input[type=checkbox]", "summary", "a", "form:has(label) button"):
+    for what in ("input[name=t]", "input[name=q]", "textarea", "input[type=checkbox]", "summary", "a", "form:has(label) button", "[data-corvid-table]", "#in-a-row"):
         control = page.locator(what).first
         # A key press first, so a button shows focus as it does for a keyboard.
         page.keyboard.press("Tab")
@@ -84,6 +88,22 @@ def problems(page, scheme):
         ratio = control.evaluate(FOCUS)
         if ratio < 3:
             found.append(f"{scheme}: `{what}` shows focus at {ratio:.2f}:1, below 3:1 (0 is no outline)")
+    # A button is told from the text beside it before the pointer is on it:
+    # it has a fill. Approve and Deny on the approvals page, and a button in
+    # a table's row, read as plain words before (readiness item 705).
+    plain = page.evaluate(r"""() => Array.from(document.querySelectorAll('button'))
+        .filter(b => !b.closest('[data-corvid-card-columns]'))
+        .filter(b => { const s = getComputedStyle(b); const a = (s.backgroundColor.match(/[\d.]+/g) || []).map(Number);
+                       return (a.length === 4 && a[3] === 0) && s.boxShadow === 'none' && (s.borderStyle === 'none' || parseFloat(s.borderWidth) === 0); })
+        .map(b => b.textContent.trim())""")
+    if plain:
+        found.append(f"{scheme}: these buttons are drawn as words alone, with no fill, border or outline: {plain}")
+    # The page's live region takes no room while it has nothing to say, and
+    # is on the page all the same, which is what makes its words be said.
+    empty = page.evaluate("""() => { const p = document.createElement('p'); p.setAttribute('aria-live', 'polite'); p.setAttribute('data-corvid-notice', '');
+        document.querySelector('main').prepend(p); const r = [getComputedStyle(p).display, p.getBoundingClientRect().height]; p.remove(); return r; }""")
+    if empty[0] == "none" or empty[1] != 0:
+        found.append(f"{scheme}: the empty live region is drawn `{empty[0]}` and {empty[1]} px tall; it must be on the page and take no room")
     # A link in a sentence is told from the words around it by more than its
     # colour (WCAG 1.4.1), so it is underlined. A link in a page's navigation
     # stands on its own and is not.

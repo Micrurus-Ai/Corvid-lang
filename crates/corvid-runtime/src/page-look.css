@@ -7,8 +7,10 @@
  *
  * The rule it is built on is restraint: the content is the page. Space
  * and type separate things before a line does, and a line before a box.
- * Controls are quiet until they are needed. There is one accent, used for
- * links, which are underlined. Focus is shown in ink and grey, and the button a form is for is ink.
+ * A control is drawn as what it is: a field is a filled box and a button a
+ * filled shape, so neither has to be found with the pointer. There is one
+ * accent, used for links, which are underlined. Focus is shown in ink and
+ * grey, and the button a form is for is ink.
  */
 :root {
   color-scheme: light dark;
@@ -128,6 +130,14 @@ table { border-collapse: collapse; margin: 0 0 1.5rem; width: 100%; }
 caption { color: var(--soft); font-size: .8125rem; padding-bottom: .5rem; text-align: start; }
 th, td { border-bottom: 1px solid var(--hair); padding: .625rem .75rem .625rem 0; text-align: start; vertical-align: top; }
 th { color: var(--faint); font-size: .75rem; font-weight: 500; }
+/* A table is drawn in a region of its own (`ui.table`), which scrolls
+   sideways when the table is wider than the page: the page itself never
+   does. A button in a cell keeps its words on one line, since the table
+   may be as wide as it needs. */
+[data-corvid-table] { margin: 0 0 1.5rem; overflow-x: auto; }
+[data-corvid-table] > table { margin: 0; }
+[data-corvid-table]:focus-visible { outline-offset: -2px; }
+td button, th button { white-space: nowrap; }
 
 /* A tag says what kind of thing something is, in one of five quiet tones. */
 [data-corvid-tag] { background: var(--wash); border-radius: 999px; color: var(--soft); display: inline-block; font-size: .6875rem; font-weight: 600; letter-spacing: .01em; line-height: 1; padding: .3125rem .5625rem; white-space: nowrap; }
@@ -158,22 +168,23 @@ mark {
 }
 section section:has(> mark) { box-shadow: 0 0 0 1.5px var(--solid), var(--shadow); }
 
-/* Buttons are quiet: text, until the pointer or the keyboard is on them.
-   The button of a form with fields is the one the form is for, and it is
-   the only solid thing on the page. */
+/* A button is drawn as a button: a filled shape, the colour a field is,
+   with its words in ink, so it is told from the text beside it before the
+   pointer or the keyboard is on it. The button of a form with fields is
+   the one the form is for, and it is the only solid thing on the page. */
 button, input[type="submit"], input[type="reset"], input[type="button"] {
-  background: none;
+  background: var(--field);
   border: 0;
   border-radius: 7px;
-  color: var(--soft);
+  color: var(--ink);
   cursor: pointer;
   font: 500 .8125rem/1.2 var(--sans);
   letter-spacing: -.006em;
   padding: .375rem .625rem;
   transition: background-color .15s, color .15s;
 }
-button:hover, input[type="submit"]:hover, input[type="reset"]:hover, input[type="button"]:hover { background: var(--wash); color: var(--ink); }
-button:active { background: var(--hair); }
+button:hover, input[type="submit"]:hover, input[type="reset"]:hover, input[type="button"]:hover { background: var(--hair); color: var(--ink); }
+button:active { background: var(--ring); }
 button:disabled { cursor: default; opacity: .4; }
 form:has(label) button[type="submit"], form:has(label) button:not([type]) {
   background: var(--solid);
@@ -337,7 +348,9 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
 [data-corvid-card-columns] section section > h2, [data-corvid-card-columns] section section > h3 { order: -1; }
 [data-corvid-card-columns] section section > div:not(:first-of-type) { margin-top: .375rem; min-height: 1.5rem; }
 [data-corvid-card-columns] section section > :is(form, data) { order: 2; }
-[data-corvid-card-columns] section section button { color: var(--faint); font-size: .75rem; padding: .25rem 0; }
+/* A card's controls are the one place a button is words alone: they open
+   under the card's title when the card is reached, in one quiet line. */
+[data-corvid-card-columns] section section button { background: none; color: var(--faint); font-size: .75rem; padding: .25rem 0; }
 [data-corvid-card-columns] section section:hover button, [data-corvid-card-columns] section section:focus-within button { color: var(--soft); }
 [data-corvid-card-columns] section section button:hover, [data-corvid-card-columns] section section button:active { background: none; color: var(--ink); }
 /* A card is its title until it is needed: its controls open when the card
@@ -370,13 +383,19 @@ main:has(> [data-corvid-side-panel]) { max-width: 88rem; }
 [data-corvid-activity] dd { color: var(--soft); }
 [data-corvid-activity] dd + dt { margin-left: 1.125rem; }
 [data-corvid-activity] article > p:last-child { align-self: center; grid-column: 2; grid-row: 1 / span 3; }
-[data-corvid-activity] button { box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); }
+[data-corvid-activity] button { background: none; box-shadow: inset 0 0 0 1px var(--hair); color: var(--ink); }
+[data-corvid-activity] button:hover { background: var(--wash); }
 [data-corvid-activity] button[data-decision="confirm"] { background: var(--solid); box-shadow: none; color: var(--on-solid); }
 
 /* What just happened. Nothing is shown while there is nothing to say. */
 [role="status"], [role="alert"] { color: var(--soft); font-size: .8125rem; }
 [role="status"]:empty, [role="alert"]:empty { display: none; }
 [role="alert"] { color: var(--bad); }
+/* The page's own live region, first in `main`: what was just done, such
+   as "Add to inventory: done." It is on the page while empty, taking no
+   room, so a screen reader says the words when they arrive. */
+[data-corvid-notice] { background: var(--field); border-radius: 9px; color: var(--ink); font-size: .875rem; margin: 0 0 1.5rem; padding: .625rem .875rem; }
+[data-corvid-notice]:empty { margin: 0; padding: 0; }
 
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 ::selection { background: var(--ring); }

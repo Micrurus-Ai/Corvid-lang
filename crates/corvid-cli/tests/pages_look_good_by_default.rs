@@ -68,7 +68,8 @@ fn a_page_with_no_styling_gets_the_look_and_a_page_with_its_own_is_left_alone() 
     let icon = corvid_runtime::page_icon::ICON_LINK;
     assert!(plain.2.contains(&format!("<title>Plain</title>{icon}{LOOK}</head>")), "{}", plain.2);
     assert_eq!(
-        plain.2.replace(LOOK, "").replace(icon, ""),
+        // Without the live region a page with the look has first in `main`.
+        plain.2.replace(LOOK, "").replace(icon, "").replace(corvid_runtime::page_look::NOTICE_REGION, ""),
         "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Plain</title></head><body><main><h1>Plain</h1><p>No styling was written.</p></main></body></html>"
     );
     // The author's CSS, an empty `style`, and a `style` in the body each mean the author has the look.

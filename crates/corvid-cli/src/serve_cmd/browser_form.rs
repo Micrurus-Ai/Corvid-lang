@@ -111,7 +111,7 @@ pub(super) async fn failures_as_pages(
     if route_form_waits {
         let posted = parts.extensions.get::<PostedRouteForm>().expect("checked above");
         let name = corvid_runtime::refused_form::route_form_name(&state.ir.forms, &target, &posted.record, std::str::from_utf8(&posted.posted).unwrap_or(""), &types());
-        let back = browser_answers::back_path(single("referer"), single("host"), base);
+        let back = posted_back(&asked, base, &path, &posted.posted);
         return match browser_answers::route_form(status.as_u16(), &json, &name, back) {
             Some(answer) => keeping_headers(response(answer), &parts.headers),
             None => Response::from_parts(parts, axum::body::Body::from(body)),
@@ -120,7 +120,7 @@ pub(super) async fn failures_as_pages(
     // A browser's form a route refused comes back holding what was typed,
     // drawn by the one answer a built server draws too.
     if let (Some(refused), true) = (parts.extensions.get::<PostedRouteForm>(), is_form(&asked) && status == StatusCode::BAD_REQUEST) {
-        let back = browser_answers::back_path(single("referer"), single("host"), base);
+        let back = posted_back(&asked, base, &path, &refused.posted);
         let drawn = std::str::from_utf8(&refused.posted)
             .ok()
             // The program's forms say what the button of this one said.
@@ -200,15 +200,14 @@ pub(super) fn returned_error_detail(json: &serde_json::Value) -> String {
 
 /// The page a browser form gets for the action's `answer`.
 /// `facts` is what the program declares about the action and who asks.
+/// `back` is the page the form came from ([`posted_back`]).
 pub(super) async fn page_answer(
     answer: Response,
-    request: &HeaderMap,
-    public_base: Option<&str>,
+    back: String,
     action: &str,
     facts: &browser_answers::ActionFacts<'_>,
 ) -> Response {
     let status = answer.status().as_u16();
-    let back = back_path(request, public_base);
     let returned_error = answer.extensions().get::<ReturnedError>().is_some();
     // The body is read only when a page will show it.
     let shows_a_page = !(200..300).contains(&status) || status == 202 || returned_error;
@@ -221,12 +220,17 @@ pub(super) async fn page_answer(
     response(browser_answers::action_form(status, || json, returned_error, action, back, facts))
 }
 
-/// The path of the page the form came from, when `Referer` has this
-/// server's own origin (the rule the live endpoint checks `Origin` with);
-/// `/` otherwise. Only a path is ever returned, never a host.
-pub(super) fn back_path(request: &HeaderMap, public_base: Option<&str>) -> String {
+/// The path of the page a posted form came from
+/// (`browser_answers::back_of`): the page `Referer` names when it has this
+/// server's own origin (the rule the live endpoint checks `Origin` with),
+/// or, for a form drawn again after a refusal, the page it says it first
+/// came from; `/` otherwise. `path` is the address the form was posted to
+/// and `posted` the form as it was sent. Only a path is ever returned,
+/// never a host.
+pub(super) fn posted_back(request: &HeaderMap, public_base: Option<&str>, path: &str, posted: &[u8]) -> String {
     let single = |name: &str| super::own_origin::single_header(request, name);
-    browser_answers::back_path(single("referer"), single("host"), public_base)
+    let asked = browser_answers::Asked { referer: single("referer"), host: single("host"), path: Some(path), posted: std::str::from_utf8(posted).ok(), ..Default::default() };
+    browser_answers::back_of(&asked, public_base)
 }
 
 #[cfg(test)]
@@ -260,11 +264,13 @@ mod tests {
         let body = serde_json::json!({ "tag": "err", "err": "Try <again>" });
         let ordinary = axum::Json(body.clone()).into_response();
         let none = browser_answers::ActionFacts::default();
-        assert_eq!(page_answer(ordinary, &request, None, "submit", &none).await.status(), StatusCode::SEE_OTHER);
+        let back = || posted_back(&request, None, "/actions/submit", b"");
+        assert_eq!(back(), "/app");
+        assert_eq!(page_answer(ordinary, back(), "submit", &none).await.status(), StatusCode::SEE_OTHER);
 
         let mut error = (StatusCode::UNPROCESSABLE_ENTITY, axum::Json(body)).into_response();
         error.extensions_mut().insert(ReturnedError);
-        let page = page_answer(error, &request, None, "submit", &none).await;
+        let page = page_answer(error, back(), "submit", &none).await;
         assert_eq!(page.status(), StatusCode::UNPROCESSABLE_ENTITY, "the page carries the status the action answered");
         let html = axum::body::to_bytes(page.into_body(), 4096).await.unwrap();
         let html = std::str::from_utf8(&html).unwrap();
