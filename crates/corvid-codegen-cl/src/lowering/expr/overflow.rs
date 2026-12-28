@@ -58,9 +58,9 @@ pub(super) fn convert_number(
     };
     let failed = module.declare_func_in_func(runtime.float_to_int_failed, builder.func);
     let method = builder.ins().iconst(I64, method.code());
-    let line = source_line(builder, span, runtime);
+    let place = stop_place(builder, module, span, runtime);
     let held_flag = builder.ins().iconst(I64, i64::from(held));
-    builder.ins().call(failed, &[method, input, line, held_flag]);
+    builder.ins().call(failed, &[method, input, place, held_flag]);
     if held {
         // A conversion the expansion hoisted in a library (library failures
         // LF-3c): the failure is held and 0.0 converted instead, since the
@@ -172,11 +172,10 @@ pub fn flush_float_checks(builder: &mut FunctionBuilder, pending: Vec<PendingFlo
         builder.ins().brif(finite, next, &[], report, &[]);
         builder.switch_to_block(report);
         builder.seal_block(report);
-        let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, item.span.start) } else { 0 };
+        let place = stop_place(builder, module, item.span, runtime);
         let code = builder.ins().iconst(I64, corvid_ast::float_arith::op_code(item.op));
-        let line = builder.ins().iconst(I64, i64::from(line));
         let held = builder.ins().iconst(I64, i64::from(item.held));
-        builder.ins().call(failed, &[code, item.left, item.right, line, held]);
+        builder.ins().call(failed, &[code, item.left, item.right, place, held]);
         if item.held {
             // A held failure returns, and the slot test after the
             // statement unwinds before the answer is read.
@@ -197,21 +196,21 @@ pub fn flush_float_checks(builder: &mut FunctionBuilder, pending: Vec<PendingFlo
     builder.seal_block(success);
 }
 
-/// Stop the program for a failure of `kind` at `span`: call
-/// `corvid_runtime_fail(kind, line)`, which prints the cause and the
-/// line and exits. The line is 0, and left out of the message, when the
-/// agent's source is not the root file or no source was given.
-/// The source line of `span` as a value for a failure entry, or 0 when the
-/// line is not known.
-fn source_line(builder: &mut FunctionBuilder, span: Span, runtime: &RuntimeFuncs) -> ClValue {
-    let line = if runtime.line_known.get() { corvid_ir::line_of(&runtime.line_starts, span.start) } else { 0 };
-    builder.ins().iconst(I64, i64::from(line))
+/// Where a failure at `span` is written, for the runtime's stop: the
+/// address of its record (`emit_stop_place`), or 0 when there is no place
+/// to show. A record the object module could not take is left out, and
+/// the stop is then said without its place, never at a wrong one.
+fn stop_place(builder: &mut FunctionBuilder, module: &mut ObjectModule, span: Span, runtime: &RuntimeFuncs) -> ClValue {
+    crate::lowering::runtime_call::emit_stop_place(builder, module, runtime, span).unwrap_or_else(|_| builder.ins().iconst(I64, 0))
 }
 
+/// Stop the program for a failure of `kind` at `span`: call
+/// `corvid_runtime_fail(kind, place)`, which prints the cause at its place
+/// and exits.
 fn stop(builder: &mut FunctionBuilder, kind: ClValue, span: Span, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
     let callee_ref = module.declare_func_in_func(runtime.overflow, builder.func);
-    let line = source_line(builder, span, runtime);
-    builder.ins().call(callee_ref, &[kind, line]);
+    let place = stop_place(builder, module, span, runtime);
+    builder.ins().call(callee_ref, &[kind, place]);
     builder.ins().trap(cranelift_codegen::ir::TrapCode::INTEGER_OVERFLOW);
 }
 
@@ -262,8 +261,8 @@ fn fail_if(
     builder.seal_block(fail_block);
     if held {
         let failed = module.declare_func_in_func(runtime.library_arithmetic_failed, builder.func);
-        let line = source_line(builder, span, runtime);
-        builder.ins().call(failed, &[kind, line]);
+        let place = stop_place(builder, module, span, runtime);
+        builder.ins().call(failed, &[kind, place]);
         builder.ins().jump(cont_block, &[]);
     } else {
         stop(builder, kind, span, module, runtime);

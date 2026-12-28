@@ -86,10 +86,8 @@ fn a_failed_call_is_shown_in_the_file_of_its_own_agent_on_both_engines() {
     }
 }
 
-/// An arithmetic error is placed in the file of the agent it is in. The
-/// interpreter shows the file and line of either agent. A built program
-/// names the line of an agent of the root file, and names no line for an
-/// imported agent: never a line of the wrong file.
+/// An arithmetic error is placed in the file of the agent it is in, on
+/// both engines, in the same lines.
 #[test]
 fn an_arithmetic_error_is_placed_in_the_file_of_its_own_agent_on_both_engines() {
     let project = project(MAIN, COUNTING);
@@ -97,12 +95,12 @@ fn an_arithmetic_error_is_placed_in_the_file_of_its_own_agent_on_both_engines() 
     let (said, built) = (lines(&run(project.path(), "interpreter", "1")), lines(&run(project.path(), "native", "1")));
     assert_eq!(said[..2], ["error: arithmetic error: division by zero", " --> src/main.cor:7:13"], "the root file's agent, on the interpreter: {said:#?}");
     assert_eq!(said.get(3).map(String::as_str), Some("7 |     share = 100 / by"), "{said:#?}");
-    assert_eq!(built, ["corvid: runtime error: division by zero, at line 7"], "the root file's agent, as a built program");
+    assert_eq!(built, said, "the root file's agent: both engines show the failure in the same lines");
 
     let (said, built) = (lines(&run(project.path(), "interpreter", "3")), lines(&run(project.path(), "native", "3")));
     assert_eq!(said[..2], ["error: arithmetic error: modulo by zero", " --> src/counting.cor:5:13"], "the module's agent, on the interpreter: {said:#?}");
     assert_eq!(said.get(3).map(String::as_str), Some("5 |     share = 7 % by"), "{said:#?}");
-    assert_eq!(built, ["corvid: runtime error: modulo by zero"], "the module's agent, as a built program");
+    assert_eq!(built, said, "the module's agent: both engines show the failure in the same lines");
 }
 
 /// A program starts with its own `main`, though a module it imports has a
