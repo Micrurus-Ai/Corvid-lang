@@ -402,8 +402,11 @@ pub fn native_ability(ir: &IrFile) -> Result<(), NotNativeReason> {
 #[derive(Debug, Clone)]
 pub struct NativeRefusal {
     pub reason: NotNativeReason,
-    /// The agent whose body holds it, when the reason is in a body.
-    pub agent: Option<String>,
+    /// The agent the author wrote that holds it, by id, when the reason
+    /// is in an agent. An arm the compiler lifted into an agent of its own
+    /// is held by the agent it was taken from. By id, since two files may
+    /// each declare an agent of one name.
+    pub agent: Option<corvid_resolve::DefId>,
     /// The type, tool or prompt declaration that holds it, when the
     /// reason is in a declaration, or the path of the route that does. A
     /// route is declared in the program's own file, as no module declares
@@ -447,7 +450,7 @@ impl NativeRefusal {
                 None => format!("line {line}"),
             }
         });
-        match (self.written_agent(ir), place) {
+        match (self.agent_name(ir), place) {
             (Some(agent), Some(place)) => format!("{} (in `{agent}`, {place})", self.reason),
             (Some(agent), None) => format!("{} (in `{agent}`)", self.reason),
             (None, Some(place)) => format!("{} ({place})", self.reason),
@@ -455,16 +458,11 @@ impl NativeRefusal {
         }
     }
 
-    /// The agent the author wrote that holds the refusal. An arm the
-    /// compiler lifted into an agent of its own is named by the agent it
-    /// was taken from; any other agent the compiler made is not one the
-    /// author can look for.
-    fn written_agent<'a>(&'a self, ir: &IrFile) -> Option<&'a str> {
-        let name = self.agent.as_deref()?;
-        if !name.starts_with("__corvid_") {
-            return Some(name);
-        }
-        corvid_codegen_cl::outage_lift::lifted_arm_owner(name).filter(|owner| ir.agents.iter().any(|agent| agent.name == *owner))
+    /// The name of the agent that holds the refusal, as the author wrote
+    /// it.
+    pub fn agent_name<'a>(&self, ir: &'a IrFile) -> Option<&'a str> {
+        let id = self.agent?;
+        ir.agents.iter().find(|agent| agent.id == id).map(|agent| agent.name.as_str())
     }
 }
 
@@ -473,7 +471,7 @@ impl NativeRefusal {
 #[derive(Default)]
 struct RefusalPlace {
     span: std::cell::Cell<Option<corvid_ast::Span>>,
-    agent: std::cell::RefCell<Option<String>>,
+    agent: std::cell::Cell<Option<corvid_resolve::DefId>>,
     /// The type, tool or prompt declaration whose text holds the span,
     /// when no agent does.
     declaration: std::cell::RefCell<Option<String>>,
@@ -486,7 +484,7 @@ impl RefusalPlace {
     /// A refusal found outside an agent's statements, with where it is.
     /// A scan that stops at the first is handed it back with the place
     /// set; a scan that lists them all keeps it and goes on.
-    fn refuse(&self, reason: NotNativeReason, span: Option<corvid_ast::Span>, agent: Option<String>, declaration: Option<String>) -> Result<(), NotNativeReason> {
+    fn refuse(&self, reason: NotNativeReason, span: Option<corvid_ast::Span>, agent: Option<corvid_resolve::DefId>, declaration: Option<String>) -> Result<(), NotNativeReason> {
         match self.listed.borrow_mut().as_mut() {
             Some(listed) => {
                 listed.push(NativeRefusal { reason, agent, declaration, span });
@@ -494,7 +492,7 @@ impl RefusalPlace {
             }
             None => {
                 self.span.set(span);
-                *self.agent.borrow_mut() = agent;
+                self.agent.set(agent);
                 *self.declaration.borrow_mut() = declaration;
                 Err(reason)
             }
@@ -506,19 +504,17 @@ impl NativeRefusal {
     /// Where the refusal is written, given `source`, the program's own
     /// file. A span is an offset into the file of the agent that holds it:
     /// an imported module's agent is in the module the IR records for it,
-    /// any other agent in the program's file. A refusal names its agent
-    /// and does not hold it, so when agents in more than one file share
-    /// the name (`IrFile::file_of_agents_named`) no place is given, never
-    /// a wrong one. A refusal held by no agent is placed only in a program
-    /// of one file, since its span could belong to any of them.
+    /// any other agent in the program's file. The agent is held by id, so
+    /// agents of one name in two files are each placed in their own. A
+    /// refusal held by no agent is placed only in a program of one file,
+    /// since its span could belong to any of them.
     pub fn location(&self, ir: &IrFile, source: &str) -> Option<RefusalLocation> {
         let span = self.span.filter(|span| span.start < span.end)?;
         let in_module = |module: &std::path::Path| Some((Some(module.to_path_buf()), std::fs::read_to_string(module).ok()?));
-        let (module, source) = match (self.written_agent(ir), &self.declaration) {
-            (Some(agent), _) => match ir.file_of_agents_named(agent) {
-                corvid_ir::AgentFile::Module(module) => in_module(module)?,
-                corvid_ir::AgentFile::Root => (None, source.to_string()),
-                corvid_ir::AgentFile::Shared => return None,
+        let (module, source) = match (self.agent, &self.declaration) {
+            (Some(agent), _) => match ir.agent_module(agent) {
+                Some(module) => in_module(module)?,
+                None => (None, source.to_string()),
             },
             // A declaration's file is recorded by name; a name declared in
             // more than one file gives no place.
@@ -600,8 +596,9 @@ struct ScanContext<'a> {
     checked_tools: &'a [corvid_ir::IrTool],
     prompts: &'a [corvid_ir::IrPrompt],
     place: &'a RefusalPlace,
-    /// The agent whose body is being scanned.
-    agent: Option<&'a str>,
+    /// The agent the author wrote whose body is being scanned
+    /// ([`NativeRefusal::agent`]).
+    agent: Option<corvid_resolve::DefId>,
     /// Which record the rewrites made for which type as written, so a
     /// refusal says `Response<String>` and not `Response`.
     written: &'a corvid_codegen_cl::WrittenTypes,
@@ -616,7 +613,7 @@ impl ScanContext<'_> {
         let Err(reason) = scanned else { return Ok(()) };
         match self.place.listed.borrow_mut().as_mut() {
             Some(listed) => {
-                listed.push(NativeRefusal { reason, agent: self.agent.map(str::to_owned), declaration: None, span: self.place.span.take() });
+                listed.push(NativeRefusal { reason, agent: self.agent, declaration: None, span: self.place.span.take() });
                 Ok(())
             }
             None => Err(reason),
@@ -713,8 +710,16 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     let ir = &rewritten;
     let routes_lifted = corvid_codegen_cl::route_lift::lift_prompt_routes(ir);
     let ir = routes_lifted.as_ref().unwrap_or(ir);
-    let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(ir);
-    let ir = lifted.as_ref().unwrap_or(ir);
+    let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms_with_authors(ir);
+    let ir = lifted.as_ref().map_or(ir, |(lifted, _)| lifted);
+    // The agent the author wrote that holds what an agent of `ir` holds:
+    // itself, or for an arm the compiler lifted, the agent it was taken
+    // from. An agent the compiler made from no agent (a prompt's route)
+    // has none.
+    let author = |agent: corvid_resolve::DefId| {
+        let agent = lifted.as_ref().and_then(|(_, authors)| authors.get(&agent).copied()).unwrap_or(agent);
+        checked.agents.iter().any(|written| written.id == agent).then_some(agent)
+    };
     let outages = corvid_codegen_cl::outage_plan::OutagePlan::for_file(ir);
     let context = ScanContext { outages: &outages, types: &ir.types, has_tools_lib, connectors: &ir.connectors, tools: &ir.tools, checked_tools: &checked.tools, prompts: &ir.prompts, place, agent: None, written: &written };
     // A built program calls Python through the runtime as the interpreter
@@ -729,20 +734,22 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // names `db_query_rows` from std:db, never the `match` on the
     // `Result<List<JsonValue>, String>` it answers.
     let mut standard = None;
-    corvid_ir::for_each_expr(ir, &mut |agent, expr| {
-        if standard.is_some() {
-            return;
-        }
-        if let IrExprKind::Call { kind: IrCallKind::Tool { def_id, .. }, callee_name, .. } = &expr.kind {
-            if connector_native_problem(*def_id, context).is_none() {
-                if let Some(reason) = interpreter_only_standard_tool(callee_name) {
-                    standard = Some((reason, agent.to_string(), expr.span));
+    for agent in &ir.agents {
+        corvid_ir::for_each_agent_expr(agent, &mut |expr| {
+            if standard.is_some() {
+                return;
+            }
+            if let IrExprKind::Call { kind: IrCallKind::Tool { def_id, .. }, callee_name, .. } = &expr.kind {
+                if connector_native_problem(*def_id, context).is_none() {
+                    if let Some(reason) = interpreter_only_standard_tool(callee_name) {
+                        standard = Some((reason, agent.id, expr.span));
+                    }
                 }
             }
-        }
-    });
+        });
+    }
     if let Some((reason, agent, span)) = standard {
-        place.refuse(reason, Some(span), Some(agent), None)?;
+        place.refuse(reason, Some(span), author(agent), None)?;
     }
     let uncertain = |ty: &corvid_types::Type| ty.mentions(&|part| matches!(part, corvid_types::Type::Uncertain(_)));
     // Each is placed where it is written: a type in its own file, a route
@@ -762,7 +769,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     let in_action = || {
         ir.actions.iter().find_map(|action| {
             let agent = ir.agents.iter().find(|agent| agent.id == action.agent && (uncertain(&agent.return_ty) || agent.params.iter().any(|param| uncertain(&param.ty))))?;
-            Some((format!("the action `{}`", action.name), agent.span, Some(agent.name.clone()), None))
+            Some((format!("the action `{}`", action.name), agent.span, author(agent.id), None))
         })
     };
     if let Some((words, span, agent, declaration)) = in_type.or_else(in_route).or_else(in_action) {
@@ -780,14 +787,14 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
     // Each answer names the declaration or agent it is written in, so the
     // refusal is placed in that one's file, in a program of any size.
     let found_at = |found: &corvid_codegen_cl::GroundedUse, reason: NotNativeReason| match &found.written_in {
-        corvid_codegen_cl::WrittenIn::Agent(agent) => place.refuse(reason, Some(found.span), Some(agent.clone()), None),
+        corvid_codegen_cl::WrittenIn::Agent(agent) => place.refuse(reason, Some(found.span), author(*agent), None),
         corvid_codegen_cl::WrittenIn::Declaration(name) => place.refuse(reason, Some(found.span), None, Some(name.clone())),
     };
     // A local bound again with a value of another type is renamed by the
     // code generator; where it cannot be, its own check says so here, so
     // the scan and the lowering cannot disagree.
     if let Some(refused) = corvid_codegen_cl::retyped_locals::refusal(ir) {
-        place.refuse(NotNativeReason::RetypedLocal { message: refused.message() }, Some(refused.span), Some(refused.agent.clone()), None)?;
+        place.refuse(NotNativeReason::RetypedLocal { message: refused.message() }, Some(refused.span), refused.agent.and_then(author), None)?;
     }
     if let Some(found) = corvid_codegen_cl::unsupported_grounded_number_use(ir) {
         found_at(&found, NotNativeReason::GroundedNumber { found: found.found.clone() })?;
@@ -834,7 +841,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         // record of its own, which no longer reads as one.
         if let Some(entry) = corvid_codegen_cl::entry_agent(checked) {
             if entry.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
-                place.refuse(NotNativeReason::CallerNotNative { agent: entry.name.clone() }, Some(entry.span), Some(entry.name.clone()), None)?;
+                place.refuse(NotNativeReason::CallerNotNative { agent: entry.name.clone() }, Some(entry.span), Some(entry.id), None)?;
             }
         }
     }
@@ -846,7 +853,7 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
             place.refuse(
                 NotNativeReason::UnsupportedMap { why: corvid_codegen_cl::native_map_refusal(ty, &|ty| written.name_among(&ir.types, ty)) },
                 Some(agent.span),
-                Some(agent.name.clone()),
+                author(agent.id),
                 None,
             )?;
         }
@@ -856,8 +863,8 @@ fn scan_program(ir: &IrFile, has_tools_lib: bool, place: &RefusalPlace, route_ru
         if matches!(agent.return_ty, Type::Stream(_)) && !corvid_codegen_cl::native_stream_type(&agent.return_ty) {
             place.refuse(NotNativeReason::StreamLoweringNotImplemented, None, None, None)?;
         }
-        if let Err(reason) = scan_block(&agent.body, &agent.return_ty, ScanContext { agent: Some(&agent.name), ..context }) {
-            *place.agent.borrow_mut() = Some(agent.name.clone());
+        if let Err(reason) = scan_block(&agent.body, &agent.return_ty, ScanContext { agent: author(agent.id), ..context }) {
+            place.agent.set(author(agent.id));
             return Err(reason);
         }
     }
@@ -1622,6 +1629,27 @@ action close_ticket(id: Int, by: Caller) -> Int requires permission(\"desk.use\"
         assert!(described.contains("a `Map<Response<String>, Int>` has `Response<String>` keys"), "{described}");
     }
 
+    /// A refusal found in an arm the compiler lifted into an agent of its
+    /// own is held by the agent the author wrote, by its id.
+    #[test]
+    fn a_refusal_in_a_lifted_arm_is_held_by_its_author_s_agent() {
+        let source = "prompt tally(share: String) -> String:
+    \"Tally {share}\"
+
+agent main(name: Option<String>) -> Float:
+    return match name:
+        Some(n) -> tally(n).confidence() + 1.0
+        None -> 0.0
+";
+        let ir = crate::compile_to_ir(source).expect("a program with a failing arm");
+        let lifted = corvid_codegen_cl::outage_lift::lift_failing_arms(&ir).expect("the arm is lifted");
+        assert!(lifted.agents.iter().any(|agent| agent.name.starts_with("__corvid_main_arm_")), "the arm is an agent of its own");
+        let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
+        let main = ir.agents.iter().find(|agent| agent.name == "main").expect("main").id;
+        assert_eq!(refusal.agent, Some(main), "the author's `main` holds it, not the lifted arm");
+        assert!(refusal.describe(&ir, std::path::Path::new("main.cor"), source).ends_with("(in `main`, line 6)"));
+    }
+
     /// A refusal says where it was found (market readiness, item 12):
     /// the agent and the line of the expression, and the method by name.
     /// It named "a builtin method" and no place.
@@ -1637,7 +1665,7 @@ agent main() -> Float:
 ";
         let ir = crate::compile_to_ir(source).expect("a program that reads a confidence");
         let refusal = native_refusal(&ir, false).expect_err("`confidence` is not native yet");
-        assert_eq!(refusal.agent.as_deref(), Some("main"));
+        assert_eq!(refusal.agent_name(&ir), Some("main"));
         let described = refusal.describe(&ir, std::path::Path::new("main.cor"), source);
         assert!(described.contains("`confidence` on `"), "{described}");
         assert!(described.ends_with("(in `main`, line 6)"), "{described}");

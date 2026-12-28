@@ -44,8 +44,9 @@ use std::collections::HashMap;
 /// A rebinding native code does not run, with why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetypedLocal {
-    /// The agent the rebinding is written in.
-    pub agent: String,
+    /// The agent the rebinding is written in, by id: two files may each
+    /// declare an agent of one name.
+    pub agent: Option<corvid_resolve::DefId>,
     pub name: String,
     pub span: Span,
     pub inside_a_loop: bool,
@@ -82,7 +83,7 @@ pub(crate) fn rename(ir: &mut IrFile) -> Result<(), RetypedLocal> {
         for param in &agent.params {
             known.insert(param.local_id, Known { ty: param.ty.clone(), outer: false, across_a_loop: false });
         }
-        rename_block(&mut agent.body, known, &mut next).map_err(|refused| RetypedLocal { agent: agent.name.clone(), ..refused })?;
+        rename_block(&mut agent.body, known, &mut next).map_err(|refused| RetypedLocal { agent: Some(agent.id), ..refused })?;
     }
     Ok(())
 }
@@ -154,7 +155,7 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 match known.get(local_id) {
                     Some(old) if !held_alike(&old.ty, ty) => {
                         if old.across_a_loop {
-                            return Err(RetypedLocal { agent: String::new(), name: name.clone(), span: *span, inside_a_loop: true });
+                            return Err(RetypedLocal { agent: None, name: name.clone(), span: *span, inside_a_loop: true });
                         }
                         if first_bound_here.contains(local_id) {
                             // First bound in this block: the earlier
@@ -241,7 +242,7 @@ fn rename_block(block: &mut IrBlock, mut known: HashMap<LocalId, Known>, next: &
                 for_each_local_mut(later, &mut |seen| read_after |= *seen == local);
             }
             if read_after {
-                return Err(RetypedLocal { agent: String::new(), name, span: block.stmts[at].span(), inside_a_loop: false });
+                return Err(RetypedLocal { agent: None, name, span: block.stmts[at].span(), inside_a_loop: false });
             }
             // Bound before this block, or first bound in the nested one: a
             // read after this block too would name the old local.

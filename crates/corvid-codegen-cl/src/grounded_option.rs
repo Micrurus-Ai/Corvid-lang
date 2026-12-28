@@ -78,12 +78,12 @@ pub fn unsupported_grounded_option_use(ir: &IrFile) -> Option<crate::grounded_us
     }
     for agent in &ir.agents {
         if agent.params.iter().any(|param| nests_grounded_option(&param.ty)) || nests_grounded_option(&agent.return_ty) {
-            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded `Option` inside another value in the signature of `{}`", agent.name), agent.span, &agent.name));
+            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded `Option` inside another value in the signature of `{}`", agent.name), agent.span, agent.id));
         }
         if matches!(agent.extern_abi, Some(IrExternAbi::C))
             && (agent.params.iter().any(|param| mentions(&param.ty)) || mentions(&agent.return_ty))
         {
-            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded `Option` taken or returned by exported agent `{}`", agent.name), agent.span, &agent.name));
+            return Some(crate::grounded_use::GroundedUse::in_agent(format!("a grounded `Option` taken or returned by exported agent `{}`", agent.name), agent.span, agent.id));
         }
         let mut found = None;
         corvid_ir::for_each_agent_expr(agent, &mut |expr| {
@@ -92,7 +92,7 @@ pub fn unsupported_grounded_option_use(ir: &IrFile) -> Option<crate::grounded_us
             }
         });
         if let Some((found, span)) = found.or_else(|| unsupported_in_block(&agent.body)) {
-            return Some(crate::grounded_use::GroundedUse::in_agent(found, span, &agent.name));
+            return Some(crate::grounded_use::GroundedUse::in_agent(found, span, agent.id));
         }
     }
     None
