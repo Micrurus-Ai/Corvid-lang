@@ -227,10 +227,8 @@ fn run_program(
     }
 
     // The reason in words, with the agent and line it was found at.
-    // A run that honours a switch builds for tests, which looks its tools
-    // up by name as it runs, so a tool stand-in can answer for one.
     let mut scan: Result<(), String> =
-        crate::native_ability::native_refusal(&ir, tools_lib.is_some() || switches.any()).map_err(|refusal| refusal.describe(&ir, path, &source));
+        crate::native_ability::native_refusal(&ir, tools_lib.is_some()).map_err(|refusal| refusal.describe(&ir, path, &source));
     // The command-line boundary's own rule: an entry agent that takes or
     // returns what native code cannot carry runs on the interpreter.
     if scan.is_ok() {
