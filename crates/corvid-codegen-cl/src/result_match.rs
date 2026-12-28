@@ -117,12 +117,14 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
     let grounded_number = crate::grounded_scalar(ty);
     // A grounded `Option` is tested for `None` or `Some`, and `Some` binds
     // its payload grounded by the option's sources (GO-1b). A pattern
-    // inside `Some(...)` other than a name or `_` is not built.
+    // inside `Some(...)` that binds no name, such as a literal, tests the
+    // plain payload. One that names a value inside another pattern is not
+    // built: the value would need the option's sources.
     let grounded_option = crate::grounded_option(ty);
     if grounded_option
         && !arms.iter().all(|arm| match &arm.pattern {
             IrPattern::Wildcard | IrPattern::Bind { .. } | IrPattern::None_ => true,
-            IrPattern::Some_(inner) => matches!(**inner, IrPattern::Wildcard | IrPattern::Bind { .. }),
+            IrPattern::Some_(inner) => matches!(**inner, IrPattern::Wildcard | IrPattern::Bind { .. }) || binds_nothing(inner),
             _ => false,
         })
     {
@@ -140,6 +142,13 @@ pub fn supports_match(ty: &Type, arms: &[IrMatchArm]) -> bool {
                 && arm.guard.as_ref().map_or(true, operand_supported)
                 && operand_supported(&arm.body)
         })
+}
+
+/// Whether `pattern` binds no name.
+fn binds_nothing(pattern: &IrPattern) -> bool {
+    let mut bound = Vec::new();
+    pattern.bound_locals(&mut bound);
+    bound.is_empty()
 }
 
 /// How an arm's pattern is written, for a message: `Err(...)`, `None`, `_`.
@@ -198,6 +207,11 @@ pub fn why_not_native(ty: &Type, subject: &str, arms: &[IrMatchArm]) -> Option<S
     }
     for arm in arms {
         let named = pattern_words(&arm.pattern);
+        if let (true, IrPattern::Some_(inner)) = (crate::grounded_option(ty), &arm.pattern) {
+            if !matches!(**inner, IrPattern::Wildcard | IrPattern::Bind { .. }) && !binds_nothing(inner) {
+                return Some(format!("a `match` on `{subject}` whose `Some(...)` arm names a value inside another pattern, which native code does not take out of a grounded `Option` yet; bind the payload with `Some(name)` and match on it"));
+            }
+        }
         if !pattern_supported(&arm.pattern) {
             return Some(format!("a `match` on `{subject}` with an arm (`{named}`) whose pattern native code does not run yet"));
         }

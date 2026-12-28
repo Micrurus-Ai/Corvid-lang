@@ -51,7 +51,7 @@ impl Runtime {
     /// `Shelf.get(key)`.
     pub async fn table_get(&self, table: &TableRef<'_>, key: Vec<DbValue>) -> Result<Option<Row>, RuntimeError> {
         let outcome = self
-            .recorded_table_op(&call_name(table, "get"), key.iter().map(value_json).collect(), table.transaction, || async {
+            .recorded_table_op(&call_name(table, "get"), key.iter().map(value_json).collect(), table, || async {
                 Ok(match self.table_get_live(table, key).await? {
                     Some(row) => row_json(&row),
                     None => J::Null,
@@ -64,17 +64,7 @@ impl Runtime {
     /// `Shelf.insert(row)`: `Ok` with the stored row (revision 1), or
     /// `Taken` with the row that holds its key or a `unique` value.
     pub async fn table_insert(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
-        let args = vec![row_json(&row)];
-        let outcome = self
-            .recorded_table_op(&call_name(table, "insert"), args, table.transaction, || async {
-                let outcome = self.table_insert_live(table, row).await?;
-                if let Ok(row) = &outcome {
-                    self.notify_other_processes(table, stored_revision(table, row)).await?;
-                }
-                Ok(checked_write_json(outcome))
-            })
-            .await?;
-        let outcome = checked_write_outcome(table.name, "insert", &outcome)?;
+        let outcome = self.table_write(table, Write::Insert, row).await?;
         if let Ok(row) = &outcome {
             self.wrote(table, stored_revision(table, row));
         }
@@ -87,17 +77,7 @@ impl Runtime {
     /// the values given and the row stored, so a replay returns the same
     /// number and opens no database.
     pub async fn table_add(&self, table: &TableRef<'_>, values: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
-        let args = vec![row_json(&values)];
-        let outcome = self
-            .recorded_table_op(&call_name(table, "add"), args, table.transaction, || async {
-                let outcome = self.table_add_live(table, values).await?;
-                if let Ok(row) = &outcome {
-                    self.notify_other_processes(table, stored_revision(table, row)).await?;
-                }
-                Ok(checked_write_json(outcome))
-            })
-            .await?;
-        let outcome = checked_write_outcome(table.name, "add", &outcome)?;
+        let outcome = self.table_write(table, Write::Add, values).await?;
         if let Ok(row) = &outcome {
             // The row's key as live subscriptions name it: the key
             // fields' public JSON as a compact array, here one number.
@@ -114,17 +94,7 @@ impl Runtime {
     /// `Shelf.save(row)`: `Ok` with the stored row and its new revision,
     /// or the conflict that stopped it.
     pub async fn table_save(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
-        let args = vec![row_json(&row)];
-        let outcome = self
-            .recorded_table_op(&call_name(table, "save"), args, table.transaction, || async {
-                let outcome = self.table_save_live(table, row).await?;
-                if let Ok(row) = &outcome {
-                    self.notify_other_processes(table, stored_revision(table, row)).await?;
-                }
-                Ok(checked_write_json(outcome))
-            })
-            .await?;
-        let outcome = checked_write_outcome(table.name, "save", &outcome)?;
+        let outcome = self.table_write(table, Write::Save, row).await?;
         if let Ok(row) = &outcome {
             self.wrote(table, stored_revision(table, row));
         }
@@ -134,22 +104,68 @@ impl Runtime {
     /// `Shelf.delete(row)`: `Ok` with the deleted row, or the conflict
     /// that stopped it.
     pub async fn table_delete(&self, table: &TableRef<'_>, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
-        let args = vec![row_json(&row)];
-        let outcome = self
-            .recorded_table_op(&call_name(table, "delete"), args, table.transaction, || async {
-                let outcome = self.table_delete_live(table, row).await?;
-                if let Ok(row) = &outcome {
-                    self.notify_other_processes(table, stored_revision(table, row) + 1).await?;
-                }
-                Ok(checked_write_json(outcome))
-            })
-            .await?;
-        let outcome = checked_write_outcome(table.name, "delete", &outcome)?;
+        let outcome = self.table_write(table, Write::Delete, row).await?;
         if let Ok(row) = &outcome {
             self.wrote(table, stored_revision(table, row) + 1);
         }
         Ok(outcome)
     }
+
+    /// One write, recorded as `table:<Table>.<op>` with the row given and
+    /// its outcome. It is made against the target the record gives it:
+    /// `table` itself, or, in a durable job, `table` inside the
+    /// transaction the write shares with its record
+    /// (`Runtime::recorded_table_write`).
+    async fn table_write(&self, table: &TableRef<'_>, write: Write, row: Row) -> Result<Result<Row, WriteConflict>, RuntimeError> {
+        let name = call_name(table, write.name());
+        let named = name.clone();
+        let outcome = self
+            .recorded_table_write(&name, vec![row_json(&row)], table, |target| async move {
+                let table = target.target();
+                let outcome = match write {
+                    Write::Insert => self.table_insert_live(&table, row).await?,
+                    Write::Add => self.table_add_live(&table, row).await?,
+                    Write::Save => self.table_save_live(&table, row).await?,
+                    Write::Delete => self.table_delete_live(&table, row).await?,
+                };
+                let outcome = checked_write_json(outcome);
+                if let Some(after) = revision_after(&named, &outcome) {
+                    self.notify_other_processes(&table, after).await?;
+                }
+                Ok(outcome)
+            })
+            .await?;
+        checked_write_outcome(table.name, write.name(), &outcome)
+    }
+}
+
+/// The four writes, as their recorded names end.
+#[derive(Debug, Clone, Copy)]
+enum Write {
+    Insert,
+    Add,
+    Save,
+    Delete,
+}
+
+impl Write {
+    fn name(self) -> &'static str {
+        match self {
+            Write::Insert => "insert",
+            Write::Add => "add",
+            Write::Save => "save",
+            Write::Delete => "delete",
+        }
+    }
+}
+
+/// The revision a commit names for the row a write stored, from the
+/// write's recorded name and outcome: the stored row's revision, and one
+/// past it for the row a delete removed. `None` for a write that stored
+/// nothing.
+pub(super) fn revision_after(name: &str, outcome: &J) -> Option<i64> {
+    let revision = outcome.get("ok")?.as_array()?.last()?.as_i64()?;
+    Some(if name.ends_with(".delete") { revision + 1 } else { revision })
 }
 
 /// The revision of a row as stored (its last column), or 0 when the
@@ -225,6 +241,18 @@ mod tests {
             assert_eq!(read, outcome, "{recorded}");
         }
         assert_eq!(checked_write_json(Err(WriteConflict::Deleted)), serde_json::json!({ "conflict": "Deleted" }));
+    }
+
+    /// Each write's operation name is one a held request's record reads as
+    /// a write, and a commit names the revision the row reached.
+    #[test]
+    fn every_write_is_named_as_a_record_reads_it() {
+        let names: Vec<&str> = [Write::Insert, Write::Add, Write::Save, Write::Delete].iter().map(|write| write.name()).collect();
+        assert_eq!(names, crate::held_record::TABLE_WRITES);
+        let stored = serde_json::json!({ "ok": [1, "Novels", 2] });
+        assert_eq!(revision_after("table:Shelf.save", &stored), Some(2));
+        assert_eq!(revision_after("table:Shelf.delete", &stored), Some(3));
+        assert_eq!(revision_after("table:Shelf.save", &serde_json::json!({ "conflict": "Deleted" })), None);
     }
 
     /// An outcome recorded before conflicts were named could be either
