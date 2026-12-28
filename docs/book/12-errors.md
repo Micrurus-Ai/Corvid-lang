@@ -87,6 +87,13 @@ denied approval, an exceeded budget) still stop the run, so a fallback
 can never hide one. The failure may happen any number of calls inside
 the body; with `retry`, the body runs again before the fallback is used.
 
+A value that breaks its field's rule is a bug in this sense. With
+`row: Int where between(1, 40)`, building `Seat(99)` stops the run, and a
+`try … else` around it does not catch it. When the value comes from
+outside and may break the rule, ask the rule first:
+`Seat.row.check(value)` gives a `Result` to `match` on. See
+[Ask a rule before storing](05-types.md#ask-a-rule-before-storing).
+
 Compiled programs catch outages from tool, connector and prompt calls
 the same way, `match` arms and guards included. A `try` that can reach
 a failing call inside a lambda runs on the interpreter for now, and
