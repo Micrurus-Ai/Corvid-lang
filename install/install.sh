@@ -30,7 +30,7 @@ warn()  { printf '\033[33m    %s\033[0m\n' "$*"; }
 die()   { printf '\033[31merror: %s\033[0m\n' "$*" >&2; exit 1; }
 have()  { command -v "$1" >/dev/null 2>&1; }
 
-package_entries="bin lib std runtime-py extensions src LICENSE LICENSE-MIT LICENSE-APACHE README.md"
+package_entries="bin lib std runtime-py extensions src LICENSE LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md README.md"
 receipt=.corvid-package-files
 
 # The shell startup files the installer may edit, in one list: `each_profile
@@ -446,7 +446,7 @@ if [ "$installed" -eq 0 ]; then
     if [ -d "$src/runtime/python" ]; then
         cp -R "$src/runtime/python" "$stage/runtime-py"
     fi
-    for notice in LICENSE LICENSE-MIT LICENSE-APACHE; do
+    for notice in LICENSE LICENSE-MIT LICENSE-APACHE THIRD-PARTY-NOTICES.md; do
         if [ -f "$src/$notice" ]; then cp "$src/$notice" "$stage/"; fi
     done
 
