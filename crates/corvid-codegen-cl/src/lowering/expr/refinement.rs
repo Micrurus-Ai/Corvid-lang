@@ -28,6 +28,9 @@ const DECIMAL_HOLD_HANDLER: &str = "corvid_refinement_hold_decimal";
 /// the interpreter asks (`Refinement::admits_decimal`).
 const DECIMAL_OUTSIDE: &str = "corvid_decimal_outside";
 const DECIMAL_BREAKS_PLACES: &str = "corvid_decimal_breaks_places";
+/// Names the field whose rule a value breaks, before the stop, for a
+/// server's log (`corvid_runtime::ffi_bridge::rule_to_ask`).
+const BREACHED_AT: &str = "corvid_rule_breached_at";
 
 /// Check `value`, about to become `owner.field`, against the field's
 /// refinement. A field without one, or of a type the refinement does not
@@ -45,13 +48,17 @@ pub(in crate::lowering) fn hold_refinement(
     span: Span,
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &field.refinement else { return Ok(()) };
+    // A server's log names the `check` that would have answered the caller
+    // when the stop is on a field `check` can ask (`rule_to_ask`).
+    let slot = format!("{owner}.{}", field.name);
+    let asked = corvid_ir::rule_can_be_asked(runtime.ir_types.values(), owner, &field.name).then_some(slot.as_str());
     if let Some(rule) = refinement.calc() {
-        return emit_rule_check(builder, module, runtime, owner, field, rule, value, holds, span);
+        return emit_rule_check(builder, module, runtime, owner, field, rule, value, holds, asked, span);
     }
     // The interpreter's sentence, from its one copy: the author's words
     // when the rule has them, else the plain sentence a server says.
-    let (prefix, suffix) = corvid_ast::rule_refusal(&format!("{owner}.{}", field.name), refinement, field.ty.rule_measures());
-    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, &suffix, holds, span)
+    let (prefix, suffix) = corvid_ast::rule_refusal(&slot, refinement, field.ty.rule_measures());
+    emit_refinement_check(builder, module, runtime, refinement, &field.ty, value, &prefix, &suffix, holds, asked, span)
 }
 
 /// Check `value`, the argument for parameter `param` of `callable`,
@@ -71,7 +78,7 @@ pub(in crate::lowering) fn hold_parameter_refinement(
 ) -> Result<(), CodegenError> {
     let Some(refinement) = &param.refinement else { return Ok(()) };
     let (prefix, suffix) = corvid_ast::argument_refusal(&param.name, refinement, param.ty.rule_measures(), callable);
-    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, span)
+    emit_refinement_check(builder, module, runtime, refinement, &param.ty, value, &prefix, &suffix, holds, None, span)
 }
 
 /// Stop with `prefix`, the value and `suffix` when `value`, of type `ty`,
@@ -89,6 +96,7 @@ fn emit_refinement_check(
     prefix: &str,
     suffix: &str,
     holds: bool,
+    asked: Option<&str>,
     span: Span,
 ) -> Result<(), CodegenError> {
     use corvid_ast::Refinement;
@@ -109,7 +117,7 @@ fn emit_refinement_check(
             } else {
                 value
             };
-            emit_refinement_check(builder, module, runtime, refinement, inner, held, prefix, suffix, holds, span)?;
+            emit_refinement_check(builder, module, runtime, refinement, inner, held, prefix, suffix, holds, asked, span)?;
             builder.ins().jump(after, &[]);
             builder.switch_to_block(after);
             builder.seal_block(after);
@@ -230,6 +238,7 @@ fn emit_refinement_check(
         super::set_runtime_may_hold(builder, module, runtime, false);
         builder.ins().jump(held, &[]);
     } else {
+        emit_breached_at(builder, module, runtime, asked, span)?;
         builder.ins().call(handler, &[prefix, shown, suffix]);
         builder.ins().trap(clir::TrapCode::unwrap_user(3));
     }
@@ -254,6 +263,7 @@ fn emit_rule_check(
     rule: &corvid_ast::CalcRule,
     value: ClValue,
     holds: bool,
+    asked: Option<&str>,
     span: Span,
 ) -> Result<(), CodegenError> {
     let missing = || CodegenError::cranelift(format!("internal compiler error: the calc rule `{}` is not compiled", rule.name), span);
@@ -303,12 +313,35 @@ fn emit_rule_check(
         super::set_runtime_may_hold(builder, module, runtime, false);
         builder.ins().jump(held, &[]);
     } else {
+        emit_breached_at(builder, module, runtime, asked, span)?;
         builder.ins().call(stop, &[value, plan, plan_len, table, before, after]);
         builder.ins().trap(clir::TrapCode::unwrap_user(3));
     }
 
     builder.switch_to_block(held);
     builder.seal_block(held);
+    Ok(())
+}
+
+/// Name the field `asked`, `Type.field`, before a stop on its rule, so a
+/// server's log can name the `check` that would have answered the caller
+/// (`corvid_rule_breached_at`). Nothing for a field `check` cannot ask.
+fn emit_breached_at(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    asked: Option<&str>,
+    span: Span,
+) -> Result<(), CodegenError> {
+    let Some(slot) = asked else { return Ok(()) };
+    let slot = lower_string_literal(builder, module, runtime, slot, span)?;
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(I64));
+    let named = module
+        .declare_function(BREACHED_AT, Linkage::Import, &signature)
+        .map_err(|e| CodegenError::cranelift(format!("declare {BREACHED_AT}: {e}"), span))?;
+    let named = module.declare_func_in_func(named, builder.func);
+    builder.ins().call(named, &[slot]);
     Ok(())
 }
 

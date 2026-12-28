@@ -13,6 +13,7 @@ mod match_value;
 mod operand;
 mod overflow;
 mod refinement;
+mod rule_check;
 mod scalar_call;
 mod stream_fan_out;
 mod try_propagate;
@@ -1238,6 +1239,9 @@ pub(super) fn lower_expr(
                 lower_json_encode(builder, module, runtime, &receiver.ty, value, expr.span)
             }
         }
+        IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::RuleCheck, receiver, args } => rule_check::lower_rule_check(
+            builder, expr, receiver, args, current_return_ty, env, func_ids_by_def, module, runtime,
+        ),
         IrExprKind::BuiltinMethod { kind, receiver, .. } => Err(CodegenError::not_supported(
             format!(
                 "`{}` on `{}` in native code",

@@ -321,6 +321,18 @@ impl RouteEntry {
     pub(super) fn approval(&self) -> Option<&super::approval_wait_exports::ApprovalEntry> {
         self.approval.as_ref()
     }
+
+    /// Where a refusal its handler returns says the fields were sent, by
+    /// the rule `corvid serve` follows: a posted form, or else the body of
+    /// a request that has one, or else the query.
+    fn sent(&self) -> Sent {
+        let method = self.route.split(' ').next().unwrap_or("");
+        match (&self.form, method) {
+            (Some(_), _) => Sent::Form,
+            (None, "GET" | "DELETE" | "HEAD") => Sent::Query,
+            (None, _) => Sent::Body,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -383,6 +395,23 @@ static REQUEST: OnceLock<Request> = OnceLock::new();
 pub(super) fn returned_error_status(answer: &serde_json::Value) -> Option<u16> {
     let request = REQUEST.get()?;
     request.table.routes[request.route].returned_error.as_ref()?.for_answer(answer)
+}
+
+/// The refused input the running entry's answer is given, with its status,
+/// when the answer is a returned refusal (`Type.field.check(value)`), by
+/// the rule `corvid serve` answers from
+/// (`corvid_public_json::returned_refusal`); `sent` is how the request's
+/// input was sent. `None` when the answer is not one.
+pub(super) fn returned_refusal(answer: &serde_json::Value, sent: Sent) -> Option<(u16, RefusedInput)> {
+    let request = REQUEST.get()?;
+    let returned = request.table.routes[request.route].returned_error.as_ref()?;
+    let status = returned.for_answer(answer)?;
+    returned.refused_input(answer, sent).map(|refused| (status, refused))
+}
+
+/// Whether this run serves a request: the route runner selected its route.
+pub(super) fn serving() -> bool {
+    REQUEST.get().is_some()
 }
 
 pub(super) fn stop(message: String) -> ! {
@@ -1393,6 +1422,14 @@ pub unsafe extern "C" fn corvid_route_answered(
     // A route that returned a declared error is answered with its status,
     // as an action is: said before the answer is complete, which is when
     // the server answers.
+    // A returned refusal is answered as a refused input is, by the one
+    // writer of refusals, where the request's fields were sent.
+    let sent = REQUEST.get().map(|request| request.table.routes[request.route].sent());
+    if let Some((status, refused)) = sent.and_then(|sent| returned_refusal(&answer, sent)) {
+        super::action_endpoint_exports::say_returned_refusal(status);
+        print_answer(&refused.to_json_text());
+        return 0;
+    }
     if let Some(status) = error_status {
         super::action_endpoint_exports::say_returned_error(status);
     }

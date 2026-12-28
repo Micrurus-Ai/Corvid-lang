@@ -7,11 +7,8 @@
 //! again), a list of refusals, and a breach nobody asked about (`500`).
 //! The answers are compared whole.
 //!
-//! Native code does not build `Type.field.check(value)` yet, so the
-//! comparison is ignored until it does, and until then `corvid build`
-//! refuses the program by name: it never builds `check` as something
-//! weaker. The native session un-ignores the comparison and removes the
-//! refusal's test when the built server runs `check`.
+//! A posted form refused by a returned `Refused` is drawn again holding
+//! what was typed, on both servers, as a form refused on its own input is.
 
 mod serve_support;
 
@@ -58,6 +55,13 @@ action order(sku: String) -> Result<String, Refused> requires anyone:
 
 action count_people() -> Int requires anyone:
     return Person.all().count()
+
+type NewName:
+    name: String
+
+server people_api:
+    route POST "/names" body NewName -> json Result<String, Refused>:
+        return Person.name.check(body.name.trim())
 "#;
 
 const JSON: &str = "application/json";
@@ -153,7 +157,6 @@ fn corvid_serve_answers_each_call_with_its_status() {
 }
 
 #[test]
-#[ignore = "native code does not build `check` yet"]
 fn a_rule_asked_before_storing_answers_alike_on_both_servers() {
     let (served, built) = (served(), built());
     for (action, content_type, body, browser, status) in &calls() {
@@ -165,15 +168,51 @@ fn a_rule_asked_before_storing_answers_alike_on_both_servers() {
     assert_eq!(ask(built.1, "count_people", JSON, "{}", false).1, json!(1));
 }
 
-/// Until native code builds `check`, a build says so by name and says
-/// what runs the program today.
+/// A value nobody asked about stops the run with `500` on a built server
+/// too, and its log names the `check` that would have answered the caller,
+/// as `corvid serve`'s log does.
 #[test]
-fn corvid_build_refuses_check_by_name_until_native_code_builds_it() {
+fn a_built_server_s_log_names_the_check_for_a_value_nobody_asked_about() {
+    use std::io::Read;
     let dir = project();
-    let (built, said) = corvid(dir.path(), &["build", "main.cor", "--target=server"]);
-    assert!(!built, "a program that asks a rule was built: {said}");
-    assert!(
-        said.contains("program asks a rule with `Person.name.check(...)`, which is not built for native code yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`"),
-        "{said}"
+    let mut command = serve_support::built_server(dir.path());
+    command.stderr(std::process::Stdio::piped());
+    let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+    let mut log = child.stderr.take().expect("the server's log");
+    let answer = ask(port, "add_unchecked", JSON, &json!({"name": " a "}).to_string(), false);
+    let _ = child.kill();
+    let _ = child.wait();
+    let mut said = String::new();
+    let _ = log.read_to_string(&mut said);
+    let _ = Running(child, port, dir);
+    assert_eq!(answer.0, 500, "{}", answer.1);
+    // The built server logs each failure as a JSON line; its `error` is
+    // what `corvid serve`'s log line says after the route.
+    let failure = said
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|logged| logged["event"] == "corvid.server.failure")
+        .unwrap_or_else(|| panic!("no failure was logged:\n{said}"));
+    assert_eq!(
+        failure["error"],
+        "corvid: runtime error: `Person.name`: Write text of 2 to 60 characters (this value is \"A\", which `len_between(2, 60)` refuses); to answer the caller instead, ask the rule first: `Person.name.check(...)`",
+        "the log:\n{said}"
     );
+}
+
+/// A route that answers `json` and returns a refusal is answered as an
+/// action is, its entry saying the field was in the body, alike on both
+/// servers.
+#[test]
+fn a_route_that_returns_a_refusal_answers_alike_on_both_servers() {
+    let (served, built) = (served(), built());
+    let post = |port: u16, name: &str| {
+        let (status, _, body) = serve_support::request(port, "POST", "/names", &json!({ "name": name }).to_string(), &[]).expect("the server answers");
+        (status, body)
+    };
+    for name in [" a ", " ada "] {
+        let from_serve = post(served.1, name);
+        assert_eq!(post(built.1, name), from_serve, "the built server answers {name:?} as `corvid serve` does");
+    }
+    assert_eq!(post(served.1, " a ").0, 400);
 }

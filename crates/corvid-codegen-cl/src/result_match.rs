@@ -89,6 +89,10 @@ fn operand_supported(expr: &IrExpr) -> bool {
             fields.iter().all(|(_, value)| operand_supported(value)) && spread.as_deref().is_none_or(operand_supported)
         }
         IrExprKind::TableOp { args, .. } => args.iter().all(operand_supported),
+        // A list literal takes each item it is given, as a record built
+        // with named fields takes its values, so nothing it makes outlives
+        // the arm: `Err(scored) -> [named, scored]`.
+        IrExprKind::List { items } => items.iter().all(operand_supported),
         // `Ok(...)`, `Err(...)` and `Some(...)` take their value as a
         // constructor takes its arguments: `None -> Err(Deleted)`.
         IrExprKind::ResultOk { inner } | IrExprKind::ResultErr { inner } | IrExprKind::OptionSome { inner } => operand_supported(inner),
@@ -182,7 +186,7 @@ fn expression_words(expr: &IrExpr) -> &'static str {
         IrExprKind::Call { .. } => "makes a call",
         IrExprKind::BuiltinMethod { .. } => "calls a method",
         IrExprKind::Match { .. } => "holds another `match`",
-        IrExprKind::List { .. } | IrExprKind::MapLiteral { .. } => "builds a list or a map",
+        IrExprKind::MapLiteral { .. } => "builds a map",
         IrExprKind::Literal(IrLiteral::Nothing) => "gives nothing",
         _ => "holds an expression",
     }

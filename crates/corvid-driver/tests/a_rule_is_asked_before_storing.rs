@@ -8,8 +8,8 @@
 //! `?` hands the refusal on, and nothing that stopped the run before
 //! stops any differently: a record built with the same value still stops.
 //!
-//! Native code does not build `check` yet: it is refused by name, and
-//! the program still runs on the interpreter.
+//! Native code builds `check` too; the test that runs one program on
+//! both engines is `crates/corvid-cli/tests/a_rule_is_asked_alike_on_both_engines.rs`.
 
 use corvid_driver::{compile_to_ir, run_ir_with_runtime};
 use corvid_runtime::Runtime;
@@ -164,16 +164,4 @@ async fn a_value_nobody_asked_about_still_stops_the_run() {
     assert_eq!(run_ir_with_runtime(&ir, Some("main"), vec![Value::Int(5)], &runtime).await.map_err(|e| e.to_string()), Ok(Value::Int(5)));
     let stopped = run_ir_with_runtime(&ir, Some("main"), vec![Value::Int(30)], &runtime).await.unwrap_err().to_string();
     assert!(stopped.contains("`Card.points`: Write a number between 1 and 9 (this value is 30, which `between(1, 9)` refuses)"), "{stopped}");
-}
-
-/// Native code does not build `check` yet. It says so by name, with what
-/// runs the program today, and never builds it as something weaker.
-#[test]
-fn native_code_refuses_check_by_name() {
-    let ir = compile_to_ir(&format!("{TYPES}\n{ASK_NAME}")).unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let refused = corvid_driver::native_ability(&ir).expect_err("`check` is not native yet");
-    assert_eq!(
-        refused.to_string(),
-        "program asks a rule with `Person.name.check(...)`, which is not built for native code yet; it runs on the interpreter (`corvid run --target interp`) and with `corvid serve`"
-    );
 }

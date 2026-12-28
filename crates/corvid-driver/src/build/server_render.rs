@@ -271,6 +271,7 @@ pub(super) fn render_axum_server_source(
     let activity_ended_line = format!("{:?}", corvid_runtime::ffi_bridge::ACTIVITY_ENDED_LINE);
     let caller_left_unanswered = format!("{:?}", corvid_runtime::activity::CALLER_LEFT_UNANSWERED);
     let returned_error_line = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_ERROR_LINE);
+    let returned_refusal_mark = format!("{:?}", corvid_runtime::ffi_bridge::RETURNED_REFUSAL_MARK);
     let keep_line = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_LINE);
     let keep_answer_env = format!("{:?}", corvid_runtime::ffi_bridge::KEEP_ANSWER_ENV);
     let dev_sign_in_env = format!("{:?}", corvid_runtime::sign_in::dev::DEV_SIGN_IN_ENV);
@@ -499,6 +500,10 @@ const CALLER_LEFT_UNANSWERED: &str = {caller_left_unanswered};
 // The line on the runner's standard error that says an action's answer is a
 // declared error it returned.
 const RETURNED_ERROR_LINE: &str = {returned_error_line};
+// Written after the status on that line when the error is a returned
+// refusal, answered as a refused input: a browser's form is drawn again
+// with what was typed, as `corvid serve` draws it.
+const RETURNED_REFUSAL_MARK: &str = {returned_refusal_mark};
 // The line on the runner's standard error that names the action call whose
 // answer this server keeps for its retries, and how it asks the runner to
 // keep it.
@@ -1844,6 +1849,7 @@ async fn handle_app(
         Err(HandlerError::Spawn(_)) => None,
     }};
     let returned_error = output.as_ref().ok().and_then(|out| out.returned_error);
+    let returned_refusal = output.as_ref().is_ok_and(|out| out.returned_refusal);
     let keep = output.as_ref().ok().and_then(|out| out.keep.clone());
     let mut response = match output {{
         Ok(out) if out.status_success && matched.is_some() => {{
@@ -1937,7 +1943,9 @@ async fn handle_app(
         response.headers_mut().insert("corvid-run", value);
     }}
     if let Some(name) = action {{
-        response.extensions_mut().insert(AnsweredAction {{ name, returned_error: returned_error.is_some() }});
+        // A returned refusal is drawn as a refused input is, not as an
+        // error the action returned.
+        response.extensions_mut().insert(AnsweredAction {{ name, returned_error: returned_error.is_some() && !returned_refusal }});
     }}
     if let Some(index) = form_route {{
         response.extensions_mut().insert(AnsweredFormRoute(index));
@@ -2808,6 +2816,9 @@ struct HandlerOutput {{
     /// The status the runner said its answer has, when the answer is a
     /// declared error an action returned.
     returned_error: Option<u16>,
+    /// Whether that declared error is a returned refusal, answered as a
+    /// refused input ([`RETURNED_REFUSAL_MARK`]).
+    returned_refusal: bool,
     /// The call whose answer this server keeps for its retries, as the
     /// runner named it, when it is the first call with its key.
     keep: Option<String>,
@@ -3232,6 +3243,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
     // The status the runner said its returned error is answered with; 0
     // while it has said none.
     let returned_error = Arc::new(std::sync::atomic::AtomicU16::new(0));
+    let returned_refusal = Arc::new(std::sync::atomic::AtomicBool::new(false));
     // The call whose answer is kept for its retries, once named.
     let keep = Arc::new(Mutex::new(None::<String>));
     // Whether the runner admitted a run that answers with a receipt.
@@ -3265,6 +3277,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
         let answered = answered.clone();
         let activity = activity.clone();
         let returned_error = returned_error.clone();
+        let returned_refusal = returned_refusal.clone();
         let keep = keep.clone();
         let admitted_seen = admitted_seen.clone();
         let admitted = admitted.clone();
@@ -3293,9 +3306,17 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                     }}
                     continue;
                 }}
-                if let Some(status) = line.strip_prefix(RETURNED_ERROR_LINE).and_then(|status| status.trim().parse::<u16>().ok()) {{
-                    returned_error.store(status, Ordering::Release);
-                    continue;
+                if let Some(said) = line.strip_prefix(RETURNED_ERROR_LINE) {{
+                    let said = said.trim_end();
+                    let (status, refusal) = match said.strip_suffix(RETURNED_REFUSAL_MARK) {{
+                        Some(status) => (status, true),
+                        None => (said, false),
+                    }};
+                    if let Ok(status) = status.trim().parse::<u16>() {{
+                        returned_error.store(status, Ordering::Release);
+                        returned_refusal.store(refusal, Ordering::Release);
+                        continue;
+                    }}
                 }}
                 if let Some(call) = line.strip_prefix(KEEP_LINE) {{
                     *keep.lock().unwrap() = Some(call.trim().to_string());
@@ -3339,6 +3360,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                     stderr,
                     run,
                     returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0),
+                    returned_refusal: returned_refusal.load(Ordering::Acquire),
                     keep: keep.lock().unwrap().take(),
                 }});
             }}
@@ -3363,7 +3385,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                         // server.
                         finish_after_answer(ending);
                     }}
-                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), keep: keep.lock().unwrap().take() }});
+                    return Ok(HandlerOutput {{ status_success: true, code: Some(0), stdout, stderr, run, returned_error: Some(returned_error.load(Ordering::Acquire)).filter(|status| *status != 0), returned_refusal: returned_refusal.load(Ordering::Acquire), keep: keep.lock().unwrap().take() }});
                 }}
                 // A plain call whose caller went away is stopped, as
                 // `corvid serve` drops its work; a recorded call's record

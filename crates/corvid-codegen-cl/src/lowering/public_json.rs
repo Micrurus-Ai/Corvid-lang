@@ -114,6 +114,8 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         // `TextChunk` has the record's JSON form: two whole numbers and
         // its text.
         Type::TextChunk => true,
+        // ... and a `Refused` (see `refused_record`): four texts.
+        Type::Refused => true,
         // B06 — a `Decimal`, time, currency or locale value travels as
         // its canonical text.
         Type::Int | Type::Float | Type::String | Type::Bool => true,

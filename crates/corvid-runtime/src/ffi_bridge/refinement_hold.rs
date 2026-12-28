@@ -33,7 +33,7 @@ fn text_refusal(before: &str, text: &str, after: &str) -> String {
 #[no_mangle]
 pub unsafe extern "C" fn corvid_refinement_violated_int(message: CorvidString, value: i64, suffix: CorvidString) {
     let (before, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&suffix)) };
-    super::outage::stop_program(&format!("corvid: runtime error: {}", int_refusal(before, value, after)), None)
+    super::outage::stop_program(&super::rule_to_ask::breach_stop_line(&int_refusal(before, value, after)), None)
 }
 
 /// A `String` outside its `len_between` bounds, or blank where its rule
@@ -44,7 +44,7 @@ pub unsafe extern "C" fn corvid_refinement_violated_int(message: CorvidString, v
 #[no_mangle]
 pub unsafe extern "C" fn corvid_refinement_violated_text(message: CorvidString, value: CorvidString, suffix: CorvidString) {
     let (before, text, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
-    super::outage::stop_program(&format!("corvid: runtime error: {}", text_refusal(before, text, after)), None)
+    super::outage::stop_program(&super::rule_to_ask::breach_stop_line(&text_refusal(before, text, after)), None)
 }
 
 /// An `Int` outside its `between` bounds, or a list outside its
@@ -88,7 +88,7 @@ pub unsafe extern "C" fn corvid_refinement_hold_text(message: CorvidString, valu
 #[no_mangle]
 pub unsafe extern "C" fn corvid_refinement_violated_decimal(message: CorvidString, value: CorvidString, suffix: CorvidString) {
     let (before, text, after) = unsafe { (borrow_corvid_string(&message), borrow_corvid_string(&value), borrow_corvid_string(&suffix)) };
-    super::outage::stop_program(&format!("corvid: runtime error: {before}{text}{after}"), None)
+    super::outage::stop_program(&super::rule_to_ask::breach_stop_line(&format!("{before}{text}{after}")), None)
 }
 
 /// [`corvid_refinement_violated_decimal`], held for the host when the code
