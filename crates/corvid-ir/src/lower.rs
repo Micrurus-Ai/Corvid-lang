@@ -198,12 +198,15 @@ impl IrFile {
     /// lists a program's agents, for `corvid run` and for a native build
     /// alike.
     pub fn own_agent_names(&self) -> Vec<String> {
+        self.own_agents().map(|agent| agent.name.clone()).collect()
+    }
+
+    /// The agents [`own_agent_names`](Self::own_agent_names) names.
+    pub fn own_agents(&self) -> impl Iterator<Item = &IrAgent> {
         self.agents
             .iter()
             .filter(|agent| !self.agent_sources.contains_key(&agent.name) && !is_synthetic_agent_name(&agent.name))
             .filter(|agent| !agent.pure_fn && !self.actions.iter().any(|action| action.agent == agent.id))
-            .map(|agent| agent.name.clone())
-            .collect()
     }
 }
 

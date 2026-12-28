@@ -581,7 +581,7 @@ mod runs {
         let mut response = Sse::new(tokio_stream::wrappers::ReceiverStream::new(delivered)).into_response();
         let headers = response.headers_mut();
         if let Ok(value) = HeaderValue::from_str(&request_id) {
-            headers.insert("x-corvid-request-id", value);
+            headers.insert(super::answer_headers::REQUEST_ID, value);
         }
         private(headers);
         response

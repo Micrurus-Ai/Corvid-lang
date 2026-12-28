@@ -492,9 +492,9 @@ pub enum TypeErrorKind {
     /// status a returned error cannot be answered with: one below `400`,
     /// above `599`, or `401` or `407`.
     VariantStatusNotAllowed { type_name: String, variant: String, status: u64 },
-    /// An action input named `corvid_csrf` or `corvid_form`, the hidden
-    /// fields that carry a form's CSRF token and its own number: the two
-    /// would collide in a form.
+    /// An action input named `corvid_csrf`, `corvid_form` or `corvid_back`,
+    /// the hidden fields that carry a form's CSRF token, its own number and
+    /// the page it came from: the two would collide in a form.
     ActionInputReservedName { action: String, name: String, carries: &'static str },
     /// `by.token("...")` names a provider the identity block does not
     /// declare with `keep_token: scopes(...)`, or does

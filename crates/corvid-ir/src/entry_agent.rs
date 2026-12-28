@@ -17,12 +17,20 @@ pub enum StartedBy {
 }
 
 impl IrFile {
-    /// The agent a program starts with: its only agent, or the one named
-    /// `main`.
+    /// The agent a program starts with: the one named `main` in its own
+    /// file, or else its only agent. Only agents count, as
+    /// [`own_agent_names`](Self::own_agent_names) counts them: a calc, an
+    /// action, an imported module's agent and the compiler's route agents
+    /// are not agents to the person who wrote the program, so none of
+    /// them makes a second agent, and none is started for being alone.
     pub fn entry_agent(&self) -> Option<&IrAgent> {
-        match self.agents.as_slice() {
-            [only] => Some(only),
-            agents => agents.iter().find(|agent| agent.name == "main"),
+        if let Some(main) = self.agents.iter().find(|agent| agent.name == "main" && !self.agent_sources.contains_key(&agent.name)) {
+            return Some(main);
+        }
+        let mut own = self.own_agents();
+        match (own.next(), own.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
         }
     }
 

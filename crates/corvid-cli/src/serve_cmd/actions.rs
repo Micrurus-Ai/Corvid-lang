@@ -76,9 +76,11 @@ async fn run_action(
             state.ir.actions.iter().find(|declared| declared.name == endpoint.name).map_or(&[], |declared| &declared.policy.permissions);
         let ways = super::browser_form::ways_to_sign_in(&state);
         let facts = corvid_runtime::browser_answers::ActionFacts { permissions, ways: &ways };
+        // The page the form came from: for a form drawn again after a
+        // refusal, the page it was first on.
+        let back = super::browser_form::posted_back(&headers, base, &endpoint.path, &body);
         // A refused value: the form comes back with what was typed.
         let answer = if answer.status() == StatusCode::BAD_REQUEST {
-            let back = super::browser_form::back_path(&headers, base);
             match super::refused_form::answer(&state.ir, &endpoint, &body, answer, &back, &state.page_scripts).await {
                 Ok(page) => return page,
                 Err(answer) => answer,
@@ -86,7 +88,7 @@ async fn run_action(
         } else {
             answer
         };
-        return super::browser_form::page_answer(answer, &headers, base, &endpoint.name, &facts).await;
+        return super::browser_form::page_answer(answer, back, &endpoint.name, &facts).await;
     }
     answer
 }

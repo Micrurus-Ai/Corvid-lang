@@ -190,7 +190,9 @@ fn a_form_in_a_page_that_is_a_fragment_gets_the_script_that_sends_its_token() {
     // The fragment is sent as a whole page around its own `main`
     // (a-part-of-a-page-is-sent-as-a-page.md).
     assert!(page.starts_with("<!doctype html><html><head>") && page.contains("<title>Ticket 1</title>"), "{page}");
-    assert!(page.contains("<body><main><h1>Ticket 1</h1><form method=\"POST\" action=\"/actions/close_ticket\""), "{page}");
+    // First in `main`, the page's live region.
+    let notice = corvid_runtime::page_look::NOTICE_REGION;
+    assert!(page.contains(&format!("<body><main>{notice}<h1>Ticket 1</h1><form method=\"POST\" action=\"/actions/close_ticket\"")), "{page}");
     // The script that fills the token is at the end of the fragment.
     assert!(page.contains("</main><script type=\"module\" data-corvid-ui") && page.ends_with("/target/wasm/action-forms.js\"></script></body></html>"), "{page}");
 }
