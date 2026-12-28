@@ -88,7 +88,7 @@ corvid test <file> --update-baseline    # record the evals' scores in .corvid-ev
 - `corvid run` and `corvid act` honour the model and tool stand-ins without the flag. They honour `CORVID_APPROVE_AUTO` only with `--for-tests`, and refuse to start with it set otherwise. The flag goes before the program's arguments (`corvid run --for-tests src/main.cor 42`) and before an action's own flags; `corvid act` does not take it with `--server`.
 - `corvid replay` honours the stand-ins and refuses to start with `CORVID_APPROVE_AUTO` set.
 - `corvid test` and `corvid eval` honour the stand-ins and do not read `CORVID_APPROVE_AUTO`.
-- `corvid build --for-tests` is accepted for a native program, a job runner, a server and a library, and refused for `web` and `wasm`. Not built yet: the build does not mark what it makes, so every built program still reads all four switches and says nothing.
+- `corvid build --for-tests` makes a native program, a job runner, a server or a library that honours the switches and says the line as it starts; it is refused for `web` and `wasm`. What `corvid build` makes without the flag honours none: a program or server started with one set refuses to start, names it and exits 1, and a library refuses each call while one is set. A worker started with `--for-tests` builds its job runner for tests too.
 
 A run that honours a switch says which on standard error as it starts, once: `corvid: test switches are on: CORVID_TEST_MOCK_LLM (a stand-in answers every model call). Not for production.` `corvid test` and `corvid eval` do not say it. `corvid doctor` names a switch that is set in its environment. The book's [testing chapter](../book/15-testing.md#test-switches) has the table of who honours what.
 

@@ -42,6 +42,7 @@ const FFI_SMOKE_C: &str = r#"
  * `crates/corvid-runtime/src/ffi_bridge.rs`. If either drifts, the
  * linker catches it — these declarations are the contract. */
 extern int corvid_runtime_init(void);
+extern void corvid_built_for_tests(long long quiet);
 extern long long corvid_runtime_probe(void);
 extern long long corvid_tool_call_sync_int(const char* name_ptr, size_t name_len);
 extern void corvid_runtime_shutdown(void);
@@ -59,6 +60,10 @@ int main(void) {
         return 1;
     }
 
+    /* The mark a build for tests emits before its runtime starts: the
+     * test sets a tool stand-in, which only a program built for tests
+     * reads. Quiet: the line is not what this test reads. */
+    corvid_built_for_tests(1);
     int rc = corvid_runtime_init();
     if (rc != 0) {
         fprintf(stderr, "corvid_runtime_init returned %d, expected 0\n", rc);

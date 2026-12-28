@@ -21,7 +21,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path, load_mcp_servers, native_ability, run_ir_with_runtime};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path, load_mcp_servers, native_ability, run_ir_with_runtime};
 use corvid_runtime::{ProgrammaticApprover, Runtime};
 use corvid_trace_schema::read_events_from_path;
 use corvid_vm::Value;
@@ -171,7 +171,7 @@ async fn a_built_program_calls_mcp_servers_as_the_interpreter_does() {
 
     native_ability(&project.ir).expect("a program calling an MCP server compiles to native code");
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&project.source, PROGRAM, &project.ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&project.source, PROGRAM, &project.ir, None).expect("native build").path;
     let native_trace = traces.path().join("native.jsonl");
     let output = Command::new(&binary)
         .env("CORVID_CONFIG", &project.config)
@@ -205,7 +205,7 @@ fn a_built_program_whose_configuration_cannot_be_read_stops_by_name() {
     std::fs::write(&project.config, "[mcp.servers.notes\nurl = ").unwrap();
     native_ability(&project.ir).expect("a program calling an MCP server compiles to native code");
     corvid_test_paths::linked_test_tools_staticlib();
-    let binary = build_or_get_cached_native(&project.source, PROGRAM, &project.ir, None).expect("native build").path;
+    let binary = build_or_get_cached_native_for_tests(&project.source, PROGRAM, &project.ir, None).expect("native build").path;
     let output = Command::new(&binary).env("CORVID_CONFIG", &project.config).env_remove("CORVID_TRACE_PATH").stdin(Stdio::null()).output().expect("run native binary");
     let said = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "a program with an unreadable configuration ran: {}", String::from_utf8_lossy(&output.stdout));

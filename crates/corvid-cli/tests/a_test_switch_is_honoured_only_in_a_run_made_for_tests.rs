@@ -10,7 +10,8 @@
 //! every model call from a stand-in.
 //!
 //! The tests above the last one hold the commands that run a program on
-//! the interpreter. The last holds both engines and waits for native code.
+//! the interpreter. The last holds both engines: a built program, library
+//! and server decide from the mark their build put in them.
 
 mod serve_support;
 
@@ -23,7 +24,7 @@ const NUMBERS: &str = "CORVID_TEST_MOCK_INT_TOOLS";
 const APPROVE: &str = "CORVID_APPROVE_AUTO";
 
 /// Every switch, with a value that turns it on.
-const SWITCHES: [(&str, &str); 4] = [(MODEL, "1"), (TOOLS, r#"{"lookup": 35}"#), (NUMBERS, "lookup:35"), (APPROVE, "1")];
+const SWITCHES: [(&str, &str); 4] = [(MODEL, "1"), (TOOLS, r#"{"double_int": 35}"#), (NUMBERS, "double_int:35"), (APPROVE, "1")];
 
 /// What every start line begins with.
 const LINE: &str = "corvid: test switches are on: ";
@@ -31,13 +32,13 @@ const LINE: &str = "corvid: test switches are on: ";
 /// A program with a prompt and a tool, and a server that asks the prompt.
 const PROGRAM: &str = r#"traces: none
 
-tool lookup(n: Int) -> Int
+tool double_int(n: Int) -> Int
 
 prompt classify(message: String) -> Int:
     "Classify: {message}"
 
 agent main() -> Int:
-    return lookup(5) + classify("hello")
+    return double_int(5) + classify("hello")
 
 server app:
     route GET "/label" -> json Int:
@@ -253,8 +254,8 @@ fn a_server_with_no_switch_set_says_no_line_with_the_flag_or_without() {
 fn corvid_run_honours_a_stand_in_and_says_the_line() {
     let dir = project("main.cor", PROGRAM);
     for (tools, value, named) in [
-        (TOOLS, r#"{"lookup": 35}"#, "CORVID_TEST_MOCK_TOOLS (the tools it names answer from a list)"),
-        (NUMBERS, "lookup:35", "CORVID_TEST_MOCK_INT_TOOLS (the tools it names return a fixed number)"),
+        (TOOLS, r#"{"double_int": 35}"#, "CORVID_TEST_MOCK_TOOLS (the tools it names answer from a list)"),
+        (NUMBERS, "double_int:35", "CORVID_TEST_MOCK_INT_TOOLS (the tools it names return a fixed number)"),
     ] {
         let ran = corvid(dir.path()).args(["run", "--target", "interp", "main.cor"]).env(MODEL, "1").env(REPLIES.0, REPLIES.1).env(tools, value).output().unwrap();
         let said = err(&ran);
@@ -398,7 +399,7 @@ fn a_replay_never_approves_from_the_environment() {
 #[test]
 fn corvid_doctor_names_a_test_switch_that_is_on_and_never_its_value() {
     let dir = tempfile::tempdir().unwrap();
-    let checked = corvid(dir.path()).arg("doctor").env(TOOLS, r#"{"lookup": "a-secret-answer"}"#).output().unwrap();
+    let checked = corvid(dir.path()).arg("doctor").env(TOOLS, r#"{"double_int": "a-secret-answer"}"#).output().unwrap();
     let said = out(&checked);
     assert!(said.contains(".. CORVID_TEST_MOCK_TOOLS is set, a test switch. It makes the tools it names answer from a list."), "{said}");
     assert!(!said.contains("a-secret-answer"), "{said}");
@@ -414,7 +415,10 @@ fn built_program(dir: &Path, file: &str, for_tests: bool) -> PathBuf {
         plain.arg("build");
         plain
     };
-    let built = build.arg(file).current_dir(dir).env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib()).output().unwrap();
+    // The program's tool is linked in, as a project's own tools are: a
+    // stand-in answers in its place only in a build for tests.
+    let tools = corvid_test_paths::linked_test_tools_staticlib();
+    let built = build.arg(file).arg("--with-tools-lib").arg(&tools).current_dir(dir).env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib()).output().unwrap();
     assert!(built.status.success(), "{}{}", out(&built), err(&built));
     let stem = Path::new(file).file_stem().unwrap().to_str().unwrap();
     dir.join("target").join("bin").join(format!("{stem}{}", if cfg!(windows) { ".exe" } else { "" }))
@@ -422,11 +426,25 @@ fn built_program(dir: &Path, file: &str, for_tests: bool) -> PathBuf {
 
 /// A built server made with `corvid build --target=server`, not for tests.
 fn plain_built_server(dir: &Path) -> Command {
-    let built = Command::new(env!("CARGO_BIN_EXE_corvid"))
-        .args(["build", "main.cor", "--target=server"])
+    built_server(dir, false)
+}
+
+/// The built server of `main.cor`, made for tests or not, with the
+/// program's tool linked in as a project's own tools are.
+fn built_server(dir: &Path, for_tests: bool) -> Command {
+    let mut build = if for_tests {
+        corvid_test_paths::corvid_build_for_tests(env!("CARGO_BIN_EXE_corvid"))
+    } else {
+        let mut plain = Command::new(env!("CARGO_BIN_EXE_corvid"));
+        plain.arg("build");
+        plain
+    };
+    let built = build
+        .args(["main.cor", "--target=server", "--with-tools-lib"])
+        .arg(corvid_test_paths::linked_test_tools_staticlib())
         .current_dir(dir)
         .env("CORVID_SERVER_BUILD_CACHE", serve_support::shared_server_build_folder())
-        .env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE")
+        .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib())
         .output()
         .unwrap();
     assert!(built.status.success(), "{}{}", out(&built), err(&built));
@@ -443,7 +461,6 @@ fn plain_built_server(dir: &Path) -> Command {
 /// each engine without `--for-tests` and approves with it; and with no
 /// switch set, nobody prints the line.
 #[test]
-#[ignore = "native is open: a built program, library and server do not carry the build's mark yet, so each still reads every test switch its environment sets and says nothing (docs/proposals/test-switches-work-only-in-a-test-build.md, slice 3)"]
 fn a_test_switch_is_honoured_only_in_a_run_made_for_tests() {
     let dir = project("main.cor", PROGRAM);
     std::fs::write(dir.path().join("refund.cor"), APPROVES).unwrap();
@@ -467,16 +484,17 @@ fn a_test_switch_is_honoured_only_in_a_run_made_for_tests() {
     }
 
     // 2. Made for tests: the same answer and the same line.
-    let model = [(MODEL, "1"), REPLIES];
+    // A built program or server names its model as `corvid` above does.
+    let model = [(MODEL, "1"), REPLIES, ("CORVID_MODEL", "mock-1")];
     let (served_status, served_body, served_said) = serve_and_ask(corvid_serve(dir.path(), true).envs(model), dir.path());
-    let (built_status, built_body, built_said) = serve_and_ask(serve_support::built_server(dir.path()).envs(model), dir.path());
+    let (built_status, built_body, built_said) = serve_and_ask(built_server(dir.path(), true).envs(model), dir.path());
     assert_eq!((served_status, &served_body), (200, &serde_json::json!(7)), "{served_said}");
     assert_eq!((built_status, &built_body), (served_status, &served_body), "{built_said}");
     assert_eq!(start_lines(&built_said), start_lines(&served_said), "the built server: {built_said}\ncorvid serve: {served_said}");
     assert_eq!(start_lines(&served_said).len(), 1, "{served_said}");
 
     let test_program = built_program(dir.path(), "main.cor", true);
-    let stand_ins = [(MODEL, "1"), REPLIES, (NUMBERS, "lookup:35")];
+    let stand_ins = [(MODEL, "1"), REPLIES, (NUMBERS, "double_int:35"), ("CORVID_MODEL", "mock-1")];
     let program = Command::new(&test_program).current_dir(dir.path()).stdin(Stdio::null()).envs(stand_ins).output().unwrap();
     assert_eq!((program.status.code(), out(&program).as_str()), (Some(0), "42"), "{}", err(&program));
     assert_eq!(start_lines(&err(&program)).len(), 1, "{}", err(&program));

@@ -15,6 +15,7 @@ pub fn build_library_to_disk(
     extra_tool_libs: &[&Path],
     embedded_descriptor: Option<&[u8]>,
     embedded_attestation: Option<&[u8]>,
+    built_for: crate::BuiltFor,
 ) -> Result<PathBuf, CodegenError> {
     if !ir
         .agents
@@ -77,17 +78,18 @@ pub fn build_library_to_disk(
     let object_path = obj_dir
         .path()
         .join(format!("{module_name}.{}", object_extension()));
-    crate::compile_to_object(
+    crate::compile_object(
         ir,
         module_name,
         &object_path,
-        None,
+        crate::ObjectEntry::Library,
         embedded_descriptor,
         embedded_attestation,
         // Library target: dispatch tool calls through the runtime
         // registry so the cdylib/staticlib links without the host's
         // tools (the host registers them at load).
         true,
+        built_for,
     )?;
 
     match build_target {

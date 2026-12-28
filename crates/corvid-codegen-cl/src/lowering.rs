@@ -57,6 +57,8 @@ mod public_json;
 mod runtime_call;
 mod rule_rounds;
 mod rule_entries;
+mod build_mark;
+pub(crate) use build_mark::{declare_build_mark, BuildMark};
 mod table_call;
 mod parallel;
 pub(crate) mod job_runner;
@@ -84,6 +86,8 @@ pub(crate) fn lower_file(
     caller_params: HashMap<DefId, Vec<usize>>,
     // The tables the program reaches, read from the program as checked.
     tables: crate::native_tables::NativeTables,
+    // What the build was made for: a build for tests marks what it makes.
+    built_for: crate::BuiltFor,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name) => Some(name),
@@ -138,6 +142,11 @@ pub(crate) fn lower_file(
     // Library targets (cdylib/staticlib) dispatch tool calls through the
     // runtime registry; native binaries call the linked tool wrapper.
     runtime.tools_via_registry = tools_via_registry;
+    // A build for tests marks what it makes. A runner's parent says which
+    // switches are on, as `corvid run` does for its own binary, so either
+    // keeps the line to itself.
+    let runner = matches!(entry, crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_));
+    runtime.build_mark.for_tests = built_for.tests.then_some(runner || built_for.started_by_one_that_says_the_line);
 
     // Populate the IR type registry so lowering functions can resolve
     // field offsets and constructor arities without threading `&IrFile`.
@@ -159,7 +168,9 @@ pub(crate) fn lower_file(
     }
     // A job runner reaches the program's own tools by name at run time,
     // from the library its worker names (worker tools WT-2): nothing is
-    // linked for them.
+    // linked for them. A build for tests links its tools as a plain build
+    // does: a tool stand-in it honours answers first all the same, since
+    // the runtime asks its own tools before the linked ones.
     runtime.tools_at_run_time = tools_via_registry || matches!(entry, crate::ObjectEntry::JobRunner(..));
     // A route runner links the program's tools as its native binary does.
 

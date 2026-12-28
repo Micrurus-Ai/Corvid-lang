@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
 use corvid_abi::{descriptor_to_embedded_bytes, emit_catalog_abi, EmitOptions};
-use corvid_codegen_cl::{build_library_to_disk, BuildTarget};
+use corvid_codegen_cl::{build_library_to_disk_with, BuildTarget, BuiltFor};
 use corvid_resolve::resolve;
 use corvid_runtime::{CorvidApprovalRequired, CorvidCallStatus};
 use corvid_syntax::{lex, parse_file};
@@ -170,7 +170,7 @@ fn build_library_from_source(
 
     let tmp = tempfile::tempdir().expect("tempdir");
     let requested = tmp.path().join("record_demo");
-    let path = build_library_to_disk(
+    let path = build_library_to_disk_with(
         &ir,
         "record_demo",
         &requested,
@@ -178,6 +178,8 @@ fn build_library_from_source(
         extra_libs,
         Some(embedded.as_slice()),
         None,
+        // Its host starts it with test switches set.
+        BuiltFor::for_tests(),
     )
     .expect("build cdylib");
 

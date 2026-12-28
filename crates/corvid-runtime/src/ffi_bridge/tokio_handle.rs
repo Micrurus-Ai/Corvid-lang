@@ -83,6 +83,9 @@ pub(super) fn carried_http_trust(config: Option<PathBuf>) -> Result<crate::http_
 /// The runtime a native executable runs on, or the configuration it
 /// refuses, as the line the binary prints before it stops.
 pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
+    // The test switches the build honours, from its mark: a plain build
+    // started with one set stops here and names it.
+    let switches = super::build_mark::honoured()?;
     // The models the program imports, opened beside the binary before it
     // runs (a library calls no model yet); a missing or changed file stops it here (NL-2b).
     super::model_exports::open_registered_models();
@@ -102,11 +105,11 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     b = b.http_trust(trust);
     b = b.io_policy(carried_io_policy(crate::llm::answer_source::carried_config())?);
 
-    // Approver: interactive stdin by default; programmatic-yes if the
-    // user has opted into auto-approve (useful for batch / CI runs).
-    // A served request decides by its route's approver instead, as
-    // `corvid serve` does (`approval_exports::RunApprover`).
-    let own: Arc<dyn crate::approvals::Approver> = if std::env::var("CORVID_APPROVE_AUTO").ok().as_deref() == Some("1") {
+    // Approver: the terminal by default; yes to every approval when a
+    // build for tests honours `CORVID_APPROVE_AUTO`. A served request
+    // decides by its route's approver instead, as `corvid serve` does
+    // (`approval_exports::RunApprover`).
+    let own: Arc<dyn crate::approvals::Approver> = if switches.approves_all() {
         Arc::new(ProgrammaticApprover::always_yes())
     } else {
         Arc::new(StdinApprover::new())
@@ -152,42 +155,11 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     // test stand-in, the recorded answers its project chose (or `corvid
     // run` hands over), `CORVID_MODEL`, then every provider.
     let recorded = crate::llm::answer_source::recorded_answers_for_built_program().map_err(|reason| format!("corvid: {reason}"))?;
-    // Until a build carries its mark, a built program honours every test
-    // switch its environment sets, as it always has.
-    b = crate::llm::providers::with_model_wiring(b, recorded, &crate::test_switches::as_before_for_native());
+    b = crate::llm::providers::with_model_wiring(b, recorded, &switches);
 
-    // Test-only mock-tool registration. Format:
-    //   CORVID_TEST_MOCK_INT_TOOLS="name1:value1;name2:value2"
-    //
-    // Each name becomes a tool that ignores its args and returns the
-    // given Int. Used by the parity harness to exercise the compiled
-    // tool-call path before the user-facing proc-macro
-    // registry. Not a production feature — users never set this env
-    // var, and nothing in the driver surfaces it.
-    if let Ok(spec) = std::env::var("CORVID_TEST_MOCK_INT_TOOLS") {
-        for pair in spec.split(';') {
-            let pair = pair.trim();
-            if pair.is_empty() {
-                continue;
-            }
-            let Some((name, value_str)) = pair.split_once(':') else {
-                say!(
-                    "corvid: malformed CORVID_TEST_MOCK_INT_TOOLS entry `{pair}` (expected `name:value`); skipping"
-                );
-                continue;
-            };
-            let Ok(value) = value_str.trim().parse::<i64>() else {
-                say!(
-                    "corvid: CORVID_TEST_MOCK_INT_TOOLS value `{value_str}` for `{name}` isn't a valid i64; skipping"
-                );
-                continue;
-            };
-            let name_owned = name.trim().to_string();
-            b = b.tool(name_owned, move |_args| async move {
-                Ok(serde_json::json!(value))
-            });
-        }
-    }
+    // The tool stand-ins the build honours, through the one registration
+    // the interpreter takes too.
+    b = b.tool_stand_ins(&switches);
 
     b = install_connectors(b)?;
     b = install_python_calls(b);
@@ -367,6 +339,9 @@ fn install_connectors(mut b: crate::runtime::RuntimeBuilder) -> Result<crate::ru
 /// The runtime a library's calls run on, or the configuration it refuses,
 /// which each call then returns to the host (LF-2b).
 pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
+    // The test switches the library honours, from its mark: a plain
+    // library refuses each call while one is set, naming it.
+    let switches = super::build_mark::honoured()?;
     // A library that calls Python finds its files, its configuration and the
     // plugin beside its own file, never beside its host's executable.
     if REGISTERED_PYTHON_CALLS.get().is_some() {
@@ -415,34 +390,9 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     // configuration its host names chose, `CORVID_MODEL`, then every
     // provider.
     let recorded = crate::llm::answer_source::recorded_answers_for_library().map_err(|reason| format!("corvid: {reason}"))?;
-    // Until a build carries its mark, a built program honours every test
-    // switch its environment sets, as it always has.
-    b = crate::llm::providers::with_model_wiring(b, recorded, &crate::test_switches::as_before_for_native());
+    b = crate::llm::providers::with_model_wiring(b, recorded, &switches);
 
-    if let Ok(spec) = std::env::var("CORVID_TEST_MOCK_INT_TOOLS") {
-        for pair in spec.split(';') {
-            let pair = pair.trim();
-            if pair.is_empty() {
-                continue;
-            }
-            let Some((name, value_str)) = pair.split_once(':') else {
-                say!(
-                    "corvid: malformed CORVID_TEST_MOCK_INT_TOOLS entry `{pair}` (expected `name:value`); skipping"
-                );
-                continue;
-            };
-            let Ok(value) = value_str.trim().parse::<i64>() else {
-                say!(
-                    "corvid: CORVID_TEST_MOCK_INT_TOOLS value `{value_str}` for `{name}` isn't a valid i64; skipping"
-                );
-                continue;
-            };
-            let name_owned = name.trim().to_string();
-            b = b.tool(name_owned, move |_args| async move {
-                Ok(serde_json::json!(value))
-            });
-        }
-    }
+    b = b.tool_stand_ins(&switches);
 
     b = install_connectors(b)?;
     b = install_python_calls(b);

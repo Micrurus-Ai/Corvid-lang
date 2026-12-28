@@ -1,4 +1,4 @@
-use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_path};
+use corvid_driver::{build_or_get_cached_native_for_tests, compile_to_ir_with_config_at_path};
 use corvid_shadow_daemon::{
     NativeShadowExecutor, ShadowExecutionMode, ShadowReplayExecutor,
 };
@@ -18,7 +18,7 @@ agent main() -> Int:
     std::fs::write(&source_path, source).unwrap();
 
     let ir = compile_to_ir_with_config_at_path(source, &source_path, None).unwrap();
-    let binary = build_or_get_cached_native(&source_path, source, &ir, None)
+    let binary = build_or_get_cached_native_for_tests(&source_path, source, &ir, None)
         .expect("native compile")
         .path;
     let recorded_trace = tmp.path().join("recorded-native.jsonl");
@@ -74,7 +74,7 @@ agent main() -> Int:
     std::fs::write(&source_path, source).unwrap();
 
     let ir = compile_to_ir_with_config_at_path(source, &source_path, None).unwrap();
-    let binary = build_or_get_cached_native(&source_path, source, &ir, None)
+    let binary = build_or_get_cached_native_for_tests(&source_path, source, &ir, None)
         .expect("native compile")
         .path;
     // A project that answers from its recordings, run the way `corvid run`

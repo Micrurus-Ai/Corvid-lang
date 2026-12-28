@@ -53,6 +53,8 @@ pub(super) fn define_library_declarations(
             let register = module.declare_func_in_func(runtime.register_traces, builder.func);
             builder.ins().call(register, &[text]);
         }
+        // What the build was made for, before the runtime is built.
+        super::build_mark::emit_build_mark(&mut builder, module, runtime);
         // The library's rules, as a built program registers them.
         super::rule_entries::emit_register_rules(&mut builder, module, runtime);
         // The tables the library reaches, as a built program registers them
