@@ -200,13 +200,7 @@ impl<'a> Checker<'a> {
             return Type::Unknown;
         };
         let Some(target) = modules.lookup_imported_use(name) else {
-            self.errors.push(TypeError::new(
-                TypeErrorKind::UnknownImportMember {
-                    alias: "<import use>".to_string(),
-                    name: name.to_string(),
-                },
-                span,
-            ));
+            self.report_unresolved_use(name, span);
             return Type::Unknown;
         };
         let Some(module) = modules.lookup_by_path(&target.module_path) else {

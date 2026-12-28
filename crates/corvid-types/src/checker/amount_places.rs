@@ -9,6 +9,7 @@
 //! - a number written in the source has the places it is written with;
 //! - a field or parameter with `at_most_places(n)` has at most `n`;
 //! - `x.round_half_even(n)` and the other rounding methods have exactly `n`;
+//! - `x.abs()` has what `x` has;
 //! - `a + b` and `a - b` have the larger of the two, `a * b` the two added,
 //!   which is what `corvid_decimal` gives, on both engines;
 //! - a local has what every value written to it can have;
@@ -483,6 +484,13 @@ impl<'a> Checker<'a> {
                                 || matches!(target.as_ref(), Expr::BinOp { op: BinaryOp::Div, .. })) =>
                     {
                         self.places_rounded_to(places)
+                    }
+                    // `x.abs()` is `x` or `x` negated: the same digits
+                    // after the point.
+                    (Expr::FieldAccess { target, field, .. }, [])
+                        if field.name == "abs" && self.types.get(&target.span()).is_some_and(is_decimal) =>
+                    {
+                        self.places_of(target, walk)
                     }
                     _ => Places::unknown(),
                 }
