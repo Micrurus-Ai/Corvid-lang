@@ -136,18 +136,8 @@ pub fn encode_url_component(text: &str) -> String {
     out
 }
 
-/// `text.decode_url_component()`: `%XX` becomes byte `XX`; every other
-/// character, including `+`, stands for itself.
-pub fn decode_url_component(text: &str) -> Result<String, String> {
-    decode_percent(text, false)
-}
-
-/// A query-string or form-body value (`application/x-www-form-urlencoded`):
-/// as `decode_url_component`, and `+` is a space. A literal `+` arrives as
-/// `%2B`.
-pub fn decode_form_component(text: &str) -> Result<String, String> {
-    decode_percent(text, true)
-}
+pub use crate::url_component::{decode_form_component, decode_url_component};
+use crate::url_component::utf8_text;
 
 /// Every value under each name of form-encoded text (a query string or a
 /// form body), in order: `a=1&b=2&a=3` gives `a` both `1` and `3`. A pair
@@ -162,42 +152,6 @@ pub fn form_values(text: &str) -> Result<std::collections::HashMap<String, Vec<S
         given.entry(name).or_default().push(decode_form_component(value)?);
     }
     Ok(given)
-}
-
-fn decode_percent(text: &str, plus_is_space: bool) -> Result<String, String> {
-    let mut bytes = Vec::with_capacity(text.len());
-    let mut chars = text.char_indices().enumerate().peekable();
-    while let Some((position, (_, ch))) = chars.next() {
-        if plus_is_space && ch == '+' {
-            bytes.push(b' ');
-            continue;
-        }
-        if ch != '%' {
-            let mut buffer = [0u8; 4];
-            bytes.extend_from_slice(ch.encode_utf8(&mut buffer).as_bytes());
-            continue;
-        }
-        let high = chars.next().and_then(|(_, (_, c))| c.to_digit(16));
-        let low = chars.next().and_then(|(_, (_, c))| c.to_digit(16));
-        match (high, low) {
-            (Some(high), Some(low)) => bytes.push((high << 4 | low) as u8),
-            _ => {
-                return Err(format!(
-                    "not URL-encoded: `%` at position {position} must be followed by two hex digits"
-                ))
-            }
-        }
-    }
-    utf8_text(bytes)
-}
-
-fn utf8_text(bytes: Vec<u8>) -> Result<String, String> {
-    String::from_utf8(bytes).map_err(|error| {
-        format!(
-            "the decoded bytes are not UTF-8 text (byte {} starts an invalid sequence)",
-            error.utf8_error().valid_up_to()
-        )
-    })
 }
 
 /// The character position of byte `offset` in `text`.

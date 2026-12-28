@@ -26,6 +26,7 @@ pub mod secret_names;
 /// variable named like a secret by the rule every other part of Corvid
 /// follows.
 pub const SECRET_NAMES_SOURCE: &str = include_str!("secret_names.rs");
+pub mod url_component;
 pub mod uuid;
 
 pub use encoding::{
