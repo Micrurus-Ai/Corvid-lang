@@ -115,7 +115,28 @@ Then open http://127.0.0.1:8080 and, on the sign-in page, tick `editor`.");
     Ok(0)
 }
 
-pub(crate) fn cmd_check(file: &Path) -> Result<u8> {
+/// What `corvid check --native` adds for a program with no errors: every
+/// thing the check before a build finds that native code cannot run yet,
+/// in the words `corvid run` and `corvid build` give, or that it found
+/// none. The list is the check's, so a program it passes can still be
+/// refused by code generation; `corvid run` then runs it on the
+/// interpreter and asks for a report.
+fn show_what_native_code_cannot_run(file: &Path, source: &str, config: Option<&corvid_types::CorvidConfig>) {
+    let Some(ir) = corvid_driver::compile_checked_at_path(source, file, config).1 else {
+        return;
+    };
+    let refusals = corvid_driver::native_refusals_in_words(&ir, file, source);
+    if refusals.is_empty() {
+        println!("native code: nothing found in this program that it cannot run");
+        return;
+    }
+    println!("native code cannot run this program yet; `corvid run` runs it on the interpreter. What it cannot run:");
+    for refusal in refusals {
+        println!("  - {refusal}");
+    }
+}
+
+pub(crate) fn cmd_check(file: &Path, native: bool) -> Result<u8> {
     let source = std::fs::read_to_string(file)
         .with_context(|| format!("cannot read `{}`", file.display()))?;
     if let Some(code) = fail_on_skill_label_violations(file) {
@@ -135,6 +156,9 @@ pub(crate) fn cmd_check(file: &Path) -> Result<u8> {
                 file.display(),
                 result.warnings.len()
             );
+        }
+        if native {
+            show_what_native_code_cannot_run(file, &source, config.as_ref());
         }
         Ok(0)
     } else {
