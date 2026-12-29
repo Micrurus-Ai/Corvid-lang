@@ -39,7 +39,7 @@ server shop:
 
 /// A server, its port, and the folder it runs in, removed only once the
 /// server is stopped.
-struct Running(Child, u16, tempfile::TempDir);
+struct Running(Child, u16, #[allow(dead_code)] tempfile::TempDir);
 
 impl Running {
     fn start(build: bool) -> Self {
