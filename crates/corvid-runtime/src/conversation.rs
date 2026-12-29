@@ -61,9 +61,9 @@ impl MessageSegments {
     /// (`Runtime::stream_continuation`) adds to `rendered`, as one more
     /// user message. A prompt with no conversation stays without one, so
     /// the stronger model is sent the continuation's text alone. The
-    /// interpreter builds the same turn from the continuation's text
-    /// (`build_message_segments`, which adds what extends the prompt's own
-    /// text as a user message).
+    /// interpreter and native code both continue a conversation here: the
+    /// interpreter's `build_message_segments` calls this with the text it
+    /// was handed, which is the prompt's own text or a continuation of it.
     pub fn continued(&self, rendered: &str, continuation: &str) -> MessageSegments {
         let mut continued = self.clone();
         if self.is_empty() {
