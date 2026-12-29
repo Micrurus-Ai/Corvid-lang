@@ -111,7 +111,7 @@ A trace holds what a run was given and what it answered: arguments, a request's 
 
 A value over 64 KiB is written beside its trace, in `<run_id>.values`, so it goes where the trace goes. A native program that only computes, and asks no model, tool or table, writes no trace.
 
-Two variables change this, and every command in the table reads them the same way.
+Two variables change this. Every command that records reads them, and reads them the same way.
 
 **`CORVID_TRACE_DISABLE=1` records nothing.** It wins over everything else: over `CORVID_TRACE_PATH`, and over a program's own `traces:` block, on `corvid serve` and on a built server alike. The block's folder is not made, nothing is sent to its `export:` collector, and an answer has no `Corvid-Run` header. Traces already in the folder stay: with recording off nothing deletes the ones past `keep:`, so delete them yourself if you turn it off for good.
 

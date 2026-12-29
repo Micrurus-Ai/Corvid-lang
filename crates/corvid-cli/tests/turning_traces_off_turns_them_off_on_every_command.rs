@@ -134,7 +134,6 @@ impl Project {
         let built = corvid_test_paths::corvid_build_for_tests(env!("CARGO_BIN_EXE_corvid"))
             .args(["src/main.cor", "--target=native"])
             .current_dir(&root)
-            .env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib())
             .output()
             .unwrap();
         assert!(built.status.success(), "corvid build: {}", said(&built));
@@ -150,7 +149,7 @@ impl Project {
     /// the project: the queue holds what a job is given by its nature.
     fn command(&self, way: Way) -> Command {
         let root = self.root();
-        let mut command = match way {
+        match way {
             Way::RunInterpreted => corvid(&root, &["run", "--target", "interp", "--for-tests", "src/main.cor", "--", TYPED]),
             Way::RunNative => corvid(&root, &["run", "--target", "native", "--for-tests", "src/main.cor", "--", TYPED]),
             Way::Built => {
@@ -177,11 +176,7 @@ impl Project {
                 command.env("CORVID_PORT", "0").current_dir(&root);
                 command
             }
-        };
-        if matches!(way, Way::RunNative | Way::JobNative) {
-            command.env("CORVID_RUNTIME_STATICLIB_OVERRIDE", corvid_test_paths::linked_test_tools_staticlib());
         }
-        command
     }
 
     fn queue(&self) -> PathBuf {
@@ -189,21 +184,22 @@ impl Project {
     }
 
     /// Run the program this way, with recording as `asked` says: once, or
-    /// twice on a server, which answers more than one request.
-    fn run(&self, way: Way, asked: &[(&str, &str)]) {
+    /// twice on a server, which answers more than one request. Whether each
+    /// answer of a server names its run; a command has none to name.
+    fn run(&self, way: Way, asked: &[(&str, &str)]) -> Option<bool> {
         let mut command = self.command(way);
         asking(&mut command, asked);
         if matches!(way, Way::Serve | Way::BuiltServer) {
             let (child, port) = serve_support::serve_on_its_own_port(&mut command);
             let _server = Running(child);
+            let mut named = Vec::new();
             for _ in 0..2 {
                 let (status, headers, body) = serve_support::request(port, "GET", &format!("/hello/{TYPED}"), "", &[]).expect("an answer");
                 assert_eq!((status, body), (200, json!("hello there")), "{way:?}");
-                let named_its_run = headers.iter().any(|(name, _)| name == "corvid-run");
-                let off = asked.iter().any(|asked| *asked == (OFF, "1"));
-                assert_eq!(named_its_run, !off, "{way:?} {asked:?}: an answer names its run when the run is recorded");
+                named.push(headers.iter().any(|(name, _)| name == "corvid-run"));
             }
-            return;
+            assert_eq!(named[0], named[1], "{way:?} {asked:?}: both answers name their run, or neither does");
+            return Some(named[0]);
         }
         let output = command.output().unwrap();
         assert!(output.status.success(), "{way:?} {asked:?}: {}", said(&output));
@@ -211,6 +207,7 @@ impl Project {
             let jobs = DurableQueueRuntime::open(&self.queue()).unwrap().list().unwrap();
             assert_eq!(jobs.iter().map(|job| job.status.clone()).collect::<Vec<_>>(), [QueueJobStatus::Succeeded], "{way:?}: {}", said(&output));
         }
+        None
     }
 
     /// The files of the project that hold what was typed, apart from the
@@ -251,7 +248,10 @@ fn usual_folder(way: Way) -> &'static str {
     }
 }
 
-fn started_runs(trace: &str) -> usize {
+/// The calls of the model that hold what was typed: one for each time the
+/// program ran. A server is asked twice, and `corvid test` runs the test and
+/// the eval.
+fn recorded_calls(trace: &str) -> usize {
     trace.lines().filter(|line| line.contains("\"kind\":\"llm_call\"") && line.contains(TYPED)).count()
 }
 
@@ -278,20 +278,20 @@ fn every_command_records_where_the_environment_says_or_not_at_all() {
     // the commands that record round the switch.
     let mut wrong = Vec::new();
     for way in WAYS {
-        project.run(way, &[]);
+        let names_its_run = project.run(way, &[]);
         let usual = project.holding_what_was_typed();
-        if usual.is_empty() || !usual.iter().all(|file| file.starts_with(usual_folder(way))) {
+        if names_its_run == Some(false) || usual.is_empty() || !usual.iter().all(|file| file.starts_with(usual_folder(way))) {
             wrong.push(format!("{way:?}, nothing asked for: recorded in {usual:?}"));
         }
 
         // Off, and off with a file named too: off wins over the file, and
         // over the program's own `traces:` block, whose folder is not made.
         for asked in [&[(OFF, "1")][..], &[(OFF, "1"), (FILE, named_text)][..]] {
-            project.run(way, asked);
+            let names_its_run = project.run(way, asked);
             let folder_made = project.root().join("kept").exists();
             let left = project.holding_what_was_typed();
-            if !left.is_empty() || named.exists() || folder_made {
-                wrong.push(format!("{way:?} {asked:?}: recorded in {left:?}, the named file: {}, the declared folder: {folder_made}", named.exists()));
+            if !left.is_empty() || named.exists() || folder_made || names_its_run == Some(true) {
+                wrong.push(format!("{way:?} {asked:?}: recorded in {left:?}, the named file: {}, the declared folder: {folder_made}, an answer that names its run: {names_its_run:?}", named.exists()));
                 let _ = std::fs::remove_file(&named);
             }
         }
@@ -303,9 +303,9 @@ fn every_command_records_where_the_environment_says_or_not_at_all() {
         project.run(way, &[(FILE, named_text)]);
         let left = project.holding_what_was_typed();
         let text = std::fs::read_to_string(&named).unwrap_or_default();
-        let runs = if matches!(way, Way::Serve | Way::BuiltServer) { 2 } else { 1 };
-        if !left.is_empty() || !text.starts_with(before) || started_runs(&text) != runs {
-            wrong.push(format!("{way:?}, a named file: recorded in {left:?}; the file holds {} of {runs} run(s), and what it held stayed: {}", started_runs(&text), text.starts_with(before)));
+        let runs = if matches!(way, Way::Test | Way::Serve | Way::BuiltServer) { 2 } else { 1 };
+        if !left.is_empty() || !text.starts_with(before) || recorded_calls(&text) != runs {
+            wrong.push(format!("{way:?}, a named file: recorded in {left:?}; the file holds {} of {runs} call(s) of the model, and what it held stayed: {}", recorded_calls(&text), text.starts_with(before)));
         }
         let _ = std::fs::remove_file(&named);
 
@@ -353,24 +353,30 @@ fn a_command_that_needs_a_trace_is_refused_when_recording_is_off() {
     assert!(!said(&output).contains("hello there") && !project.path().join("answers").exists(), "{}", said(&output));
 }
 
-/// With a named file, `--record` reads this run from it, not an earlier one
-/// in the file or the newest in `target/trace`.
+/// With a named file, `--record` reads this run from it on either engine,
+/// not an earlier one in the file or the newest in `target/trace`.
 #[test]
 fn record_takes_the_answers_of_this_run_from_the_named_file() {
+    for engine in ["interp", "native"] {
+        records_this_run(engine);
+    }
+}
+
+fn records_this_run(engine: &str) {
     let project = unbuilt();
     let named = project.path().join("named.jsonl");
     let asked = [(FILE, named.to_str().unwrap())];
     let run = |more: &[&str], name: &str| {
-        let mut args = vec!["run", "src/main.cor", "--target", "interp", "--for-tests", "--live"];
+        let mut args = vec!["run", "src/main.cor", "--target", engine, "--for-tests", "--live"];
         args.extend(more);
         args.extend(["--", name]);
         let output = asking(&mut corvid(project.path(), &args), &asked).output().unwrap();
-        assert!(output.status.success(), "{}", said(&output));
+        assert!(output.status.success(), "{engine}: {}", said(&output));
     };
     run(&[], "Earlier");
     run(&["--record"], TYPED);
     let answers = std::fs::read_to_string(project.path().join("answers").join("words.jsonl")).unwrap();
-    assert!(answers.contains(TYPED) && !answers.contains("Earlier"), "{answers}");
+    assert!(answers.contains(TYPED) && !answers.contains("Earlier"), "{engine}: {answers}");
 }
 
 /// A command that opens a trace of its own would record round the switch,

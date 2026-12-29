@@ -16,3 +16,12 @@ Found beside readiness item 685. `docs/guides/observability.md` said `CORVID_TRA
 
 **Not changed.** What `traces: none` covers. The first-app chapter and the guide now say it is about the program you serve or build, and what the local commands keep.
 
+**Found, not fixed here.** With `[jobs] run = "native"`, a job of an agent that is not `@replayable` is recorded in the program's `traces:` folder; on the interpreter it is not recorded. The guide says so. With recording off, or in a named file, nothing deletes the traces past `keep:` that are already in the declared folder. `corvid act`, `corvid serve` and the job workers do not read the project's `.env`, which `corvid run`, `corvid test` and `corvid eval` do, so a switch written there covers some commands and not others. A `CORVID_TRACE_PATH` that cannot be written, such as a folder, records nothing and says nothing.
+
+**Which promise.** [What may change](../docs/stability.md), "What is not covered": behaviour that contradicts the reference is a bug, is fixed, and is in the release notes. The notes are in [`next-turning-traces-off`](../docs/releases/next-turning-traces-off.md), with how to delete what was recorded.
+
+**Three tiers.** One reading of the switch covers the commands, the server and what is built. A page and an assistant's call are requests of the server, so they follow it.
+
+**Proof.** `crates/corvid-cli/tests/turning_traces_off_turns_them_off_on_every_command.rs` runs one program ten ways: `corvid run` on each engine, the built program, `corvid test`, `corvid eval`, `corvid act`, a job on each engine, `corvid serve` and a built server. For each it looks through the project for a text that was passed in: found with nothing set, found nowhere with recording off (alone and with a file named too), found only in the named file, and refused with `true`. It failed before the change, on the code of `main`, and so did the refusals, the test that reads the sources, and the shadow daemon's.
+
+**Not tested.** `corvid schedule run` is not run by itself here; it builds the worker `corvid jobs run` does. A compiled library reads the same rule and is covered by its older tests, not by this one. A refused webhook delivery written to a named file was not run on either server.
