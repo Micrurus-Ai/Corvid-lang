@@ -36,6 +36,8 @@ pub const FORMS_SCRIPT_IMPORTS: &[(&str, &str)] = &[
     // (docs/proposals/generated-pages-on-a-phone-and-with-a-screen-reader.md).
     ("sent-notice.js", include_str!("page_forms/sent-notice.js")),
     ("refusals-clear.js", include_str!("page_forms/refusals-clear.js")),
+    // A refusal shown without loading the page again, marked on its field.
+    ("refusals-shown.js", include_str!("page_forms/refusals-shown.js")),
     ("live-actions.js", include_str!("../../../sdk/typescript/client/browser/live-actions.js")),
     ("csrf.js", include_str!("../../../sdk/typescript/client/browser/csrf.js")),
     // Imported by the activity panel and the card columns

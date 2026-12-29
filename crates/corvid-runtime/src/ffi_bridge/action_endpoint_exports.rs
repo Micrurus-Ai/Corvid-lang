@@ -495,7 +495,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                 Ok(json) => json,
                 Err(why) => {
                     let (_, type_name) = unsafe { super::typed_json::plan_declared(plan, plan_len) };
-                    REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, why, &type_name, None));
+                    REFUSED.lock().unwrap().push(text_refused(&param.name, given, Sent::ActionForm, why.in_a_place_held_to(param.rule.as_ref()), &type_name, None));
                     return 0;
                 }
             };

@@ -100,8 +100,8 @@ pub(in crate::lowering) const PROMPT_CALL_TYPED_SYMBOL: &str = "corvid_prompt_ca
 /// args, temperature, top_p, max_tokens, prompt max_tokens, confidence
 /// floor, declared confidence, cache prefix,
 /// message roles, message count, messages, history argument, context
-/// windows, schema, item plan, plan length, typeinfos) -> Stream`: opens a
-/// streamed prompt's answer.
+/// windows, schema, item plan, plan length, typeinfos, image parameters)
+/// -> Stream`: opens a streamed prompt's answer.
 pub(in crate::lowering) const PROMPT_STREAM_OPEN_SYMBOL: &str = "corvid_prompt_stream_open";
 
 /// `corvid_stream_of_answer(prompt, answer, confidence, tokens, prompt

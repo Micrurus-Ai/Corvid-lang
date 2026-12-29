@@ -301,6 +301,10 @@ def refuse_the_form(page, url):
     page.get_by_label("Room").fill("Hall")
     page.get_by_label("Value (EUR)").fill("20")
     page.get_by_label("Purchase date").fill("24/11/2023")
+    # The browser's own check holds a text's longest length too. It is set
+    # aside here, as for a browser that does not make it, so that the
+    # server refuses the name and draws the form again.
+    page.locator('form[data-corvid-action="add_item"]').evaluate("form => { form.noValidate = true; }")
     with page.expect_navigation() as sent:
         page.get_by_role("button", name="Add to inventory").click()
     assert sent.value.status == 400, f"a refused form answers 400, got {sent.value.status}"

@@ -1229,6 +1229,7 @@ pub(super) unsafe fn text_record(
         let value = match read {
             Ok(value) => value,
             Err(why) => {
+                let why = why.in_a_place_held_to(declared.and_then(|declared| declared.refinement.as_ref()));
                 refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.and_then(|declared| declared.label.as_deref())));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
