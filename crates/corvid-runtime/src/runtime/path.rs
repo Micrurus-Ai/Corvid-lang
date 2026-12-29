@@ -12,6 +12,13 @@ fn option_text(value: Option<String>) -> Value {
     }
 }
 
+/// The five std/path tools: the gate a built program's calls pass
+/// (`is_native_runtime_tool`), naming the tools [`dispatch`] answers, so a
+/// built program runs the interpreter's own code for each.
+pub(super) fn is_path_tool(name: &str) -> bool {
+    matches!(name, "path_join" | "path_parent" | "path_filename" | "path_extension" | "path_is_absolute")
+}
+
 /// Only the five std/path tool names are handled here.
 pub(super) fn dispatch(
     io: &IoRuntime,
