@@ -4,7 +4,8 @@
 //! built and where a field is assigned. A value that breaks one stops the program with the
 //! interpreter's message, `` `Search.limit`: Write a number between 1 and 50
 //! (this value is 500, which `between(1, 50)` refuses) ``: the compiler embeds the text before and after
-//! the value, and a runtime handler writes the three and exits. A refined
+//! the value, and a runtime handler writes the three and exits, with
+//! where the value is written as the interpreter shows it. A refined
 //! parameter is checked the same way when a call starts. In a library a
 //! record's check may hold its failure for the host instead (LF-3c).
 
@@ -192,16 +193,17 @@ fn emit_refinement_check(
     let prefix = lower_string_literal(builder, module, runtime, prefix, span)?;
     let suffix = lower_string_literal(builder, module, runtime, suffix, span)?;
     let handler = module.declare_func_in_func(handler, builder.func);
+    let place = super::super::runtime_call::emit_stop_place(builder, module, runtime, span)?;
     if holds {
         // The runtime may hold only during this call: the arguments were
         // lowered before, with nothing testing the slot after them.
         super::set_runtime_may_hold(builder, module, runtime, true);
-        builder.ins().call(handler, &[prefix, shown, suffix]);
+        builder.ins().call(handler, &[prefix, shown, suffix, place]);
         super::set_runtime_may_hold(builder, module, runtime, false);
         builder.ins().jump(held, &[]);
     } else {
         emit_breached_at(builder, module, runtime, asked, span)?;
-        builder.ins().call(handler, &[prefix, shown, suffix]);
+        builder.ins().call(handler, &[prefix, shown, suffix, place]);
         builder.ins().trap(clir::TrapCode::unwrap_user(3));
     }
 
@@ -236,7 +238,8 @@ fn emit_rule_check(
     let slot_text = lower_string_literal(builder, module, runtime, &slot, span)?;
     let rule_text = lower_string_literal(builder, module, runtime, &rule.name, span)?;
     let begin = module.declare_func_in_func(runtime.rules.begin, builder.func);
-    builder.ins().call(begin, &[slot_text, rule_text]);
+    let place = super::super::runtime_call::emit_stop_place(builder, module, runtime, span)?;
+    builder.ins().call(begin, &[slot_text, rule_text, place]);
     // The calc takes its parameter as any call does: a parameter it owns
     // is given a reference of its own, and one it borrows is lent.
     let borrowed = runtime
@@ -271,12 +274,12 @@ fn emit_rule_check(
     let stop = module.declare_func_in_func(runtime.rules.refused, builder.func);
     if holds {
         super::set_runtime_may_hold(builder, module, runtime, true);
-        builder.ins().call(stop, &[value, plan, plan_len, table, before, after]);
+        builder.ins().call(stop, &[value, plan, plan_len, table, before, after, place]);
         super::set_runtime_may_hold(builder, module, runtime, false);
         builder.ins().jump(held, &[]);
     } else {
         emit_breached_at(builder, module, runtime, asked, span)?;
-        builder.ins().call(stop, &[value, plan, plan_len, table, before, after]);
+        builder.ins().call(stop, &[value, plan, plan_len, table, before, after, place]);
         builder.ins().trap(clir::TrapCode::unwrap_user(3));
     }
 

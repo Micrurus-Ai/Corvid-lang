@@ -1,0 +1,18 @@
+# A broken rule shows its place in a built program
+
+Readiness 879, and 760 found on the way.
+
+**What changed.** A built program that stops because a value breaks a rule now prints what `corvid run` prints: `error:`, the rule's sentence, then the file, line and source line where the value is written. Before, it printed `corvid: runtime error:` and the sentence, with no place. This covers a built-in rule (`between`, `len_between`, `not_blank`, `at_most_places`, on a field or an `Option` field), a calc rule, a rule on an agent's parameter, and a calc rule that runs out of rounds or nests too deep.
+
+**How.** It uses the place record that run-time errors already use (`StopPlace`, written by `emit_stop_place`), so there is no second way to show a place. The four handlers a broken rule calls (`corvid_refinement_violated_*` with their holding forms, and `corvid_rule_refused`) take the record as one more argument. `corvid_rule_begin` takes it too, so a rule that runs out of rounds stops at its value. One function, `rule_to_ask::stop_on_breach`, decides how the stop is shown. A parameter's rule is placed at the agent, where the interpreter places it.
+
+**What stays.** While a built server serves a request, the stop is the line its log has always given, including the `check` to ask first, so no server log changes. A program compiled without its sources prints the sentence alone, as before. A failure held inside a library's call is unchanged.
+
+**Found on the way (760, a wrong result).** A calc rule on a type from an imported module kept the definition number its module gave it, not the merged program's. The interpreter then ran whatever root-file calc had that number: with eight accepting calcs in the root file, a value the type's own rule refuses was kept without a word. A built program did not compile at all. The fix is one line in lowering (`remap_def_id`), in its own commit, made with Desktop's agreement since `corvid-ir` is in its area. As Desktop asked, I checked the other tables lowering reads by span or number. Tools, prompts, declarations, variants, rule checks, ordering asserts and imported calls are renumbered. Python members, models, tables and prompts are looked up in the module's own symbols. None was missing a renumber.
+
+**Tested (macOS).**
+- New: `a_broken_rule_shows_its_place_alike_on_both_engines`, 16 stops (eight kinds, each from the root file and from a module), compared line for line on both engines; and `an_imported_type_runs_its_own_rule_on_both_engines`. I ran the second program by hand with the fix taken out: the interpreter printed `nope`.
+- Changed, because they read the old words: `calc_rules_native` (6) and `text_that_is_not_blank` (7). Both now also check that the built program names its place.
+- Also passed: corvid-ir lib 70, corvid-codegen-cl lib 85, the native parity suite 499, corvid-runtime lib 1263, corvid-vm lib 350, `cdylib_catalog` 35, the driver's rule tests (`named_records`, `at_most_places_on_a_decimal`, `a_rule_on_an_optional_field`, `alias_refinements`, `native_table_writes`, `refinements_hold`, `a_built_in_rule_says_the_authors_words`, `a_range_on_a_decimal`, `a_constant_breaking_a_rule_is_told_one_way`, `native_prompt_json`, `a_rule_is_asked_before_storing`, `a_repair_retry_replays_by_what_it_answers`), and the CLI's `a_rule_is_asked_alike_on_both_servers`, `a_rule_is_asked_alike_on_both_engines`, `a_rule_asked_before_storing_answers_the_caller`, `a_run_time_error_shows_its_place_alike_on_both_engines`, `native_route_calc_rules`, `a_key_the_table_numbers` and `act_command`.
+
+**Not tested.** A rule on a tool's or a prompt's parameter: a built program places it at the argument, and I did not check where the interpreter places it. Windows and Linux are left to CI.

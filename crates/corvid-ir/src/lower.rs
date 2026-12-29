@@ -317,7 +317,7 @@ impl<'a> Lowerer<'a> {
     fn lowered_refinement(&self, refinement: &Option<corvid_ast::Refinement>, ty: &Type) -> Option<corvid_ast::Refinement> {
         match refinement {
             Some(corvid_ast::Refinement::Calc(rule)) => Some(corvid_ast::Refinement::Calc(corvid_ast::CalcRule {
-                def_id: self.calc_rules.get(&rule.span).map(|id| id.0),
+                def_id: self.calc_rules.get(&rule.span).map(|id| self.remap_def_id(*id).0),
                 ..rule.clone()
             })),
             // On an `Option<Decimal>` too: the rule is said of the value it

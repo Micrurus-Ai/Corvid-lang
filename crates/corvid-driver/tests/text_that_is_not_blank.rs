@@ -164,7 +164,7 @@ async fn both_ways(source: &str) -> (Result<String, String>, Result<String, Stri
         assert_eq!(count("ALLOCS"), count("RELEASES"), "{stderr}");
         Ok(printed_text::answer(&output.stdout).to_string())
     } else {
-        let line = stderr.lines().find_map(|line| line.strip_prefix("corvid: runtime error: ")).unwrap_or_else(|| panic!("no runtime error in {stderr}"));
+        let line = stderr.lines().find_map(|line| line.strip_prefix("error: ")).unwrap_or_else(|| panic!("no runtime error in {stderr}"));
         Err(line.to_string())
     };
     (interpreted, native)

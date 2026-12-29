@@ -119,7 +119,10 @@ async fn both_stop(main: &str, sentence: &str) {
     let refused = interpreted.expect_err("the interpreter stops the run");
     assert!(refused.contains(sentence), "the interpreter said: {refused}");
     assert!(!succeeded, "the built binary stops: printed {printed}");
-    assert!(stderr.contains(&format!("corvid: runtime error: {sentence}")), "the built binary said: {stderr}");
+    // As the interpreter shows a run error: `error:`, the sentence, and
+    // where the value is written.
+    assert!(stderr.starts_with(&format!("error: {sentence}")), "the built binary said: {stderr}");
+    assert!(stderr.lines().nth(1).is_some_and(|line| line.trim_start().starts_with("--> ")), "the built binary names its place: {stderr}");
 }
 
 fn main_returning(body: &str) -> String {
