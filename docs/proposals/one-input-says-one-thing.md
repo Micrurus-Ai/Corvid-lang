@@ -106,7 +106,7 @@ One reader finds a repeated key: `corvid_public_json::repeated_keys::read_noting
 | `T.from_json(text)`, `from_json_strict` | yes | **no.** The program chose to read this text and gets the last value, as before. A strict reading that refuses it is worth having, and is a change of its own |
 | A model's reply | no | **no.** Refusing would ask the model again, at a cost, for an answer whose last value is what every other reader of it takes. Its declared type and rules are still checked |
 | A tool's result, an MCP server's reply | no | **no.** The program called it and trusts it as far as its type |
-| A live socket's messages | no | already refused: its few keys are declared, and the reader refuses one given twice |
+| An action called over a live page's socket | yes, as a request's body: the frame's text for the input is handed on as it was written | yes. The frame's own few keys are declared, and its reader already refuses one given twice |
 | `corvid.toml` | no | already refused: TOML does not allow it |
 | A trace, a lock file, Corvid's stores | no | no: Corvid writes them |
 
