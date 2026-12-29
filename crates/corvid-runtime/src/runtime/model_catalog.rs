@@ -161,6 +161,9 @@ impl Runtime {
                 };
                 pricing.configure(&model, self.model_provider_name(&model).map(str::to_string), prices, priced_by);
             }
+            // An image on this model counts at this runtime's own ceiling,
+            // the one its estimate and its check after a call use.
+            pricing.set_image_tokens(&model, self.image_token_ceiling(&model));
         }
     }
 
@@ -544,7 +547,7 @@ fn routing_candidate(declaration: &ModelDeclaration) -> Option<crate::models::Re
     }
     let routing = &declaration.routing;
     let mut model = crate::models::RegisteredModel::new(declaration.name.clone()).provider(provider.clone());
-    model.image_token_ceiling = corvid_ast::image_token_ceiling(Some(provider), declaration.model_id.as_deref()?);
+    model.image_token_ceiling = corvid_ast::declared_image_token_ceiling(&declaration.name, Some(provider), declaration.model_id.as_deref());
     model.capability = routing.capability.clone();
     model.output_format = routing.output_format.clone();
     model.privacy_tier = routing.privacy_tier.clone();

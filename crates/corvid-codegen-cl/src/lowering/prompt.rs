@@ -427,7 +427,7 @@ pub(super) fn lower_prompt_call(
                 // An image is sent as an image part; its place in the text
                 // reads `[image]`, as on the interpreter.
                 TemplateSegment::Param(idx) if crate::prompt_support::is_prompt_image(&prompt.params[*idx].ty, &types) => (
-                    emit_string_const(builder, module, runtime, "[image]", span)?,
+                    emit_string_const(builder, module, runtime, corvid_ast::prompt_template::IMAGE_IN_TEXT, span)?,
                     false,
                 ),
                 // The argument's JSON text, released after the call.

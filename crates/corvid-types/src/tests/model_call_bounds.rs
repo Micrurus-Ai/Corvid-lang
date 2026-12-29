@@ -30,6 +30,11 @@ impl Pricing for Prices {
     fn reply_schema_tokens(&self, _prompt: &str) -> Option<u64> {
         Some(self.schema_tokens)
     }
+
+    fn image_tokens(&self, model: &str) -> Option<u64> {
+        // Claude's standard tier for `haiku`; no ceiling for the others.
+        (model == "haiku").then_some(1_568)
+    }
 }
 
 const PRICED: Prices = Prices { default_model: Some("haiku"), schema_tokens: 0 };
@@ -153,4 +158,40 @@ fn a_structured_reply_adds_its_schema() {
     let without = known(bound(src, "main", &PRICED));
     let with = known(bound(src, "main", &Prices { default_model: Some("haiku"), schema_tokens: 1_000_000 }));
     assert_eq!(with.checked_sub(&without).unwrap(), Decimal::from_int(1), "a million schema tokens at $1 a million");
+}
+
+/// A prompt that takes a picture, written with a local `PromptImage` so the
+/// checker needs no standard library: its place in the text is `[image]`.
+const LOOK: &str = "type PromptImage:\n    media_type: String\n    data_base64: String\n\nprompt look(photo: PromptImage) -> String:\n    with max_tokens 200\n    \"Describe {photo}\"\n\nagent main(photo: PromptImage) -> String:\n    return look(photo)\n";
+
+/// An image counts at its model's ceiling: the bound is the text's, with
+/// `[image]` in the picture's place, and the ceiling's tokens at the input
+/// price.
+#[test]
+fn an_image_counts_at_its_model_s_ceiling() {
+    let input = "Describe ".len() as u64 + "[image]".len() as u64 + 16 + 64 + 1_568;
+    let expected = Decimal::from_int(input as i64)
+        .checked_add(&Decimal::from_int(200 * 5))
+        .unwrap()
+        .checked_mul(&Decimal::parse("0.000001").unwrap())
+        .unwrap();
+    assert_eq!(known(bound(LOOK, "main", &PRICED)), expected);
+}
+
+/// A priced model with no published ceiling leaves an image's bound
+/// unknown, naming the model, never counting the picture as nothing; a
+/// model that bills nothing needs no ceiling.
+#[test]
+fn an_image_on_a_model_with_no_ceiling_is_unknown_and_never_free() {
+    let sonnet = Prices { default_model: Some("sonnet"), schema_tokens: 0 };
+    let reasons = match bound(LOOK, "main", &sonnet) {
+        CostBound::Unknown(reasons) => reasons,
+        CostBound::Known(amount) => panic!("expected an unknown bound, got {amount}"),
+    };
+    assert_eq!(reasons.len(), 1, "{reasons:#?}");
+    assert_eq!((reasons[0].kind, reasons[0].subject.as_str()), (UnknownKind::ImageInput, "look"));
+    assert!(reasons[0].message.contains("model sonnet") && reasons[0].message.contains("`image_tokens:`) is not built yet"), "{}", reasons[0].message);
+
+    let free = Prices { default_model: Some("local"), schema_tokens: 0 };
+    assert_eq!(known(bound(LOOK, "main", &free)), Decimal::ZERO);
 }
