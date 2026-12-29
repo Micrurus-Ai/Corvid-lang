@@ -7,6 +7,13 @@
 //! not run again; the same key with another input, or while the first call
 //! still runs, is refused. Kept beside the activity history in the data
 //! directory, so a restart keeps them; in memory otherwise.
+//!
+//! The store is one file that several connections write: each request of a
+//! built server is a process with its own, and two servers may share a data
+//! directory. Each waits its turn (`crate::sqlite_writes`). When the store
+//! stays busy for longer than a call waits, the call is refused before it
+//! runs ([`RetryRefusal::StoreBusy`]) and can be sent again; an answer is
+//! kept with more patience ([`KEEP_TRIES`]), because its call has run.
 
 use std::sync::Mutex;
 
@@ -16,6 +23,12 @@ use rusqlite::{params, Connection, OptionalExtension};
 /// request that never finished (the server stopped mid-call) must not hold
 /// its key for the whole declared time.
 const UNFINISHED_AFTER_MS: u64 = 10 * 60 * 1000;
+
+/// How many times an answer is offered to a busy store, each time waiting
+/// as long as a connection waits (`crate::sqlite_writes::BUSY_TIMEOUT`),
+/// before it is reported as not kept. The call has run by then, so its
+/// answer is worth more waiting than a call that has not started.
+pub const KEEP_TRIES: u32 = 6;
 
 /// A kept answer: its status, the headers a client reads, and its body.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,35 +51,68 @@ pub enum Arrival {
     StillRunning,
 }
 
+/// Why the store could not be read or written. Nothing was written by the
+/// step that failed.
+#[derive(Debug, PartialEq)]
+pub enum StoreProblem {
+    /// Another connection held the store for longer than this one waits.
+    /// The same step can be tried again.
+    Busy,
+    /// Anything else, in the store's own words.
+    Failed(String),
+}
+
+impl std::fmt::Display for StoreProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy => write!(
+                f,
+                "the store that keeps answers for retried calls stayed busy for more than {} seconds",
+                crate::sqlite_writes::BUSY_TIMEOUT.as_secs()
+            ),
+            Self::Failed(problem) => f.write_str(problem),
+        }
+    }
+}
+
+fn problem(error: rusqlite::Error) -> StoreProblem {
+    if crate::sqlite_writes::is_busy(&error) {
+        StoreProblem::Busy
+    } else {
+        StoreProblem::Failed(error.to_string())
+    }
+}
+
 pub struct AnsweredCalls {
     conn: Mutex<Connection>,
     kept_ms: u64,
 }
 
 impl AnsweredCalls {
-    pub fn open(path: Option<&std::path::Path>, kept_ms: u64) -> Result<Self, String> {
+    pub fn open(path: Option<&std::path::Path>, kept_ms: u64) -> Result<Self, StoreProblem> {
         let conn = match path {
             Some(path) => Connection::open(path),
             None => Connection::open_in_memory(),
         }
-        .map_err(|e| e.to_string())?;
-        // Another process's call holds the store for one short transaction;
-        // wait for it rather than refuse.
-        conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
-        conn.execute_batch(
-            "create table if not exists answered_calls (
-                actor_id text not null,
-                action text not null,
-                key text not null,
-                input_hash text not null,
-                started_ms integer not null,
-                status integer,
-                headers text,
-                body blob,
-                primary key (actor_id, action, key)
-             );",
-        )
-        .map_err(|e| e.to_string())?;
+        .map_err(problem)?;
+        // Made by one opener at a time, and from here on the connection
+        // waits for another's write rather than be refused.
+        crate::sqlite_schema::prepare(&conn, |conn| {
+            conn.execute_batch(
+                "create table if not exists answered_calls (
+                    actor_id text not null,
+                    action text not null,
+                    key text not null,
+                    input_hash text not null,
+                    started_ms integer not null,
+                    status integer,
+                    headers text,
+                    body blob,
+                    primary key (actor_id, action, key)
+                 );",
+            )
+        })
+        .map_err(problem)?;
         Ok(Self { conn: Mutex::new(conn), kept_ms })
     }
 
@@ -74,13 +120,16 @@ impl AnsweredCalls {
     /// left. An answer older than the declared time, and a call unanswered
     /// for too long, no longer hold the key.
     ///
-    /// One immediate transaction: the look and the claim are one step, so
-    /// of several calls with one key arriving at once, through this store
-    /// or another process's connection to the same file, exactly one is
-    /// the first.
-    pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, String> {
+    /// One transaction that takes its turn to write before it looks
+    /// (`crate::sqlite_writes::begin`): the look and the claim are one
+    /// step, so of several calls with one key arriving at once, through
+    /// this store or another process's connection to the same file,
+    /// exactly one is the first. [`StoreProblem::Busy`] says the store
+    /// stayed busy for the whole wait: nothing was recorded, and the call
+    /// must not run as the first.
+    pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, StoreProblem> {
         let mut held = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = crate::sqlite_writes::begin(&mut held).map_err(|e| e.to_string())?;
+        let conn = crate::sqlite_writes::begin(&mut held).map_err(problem)?;
         let found: Option<(String, i64, Option<i64>, Option<String>, Option<Vec<u8>>)> = conn
             .query_row(
                 "select input_hash, started_ms, status, headers, body from answered_calls where actor_id = ?1 and action = ?2 and key = ?3",
@@ -88,7 +137,7 @@ impl AnsweredCalls {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )
             .optional()
-            .map_err(|e| e.to_string())?;
+            .map_err(problem)?;
         if let Some((hash, started, status, headers, body)) = found {
             let age = now_ms.saturating_sub(started as u64);
             let stale = match status {
@@ -115,33 +164,41 @@ impl AnsweredCalls {
              on conflict(actor_id, action, key) do update set input_hash = excluded.input_hash, started_ms = excluded.started_ms, status = null, headers = null, body = null",
             params![actor, action, key, input_hash, now_ms as i64],
         )
-        .map_err(|e| e.to_string())?;
-        conn.commit().map_err(|e| e.to_string())?;
+        .map_err(problem)?;
+        conn.commit().map_err(problem)?;
         Ok(Arrival::First)
     }
 
-    /// Keep the first call's answer for its retries.
-    pub fn answer(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer) -> Result<(), String> {
-        let headers = serde_json::to_string(&answer.headers).map_err(|e| e.to_string())?;
-        self.conn
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .execute(
+    /// Keep the first call's answer for its retries. A busy store is
+    /// offered the answer [`KEEP_TRIES`] times before this gives up: the
+    /// call has run, and an answer not kept leaves its key held as still
+    /// running until the call counts as unfinished.
+    pub fn answer(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer) -> Result<(), StoreProblem> {
+        let headers = serde_json::to_string(&answer.headers).map_err(|e| StoreProblem::Failed(e.to_string()))?;
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let kept = conn.execute(
                 "update answered_calls set status = ?4, headers = ?5, body = ?6 where actor_id = ?1 and action = ?2 and key = ?3",
                 params![actor, action, key, answer.status as i64, headers, answer.body],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(())
+            );
+            match kept {
+                Ok(_) => return Ok(()),
+                Err(error) if crate::sqlite_writes::is_busy(&error) && tries < KEEP_TRIES => continue,
+                Err(error) => return Err(problem(error)),
+            }
+        }
     }
 
     /// Forget answers older than the declared time.
-    pub fn sweep(&self, now_ms: u64) -> Result<usize, String> {
+    pub fn sweep(&self, now_ms: u64) -> Result<usize, StoreProblem> {
         let before = now_ms.saturating_sub(self.kept_ms) as i64;
         self.conn
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .execute("delete from answered_calls where started_ms < ?1", params![before])
-            .map_err(|e| e.to_string())
+            .map_err(problem)
     }
 }
 
@@ -180,6 +237,9 @@ pub enum RetryRefusal {
     KeyReused { action: String },
     /// The first call with the key still runs.
     StillRunning,
+    /// The store stayed busy for longer than the call waits. The call was
+    /// not run and nothing was kept, so it can be sent again as it is.
+    StoreBusy,
     /// The store could not be read or written.
     StoreFailed(String),
     /// The action answers a stream, which is sent as it is made and not
@@ -191,6 +251,22 @@ pub enum RetryRefusal {
 /// code and sentence, the same on both servers.
 pub const RETRY_KEY_ON_A_STREAM: (&str, &str) = ("retry_key_on_a_stream", "a call that answers a stream cannot be retried by key; send it without `Idempotency-Key`");
 
+/// The refusal of a keyed call that found the store busy for the whole of
+/// its wait: its code and sentence, the same on both servers.
+pub const STORE_BUSY: (&str, &str) = (
+    "store_busy",
+    "the store that keeps answers for retried calls is busy, so this call was not run; send it again with the same `Idempotency-Key`",
+);
+
+impl From<StoreProblem> for RetryRefusal {
+    fn from(problem: StoreProblem) -> Self {
+        match problem {
+            StoreProblem::Busy => Self::StoreBusy,
+            StoreProblem::Failed(problem) => Self::StoreFailed(problem),
+        }
+    }
+}
+
 impl RetryRefusal {
     /// The status the refusal is answered with.
     pub fn status(&self) -> u16 {
@@ -198,6 +274,7 @@ impl RetryRefusal {
             Self::NeedsSignIn { .. } | Self::InvalidKey | Self::KeyOnAStream => 400,
             Self::KeyReused { .. } => 422,
             Self::StillRunning => 409,
+            Self::StoreBusy => 503,
             Self::StoreFailed(_) => 500,
         }
     }
@@ -209,6 +286,7 @@ impl RetryRefusal {
             Self::InvalidKey => ("invalid_idempotency_key", "an `Idempotency-Key` is 1 to 255 visible ASCII characters".to_string()),
             Self::KeyReused { action } => ("idempotency_key_reused", format!("this `Idempotency-Key` was used for another input to `{action}`; send a new key for a new call")),
             Self::StillRunning => ("retry_in_progress", "the first call with this key is still running; retry once it has answered".to_string()),
+            Self::StoreBusy => (STORE_BUSY.0, STORE_BUSY.1.to_string()),
             Self::StoreFailed(problem) => ("store_failed", problem.clone()),
             Self::KeyOnAStream => (RETRY_KEY_ON_A_STREAM.0, RETRY_KEY_ON_A_STREAM.1.to_string()),
         };
@@ -224,7 +302,7 @@ impl AnsweredCalls {
     pub fn admit(&self, actor: Option<&str>, action: &str, raw_key: &[u8], content_type: &str, body: &[u8], now_ms: u64) -> Result<Admitted, RetryRefusal> {
         let Some(actor) = actor else { return Err(RetryRefusal::NeedsSignIn { action: action.to_string() }) };
         let Some(key) = checked_key(raw_key) else { return Err(RetryRefusal::InvalidKey) };
-        match self.arrive(actor, action, &key, &input_hash(content_type, body), now_ms).map_err(RetryRefusal::StoreFailed)? {
+        match self.arrive(actor, action, &key, &input_hash(content_type, body), now_ms).map_err(RetryRefusal::from)? {
             Arrival::First => Ok(Admitted::First(KeptCall { actor: actor.to_string(), action: action.to_string(), key })),
             Arrival::Answered(kept) => Ok(Admitted::Answered(kept)),
             Arrival::KeyReused => Err(RetryRefusal::KeyReused { action: action.to_string() }),
@@ -288,6 +366,29 @@ mod tests {
         assert_eq!(calls.sweep(UNFINISHED_AFTER_MS + 24 * 60 * 60 * 1000 + 1).unwrap(), 1);
     }
 
+    /// What `callers` calls, each on a connection of its own, found when
+    /// all arrived at once with the key `key_of` gives each: how many were
+    /// the first call, how many were told the first still runs, and what
+    /// failed.
+    fn arrived_at_once(path: &std::path::Path, callers: usize, key_of: impl Fn(usize) -> String + Sync) -> (usize, usize, Vec<String>) {
+        let barrier = std::sync::Barrier::new(callers);
+        let found: Vec<Result<Arrival, String>> = std::thread::scope(|scope| {
+            let arriving: Vec<_> = (0..callers)
+                .map(|caller| {
+                    let (barrier, key_of) = (&barrier, &key_of);
+                    scope.spawn(move || {
+                        let calls = AnsweredCalls::open(Some(path), 60_000);
+                        barrier.wait();
+                        calls.map_err(|error| format!("open: {error:?}"))?.arrive("ana", "move_card", &key_of(caller), "h1", 0).map_err(|error| format!("arrive: {error:?}"))
+                    })
+                })
+                .collect();
+            arriving.into_iter().map(|caller| caller.join().unwrap()).collect()
+        });
+        let count = |wanted: Arrival| found.iter().filter(|found| found.as_ref() == Ok(&wanted)).count();
+        (count(Arrival::First), count(Arrival::StillRunning), found.into_iter().filter_map(Result::err).collect())
+    }
+
     #[test]
     fn calls_from_separate_connections_with_one_key_run_once() {
         // A built server answers each request in its own process, each
@@ -295,24 +396,25 @@ mod tests {
         // at once must still be the first call exactly once.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("answered_calls.sqlite");
-        AnsweredCalls::open(Some(&path), 60_000).unwrap();
-        const CALLERS: usize = 8;
-        for round in 0..40 {
-            let barrier = std::sync::Arc::new(std::sync::Barrier::new(CALLERS));
-            let firsts: usize = (0..CALLERS)
-                .map(|_| {
-                    let (barrier, path) = (barrier.clone(), path.clone());
-                    std::thread::spawn(move || {
-                        let calls = AnsweredCalls::open(Some(&path), 60_000).unwrap();
-                        barrier.wait();
-                        calls.arrive("ana", "move_card", &format!("k{round}"), "h1", 0).unwrap() == Arrival::First
-                    })
-                })
-                .collect::<Vec<_>>()
-                .into_iter()
-                .map(|caller| usize::from(caller.join().unwrap()))
-                .sum();
-            assert_eq!(firsts, 1, "round {round}: {firsts} callers ran the action");
+        for (callers, rounds) in [(8, 12), (32, 3)] {
+            for round in 0..rounds {
+                let (firsts, still_running, failed) = arrived_at_once(&path, callers, |_| format!("k{callers}-{round}"));
+                assert_eq!(failed, Vec::<String>::new(), "round {round} of {callers} callers");
+                assert_eq!((firsts, still_running), (1, callers - 1), "round {round} of {callers} callers");
+            }
+        }
+    }
+
+    #[test]
+    fn calls_from_separate_connections_with_keys_of_their_own_all_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        for (callers, rounds) in [(8, 5), (32, 1)] {
+            for round in 0..rounds {
+                let (firsts, _, failed) = arrived_at_once(&path, callers, |caller| format!("k{callers}-{round}-{caller}"));
+                assert_eq!(failed, Vec::<String>::new(), "round {round} of {callers} callers");
+                assert_eq!(firsts, callers, "round {round} of {callers} callers");
+            }
         }
     }
 
@@ -324,5 +426,140 @@ mod tests {
         for kept in ["content-type", "location", "corvid-run"] {
             assert!(keeps_header(kept), "{kept}");
         }
+    }
+
+    const ARRIVE_IN_A_PROCESS: &str = "CORVID_TEST_ARRIVE_IN_A_PROCESS";
+
+    /// Run only by [`calls_from_separate_processes_with_one_key_run_once`],
+    /// in a process of its own: arrive once at the store, key and moment
+    /// it names, and say what was found.
+    #[test]
+    fn one_call_arrives_in_this_process() {
+        let Ok(asked) = std::env::var(ARRIVE_IN_A_PROCESS) else { return };
+        let mut asked = asked.lines();
+        let (path, key, at_ms) = (asked.next().unwrap(), asked.next().unwrap(), asked.next().unwrap().parse::<u128>().unwrap());
+        let calls = AnsweredCalls::open(Some(std::path::Path::new(path)), 60_000);
+        let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+        std::thread::sleep(std::time::Duration::from_millis(at_ms.saturating_sub(now_ms) as u64));
+        match calls.and_then(|calls| calls.arrive("ana", "move_card", key, "h1", 0)) {
+            Ok(arrival) => println!("\narrived: {arrival:?}"),
+            Err(problem) => println!("\narrived: failed: {problem:?}"),
+        }
+    }
+
+    #[test]
+    fn calls_from_separate_processes_with_one_key_run_once() {
+        // What a built server does: every request is a process, and two
+        // servers may share one data directory.
+        const CALLERS: usize = 6;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        AnsweredCalls::open(Some(&path), 60_000).unwrap();
+        let this_test_binary = std::env::current_exe().unwrap();
+        for round in 0..4 {
+            let at_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() + 400;
+            let callers: Vec<_> = (0..CALLERS)
+                .map(|_| {
+                    std::process::Command::new(&this_test_binary)
+                        .args(["--exact", "answered_calls::tests::one_call_arrives_in_this_process", "--nocapture", "--test-threads=1"])
+                        .env(ARRIVE_IN_A_PROCESS, format!("{}\nk{round}\n{at_ms}", path.display()))
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .unwrap()
+                })
+                .collect();
+            let found: Vec<String> = callers
+                .into_iter()
+                .map(|caller| {
+                    let said = String::from_utf8_lossy(&caller.wait_with_output().unwrap().stdout).into_owned();
+                    said.lines().find_map(|line| line.strip_prefix("arrived: ")).unwrap_or_else(|| panic!("a caller said nothing: {said}")).to_string()
+                })
+                .collect();
+            let count = |wanted: &str| found.iter().filter(|found| found.as_str() == wanted).count();
+            assert_eq!((count("First"), count("StillRunning")), (1, CALLERS - 1), "round {round}: {found:?}");
+        }
+    }
+
+    /// Another connection to the store at `path` that has begun writing
+    /// and has not finished: the store is busy until it is dropped.
+    fn writing(path: &std::path::Path) -> Connection {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch("begin immediate").unwrap();
+        conn
+    }
+
+    /// The store at `path` as it is once its wait has passed: it does not
+    /// wait at all.
+    fn waited_out(path: &std::path::Path) -> AnsweredCalls {
+        let calls = AnsweredCalls::open(Some(path), 60_000).unwrap();
+        calls.conn.lock().unwrap().busy_timeout(std::time::Duration::ZERO).unwrap();
+        calls
+    }
+
+    #[test]
+    fn a_store_busy_past_the_wait_refuses_the_call_and_does_not_run_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        let calls = waited_out(&path);
+        let admit = || calls.admit(Some("ana"), "move_card", b"k1", "application/json", b"{}", 0);
+        let busy = writing(&path);
+        let refused = admit().unwrap_err();
+        assert_eq!(refused, RetryRefusal::StoreBusy);
+        assert_eq!(refused.status(), 503);
+        assert_eq!(refused.body()["error"], "store_busy");
+        let detail = refused.body()["detail"].as_str().unwrap().to_string();
+        assert!(detail.contains("was not run") && detail.contains("same `Idempotency-Key`"), "{detail}");
+        assert!(!detail.contains("database is locked"), "{detail}");
+        drop(busy);
+        // Nothing was kept of the refused call: sent again, it is the first.
+        assert!(matches!(admit(), Ok(Admitted::First(_))), "the refused call left its key held");
+        assert_eq!(admit(), Err(RetryRefusal::StillRunning));
+    }
+
+    #[test]
+    fn every_step_at_a_busy_store_says_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        let calls = waited_out(&path);
+        let _busy = writing(&path);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0), Err(StoreProblem::Busy));
+        assert_eq!(calls.sweep(0), Err(StoreProblem::Busy));
+        assert!(StoreProblem::Busy.to_string().contains("busy"), "{}", StoreProblem::Busy);
+        assert_eq!(RetryRefusal::from(StoreProblem::Failed("disk full".into())), RetryRefusal::StoreFailed("disk full".into()));
+    }
+
+    #[test]
+    fn an_answer_is_kept_once_the_store_is_free_again() {
+        thread_local! {
+            static BUSY: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
+        }
+        /// What the store does when its wait for the other writer has
+        /// passed, here at once: the other writer finishes just after.
+        fn the_wait_passes_and_the_writer_finishes(_waits: i32) -> bool {
+            BUSY.with(|busy| busy.borrow_mut().take());
+            false
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        let calls = AnsweredCalls::open(Some(&path), 60_000).unwrap();
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
+        BUSY.with(|busy| *busy.borrow_mut() = Some(writing(&path)));
+        calls.conn.lock().unwrap().busy_handler(Some(the_wait_passes_and_the_writer_finishes)).unwrap();
+        calls.answer("ana", "move_card", "k1", &answer("\"moved\"")).unwrap();
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 1).unwrap(), Arrival::Answered(answer("\"moved\"")));
+    }
+
+    #[test]
+    fn an_answer_the_store_never_frees_for_is_reported_as_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("answered_calls.sqlite");
+        let calls = AnsweredCalls::open(Some(&path), 60_000).unwrap();
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 0).unwrap(), Arrival::First);
+        calls.conn.lock().unwrap().busy_timeout(std::time::Duration::ZERO).unwrap();
+        let busy = writing(&path);
+        assert_eq!(calls.answer("ana", "move_card", "k1", &answer("\"moved\"")), Err(StoreProblem::Busy));
+        drop(busy);
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", 1).unwrap(), Arrival::StillRunning, "the key is still held by the call that ran");
     }
 }
