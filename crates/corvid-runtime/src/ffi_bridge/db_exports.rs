@@ -1,8 +1,8 @@
-//! `std:db`'s calls from native code: `db_open`, `db_query` and
-//! `db_execute`.
+//! `std:db`'s calls from native code: `db_open`, `db_query`,
+//! `db_query_rows` and `db_execute`.
 //!
 //! Each runs the interpreter's own function (`Runtime::db_open_tool`,
-//! `db_query_tool`, `db_execute_tool`), so confinement to `[io] root`,
+//! `db_query_tool`, `db_query_rows_tool`, `db_execute_tool`), so confinement to `[io] root`,
 //! parameter binding, the trace records and replay's quarantine are one
 //! implementation. A connection travels as a native handle object
 //! ([`super::db_handle_object`]), never as JSON, so no answer and no
@@ -23,7 +23,7 @@ use crate::native_layout::RESULT_TAG_OK;
 /// `db_query_rows` is not among them: it answers `JsonValue`, which has
 /// no native form yet, and `corvid build` refuses it by name.
 pub fn is_native_db_tool(name: &str) -> bool {
-    matches!(name, "db_open" | "db_query" | "db_execute")
+    matches!(name, "db_open" | "db_query" | "db_query_rows" | "db_execute")
 }
 
 /// A `std:db` call from native code, with the contract of
@@ -89,6 +89,8 @@ pub unsafe extern "C" fn corvid_db_call(
             Some(connection) => {
                 let reply = if call_name == "db_query" {
                     call_runtime.db_query_tool(&connection, text(0), params).await
+                } else if call_name == "db_query_rows" {
+                    call_runtime.db_query_rows_tool(&connection, text(0), params).await
                 } else {
                     call_runtime.db_execute_tool(&connection, text(0), params).await
                 };

@@ -1391,13 +1391,14 @@ pub(super) fn lower_expr(
             )
         }
         // std:db — `==` and `!=` on two handles ask the runtime whether they
-        // hold one connection, as the interpreter compares them.
+        // hold one connection, and on two JSON values whether their JSON is
+        // equal, as the interpreter compares each.
         IrExprKind::BinOp { op, left, right }
-            if matches!(op, BinaryOp::Eq | BinaryOp::NotEq) && left.ty == Type::DbHandle =>
+            if matches!(op, BinaryOp::Eq | BinaryOp::NotEq) && matches!(left.ty, Type::DbHandle | Type::JsonValue) =>
         {
             scalar_call::lower_scalar_binop(
                 builder,
-                runtime.db_handle_eq,
+                if left.ty == Type::DbHandle { runtime.db_handle_eq } else { runtime.json_value_eq },
                 crate::text_scalar::ScalarBinary { operation: (), swapped: false, reading: crate::text_scalar::BinaryReading::Equality },
                 *op, left, right, current_return_ty, env, func_ids_by_def, module, runtime,
             )

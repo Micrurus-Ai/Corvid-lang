@@ -215,6 +215,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Runtime-provided `corvid_typeinfo_DbHandle` (std:db in a built
     /// program).
     pub db_handle_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_JsonValue` (std:json's reads and
+    /// `db_query_rows` in a built program).
+    pub json_value_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Stream` (native streamed prompts NS-2).
     pub stream_typeinfo: cranelift_module::DataId,
     /// `corvid_prompt_stream_open`: opens a `Stream<String>` prompt's answer.
@@ -306,6 +309,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_db_handle_eq(a, b) -> 1 | 0`: `==` on two database handles,
     /// whether they hold one connection.
     pub db_handle_eq: FuncId,
+    /// `corvid_json_value_eq(a, b) -> 1 | 0`: `==` on two JSON values,
+    /// whether their JSON is equal.
+    pub json_value_eq: FuncId,
     /// `corvid_int_to_string`, `corvid_float_to_string`,
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,

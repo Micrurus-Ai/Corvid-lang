@@ -333,3 +333,50 @@ mod tests {
         assert!(second.contains("\"version\":2"));
     }
 }
+
+/// The names of std:json's reading tools: `json_parse` and the six
+/// `json_get_*` accessors. Each is a pure function of its arguments.
+pub fn is_read_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "json_parse" | "json_get_int" | "json_get_float" | "json_get_string" | "json_get_bool" | "json_get_object" | "json_get_array"
+    )
+}
+
+/// A reading tool's answer, in its public JSON form (`{"ok": ...}` or
+/// `{"err": ...}`), from its arguments in theirs: a `JsonValue` argument
+/// is the JSON itself. `None` when `name` is not a reading tool.
+///
+/// A built program answers these here, by the functions above that the
+/// interpreter's tools call, and records nothing, as the interpreter
+/// records nothing for them: they are pure, so a trace and a replay
+/// have nothing to hold. `Err` is a fault in the caller, never the
+/// tool's own `Err` answer: arguments that are not the declared types.
+pub fn dispatch_read(name: &str, args: &[JsonValue]) -> Option<Result<JsonValue, String>> {
+    use serde_json::json;
+    if !is_read_tool(name) {
+        return None;
+    }
+    let text = |index: usize| -> Result<&str, String> {
+        args.get(index).and_then(JsonValue::as_str).ok_or_else(|| format!("`{name}`'s argument {index} is not text"))
+    };
+    let answer = |result: Result<JsonValue, String>| match result {
+        Ok(value) => json!({ "ok": value }),
+        Err(message) => json!({ "err": message }),
+    };
+    Some((|| {
+        if name == "json_parse" {
+            return Ok(answer(parse(text(0)?).map(|value| (*value).clone())));
+        }
+        let value = args.first().ok_or_else(|| format!("`{name}` was given no value"))?;
+        let field = text(1)?;
+        Ok(answer(match name {
+            "json_get_int" => get_int(value, field).map(JsonValue::from),
+            "json_get_float" => get_float(value, field).map(JsonValue::from),
+            "json_get_string" => get_string(value, field).map(JsonValue::from),
+            "json_get_bool" => get_bool(value, field).map(JsonValue::from),
+            "json_get_object" => get_object(value, field).map(|value| (*value).clone()),
+            _ => get_array(value, field).map(|items| JsonValue::Array(items.iter().map(|item| (**item).clone()).collect())),
+        }))
+    })())
+}

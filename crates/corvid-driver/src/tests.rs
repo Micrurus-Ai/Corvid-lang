@@ -1995,12 +1995,8 @@ agent load(id: String) -> String:
                 "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
             (
-                "import \"std:db\" use db_open, db_query_rows\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> match db_query_rows(handle, \"select 1\", []):\n            Ok(rows) -> \"read\"\n            Err(reason) -> reason\n        Err(reason) -> reason\n",
-                "program calls `db_query_rows` from std:db, which runs on the interpreter only - `corvid run` and `corvid serve` run it; in a built program, a declared `table` reads and writes SQLite and PostgreSQL natively",
-            ),
-            (
-                "import \"std:json\" use json_parse\n\nagent main() -> String:\n    return match json_parse(\"{}\"):\n        Ok(value) -> \"parsed\"\n        Err(reason) -> reason\n",
-                "program calls `json_parse` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively",
+                "import \"std:json\" use json_object_new, json_object_finish\n\nagent main() -> String:\n    builder = json_object_new()\n    return json_object_finish(builder)\n",
+                "program calls `json_object_new` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds",
             ),
         ];
         let mut wrong = Vec::new();
@@ -2033,7 +2029,7 @@ agent load(id: String) -> String:
         // The modules a build refuses today; a module that becomes native
         // leaves this list on purpose.
         refused.dedup();
-        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:rag"]);
+        assert_eq!(refused, ["std:browser", "std:cache", "std:json", "std:rag"]);
     }
 
     /// A standard tool's refusal is placed at its call, in its agent.
