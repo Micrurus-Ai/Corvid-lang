@@ -109,3 +109,33 @@ fn a_key_to_a_server_that_keeps_no_answers_is_refused() {
     let (status, _, plain) = post(port, "/actions/move_card", json!({"card": 3, "to": "Done"}), &ana);
     assert_eq!(status, 200, "without a key the call runs as before: {plain}");
 }
+
+#[test]
+fn a_keyed_call_to_a_busy_store_is_not_run_and_can_be_sent_again() {
+    let (dir, ana) = project(&format!("{PROGRAM}\n{DECLARED}"));
+    let (_served, port) = start(dir.path());
+    let keyed = with(&ana, ("Idempotency-Key", "move-5-done"));
+    let move_5 = json!({"card": 5, "to": "Done"});
+
+    // Another process writes the store of kept answers for longer than a
+    // call waits for it (five seconds).
+    let other = rusqlite::Connection::open(dir.path().join("state").join("answered_calls.sqlite")).expect("the store is in the data directory");
+    other.execute_batch("begin immediate").expect("the other process begins writing");
+    let (status, _, busy) = post(port, "/actions/move_card", move_5.clone(), &keyed);
+    assert_eq!((status, busy["error"].as_str()), (503, Some("store_busy")), "{busy}");
+    assert_eq!(
+        busy["detail"],
+        "the store that keeps answers for retried calls is busy, so this call was not run; send it again with the same `Idempotency-Key`"
+    );
+    assert_eq!(history(port, &ana), 0, "the action did not run");
+
+    // The other process finishes: the same call, sent again with the same
+    // key, is the first and runs once.
+    drop(other);
+    let (status, _, first) = post(port, "/actions/move_card", move_5.clone(), &keyed);
+    assert_eq!((status, &first), (200, &json!("moved 5 to Done")));
+    let (status, replay_headers, again) = post(port, "/actions/move_card", move_5, &keyed);
+    assert_eq!((status, &again), (200, &first));
+    assert!(replay_headers.iter().any(|(name, value)| name == "idempotent-replayed" && value == "true"), "{replay_headers:?}");
+    assert_eq!(history(port, &ana), 1, "the action ran once");
+}

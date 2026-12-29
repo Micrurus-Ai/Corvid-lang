@@ -81,7 +81,7 @@ impl HeldRequestStore {
     pub fn hold_with_record(&self, approval_id: &str, agent: &str, arguments: Vec<serde_json::Value>, record_key: Option<&str>) -> Result<(), String> {
         let kept: Vec<String> = arguments.iter().filter_map(kept_name).map(str::to_string).collect();
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(|error| error.to_string())?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(|error| error.to_string())?;
         let replaced = names_of(&tx, approval_id)?;
         let replaced_record = record_key_of(&tx, approval_id)?;
         tx.execute(
@@ -152,7 +152,7 @@ impl HeldRequestStore {
     /// them too.
     pub fn carry(&self, approval_id: &str, next_id: &str) -> Result<(), String> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(|error| error.to_string())?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(|error| error.to_string())?;
         let copied = tx
             .execute(
                 "insert or replace into held_requests (approval_id, agent, args_json, last_handler_error, created_ms, record_key)
@@ -207,7 +207,7 @@ impl HeldRequestStore {
     /// approval of the same request already waiting, never needs its own.
     pub fn drop_record(&self, key: &str) -> Result<(), String> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(|error| error.to_string())?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(|error| error.to_string())?;
         drop_unnamed_record(&tx, key)?;
         tx.commit().map_err(|error| error.to_string())
     }
@@ -311,7 +311,7 @@ fn no_longer_named(tx: &Transaction<'_>, names: Vec<String>) -> Result<Vec<Strin
 /// Delete `approval_id`'s held request and its names for kept files, and
 /// give the kept files no held request names now.
 fn drop_request(conn: &mut Connection, approval_id: &str) -> Result<Vec<String>, String> {
-    let tx = conn.transaction().map_err(|error| error.to_string())?;
+    let tx = crate::sqlite_writes::begin(conn).map_err(|error| error.to_string())?;
     let names = names_of(&tx, approval_id)?;
     let record = record_key_of(&tx, approval_id)?;
     tx.execute("delete from held_requests where approval_id = ?1", params![approval_id]).map_err(|error| error.to_string())?;

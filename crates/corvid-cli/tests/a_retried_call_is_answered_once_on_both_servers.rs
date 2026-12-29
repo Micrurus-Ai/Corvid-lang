@@ -144,6 +144,17 @@ fn the_streamed_calls(port: u16, ana: &[(String, String)]) -> (Vec<Answered>, us
     (keyed_calls, runs, call(port, "count", json!({"from": 1}), ana))
 }
 
+/// A keyed call sent while another process writes the store of kept
+/// answers for longer than a call waits for it (five seconds): what it was
+/// answered, and how many of the person's calls have run by then. Sent
+/// after the store exists.
+fn the_call_to_a_busy_store(port: u16, data: &Path, ana: &[(String, String)]) -> (Answered, usize) {
+    let other = rusqlite::Connection::open(data.join("answered_calls.sqlite")).expect("the store is in the data directory");
+    other.execute_batch("begin immediate").expect("the other process begins writing");
+    let answered = call(port, "move_card", json!({"card": 9, "to": "Done"}), &keyed(ana, "move-9-done"));
+    (answered, history(port, ana))
+}
+
 #[test]
 fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -156,11 +167,13 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     let from_serve = the_calls(served.1, &serve_ana, &serve_bo);
     let serve_runs = (history(served.1, &serve_ana), history(served.1, &serve_bo));
     let serve_streamed = the_streamed_calls(served.1, &serve_ana);
+    let serve_busy = the_call_to_a_busy_store(served.1, &serve_data, &serve_ana);
     drop(served);
     let server = built(dir.path(), &built_data);
     let from_built = the_calls(server.1, &built_ana, &built_bo);
     let built_runs = (history(server.1, &built_ana), history(server.1, &built_bo));
     let built_streamed = the_streamed_calls(server.1, &built_ana);
+    let built_busy = the_call_to_a_busy_store(server.1, &built_data, &built_ana);
 
     let codes: Vec<(u16, bool, Option<&str>)> = from_serve.iter().map(|answer| (answer.status, answer.replayed, answer.body["error"].as_str())).collect();
     assert_eq!(
@@ -197,6 +210,18 @@ fn both_servers_answer_a_retried_call_once_and_refuse_misuse_alike() {
     assert_eq!((unkeyed.status, unkeyed.media_type.as_deref()), (200, Some("text/event-stream")), "without a key the stream is sent: {unkeyed:?}");
     assert_eq!((&built_streamed.0, built_streamed.1), (&serve_streamed.0, serve_streamed.1), "the built server refuses as corvid serve does");
     assert_eq!((built_streamed.2.status, &built_streamed.2.media_type), (unkeyed.status, &unkeyed.media_type), "and streams the unkeyed call alike");
+
+    // A keyed call that finds the store busy for the whole of its wait is
+    // told so and is not run, so its caller can send it again: the store
+    // is not broken, and nothing of the call was kept.
+    let busy = Answered {
+        status: 503,
+        replayed: false,
+        media_type: Some("application/json".into()),
+        body: json!({"error": "store_busy", "detail": "the store that keeps answers for retried calls is busy, so this call was not run; send it again with the same `Idempotency-Key`"}),
+    };
+    assert_eq!(serve_busy, (busy, serve_runs.0 + 1), "corvid serve ran nothing more than ana's two calls and her one unkeyed stream");
+    assert_eq!(built_busy, serve_busy, "the built server refuses as corvid serve does, and runs nothing");
 
     // Kept in the data directory, so a retry after a restart is still
     // answered once.

@@ -544,7 +544,7 @@ impl ActivityStore {
             return Err(RuntimeError::Other(format!("no activity entry `{id}`")));
         };
         let mut conn = self.lock()?;
-        let transaction = conn.transaction().map_err(store_error)?;
+        let transaction = crate::sqlite_writes::begin(&mut conn).map_err(store_error)?;
         let earlier: Option<String> = transaction
             .query_row("select cost from action_activity where seq = ?1", params![seq], |row| row.get(0))
             .optional()
@@ -639,7 +639,7 @@ impl ActivityStore {
     /// left pending.
     pub fn end_confirmations_under(&self, delegation: &str) -> Result<Vec<WaitingConfirmation>, RuntimeError> {
         let mut conn = self.lock()?;
-        let transaction = conn.transaction().map_err(store_error)?;
+        let transaction = crate::sqlite_writes::begin(&mut conn).map_err(store_error)?;
         let ended = {
             let mut select = transaction
                 .prepare(&format!("select {WAITING_COLUMNS} from waiting_confirmation where delegation = ?1"))

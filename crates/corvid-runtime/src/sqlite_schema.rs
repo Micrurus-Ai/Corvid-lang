@@ -10,28 +10,20 @@
 
 use rusqlite::{params, Connection};
 
-/// How long an opener waits for another to finish making the store.
-pub const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
 /// Make and bring up to date the store on `conn` with `make`, one opener at
-/// a time: in an immediate transaction, committed when `make` succeeds and
-/// rolled back when it fails.
+/// a time: in a transaction that takes its turn to write before it looks
+/// (`crate::sqlite_writes::begin_on`), committed when `make` succeeds and
+/// rolled back when it fails. The connection waits its turn from here on
+/// (`crate::sqlite_writes::wait_for_turn`).
 pub fn prepare<T>(
     conn: &Connection,
     make: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<T> {
-    conn.busy_timeout(BUSY_TIMEOUT)?;
-    conn.execute_batch("begin immediate")?;
-    match make(conn) {
-        Ok(made) => {
-            conn.execute_batch("commit")?;
-            Ok(made)
-        }
-        Err(error) => {
-            let _ = conn.execute_batch("rollback");
-            Err(error)
-        }
-    }
+    crate::sqlite_writes::wait_for_turn(conn)?;
+    let making = crate::sqlite_writes::begin_on(conn)?;
+    let made = make(&making)?;
+    making.commit()?;
+    Ok(made)
 }
 
 /// Whether `table` has `column`.
