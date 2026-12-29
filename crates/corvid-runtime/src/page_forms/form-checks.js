@@ -10,6 +10,7 @@
 const RULE = "data-corvid-refused";
 const UNREADABLE = "data-corvid-unreadable";
 const READABLE = "data-corvid-readable";
+const WHOLE = "data-corvid-pattern";
 const CHECKED = `[${RULE}],[${UNREADABLE}]`;
 
 // Whether `text` is the whole of what `pattern` matches, as a browser reads
@@ -25,12 +26,24 @@ function matchesWhole(pattern, text) {
     return true;
 }
 
+// A box of several lines has no `pattern` in HTML, so the pattern its
+// rule gives the whole of its text (its length, and that it is not blank)
+// comes in `data-corvid-pattern` and is checked here, as a browser checks
+// a `pattern`: only when the box holds something. The text is measured as
+// it is sent, each line end as the two characters a form sends for it,
+// which is how the server counts it.
+function brokenByItsWholeText(control) {
+    const whole = control.getAttribute(WHOLE);
+    if (whole === null || control.value === "") return false;
+    return !matchesWhole(whole, control.value.replace(/\r\n|\r|\n/g, "\r\n"));
+}
+
 // What the server would say for what `control` holds now, or "" when the
 // browser does not refuse it.
 function said(control) {
     const validity = control.validity;
-    if (validity.valid) return "";
     const rule = control.getAttribute(RULE);
+    if (validity.valid) return brokenByItsWholeText(control) ? rule ?? "" : "";
     const unreadable = control.getAttribute(UNREADABLE);
     // Letters in a number, or a number with a fraction where a whole one goes.
     if (validity.badInput || validity.stepMismatch || validity.typeMismatch) return unreadable ?? "";

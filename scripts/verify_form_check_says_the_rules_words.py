@@ -48,6 +48,9 @@ TYPED = [
     ("seats", ""),
     ("name", "A"),
     ("code", ""),
+    # Longer than the rule allows: the browser holds a length too.
+    ("code", "ABCDEFGHI"),
+    ("note", "x" * 81),
     ("day", ""),
     ("age", "151"),
     ("price", "1.555"),
@@ -144,15 +147,15 @@ def check(browser, url, server):
     assert sent.value.status == 200, f"{server}: the corrected form is accepted, got {sent.value.status}"
     expect(page.get_by_text("Ada")).to_be_visible()
 
-    # A form the browser lets through (text longer than the server allows)
+    # A form the browser lets through (a day the program's own rule refuses)
     # comes back refused, and says the same sentences from there.
     page.goto(url + "/form")
     fill_good(page)
-    page.locator('form[action="/orders"] [name="code"]').fill("ABCDEFGHIJ")
+    page.locator('form[action="/orders"] [name="day"]').fill("2027-03-14")
     with page.expect_navigation() as sent:
         page.locator('form[action="/orders"] button[type="submit"]').click()
-    assert sent.value.status == 400, f"{server}: the long code is refused, got {sent.value.status}"
-    expect(page.locator('[name="code"]')).to_have_value("ABCDEFGHIJ")
+    assert sent.value.status == 400, f"{server}: the other day is refused, got {sent.value.status}"
+    expect(page.locator('[name="day"]')).to_have_value("2027-03-14")
     seats = page.locator('[name="seats"]')
     seats.fill("")
     seats.press_sequentially("100")

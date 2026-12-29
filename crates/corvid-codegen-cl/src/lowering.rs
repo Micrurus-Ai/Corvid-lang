@@ -402,6 +402,17 @@ pub(crate) fn lower_file(
         let &func_id = func_ids_by_def
             .get(&agent.id)
             .expect("declared in pass 1");
+        // A local some path reads before anything writes it would read as
+        // zero in Cranelift, in silence; refuse to build instead.
+        if let Some(read) = crate::dataflow::unwritten_read(agent) {
+            return Err(CodegenError::internal(
+                format!(
+                    "`{}` in `{}` is read on a path where nothing gave it a value; the checker should have refused this, so it is a fault in Corvid, not in your program",
+                    read.name, agent.name
+                ),
+                read.span,
+            ));
+        }
         let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
         let effect_info = crate::scope_reduce::analyze_effects(&transformed);
         let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);

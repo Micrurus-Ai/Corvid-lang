@@ -301,6 +301,27 @@ route pick what is actually cheapest.
 3. **`image_tokens:` on a model declaration,** after the grammar proposal's
    wait.
 
+### Slice 2 as built (2026-12-29)
+
+- The pricer reads the ceiling, not the prompt. A call records how many
+  images it sends (`ModelCall::images`), and the bound adds each image at
+  the ceiling of each model the call can reach (`Pricing::image_tokens`),
+  since a `route` can reach models with different ceilings.
+- One reading of a declared model's ceiling,
+  `corvid_ast::declared_image_token_ceiling`, which the runtime's routing
+  and the contract's prices both call. A served contract takes its
+  runtime's own `image_token_ceiling`, so a deployment's catalog is
+  followed too.
+- The template's `{photo}` counts as `[image]`, the text both engines
+  write there (`prompt_template::IMAGE_IN_TEXT`). Before, an image
+  argument also made the text unbounded.
+- A free model needs no ceiling: its images cost nothing.
+- Every call of a prompt is counted as sending its images, the later
+  stages of an adversarial check included. Those stages send text only,
+  so this can only over-count, which keeps the bound sound; counting
+  them exactly needs the stage prompts' own parameters, filed with no
+  urgency since the bound stays an upper bound.
+
 Out of scope: the image paths that native code still refuses (item 402).
 Each takes its count from the same function as it is built.
 

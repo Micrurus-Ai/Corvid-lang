@@ -410,9 +410,10 @@ fn kind(ty: &Type, types: &Types<'_>) -> Result<Kind, String> {
 /// The label is the field's name as a person reads it (`due_date` is
 /// "Due date"). A rule declared on the field reaches the control where
 /// the browser's check is exactly the server's: text that must not be
-/// empty is `required` with its least length, a rule of the program's
-/// own that refuses empty text is `required`, and an `Int`'s range is
-/// its `min` and `max`. A `Decimal`'s range is not drawn: its control is
+/// empty is `required` with its least length, text held to a length or
+/// to not being blank carries the pattern that says so ([`text_pattern`]),
+/// a rule of the program's own that refuses empty text is `required`,
+/// and an `Int`'s range is its `min` and `max`. A `Decimal`'s range is not drawn: its control is
 /// exact text, which HTML's `min` and `max` do not apply to, so the
 /// browser checks the shape of what is typed and the server the range.
 /// A `Decimal`'s places are part of that shape, so `at_most_places(n)`
@@ -439,25 +440,23 @@ fn control(
     let kind = kind(ty.ruled(), types)?;
     let name = escape(field);
     write!(html, "<label>{}", escape(&label.map(str::to_owned).unwrap_or_else(|| readable_label(field)))).unwrap();
-    // No `maxlength`: a browser counts UTF-16 units where Corvid counts
-    // characters, so it would refuse text the server accepts.
-    // Text that must not be blank is held by the browser too: a field's
-    // `pattern` must be the whole of what is typed, so the one pattern is
-    // wrapped. A box of several lines has no `pattern`, which HTML defines
-    // on a one-line field only; the server's check is the one that decides
-    // either way.
-    let (text_rule, one_line_pattern) = match rule {
-        Some(rule) if rule.refuses_blank() => (
-            format!("{required} minlength=\"{}\"", rule.length_bounds().map_or(1, |(min, _)| min.max(1))),
-            format!(" pattern=\"[\\s\\S]*{}[\\s\\S]*\"", corvid_ast::NOT_BLANK_PATTERN),
-        ),
-        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => (format!("{required} minlength=\"{min}\""), String::new()),
+    // Text that must not be empty is `required`, with its least length.
+    let text_rule = match rule {
+        Some(rule) if rule.refuses_blank() => format!("{required} minlength=\"{}\"", rule.length_bounds().map_or(1, |(min, _)| min.max(1))),
+        Some(corvid_ast::Refinement::LenBetween { min, .. }) if *min >= 1 => format!("{required} minlength=\"{min}\""),
         // A rule of the program's own that refuses empty text, as the
         // compiler found by running it: the browser refuses that text too.
         // Nothing else the rule refuses is checked here.
-        Some(rule) if rule.refuses_empty_text() => (required.to_string(), String::new()),
-        _ => (String::new(), String::new()),
+        Some(rule) if rule.refuses_empty_text() => required.to_string(),
+        _ => String::new(),
     };
+    // The rule's lengths, and that the text is not blank, are held by the
+    // browser too, by the pattern the whole of the text must match
+    // ([`text_pattern`]). A one-line field carries it as its `pattern`. A
+    // box of several lines has no `pattern` in HTML, so it carries it for
+    // the page script to check (`form-checks.js`); with no script the
+    // server's check, which decides either way, is the one there is.
+    let whole_text = rule.and_then(text_pattern);
     // An `Int`'s range, for the number control an `Int` is drawn as. A
     // range of decimals is another form of rule and is never read here.
     let number_rule = match rule {
@@ -483,20 +482,24 @@ fn control(
     // What the form's own check says before anything is sent: the
     // sentence the server's refusal says for the same text.
     let browser_checks_rule = match kind {
-        Kind::Text => !text_rule.is_empty(),
+        Kind::Text => !text_rule.is_empty() || whole_text.is_some(),
         Kind::Int => !number_rule.is_empty(),
         Kind::Decimal => rule.and_then(corvid_ast::Refinement::decimal_places).is_some(),
         _ => false,
     };
-    let said = said_before_sending(&kind, ty, rule.filter(|_| browser_checks_rule), optional, types);
+    let said = said_before_sending(&kind, ty, rule, browser_checks_rule, optional, types);
     let marks = format!("{marks}{said}");
     match kind {
         Kind::Text if long => {
             // The line end after the tag is dropped by a browser; without
             // it, text that itself starts with one would lose it.
-            write!(html, "<textarea rows=\"1\" {GROWS}{text_rule}{marks} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
+            let checked_by_script = whole_text.map(|pattern| format!(" {WHOLE_TEXT}=\"{}\"", escape(&pattern))).unwrap_or_default();
+            write!(html, "<textarea rows=\"1\" {GROWS}{text_rule}{checked_by_script}{marks} name=\"{name}\">\n{}</textarea>", escape(held.unwrap_or_default())).unwrap()
         }
-        Kind::Text => write!(html, "<input{text_rule}{one_line_pattern}{marks} name=\"{name}\"{value}>").unwrap(),
+        Kind::Text => {
+            let one_line_pattern = whole_text.map(|pattern| format!(" pattern=\"{}\"", escape(&pattern))).unwrap_or_default();
+            write!(html, "<input{text_rule}{one_line_pattern}{marks} name=\"{name}\"{value}>").unwrap()
+        }
         Kind::Int => write!(html, "<input{required} type=\"number\" step=\"1\"{number_rule}{marks} name=\"{name}\"{value}>").unwrap(),
         Kind::Float => write!(html, "<input{required} type=\"number\" step=\"any\"{marks} name=\"{name}\"{value}>").unwrap(),
         Kind::Truth => choice(html, &name, &["true".to_string(), "false".to_string()], held, &marks, optional),
@@ -521,9 +524,41 @@ fn control(
     Ok(())
 }
 
+/// The pattern the whole of a text field's value matches exactly when the
+/// built-in `rule` on the field accepts it: its length, from the rule's
+/// own bounds, and that it is not blank. `None` for a rule that says
+/// neither (a rule of the program's own).
+///
+/// A browser reads a `pattern` one character at a time as the server
+/// counts them (`Refinement::admits_text` counts `char`s; a pattern is
+/// read with the `v` or `u` flag, under which `[\s\S]` is one code point),
+/// so an emoji is one character to both. HTML's `maxlength` is not
+/// written: it counts UTF-16 units, two for an emoji, so set to the
+/// rule's longest length it would refuse text the server accepts, and it
+/// cuts a paste short without a word. The pattern refuses the whole text
+/// and says the rule's sentence.
+fn text_pattern(rule: &corvid_ast::Refinement) -> Option<String> {
+    const ANY: &str = "[\\s\\S]";
+    let not_blank = format!("{ANY}*{}{ANY}*", corvid_ast::NOT_BLANK_PATTERN);
+    match (rule.length_bounds(), rule.refuses_blank()) {
+        (Some((min, max)), false) => Some(format!("{ANY}{{{min},{max}}}")),
+        // Both hold: the length is looked ahead for, over the whole text.
+        (Some((min, max)), true) => Some(format!("(?={ANY}{{{min},{max}}}$){not_blank}")),
+        (None, true) => Some(not_blank),
+        (None, false) => None,
+    }
+}
+
+/// The mark on a box of several lines holding the pattern the whole of
+/// its text must match ([`text_pattern`]), which a one-line field carries
+/// as its `pattern`. The page script checks it as a browser checks a
+/// `pattern`.
+pub const WHOLE_TEXT: &str = "data-corvid-pattern";
+
 /// The mark on a control holding the sentence its field's rule is refused
 /// with, when the browser checks that rule too (`min`, `max`, `minlength`,
-/// `required` or `pattern` drawn from it).
+/// `required` or `pattern` drawn from it, or the pattern the page script
+/// checks on a box of several lines).
 pub const RULE_SAID: &str = "data-corvid-refused";
 
 /// The mark on a control holding the sentence for text that is not a value
@@ -544,13 +579,16 @@ pub const READABLE_PATTERN: &str = "data-corvid-readable";
 /// fits why the browser refused, by `setCustomValidity`. The browser's own
 /// checks stay, so with no script the form still refuses the same text.
 ///
-/// `rule` is the field's rule when the browser checks it, and `None`
-/// otherwise: a rule the browser does not check is never said before
-/// sending. A text control has no unreadable text; any other has, and a
-/// blank one that must be filled is told what the server tells it.
-fn said_before_sending(kind: &Kind, ty: &Type, rule: Option<&corvid_ast::Refinement>, optional: bool, types: &Types<'_>) -> String {
+/// `held_to` is the field's rule. Its sentence is carried only when
+/// `browser_checks_rule`: a rule the browser does not check is never said
+/// before sending. A text control has no unreadable text; any other has,
+/// and a blank one that must be filled is told what the server tells it.
+/// That sentence is the server's for the field under its rule too: an
+/// amount it shows is one the rule accepts (`Why::in_a_place_held_to`).
+fn said_before_sending(kind: &Kind, ty: &Type, held_to: Option<&corvid_ast::Refinement>, browser_checks_rule: bool, optional: bool, types: &Types<'_>) -> String {
     use corvid_ast::Measured;
     use corvid_public_json::refusal_words::{Kind as Written, Why};
+    let rule = held_to.filter(|_| browser_checks_rule);
     let mut said = String::new();
     let measured = if matches!(kind, Kind::Text) { Measured::Characters } else { Measured::Number };
     if let Some(rule) = rule {
@@ -564,7 +602,7 @@ fn said_before_sending(kind: &Kind, ty: &Type, rule: Option<&corvid_ast::Refinem
         Kind::Truth | Kind::Choice(_) | Kind::Instant => !optional,
     };
     if let Some(written) = Written::of(ty, types).filter(|_| can_be_unreadable) {
-        write!(said, " {UNREADABLE_SAID}=\"{}\"", escape(&Why::NotA(written).message())).unwrap();
+        write!(said, " {UNREADABLE_SAID}=\"{}\"", escape(&Why::NotA(written).in_a_place_held_to(held_to).message())).unwrap();
     }
     if let (Kind::Decimal, Some(_)) = (kind, rule) {
         write!(said, " {READABLE_PATTERN}=\"{}\"", escape(&decimal_pattern(None))).unwrap();
@@ -732,6 +770,55 @@ mod tests {
         assert_eq!(described_field("day", &plain, &json!("x"), &types).unwrap()["refused"], "This value is not accepted.");
     }
 
+    /// Readiness item 873: a text rule's length reaches the browser, from
+    /// the bounds the server checks. A one-line field carries it as its
+    /// `pattern`, a box of several lines for the page script, and neither
+    /// carries `maxlength`, which counts an emoji as two.
+    #[test]
+    fn a_text_rules_length_reaches_the_control() {
+        let types = Types::new();
+        let drawn = |ty: Type, rule: Refinement| {
+            let declared = field("it", ty, Some(rule));
+            let mut html = String::new();
+            control(&mut html, &FormField::from(&declared), None, None, &types).unwrap();
+            html
+        };
+        let length = |min, max| Refinement::LenBetween { min, max, message: None };
+        let text = || Type::String;
+        assert_eq!(
+            drawn(text(), length(2, 20)),
+            "<label>It<input required minlength=\"2\" pattern=\"[\\s\\S]{2,20}\" data-corvid-refused=\"Write text of 2 to 20 characters.\" name=\"it\"></label>"
+        );
+        // Text that may be empty is not `required`, and is still held to
+        // its longest length, in the rule's sentence.
+        assert_eq!(
+            drawn(text(), length(0, 8)),
+            "<label>It<input pattern=\"[\\s\\S]{0,8}\" data-corvid-refused=\"Write text of at most 8 characters.\" name=\"it\"></label>"
+        );
+        // An optional text: checked only when it holds something.
+        assert_eq!(
+            drawn(Type::Option(Box::new(text())), length(2, 5)),
+            "<label>It<input minlength=\"2\" pattern=\"[\\s\\S]{2,5}\" data-corvid-refused=\"Write text of 2 to 5 characters.\" name=\"it\"></label>"
+        );
+        // Not blank, alone and with a length: one pattern says both.
+        assert!(drawn(text(), Refinement::NotBlank { length: None, message: None }).contains(" required minlength=\"1\" pattern=\"[\\s\\S]*\\S[\\s\\S]*\" "));
+        assert!(drawn(text(), Refinement::NotBlank { length: Some((1, 30)), message: None }).contains(" required minlength=\"1\" pattern=\"(?=[\\s\\S]{1,30}$)[\\s\\S]*\\S[\\s\\S]*\" "));
+        // A box of several lines has no `pattern` in HTML: the script's.
+        assert_eq!(
+            drawn(text(), length(0, 200)),
+            "<label>It<textarea rows=\"1\" data-corvid-grows data-corvid-pattern=\"[\\s\\S]{0,200}\" data-corvid-refused=\"Write text of at most 200 characters.\" name=\"it\">\n</textarea></label>"
+        );
+        for rule in [length(2, 20), length(0, 200), Refinement::NotBlank { length: Some((1, 2000)), message: None }] {
+            let html = drawn(text(), rule);
+            assert!(!html.contains("maxlength"), "{html}");
+        }
+        // The author's words are what the control says.
+        let worded = drawn(text(), Refinement::LenBetween { min: 1, max: 8, message: Some("Write a code of up to 8 letters.".into()) });
+        assert!(worded.contains(" pattern=\"[\\s\\S]{1,8}\" data-corvid-refused=\"Write a code of up to 8 letters.\""), "{worded}");
+        // A rule of the program's own says no length.
+        assert_eq!(text_pattern(&own_rule(None)), None);
+    }
+
     /// Each control carries the sentences the server's refusal says for
     /// the text its browser check refuses: the rule's when the browser
     /// checks the rule, and the kind's for text that is no value of it.
@@ -753,6 +840,18 @@ mod tests {
         assert!(!any_text.contains("data-corvid-"), "{any_text}");
         let amount = drawn(&field("price", Type::Decimal, Some(Refinement::AtMostPlaces { places: 2, range: None, message: None })));
         assert!(amount.contains(&format!(" data-corvid-refused=\"Write an amount with at most 2 decimal places.\" data-corvid-unreadable=\"Write an amount such as 12.50.\" data-corvid-readable=\"{}\"", escape(&decimal_pattern(None)))), "{amount}");
+        // The amount a control shows as an example is one its field's
+        // rule accepts, whether or not the browser checks that rule
+        // (readiness item 867): one place, a range the usual amount is
+        // outside, and no places at all.
+        for (rule, such_as) in [
+            (Refinement::AtMostPlaces { places: 1, range: None, message: None }, "12.5"),
+            (Refinement::Between { min: 100, max: 200, message: None }, "100"),
+            (Refinement::AtMostPlaces { places: 0, range: None, message: None }, "12"),
+        ] {
+            let amount = drawn(&field("price", Type::Decimal, Some(rule)));
+            assert!(amount.contains(&format!(" data-corvid-unreadable=\"Write an amount such as {such_as}.\"")), "{amount}");
+        }
         // An optional choice may be left empty and refuses nothing.
         let pinned = drawn(&field("pinned", Type::Option(Box::new(Type::Bool)), None));
         assert!(!pinned.contains("data-corvid-"), "{pinned}");

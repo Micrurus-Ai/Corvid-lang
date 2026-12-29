@@ -1967,18 +1967,20 @@ agent load(id: String) -> String:
     }
 
     /// A prompt that takes an image is built: native code sends the picture
-    /// as an image part, as the interpreter does. One that also streams is
-    /// sent another way, which does not carry the picture yet, and is
-    /// refused by name, never sent without it.
+    /// as an image part, as the interpreter does, from a plain prompt, from
+    /// one that asks an ensemble and from one that streams its answer.
     #[test]
-    fn native_ability_builds_a_prompt_that_takes_an_image_and_refuses_a_streamed_one() {
+    fn native_ability_builds_every_prompt_that_takes_an_image() {
         let source = "import \"std:io\" use PromptImage, io_read_image\n\ntype Caption:\n    label: String\n\nprompt describe(photo: PromptImage) -> Caption:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe(photo).label\n        Err(message) -> message\n";
         let ir = compile_to_ir(source).expect("compile");
         native_ability(&ir).expect("a prompt that takes an image builds");
+        let asked_of_several = source.replace("    \"Please describe {photo}.\"\n", "    ensemble [a, b] vote majority\n    \"Please describe {photo}.\"\n").replace("type Caption:", "model a:\n    temperature: 0.1\n\nmodel b:\n    temperature: 0.5\n\ntype Caption:");
+        assert!(asked_of_several.contains("ensemble [a, b]"), "{asked_of_several}");
+        let ir = compile_to_ir(&asked_of_several).expect("compile");
+        native_ability(&ir).expect("an ensemble that takes an image builds");
         let streamed = "import \"std:io\" use PromptImage, io_read_image\n\nprompt describe(photo: PromptImage) -> Stream<String>:\n    \"Please describe {photo}.\"\n\nagent main() -> String:\n    return match io_read_image(\"photo.png\"):\n        Ok(photo) -> describe_all(photo)\n        Err(message) -> message\n\nagent describe_all(photo: PromptImage) -> String:\n    text = \"\"\n    for piece in describe(photo):\n        text = text + piece\n    return text\n";
         let ir = compile_to_ir(streamed).expect("compile");
-        let reason = native_ability(&ir).expect_err("a build refuses it").to_string();
-        assert!(reason.contains("declares an image parameter (`PromptImage`) with a stream"), "{reason}");
+        native_ability(&ir).expect("a streamed prompt that takes an image builds");
     }
 
     /// A standard function that runs on the interpreter only is refused by
@@ -1989,8 +1991,8 @@ agent load(id: String) -> String:
     fn native_ability_names_the_standard_module_a_build_cannot_run() {
         let cases = [
             (
-                "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"notes\", \"today.txt\")\n",
-                "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
+                "import \"std:cache\" use cache_get\n\nagent main() -> String:\n    return match cache_get(\"notes\", \"today\"):\n        Ok(found) -> \"looked\"\n        Err(reason) -> reason\n",
+                "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
             (
                 "import \"std:db\" use db_open, db_query_rows\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> match db_query_rows(handle, \"select 1\", []):\n            Ok(rows) -> \"read\"\n            Err(reason) -> reason\n        Err(reason) -> reason\n",
@@ -2031,18 +2033,18 @@ agent load(id: String) -> String:
         // The modules a build refuses today; a module that becomes native
         // leaves this list on purpose.
         refused.dedup();
-        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:path", "std:rag"]);
+        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:rag"]);
     }
 
     /// A standard tool's refusal is placed at its call, in its agent.
     #[test]
     fn a_standard_refusal_is_placed_at_its_call() {
-        let source = "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"a\", \"b\")\n";
+        let source = "import \"std:cache\" use cache_get\n\nagent main() -> String:\n    return match cache_get(\"a\", \"b\"):\n        Ok(found) -> \"looked\"\n        Err(reason) -> reason\n";
         let ir = compile_to_ir(source).expect("compile");
         let refusal = crate::native_ability::native_refusal(&ir, false).expect_err("a build refuses it");
         assert_eq!(
             refusal.reason.to_string(),
-            "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
+            "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
         );
         assert_eq!(refusal.agent_name(&ir), Some("main"));
         assert!(refusal.span.is_some());

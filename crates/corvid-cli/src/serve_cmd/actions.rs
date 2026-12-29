@@ -244,8 +244,9 @@ where
         Ok(corvid_runtime::answered_calls::Admitted::First(call)) => call,
         // A kept answer is given again, not refused, whatever it says.
         Ok(corvid_runtime::answered_calls::Admitted::Answered(kept)) => return with_run_header(state, &opened, replayed(kept)),
-        // A store that failed answers 500, which is not a refusal and is
-        // recorded as none.
+        // A store that failed answers 500, and one busy for the whole wait
+        // 503 with the call not run: neither is a refusal, and neither is
+        // recorded as one.
         Err(refusal) => return refused_call(state, &opened, refused(refusal)).await,
     };
     let answer = run(opened).await;

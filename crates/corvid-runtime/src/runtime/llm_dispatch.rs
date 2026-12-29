@@ -2330,6 +2330,7 @@ pub fn is_native_runtime_tool(name: &str) -> bool {
         || is_mcp_call_tool(name)
         || is_stdlib_random_tool(name)
         || super::uuid::is_uuid_tool(name)
+        || super::path::is_path_tool(name)
         || name == "secret_read"
         || is_stdlib_secret_value_tool(name)
         || super::crypto_tools::is_password_hash_tool(name)
