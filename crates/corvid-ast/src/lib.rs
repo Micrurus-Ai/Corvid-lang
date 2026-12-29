@@ -20,6 +20,7 @@ pub mod media_formats;
 pub mod replay_expr;
 pub mod span;
 pub mod spelling;
+pub mod token_limit;
 pub mod stmt;
 pub mod ty;
 pub mod visit;
@@ -38,6 +39,7 @@ pub use model_price::*;
 pub use media_formats::*;
 pub use replay_expr::*;
 pub use span::*;
+pub use token_limit::{call_token_limit, declared_max_tokens, declared_max_tokens_in, MODEL_MAX_TOKENS_FIELD};
 pub use stmt::*;
 pub use ty::*;
 

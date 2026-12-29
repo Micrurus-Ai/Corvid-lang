@@ -8,8 +8,11 @@
 //!
 //! A bound is an upper bound: the real cost never exceeds it. Where no sound
 //! bound exists, the bound is unknown, with each reason, never guessed:
-//! - **output tokens** are bounded by the prompt's `max_tokens`, which the
-//!   runtime sends to the provider;
+//! - **output tokens** are bounded by the `max_tokens` the request carries,
+//!   by the one rule the runtime sends it by (`corvid_ast::call_token_limit`):
+//!   the prompt's own, else the limit of the model the call goes to. A call
+//!   that can go to one of several models takes the largest of their limits;
+//!   a model with none leaves the bound unknown, naming it;
 //! - **input tokens** by bytes of UTF-8, since every supported tokenizer
 //!   makes at most one token per byte: the template's fixed text exactly,
 //!   each argument it places by its widest JSON form, and a fixed allowance
@@ -147,20 +150,15 @@ impl PromptCalls {
 }
 
 /// The model calls one run of `prompt` makes, with their token bounds.
-pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
+///
+/// `model_limit` answers a declared model's own `max_tokens:` by the name
+/// a prompt names it by, as the runtime finds it when it sends a request.
+pub fn prompt_calls(prompt: &PromptDecl, model_limit: &dyn Fn(&str) -> Option<u64>) -> PromptCalls {
     let name = prompt.name.name.as_str();
     let mut unknown = Vec::new();
-    let output_tokens = match prompt.stream.max_tokens {
-        Some(max) => max,
-        None => {
-            unknown.push(UnknownReason::new(
-                UnknownKind::NoMaxTokens,
-                name,
-                format!("Prompt {name} has no max_tokens, so its reply has no length bound."),
-            ));
-            0
-        }
-    };
+    // Why a reply has no length bound; said before the other reasons, as
+    // a reader meets a prompt's limit first.
+    let mut no_limit = Vec::new();
     let input_tokens = input_bound(prompt, &mut unknown);
     // Every call is counted as sending the prompt's images: each model it
     // can reach, and an escalation, is sent them. An adversarial check's
@@ -188,10 +186,10 @@ pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
             format!("Prompt {name} picks a model by capability when it runs, so its price is not known before."),
         ));
     }
-    let call = |model: CallModel| ModelCall {
+    let mut call = |model: CallModel| ModelCall {
+        output_tokens: output_bound(prompt, &model, model_limit, &mut no_limit),
         model,
         input_tokens,
-        output_tokens,
         structured_reply: !is_text_reply(&prompt.return_ty),
         batch: prompt.stream.batch.is_some(),
         times: 1,
@@ -218,7 +216,55 @@ pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
     if let Some(model) = &prompt.stream.escalate_to {
         calls.push(call(CallModel::Named(model.name.clone())));
     }
-    PromptCalls { calls, unknown }
+    no_limit.append(&mut unknown);
+    PromptCalls { calls, unknown: no_limit }
+}
+
+/// The most tokens the answer to one call of `prompt` can take: the limit
+/// its request carries (`corvid_ast::call_token_limit`). A call that can go
+/// to one of several models takes the largest of their limits, which holds
+/// whichever is chosen. Where a request carries none, the answer has no
+/// bound here, and `no_limit` gains the reason, once, naming the model that
+/// sets none.
+fn output_bound(
+    prompt: &PromptDecl,
+    model: &CallModel,
+    model_limit: &dyn Fn(&str) -> Option<u64>,
+    no_limit: &mut Vec<UnknownReason>,
+) -> u64 {
+    let name = prompt.name.name.as_str();
+    let own = prompt.stream.max_tokens;
+    let mut missing = |message: String| {
+        if !no_limit.iter().any(|reason| reason.message == message) {
+            no_limit.push(UnknownReason::new(UnknownKind::NoMaxTokens, name, message));
+        }
+    };
+    let models: &[String] = match model {
+        // An adversarial check names its three stages, which are prompts:
+        // no model's limit is read for one.
+        CallModel::Named(_) if prompt.adversarial.is_some() => &[],
+        CallModel::Named(model) => std::slice::from_ref(model),
+        CallModel::DearestOf(models) => models,
+        // The request of a prompt that names no model carries no model's
+        // limit, whichever model the deployment answers it with.
+        CallModel::DeploymentDefault => &[],
+    };
+    if models.is_empty() {
+        return corvid_ast::call_token_limit(own, None).unwrap_or_else(|| {
+            missing(format!("Prompt {name} has no max_tokens, so its reply has no length bound."));
+            0
+        });
+    }
+    let mut largest = 0;
+    for model in models {
+        match corvid_ast::call_token_limit(own, model_limit(model)) {
+            Some(limit) => largest = largest.max(limit),
+            None => missing(format!(
+                "Prompt {name} has no max_tokens, and neither has model {model}, which it can be sent to, so its reply has no length bound. Give the prompt `with max_tokens N`; a declared model can set its own `max_tokens: N`."
+            )),
+        }
+    }
+    largest
 }
 
 /// A `String` reply is text; any other is asked for with a schema.

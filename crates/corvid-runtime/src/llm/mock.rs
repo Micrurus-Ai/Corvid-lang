@@ -233,8 +233,9 @@ pub struct EnvVarMockAdapter {
 
 impl EnvVarMockAdapter {
     /// Write `req` to the requests file, when a test asked for one: the
-    /// prompt, the model, the text, and where the provider was asked to
-    /// cache it.
+    /// prompt, the model, the text, the most tokens the answer may take
+    /// (`null` when the request carries no limit), and where the provider
+    /// was asked to cache it.
     fn log_request(&self, req: &LlmRequestRef<'_>) {
         use std::io::Write;
         let Some(path) = &self.requests_log else { return };
@@ -248,6 +249,7 @@ impl EnvVarMockAdapter {
             "model": req.model,
             "rendered": req.rendered,
             "messages": req.messages.iter().map(logged_message).collect::<Vec<_>>(),
+            "max_tokens": req.sampling.max_tokens,
             "cache_point": cache_point,
         });
         // One write per request: the members of an ensemble are asked at
