@@ -177,6 +177,26 @@ impl Why {
         }
     }
 
+    /// What was expected of request text refused for this reason, in the
+    /// words the JSON decoder's `expected` has for the same refusal, so a
+    /// caller reads one `expected` however the value arrived. `held` is
+    /// what the place holds, as its reader names it: the type.
+    ///
+    /// A built-in rule expects what it allows (`a number between 1 and
+    /// 6`, the decoder's words by construction: both are
+    /// [`Refinement::in_words`]); a choice expects one of its options
+    /// ([`one_of`], which the decoder calls too); anything else expects
+    /// the type. `None` for a rule of the program's own, which says no
+    /// `expected` in JSON either.
+    pub fn expected_of_text(&self, held: &str) -> Option<String> {
+        match self {
+            Why::OwnRule { .. } => None,
+            Why::Rule { allowed, .. } => Some(allowed.clone()),
+            Why::NotA(Kind::Choice(names) | Kind::ChoiceWithData(names)) => Some(one_of(names)),
+            Why::Missing | Why::NotA(_) | Why::NotAField | Why::GivenMoreThanOnce | Why::NotAccepted => Some(held.to_string()),
+        }
+    }
+
     /// The one sentence for a person: what to write there. The only place
     /// a refusal is put into words.
     pub fn message(&self) -> String {
@@ -192,6 +212,14 @@ impl Why {
             Why::GivenMoreThanOnce => "Give one value here.".to_string(),
         }
     }
+}
+
+/// A choice's options as a refusal's `expected` names them: `one of
+/// Small, Large`. The one copy: the decoder says it of a JSON value, and
+/// [`Why::expected_of_text`] of a form's or a query's text.
+pub fn one_of<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> String {
+    let names: Vec<String> = names.into_iter().map(|name| name.as_ref().to_string()).collect();
+    format!("one of {}", names.join(", "))
 }
 
 /// The amount a refusal shows where no rule says otherwise.

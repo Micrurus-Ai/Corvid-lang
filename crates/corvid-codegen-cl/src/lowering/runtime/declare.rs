@@ -467,6 +467,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let db_handle_typeinfo = module
         .declare_data("corvid_typeinfo_DbHandle", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare DbHandle typeinfo: {e}"), Span::new(0, 0)))?;
+    // std:json in a built program — the runtime's `JsonValue` object.
+    let json_value_typeinfo = module
+        .declare_data("corvid_typeinfo_JsonValue", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare JsonValue typeinfo: {e}"), Span::new(0, 0)))?;
     // Native streamed prompts NS-2 — the runtime's `Stream` object.
     let stream_typeinfo = module
         .declare_data("corvid_typeinfo_Stream", Linkage::Import, false, false)
@@ -805,6 +809,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let db_handle_eq = module
         .declare_function("corvid_db_handle_eq", Linkage::Import, &secret_eq_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare db_handle_eq: {e}"), Span::new(0, 0)))?;
+    // `a == b` on two JSON values: whether their JSON is equal.
+    let json_value_eq = module
+        .declare_function("corvid_json_value_eq", Linkage::Import, &secret_eq_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_value_eq: {e}"), Span::new(0, 0)))?;
 
     let runtime_shutdown_sig = module.make_signature();
     let runtime_shutdown_id = module
@@ -1415,6 +1423,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         runtime_may_hold,
         tensor_typeinfo,
         db_handle_typeinfo,
+        json_value_typeinfo,
         stream_typeinfo,
         prompt_stream_open: prompt_stream_open_id,
         stream_next: stream_next_id,
@@ -1454,6 +1463,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         traces_declaration: None,
         secret_eq,
         db_handle_eq,
+        json_value_eq,
         int_to_string,
         float_to_string,
         float_min,

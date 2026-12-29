@@ -1207,6 +1207,8 @@ pub(super) unsafe fn text_record(
     // A value left to a calc rule is listed under the record's own name:
     // the rule's refusal names its field by it (`Order.sku`).
     let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
+    let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
+    let types_by_id = read_plan.types_by_id();
     let mut record = serde_json::Map::new();
     let mut refused: Vec<Refused> = Vec::new();
     for field in fields {
@@ -1214,7 +1216,9 @@ pub(super) unsafe fn text_record(
             break;
         }
         let declared = declared.iter().find(|declared| declared.name == field.name);
-        let type_name = declared.map(|declared| declared.ty.display_name()).unwrap_or_default();
+        // Named as the JSON decoder names it, as `corvid serve` does: a
+        // choice by its declared name, an `Option<Int>` as the `Int` read.
+        let type_name = declared.map(|declared| corvid_public_json::text_type_name(&declared.ty, &types_by_id)).unwrap_or_default();
         // Text not of the field's shape, or JSON not a value of its type
         // (a `Decimal`'s or a time's exact text, a choice's variant), is
         // refused at the field, as serve refuses it, so every such field

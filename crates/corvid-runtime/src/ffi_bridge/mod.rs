@@ -142,6 +142,7 @@ mod waiting;
 pub use waiting::{before_model_call, before_tool_call, wait};
 mod secret_object;
 mod db_handle_object;
+mod json_value_object;
 pub mod tensor_object;
 pub mod model_exports;
 mod media_exports;
