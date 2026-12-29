@@ -718,7 +718,7 @@ Five testers, each building an application of its own from the public pages alon
 - [ ] **877. `corvid act` exits 0 when the action returned an error.**
 - [x] **760. An imported type could run a different rule.** **Wrong result.** Found 2026-12-29 fixing 879. Lowering kept a calc rule's definition as its own module numbered it, where the merged program numbers it again. On the interpreter, a record of a type from an imported module ran whatever calc of the root file had that number, so a value its own rule refuses was kept without a word, or the run stopped saying the rule was not compiled; a built program did not compile ("the calc rule ... is not compiled"), and `corvid check --native` did not list it. *Fixed 2026-12-29:* the rule's definition is renumbered as every other is (`remap_def_id`), held by `an_imported_type_runs_its_own_rule_on_both_engines`. The other tables lowering reads by span or number were checked and are renumbered or read in their own module.
 - [x] **879. A rule's refusal in a built program names no place.** `corvid run` shows the file and line; the built program shows the sentence alone. Not on the list of refusals the native session placed (#1522). *Fixed 2026-12-29:* a built program that stops on a broken rule (a built-in rule, a calc rule, a parameter's rule, a rule that runs out of rounds) prints `error:`, the sentence and the place, as `corvid run` does, from the root file or a module; held by `a_broken_rule_shows_its_place_alike_on_both_engines`. A built server's log keeps the line it gave. A rule on a tool's or a prompt's parameter is placed at the argument in a built program; whether the interpreter places it there too was not checked.
-- [ ] **881. A refused form has no `expected` and `found` at the top of its answer,** where a refused JSON body has them.
+- [x] **881. A refused form has no `expected` and `found` at the top of its answer,** where a refused JSON body has them. *Done 2026-12-29 (#1586):* a form and a query answer with `expected` and `found` as a JSON body does, and name a field's type as it does.
 - [ ] **883. The first build of a server takes five to six and a half minutes,** with nothing saying how long is left. Beside the native session's 744, 746 and 748.
 - [ ] **885. The command reference has paragraphs too long to find a flag in.** `docs/reference/cli.md`.
 - [ ] **887. The approval pages name one request two ways.** "Accept is waiting for someone to approve it" after the button, "Accept talk is waiting…" on the page it links to. The cause: the first page uses the words of the form, the second the label of the `approve`, and the approval keeps neither. Stronger: the approval keeps what the form called the request, and both pages say it.
@@ -761,11 +761,29 @@ The nightly run had failed since 2026-12-25 and nobody saw. Eight of its failure
 - [ ] **951. A lambda's parameter, a `try ... else` failure name, a `replay` capture and a `parallel for` item shadow an outer name without a word,** where a pattern doing so is refused (555). One rule for all would be stronger.
 - [ ] **953. A diagnostic's first line is cut at the message's first colon,** so one title is short and another message prints twice.
 - [ ] **955. The compiler runs out of its own stack on a sum of 400 terms on one line,** and a function with 400 locals takes about two minutes to build.
-- [ ] **957. The rule for what a continued conversation adds has two copies,** the interpreter's and `MessageSegments::continued`, as does the text that stands for an image. Mine: the interpreter calls the shared ones.
-- [ ] **959. `standard_tools` in `corvid-driver` is reported as never used** by `cargo check`. Dead, or a call is missing.
+- [x] **957. The rule for what a continued conversation adds has two copies,** the interpreter's and `MessageSegments::continued`, as does the text that stands for an image. Mine: the interpreter calls the shared ones. *Done 2026-12-29 (#1586).*
+- [x] **959. `standard_tools` in `corvid-driver` is reported as never used** by `cargo check`. Dead, or a call is missing. *Done 2026-12-29 (#1586):* only a test calls it, so only a test build holds it.
 - [ ] **961. Fourteen examples and two tours carry a `@budget` the compiler cannot check,** and now say so (W0252). Twelve are signed or recorded fixtures. Stronger: an example shows a budget that is checked, or none.
 - [ ] **963. Nothing tests a pull request against `main` as it is when it lands.** Two that each passed left `main` not compiling on 2026-12-28. The merge queue is off and the protection does not ask for an up-to-date branch. The owner's to decide.
 - [ ] **1001. The generated Python client cannot ask for an action a grant holds for confirmation.** Found 2026-12-28 by pc with #1539. `POST /actions/<name>` answers `403 confirmation_required`, and only an assistant at `/mcp` can ask and then hear what the person decided. Why it matters: a script given a careful grant can do less than an assistant given the same one. Stronger: the client asks, waits for the person's answer, and returns the result or says it was declined.
+
+### Found on 2026-12-29, beside what was being fixed
+
+- [x] **965. Four stores refused a write that only had to wait.** **Wrong result.** The activity history, the approval queue, held requests and the job queue read and then wrote in one transaction, which SQLite refuses at once when another writer is in; with eight writers each failed in 20 of 20 runs. *Done 2026-12-29 (#1583):* one helper begins every write, a test refuses a store that goes round it, and a call whose store stays busy is answered `503 store_busy`, not run.
+- [ ] **967. A call can run twice when its answer cannot be kept.** After six tries the key reads as still running for ten minutes, and then a retry runs the action again; the first caller is answered as if it were kept. Rare: the store has to stay busy or broken for half a minute. Stronger: the caller is told, and the key is not given to a second run without a person or a rule deciding.
+- [ ] **969. A store takes only so many writers at once.** About five seconds divided by the time of one write: 32 arriving together ran out of their wait once in 200 runs beside a build. Another journal mode would about double it and changes what is in a data directory, so it needs a proposal.
+- [ ] **971. A busy store other than the one for retried calls is reported in SQLite's words.** A route, an approval or a job cannot say "not done, try again".
+- [ ] **973. `500 store_failed` gives the store's own error text to the caller,** on both servers.
+- [ ] **975. The tests that open every store at once fail on a stalled disk,** as the first one did, and take about 30 seconds.
+- [ ] **977. A list in a form or a query names the wrong item when one is refused.** `days=1&days=x` for a `List<Int>` answers `found: "1"`; a JSON body names `days[1]`.
+- [ ] **979. A route that takes a form refuses `multipart/form-data`,** with `415`, and the guide does not say so.
+- [ ] **981. A refusal a program returns from `Type.field.check` has no `expected` or `found`,** even for a rule of the language's own. Seen in the code.
+- [ ] **983. The published schema lets a choice's object carry unknown keys,** and the server refuses them.
+- [ ] **985. The schema of a query or form field lists the object form of a choice,** which text cannot carry.
+- [ ] **987. An answer's schema says less than the answer holds.** `tag`, `type` and an empty `fields` are always there and are listed as optional.
+- [ ] **989. A refused part of a path has no `refused` list,** where a body, a form and a query have one.
+- [ ] **991. "A choice whose options carry no data" is worked out in three places:** the decoder, the lowering and the checker. Whether a test holds them together was not checked.
+- [ ] **993. A type that is only ever answered gets a `.request` schema nothing refers to.**
 
 ### What the launch needs to be seen, tried and joined
 
