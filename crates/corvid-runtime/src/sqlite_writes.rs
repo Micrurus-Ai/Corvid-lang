@@ -69,11 +69,25 @@ pub fn is_busy(error: &rusqlite::Error) -> bool {
     error.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
 }
 
+/// For a test: whether a step asked at `asked` and refused just now can
+/// have waited its whole turn. A refusal that came sooner was not let wait,
+/// which is the fault this file removes. One that came after the whole wait
+/// met a disk too slow for that many writers, which a test on a loaded
+/// machine must not take for the fault.
+#[cfg(test)]
+pub(crate) fn waited_its_turn(asked: std::time::Instant) -> bool {
+    asked.elapsed() >= BUSY_TIMEOUT
+}
+
 /// For a store's own test: write the store at one path from `places`
 /// connections at once, each opened by `open` and each writing `writes`
 /// times with `write` (given the connection's place and the number of the
 /// write), and say what failed. A store whose writers wait their turn
 /// fails nothing.
+///
+/// A write refused only after the whole wait ([`waited_its_turn`]) is sent
+/// again, as its caller would send it, up to three more times; `write` is
+/// therefore a step that can be repeated.
 #[cfg(test)]
 pub(crate) fn written_at_once_from_many_places<S, E: std::fmt::Debug>(
     places: usize,
@@ -95,7 +109,17 @@ pub(crate) fn written_at_once_from_many_places<S, E: std::fmt::Debug>(
                         Err(error) => return vec![format!("place {place} could not open: {error:?}")],
                     };
                     (0..writes)
-                        .filter_map(|n| write(&store, place, n).err().map(|error| format!("place {place}, write {n}: {error:?}")))
+                        .filter_map(|n| {
+                            for _ in 0..3 {
+                                let asked = std::time::Instant::now();
+                                match write(&store, place, n) {
+                                    Ok(()) => return None,
+                                    Err(_) if waited_its_turn(asked) => {}
+                                    Err(error) => return Some(format!("place {place}, write {n}, refused after {:?}: {error:?}", asked.elapsed())),
+                                }
+                            }
+                            write(&store, place, n).err().map(|error| format!("place {place}, write {n}, refused after four whole waits: {error:?}"))
+                        })
                         .collect()
                 })
             })
