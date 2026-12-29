@@ -379,6 +379,8 @@ fn a_ruled_parameter_refuses_a_form_with_the_entry_a_records_field_gets() {
             "path": "copies",
             "rule": "between(1, 9)",
             "message": "Write a number between 1 and 9.",
+            "expected": "a number between 1 and 9",
+            "found": "30",
             "refused": [{"path": "copies", "in": "body", "label": "Copies", "rule": "between(1, 9)", "message": "Write a number between 1 and 9.", "found": "30", "value": "30", "missing": false}],
         })
     );
