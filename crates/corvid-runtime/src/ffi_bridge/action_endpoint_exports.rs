@@ -37,6 +37,7 @@ use corvid_public_json::action_input_refusals as refusals;
 use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
 use corvid_public_json::request_text::field_cannot_be_text;
 use corvid_public_json::sent_json::SentJson;
+use corvid_public_json::UnknownFields;
 use corvid_types::text_parameters::QueryFieldShape;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -411,6 +412,11 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
                 if let Some(param) = entry.params.iter().find(|param| param.shape.is_none()) {
                     answer_refused_envelope(415, refusals::unsupported_media_type(&refusals::parameter_needs_json(&entry.name, &param.name, "form")));
                 }
+                // Held with every refused parameter, ahead of them, as
+                // `corvid serve` lists them. A whole record's are found
+                // when it is read (`text_record`).
+                let declares = |name: &str| entry.params.iter().any(|param| param.name == name);
+                REFUSED.lock().unwrap().extend(corvid_public_json::request_text::undeclared_fields(&given, Sent::ActionForm, UnknownFields::Reject, &entry.name, declares));
             }
             Input::Form(given)
         }
@@ -487,7 +493,7 @@ pub unsafe extern "C" fn corvid_action_input(index: i64, plan: *const u8, plan_l
                     None => bad_request("invalid_form", &field_cannot_be_text("form", &field.name)),
                 })
                 .collect();
-            unsafe { text_record_leaving_rules(&fields, given, Sent::ActionForm, plan, plan_len, typeinfos, super::decoded_rules::form_rule_not_checked) }
+            unsafe { text_record_leaving_rules(&fields, given, Sent::ActionForm, UnknownFields::Reject, plan, plan_len, typeinfos, super::decoded_rules::form_rule_not_checked) }
         }
         Input::Form(given) => {
             let shape = param.shape.unwrap_or_else(|| stop(format!("internal compiler error: `{}` was read from a form", param.name)));

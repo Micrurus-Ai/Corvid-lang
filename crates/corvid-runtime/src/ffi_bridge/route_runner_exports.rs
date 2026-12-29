@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+use corvid_public_json::UnknownFields;
 use corvid_public_json::refused_input::{error_code, one_line_because, Refused, RefusedInput, Sent, WhichRules, Why};
 use corvid_public_json::request_text::{field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
@@ -1198,6 +1199,7 @@ pub(super) unsafe fn text_record(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -1210,7 +1212,13 @@ pub(super) unsafe fn text_record(
     let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
     let types_by_id = read_plan.types_by_id();
     let mut record = serde_json::Map::new();
-    let mut refused: Vec<Refused> = Vec::new();
+    // A form's fields nobody declared come first, as `corvid serve` lists
+    // them; a query has none refused.
+    let declares = |name: &str| fields.iter().any(|field| field.name == name);
+    let mut refused = corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &record_name, declares);
+    if !refused.is_empty() {
+        corvid_public_json::note_refused_so_far(refused.len());
+    }
     for field in fields {
         if refused.len() >= corvid_public_json::MOST_REFUSED {
             break;
@@ -1272,12 +1280,13 @@ pub(super) unsafe fn text_record_leaving_rules(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
     not_checked: fn(&str) -> !,
 ) -> i64 {
-    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, plan, plan_len, typeinfos) });
+    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, unknown, plan, plan_len, typeinfos) });
     match read {
         Ok(bits) => bits,
         Err(refused) => unsafe {
@@ -1301,7 +1310,7 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
     // Decoded with its calc rules left to the runner, which runs them next.
-    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, UnknownFields::Ignore, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
     unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, Sent::Query) };
     query
 }
@@ -1351,7 +1360,10 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");
-        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+        // A field nobody declared is refused, except in a verified
+        // delivery, whose provider adds fields without notice.
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, unknown, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
         unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, Sent::Form) };
         return form;
     }
@@ -1370,7 +1382,7 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
         // A provider defines a webhook's body and adds fields to it without
         // notice: its declared fields are read and the rest skipped, as
         // `corvid serve` reads it. Any other body refuses an undeclared one.
-        let unknown = if entry.verified.is_some() { corvid_public_json::UnknownFields::Ignore } else { corvid_public_json::UnknownFields::Reject };
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
         sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, unknown) })
     });
     let body = match decoded {

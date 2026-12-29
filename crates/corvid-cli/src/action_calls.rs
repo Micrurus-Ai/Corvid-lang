@@ -344,7 +344,7 @@ fn text_input(
 ) -> Result<Vec<Value>, TextInputRefusal> {
     let source = sent.word();
     if let Some(ty) = &endpoint.whole_input {
-        return record_from_values(given, ty, types_by_id, sent)
+        return record_from_values(given, ty, types_by_id, sent, UnknownFields::Reject)
             .map(|value| vec![value])
             .map_err(TextInputRefusal::RefusedFields);
     }
@@ -359,6 +359,10 @@ fn text_input(
     // Every parameter is read, so every refused one is reported.
     let mut values = Vec::with_capacity(endpoint.params.len());
     let mut refusals = crate::request_text::Refusals::default();
+    let declares = |name: &str| endpoint.params.iter().any(|(param, _)| param == name);
+    for refused in corvid_public_json::request_text::undeclared_fields(given, sent, UnknownFields::Reject, &endpoint.name, declares) {
+        refusals.add(refused);
+    }
     for ((name, ty), rule) in endpoint.params.iter().zip(&endpoint.rules) {
         // A parameter has no `shown as`: its label is made from its name.
         let value = match urlencoded_value(given, name, ty, types_by_id) {

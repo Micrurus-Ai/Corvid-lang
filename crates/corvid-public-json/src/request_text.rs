@@ -4,10 +4,16 @@
 //! plain variant by its name, and an `Int` refuses `7.5`, each exactly
 //! as in a JSON body, with no second parser to drift.
 
+use std::collections::HashMap;
+
+use corvid_types::action_input::form_own_field;
 use corvid_types::text_parameters::TextShape;
 use serde_json::{json, Value as J};
 
+use crate::decode::not_declared;
 use crate::refusal_words::{Kind, Why};
+use crate::refused_input::{Refused, Sent};
+use crate::UnknownFields;
 
 /// The public JSON for `raw` written as a value of `shape`, or why it
 /// is not one ([`Why`]): what the person who typed it is told to write,
@@ -184,6 +190,32 @@ pub fn field_texts<'a>(given: &'a [String], shape: corvid_types::text_parameters
     })
 }
 
+/// The refusal of each field of a posted form that nobody declared, by
+/// name, up to [`crate::MOST_REFUSED`]: what a JSON body's undeclared key
+/// is refused with, so a mistake is told however it was sent
+/// (docs/proposals/one-input-says-one-thing.md). `owner` is what declares
+/// the form's fields, a record or an action with one field for each of its
+/// parameters, and `declares` whether it declares a name.
+///
+/// The fields a form carries for the server are let through
+/// ([`corvid_types::action_input::FORM_OWN_FIELDS`]), and no other. With
+/// [`UnknownFields::Ignore`] none is refused: a query's, since a link
+/// gathers parameters nobody declared (`utm_source`) and the person who
+/// follows it cannot take them out; and a verified delivery's, whose
+/// provider adds fields without notice, as its JSON body's are not.
+///
+/// Both servers read this before the form's declared fields, which is the
+/// order a JSON body's refusals are listed in.
+pub fn undeclared_fields(given: &HashMap<String, Vec<String>>, sent: Sent, unknown: UnknownFields, owner: &str, declares: impl Fn(&str) -> bool) -> Vec<Refused> {
+    if unknown == UnknownFields::Ignore {
+        return Vec::new();
+    }
+    let mut names: Vec<&str> = given.keys().map(String::as_str).filter(|name| !declares(name) && form_own_field(name).is_none()).collect();
+    names.sort_unstable();
+    names.truncate(crate::MOST_REFUSED);
+    names.into_iter().map(|name| Refused::from_decoder(sent, &not_declared(name, owner, name))).collect()
+}
+
 /// The message a field whose type no request text can carry is refused
 /// with; the checker refuses such a declaration, so this is a backstop.
 pub fn field_cannot_be_text(source: &str, name: &str) -> String {
@@ -206,6 +238,24 @@ mod field_texts_tests {
         assert_eq!(field_texts(&two, QueryFieldShape::Optional(TextShape::String)), Err(Why::GivenMoreThanOnce));
         assert_eq!(field_texts(&two, QueryFieldShape::One(TextShape::String)), Err(Why::GivenMoreThanOnce));
         assert_eq!(field_texts(&two, QueryFieldShape::Repeated(TextShape::String)), Ok(FieldTexts::Many(&two)));
+    }
+
+    #[test]
+    fn a_forms_undeclared_field_is_refused_as_a_json_bodys_key_is() {
+        let given = |names: &[&str]| -> HashMap<String, Vec<String>> { names.iter().map(|name| (name.to_string(), vec!["hunter2".to_string()])).collect() };
+        let sent = given(&["title", "extra", "a b", "corvid_csrf", "corvid_form", "corvid_back"]);
+        for form in [Sent::Form, Sent::ActionForm] {
+            let refused = undeclared_fields(&sent, form, UnknownFields::Reject, "Book", |name| name == "title");
+            assert_eq!(refused.iter().map(Refused::place).collect::<Vec<_>>(), ["a b", "extra"], "by name, without the form's own fields");
+            assert_eq!(refused[1].message(), "This is not a field of what is expected here.");
+            assert_eq!(refused[1].rule(), "no field (`Book` declares no `extra`)");
+            assert_eq!(refused[1].label(), "Extra");
+            assert!(refused.iter().all(|one| !one.entry().to_string().contains("hunter2")), "what was typed is not said back");
+        }
+        assert_eq!(undeclared_fields(&sent, Sent::Query, UnknownFields::Ignore, "Book", |name| name == "title"), []);
+        let many: Vec<String> = (0..crate::MOST_REFUSED * 2).map(|n| format!("f{n}")).collect();
+        let many = given(&many.iter().map(String::as_str).collect::<Vec<_>>());
+        assert_eq!(undeclared_fields(&many, Sent::Form, UnknownFields::Reject, "Book", |_| false).len(), crate::MOST_REFUSED);
     }
 
     /// A browser sends a blank control as empty text: under an optional
