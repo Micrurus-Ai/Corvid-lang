@@ -279,7 +279,7 @@ fn a_model_with_no_limit_is_named() {
         "    progressive:\n        haiku below 0.80\n        sonnet\n",
     ] {
         let said = message(body);
-        assert!(said.contains("neither has model sonnet") && !said.contains("haiku"), "{body}: {said}");
+        assert!(said.contains("nor model sonnet,") && !said.contains("haiku"), "{body}: {said}");
     }
     // A prompt that names no model sends no model's limit, even when the
     // deployment's default is one that declares its own.

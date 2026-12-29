@@ -155,7 +155,7 @@ fn both_servers_serve_the_same_contract_priced_as_they_charge() {
         let reasons = cost["unknown_because"].as_array().unwrap();
         assert_eq!(reasons.len(), 1, "{reasons:#?}");
         assert_eq!(reasons[0]["kind"], "no_max_tokens");
-        assert!(reasons[0]["message"].as_str().unwrap().contains("neither has model sonnet"), "{reasons:#?}");
+        assert!(reasons[0]["message"].as_str().unwrap().contains("nor model sonnet,"), "{reasons:#?}");
     }
 
     // A prompt that names no model is priced at the default model each

@@ -287,7 +287,7 @@ fn output_bound(
                 by_model.insert(model.clone(), limit);
             }
             None => missing(format!(
-                "Prompt {name} has no max_tokens, and neither has model {model}, which it can be sent to, so its reply has no length bound. Give the prompt `with max_tokens N`; a declared model can set its own `max_tokens: N`."
+                "Neither prompt {name} nor model {model}, which it can be sent to, sets max_tokens, so its reply has no length bound. Give the prompt `with max_tokens N`, or the model its own `max_tokens: N` where it is declared."
             )),
         }
     }

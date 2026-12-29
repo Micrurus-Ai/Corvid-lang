@@ -65,7 +65,7 @@ fn a_model_with_no_limit_is_named_in_the_warning() {
     let result = checked(&program("$0.05", large, arms));
     assert!(result.ok(), "{:#?}", result.diagnostics);
     let warning = result.warnings.iter().find(|warning| warning.code == "W0252").expect("the budget is not checked");
-    assert!(warning.message.contains("neither has model large"), "{}", warning.message);
+    assert!(warning.message.contains("nor model large,"), "{}", warning.message);
     assert!(!warning.message.contains("model small"), "{}", warning.message);
 }
 
