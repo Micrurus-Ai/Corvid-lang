@@ -67,6 +67,13 @@ pub const LIBRARY_ERROR_SOURCE: &str = corvid_text::LIBRARY_ERROR_SOURCE;
 /// into the server it generates: its own log lines hide the value of every
 /// variable named like a secret, by the rule this runtime's log follows.
 pub const SECRET_NAMES_SOURCE: &str = corvid_text::SECRET_NAMES_SOURCE;
+/// The text of `corvid_text::address_credentials` and of the decoder it
+/// reads, which `corvid build` writes into the server it generates: its
+/// own log lines hide the password of an address in its environment, and
+/// the value of each query parameter named like a secret, by the rule
+/// `known_secrets::note_address` follows.
+pub const ADDRESS_CREDENTIALS_SOURCE: &str = corvid_text::ADDRESS_CREDENTIALS_SOURCE;
+pub const URL_COMPONENT_SOURCE: &str = corvid_text::URL_COMPONENT_SOURCE;
 pub mod asset_tag;
 pub mod page_icon;
 pub mod page_stream;
@@ -116,6 +123,10 @@ pub mod approval_pages;
 pub mod data_dir;
 pub mod retired_settings;
 pub mod test_switches;
+/// The text of [`test_switches`], which `corvid build` writes into the
+/// server it generates: a built server decides which test switches it
+/// honours, and refuses the rest, by this one list.
+pub const TEST_SWITCHES_SOURCE: &str = include_str!("test_switches.rs");
 pub mod delegation_grants;
 pub mod kept_state_line;
 pub mod model_answers_line;
@@ -187,6 +198,11 @@ pub mod held_upload;
 pub mod kept_uploads;
 pub mod known_secrets;
 pub mod upload_reading;
+pub mod process_end;
+/// The text of [`process_end`], which `corvid build` writes into the server
+/// it generates, so a built server says how a stopped handler ended in the
+/// words `corvid run` uses.
+pub const PROCESS_END_SOURCE: &str = include_str!("process_end.rs");
 pub mod process_lock;
 /// The text of [`process_lock`], which `corvid build` writes into the
 /// server it generates, so a built server holds its start by the runtime's

@@ -121,7 +121,7 @@ pub(crate) fn record_from_values(
         let value = match urlencoded_value(given, &field.name, &field.ty, types_by_id) {
             Ok(value) => value,
             Err(why) => {
-                refusals.add(field_refused(given, sent, &field.name, &field.ty, why, field.label.as_deref()));
+                refusals.add(field_refused(given, sent, &field.name, &field.ty, why.in_a_place_held_to(field.refinement.as_ref()), field.label.as_deref()));
                 continue;
             }
         };

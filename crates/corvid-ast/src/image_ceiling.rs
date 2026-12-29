@@ -94,6 +94,20 @@ pub fn image_token_ceiling(provider: Option<&str>, model: &str) -> Option<u64> {
     }
 }
 
+/// The ceiling of a model a program declares (`model name:`), read the way
+/// the runtime reads it: by its provider's own name for it (`name:`) when
+/// the declaration gives both the provider and that name, as the runtime
+/// routes such a model; otherwise by the declared name itself, as the
+/// runtime reads a model it does not route. The runtime's routing and the
+/// compile-time `@budget` bound both call this, so they count one image
+/// alike.
+pub fn declared_image_token_ceiling(declared_name: &str, provider: Option<&str>, provider_model: Option<&str>) -> Option<u64> {
+    match (provider, provider_model) {
+        (Some(provider), Some(provider_model)) => image_token_ceiling(Some(provider), provider_model),
+        _ => image_token_ceiling(None, declared_name),
+    }
+}
+
 /// The largest ceiling any model of `provider` has: what an image counts at
 /// when the provider is known but its model's family is not listed.
 pub fn largest_image_token_ceiling(provider: &str) -> Option<u64> {

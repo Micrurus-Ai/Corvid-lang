@@ -185,9 +185,8 @@ pub enum Command {
         /// Build a program, job runner, server or library for tests: one
         /// that may be started with a test switch set
         /// (`CORVID_TEST_MOCK_LLM`, `CORVID_TEST_MOCK_TOOLS`,
-        /// `CORVID_TEST_MOCK_INT_TOOLS`, `CORVID_APPROVE_AUTO`). Not for
-        /// production. Not built yet: a program built without this flag
-        /// still reads those switches too, where `corvid serve` already
+        /// `CORVID_TEST_MOCK_INT_TOOLS`, `CORVID_APPROVE_AUTO`), and says
+        /// so as it starts. Not for production: what is built without it
         /// refuses to start with one set.
         #[arg(long)]
         for_tests: bool,

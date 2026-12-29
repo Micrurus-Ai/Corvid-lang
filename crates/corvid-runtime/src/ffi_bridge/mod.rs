@@ -64,6 +64,7 @@ pub use run_check_exports::RUN_CHECK_ENV;
 mod private_dir_exports;
 pub use private_dir_exports::PRIVATE_DIR_ENV;
 mod process_end;
+pub mod build_mark;
 mod job_runner_exports;
 mod entry_argument_exports;
 mod start_tables;
@@ -133,6 +134,8 @@ pub(crate) mod budget_exports;
 // Where corosensei has a backend; see the dependency in Cargo.toml.
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod arm_scheduler;
+#[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
+pub mod work_stack;
 #[cfg(not(any(all(windows, target_arch = "aarch64"), target_family = "wasm")))]
 pub mod parallel_run;
 mod waiting;

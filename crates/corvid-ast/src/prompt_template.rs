@@ -13,6 +13,11 @@
 //! person's input containing `{other}` is sent as those characters, never
 //! replaced with another argument.
 
+/// What stands in a prompt's text where a template places an image: the
+/// picture itself goes as an image part on the message. The interpreter,
+/// native code and the compile-time cost bound all write or count this.
+pub const IMAGE_IN_TEXT: &str = "[image]";
+
 /// One part of a template, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplatePart<'a> {

@@ -479,6 +479,8 @@ pub(super) fn emit_runtime_start(
         builder.ins().call(register_ref, &[text]);
     }
     emit_register_python_calls(builder, module, runtime, span)?;
+    // What the build was made for, before the runtime is built.
+    super::build_mark::emit_build_mark(builder, module, runtime);
     // The program's rules, which its decoder runs on what it decodes.
     super::rule_entries::emit_register_rules(builder, module, runtime);
     if uses_runtime {
@@ -608,7 +610,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
-            if native_json_encodable_type(ty, types) {
+            if super::public_json::native_printed_result_type(ty, types) {
                 Ok(())
             } else {
                 Err(CodegenError::not_supported(
@@ -632,13 +634,9 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             span,
         )),
         Type::Struct(_) => Ok(()),
-        Type::ImportedStruct(_) => Err(CodegenError::not_supported(
-            format!(
-                "entry agent {role} of type `{}` - `ImportedStruct` requires the cross-file native layout work tracked separately as the lang-cor-imports-basic driver-integration slice; declare a file-local struct alias and convert internally for now",
-                corvid_ir::type_name_among(types, &ty)
-            ),
-            span,
-        )),
+        // A record from an imported file is the record it is in the merged
+        // program (`imported_record`), so it crosses the boundary as one.
+        Type::ImportedStruct(imported) => check_entry_boundary_type(&Type::Struct(imported.def_id), span, role, types),
         Type::List(_) | Type::Nothing | Type::Result(_, _) | Type::Option(_) | Type::Weak(_, _)
         | Type::Stream(_) | Type::Partial(_) | Type::ResumeToken(_) | Type::RouteParams(_) => {
             Err(CodegenError::not_supported(
@@ -832,7 +830,7 @@ fn emit_entry_result_print(
         // prints it (`printed_result`).
         ty if prints_as_json(ty) => {
             builder.declare_value_needs_stack_map(result_val);
-            let json_str = lower_json_encode(builder, module, runtime, ty, result_val, span)?;
+            let json_str = super::public_json::lower_printed_result_encode(builder, module, runtime, ty, result_val, span)?;
             builder.declare_value_needs_stack_map(json_str);
             let print_ref = module.declare_func_in_func(runtime.print_string, builder.func);
             builder.ins().call(print_ref, &[json_str]);
@@ -866,28 +864,20 @@ mod tests {
         check_entry_boundary_type(&ty, span, "return", &[]).unwrap();
     }
 
-    /// The native entry boundary REFUSES `ImportedStruct` loudly with
-    /// the file-local-alias workaround in the message — never a
-    /// silent degradation. The cross-file native layout work is the
-    /// tracked post-v1.0 follow-up; until it lands, this diagnostic
-    /// is the contract.
+    /// A record from an imported file meets the boundary as the record it
+    /// is in the merged program: returned, it prints as JSON; taken as a
+    /// parameter, it is told what a record declared here is told.
     #[test]
-    fn imported_struct_entry_boundary_refuses_loudly_with_workaround() {
-        let ty = Type::ImportedStruct(ImportedStructType {
+    fn an_imported_record_crosses_the_entry_boundary_as_a_local_one_does() {
+        let imported = Type::ImportedStruct(ImportedStructType {
             def_id: DefId(7),
             name: "Ticket".to_string(),
             module_path: "./types".to_string(),
         });
-        let err = check_entry_boundary_type(&ty, Span::new(0, 0), "parameter", &[])
-            .expect_err("ImportedStruct at the entry boundary must refuse");
-        let message = format!("{err:?}");
-        assert!(
-            message.contains("ImportedStruct"),
-            "diagnostic must name the unsupported shape; got {message}"
-        );
-        assert!(
-            message.contains("file-local struct alias"),
-            "diagnostic must state the workaround; got {message}"
-        );
+        let declared_here = Type::Struct(DefId(7));
+        let span = Span::new(0, 0);
+        let told = |ty: &Type| check_entry_boundary_type(ty, span, "parameter", &[]).unwrap_err().to_string();
+        assert_eq!(told(&imported), told(&declared_here));
+        assert!(!told(&imported).contains("ImportedStruct"), "{}", told(&imported));
     }
 }

@@ -2,9 +2,10 @@
 //! in a text, by the address rule of [`crate::library_error`].
 //!
 //! Apart from that module because it decodes what it finds
-//! ([`crate::decode_url_component`]): `library_error.rs` reads nothing
-//! outside its own file, so `corvid build` can write it into the server it
-//! generates as it is.
+//! ([`crate::url_component`]): `library_error.rs` reads nothing outside its
+//! own file. This file reads only those two, so `corvid build` writes all
+//! three into the server it generates as they are, and its parent finds an
+//! address's credentials by the rule the runtime does.
 
 use crate::library_error::addresses;
 
@@ -26,7 +27,7 @@ pub fn address_credentials(text: &str, is_secret_name: &dyn Fn(&str) -> bool) ->
             return;
         }
         found.push(written.to_string());
-        if let Ok(decoded) = crate::decode_url_component(written) {
+        if let Ok(decoded) = crate::url_component::decode_url_component(written) {
             if decoded != written {
                 found.push(decoded);
             }

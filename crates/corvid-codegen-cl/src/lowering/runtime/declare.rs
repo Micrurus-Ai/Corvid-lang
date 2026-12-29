@@ -1162,6 +1162,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for _ in 0..11 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
+    // Then the image parameters, as for the whole-answer call.
+    stream_open_sig.params.push(AbiParam::new(I64));
     stream_open_sig.returns.push(AbiParam::new(I64));
     let prompt_stream_open_id = module
         .declare_function(PROMPT_STREAM_OPEN_SYMBOL, Linkage::Import, &stream_open_sig)
@@ -1543,6 +1545,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         page_handlers: Default::default(),
         returns_page_status: Default::default(),
         rules,
+        build_mark: crate::lowering::BuildMark { func: crate::lowering::declare_build_mark(module)?, for_tests: None },
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
         tools_via_registry: false,
@@ -1583,12 +1586,12 @@ fn declare_rule_funcs(module: &mut ObjectModule) -> Result<RuleFuncs, CodegenErr
             .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
     };
     Ok(RuleFuncs {
-        begin: declare(module, "corvid_rule_begin", 2)?,
+        begin: declare(module, "corvid_rule_begin", 3)?,
         end: declare(module, "corvid_rule_end", 0)?,
         round: declare(module, "corvid_rule_step", 0)?,
         call_enter: declare(module, "corvid_rule_call_enter", 0)?,
         call_leave: declare(module, "corvid_rule_call_leave", 0)?,
-        refused: declare(module, "corvid_rule_refused", 6)?,
+        refused: declare(module, "corvid_rule_refused", 7)?,
         register: declare(module, "corvid_register_rules", 2)?,
         entries: None,
         active: module

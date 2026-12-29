@@ -54,6 +54,15 @@ pub trait ValueReader {
         let _ = value;
         Err(no_json_form(&Type::Secret))
     }
+    /// A database handle, written as the one recorded form both engines
+    /// print it in (`DbHandleInner::recorded` in `corvid-runtime`): a
+    /// marker naming it, never a value that can be read back into a
+    /// handle. Every reader refuses by default; only native code's reader
+    /// writes one, for a run's printed result, as the interpreter prints it.
+    fn db_handle(&mut self, value: &Self::Value) -> Result<J, String> {
+        let _ = value;
+        Err(no_json_form(&Type::DbHandle))
+    }
     /// The SHA-256 of an upload's content, for a reader that writes the
     /// form a trace records: an `Upload` is then written as its name, media
     /// type, size and this digest, never its content, as the interpreter
@@ -237,6 +246,7 @@ impl<R: ValueReader> Encoder<'_, R> {
             }
             Type::JsonValue => self.reader.json(value)?,
             Type::Secret => self.reader.secret(value)?,
+            Type::DbHandle => self.reader.db_handle(value)?,
             Type::Embedding(_) => self.reader.embedding(ty, value)?.to_json(),
             // B06 — exact text, printed by the type's own crate.
             ty if crate::text_scalar::name(ty).is_some() => J::String(self.reader.text_scalar(ty, value)?.to_text()),

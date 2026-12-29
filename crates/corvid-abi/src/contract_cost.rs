@@ -134,6 +134,12 @@ struct PricedModel {
     prices: Option<ModelPrices>,
     priced_by: PricedBy,
     declared: bool,
+    /// The most tokens the model counts for one image, when its provider
+    /// publishes it: from the declaration by the runtime's own rule
+    /// (`corvid_ast::declared_image_token_ceiling`), or from the runtime
+    /// that prices the contract.
+    #[serde(default)]
+    image_tokens: Option<u64>,
 }
 
 /// The prices a contract's bounds are computed with. Its JSON is what a
@@ -156,13 +162,16 @@ impl ContractPricing {
         for decl in &file.decls {
             if let Decl::Model(model) = decl {
                 let prices = declared_prices(model);
+                let provider = name_field(model, "provider");
+                let image_tokens = corvid_ast::declared_image_token_ceiling(&model.name.name, provider.as_deref(), name_field(model, "name").as_deref());
                 pricing.models.insert(
                     model.name.name.clone(),
                     PricedModel {
-                        provider: name_field(model, "provider"),
+                        provider,
                         priced_by: if prices.is_some() { PricedBy::Declared } else { PricedBy::Unpriced },
                         prices,
                         declared: true,
+                        image_tokens,
                     },
                 );
             }
@@ -179,6 +188,7 @@ impl ContractPricing {
             prices: None,
             priced_by: PricedBy::Unpriced,
             declared: false,
+            image_tokens: None,
         });
         if entry.provider.is_none() {
             entry.provider = provider;
@@ -195,7 +205,17 @@ impl ContractPricing {
             prices: None,
             priced_by: PricedBy::Unpriced,
             declared: false,
+            image_tokens: None,
         });
+    }
+
+    /// The runtime that prices the contract counts one image on `model` at
+    /// `image_tokens`, its own ceiling for that model, over the
+    /// declaration's: a deployment's model catalog can name it differently.
+    pub fn set_image_tokens(&mut self, model: &str, image_tokens: Option<u64>) {
+        if let Some(entry) = self.models.get_mut(model) {
+            entry.image_tokens = image_tokens;
+        }
     }
 
     /// The tokens of each prompt's reply schema, by prompt name: the schema
@@ -312,6 +332,10 @@ impl Pricing for ContractPricing {
 
     fn default_model(&self) -> Option<String> {
         self.default_model.clone()
+    }
+
+    fn image_tokens(&self, model: &str) -> Option<u64> {
+        self.models.get(model).and_then(|priced| priced.image_tokens)
     }
 
     fn reply_schema_tokens(&self, prompt: &str) -> Option<u64> {

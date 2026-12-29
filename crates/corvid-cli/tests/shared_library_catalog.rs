@@ -133,6 +133,9 @@ fn shared_library_catalog_c_host_shows_accept_reject_and_fail_closed() {
             "build",
             source.to_str().expect("utf8 source path"),
             "--target=cdylib",
+            // The example's hosts answer the model with a stand-in, which
+            // only a library built for tests reads.
+            "--for-tests",
             "--with-tools-lib",
             tools_lib.to_str().expect("utf8 tools path"),
             "--all-artifacts",
@@ -217,6 +220,9 @@ fn shared_library_catalog_filter_host_narrows_catalog() {
             "build",
             source.to_str().expect("utf8 source path"),
             "--target=cdylib",
+            // The example's hosts answer the model with a stand-in, which
+            // only a library built for tests reads.
+            "--for-tests",
             "--with-tools-lib",
             tools_lib.to_str().expect("utf8 tools path"),
             "--all-artifacts",
@@ -298,6 +304,9 @@ fn shared_library_catalog_capsule_create_and_replay_work() {
             "build",
             source.to_str().expect("utf8 source path"),
             "--target=cdylib",
+            // The example's hosts answer the model with a stand-in, which
+            // only a library built for tests reads.
+            "--for-tests",
             "--with-tools-lib",
             tools_lib.to_str().expect("utf8 tools path"),
             "--all-artifacts",

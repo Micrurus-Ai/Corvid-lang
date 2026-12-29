@@ -13,7 +13,7 @@
 
 use anyhow::{Context, Result};
 use corvid_driver::{
-    build_job_runner_to_disk_with, build_native_to_disk_with, build_server_to_disk_with, build_target_to_disk,
+    build_job_runner_to_disk_with, build_native_to_disk_with, build_server_to_disk_with, build_target_to_disk_with,
     build_wasm_to_disk, render_all_pretty, BuildTarget, NativeBuildOptions,
 };
 use std::path::Path;
@@ -185,6 +185,7 @@ pub(crate) fn cmd_build(
             abi_descriptor,
             sign_key_path,
             key_id,
+            &options,
         ),
         BuildTargetName::Staticlib => {
             if abi_descriptor {
@@ -200,6 +201,7 @@ pub(crate) fn cmd_build(
                 false,
                 None,
                 None,
+                &options,
             )
         }
     }
@@ -213,6 +215,7 @@ fn cmd_build_library(
     abi_descriptor: bool,
     sign_key_path: Option<&Path>,
     key_id: Option<&str>,
+    options: &NativeBuildOptions,
 ) -> Result<u8> {
     // Resolve the signing key once at flag-parse time. The driver
     // stays string-typed; key parsing belongs at the CLI boundary
@@ -239,7 +242,7 @@ fn cmd_build_library(
             _ => None,
         },
     };
-    let out = build_target_to_disk(file, target, header, abi_descriptor, tools_libs, signing)
+    let out = build_target_to_disk_with(file, target, header, abi_descriptor, tools_libs, signing, options)
         .with_context(|| {
             format!(
                 "failed to build `{}` ({})",
