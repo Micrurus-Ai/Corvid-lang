@@ -12,7 +12,7 @@
 
 use super::*;
 use super::expr::lower_container_maybe_borrowed;
-use super::public_json::{json_plan, lower_encode_by_plan, lower_tool_argument_encode, native_runtime_call_types};
+use super::public_json::{json_plan, lower_encode_by_plan, lower_tool_argument_encode, native_host_tool_call_types, native_runtime_call_types};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_runtime_call(
@@ -33,7 +33,12 @@ pub(super) fn lower_runtime_call(
     // A `std:db` call passes its handle apart, as the runtime's own object,
     // and every other argument as JSON.
     let db_call = corvid_runtime::ffi_bridge::db_exports::is_native_db_tool(&tool.name);
-    if !native_runtime_call_types(tool, &types) {
+    // So does a std:json builder call its builder.
+    let builder_call = corvid_runtime::json::is_builder_tool(&tool.name);
+    // A tool of the program's own is one the runtime does not perform.
+    let host_tool = !runtime.runtime_call_ops.contains(&tool.id);
+    let judged = if host_tool { native_host_tool_call_types(tool, &types) } else { native_runtime_call_types(tool, &types) };
+    if !judged {
         return Err(CodegenError::not_supported(
             format!("`{}` sends or reads a type with no native JSON form; use the interpreter tier", tool.name),
             expr.span,
@@ -59,7 +64,7 @@ pub(super) fn lower_runtime_call(
         if !borrowed && is_refcounted_type(&arg.ty) {
             runtime.return_temporaries.borrow_mut().push(value);
         }
-        if db_call && param.ty == Type::DbHandle {
+        if (db_call && param.ty == Type::DbHandle) || (builder_call && param.ty == Type::JsonBuilder) {
             handle = Some(value);
             continue;
         }
@@ -101,8 +106,9 @@ pub(super) fn lower_runtime_call(
         builder.ins().stack_addr(I64, slots, 0)
     };
     let args_ptr = store_texts(builder, &encoded);
-    // `corvid_db_call` takes the handle where `corvid_runtime_call` takes
-    // the revealed texts; a `std:db` call takes no secret.
+    // `corvid_db_call` and `corvid_json_builder_call` take the handle where
+    // `corvid_runtime_call` takes the revealed texts; neither takes a
+    // secret.
     let revealed_ptr = match handle {
         Some(handle) => handle,
         None if takes_secret => store_texts(builder, &revealed),
@@ -111,12 +117,18 @@ pub(super) fn lower_runtime_call(
     let arg_count = builder.ins().iconst(I64, encoded.len() as i64);
 
     // The answer, decoded by the runtime into the declared return type.
-    let (plan, plan_len, table) = json_plan(module, runtime, &tool.return_ty, expr.span)?;
-    let plan = module.declare_data_in_func(plan, builder.func);
-    let plan = builder.ins().symbol_value(I64, plan);
-    let plan_len = builder.ins().iconst(I64, plan_len);
-    let table = module.declare_data_in_func(table, builder.func);
-    let table = builder.ins().symbol_value(I64, table);
+    // A builder the runtime answers is its own object, with no plan.
+    let (plan, plan_len, table) = if builder_call && tool.return_ty == Type::JsonBuilder {
+        let null = builder.ins().iconst(I64, 0);
+        (null, null, null)
+    } else {
+        let (plan, plan_len, table) = json_plan(module, runtime, &tool.return_ty, expr.span)?;
+        let plan = module.declare_data_in_func(plan, builder.func);
+        let plan = builder.ins().symbol_value(I64, plan);
+        let plan_len = builder.ins().iconst(I64, plan_len);
+        let table = module.declare_data_in_func(table, builder.func);
+        (plan, plan_len, builder.ins().symbol_value(I64, table))
+    };
     let payload_slot = builder.create_sized_stack_slot(clir::StackSlotData::new(clir::StackSlotKind::ExplicitSlot, 8, 3));
     let payload = builder.ins().stack_addr(I64, payload_slot, 0);
 
@@ -125,7 +137,14 @@ pub(super) fn lower_runtime_call(
     // non-reversible one (native parallel arms NP-3b).
     let reversible = builder.ins().iconst(I64, i64::from(tool.effect_reversible));
     let (place, place_len) = emit_call_place(builder, module, runtime, expr.span)?;
-    let call_ref = module.declare_func_in_func(if db_call { runtime.db_call } else { runtime.runtime_call }, builder.func);
+    let callee = if db_call {
+        runtime.db_call
+    } else if builder_call {
+        runtime.json_builder_call
+    } else {
+        runtime.runtime_call
+    };
+    let call_ref = module.declare_func_in_func(callee, builder.func);
     builder.ins().call(
         call_ref,
         &[name, args_ptr, arg_count, plan, plan_len, table, payload, revealed_ptr, reversible, place, place_len],

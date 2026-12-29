@@ -65,7 +65,7 @@ mod parallel;
 pub(crate) mod job_runner;
 mod route_main;
 mod streaming;
-pub use public_json::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
+pub use public_json::{native_host_tool_call_types, native_json_encodable_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
 use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
 
 pub(crate) fn lower_file(

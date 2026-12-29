@@ -305,6 +305,9 @@ impl corvid_public_json::ValueReader for Shown<'_> {
     fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
         corvid_public_json::ValueReader::db_handle(&mut self.0, value)
     }
+    fn json_builder(&mut self, value: &Slot) -> Result<J, String> {
+        corvid_public_json::ValueReader::json_builder(&mut self.0, value)
+    }
 }
 
 /// [`native_value_from_json_checked`] keeping the decoder's whole error,
@@ -1180,6 +1183,14 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
         // SAFETY: a native DbHandle slot holds a live handle object.
         Ok(unsafe { super::db_handle_object::db_handle_of(value.bits as *const c_void) }.recorded())
+    }
+    /// A JSON builder, as the fields it holds now, the form the
+    /// interpreter writes. Only a run's printed and recorded result
+    /// reaches here: every other place a builder could be written to JSON
+    /// is refused when the program is built (`native_printed_result_type`).
+    fn json_builder(&mut self, value: &Slot) -> Result<J, String> {
+        // SAFETY: a native JsonBuilder slot holds a live builder object.
+        Ok(crate::json::builder_fields(unsafe { super::json_builder_object::json_builder_of(value.bits as *const c_void) }))
     }
     /// The tensor a native tensor object holds (NL-1).
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {

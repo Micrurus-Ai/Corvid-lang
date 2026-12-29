@@ -321,6 +321,28 @@ const corvid_typeinfo corvid_typeinfo_JsonValue = {
     .name = "JsonValue",
 };
 
+/* A native `JsonBuilder` (std:json's builder in a built program): an
+ * 8-byte payload holding a pointer to the runtime's boxed
+ * `Arc<Mutex<Map>>`, the builder the interpreter holds. Compiled code
+ * only retains, releases and passes it; the runtime's builder calls open
+ * it. Dropped from `weak_fn`, as a JSON value is. */
+extern void corvid_json_builder_drop_payload(void* payload);
+
+static void corvid_clear_json_builder(void* payload) {
+    corvid_weak_clear_self(payload);
+    corvid_json_builder_drop_payload(payload);
+}
+
+const corvid_typeinfo corvid_typeinfo_JsonBuilder = {
+    .size = 8,
+    .flags = 0,
+    .destroy_fn = NULL,
+    .trace_fn = corvid_trace_String_fn,
+    .weak_fn = corvid_clear_json_builder,
+    .elem_typeinfo = NULL,
+    .name = "JsonBuilder",
+};
+
 /* A native `Stream` (native streamed prompts NS-2): an 8-byte payload
  * holding a pointer to the runtime's boxed stream of a prompt's answer.
  * Compiled code only retains, releases and passes it; a `for` loop reads

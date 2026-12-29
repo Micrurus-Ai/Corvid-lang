@@ -960,7 +960,7 @@ agent roll() -> Int:
         spec: "docs/reference/stdlib/json.md",
         roadmap: "Phase 33R5b executing JSON surface + B01 typed JSON",
         test: "crates/corvid-driver/tests/executing_json_through_driver.rs + crates/corvid-driver/tests/typed_json_e2e.rs + crates/corvid-runtime/src/json.rs tests + crates/corvid-runtime/tests/replay_quarantine_corpus.rs::replay_does_not_block_executing_json_*",
-        non_scope: "JsonBuilder runs on the interpreter; JsonValue and its reads build natively too, as do T.from_json, T.from_json_strict and value.to_json() also compile natively through the same mapping. No JSON Path / JSONata / JMESPath query language; nested access via json_get_object chains.",
+        non_scope: "JsonValue, its reads and JsonBuilder build natively, as do T.from_json, T.from_json_strict and value.to_json(), through the same mapping; so do a prompt and a program's own tool that take or answer a JsonValue; a connector operation that sends or reads one runs on the interpreter only. No JSON Path / JSONata / JMESPath query language; nested access via json_get_object chains.",
         source: r#"type User:
     id: Int
     email: String
