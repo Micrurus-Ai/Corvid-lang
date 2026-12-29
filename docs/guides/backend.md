@@ -248,8 +248,8 @@ absence to mean that nothing was sent (`missing` says that):
   whole is not sent back, and neither is a list of such records. A field
   beside the `Secret` that is refused on its own is.
 - It is longer than 200 characters of JSON.
-- The key is one the type does not declare. No type says what it holds,
-  so it is not sent back.
+- The key is one the type does not declare, or was given two values. No
+  type has read what it holds, so it is not sent back.
 
 Two more things to know about it:
 
@@ -327,6 +327,18 @@ and nothing else.
 | JSON to an action that takes several inputs, or one input that is not a record | `invalid_input` |
 | JSON to an action that takes one record, when its type or a built-in rule refuses any value | `invalid_body` |
 | JSON to an action that takes one record, when only `calc` rules of your own refuse | `invalid_input` |
+
+**JSON says one thing under each key.** `{"title": "", "title": "Dune"}`
+gives `title` two values, and is refused by that key wherever in the body
+it is: `"detail": "`title`: Give one value here."`, the sentence a form
+with `title` twice is told. A proxy or a log that reads the first value
+would otherwise see one thing and your program another. Its entry says
+`"rule": "one value"` and `"found": "2 values"`, never the values, and
+nothing else in the body is read. The same holds for an action's JSON, an
+assistant's call, a person's grant to an assistant, `corvid act --json`
+and the payload of `corvid jobs enqueue`. It does not hold for a
+`verified` route, whose provider signs every byte, nor for text your
+program reads itself with `T.from_json`: both take the last value.
 
 Route types do not need to be `public` to appear in the published
 schema. The [JSON reference](../reference/stdlib/json.md#public-json-mapping)
