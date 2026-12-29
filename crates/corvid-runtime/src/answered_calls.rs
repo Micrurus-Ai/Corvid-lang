@@ -80,7 +80,7 @@ impl AnsweredCalls {
     /// the first.
     pub fn arrive(&self, actor: &str, action: &str, key: &str, input_hash: &str, now_ms: u64) -> Result<Arrival, String> {
         let mut held = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let conn = held.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        let conn = crate::sqlite_writes::begin(&mut held).map_err(|e| e.to_string())?;
         let found: Option<(String, i64, Option<i64>, Option<String>, Option<Vec<u8>>)> = conn
             .query_row(
                 "select input_hash, started_ms, status, headers, body from answered_calls where actor_id = ?1 and action = ?2 and key = ?3",

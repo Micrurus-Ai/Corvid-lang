@@ -6,7 +6,7 @@ use crate::approval_policy::validate_approval_contract_policy_at;
 use crate::errors::RuntimeError;
 use crate::tracing::now_ms;
 use rusqlite::Connection;
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension};
 use std::sync::Mutex;
 
 mod audit;
@@ -101,7 +101,7 @@ impl ApprovalQueueRuntime {
             )));
         }
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         if let Some(request) = request {
             if let Some(id) = joining::join_tx(&tx, &input.tenant_id, &input.requester_actor_id, request, &input.trace_id, now)? {
                 tx.commit().map_err(sqlite_error)?;
@@ -349,7 +349,7 @@ impl ApprovalQueueRuntime {
         let existing = self.require_tenant(id, tenant_id)?;
         let now = now_ms();
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         insert_audit_tx(
             &tx,
             id,
@@ -390,7 +390,7 @@ impl ApprovalQueueRuntime {
         authorize_approval_delegate_target(&existing, delegated_to_actor_id)?;
         let now = now_ms();
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         tx.execute(
             "update approval_queue
              set delegated_to_actor_id = ?3, updated_ms = ?4
@@ -460,7 +460,7 @@ impl ApprovalQueueRuntime {
         let mut conn = self.conn.lock().unwrap();
         // Taken for writing at once: the check for a decision in progress
         // and the write are one step for every process sharing the store.
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         settle_tx(&tx, id, begun_by)?;
         let changed = tx
             .execute(
@@ -507,7 +507,7 @@ impl ApprovalQueueRuntime {
         validate_value("actor id", actor_id)?;
         let existing = self.require_pending(id, tenant_id)?;
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         settle_tx(&tx, id, None)?;
         let changed = tx
             .execute(

@@ -118,7 +118,7 @@ impl DurableQueueRuntime {
         // one process or connections of two, can then never both count
         // "one place free" and both take it. They were separate statements
         // once, and a declared limit could be exceeded.
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(lease_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(lease_error)?;
         // The ready jobs, oldest first: their ids and tasks, not their
         // payloads.
         let ready: Vec<(String, String)> = {
@@ -325,8 +325,7 @@ impl DurableQueueRuntime {
     /// is not changed, because it is not this worker's. Returns the reason.
     pub fn record_lease_lost(&self, id: &str, worker_id: &str) -> Result<String, RuntimeError> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn
-            .transaction()
+        let tx = crate::sqlite_writes::begin(&mut conn)
             .map_err(|err| RuntimeError::Other(format!("failed to record a lost lease: {err}")))?;
         let job = Self::read_job(&tx, id)?;
         let (status_after, reason) = match &job {

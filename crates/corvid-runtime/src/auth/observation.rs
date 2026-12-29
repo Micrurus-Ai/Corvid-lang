@@ -1,7 +1,7 @@
 //! A durable authority revision brackets validation and guards live delivery.
 use super::{hash_session_secret, SessionAuthRuntime, SessionState};
 use crate::errors::RuntimeError;
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension};
 use std::sync::Arc;
 
 /// The authority under which a live connection last resolved its cookie.
@@ -18,7 +18,7 @@ fn storage_error(error: rusqlite::Error) -> RuntimeError {
 }
 
 pub(super) fn initialize(conn: &Connection) -> Result<(), RuntimeError> {
-    let tx = conn.unchecked_transaction().map_err(storage_error)?;
+    let tx = crate::sqlite_writes::begin_on(conn).map_err(storage_error)?;
     tx.execute_batch(
         "CREATE TABLE IF NOT EXISTS auth_authority_revisions (
         actor_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(typeof(revision) = 'integer'))",
@@ -137,9 +137,7 @@ impl SessionObservation {
     /// authority. The callback must neither block on I/O nor reenter the auth store.
     pub fn while_current<T>(&self, enqueue: impl FnOnce() -> T) -> Result<Option<T>, RuntimeError> {
         let mut conn = self.store.conn.lock().unwrap();
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(storage_error)?;
         Ok(self.current_in(&tx)?.then(enqueue))
     }
 }
