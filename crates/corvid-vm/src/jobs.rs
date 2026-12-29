@@ -16,7 +16,9 @@
 //! [`DefaultJobRuntimeExecutor::with_trace_dir`] and defaults to
 //! `target/trace/jobs`. Non-`@replayable` jobs emit no per-job trace
 //! file (they still emit to the runtime's shared tracer if one is
-//! attached). `QueueJob.replay_key` is operator-provided metadata at
+//! attached). What the environment asks for comes first, as on every
+//! command (`corvid_runtime::trace_switch`): recording off records no job,
+//! and a file it names records every one. `QueueJob.replay_key` is operator-provided metadata at
 //! enqueue time and is NOT mutated by the executor — the trace path is
 //! always derivable from `job_id`.
 //!
@@ -27,7 +29,7 @@
 use corvid_ir::{IrFile, IrType};
 use corvid_resolve::DefId;
 use corvid_runtime::queue::QueueJob;
-use corvid_runtime::tracing::Tracer;
+use corvid_runtime::trace_switch::Recording;
 use corvid_runtime::worker_pool::{JobExecutor, JobOutcome};
 use corvid_runtime::{Runtime, RuntimeError};
 use std::collections::HashMap;
@@ -204,15 +206,15 @@ impl DefaultJobRuntimeExecutor {
         // land in the per-job file instead of (or alongside) the
         // runtime's shared tracer. Non-`@replayable` agents skip this
         // step and use the supplied runtime verbatim.
-        let job_runtime = if agent.is_replayable {
-            // Best-effort directory creation. Tracer::open / its writer
-            // already swallow IO failures (per the tracing module's
-            // "broken tracer must never crash an agent" rule), so even
-            // if create_dir_all fails the agent run still completes —
-            // it just doesn't get a trace file.
-            let _ = std::fs::create_dir_all(&self.trace_dir);
-            let tracer = Tracer::open(&self.trace_dir, &job.id);
-            runtime.with_tracer_naming_source(tracer, self.trace_source.clone())
+        //
+        // What the environment asks for wins, as a compiled job runner
+        // reads it: with recording off no job is recorded, and a file it
+        // names holds every job, replayable or not. The tracer makes its
+        // own directory, and swallows a failure to (the tracing module's
+        // "broken tracer must never crash an agent" rule).
+        let recording = Recording::from_environment().map_err(RuntimeError::Other)?;
+        let job_runtime = if agent.is_replayable || recording != Recording::AsUsual {
+            runtime.with_tracer_naming_source(recording.tracer(&self.trace_dir, &job.id), self.trace_source.clone())
         } else {
             runtime.clone()
         };

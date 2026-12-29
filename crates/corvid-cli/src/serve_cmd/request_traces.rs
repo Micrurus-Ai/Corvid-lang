@@ -20,9 +20,20 @@
 //! The directory is created private to the server's user on Unix
 //! (`corvid_runtime::trace_directory`).
 //! `traces: none` records nothing, and this module is never built.
+//!
+//! What the server's environment asks for wins over the declaration, as a
+//! built server reads it (`corvid_runtime::trace_switch`). With recording
+//! off nothing is recorded, sent or opened, the block's folder included. A
+//! file the environment names holds every request, whatever the program
+//! declares; it is the operator's, so it is never swept, and nothing is
+//! sent to a collector from it.
 
 use corvid_runtime::trace_directory::TraceDirectory;
-use corvid_runtime::Runtime;
+use corvid_runtime::trace_switch::Recording;
+use corvid_runtime::tracing::Tracer;
+use corvid_runtime::{fresh_run_id, Runtime};
+use corvid_trace_schema::TraceEvent;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// The response header carrying the request's run id.
@@ -31,13 +42,22 @@ pub(super) const RUN_HEADER: &str = "corvid-run";
 /// Where served requests are recorded, and for how long.
 #[derive(Debug)]
 pub(super) struct RequestTraces {
-    directory: TraceDirectory,
+    place: Place,
     /// The program each trace's header names: the way from the traces
     /// directory to the source, as `corvid run` writes it.
     program: String,
     /// The queue each finished request's run is sent to its collector
     /// through, when the block declares `export:` (lineage L4).
     exports: Option<ExportQueue>,
+}
+
+/// Where each request's run is written.
+#[derive(Debug)]
+enum Place {
+    /// A file of its own in the declared directory.
+    Directory(TraceDirectory),
+    /// The one file the environment names, after the runs before it.
+    File(PathBuf),
 }
 
 /// How many finished runs may wait to be sent. A slow or absent collector
@@ -116,9 +136,18 @@ impl ExportQueue {
 impl RequestTraces {
     /// The source's `traces:` block as the server records it, or `None`
     /// for `traces: none` (the checker requires a `traces:` with any
-    /// `server`), for the program at `program`. Fails when the location
+    /// `server`), for the program at `program`. `recording`, what the
+    /// environment asks for, wins over it. Fails when the location
     /// cannot be read or made.
-    pub(super) fn from_source(source: &str, program: &std::path::Path) -> Result<Option<Self>, String> {
+    pub(super) fn from_source(recording: &Recording, source: &str, program: &std::path::Path) -> Result<Option<Self>, String> {
+        match recording {
+            Recording::Off => return Ok(None),
+            Recording::InFile(file) => {
+                let program = corvid_driver::source_for_trace(program, &recording.folder(std::path::Path::new("")));
+                return Ok(Some(RequestTraces { place: Place::File(file.clone()), program, exports: None }));
+            }
+            Recording::AsUsual => {}
+        }
         let Ok(tokens) = corvid_syntax::lex(source) else { return Ok(None) };
         let (file, _errors) = corvid_syntax::parse_file(&tokens);
         let recording = file.decls.iter().find_map(|decl| match decl {
@@ -146,7 +175,7 @@ impl RequestTraces {
         // Each trace names the program it is a run of the way `corvid run`
         // names it, so `corvid replay <trace>` needs no `--source`.
         let program = corvid_driver::source_for_trace(program, directory.dir());
-        Ok(Some(RequestTraces { directory, program, exports }))
+        Ok(Some(RequestTraces { place: Place::Directory(directory), program, exports }))
     }
 
     /// Queue the finished run recorded at `trace` for the declared
@@ -168,15 +197,34 @@ impl RequestTraces {
     /// `runtime`, recording a new run in one file under the location, whose
     /// header names the program.
     pub(super) fn record_run(&self, runtime: &Runtime) -> Runtime {
-        runtime.with_tracer_naming_source(self.directory.open_run(), Some(self.program.clone()))
+        let run = match &self.place {
+            Place::Directory(directory) => directory.open_run(),
+            Place::File(file) => Tracer::open_path(file, fresh_run_id()),
+        };
+        runtime.with_tracer_naming_source(run, Some(self.program.clone()))
     }
 
     /// Record a refused webhook delivery, which is not a run, in the day's
     /// bounded record under the location, by the writer a built server
     /// records it with too (`corvid_runtime::refused_deliveries`). A
-    /// failure to write is said, and the delivery is still refused.
+    /// failure to write is said, and the delivery is still refused. In a
+    /// file the environment names there is no directory to keep a day's
+    /// record in, so the refusal is a line of that file, as it is on a
+    /// built server.
     pub(super) fn record_refused_delivery(&self, refused: &corvid_runtime::refused_deliveries::RefusedDelivery) {
-        let dir = self.directory.dir();
+        let dir = match &self.place {
+            Place::Directory(directory) => directory.dir(),
+            Place::File(file) => {
+                let tracer = Tracer::open_path(file, fresh_run_id());
+                tracer.emit(TraceEvent::HostEvent {
+                    ts_ms: corvid_runtime::now_ms(),
+                    run_id: tracer.run_id().to_string(),
+                    name: corvid_runtime::refused_deliveries::REFUSED_EVENT.to_string(),
+                    payload: refused.payload(),
+                });
+                return;
+            }
+        };
         let recorded = corvid_runtime::refused_deliveries::record(
             dir,
             refused,
@@ -190,13 +238,19 @@ impl RequestTraces {
 
     /// Delete the trace files older than `keep:`. Returns how many went.
     pub(super) fn sweep(&self) -> usize {
-        self.directory.sweep()
+        match &self.place {
+            Place::Directory(directory) => directory.sweep(),
+            Place::File(_) => 0,
+        }
     }
 
     /// Sweep now, then every hour, for as long as the server runs. A plain
     /// thread rather than an async task: the server calls this before its
     /// async runtime starts, and a sweep is blocking file work anyway.
     pub(super) fn spawn_sweeper(self: std::sync::Arc<Self>) {
+        if matches!(self.place, Place::File(_)) {
+            return;
+        }
         let removed = self.sweep();
         if removed > 0 {
             eprintln!("corvid serve: removed {removed} trace file(s) older than the declared `keep:`");

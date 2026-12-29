@@ -128,7 +128,7 @@ traces:
 
 - **The declaration travels with the program.** The IR keeps `traces:` (`IrFile::traces`), and a compiled binary's `main`, or a library's first call, registers it with the runtime before the runtime starts (`corvid_register_traces`), as model declarations are registered.
 - **Where a compiled run is recorded:**
-  1. `CORVID_TRACE_DISABLE=1` records nothing (the operator's off switch).
+  1. `CORVID_TRACE_DISABLE=1` records nothing (the operator's off switch). Since 2026-12-29 every command reads this and the next variable by one rule (`corvid_runtime::trace_switch`), and a value other than `1` or `0` is refused.
   2. `CORVID_TRACE_PATH` names the one file to write; the replay, differential and shadow tools set it, and so does `corvid run`, which keeps recording under the project's `target/trace`.
   3. Otherwise the program's declaration decides: a `traces:` block records under its location after deleting traces past `keep:`, and `traces: none` or no declaration records nothing.
 - **No declaration records nothing.** A binary that never declared `traces:` used to write into `target/trace` under whatever directory it was started in. Recording what people send is a privacy choice, so it now happens only where the program says.

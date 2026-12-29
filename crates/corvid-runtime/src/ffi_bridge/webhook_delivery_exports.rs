@@ -99,7 +99,7 @@ fn record_refusal(run: &crate::Runtime, refused: &crate::refused_deliveries::Ref
     if !tracer.is_enabled() {
         return;
     }
-    if super::trace_path_from_env().is_some() {
+    if super::recorded_in_a_named_file() {
         run.emit_host_event(
             crate::refused_deliveries::REFUSED_EVENT,
             refused.payload(),
