@@ -2336,6 +2336,7 @@ pub fn is_native_runtime_tool(name: &str) -> bool {
         || super::crypto_tools::is_password_hash_tool(name)
         || is_stdlib_io_tool(name)
         || crate::ffi_bridge::db_exports::is_native_db_tool(name)
+        || crate::json::is_read_tool(name)
 }
 
 /// Exact-name gate for the executing secrets surface.

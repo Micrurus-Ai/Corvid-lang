@@ -18,10 +18,11 @@ use std::collections::{BTreeMap, HashSet};
 /// every shape the mapping builds or reads for it has a native
 /// representation. `Grounded` is excluded because decoding never
 /// fabricates provenance, on either tier; encoding one is
-/// [`native_json_encodable_type`]. `JsonValue` has no native form.
+/// [`native_json_encodable_type`]. A `JsonValue` crosses only for the
+/// standard tools that make and read one ([`native_runtime_call_types`]).
 pub fn native_public_json_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: false, grounded: false, embeddings: false, handles: false }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: false, grounded: false, embeddings: false, handles: false, json_values: false }.check(target, &mut HashSet::new())
 }
 
 /// Whether native code can encode `target` as JSON: everything it can
@@ -31,7 +32,7 @@ pub fn native_public_json_type(target: &Type, types: &[corvid_ir::IrType]) -> bo
 /// value is a heap value whose sources are found from its address.
 pub fn native_json_encodable_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: false }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: false, json_values: false }.check(target, &mut HashSet::new())
 }
 
 /// Whether a run's result of type `target` can be printed by native code:
@@ -39,7 +40,7 @@ pub fn native_json_encodable_type(target: &Type, types: &[corvid_ir::IrType]) ->
 /// the form the interpreter prints it in (`DbHandleInner::recorded`).
 pub fn native_printed_result_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: true }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: true, json_values: false }.check(target, &mut HashSet::new())
 }
 
 /// Whether `target`, a table call's argument or answer, crosses to the
@@ -49,7 +50,7 @@ pub fn native_printed_result_type(target: &Type, types: &[corvid_ir::IrType]) ->
 /// (`tables::row_bridge`).
 pub fn native_table_row_form(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: true, grounded: false, embeddings: true, handles: false }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: true, grounded: false, embeddings: true, handles: false, json_values: false }.check(target, &mut HashSet::new())
 }
 
 /// Whether `target` has a native JSON form once `Secret` positions are
@@ -59,7 +60,7 @@ pub fn native_table_row_form(target: &Type, types: &[corvid_ir::IrType]) -> bool
 /// `<redacted>` or reveals to the tool (native dispatch N3).
 pub fn native_form_with_secrets(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: true, grounded: false, embeddings: false, handles: false }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: true, grounded: false, embeddings: false, handles: false, json_values: false }.check(target, &mut HashSet::new())
 }
 
 /// Whether native code can make `tool`'s runtime call: every parameter
@@ -70,19 +71,25 @@ pub fn native_runtime_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::I
     // A `std:db` call passes its handle as the runtime's own object, and
     // `db_open` answers one the runtime builds; no JSON carries either.
     let db_call = corvid_runtime::ffi_bridge::db_exports::is_native_db_tool(&tool.name);
+    // A `JsonValue` crosses as the JSON it holds only for the standard
+    // tools that make and read one (std:json's reads, `db_query_rows`),
+    // which the runtime answers by the interpreter's own code. A tool or
+    // a prompt of the program's own that sends or reads one is not yet
+    // proven alike on both engines, so it stays refused.
+    let json_values = db_call || corvid_runtime::json::is_read_tool(&tool.name);
+    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
     let result_is_native = if db_call && tool.return_ty == Type::Result(Box::new(Type::DbHandle), Box::new(Type::String)) {
         true
     } else if corvid_runtime::runtime::is_stdlib_secret_value_tool(&tool.name) {
         native_form_with_secrets(&tool.return_ty, types)
     } else {
-        native_public_json_type(&tool.return_ty, types)
+        Decodable { types: &by_id, secrets: false, grounded: false, embeddings: false, handles: false, json_values }.check(&tool.return_ty, &mut HashSet::new())
     };
     // A parameter may hold a secret: the runtime call writes it as
     // `<redacted>` in every record and reveals it only to the tool. It is
     // encoded only, so it may be a grounded value, written with its
     // sources as the interpreter writes it (grounded methods GM-4c-3).
-    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    let sent = Decodable { types: &by_id, secrets: true, grounded: true, embeddings: false, handles: false };
+    let sent = Decodable { types: &by_id, secrets: true, grounded: true, embeddings: false, handles: false, json_values };
     result_is_native && tool.params.iter().all(|p| (db_call && p.ty == Type::DbHandle) || sent.check(&p.ty, &mut HashSet::new()))
 }
 
@@ -96,6 +103,9 @@ struct Decodable<'a, 'types> {
     /// Whether a `DbHandle` is accepted: only in a run's printed result,
     /// written in the form the interpreter prints it in.
     handles: bool,
+    /// Whether a `JsonValue` is accepted: only for the standard tools that
+    /// make and read one (`native_runtime_call_types`).
+    json_values: bool,
 }
 
 impl Decodable<'_, '_> {
@@ -113,6 +123,9 @@ fn decodable(ty: &Type, rules: &Decodable<'_, '_>, seen: &mut HashSet<DefId>) ->
         Type::Tensor { .. } => true,
         Type::Embedding(_) => rules.embeddings,
         Type::DbHandle => rules.handles,
+        // std:json — a JSON value's public form is the JSON itself, which
+        // the runtime's codec reads into a value object and writes back.
+        Type::JsonValue => rules.json_values,
         // NL-2c — a model's `Outputs`, before its rewrite into a record,
         // has a JSON form when each output does.
         Type::ModelOutputs(outputs) => outputs.fields.iter().all(|(_, ty)| decodable(ty, rules, seen)),
@@ -301,8 +314,10 @@ pub(super) fn lower_printed_result_encode(
 }
 
 /// Encode `value` of type `receiver_ty` through its embedded plan, once
-/// the caller has judged that the type has a form to write.
-fn lower_encode_by_plan(
+/// the caller has judged that the type has a form to write (a runtime
+/// call's arguments are judged with the call, by
+/// [`native_runtime_call_types`]).
+pub(super) fn lower_encode_by_plan(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,

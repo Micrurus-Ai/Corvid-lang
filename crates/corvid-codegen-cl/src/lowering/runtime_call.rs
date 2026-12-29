@@ -12,7 +12,7 @@
 
 use super::*;
 use super::expr::lower_container_maybe_borrowed;
-use super::public_json::{json_plan, lower_json_encode, lower_tool_argument_encode, native_runtime_call_types};
+use super::public_json::{json_plan, lower_encode_by_plan, lower_tool_argument_encode, native_runtime_call_types};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_runtime_call(
@@ -81,7 +81,9 @@ pub(super) fn lower_runtime_call(
             encoded.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, false, arg.span)?);
             revealed.push(lower_tool_argument_encode(builder, module, runtime, name, &param.ty, value, true, arg.span)?);
         } else {
-            encoded.push(lower_json_encode(builder, module, runtime, &param.ty, value, arg.span)?);
+            // Judged with the call above, which is where a `JsonValue`
+            // argument of a standard read is accepted.
+            encoded.push(lower_encode_by_plan(builder, module, runtime, &param.ty, value, arg.span)?);
         }
         if holds {
             super::expr::set_runtime_may_hold(builder, module, runtime, false);

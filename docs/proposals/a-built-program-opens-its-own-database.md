@@ -1,6 +1,6 @@
 # A built program opens its own database
 
-Status: slice 1 built, 2026-12-26 (readiness 378). Slice 2 is readiness 382.
+Status: slice 1 built, 2026-12-26 (readiness 378). Slice 2 built, 2026-12-29 (readiness 382), in [a built program reads untyped JSON](a-built-program-reads-untyped-json.md).
 
 ## What is wrong
 
