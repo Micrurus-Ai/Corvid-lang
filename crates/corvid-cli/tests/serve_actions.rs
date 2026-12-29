@@ -574,6 +574,10 @@ fn every_offered_tool_has_an_object_schema_at_its_top_level() {
     assert_eq!(moved["$defs"]["Place"]["type"], "object", "{moved}");
     assert_eq!(moved["$defs"]["Place"]["properties"]["column"]["$ref"], "#/$defs/Column", "{moved}");
     assert!(moved["$defs"]["Column"]["oneOf"].is_array(), "{moved}");
+    // A plain choice is its option's name, the first form the schema
+    // gives, and then the object for each option, which is still read.
+    assert_eq!(moved["$defs"]["Column"]["oneOf"][0], json!({"type": "string", "enum": ["Planned", "Done"]}), "{moved}");
+    assert_eq!(moved["$defs"]["Column"]["oneOf"].as_array().map(Vec::len), Some(3), "{moved}");
     let text = moved.to_string();
     assert!(!text.contains("#/components/") && moved.get("components").is_none(), "a reference a provider does not follow: {moved}");
     // Only what the tool reaches is carried: `add_card` reaches no other type.

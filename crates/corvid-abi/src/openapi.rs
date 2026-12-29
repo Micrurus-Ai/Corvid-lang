@@ -19,17 +19,65 @@ use crate::app_contract::{
 };
 use serde_json::{json, Map, Value};
 
+mod request_forms;
+
+pub use request_forms::{RequestForms, REQUEST_SUFFIX};
+
+/// Which of a type's descriptions is being written: the one for a value
+/// an answer writes, or the one for a value a request sends, which names
+/// the request's description of each type that has one of its own.
+#[derive(Clone, Copy)]
+enum Travels<'a> {
+    Answered,
+    Sent(&'a RequestForms),
+}
+
+impl Travels<'_> {
+    /// The component a reference to the type `name` points at.
+    fn component(self, name: &str) -> String {
+        match self {
+            Travels::Answered => name.to_string(),
+            Travels::Sent(forms) => forms.request_name(name),
+        }
+    }
+}
+
+/// Which of `types` a request may send in a form an answer never writes,
+/// and so are described twice. A type's own two descriptions are compared
+/// as they are written, so nothing here decides what the server reads.
+pub fn request_forms(types: &[ContractType]) -> RequestForms {
+    let alone = RequestForms::default();
+    RequestForms::among(types, |ty| schema_for_type(ty, Travels::Sent(&alone)) != schema_for_type(ty, Travels::Answered))
+}
+
 /// Project the application contract to an OpenAPI 3.1 document.
 /// The JSON Schema of each contract type, by name: the `components`
 /// `schemas` of the OpenAPI document. Public so the backend's own
 /// tooling can describe types it does not publish (the connector wire
 /// shapes) with exactly the schemas published types get.
+///
+/// A type a request may send in a form an answer never writes (a choice
+/// read from its option's name, and whatever holds one) has a second
+/// schema, `<Name>.request`, which a request's description refers to.
 pub fn component_schemas(types: &[ContractType]) -> Map<String, Value> {
-    types.iter().map(|ty| (ty.name.clone(), schema_for_type(ty))).collect()
+    schemas_described(types, &request_forms(types))
+}
+
+fn schemas_described(types: &[ContractType], forms: &RequestForms) -> Map<String, Value> {
+    let mut schemas = Map::new();
+    for ty in types {
+        schemas.insert(ty.name.clone(), schema_for_type(ty, Travels::Answered));
+        if forms.differs(&ty.name) {
+            schemas.insert(forms.request_name(&ty.name), schema_for_type(ty, Travels::Sent(forms)));
+        }
+    }
+    schemas
 }
 
 pub fn emit_openapi(contract: &ApplicationContract) -> Value {
-    let schemas = component_schemas(&contract.types);
+    let forms = request_forms(&contract.types);
+    let sent = Travels::Sent(&forms);
+    let schemas = schemas_described(&contract.types, &forms);
 
     let mut paths = Map::new();
     for route in &contract.routes {
@@ -42,7 +90,7 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
                 "name": p.name,
                 "in": "path",
                 "required": true,
-                "schema": schema_for_type_name(&p.type_name),
+                "schema": schema_for_type_name(&p.type_name, sent),
             }));
         }
         if let Some(query) = &route.query_type {
@@ -52,7 +100,7 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
                 "name": "query",
                 "in": "query",
                 "required": true,
-                "schema": schema_for_type_name(query),
+                "schema": schema_for_type_name(query, sent),
             }));
         }
         // A cursor-paginated route takes an optional forward `cursor`.
@@ -94,11 +142,11 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
                 // `body Bytes`: the bytes as sent, not a base64 string.
                 (crate::app_contract::RAW_BODY_MEDIA_TYPE, json!({ "type": "string", "format": "binary" }))
             } else if let Some(media_type) = route.request_media_type.as_deref() {
-                (media_type, schema_for_type_name(body))
+                (media_type, schema_for_type_name(body, sent))
             } else if body_type_has_upload(body, contract) {
-                ("multipart/form-data", schema_for_type_name(body))
+                ("multipart/form-data", schema_for_type_name(body, sent))
             } else {
-                ("application/json", schema_for_type_name(body))
+                ("application/json", schema_for_type_name(body, sent))
             };
             operation.insert(
                 "requestBody".into(),
@@ -164,7 +212,7 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
     }
 
     for action in &contract.actions {
-        paths.insert(action.path(), json!({ "post": action_operation(action, contract) }));
+        paths.insert(action.path(), json!({ "post": action_operation(action, contract, &forms) }));
     }
 
     // Auto-exposed auth routes (slice 51h): a standard OpenAPI client
@@ -250,16 +298,18 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
 /// record's schema, or an object with one property per parameter. Its
 /// `$ref`s point into the OpenAPI document's `components/schemas`. The
 /// OpenAPI request body and the assistant endpoint's tool list both use
-/// it.
-pub fn action_input_schema(action: &ContractAction) -> Value {
+/// it. An input is a request, so each type is described as a request may
+/// send it (`forms`, from [`request_forms`]).
+pub fn action_input_schema(action: &ContractAction, forms: &RequestForms) -> Value {
+    let sent = Travels::Sent(forms);
     match &action.input_type {
-        Some(whole) => schema_for_type_name(whole),
+        Some(whole) => schema_for_type_name(whole, sent),
         None => {
             let properties: Map<String, Value> = action
                 .callable
                 .inputs
                 .iter()
-                .map(|p| (p.name.clone(), schema_for_param(p)))
+                .map(|p| (p.name.clone(), schema_for_param(p, sent)))
                 .collect();
             let required: Vec<&str> = action.callable.inputs.iter().map(|p| p.name.as_str()).collect();
             json!({ "type": "object", "properties": properties, "required": required, "additionalProperties": false })
@@ -371,8 +421,8 @@ fn add_returned_refusal(responses: &mut Map<String, Value>, what: &str) {
 }
 
 /// `POST /actions/<name>`: the input as JSON or a form, the result as JSON.
-fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> Value {
-    let input = action_input_schema(action);
+fn action_operation(action: &ContractAction, contract: &ApplicationContract, forms: &RequestForms) -> Value {
+    let input = action_input_schema(action, forms);
     let mut responses = Map::new();
     add_answers(
         &mut responses,
@@ -432,22 +482,22 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract) -> 
     Value::Object(operation)
 }
 
-fn schema_for_type(ty: &ContractType) -> Value {
+fn schema_for_type(ty: &ContractType, travels: Travels) -> Value {
     use corvid_public_json::schema;
     if !ty.variants.is_empty() {
-        return schema::sum(
-            ty.variants
-                .iter()
-                .map(|variant| schema::variant(&ty.name, &variant.name, variant.fields.iter().map(schema_for_field).collect()))
-                .collect(),
-        );
+        let options = ty
+            .variants
+            .iter()
+            .map(|variant| schema::variant(&ty.name, &variant.name, variant.fields.iter().map(|field| schema_for_field(field, travels)).collect()))
+            .collect();
+        return sum_as_it_travels(options, travels);
     }
     schema::record(
         ty.fields
             .iter()
             .map(|field| schema::RecordField {
                 name: field.key().to_string(),
-                schema: corvid_field_name(field, schema_for_field(field)),
+                schema: corvid_field_name(field, schema_for_field(field, travels)),
                 // Corvid fields are non-optional unless the type is Option<T>.
                 optional: field.type_name.starts_with("Option<"),
             })
@@ -478,21 +528,31 @@ fn corvid_field_name(field: &ContractField, schema: Value) -> Value {
     property
 }
 
-fn schema_for_field(field: &ContractField) -> Value {
+/// A sum type's options as one schema: what the reader takes of a request
+/// (`schema::sum_sent`), or what an answer writes (`schema::sum`).
+fn sum_as_it_travels(options: Vec<Value>, travels: Travels) -> Value {
+    use corvid_public_json::schema;
+    match travels {
+        Travels::Answered => schema::sum(options),
+        Travels::Sent(_) => schema::sum_sent(options),
+    }
+}
+
+fn schema_for_field(field: &ContractField, travels: Travels) -> Value {
     // An `Upload<Format>` field is a binary string constrained to the
     // accepted MIME and max size — what a multipart form part carries.
     if let Some(upload) = &field.upload {
         return schema_for_upload(upload);
     }
-    let mut schema = scalar_schema(&field.type_name).unwrap_or_else(|| schema_for_type_name(&field.type_name));
+    let mut schema = scalar_schema(&field.type_name).unwrap_or_else(|| schema_for_type_name(&field.type_name, travels));
     write_bounds(&mut schema, &field.bounds);
     schema
 }
 
 /// A parameter's schema: its type's, with its refinement's bounds, as a
 /// field's (`schema_for_field`).
-fn schema_for_param(param: &crate::app_contract::ContractParam) -> Value {
-    let mut schema = scalar_schema(&param.type_name).unwrap_or_else(|| schema_for_type_name(&param.type_name));
+fn schema_for_param(param: &crate::app_contract::ContractParam, travels: Travels) -> Value {
+    let mut schema = scalar_schema(&param.type_name).unwrap_or_else(|| schema_for_type_name(&param.type_name, travels));
     write_bounds(&mut schema, &param.bounds);
     schema
 }
@@ -600,11 +660,11 @@ fn scalar_schema(name: &str) -> Option<Value> {
 /// JSON Schema for an arbitrary type name: scalars inline, named
 /// types as `$ref`, and the common generic wrappers unwrapped to the
 /// shape a JSON client actually receives.
-fn schema_for_type_name(name: &str) -> Value {
-    schema_for_type_expression(&TypeName::parse(name))
+fn schema_for_type_name(name: &str, travels: Travels) -> Value {
+    schema_for_type_expression(&TypeName::parse(name), travels)
 }
 
-fn schema_for_type_expression(name: &TypeName) -> Value {
+fn schema_for_type_expression(name: &TypeName, travels: Travels) -> Value {
     if let Some(scalar) = scalar_schema(&name.head) {
         return scalar;
     }
@@ -614,7 +674,7 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
             "Grounded" => json!({
                 "type": "object",
                 "properties": {
-                    "value": schema_for_type_expression(inner),
+                    "value": schema_for_type_expression(inner, travels),
                     "sources": { "type": "array", "items": { "type": "object" } }
                 },
                 "required": ["value"]
@@ -624,7 +684,7 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
             "Uncertain" => json!({
                 "type": "object",
                 "properties": {
-                    "value": schema_for_type_expression(inner),
+                    "value": schema_for_type_expression(inner, travels),
                     "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
                 },
                 "required": ["value", "confidence"]
@@ -632,7 +692,7 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
             // Stream<T> is an SSE stream of T; the JSON body schema is
             // the element type (the streaming nature is documented in
             // corvid-ai.json).
-            "Stream" | "Tainted" => schema_for_type_expression(inner),
+            "Stream" | "Tainted" => schema_for_type_expression(inner, travels),
             // Upload<Format> is a binary string at the JSON boundary;
             // the accepted-MIME / size constraints attach where the
             // field is projected (schema_for_field).
@@ -641,7 +701,7 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
             "Page" => json!({
                 "type": "object",
                 "properties": {
-                    "items": { "type": "array", "items": schema_for_type_expression(inner) },
+                    "items": { "type": "array", "items": schema_for_type_expression(inner, travels) },
                     "next_cursor": { "type": ["string", "null"] },
                     "has_more": { "type": "boolean" }
                 },
@@ -649,45 +709,45 @@ fn schema_for_type_expression(name: &TypeName) -> Value {
             }),
             // A table write's conflict (B09): a sum type whose cases
             // carry the row.
-            "Conflict" => conflict_schema(inner),
+            "Conflict" => conflict_schema(inner, travels),
             // A search result (embeddings E2): the item and its score.
-            "Ranked" => ranked_schema(inner),
+            "Ranked" => ranked_schema(inner, travels),
             // OpenAPI 3.1 is JSON Schema 2020-12, which has no
             // `nullable`; `None` is `null` in the type itself.
-            "Option" => corvid_public_json::schema::nullable(schema_for_type_expression(inner)),
-            "List" => corvid_public_json::schema::list(schema_for_type_expression(inner)),
+            "Option" => corvid_public_json::schema::nullable(schema_for_type_expression(inner, travels)),
+            "List" => corvid_public_json::schema::list(schema_for_type_expression(inner, travels)),
             "Result" => {
                 // Result<T, E> → `{"tag": "ok", "ok": T}` or
                 // `{"tag": "err", "err": E}`; `tag` is optional on input.
-                corvid_public_json::schema::result(schema_for_type_expression(inner), schema_for_type_expression(name.arg(1)))
+                corvid_public_json::schema::result(schema_for_type_expression(inner, travels), schema_for_type_expression(name.arg(1), travels))
             }
             "Map" => {
-                let value = schema_for_type_expression(name.arg(1));
+                let value = schema_for_type_expression(name.arg(1), travels);
                 if inner.head == "String" {
                     corvid_public_json::schema::text_keyed_map(value)
                 } else {
-                    corvid_public_json::schema::pair_map(schema_for_type_expression(inner), value)
+                    corvid_public_json::schema::pair_map(schema_for_type_expression(inner, travels), value)
                 }
             }
-            _ => json!({ "$ref": format!("#/components/schemas/{name}") }),
+            _ => json!({ "$ref": format!("#/components/schemas/{}", travels.component(&name.to_string())) }),
         };
     }
     // A bare named type references its component schema.
-    json!({ "$ref": format!("#/components/schemas/{name}") })
+    json!({ "$ref": format!("#/components/schemas/{}", travels.component(&name.to_string())) })
 }
 
 /// The schema of `Conflict<row>`, one alternative per case, in the shape
 /// [`schema_for_type`] gives a declared sum type.
 /// A search result as the record its public JSON takes, its fields from
 /// `Type::ranked_fields`.
-fn ranked_schema(item: &TypeName) -> Value {
+fn ranked_schema(item: &TypeName, travels: Travels) -> Value {
     let fields = corvid_types::Type::ranked_fields(&corvid_types::Type::Unknown);
     let properties: serde_json::Map<String, Value> = fields
         .iter()
         .map(|(name, ty)| {
             let schema = match ty {
-                corvid_types::Type::Unknown => schema_for_type_expression(item),
-                other => schema_for_type_expression(&TypeName::parse(&other.display_name())),
+                corvid_types::Type::Unknown => schema_for_type_expression(item, travels),
+                other => schema_for_type_expression(&TypeName::parse(&other.display_name()), travels),
             };
             (name.to_string(), schema)
         })
@@ -696,17 +756,16 @@ fn ranked_schema(item: &TypeName) -> Value {
     json!({ "type": "object", "properties": properties, "required": required })
 }
 
-fn conflict_schema(row: &TypeName) -> Value {
+fn conflict_schema(row: &TypeName, travels: Travels) -> Value {
     use corvid_public_json::schema;
-    schema::sum(
-        corvid_types::ConflictCase::ALL
-            .into_iter()
-            .map(|case| {
-                let payload = case.field().map(|_| schema_for_type_expression(row)).into_iter().collect();
-                schema::variant("Conflict", case.name(), payload)
-            })
-            .collect(),
-    )
+    let cases = corvid_types::ConflictCase::ALL
+        .into_iter()
+        .map(|case| {
+            let payload = case.field().map(|_| schema_for_type_expression(row, travels)).into_iter().collect();
+            schema::variant("Conflict", case.name(), payload)
+        })
+        .collect();
+    sum_as_it_travels(cases, travels)
 }
 
 /// Whether a route body type (or the type it directly references)
@@ -748,9 +807,9 @@ fn add_answers(
     let split = (returned_error_status.is_some() || crate::action_status::returns_a_refusal(response_type, returned_error_status)) && declared.head == "Result" && declared.args.len() == 2;
     let case = |index: usize, name: &str| {
         if split {
-            corvid_public_json::schema::result_case(name, schema_for_type_expression(declared.arg(index)))
+            corvid_public_json::schema::result_case(name, schema_for_type_expression(declared.arg(index), Travels::Answered))
         } else {
-            schema_for_type_name(response_type)
+            schema_for_type_name(response_type, Travels::Answered)
         }
     };
     responses.insert(
@@ -795,7 +854,7 @@ mod tests {
             schema::pair_map(schema::int(), schema::list(schema::nullable(json!({"type": "boolean"})))),
             schema::text_keyed_map(json!({"type": "string"})),
         );
-        assert_eq!(schema_for_type_name("Result<Map<Int, List<Option<Bool>>>, Map<String, String>>"), expected);
+        assert_eq!(schema_for_type_name("Result<Map<Int, List<Option<Bool>>>, Map<String, String>>", Travels::Answered), expected);
     }
 
     #[test]
@@ -810,10 +869,10 @@ mod tests {
             label: None,
             json_key: None,
         };
-        let list = schema_for_field(&field("List<String>"));
+        let list = schema_for_field(&field("List<String>"), Travels::Answered);
         assert_eq!((list["type"].as_str(), &list["minItems"], &list["maxItems"]), (Some("array"), &json!(1), &json!(2)));
         assert!(list.get("minLength").is_none(), "{list}");
-        let text = schema_for_field(&field("String"));
+        let text = schema_for_field(&field("String"), Travels::Answered);
         assert_eq!((&text["minLength"], &text["maxLength"]), (&json!(1), &json!(2)));
     }
 
@@ -961,8 +1020,8 @@ server board:
         let openapi = emit_openapi(&contract);
         let spend = &openapi["paths"]["/spend/{amount}"]["get"]["responses"];
         let body = |status: &str| spend[status]["content"]["application/json"]["schema"].clone();
-        assert_eq!(body("200"), corvid_public_json::schema::result_case("ok", schema_for_type_name("Int")), "{spend}");
-        assert_eq!(body("422"), corvid_public_json::schema::result_case("err", schema_for_type_name("String")), "{spend}");
+        assert_eq!(body("200"), corvid_public_json::schema::result_case("ok", schema_for_type_name("Int", Travels::Answered)), "{spend}");
+        assert_eq!(body("422"), corvid_public_json::schema::result_case("err", schema_for_type_name("String", Travels::Answered)), "{spend}");
         assert!(spend.get("409").is_none(), "{spend}");
 
         let action = |name: &str| openapi["paths"][format!("/actions/{name}")]["post"]["responses"].clone();
@@ -1029,7 +1088,7 @@ server people:
             let answers = action(name);
             assert_eq!(
                 answers["200"]["content"]["application/json"]["schema"],
-                corvid_public_json::schema::result_case("ok", schema_for_type_name("String")),
+                corvid_public_json::schema::result_case("ok", schema_for_type_name("String", Travels::Answered)),
                 "{name}: {answers}"
             );
             assert_eq!(answers["400"]["content"]["application/json"]["schema"], input_refusal_schema(), "{name}: {answers}");
@@ -1380,12 +1439,140 @@ server people:
     /// none.
     #[test]
     fn a_conflict_projects_as_a_sum_type_over_its_row() {
-        let schema = schema_for_type_name("Conflict<Member>");
+        let schema = schema_for_type_name("Conflict<Member>", Travels::Answered);
         let cases = schema["oneOf"].as_array().expect("one alternative per case");
         let names: Vec<&str> = cases.iter().map(|c| c["properties"]["variant"]["const"].as_str().unwrap()).collect();
         assert_eq!(names, ["Changed", "Deleted", "Taken"]);
         assert_eq!(cases[0]["properties"]["type"]["const"], "Conflict");
         assert_eq!(cases[0]["properties"]["fields"]["prefixItems"][0]["$ref"], "#/components/schemas/Member");
         assert_eq!(cases[1]["properties"]["fields"]["maxItems"], 0);
+    }
+
+    const TRIPS: &str = "\
+choice Season:
+    Spring
+    Summer
+
+choice Leg:
+    Rest
+    Ride(far: Int)
+
+type Trip:
+    season: Season
+    legs: List<Leg>
+
+type Stop:
+    name: String
+    leg: Leg
+
+type Booked:
+    trip: Trip
+    stop: Stop
+
+action book(trip: Trip) -> Booked requires anyone:
+    return Booked(trip, Stop(\"Home\", Rest))
+
+action turn(season: Season, stop: Stop) -> Season requires anyone:
+    return season
+
+traces: none
+
+server trips:
+    route POST \"/trips\" body Trip -> json Booked:
+        return Booked(body, Stop(\"Home\", Rest))
+
+    route POST \"/stops\" body Stop -> json Stop:
+        return body
+
+    route GET \"/seasons/{season: Season}\" -> json Season:
+        return path.season
+";
+
+    /// A plain choice is read from its option's name, so a request's
+    /// description gives the name first and then the object, under
+    /// `<Name>.request`, and so has every type that holds one. An answer's
+    /// description is the object alone, as before. A type that holds no
+    /// plain choice has the one description.
+    #[test]
+    fn a_plain_choice_is_described_by_name_for_a_request_and_as_the_object_for_an_answer() {
+        use corvid_public_json::schema;
+        let contract = crate::sdk_gen::tests::contract_for(TRIPS);
+        let openapi = emit_openapi(&contract);
+        let schemas = &openapi["components"]["schemas"];
+        let object = |name: &str| schema::variant("Season", name, vec![]);
+
+        assert_eq!(schemas["Season"], schema::sum(vec![object("Spring"), object("Summer")]), "{schemas:#}");
+        assert_eq!(
+            schemas["Season.request"],
+            json!({ "oneOf": [{ "type": "string", "enum": ["Spring", "Summer"] }, object("Spring"), object("Summer")] }),
+            "{schemas:#}"
+        );
+        // A record that holds one refers to each description in its place.
+        assert_eq!(schemas["Trip"]["properties"]["season"]["$ref"], "#/components/schemas/Season");
+        assert_eq!(schemas["Trip.request"]["properties"]["season"]["$ref"], "#/components/schemas/Season.request");
+        // A choice with an option that carries data has the one form, so
+        // it and the record holding only it are described once.
+        assert_eq!(schemas["Trip.request"]["properties"]["legs"], schemas["Trip"]["properties"]["legs"]);
+        let named: Vec<&str> = schemas.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(named, ["Booked", "Leg", "Season", "Season.request", "Stop", "Trip", "Trip.request"], "{schemas:#}");
+
+        let body = |path: &str| openapi["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"].clone();
+        let answer = |path: &str, method: &str| openapi["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"].clone();
+        assert_eq!(body("/trips")["$ref"], "#/components/schemas/Trip.request");
+        assert_eq!(answer("/trips", "post")["$ref"], "#/components/schemas/Booked");
+        assert_eq!(body("/stops"), answer("/stops", "post"));
+        // A path segment and an action's parameters are sent too.
+        let season = &openapi["paths"]["/seasons/{season}"]["get"];
+        assert_eq!(season["parameters"][0]["schema"]["$ref"], "#/components/schemas/Season.request", "{season:#}");
+        assert_eq!(answer("/seasons/{season}", "get")["$ref"], "#/components/schemas/Season");
+        assert_eq!(body("/actions/book")["$ref"], "#/components/schemas/Trip.request");
+        assert_eq!(answer("/actions/book", "post")["$ref"], "#/components/schemas/Booked");
+        let turn = body("/actions/turn");
+        assert_eq!(turn["properties"]["season"]["$ref"], "#/components/schemas/Season.request", "{turn:#}");
+        assert_eq!(turn["properties"]["stop"]["$ref"], "#/components/schemas/Stop", "{turn:#}");
+        assert_eq!(answer("/actions/turn", "post")["$ref"], "#/components/schemas/Season");
+        // A form sends the name, which the same description now allows.
+        let form = &openapi["paths"]["/actions/turn"]["post"]["requestBody"]["content"]["application/x-www-form-urlencoded"]["schema"];
+        assert_eq!(form, &turn);
+
+        // Every reference reaches a description.
+        fn references(at: &Value, into: &mut Vec<String>) {
+            match at {
+                Value::Object(fields) => {
+                    if let Some(Value::String(reference)) = fields.get("$ref") {
+                        into.push(reference.clone());
+                    }
+                    fields.values().for_each(|value| references(value, into));
+                }
+                Value::Array(items) => items.iter().for_each(|item| references(item, into)),
+                _ => {}
+            }
+        }
+        let mut reached = Vec::new();
+        references(&openapi, &mut reached);
+        for reference in reached {
+            let name = reference.strip_prefix("#/components/schemas/").expect("a local reference");
+            assert!(schemas[name].is_object(), "{reference} reaches nothing");
+        }
+    }
+
+    /// The assistant is shown the same: a tool's input is a request, so a
+    /// plain choice is its option's name first, under the type's own name.
+    #[test]
+    fn a_tool_is_told_a_plain_choices_name_first() {
+        let signed_in = "identity users:\n    provider google\n    provisioning:\n        first_login: open\n        tenant: fixed(\"public\")\n    roles:\n        planner: \"trips.book\"\n\n";
+        let offered = TRIPS.replace(
+            "action book(trip: Trip) -> Booked requires anyone:\n",
+            "action book(trip: Trip) -> Booked requires permission(\"trips.book\"):\n    assistants: allow \"Book a trip.\"\n",
+        );
+        assert_ne!(offered, TRIPS);
+        let source = format!("{signed_in}{offered}");
+        let contract = crate::sdk_gen::tests::contract_for(&source);
+        let tools = crate::assistant_tools::offered(&contract);
+        let book = &tools.iter().find(|tool| tool.name == "book").expect("the tool").input_schema;
+        assert_eq!(book["properties"]["season"]["$ref"], "#/$defs/Season", "{book:#}");
+        assert_eq!(book["$defs"]["Season"]["oneOf"][0], json!({ "type": "string", "enum": ["Spring", "Summer"] }), "{book:#}");
+        assert_eq!(book["$defs"]["Season"]["oneOf"].as_array().map(Vec::len), Some(3), "{book:#}");
+        assert!(!book.to_string().contains(REQUEST_SUFFIX), "{book:#}");
     }
 }
