@@ -5,7 +5,7 @@ Readiness 764, slice 1. It widens 382, which let a built program read untyped JS
 - a run whose result was a `JsonValue` or a `JsonBuilder`, alone or inside another value;
 - by name, a prompt or a tool of the program's own that sends or reads a `JsonValue`.
 
-This slice builds the first two, and the prompt half of the third. The design is in `docs/proposals/a-built-program-builds-json.md`.
+This slice builds all three, closing 764. The design is in `docs/proposals/a-built-program-builds-json.md`.
 
 ## What changed
 
@@ -25,7 +25,8 @@ This slice builds the first two, and the prompt half of the third. The design is
   - A module an earlier `corvid add mcp` wrote builds its arguments with the builder. It used to be refused with advice to regenerate it; now it builds and runs alike on both engines. Its test asserts that instead of the refusal.
 
 - **Prompts.** A prompt's answer and arguments may hold a `JsonValue`, written as the JSON itself. That rule is `native_prompt_reply_type` and `native_prompt_argument_type`, which codegen and the driver both ask. Nothing else that crosses as public JSON is widened: a route's answer, a job's input and a table row each need their own proof on both engines. The driver test that held a `JsonValue` prompt refused now holds that it builds. It also holds that a `JsonBuilder` argument, which has no JSON form, is refused by name.
-- **Still refused, by name:** a tool of the program's own (`--with-tools-lib`) with a `JsonValue`. Proving it on both engines needs a `JsonValue` tool in the shared test tools library. It stays on 764.
+- **A tool of the program's own.** It is judged by `native_host_tool_call_types`, which accepts a `JsonValue`. Codegen picks the rule by whether the runtime performs the call (`runtime_call_ops`). The driver uses it for a host tool. `corvid-test-tools` gains `file_order`, which takes and answers `serde_json::Value`.
+- **Still refused, by name:** a connector operation with a `JsonValue`. It was never part of 764; filed as 766.
 
 ## What I found, and what I did
 
@@ -51,6 +52,7 @@ This slice builds the first two, and the prompt half of the third. The design is
   - one answers a record that holds one.
 
   A recorded answer is found only when the question matches it, so the passing answer also shows that both engines asked the same text. The test compares every trace event, including both `llm_call`s with their rendered text and arguments. Before the change, `corvid build` refused the program.
+- New `a_user_tool_sends_and_reads_untyped_json_the_same_on_both_tiers` in `crates/corvid-driver/tests/native_user_tools.rs`: the file's 2 tests passed. The interpreter, with the same implementation, and a binary built with the test tools library both run a program whose own tool takes and answers a `JsonValue`. The test compares the answer and the recorded arguments. Before the change, `native_ability_with_tools` refused the program.
 - `a_generated_mcp_module_runs_alike_on_both_tiers`: 2 passed. An earlier module that uses the builder, rebinding it with `args = json_object_set_string(args, ...)`, now builds and answers what the interpreter answers.
 - These also passed:
   - `corvid-runtime` lib (1282);

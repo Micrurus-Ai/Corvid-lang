@@ -1,6 +1,6 @@
 # A built program builds JSON, and prints a JSON value
 
-Status: built 2026-12-29 (builder, printing and prompts). Readiness 764, which widens [a built program reads untyped JSON](a-built-program-reads-untyped-json.md).
+Status: built 2026-12-29. Readiness 764, which widens [a built program reads untyped JSON](a-built-program-reads-untyped-json.md).
 
 ## What is wrong
 
@@ -36,9 +36,13 @@ The interpreter's own `Display` and `value_to_json` in `corvid-vm` still write t
 
 A prompt's answer and arguments cross in the public JSON form, through the embedded plan. A `JsonValue`'s form is the JSON itself, which the codec already reads and writes. So a prompt that takes or answers a `JsonValue`, alone or inside a record, is accepted by two rules of its own, `native_prompt_reply_type` and `native_prompt_argument_type`. Both codegen and the driver's tier check use them. No other place a value crosses (a route's answer, a job's input, a table row) is widened by this change. Each of those needs its own proof on both engines.
 
+## A tool of the program's own
+
+A tool of the program's own (`--with-tools-lib`, `host_tools::is_host_tool`) is judged by `native_host_tool_call_types`. That is `native_runtime_call_types` with a `JsonValue` accepted, sent and read as the JSON itself, which is what the interpreter's tool call sends and reads. The tools library's `#[tool]` wrapper already takes and answers `serde_json::Value` through serde.
+
 ## Still refused, by name
 
-- **A tool of the program's own (`--with-tools-lib`) that sends or reads a `JsonValue`.** It is refused by name (`ToolTypeNotNative`). Proving it on both engines needs a `JsonValue` tool in the shared test tools library. That is the rest of readiness 764.
+- **A connector operation that sends or reads a `JsonValue`.** It is refused by name (`ConnectorNotNative`) until a mock connector proves it on both engines. Filed as readiness 766.
 
 ## Alternatives considered
 

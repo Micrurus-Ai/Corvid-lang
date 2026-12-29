@@ -87,15 +87,28 @@ pub fn native_form_with_secrets(target: &Type, types: &[corvid_ir::IrType]) -> b
 /// result the runtime holds as a secret may return one. The code
 /// generator and the driver's tier picker both ask this.
 pub fn native_runtime_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::IrType]) -> bool {
+    runtime_call_types(tool, types, false)
+}
+
+/// [`native_runtime_call_types`] for a tool of the program's own, which a
+/// host implements (`host_tools::is_host_tool`): its arguments and answer
+/// may also hold a `JsonValue`, sent and read as the JSON itself, as the
+/// interpreter sends and reads it.
+pub fn native_host_tool_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::IrType]) -> bool {
+    runtime_call_types(tool, types, true)
+}
+
+fn runtime_call_types(tool: &corvid_ir::IrTool, types: &[corvid_ir::IrType], host_tool: bool) -> bool {
     // A `std:db` call passes its handle as the runtime's own object, and
     // `db_open` answers one the runtime builds; no JSON carries either.
     let db_call = corvid_runtime::ffi_bridge::db_exports::is_native_db_tool(&tool.name);
     // A `JsonValue` crosses as the JSON it holds only for the standard
     // tools that make and read one (std:json's reads, `db_query_rows`),
-    // which the runtime answers by the interpreter's own code. A tool or
-    // a prompt of the program's own that sends or reads one is not yet
-    // proven alike on both engines, so it stays refused.
-    let json_values = db_call || corvid_runtime::json::is_read_tool(&tool.name);
+    // which the runtime answers by the interpreter's own code, and for a
+    // tool of the program's own. A connector operation that sends or
+    // reads one is not yet proven alike on both engines, so it stays
+    // refused.
+    let json_values = db_call || corvid_runtime::json::is_read_tool(&tool.name) || host_tool;
     // A std:json builder call passes its builder as the runtime's own
     // object, and `json_object_new` and each `json_object_set_*` answer
     // one; no JSON carries a builder.

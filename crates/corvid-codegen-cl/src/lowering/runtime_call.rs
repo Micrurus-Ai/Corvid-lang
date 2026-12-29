@@ -12,7 +12,7 @@
 
 use super::*;
 use super::expr::lower_container_maybe_borrowed;
-use super::public_json::{json_plan, lower_encode_by_plan, lower_tool_argument_encode, native_runtime_call_types};
+use super::public_json::{json_plan, lower_encode_by_plan, lower_tool_argument_encode, native_host_tool_call_types, native_runtime_call_types};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn lower_runtime_call(
@@ -35,7 +35,10 @@ pub(super) fn lower_runtime_call(
     let db_call = corvid_runtime::ffi_bridge::db_exports::is_native_db_tool(&tool.name);
     // So does a std:json builder call its builder.
     let builder_call = corvid_runtime::json::is_builder_tool(&tool.name);
-    if !native_runtime_call_types(tool, &types) {
+    // A tool of the program's own is one the runtime does not perform.
+    let host_tool = !runtime.runtime_call_ops.contains(&tool.id);
+    let judged = if host_tool { native_host_tool_call_types(tool, &types) } else { native_runtime_call_types(tool, &types) };
+    if !judged {
         return Err(CodegenError::not_supported(
             format!("`{}` sends or reads a type with no native JSON form; use the interpreter tier", tool.name),
             expr.span,

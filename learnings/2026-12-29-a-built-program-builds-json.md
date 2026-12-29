@@ -10,4 +10,6 @@ A run whose result is a `JsonValue` prints `JsonValue({"a":1})`, and one whose r
 
 A prompt that takes or answers a `JsonValue`, alone or inside a record, runs alike on both engines: the model is asked the same text, with the JSON shown as it is.
 
-Still refused by `corvid build`, by name: a tool of the program's own (`--with-tools-lib`) that sends or reads a `JsonValue`. A builder still has no JSON form for `.to_json()`, a route's answer or a tool's argument, on either engine. Call `json_object_finish` for its text.
+So does a tool of the program's own (`--with-tools-lib`) that takes or answers a `JsonValue`: it receives and gives the JSON itself.
+
+Still refused by `corvid build`, by name: a connector operation that sends or reads a `JsonValue`. A builder still has no JSON form for `.to_json()`, a route's answer or a tool's argument, on either engine. Call `json_object_finish` for its text.
