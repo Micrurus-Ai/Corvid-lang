@@ -14,7 +14,7 @@
 use super::*;
 
 /// The exported name the runtime looks up in the library it runs in.
-pub(crate) const LIBRARY_DECLARE_SYMBOL: &str = "corvid_library_declare";
+pub(crate) const LIBRARY_DECLARE_SYMBOL: &str = corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL;
 
 /// Declare `corvid_library_declare() -> ()`.
 pub(super) fn declare_library_declarations(module: &mut ObjectModule) -> Result<FuncId, CodegenError> {
@@ -75,6 +75,14 @@ pub(super) fn define_library_declarations(
         // its first call starts its runtime, as a built program's `main`
         // installs them.
         super::entry::emit_register_python_calls(&mut builder, module, runtime, span)?;
+        // Last: tell the runtime the declarations are in, so it does not
+        // look this function up by name, which a host that links the
+        // library statically has no export table for.
+        let declared = module
+            .declare_function(corvid_abi::CORVID_LIBRARY_DECLARED_SYMBOL, Linkage::Import, &module.make_signature())
+            .map_err(|e| CodegenError::cranelift(format!("declare {}: {e}", corvid_abi::CORVID_LIBRARY_DECLARED_SYMBOL), span))?;
+        let declared = module.declare_func_in_func(declared, builder.func);
+        builder.ins().call(declared, &[]);
         builder.ins().return_(&[]);
         builder.finalize();
     }
