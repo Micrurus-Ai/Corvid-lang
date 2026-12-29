@@ -6,15 +6,16 @@ use super::*;
 /// a library the ones that may hold the failure for the host instead
 /// (library failures LF-3c), the exact compares of a `Decimal`, and the
 /// naming of the field before the stop. Every argument and answer is a
-/// 64-bit word.
+/// 64-bit word; `place` is where the value is written, a `StopPlace`
+/// record or 0 (`emit_stop_place`).
 pub(in crate::lowering) struct RefinementFuncs {
-    /// `corvid_refinement_violated_int(prefix, value, suffix)`: an `Int`
+    /// `corvid_refinement_violated_int(prefix, value, suffix, place)`: an `Int`
     /// outside its `between` bounds.
     pub violated_int: FuncId,
-    /// `corvid_refinement_violated_text(prefix, value, suffix)`: a `String`
+    /// `corvid_refinement_violated_text(prefix, value, suffix, place)`: a `String`
     /// outside its `len_between` bounds, or blank under `not_blank`.
     pub violated_text: FuncId,
-    /// `corvid_refinement_violated_decimal(prefix, value, suffix)`: a
+    /// `corvid_refinement_violated_decimal(prefix, value, suffix, place)`: a
     /// `Decimal`, shown as its exact text, unquoted.
     pub violated_decimal: FuncId,
     /// The same three, holding the failure when the code tests the slot
@@ -47,12 +48,12 @@ pub(in crate::lowering) fn declare_refinement_funcs(module: &mut ObjectModule) -
             .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
     };
     Ok(RefinementFuncs {
-        violated_int: declare("corvid_refinement_violated_int", 3, false)?,
-        violated_text: declare("corvid_refinement_violated_text", 3, false)?,
-        violated_decimal: declare("corvid_refinement_violated_decimal", 3, false)?,
-        hold_int: declare("corvid_refinement_hold_int", 3, false)?,
-        hold_text: declare("corvid_refinement_hold_text", 3, false)?,
-        hold_decimal: declare("corvid_refinement_hold_decimal", 3, false)?,
+        violated_int: declare("corvid_refinement_violated_int", 4, false)?,
+        violated_text: declare("corvid_refinement_violated_text", 4, false)?,
+        violated_decimal: declare("corvid_refinement_violated_decimal", 4, false)?,
+        hold_int: declare("corvid_refinement_hold_int", 4, false)?,
+        hold_text: declare("corvid_refinement_hold_text", 4, false)?,
+        hold_decimal: declare("corvid_refinement_hold_decimal", 4, false)?,
         decimal_outside: declare("corvid_decimal_outside", 3, true)?,
         decimal_breaks_places: declare("corvid_decimal_breaks_places", 5, true)?,
         breached_at: declare("corvid_rule_breached_at", 1, false)?,

@@ -732,10 +732,11 @@ pub(super) fn define_agent(
         // A refined parameter is checked when the call starts, as on the
         // interpreter (parameter refinements PR-2). In a library the body's
         // first statement tests the slot, so the failure may be held (LF-3c).
+        // A stop is placed at the agent, where the interpreter places it.
         let holds = runtime.outage_plan.checks_parameters_on_entry(agent);
         for (i, p) in agent.params.iter().enumerate() {
             let block_arg = builder.block_params(entry)[i];
-            super::expr::hold_parameter_refinement(&mut builder, module, runtime, &agent.name, p, block_arg, holds, p.span)?;
+            super::expr::hold_parameter_refinement(&mut builder, module, runtime, &agent.name, p, block_arg, holds, agent.span)?;
         }
 
         // A refcounted local first bound inside a loop but needed after

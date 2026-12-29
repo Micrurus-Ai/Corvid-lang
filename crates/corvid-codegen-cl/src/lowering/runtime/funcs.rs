@@ -718,7 +718,7 @@ impl RuntimeFuncs {
 /// lowering knows about the program's rules
 /// (`docs/proposals/calc-refinements.md`, "Native code, in detail").
 pub struct RuleFuncs {
-    /// `corvid_rule_begin(slot, rule)` and `corvid_rule_end()`, around a
+    /// `corvid_rule_begin(slot, rule, place)` and `corvid_rule_end()`, around a
     /// rule's run.
     pub begin: FuncId,
     pub end: FuncId,
@@ -728,7 +728,7 @@ pub struct RuleFuncs {
     /// call to a calc.
     pub call_enter: FuncId,
     pub call_leave: FuncId,
-    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after)`.
+    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after, place)`.
     pub refused: FuncId,
     /// `corvid_register_rules(table, count)`: the program's rule entries.
     pub register: FuncId,
