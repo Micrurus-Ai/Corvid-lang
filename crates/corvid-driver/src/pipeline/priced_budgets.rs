@@ -78,7 +78,8 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
             // The reasons are the bound's own, which the contract publishes
             // as `unknown_because`: one derivation, two readers.
             CostBound::Unknown(reasons) => {
-                warnings.push(unchecked_budget(name, budget, span, &reasons));
+                let declared = estimate.dimensions.get("cost").copied().filter(|cost| *cost > corvid_types::effects::amount::Decimal::ZERO);
+                warnings.push(unchecked_budget(name, budget, declared, span, &reasons));
                 continue;
             }
         };
@@ -103,8 +104,18 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
 }
 
 /// The warning for agent `name`'s `@budget` of `budget`, at `span`, whose
-/// bound has none for `reasons`: each in the contract's own words, once.
-fn unchecked_budget(name: &str, budget: corvid_types::effects::amount::Decimal, span: corvid_ast::Span, reasons: &[corvid_types::effects::UnknownReason]) -> Diagnostic {
+/// priced bound has none for `reasons`: each in the contract's own words,
+/// once. `declared` is the worst case of the costs its effects declare,
+/// when they declare any: the type checker held the budget to that, so the
+/// warning says the budget was checked against those and not against what
+/// the models charge.
+fn unchecked_budget(
+    name: &str,
+    budget: corvid_types::effects::amount::Decimal,
+    declared: Option<corvid_types::effects::amount::Decimal>,
+    span: corvid_ast::Span,
+    reasons: &[corvid_types::effects::UnknownReason],
+) -> Diagnostic {
     let mut said: Vec<&str> = Vec::new();
     for reason in reasons {
         if !said.contains(&reason.message.as_str()) {
@@ -114,12 +125,18 @@ fn unchecked_budget(name: &str, budget: corvid_types::effects::amount::Decimal, 
     Diagnostic {
         origin: None,
         span,
-        message: format!(
-            // The amount as written: the budget is exact (exact money XM-1).
-            "the ${budget} budget of agent `{name}` is not checked while compiling, because what the agent can cost has no bound here: {}",
-            said.join(" "),
-        ),
-        hint: Some("The budget is still held while the program runs, against what each call actually costs. To have it checked while compiling, give each of the reasons above a bound.".to_string()),
+        // The amounts as written: money is exact (exact money XM-1).
+        message: match declared {
+            Some(declared) => format!(
+                "the ${budget} budget of agent `{name}` is checked while compiling only against the costs its effects declare (at most ${declared}), not against what its models charge, because that has no bound here: {}",
+                said.join(" "),
+            ),
+            None => format!(
+                "the ${budget} budget of agent `{name}` is not checked while compiling, because what the agent can cost has no bound here: {}",
+                said.join(" "),
+            ),
+        },
+        hint: Some("The budget is still held while the program runs, against what each call actually costs. To have it checked while compiling against what the models charge, give each of the reasons above a bound.".to_string()),
         code: "W0252",
     }
 }

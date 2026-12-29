@@ -79,3 +79,37 @@ fn the_editor_is_shown_an_unchecked_budget() {
     let analyzed = analyze_with_open_sources(PROGRAM, &path, None, &|_| None);
     assert!(analyzed.warnings.iter().any(|warning| warning.code == "W0252" && warning.message.contains("agent `loose`")), "{:#?}", analyzed.warnings);
 }
+
+/// Where the prompts' effects declare a cost, the type checker holds the
+/// budget to it, so the warning says the budget was checked against those
+/// costs and not against what the models charge, and a third call past the
+/// declared costs is still refused.
+#[test]
+fn a_budget_held_to_declared_costs_says_what_was_not_checked() {
+    let program = r#"effect cheap_call:
+    cost: $0.05
+
+prompt classify(text: String) -> String uses cheap_call:
+    "Classify {text}"
+
+@budget($0.10)
+agent bounded(text: String) -> String:
+    first = classify(text)
+    return classify(first)
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.cor");
+    std::fs::write(&path, program).unwrap();
+    let (checked, ir) = compile_checked_at_path(program, &path, None);
+    assert!(ir.is_some(), "{:#?}", checked.diagnostics);
+    let warning = checked.warnings.iter().find(|warning| warning.code == "W0252").expect("the models' prices are not known");
+    assert!(
+        warning.message.starts_with("the $0.10 budget of agent `bounded` is checked while compiling only against the costs its effects declare (at most $0.10), not against what its models charge"),
+        "{}",
+        warning.message
+    );
+    let third = program.replace("    return classify(first)\n", "    second = classify(first)\n    return classify(second)\n");
+    let (checked, ir) = compile_checked_at_path(&third, &path, None);
+    assert!(ir.is_none(), "a third call is past the declared costs");
+    assert!(checked.diagnostics.iter().any(|d| d.message.contains("effect constraint violated")), "{:#?}", checked.diagnostics);
+}

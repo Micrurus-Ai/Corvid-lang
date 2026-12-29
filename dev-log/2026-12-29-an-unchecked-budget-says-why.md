@@ -4,6 +4,14 @@ Asked for by Desktop before launch. A `@budget` whose worst case the compiler co
 
 **What changed.** When an agent's cost bound is unknown, the compiler gives warning `W0252` on the agent's `@budget` line. It names each reason in the application contract's own words (the same `unknown_because` messages, each said once), and says the budget is still held while the program runs, against what each call actually costs. The warning travels with the lowering notes, so `corvid check`, `corvid run`, `corvid serve`, `corvid build` and the editor all show it, and the program still compiles.
 
+**When effects declare a cost.** The type checker holds a budget to the costs its prompts' effects declare (`cost: $0.05`), and a call past them is refused (`E0250`). The `cost-budgets` tour shows exactly that. For such an agent, the warning says the budget is checked only against those declared costs, not against what the models charge, and gives the reasons. Saying "not checked" there would have been untrue.
+
+**The book.** The gate that runs the book's programs refuses one that warns. `docs/book/04-syntax.md`'s `@budget` example now declares a priced model, a `max_tokens` and a longest input, so its budget is checked; the page says what the compiler works out and when it warns. The gate passed a word to `main` only when its parameter was a plain `String`; it now passes it to a `String` with a rule too (`scripts/book_runs.py`).
+
+**Where else the warning shows.** Fourteen programs in `examples/` warn. Twelve are bundle fixtures whose source hash is recorded in a signed or recorded bundle (`failing_*`, `sentiment_classifier_bundle*`), so their text is left as it is. The other two are `shared_library_catalog` and `model_provider_routing`. The tours `cost-budgets` and `dimensional-effects` warn with the declared-costs wording; `dynamic-fan-out` does not warn. No test or gate refuses these warnings.
+
+**Filed.** 762: a model's own `max_tokens` is sent on every call that sets none, but the bound does not count it.
+
 **Why a warning and not an error.** The run's budget does hold such a program; refusing it would break programs that compile today and add no safety. An unbounded loop or recursion under a budget, and a billed model with no price, were already errors and stay errors.
 
 **One source.** The reasons are the contract's `cost_bound` reasons, not a second list. The warning is built in `pipeline/priced_budgets.rs`, which already judged the known bound.

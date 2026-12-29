@@ -35,7 +35,7 @@ const KIND_SOURCES: &[(&str, &str, &str)] = &[
 /// holds this table to the codes the source actually writes.
 const OTHER_CODES: &[(&str, &str, &str)] = &[
     ("E0269", "constant evaluation", "An expression made only of constants and calls to calcs can never succeed: evaluated while compiling, it fails every time (an arithmetic fault, a broken refinement, an index out of range)."),
-    ("W0252", "priced budget", "An agent's `@budget` that the compiler could not check, because what the agent can cost has no bound: the message names each reason, as the application contract gives them (a prompt with no `max_tokens`, text with no longest length, the deployment's default model, an image on a model with no published ceiling). The budget is still held while the program runs."),
+    ("W0252", "priced budget", "An agent's `@budget` that the compiler could not check, because what the agent can cost has no bound: the message names each reason, as the application contract gives them (a prompt with no `max_tokens`, text with no longest length, the deployment's default model, an image on a model with no published ceiling). Where the agent's effects declare costs, the budget was checked against those, and the warning says it was not checked against what the models charge. The budget is still held while the program runs."),
     ("W0213", "constant evaluation", "A constant expression that calls a calc was not evaluated while compiling, because it needs more steps than the compiler allows; it is evaluated when run."),
     ("E0330", "ModuleLoadError::FileNotFound", "An imported module's file does not exist."),
     ("E0331", "ModuleLoadError::ReadError", "An imported module's file could not be read."),

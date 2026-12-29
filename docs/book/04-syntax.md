@@ -132,16 +132,20 @@ escape the declared contract.
 ### `agent` — composable program entry
 
 ```corvid
-effect llm_call:
-    cost: $0.005
-    latency: medium
-    confidence: 0.9
+model haiku:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1
+    output_cost_per_million: $5
 
-prompt condense(text: String) -> String uses llm_call:
+prompt condense(text: String where len_between(1, 4000)) -> String:
+    route:
+        _ -> haiku
+    with max_tokens 200
     "Condense to one sentence: {text}"
 
 @budget($0.50)
-agent main(input: String) -> String:
+agent main(input: String where len_between(1, 4000)) -> String:
     return condense(input)
 ```
 
@@ -149,7 +153,11 @@ Agents compose prompts and tools. They have effect rows that the
 compiler infers from their bodies (you can also write them
 explicitly). Agents can call other agents. Dimensional annotations
 like `@budget($0.50)` bound the whole subtree of calls beneath the
-agent.
+agent. Here the compiler works out the worst case (at most 4,000
+characters in, at most 200 tokens out, at the model's prices) and
+refuses a budget below it. Where it cannot work out a worst case,
+for example a prompt with no `max_tokens`, it says why with warning
+`W0252`, and the budget is held while the program runs.
 
 ### `effect` — named effect declaration
 
