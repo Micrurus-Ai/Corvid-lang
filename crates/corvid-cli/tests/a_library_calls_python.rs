@@ -109,6 +109,24 @@ fn host_said(output: &Output) -> String {
         .to_string()
 }
 
+/// What a refused call says: the `error` of the answer the host printed,
+/// read as the JSON it is. A Windows path holds backslashes, which the
+/// answer's text writes twice.
+fn refusal(host_said: &str) -> String {
+    let answer = host_said
+        .strip_prefix("refused ")
+        .and_then(|said| said.split_once(" ["))
+        .map(|(_, answer)| answer)
+        .unwrap_or_else(|| panic!("the call is refused with an answer: {host_said}"));
+    let answer: serde_json::Value = serde_json::Deserializer::from_str(answer)
+        .into_iter()
+        .next()
+        .and_then(Result::ok)
+        .unwrap_or_else(|| panic!("the refusal is JSON: {host_said}"));
+    let error = answer["error"].as_str().unwrap_or_else(|| panic!("the refusal names its error: {host_said}"));
+    error.lines().collect::<Vec<_>>().join(" ")
+}
+
 /// The host: load the library `HOST_LIBRARY` names and call `summary(21)`.
 /// Does nothing when the test binary runs as itself.
 #[test]
@@ -196,8 +214,7 @@ fn a_library_refuses_its_call_in_the_start_checks_words() {
 
     let (library, _) = build_library(root);
     let called = host_call(&library);
-    let refused = host_said(&called);
-    assert!(refused.starts_with("refused "), "the call is refused: {refused}");
+    let refused = refusal(&host_said(&called));
     assert!(refused.contains(&format!("cannot start: {words}")), "the library refuses in corvid run's words: {refused}\ncorvid run: {words}");
 
     // The plugin taken away: refused, naming where it was looked for.
@@ -209,8 +226,7 @@ fn a_library_refuses_its_call_in_the_start_checks_words() {
         .find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().contains("corvid_python")))
         .expect("the plugin is beside the library");
     fs::remove_file(&plugin).unwrap();
-    let refused = host_said(&host_call(&library));
-    assert!(refused.starts_with("refused "), "a library with no plugin beside it is refused: {refused}");
+    let refused = refusal(&host_said(&host_call(&library)));
     assert!(refused.contains(&plugin.display().to_string()), "the refusal names where the plugin was looked for: {refused}");
     assert!(refused.contains("is not beside the library"), "the refusal says the plugin belongs beside the library: {refused}");
     assert!(!refused.contains("Reinstall Corvid"), "the host has nothing to reinstall: {refused}");
