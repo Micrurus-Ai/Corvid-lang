@@ -328,6 +328,20 @@ and nothing else.
 | JSON to an action that takes one record, when its type or a built-in rule refuses any value | `invalid_body` |
 | JSON to an action that takes one record, when only `calc` rules of your own refuse | `invalid_input` |
 
+**A form carries the fields it declares.** A posted form with a field
+nobody declared is refused by the field's name, as a JSON body with an
+undeclared key is: `extra=1` answers `"detail": "`extra`: This is not a
+field of what is expected here."`. So a misspelt field, or a page still
+sending one you renamed, is told and not dropped in silence. What was
+typed into it is not sent back. The fields Corvid's own forms add
+(`corvid_csrf`, `corvid_form`, `corvid_back`) go through. In a form you
+write by hand, a button with a `name` is a field too: leave the name out,
+or declare it. A query is not held to this: a link gathers parameters as
+it is shared (`utm_source`, `fbclid`), and the person who follows it
+cannot take them out, so a parameter your route does not declare is
+ignored. Nor is a `verified` route, whose provider adds fields without
+notice.
+
 **JSON says one thing under each key.** `{"title": "", "title": "Dune"}`
 gives `title` two values, and is refused by that key wherever in the body
 it is: `"detail": "`title`: Give one value here."`, the sentence a form

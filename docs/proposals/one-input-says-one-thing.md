@@ -135,8 +135,11 @@ The other path is one release that accepts as before and writes a line naming th
 
 Every `route POST ... form` in `examples/` and the book was read against the fields its pages send: `booking`, `book_suggestions`, `expense_tracker`, `notes_with_answers`, `palette`, `reading_list` (with its hand-written forms and its named `command` button), `reading_summaries`, `rgb_picker`, `room_bookings`, `storefront`. None sends a field it does not declare, and no script posts a key twice. What ran is in the dev-log.
 
+One script needed a change: `scripts/verify_reading_list.py` posts an old page's form to a release that renamed its field, and looked for the new name in `detail`. The answer now names the old field first, which nobody declares any more, and then the new one, which was not sent. It reads the `refused` list.
+
 ## What it costs
 
+- **A page left open across a release that removed a field** still sends it. Before, that form was accepted; now the person gets it back once, without the field and holding what they typed, and sends it again. A renamed required field was already refused.
 - **Another service that posts forms to a route with no `verified` line** sends fields the program did not declare, and may add more. Such a route must declare them, as a JSON `body` route already must, or take `body Bytes`. When the service signs its calls by a scheme `verified` knows, that line is the better answer.
 - **A field whose name is not a Corvid name** (`cf-turnstile-response`, `g-recaptcha-response`) cannot be declared for a form: `@json(key:)` names a JSON key only. Until a form reads it, such a widget's page sends its form through its own script. This is worth building and is reported with this change.
 

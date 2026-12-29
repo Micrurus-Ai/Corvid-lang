@@ -206,7 +206,10 @@ def check_contract_change(cli, installed, env, page=None):
                     error = json.load(rejected)
                 else:
                     raise AssertionError("Replacement server accepted the old form")
-            assert error["error"] == "invalid_form" and "book_title" in error["detail"]
+            # The old page's field is one nobody declares now, and the new
+            # field was not sent: both are named, the undeclared one first.
+            assert error["error"] == "invalid_form"
+            assert [entry["path"] for entry in error["refused"]] == ["title", "book_title"], error
             assert read(url) == before
     finally:
         source.write_text(original, encoding="utf-8")
