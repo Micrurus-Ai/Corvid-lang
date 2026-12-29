@@ -105,7 +105,7 @@ fn in_a_form(ty: &Type, rule: Option<&Refinement>, texts: &[&str]) -> Refused {
     let (QueryFieldShape::One(text) | QueryFieldShape::Optional(text) | QueryFieldShape::Repeated(text)) = shape;
     let given: Vec<String> = texts.iter().map(|text| text.to_string()).collect();
     let first = texts.first().copied();
-    let type_name = ty.display_name();
+    let type_name = crate::text_type_name(ty, &by_id);
     let refused_text = |why: Why, raw: Option<&str>| Refused::text_refused(Sent::Form, "it", why, raw, &type_name, None);
     let read = |raw: &str| request_text_json(raw, text);
     let (value, raw) = match field_texts(&given, shape) {
@@ -722,4 +722,41 @@ fn the_release_notes_list_every_sentence() {
         return;
     }
     panic!("docs/releases/next-what-a-refused-input-says.md is out of date; rerun this test with CORVID_UPDATE_SNAPSHOTS=1\n{tables}");
+}
+
+/// A form's text is told what refused it and what was expected in the
+/// words a JSON body's value is, row by row (readiness 881): every form
+/// refusal's `rule`, and its `expected` beside the list, are ones a JSON
+/// refusal of the same row says. What was found is the text as it was
+/// sent, or what a JSON body's missing field is found as. A rule of the
+/// program's own has no `expected`, in a form as in JSON.
+#[test]
+fn a_forms_text_is_told_what_a_json_bodys_value_is_told_was_expected() {
+    for row in rows() {
+        let (in_a_form, in_json): (Vec<&Refused>, Vec<&Refused>) = row.refused.iter().partition(|refused| refused.sent == Sent::Form);
+        let rules: Vec<&str> = in_json.iter().map(|refused| refused.rule()).collect();
+        let expected: Vec<String> = in_json.iter().filter_map(|refused| refused.expected_and_found()).map(|(expected, _)| expected).collect();
+        for refused in in_a_form {
+            if let RefusedBy::OwnRule { .. } = refused.by {
+                assert_eq!(refused.expected_and_found(), None, "{}", row.what);
+                continue;
+            }
+            let (said, found) = refused.expected_and_found().unwrap_or_else(|| panic!("{}: no `expected` for {refused:?}", row.what));
+            // The body beside the list carries the pair.
+            let body = RefusedInput::new("invalid_form", vec![refused.clone()]).unwrap().to_json();
+            assert_eq!((body["expected"].as_str(), body["found"].as_str()), (Some(said.as_str()), Some(found.as_str())), "{}: {body}", row.what);
+            if refused.missing() {
+                assert_eq!(found, crate::FIELD_MISSING, "{}", row.what);
+            } else {
+                assert_eq!(found, refused.found(), "{}: found is what the entry says was found", row.what);
+            }
+            // A row only a form can send (a name given twice) names the type.
+            if in_json.is_empty() {
+                assert_eq!(said, refused.rule(), "{}", row.what);
+                continue;
+            }
+            assert!(rules.contains(&refused.rule()), "{}: a form's `rule` is `{}`, and JSON's {rules:?}", row.what, refused.rule());
+            assert!(expected.contains(&said), "{}: a form's `expected` is `{said}`, and JSON's {expected:?}", row.what);
+        }
+    }
 }

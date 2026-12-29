@@ -628,6 +628,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         // std:db in a built program — the runtime's reference-counted
         // connection handle.
         | Type::DbHandle
+        // std:json and `db_query_rows` in a built program — the runtime's
+        // reference-counted JSON value.
+        | Type::JsonValue
         | Type::Struct(_)
         | Type::ImportedStruct(_)
         | Type::List(_)
@@ -705,12 +708,11 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // std:db in a built program: a handle object the runtime's db
         // calls make and read.
         Type::DbHandle => true,
-        // Phase 33R5b-a — JsonValue / JsonBuilder are
-        // interpreter-tier only; native (Cranelift) representation
-        // lands in the cdylib-bridging slice. Until then, return
-        // false so the driver's tier-picker routes any program
-        // mentioning these types to the interpreter.
-        Type::JsonValue => false,
+        // std:json's reads and `db_query_rows` in a built program: a
+        // JSON value object the runtime's codec makes and reads.
+        Type::JsonValue => true,
+        // The JSON builder is a mutable object of its own, and still
+        // runs on the interpreter only (refused by name).
         Type::JsonBuilder => false,
         // Native dispatch N4 — rewritten as a record before lowering,
         // native wherever its body is.
