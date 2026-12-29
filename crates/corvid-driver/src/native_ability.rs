@@ -376,7 +376,7 @@ fn user_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'_>)
         if let Type::Grounded(inner) = &tool.return_ty {
             plain.return_ty = (**inner).clone();
         }
-        corvid_codegen_cl::native_host_tool_call_types(&plain, context.types)
+        corvid_codegen_cl::native_declared_call_types(&plain, context.types)
     })
 }
 
@@ -642,7 +642,7 @@ fn connector_native_problem(tool_id: corvid_resolve::DefId, context: ScanContext
         || op.body.as_ref().is_some_and(|b| b.encoding == corvid_ast::BodyEncoding::Multipart)
     {
         Some("sends a file or multipart body")
-    } else if !corvid_codegen_cl::native_runtime_call_types(tool, context.types) {
+    } else if !corvid_codegen_cl::native_declared_call_types(tool, context.types) {
         Some("sends or reads a type with no native JSON form")
     } else {
         None
