@@ -154,7 +154,7 @@ A message with no recorded answer is refused, and the server's log gives the lin
 
 **Every AI run can be replayed exactly.** Corvid records model calls, tool calls, time and randomness. `corvid replay` runs a production bug again, step for step, without calling the model. "Cannot reproduce" stops being an answer.
 
-**Know the cost before you run it.** The compiler works out the worst-case AI spend of a function from your models' prices and token limits. Set a budget, and code that would exceed it does not compile. Where no limit is declared, the budget is enforced as the program runs.
+**Know the cost before you run it.** The compiler works out the worst-case AI spend of a function from your models' prices and token limits. Set a budget, and code that would exceed it does not compile. Where it cannot work out the worst case, it says why, and the budget is enforced as the program runs.
 
 **And the rest of the job.** Corvid generates a typed TypeScript client, and typed models for Python, Swift and Kotlin, from your code, one command each. Tests, mocks, fixtures and AI evaluations are language features. When something is wrong, Corvid shows the line and explains why. Where it knows the fix, it gives you the line to paste.
 
@@ -169,7 +169,7 @@ We built the board's assistant box both ways. The usual way is 396 lines of Type
 | Validation | Written two or three times, kept in sync by hand | Declared once on the type |
 | AI output | A string you parse | A typed value |
 | Reproducing an AI bug | Logs, and a model that may answer differently next time | `corvid replay` |
-| AI cost | Known after the run | Checked at compile time |
+| AI cost | Known after the run | Checked at compile time, or it says why not |
 
 ## Status
 

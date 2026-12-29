@@ -8,7 +8,10 @@
 //! known bound is over its `@budget` does not compile, so a budget a run
 //! would pass is caught before the run. Where the bound is not known (a
 //! prompt with no `max_tokens`, the deployment's default model), the run's
-//! own budget check still holds it.
+//! own budget check still holds it, and the agent's `@budget` gets a
+//! warning (`W0252`) that says so and names each reason in the words the
+//! contract publishes them in, so a clean build never reads as a budget
+//! that was checked.
 
 use super::{Diagnostic, DriverTypecheck};
 use corvid_abi::contract_cost::ContractPricing;
@@ -18,7 +21,15 @@ use corvid_resolve::Resolved;
 use corvid_types::effects::{canonical_dimension_name, cost_bound, numeric_constraint_value, CostBound, CostNodeKind, CostTreeNode};
 use corvid_types::{TypeError, TypeErrorKind};
 
-pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typechecked: &DriverTypecheck, ir: &IrFile) -> Vec<Diagnostic> {
+/// What the priced `@budget` check found: the agents whose known bound is
+/// over their budget, and the budgets it could not check.
+#[derive(Default)]
+pub(super) struct PricedBudgets {
+    pub(super) errors: Vec<Diagnostic>,
+    pub(super) warnings: Vec<Diagnostic>,
+}
+
+pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typechecked: &DriverTypecheck, ir: &IrFile) -> PricedBudgets {
     let config = typechecked.config.as_ref();
     // The budget is the IR's, exact (exact money XM-1): the one amount the
     // interpreter and native code hold the agent to. The source gives the
@@ -41,13 +52,14 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
         })
         .collect();
     if budgeted.is_empty() {
-        return Vec::new();
+        return PricedBudgets::default();
     }
     let registry = corvid_types::effect_registry_for(file, typechecked.modules.as_ref(), config);
     let imports = typechecked.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config));
     let mut pricing = ContractPricing::declared(file);
     pricing.count_reply_schemas(ir);
     let mut diagnostics = Vec::new();
+    let mut warnings = Vec::new();
     for (agent, budget, span) in budgeted {
         let name = agent.name.name.as_str();
         let Some(estimate) = corvid_types::compute_worst_case_cost_with_types(
@@ -61,8 +73,14 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
         ) else {
             continue;
         };
-        let CostBound::Known(bound) = cost_bound(&estimate, &pricing) else {
-            continue;
+        let bound = match cost_bound(&estimate, &pricing) {
+            CostBound::Known(bound) => bound,
+            // The reasons are the bound's own, which the contract publishes
+            // as `unknown_because`: one derivation, two readers.
+            CostBound::Unknown(reasons) => {
+                warnings.push(unchecked_budget(name, budget, span, &reasons));
+                continue;
+            }
         };
         if bound <= budget {
             continue;
@@ -81,7 +99,29 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
             "budget.compile_time_ceiling",
         )));
     }
-    diagnostics
+    PricedBudgets { errors: diagnostics, warnings }
+}
+
+/// The warning for agent `name`'s `@budget` of `budget`, at `span`, whose
+/// bound has none for `reasons`: each in the contract's own words, once.
+fn unchecked_budget(name: &str, budget: corvid_types::effects::amount::Decimal, span: corvid_ast::Span, reasons: &[corvid_types::effects::UnknownReason]) -> Diagnostic {
+    let mut said: Vec<&str> = Vec::new();
+    for reason in reasons {
+        if !said.contains(&reason.message.as_str()) {
+            said.push(&reason.message);
+        }
+    }
+    Diagnostic {
+        origin: None,
+        span,
+        message: format!(
+            // The amount as written: the budget is exact (exact money XM-1).
+            "the ${budget} budget of agent `{name}` is not checked while compiling, because what the agent can cost has no bound here: {}",
+            said.join(" "),
+        ),
+        hint: Some("The budget is still held while the program runs, against what each call actually costs. To have it checked while compiling, give each of the reasons above a bound.".to_string()),
+        code: "W0252",
+    }
 }
 
 /// The prompts a bound priced, once each, in the order the tree reaches them.
