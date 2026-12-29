@@ -640,10 +640,12 @@ impl RefusedInput {
         for key in BESIDE_THE_LIST {
             body[key] = entry[key].clone();
         }
+        if let Some((expected, found)) = first.expected_and_found() {
+            body["expected"] = json!(expected);
+            body["found"] = json!(found);
+        }
         match &first.by {
-            RefusedBy::Decoder { expected, found, .. } => {
-                body["expected"] = json!(expected);
-                body["found"] = json!(found);
+            RefusedBy::Decoder { .. } => {
                 if let Some(parameter) = &first.under {
                     body["parameter"] = json!(parameter);
                 }

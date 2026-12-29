@@ -128,17 +128,17 @@ fn shapes() -> Vec<(&'static str, RefusedInput, &'static str)> {
                 ],
             )
             .unwrap(),
-            r#"{"detail":"`seats`: Write a number between 1 and 6. (3 more values were refused.)","error":"invalid_form","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"},{"found":"a","in":"body","label":"Tag","message":"Give one value here.","missing":false,"path":"tag","rule":"Option<String>","value":"a"},{"found":"a list of 3 items","in":"body","label":"Tags","message":"Send a list of 1 to 2 items.","missing":false,"path":"tags","rule":"len_between(1, 2)","value":["a","b","c"]}],"rule":"between(1, 6)"}"#,
+            r#"{"detail":"`seats`: Write a number between 1 and 6. (3 more values were refused.)","error":"invalid_form","expected":"a number between 1 and 6","found":"0","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"Seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"},{"found":"nothing","in":"body","label":"Name","message":"Fill this in.","missing":true,"path":"name","rule":"String"},{"found":"a","in":"body","label":"Tag","message":"Give one value here.","missing":false,"path":"tag","rule":"Option<String>","value":"a"},{"found":"a list of 3 items","in":"body","label":"Tags","message":"Send a list of 1 to 2 items.","missing":false,"path":"tags","rule":"len_between(1, 2)","value":["a","b","c"]}],"rule":"between(1, 6)"}"#,
         ),
         (
             "a query's missing field",
             RefusedInput::new("invalid_query", vec![Refused::missing_text(Sent::Query, "seats", "Int")]).unwrap(),
-            r#"{"detail":"`seats`: Fill this in.","error":"invalid_query","message":"Fill this in.","path":"seats","refused":[{"found":"nothing","in":"query","label":"Seats","message":"Fill this in.","missing":true,"path":"seats","rule":"Int"}],"rule":"Int"}"#,
+            r#"{"detail":"`seats`: Fill this in.","error":"invalid_query","expected":"Int","found":"no value (the field is missing)","message":"Fill this in.","path":"seats","refused":[{"found":"nothing","in":"query","label":"Seats","message":"Fill this in.","missing":true,"path":"seats","rule":"Int"}],"rule":"Int"}"#,
         ),
         (
             "a form's field with a label of its own, named in detail as a program names it",
             RefusedInput::new("invalid_form", vec![seats_text().shown_as(Some("How many seats"))]).unwrap(),
-            r#"{"detail":"`seats`: Write a number between 1 and 6.","error":"invalid_form","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"How many seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}],"rule":"between(1, 6)"}"#,
+            r#"{"detail":"`seats`: Write a number between 1 and 6.","error":"invalid_form","expected":"a number between 1 and 6","found":"0","message":"Write a number between 1 and 6.","path":"seats","refused":[{"found":"0","in":"body","label":"How many seats","message":"Write a number between 1 and 6.","missing":false,"path":"seats","rule":"between(1, 6)","value":"0"}],"rule":"between(1, 6)"}"#,
         ),
         (
             "a form's field, a rule of the program's own first",
@@ -596,6 +596,57 @@ fn a_value_no_json_reader_can_read_back_is_left_out() {
     // A number a reader reads back, though not as written, is kept as sent.
     assert!(written.contains(r#""value":1e-500}"#), "{written}");
     assert!(!written.contains("0.0"), "the stand-in is never written: {written}");
+}
+
+/// Beside the list, `expected` and `found` are written whenever the first
+/// value's type or a built-in rule refused it, however it was sent
+/// (readiness 881): a form's or a query's text is told what a JSON body's
+/// value is told was expected, and found as the text that was sent. A
+/// refused form once had neither key.
+#[test]
+fn expected_and_found_are_beside_the_list_however_the_value_was_sent() {
+    let seats = seats_refused();
+    let said = |refused: Refused| RefusedInput::new("e", vec![refused]).unwrap().to_json();
+    let pair = |body: &Value| (body["expected"].as_str().map(str::to_string), body["found"].as_str().map(str::to_string));
+    let both = |expected: &str, found: &str| (Some(expected.to_string()), Some(found.to_string()));
+    for sent in Sent::ALL {
+        // A built-in rule: the words a JSON body's refusal by it has.
+        let in_json = said(Refused::from_decoder(sent, &seats));
+        let as_text = said(Refused::text_by_rule(sent, "seats", Some("0"), &seats, None));
+        assert_eq!(pair(&as_text), pair(&in_json), "{sent:?}: {as_text}");
+        assert_eq!(pair(&as_text), both("a number between 1 and 6", "0"), "{sent:?}: {as_text}");
+        // A list its rule refuses as a whole is found as measured.
+        let tags = said(Refused::text_by_rule(sent, "tags", None, &tags_refused(), None));
+        assert_eq!(pair(&tags), both("a list of 1 to 2 items", "a list of 3 items"), "{sent:?}: {tags}");
+        // Text that is not a value of its type: the type, and the text.
+        let typed = said(Refused::text_refused(sent, "seats", not_a_whole_number(), Some("two"), "Int", None));
+        assert_eq!(pair(&typed), both("Int", "two"), "{sent:?}: {typed}");
+        // A choice expects one of its options, as the decoder says it.
+        let sizes = Why::NotA(Kind::Choice(vec!["Small".into(), "Large".into()]));
+        let choice = said(Refused::text_refused(sent, "size", sizes, Some("Huge"), "Size", None));
+        assert_eq!(pair(&choice), both("one of Small, Large", "Huge"), "{sent:?}: {choice}");
+        // A name given more than once: the type, and the first text sent.
+        let twice = said(Refused::text_refused(sent, "seats", Why::GivenMoreThanOnce, Some("1"), "Int", None));
+        assert_eq!(pair(&twice), both("Int", "1"), "{sent:?}: {twice}");
+        // A field left out is found as a JSON body's is.
+        let absent = JsonDecodeError::missing("seats", "Int", crate::FIELD_MISSING);
+        let left_out = said(Refused::missing_text(sent, "seats", "Int"));
+        assert_eq!(pair(&left_out), pair(&said(Refused::from_decoder(sent, &absent))), "{sent:?}: {left_out}");
+        assert_eq!(pair(&left_out), both("Int", "no value (the field is missing)"), "{sent:?}: {left_out}");
+        // A rule of the program's own has no such words, however it was
+        // sent and whoever ran it.
+        for own in [date(sent, None), Refused::returned(sent, "seats", "is_free", "Pick a free seat.", "0")] {
+            let own = said(own);
+            assert_eq!(pair(&own), (None, None), "{sent:?}: {own}");
+        }
+    }
+    // The pair beside the list is the first entry's, never a later one's.
+    let own_first = RefusedInput::new("e", vec![date(Sent::Form, None), Refused::text_by_rule(Sent::Form, "seats", Some("0"), &seats, None)]).unwrap().to_json();
+    assert_eq!(pair(&own_first), (None, None), "{own_first}");
+    // No key is added to an entry: the pair is beside the list alone.
+    let entry = Refused::text_by_rule(Sent::Form, "seats", Some("0"), &seats, None).entry();
+    let keys: Vec<&str> = entry.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["found", "in", "label", "message", "missing", "path", "rule", "value"]);
 }
 
 /// What refused text that is not a value of its type is what a JSON value
