@@ -597,3 +597,35 @@ fn a_value_no_json_reader_can_read_back_is_left_out() {
     assert!(written.contains(r#""value":1e-500}"#), "{written}");
     assert!(!written.contains("0.0"), "the stand-in is never written: {written}");
 }
+
+/// What refused text that is not a value of its type is what a JSON value
+/// there is told refused it: a choice's options, where a form's refusal
+/// once said `struct`, and otherwise the type by the name the decoder
+/// gives it.
+#[test]
+fn text_not_of_its_type_is_refused_by_what_a_json_value_is() {
+    let sizes = || Why::NotA(Kind::Choice(vec!["Small".into(), "Large".into()]));
+    let choice = Refused::text_refused(Sent::Form, "size", sizes(), Some("Huge"), "Size", None);
+    assert_eq!(choice.rule(), "one of Small, Large");
+    assert_eq!(choice.rule(), crate::refusal_words::one_of(["Small", "Large"]));
+    let number = Refused::text_refused(Sent::Query, "seats", not_a_whole_number(), Some("two"), "Int", None);
+    assert_eq!(number.rule(), "Int");
+    // Nothing sent, and a name given twice, name the type.
+    assert_eq!(Refused::text_refused(Sent::Form, "size", Why::Missing, None, "Size", None).rule(), "Size");
+    assert_eq!(Refused::text_refused(Sent::Form, "size", Why::GivenMoreThanOnce, Some("Small"), "Size", None).rule(), "Size");
+
+    // The type a text is read as is named as the decoder names it.
+    use corvid_ir::{IrEnumVariant, IrType};
+    use corvid_resolve::DefId;
+    use corvid_types::Type;
+    let span = corvid_ast::Span::new(0, 0);
+    let option = |name: &str| IrEnumVariant { name: name.into(), fields: vec![], status: None, span };
+    let size = IrType { id: DefId(1), name: "Size".into(), fields: vec![], variants: vec![option("Small"), option("Large")], span };
+    let by_id: std::collections::HashMap<DefId, &IrType> = [(size.id, &size)].into_iter().collect();
+    let named = |ty: Type| crate::text_type_name(&ty, &by_id);
+    assert_eq!(named(Type::Struct(DefId(1))), "Size");
+    assert_eq!(named(Type::Option(Box::new(Type::Int))), "Int");
+    assert_eq!(named(Type::Option(Box::new(Type::Struct(DefId(1))))), "Size");
+    assert_eq!(named(Type::List(Box::new(Type::Struct(DefId(1))))), "List<Size>");
+    assert_eq!(named(Type::Decimal), "Decimal");
+}
