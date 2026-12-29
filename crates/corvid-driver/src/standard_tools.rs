@@ -18,7 +18,10 @@ pub(crate) fn standard_module_of_tool(name: &str) -> Option<&'static str> {
 }
 
 /// Every tool the standard library declares, with its module, in module
-/// order and then the order each module declares them.
+/// order and then the order each module declares them. Only a test reads
+/// the whole list (`every_standard_tool_a_build_refuses_names_its_module`);
+/// a build asks about one tool at a time, with [`standard_module_of_tool`].
+#[cfg(test)]
 pub(crate) fn standard_tools() -> Vec<(&'static str, &'static str)> {
     let mut tools: Vec<(&'static str, &'static str)> =
         declared_tools().iter().map(|(name, module)| (name.as_str(), *module)).collect();
