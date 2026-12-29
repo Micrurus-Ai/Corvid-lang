@@ -203,6 +203,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for operation in crate::tensor_methods::TensorOperation::all() {
         tensor_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
     }
+    // std:json — a `JsonValue` or `JsonBuilder` printed as a run's result
+    // on its own, in the interpreter's words.
+    let json_value_display = declare_word_import("corvid_json_value_display", 1)?;
+    let json_builder_display = declare_word_import("corvid_json_builder_display", 1)?;
     let mut bytes_operations = HashMap::new();
     for operation in crate::bytes_methods::BytesOperation::all() {
         bytes_operations.insert(operation, declare_word_import(operation.symbol(), operation.arity())?);
@@ -290,6 +294,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let db_call_id = module
         .declare_function("corvid_db_call", Linkage::Import, &runtime_call_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare db_call: {e}"), Span::new(0, 0)))?;
+    // corvid_json_builder_call: std:json's builder calls, with the same
+    // contract and the builder object passed apart (null for
+    // `json_object_new`), never as JSON.
+    let json_builder_call_id = module
+        .declare_function("corvid_json_builder_call", Linkage::Import, &runtime_call_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_builder_call: {e}"), Span::new(0, 0)))?;
     // corvid_table_get(table, args, arg_count, plan, plan_len, typeinfos,
     // payload) -> tag: one row read by its key, decoded by the runtime.
     let mut table_get_sig = module.make_signature();
@@ -467,6 +477,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let db_handle_typeinfo = module
         .declare_data("corvid_typeinfo_DbHandle", Linkage::Import, false, false)
         .map_err(|e| CodegenError::cranelift(format!("declare DbHandle typeinfo: {e}"), Span::new(0, 0)))?;
+    // std:json in a built program — the runtime's `JsonValue` object.
+    let json_value_typeinfo = module
+        .declare_data("corvid_typeinfo_JsonValue", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare JsonValue typeinfo: {e}"), Span::new(0, 0)))?;
+    // std:json in a built program — the runtime's `JsonBuilder` object.
+    let json_builder_typeinfo = module
+        .declare_data("corvid_typeinfo_JsonBuilder", Linkage::Import, false, false)
+        .map_err(|e| CodegenError::cranelift(format!("declare JsonBuilder typeinfo: {e}"), Span::new(0, 0)))?;
     // Native streamed prompts NS-2 — the runtime's `Stream` object.
     let stream_typeinfo = module
         .declare_data("corvid_typeinfo_Stream", Linkage::Import, false, false)
@@ -805,6 +823,14 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let db_handle_eq = module
         .declare_function("corvid_db_handle_eq", Linkage::Import, &secret_eq_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare db_handle_eq: {e}"), Span::new(0, 0)))?;
+    // `a == b` on two JSON values: whether their JSON is equal.
+    let json_value_eq = module
+        .declare_function("corvid_json_value_eq", Linkage::Import, &secret_eq_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_value_eq: {e}"), Span::new(0, 0)))?;
+    // `a == b` on two JSON builders: whether they are one builder.
+    let json_builder_eq = module
+        .declare_function("corvid_json_builder_eq", Linkage::Import, &secret_eq_sig)
+        .map_err(|e| CodegenError::cranelift(format!("declare json_builder_eq: {e}"), Span::new(0, 0)))?;
 
     let runtime_shutdown_sig = module.make_signature();
     let runtime_shutdown_id = module
@@ -1162,6 +1188,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     for _ in 0..11 {
         stream_open_sig.params.push(AbiParam::new(I64));
     }
+    // Then the image parameters, as for the whole-answer call.
+    stream_open_sig.params.push(AbiParam::new(I64));
     stream_open_sig.returns.push(AbiParam::new(I64));
     let prompt_stream_open_id = module
         .declare_function(PROMPT_STREAM_OPEN_SYMBOL, Linkage::Import, &stream_open_sig)
@@ -1377,6 +1405,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         streaming_entries: std::collections::HashMap::new(),
         runtime_call: runtime_call_id,
         db_call: db_call_id,
+        json_builder_call: json_builder_call_id,
         register_tables: register_tables_id,
         table_get: table_get_id,
         table_insert: table_insert_id,
@@ -1413,6 +1442,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         runtime_may_hold,
         tensor_typeinfo,
         db_handle_typeinfo,
+        json_value_typeinfo,
+        json_builder_typeinfo,
         stream_typeinfo,
         prompt_stream_open: prompt_stream_open_id,
         stream_next: stream_next_id,
@@ -1452,6 +1483,10 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         traces_declaration: None,
         secret_eq,
         db_handle_eq,
+        json_value_eq,
+        json_builder_eq,
+        json_value_display,
+        json_builder_display,
         int_to_string,
         float_to_string,
         float_min,
@@ -1584,12 +1619,12 @@ fn declare_rule_funcs(module: &mut ObjectModule) -> Result<RuleFuncs, CodegenErr
             .map_err(|e| CodegenError::cranelift(format!("declare {name}: {e}"), Span::new(0, 0)))
     };
     Ok(RuleFuncs {
-        begin: declare(module, "corvid_rule_begin", 2)?,
+        begin: declare(module, "corvid_rule_begin", 3)?,
         end: declare(module, "corvid_rule_end", 0)?,
         round: declare(module, "corvid_rule_step", 0)?,
         call_enter: declare(module, "corvid_rule_call_enter", 0)?,
         call_leave: declare(module, "corvid_rule_call_leave", 0)?,
-        refused: declare(module, "corvid_rule_refused", 6)?,
+        refused: declare(module, "corvid_rule_refused", 7)?,
         register: declare(module, "corvid_register_rules", 2)?,
         entries: None,
         active: module

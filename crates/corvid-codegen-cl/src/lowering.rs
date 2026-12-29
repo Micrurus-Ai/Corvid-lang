@@ -65,7 +65,7 @@ mod parallel;
 pub(crate) mod job_runner;
 mod route_main;
 mod streaming;
-pub use public_json::{native_json_encodable_type, native_public_json_type, native_runtime_call_types};
+pub use public_json::{native_host_tool_call_types, native_json_encodable_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
 use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
 
 pub(crate) fn lower_file(
@@ -402,6 +402,17 @@ pub(crate) fn lower_file(
         let &func_id = func_ids_by_def
             .get(&agent.id)
             .expect("declared in pass 1");
+        // A local some path reads before anything writes it would read as
+        // zero in Cranelift, in silence; refuse to build instead.
+        if let Some(read) = crate::dataflow::unwritten_read(agent) {
+            return Err(CodegenError::internal(
+                format!(
+                    "`{}` in `{}` is read on a path where nothing gave it a value; the checker should have refused this, so it is a fault in Corvid, not in your program",
+                    read.name, agent.name
+                ),
+                read.span,
+            ));
+        }
         let transformed = crate::pair_elim::eliminate_pairs(crate::dup_drop::insert_dup_drop_with(agent, &runtime.outage_plan));
         let effect_info = crate::scope_reduce::analyze_effects(&transformed);
         let transformed = crate::scope_reduce::reduce_scope(transformed, &effect_info);

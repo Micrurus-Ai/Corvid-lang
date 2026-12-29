@@ -80,11 +80,11 @@ public agent explain(code: String) -> Result<String, String>:
     return mcp_call("explainer", "explain", json_object_finish(args))
 "#;
 
-/// A module an earlier `corvid add mcp` wrote still runs on the
-/// interpreter, and `corvid build` refuses it with a sentence that says how
-/// to rewrite it, not by asking for a tools library.
+/// A module an earlier `corvid add mcp` wrote, which builds its arguments
+/// with std:json's builder, runs alike on both engines: `corvid build`
+/// used to refuse it and ask for it to be regenerated.
 #[test]
-fn a_module_an_earlier_corvid_add_mcp_wrote_runs_and_a_build_says_to_regenerate_it() {
+fn a_module_an_earlier_corvid_add_mcp_wrote_runs_alike_on_both_engines() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("app");
     std::fs::create_dir_all(project.join("src").join("mcp")).unwrap();
@@ -105,8 +105,14 @@ fn a_module_an_earlier_corvid_add_mcp_wrote_runs_and_a_build_says_to_regenerate_
     assert!(answer.contains("E0208") && !answer.starts_with("refused"), "{answer}");
 
     let built = corvid(&project).args(["build", "src/main.cor"]).output().unwrap();
-    assert!(!built.status.success(), "the build refuses it: {}", said(&built));
-    let refusal = said(&built);
-    assert!(refusal.contains("`corvid mcp regen <server>` rewrites it so it builds"), "{refusal}");
-    assert!(!refusal.contains("--with-tools-lib"), "a std:json tool is not the program's own: {refusal}");
+    assert!(built.status.success(), "corvid build: {}", said(&built));
+    let binary = project.join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" });
+    let native = Command::new(&binary)
+        .current_dir(&project)
+        .stdin(Stdio::null())
+        .env("CORVID_CONFIG", project.join("corvid.toml"))
+        .output()
+        .unwrap();
+    assert!(native.status.success(), "the built program: {}", said(&native));
+    assert_eq!(String::from_utf8_lossy(&native.stdout), answer, "{}", said(&native));
 }

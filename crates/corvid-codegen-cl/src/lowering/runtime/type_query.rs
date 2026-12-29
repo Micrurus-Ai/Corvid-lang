@@ -577,18 +577,19 @@ pub fn emit_release(
     builder.ins().call(callee, &[v]);
 }
 
-/// Which question a native type check answers. The native-ability
-/// check and lowering ask about the same types at different stages, so
-/// both read one definition here, and the answers that differ are the
-/// arms that say why.
+/// Which question a native type check answers. Lowering, the check of
+/// what native code runs and the built server's and job runner's tables
+/// all judge the program after `native_program::rewrite_types`, so a type
+/// the rewrite turns into a record or sum type (`JsonError`, `Response`,
+/// `Conflict` and the rest) is never asked about and has one answer: not
+/// native. The two questions differ only where an arm says why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativeTypeQuestion {
-    /// Can lowering represent this type? Lowering runs after
-    /// `compile_to_object` has rewritten `JsonError` into a record.
+    /// Can lowering represent this type?
     Lowering,
-    /// Can the native tier run a program that mentions this type, as the
-    /// checker typed it? `JsonError` is still the built-in type then, and
-    /// `TraceId` is refused because native code cannot replay yet.
+    /// Can the native tier run a program that mentions this type?
+    /// `TraceId` is refused because native code cannot replay yet,
+    /// though lowering can represent the handle.
     Program,
 }
 
@@ -627,6 +628,12 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         // std:db in a built program — the runtime's reference-counted
         // connection handle.
         | Type::DbHandle
+        // std:json and `db_query_rows` in a built program — the runtime's
+        // reference-counted JSON value.
+        | Type::JsonValue
+        // std:json's builder in a built program — the runtime's
+        // reference-counted builder object.
+        | Type::JsonBuilder
         | Type::Struct(_)
         | Type::ImportedStruct(_)
         | Type::List(_)
@@ -643,26 +650,26 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         Type::Grounded(inner) => crate::grounded_scalar(ty) || is_refcounted_type_for(inner, question),
         Type::Tainted(inner) | Type::Uncertain(inner) => is_refcounted_type_for(inner, question),
         // Native code represents JsonError as a record of strings.
-        Type::JsonError => question == NativeTypeQuestion::Program,
+        Type::JsonError => false,
         // A caught failure is a record and its kind a sum type, after
         // `compile_to_object`'s rewrite (`failure_record`).
-        Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,
+        Type::Failure | Type::FailureKind => false,
         // Native dispatch N4 — `compile_to_object` rewrites each
         // `Response<Body>` as a record (see `response_record`).
-        Type::Response(_) => question == NativeTypeQuestion::Program,
+        Type::Response(_) => false,
         // `compile_to_object` rewrites `RegexMatch` as a record (see
         // `regex_match_record`).
-        Type::RegexMatch => question == NativeTypeQuestion::Program,
+        Type::RegexMatch => false,
         // `compile_to_object` rewrites `TextChunk` as a record (see
         // `text_chunk_record`).
-        Type::TextChunk => question == NativeTypeQuestion::Program,
+        Type::TextChunk => false,
         // `compile_to_object` rewrites a conflict as a sum type (see
         // `conflict_record`).
-        Type::Conflict(_, _) => question == NativeTypeQuestion::Program,
+        Type::Conflict(_, _) => false,
         // `compile_to_object` rewrites a route's checked path and caller as
         // records (`route_parameter_record`), so an `Option<Caller>`, the
         // `actor` of a route that lets anyone in, is an option of a record.
-        Type::RouteParams(_) => question == NativeTypeQuestion::Program,
+        Type::RouteParams(_) => false,
         _ => false,
     }
 }
@@ -681,13 +688,13 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         Type::Tensor { .. } | Type::Embedding(_) => true,
         // NL-2c: `compile_to_object` rewrites a model's `Outputs` into its
         // record (see `model_outputs_record`), so lowering never meets it.
-        Type::ModelOutputs(_) => question == NativeTypeQuestion::Program,
+        Type::ModelOutputs(_) => false,
         // A transcript and an embedding come from model calls that run on
         // the interpreter until NL-3.
         Type::Segment => false,
         // `compile_to_object` rewrites both before lowering (see
         // `failure_record`), so lowering never meets them.
-        Type::Failure | Type::FailureKind => question == NativeTypeQuestion::Program,
+        Type::Failure | Type::FailureKind => false,
         Type::Map(_, _) => crate::native_string_map(ty),
         Type::Int | Type::Bool | Type::Float | Type::String => true,
         Type::Struct(_) | Type::ImportedStruct(_) | Type::List(_) | Type::Weak(_, _) => true,
@@ -704,24 +711,23 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // std:db in a built program: a handle object the runtime's db
         // calls make and read.
         Type::DbHandle => true,
-        // Phase 33R5b-a — JsonValue / JsonBuilder are
-        // interpreter-tier only; native (Cranelift) representation
-        // lands in the cdylib-bridging slice. Until then, return
-        // false so the driver's tier-picker routes any program
-        // mentioning these types to the interpreter.
-        Type::JsonValue => false,
-        Type::JsonBuilder => false,
+        // std:json's reads and `db_query_rows` in a built program: a
+        // JSON value object the runtime's codec makes and reads.
+        Type::JsonValue => true,
+        // std:json's builder in a built program: a builder object the
+        // runtime's builder calls make, change and read.
+        Type::JsonBuilder => true,
         // Native dispatch N4 — rewritten as a record before lowering,
         // native wherever its body is.
-        Type::Response(body) => question == NativeTypeQuestion::Program && is_native_value_type_for(body, question),
+        Type::Response(_) => false,
         // `compile_to_object` rewrites `JsonError` as an ordinary
         // record before lowering, so lowering never sees it.
-        Type::JsonError => question == NativeTypeQuestion::Program,
+        Type::JsonError => false,
         // `compile_to_object` rewrites `RegexMatch` as an ordinary record
         // before lowering (see `regex_match_record`).
-        Type::RegexMatch => question == NativeTypeQuestion::Program,
+        Type::RegexMatch => false,
         // ... and `TextChunk` likewise (see `text_chunk_record`).
-        Type::TextChunk => question == NativeTypeQuestion::Program,
+        Type::TextChunk => false,
         // B06 — a native `Decimal`, time, currency or locale value is a
         // String holding its canonical text; every operation calls the
         // runtime's `corvid-decimal`, `corvid-time` or `corvid-currency`.
@@ -742,13 +748,13 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         Type::Upload(_) | Type::Page(_) => false,
         // `compile_to_object` rewrites a `Refused` as an ordinary record
         // before lowering (see `refused_record`).
-        Type::Refused => question == NativeTypeQuestion::Program,
+        Type::Refused => false,
         // `compile_to_object` rewrites a conflict as a sum type over its
         // row (see `conflict_record`).
-        Type::Conflict(row, _) => question == NativeTypeQuestion::Program && is_native_value_type_for(row, question),
+        Type::Conflict(_, _) => false,
         // `compile_to_object` rewrites a search result as a record over its
         // row (see `ranked_record`).
-        Type::Ranked(row) => question == NativeTypeQuestion::Program && is_native_value_type_for(row, question),
+        Type::Ranked(_) => false,
         Type::Function { .. } => crate::native_function_type(ty, question),
         Type::Nothing
         | Type::RouteParams(_)
@@ -821,19 +827,30 @@ mod tests {
                 "refcounted answers differ for {ty:?}"
             );
         }
-        assert!(is_native_value_type_for(&Type::JsonError, NativeTypeQuestion::Program));
-        assert!(!is_native_value_type_for(&Type::JsonError, NativeTypeQuestion::Lowering));
-        assert!(is_refcounted_type_for(&Type::JsonError, NativeTypeQuestion::Program));
-        assert!(is_native_option_type_for(&Type::Option(Box::new(Type::actor())), NativeTypeQuestion::Program));
+        // A type `rewrite_types` turns into a record or sum type is judged
+        // after the rewrite by every reader, so both questions refuse it.
+        let row = Type::Struct(corvid_resolve::DefId(1));
+        let rewritten = [
+            Type::JsonError,
+            Type::Response(Box::new(Type::String)),
+            Type::Conflict(Box::new(row.clone()), corvid_types::ConflictCases::ALL),
+            Type::Ranked(Box::new(row)),
+            Type::Refused,
+            Type::RegexMatch,
+            Type::TextChunk,
+            Type::Failure,
+            Type::FailureKind,
+            Type::Result(Box::new(Type::Int), Box::new(Type::JsonError)),
+        ];
+        for ty in &rewritten {
+            for question in [NativeTypeQuestion::Lowering, NativeTypeQuestion::Program] {
+                assert!(!is_native_value_type_for(ty, question), "{ty:?} is judged only after it is rewritten");
+            }
+        }
         assert!(!is_refcounted_type_for(&Type::actor(), NativeTypeQuestion::Lowering));
-        let response = Type::Response(Box::new(Type::String));
-        assert!(is_native_value_type_for(&response, NativeTypeQuestion::Program));
-        assert!(!is_native_value_type_for(&response, NativeTypeQuestion::Lowering));
-        assert!(is_refcounted_type_for(&response, NativeTypeQuestion::Program));
+        // The one difference: a program mentioning `TraceId` runs on the
+        // interpreter, though lowering can represent the handle.
         assert!(!is_native_value_type_for(&Type::TraceId, NativeTypeQuestion::Program));
         assert!(is_native_value_type_for(&Type::TraceId, NativeTypeQuestion::Lowering));
-        // The differences reach inside containers too.
-        let wrapped = Type::Result(Box::new(Type::Int), Box::new(Type::JsonError));
-        assert!(is_native_value_type_for(&wrapped, NativeTypeQuestion::Program));
     }
 }

@@ -215,6 +215,12 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// Runtime-provided `corvid_typeinfo_DbHandle` (std:db in a built
     /// program).
     pub db_handle_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_JsonValue` (std:json's reads and
+    /// `db_query_rows` in a built program).
+    pub json_value_typeinfo: cranelift_module::DataId,
+    /// Runtime-provided `corvid_typeinfo_JsonBuilder` (std:json's builder
+    /// in a built program).
+    pub json_builder_typeinfo: cranelift_module::DataId,
     /// Runtime-provided `corvid_typeinfo_Stream` (native streamed prompts NS-2).
     pub stream_typeinfo: cranelift_module::DataId,
     /// `corvid_prompt_stream_open`: opens a `Stream<String>` prompt's answer.
@@ -306,6 +312,18 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_db_handle_eq(a, b) -> 1 | 0`: `==` on two database handles,
     /// whether they hold one connection.
     pub db_handle_eq: FuncId,
+    /// `corvid_json_value_eq(a, b) -> 1 | 0`: `==` on two JSON values,
+    /// whether their JSON is equal.
+    pub json_value_eq: FuncId,
+    /// `corvid_json_builder_eq(a, b) -> 1 | 0`: `==` on two JSON
+    /// builders, whether they are one builder.
+    pub json_builder_eq: FuncId,
+    /// `corvid_json_value_display(value) -> String`: a `JsonValue`
+    /// printed as a run's result on its own.
+    pub json_value_display: FuncId,
+    /// `corvid_json_builder_display(builder) -> String`: a `JsonBuilder`
+    /// printed as a run's result on its own.
+    pub json_builder_display: FuncId,
     /// `corvid_int_to_string`, `corvid_float_to_string`,
     /// `corvid_bool_to_string`: `to_string()` on the scalars.
     pub int_to_string: FuncId,
@@ -596,6 +614,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_db_call`: a `std:db` call, with `runtime_call`'s contract
     /// and the handle object passed apart.
     pub db_call: FuncId,
+    /// `corvid_json_builder_call`: a std:json builder call, with
+    /// `runtime_call`'s contract and the builder object passed apart.
+    pub json_builder_call: FuncId,
     /// `corvid_register_tables(tables)`: hand the runtime the tables the
     /// program reaches, before the runtime is built.
     pub register_tables: FuncId,
@@ -718,7 +739,7 @@ impl RuntimeFuncs {
 /// lowering knows about the program's rules
 /// (`docs/proposals/calc-refinements.md`, "Native code, in detail").
 pub struct RuleFuncs {
-    /// `corvid_rule_begin(slot, rule)` and `corvid_rule_end()`, around a
+    /// `corvid_rule_begin(slot, rule, place)` and `corvid_rule_end()`, around a
     /// rule's run.
     pub begin: FuncId,
     pub end: FuncId,
@@ -728,7 +749,7 @@ pub struct RuleFuncs {
     /// call to a calc.
     pub call_enter: FuncId,
     pub call_leave: FuncId,
-    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after)`.
+    /// `corvid_rule_refused(value, plan, plan_len, typeinfos, before, after, place)`.
     pub refused: FuncId,
     /// `corvid_register_rules(table, count)`: the program's rule entries.
     pub register: FuncId,

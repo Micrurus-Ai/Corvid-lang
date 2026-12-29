@@ -389,7 +389,7 @@ pub(super) fn lower_prompt_call(
             Type::Grounded(inner) => inner.as_ref(),
             other => other,
         };
-        if !super::public_json::native_json_encodable_type(shown, &types) {
+        if !super::public_json::native_prompt_argument_type(shown, &types) {
             return Err(CodegenError::not_supported(
                 format!(
                     "prompt `{callee_name}` takes a `{}`, which has no native JSON form; use the interpreter tier",
@@ -427,7 +427,7 @@ pub(super) fn lower_prompt_call(
                 // An image is sent as an image part; its place in the text
                 // reads `[image]`, as on the interpreter.
                 TemplateSegment::Param(idx) if crate::prompt_support::is_prompt_image(&prompt.params[*idx].ty, &types) => (
-                    emit_string_const(builder, module, runtime, "[image]", span)?,
+                    emit_string_const(builder, module, runtime, corvid_ast::prompt_template::IMAGE_IN_TEXT, span)?,
                     false,
                 ),
                 // The argument's JSON text, released after the call.
@@ -572,7 +572,7 @@ pub(super) fn lower_prompt_call(
     // The type the model is asked for: the stream itself, or the value a
     // grounded reply holds.
     let return_ty_shown = if streams { return_ty } else { bridge_return_ty };
-    if !super::public_json::native_public_json_type(reply_ty, &types) {
+    if !super::public_json::native_prompt_reply_type(reply_ty, &types) {
         return Err(CodegenError::not_supported(
             format!(
                 "prompt `{callee_name}` returns `{}`, which has no native JSON form; use the interpreter tier",
@@ -794,6 +794,22 @@ pub(super) fn lower_prompt_call(
     };
     let escalate = emit_string_const(builder, module, runtime, &escalate_text, span)?;
     let items_answer = builder.ins().iconst(I64, i64::from(typed_whole));
+    // The image parameters, by position and name, for the runtime to send
+    // as image parts and name in a refusal.
+    let image_params: Vec<(usize, &str)> = prompt
+        .params
+        .iter()
+        .enumerate()
+        .filter(|(_, param)| crate::prompt_support::is_prompt_image(&param.ty, &types))
+        .map(|(position, param)| (position, param.name.as_str()))
+        .collect();
+    let image_params = emit_string_const(
+        builder,
+        module,
+        runtime,
+        &if image_params.is_empty() { String::new() } else { serde_json::json!(image_params).to_string() },
+        span,
+    )?;
     if streams && !whole_stream {
         let open = module.declare_func_in_func(runtime.prompt_stream_open, builder.func);
         let call = builder.ins().call(
@@ -822,6 +838,7 @@ pub(super) fn lower_prompt_call(
                 plan,
                 plan_len,
                 table,
+                image_params,
             ],
         );
         let stream = builder.inst_results(call)[0];
@@ -835,22 +852,6 @@ pub(super) fn lower_prompt_call(
     let call_end = builder.ins().iconst(I64, span.end as i64);
     // And the lines that show it, for a failure nothing catches.
     let (place, place_len) = super::runtime_call::emit_call_place(builder, module, runtime, span)?;
-    // The image parameters, by position and name, for the runtime to send
-    // as image parts and name in a refusal.
-    let image_params: Vec<(usize, &str)> = prompt
-        .params
-        .iter()
-        .enumerate()
-        .filter(|(_, param)| crate::prompt_support::is_prompt_image(&param.ty, &types))
-        .map(|(position, param)| (position, param.name.as_str()))
-        .collect();
-    let image_params = emit_string_const(
-        builder,
-        module,
-        runtime,
-        &if image_params.is_empty() { String::new() } else { serde_json::json!(image_params).to_string() },
-        span,
-    )?;
     let bridge_ref = module.declare_func_in_func(runtime.prompt_call_typed, builder.func);
     builder.ins().call(
         bridge_ref,

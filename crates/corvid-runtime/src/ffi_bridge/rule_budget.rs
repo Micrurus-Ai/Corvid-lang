@@ -35,6 +35,8 @@ struct Running {
     /// another spends the outer one's budget and is named by it.
     slot: String,
     rule: String,
+    /// Where the outermost rule's value is written, for the stop.
+    place: super::stop_place::StopPlace,
     steps_left: u64,
     depth: u32,
     /// Rules begun on this thread and not yet ended.
@@ -49,15 +51,20 @@ thread_local! {
 }
 
 /// The rule ran out of steps or room to nest: the run stops with the
-/// interpreter's sentence, naming the outermost rule. While the runtime
-/// checks a request's value, the request is answered with that sentence,
-/// as `corvid serve` answers it.
+/// interpreter's sentence, naming the outermost rule, and where its value
+/// is written, as the interpreter shows it. While the runtime checks a
+/// request's value, the request is answered with that sentence, as
+/// `corvid serve` answers it; while a program serves a request, the stop
+/// is the line a server's log has always given.
 fn spent(running: &Running) -> ! {
     let sentence = corvid_ast::calc_rule_did_not_finish(&running.slot, &running.rule);
     if let Some(answer) = WHEN_SPENT.with(Cell::get) {
         answer(&sentence);
     }
-    super::outage::stop_program(&format!("corvid: runtime error: {sentence}"), None)
+    if super::route_runner_exports::serving() {
+        super::outage::stop_program(&format!("corvid: runtime error: {sentence}"), None)
+    }
+    running.place.stop(&sentence, &sentence)
 }
 
 /// Run `check` with a rule that runs out answered by `answer`, which ends
@@ -75,15 +82,21 @@ pub(crate) fn answering_when_spent<R>(answer: fn(&str) -> !, check: impl FnOnce(
 /// at the rule's own calls.
 ///
 /// # Safety
-/// `slot` and `rule` must be live Corvid strings.
+/// `slot` and `rule` must be live Corvid strings; `place` is 0 or a
+/// record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub unsafe extern "C" fn corvid_rule_begin(slot: CorvidString, rule: CorvidString) {
+pub unsafe extern "C" fn corvid_rule_begin(slot: CorvidString, rule: CorvidString, place: i64) {
     let (slot, rule) = unsafe { (borrow_corvid_string(&slot).to_string(), borrow_corvid_string(&rule).to_string()) };
-    begin(slot, rule);
+    begin_at(slot, rule, unsafe { super::stop_place::StopPlace::at(place) });
 }
 
-/// [`corvid_rule_begin`], for the runtime's own run of a rule.
+/// [`corvid_rule_begin`], for the runtime's own run of a rule, which has
+/// no place in the program's source.
 pub(crate) fn begin(slot: String, rule: String) {
+    begin_at(slot, rule, super::stop_place::StopPlace::NONE);
+}
+
+fn begin_at(slot: String, rule: String, place: super::stop_place::StopPlace) {
     RUNNING.with(|running| {
         let mut running = running.borrow_mut();
         match running.as_mut() {
@@ -92,7 +105,7 @@ pub(crate) fn begin(slot: String, rule: String) {
                 outer.depth += 1;
             }
             None => {
-                *running = Some(Running { slot, rule, steps_left: RULE_STEPS, depth: 0, nested: 1 });
+                *running = Some(Running { slot, rule, place, steps_left: RULE_STEPS, depth: 0, nested: 1 });
                 CORVID_ACTIVE_RULES.fetch_add(1, Ordering::AcqRel);
             }
         }

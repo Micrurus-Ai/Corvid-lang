@@ -86,6 +86,8 @@ fn text_scalar_equality(kind: u32) -> Option<unsafe fn(u64, u64) -> bool> {
         k if k == Layout::Secret as u32 => super::secret_object::slots_equal,
         k if k == Layout::Tensor as u32 => super::tensor_object::slots_equal,
         k if k == Layout::DbHandle as u32 => super::db_handle_object::slots_equal,
+        k if k == Layout::JsonValue as u32 => super::json_value_object::slots_equal,
+        k if k == Layout::JsonBuilder as u32 => super::json_builder_object::slots_equal,
         _ => return None,
     })
 }

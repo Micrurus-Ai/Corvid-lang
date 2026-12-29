@@ -132,7 +132,7 @@ pub fn decode_parameter_every_refusal<B: ValueBuilder>(
     let mut decoder = Decoder { types_by_id, unknown_fields, builder, every: true, entries_in_order: false };
     match given {
         Some(json) => {
-            let value = decoder.decode(json, expected, &mut String::new())?;
+            let value = decoder.decode(json, expected, &mut String::new()).map_err(|error| error.held_to("", rule))?;
             match parameter_refinement_violation(expected, rule, json) {
                 Some(error) => {
                     decoder.builder.discard(value);
@@ -145,6 +145,11 @@ pub fn decode_parameter_every_refusal<B: ValueBuilder>(
         None => Err(JsonDecodeError::missing("", decoder.type_name(expected), PARAMETER_MISSING)),
     }
 }
+
+/// What is found where a record's field was not sent: the decoder's words,
+/// and the words beside a refused form's or query's list for a field left
+/// out ([`crate::refused_input::Refused::expected_and_found`]).
+pub const FIELD_MISSING: &str = "no value (the field is missing)";
 
 /// What is found where a parameter was not sent.
 pub const PARAMETER_MISSING: &str = "no value (the parameter is missing)";
@@ -645,12 +650,14 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                         }
                         None => Ok(value),
                     },
-                    Err(error) => Err(error),
+                    // What is no value of the field's type is told what to
+                    // write by the field's own rule.
+                    Err(error) => Err(error.held_to(path, field.refinement.as_ref())),
                 },
                 // `Tainted` is transparent here too: an absent
                 // `Tainted<Option<T>>` field is `None`.
                 None if matches!(untainted(&field.ty), Type::Option(_)) => Ok(self.builder.none(untainted(&field.ty))),
-                None => Err(JsonDecodeError::missing(path, self.type_name(&field.ty), "no value (the field is missing)")),
+                None => Err(JsonDecodeError::missing(path, self.type_name(&field.ty), FIELD_MISSING)),
             };
             path.truncate(mark);
             // A refusal in this field is named as a page names the field,
@@ -681,8 +688,8 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 return match ir_type.variants.iter().position(|variant| variant.name == *name) {
                     Some(index) => Ok(self.builder.variant(ir_type, index, Vec::new())),
                     None => {
-                        let names = ir_type.variants.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ");
-                        Err(JsonDecodeError::new(path, format!("one of {names}"), format!("\"{name}\"")))
+                        let options = crate::refusal_words::one_of(ir_type.variants.iter().map(|v| &v.name));
+                        Err(JsonDecodeError::new(path, options, format!("\"{name}\"")))
                     }
                 };
             }
@@ -701,18 +708,18 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 }
             }
         }
-        let names = ir_type.variants.iter().map(|v| v.name.as_str()).collect::<Vec<_>>().join(", ");
+        let options = crate::refusal_words::one_of(ir_type.variants.iter().map(|v| &v.name));
         // At the `variant` key, the value is the option's name.
         let a_name = || Why::NotA(Kind::Choice(ir_type.variants.iter().map(|v| v.name.clone()).collect()));
         let mark = path.len();
         push_path_key(path, "variant");
         let variant_name = match object.get("variant") {
             Some(J::String(name)) => name.as_str(),
-            Some(other) => return Err(mismatch(path, &format!("one of {names}"), other).because(a_name())),
-            None => return Err(JsonDecodeError::missing(path, format!("one of {names}"), "no value (the field is missing)")),
+            Some(other) => return Err(mismatch(path, &options, other).because(a_name())),
+            None => return Err(JsonDecodeError::missing(path, options, FIELD_MISSING)),
         };
         let Some((index, variant)) = ir_type.variants.iter().enumerate().find(|(_, v)| v.name == variant_name) else {
-            return Err(JsonDecodeError::new(path, format!("one of {names}"), format!("\"{variant_name}\"")).because(a_name()));
+            return Err(JsonDecodeError::new(path, options, format!("\"{variant_name}\"")).because(a_name()));
         };
         path.truncate(mark);
         if self.unknown_fields == UnknownFields::Reject {
@@ -749,7 +756,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                     }
                     fields.push(value);
                 }
-                Err(error) => return Err(self.discard_all(fields, error.in_field(&field.shown_label()))),
+                Err(error) => return Err(self.discard_all(fields, error.held_to(path, field.refinement.as_ref()).in_field(&field.shown_label()))),
             }
             path.truncate(field_mark);
         }
@@ -775,18 +782,29 @@ impl<B: ValueBuilder> Decoder<'_, B> {
     /// A type name for messages, naming records and sum types by their
     /// declaration (`Type::display_name` renders every record as `struct`).
     fn type_name(&self, ty: &Type) -> String {
-        match ty {
-            Type::Struct(def_id) => self
-                .types_by_id
-                .get(def_id)
-                .map(|t| t.name.clone())
-                .unwrap_or_else(|| ty.display_name()),
-            Type::List(inner) => format!("List<{}>", self.type_name(inner)),
-            Type::Option(inner) => format!("Option<{}>", self.type_name(inner)),
-            Type::Map(k, v) => format!("Map<{}, {}>", self.type_name(k), self.type_name(v)),
-            Type::Result(ok, err) => format!("Result<{}, {}>", self.type_name(ok), self.type_name(err)),
-            other => other.display_name(),
-        }
+        type_name(ty, self.types_by_id)
+    }
+}
+
+/// The name a refusal gives the type `ty`, with each record and choice
+/// named by its declaration (`Type::display_name` alone renders every one
+/// as `struct`). The decoder names a type so in `expected`, and a reader
+/// of request text through [`text_type_name`].
+pub fn type_name(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> String {
+    ty.display_name_with(&|id| types_by_id.get(&id).map(|declared| declared.name.clone()))
+}
+
+/// The name of the type one piece of request text is read as, for a field
+/// or a parameter of type `ty`: what a refusal of that text says refused
+/// it. It is the name the decoder gives when it refuses a JSON value in
+/// the same place ([`type_name`]), so the two say one thing: text sent for
+/// an `Option<Int>` is read as an `Int`, as the JSON value there is, and a
+/// choice is named by its declaration. Both servers' readers of a form, a
+/// query and `corvid act`'s flags name a type through here.
+pub fn text_type_name(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> String {
+    match untainted(ty) {
+        Type::Option(inner) => type_name(inner, types_by_id),
+        other => type_name(other, types_by_id),
     }
 }
 
@@ -1074,3 +1092,5 @@ pub(crate) fn json_kind(json: &J) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod schema_agrees;

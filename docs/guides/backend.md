@@ -193,7 +193,8 @@ it, following the schema published at `/openapi.json`:
 | --- | --- |
 | `Option<T>` field | the value, `null`, or the key left out |
 | `Result<T, E>` | `{"tag": "ok", "ok": …}` or `{"tag": "err", "err": …}`; `tag` is optional in a request |
-| sum type | `{"tag": "variant", "type": "Outcome", "variant": "Changed", "fields": [2, "Dune"]}`; only `variant` and `fields` are required in a request |
+| a choice whose options carry no data | in a request, the option's name, `"Planned"`; the object below is also read. A reply writes the object: `{"tag": "variant", "type": "Column", "variant": "Planned", "fields": []}` |
+| a choice with an option that carries data | `{"tag": "variant", "type": "Outcome", "variant": "Changed", "fields": [2, "Dune"]}`; only `variant` and `fields` are required in a request |
 | `Grounded<T>` | `{"value": …, "sources": [...]}` in a reply; it cannot be sent in a request |
 
 A request body is checked against its declared type before the
@@ -285,13 +286,24 @@ only the top of an answer finds the field to mark and the sentence to
 show; one that wants every refused value reads the list.
 
 Four more keys outside the list are older than it. Each is written only
-for one kind of refusal, with the value it always had:
+for one kind of refusal:
 
 | Key | Written when the first value was refused by | What it holds |
 | --- | --- | --- |
-| `expected`, `found` | its type or a built-in rule, in JSON | what was expected there and what was found, in words: `a number between 1 and 6`, `0`, `a string`, `no value (the field is missing)` |
-| `parameter` | the same, in an action with several inputs | the input's name. `path` is the place in what was sent, `line.quantity`; `parameter` is `line` |
+| `expected`, `found` | its type or a built-in rule, however it was sent | what was expected there and what was found, in words: `a number between 1 and 6`, `0`, `a string`, `no value (the field is missing)` |
+| `parameter` | the same, in JSON to an action with several inputs | the input's name. `path` is the place in what was sent, `line.quantity`; `parameter` is `line` |
 | `field` | a `calc` rule of your own | the field by the type that declares it: `Order.sku` |
+
+`expected` says the same words however the value arrived: `seats=0` in a
+form or a query and `{"seats": 0}` in JSON are both told `a number
+between 1 and 6`, text that is not a number is told `Int`, and an option
+a choice does not have is told `one of Small, Large`. `found` is in the
+words of whatever read the value. For a form's or a query's text it is
+the text as it was sent (`0`, `two`), or what a rule measured for a list
+(`a list of 3 items`). For JSON it is the JSON reader's description
+(`0`, `a string`, `"Huge"` with its quotes). A field left out is `no
+value (the field is missing)` either way; in JSON to an action with
+several inputs it is `no value (the parameter is missing)`.
 
 Do not rely on the older keys being there: read `path`, `rule` and
 `message`, or the list. An answer never mixes kinds: when a `calc` rule

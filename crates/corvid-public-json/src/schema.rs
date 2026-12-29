@@ -72,9 +72,29 @@ pub fn variant(type_name: &str, variant_name: &str, payload: Vec<Value>) -> Valu
     })
 }
 
-/// A sum type: exactly one of its variants.
+/// A sum type as an answer writes it: exactly one of its variants, each
+/// the object.
 pub fn sum(variants: Vec<Value>) -> Value {
     json!({ "oneOf": variants })
+}
+
+/// A sum type as a request may send it: what [`crate::decode`] reads.
+/// For a choice whose options all carry no data that is the option's
+/// name, written first because it is the common form (what a form, a
+/// person and a model write), and then the object for each option, which
+/// is still read. A choice with any option that carries data has the one
+/// form, the object, so its description is [`sum`]'s.
+///
+/// An answer writes the object alone ([`sum`]), so the two descriptions
+/// of a plain choice differ. `schema_and_decoder` holds each to the
+/// decoder and the encoder.
+pub fn sum_sent(variants: Vec<Value>) -> Value {
+    let answered = sum(variants);
+    let Some(names) = plain_choice_names(&answered) else { return answered };
+    let name = json!({ "type": "string", "enum": names });
+    let Value::Object(mut answered) = answered else { unreachable!("`sum` writes an object") };
+    let Some(Value::Array(objects)) = answered.remove("oneOf") else { unreachable!("`sum` writes `oneOf`") };
+    json!({ "oneOf": std::iter::once(name).chain(objects).collect::<Vec<_>>() })
 }
 
 /// The option names of a plain choice, in order, when `schema` is a

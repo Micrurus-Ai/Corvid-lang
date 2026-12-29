@@ -26,7 +26,7 @@ use super::joining::join_tx;
 use super::{sqlite_error, validate_value, ApprovalQueueRecord, ApprovalQueueRuntime};
 use crate::errors::RuntimeError;
 use crate::tracing::now_ms;
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension};
 
 pub(super) const TABLE: &str = "create table if not exists approval_requests_running (
     tenant_id text not null,
@@ -71,7 +71,7 @@ impl ApprovalQueueRuntime {
         validate_value("tenant id", tenant_id)?;
         let now = now_ms();
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         // A run that holds the request is waited for first, even when the
         // approval it reached already waits: until that run is answered,
         // its request is not held with its record, and a request that

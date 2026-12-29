@@ -175,6 +175,17 @@ fn every_native_runtime_tool_is_covered() {
     for name in ["io_read_text", "io_write_text", "io_list_dir", "io_read_image"] {
         assert!(corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is a native runtime tool");
     }
+    // std:json's reads have their own test
+    // (`corvid-cli/tests/untyped_json_reads_alike_on_both_engines.rs`),
+    // which also holds that neither engine records them.
+    for name in ["json_parse", "json_get_int", "json_get_float", "json_get_string", "json_get_bool", "json_get_object", "json_get_array"] {
+        assert!(corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is a native runtime tool");
+    }
+    // So does std:json's builder
+    // (`corvid-cli/tests/untyped_json_builds_alike_on_both_engines.rs`).
+    for name in ["json_object_new", "json_object_set_int", "json_object_set_float", "json_object_set_string", "json_object_set_bool", "json_object_finish"] {
+        assert!(corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is a native runtime tool");
+    }
     for name in ["rag_search", "charge"] {
         assert!(!corvid_runtime::runtime::is_native_runtime_tool(name), "`{name}` is not a native runtime tool");
     }

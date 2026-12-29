@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::route_runner_exports::{answer_refused_envelope, bad_request, now_ms, stop};
-use crate::answered_calls::{Admitted, AnsweredCalls, KeptAnswer, KeptCall, REPLAYED_HEADER};
+use crate::answered_calls::{Admitted, AnsweredCalls, KeptAnswer, KeptCall, StoreProblem, REPLAYED_HEADER};
 
 /// The start of the line on standard error that names the call whose
 /// answer the server keeps for its retries, as JSON ([`KeptCall`]).
@@ -39,8 +39,10 @@ const DELIVERY_HEADERS: [&str; 4] = ["x-corvid-request-id", "connection", "conte
 /// runners the directory it made for this run, where its sign-ins are
 /// kept, and removes it when it stops: answers kept there last as long as
 /// the server runs, as `corvid serve` keeps them in memory.
-fn store(kept_ms: u64) -> Result<AnsweredCalls, String> {
-    let data_dir = crate::data_dir::from_environment()?.ok_or("CORVID_SERVE_DATA_DIR is not set")?;
+fn store(kept_ms: u64) -> Result<AnsweredCalls, StoreProblem> {
+    let data_dir = crate::data_dir::from_environment()
+        .and_then(|dir| dir.ok_or_else(|| "CORVID_SERVE_DATA_DIR is not set".to_string()))
+        .map_err(StoreProblem::Failed)?;
     AnsweredCalls::open(Some(&data_dir.join("answered_calls.sqlite")), kept_ms)
 }
 
@@ -51,13 +53,14 @@ fn store(kept_ms: u64) -> Result<AnsweredCalls, String> {
 pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw_key: &str, content_type: &str, body: &[u8]) {
     let Some(kept_ms) = kept_ms else { bad_request(corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.0, corvid_public_json::action_input_refusals::RETRIES_NOT_DECLARED.1) };
     let admitted = store(kept_ms)
-        .map_err(crate::answered_calls::RetryRefusal::StoreFailed)
+        .map_err(crate::answered_calls::RetryRefusal::from)
         .and_then(|calls| calls.admit(actor, action, raw_key.as_bytes(), content_type, body, now_ms()));
     match admitted {
         Ok(Admitted::First(call)) => eprintln!("{KEEP_LINE}{}", serde_json::to_string(&call).unwrap_or_default()),
         Ok(Admitted::Answered(kept)) => replay(kept),
-        // A store that failed answers 500, which is not a refusal and is
-        // recorded as none.
+        // A store that failed answers 500, and one busy for the whole wait
+        // 503 with the call not run: neither is a refusal, and neither is
+        // recorded as one.
         Err(refusal) => answer_refused_envelope(refusal.status(), refusal.body()),
     }
 }

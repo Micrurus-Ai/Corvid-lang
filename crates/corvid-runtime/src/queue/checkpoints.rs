@@ -140,8 +140,7 @@ impl DurableQueueRuntime {
             ));
         }
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        let tx = crate::sqlite_writes::begin(&mut conn)
             .map_err(|err| {
                 RuntimeError::Other(format!("failed to start checkpoint transaction: {err}"))
             })?;
@@ -232,7 +231,7 @@ impl DurableQueueRuntime {
 
     pub fn resume_state(&self, job_id: &str) -> Result<JobResumeState, RuntimeError> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(|err| {
+        let tx = crate::sqlite_writes::begin_reading(&mut conn).map_err(|err| {
             RuntimeError::Other(format!("failed to start resume snapshot: {err}"))
         })?;
         let job = Self::read_job(&tx, job_id)?

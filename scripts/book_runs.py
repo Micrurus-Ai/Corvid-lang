@@ -157,8 +157,9 @@ def prepare_example(cli, root, body, chapter, env):
 
 
 def entry_arguments(body):
-    """What `main` is run with: `example` for its one piece of text."""
-    return ["example"] if re.search(r"agent main\(\w+: String\)", body) else []
+    """What `main` is run with: `example` for its one piece of text,
+    with a rule on it or not."""
+    return ["example"] if re.search(r"agent main\(\w+: String(?: where [^\n]*)?\) ->", body) else []
 
 
 def warnings_in(output):

@@ -302,6 +302,12 @@ impl corvid_public_json::ValueReader for Shown<'_> {
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
         corvid_public_json::ValueReader::tensor(&mut self.0, value)
     }
+    fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
+        corvid_public_json::ValueReader::db_handle(&mut self.0, value)
+    }
+    fn json_builder(&mut self, value: &Slot) -> Result<J, String> {
+        corvid_public_json::ValueReader::json_builder(&mut self.0, value)
+    }
 }
 
 /// [`native_value_from_json_checked`] keeping the decoder's whole error,
@@ -567,6 +573,15 @@ pub unsafe extern "C" fn corvid_runtime_call(
             .collect()
     };
     let values = parse(args);
+    let state = crate::ffi_bridge::bridge();
+    let runtime = state.corvid_runtime();
+    // std:json's reads are pure: answered here by the functions the
+    // interpreter's own tools call, with nothing recorded, as the
+    // interpreter records nothing for them (`crate::json::dispatch_read`).
+    if let Some(answer) = crate::json::dispatch_read(&name, &values) {
+        let answer = answer.unwrap_or_else(|fault| panic!("internal compiler error: native code called `{name}` wrongly: {fault}"));
+        return unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload) };
+    }
     // A tool that takes a secret gets the revealed form; every record of
     // the call holds `values`, as on the interpreter.
     let revealed_texts = revealed;
@@ -579,8 +594,6 @@ pub unsafe extern "C" fn corvid_runtime_call(
             unsafe { (*revealed_texts.add(index)).wipe_if_sole_owner() };
         }
     }
-    let state = crate::ffi_bridge::bridge();
-    let runtime = state.corvid_runtime();
     let call_name = name.clone();
     let call_runtime = runtime.clone();
     // Within the deadline of any `try ... timeout` around the call.
@@ -930,8 +943,10 @@ impl ValueBuilder for NativeValues<'_> {
         let shape = Shape::Variant(sum.id, index as u32);
         self.allocate(&shape, variant_payload_bytes(fields.len()), 0, &bits)
     }
-    fn json(&mut self, _json: &J) -> Slot {
-        panic!("internal compiler error: a native decode plan targets `JsonValue`, which has no native form")
+    /// A `JsonValue`: an object holding the JSON found here, as the
+    /// interpreter holds it (`json_value_object`).
+    fn json(&mut self, json: &J) -> Slot {
+        Slot::reference(super::json_value_object::new_json_value_object(std::sync::Arc::new(json.clone())))
     }
     /// B06 — every text-scalar type is a native String holding its
     /// canonical text.
@@ -1161,6 +1176,22 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
     fn bool(&mut self, value: &Slot) -> Result<bool, String> {
         Ok(value.bits & 0xff != 0)
     }
+    /// A database handle, in the form the interpreter prints it in. Only
+    /// a run's printed result reaches here: every other place a handle
+    /// could be written to JSON is refused when the program is built
+    /// (`native_printed_result_type` in `corvid-codegen-cl`).
+    fn db_handle(&mut self, value: &Slot) -> Result<J, String> {
+        // SAFETY: a native DbHandle slot holds a live handle object.
+        Ok(unsafe { super::db_handle_object::db_handle_of(value.bits as *const c_void) }.recorded())
+    }
+    /// A JSON builder, as the fields it holds now, the form the
+    /// interpreter writes. Only a run's printed and recorded result
+    /// reaches here: every other place a builder could be written to JSON
+    /// is refused when the program is built (`native_printed_result_type`).
+    fn json_builder(&mut self, value: &Slot) -> Result<J, String> {
+        // SAFETY: a native JsonBuilder slot holds a live builder object.
+        Ok(crate::json::builder_fields(unsafe { super::json_builder_object::json_builder_of(value.bits as *const c_void) }))
+    }
     /// The tensor a native tensor object holds (NL-1).
     fn tensor(&mut self, value: &Slot) -> Result<corvid_models::TensorValue, String> {
         // SAFETY: a native Tensor slot holds a live tensor object.
@@ -1257,8 +1288,13 @@ impl corvid_public_json::ValueReader for NativeValues<'_> {
         // number's bits, as the allocator's `GroundedNumber` type says.
         Ok((Slot::scalar(unsafe { (pointer as *const i64).read() }), sources))
     }
-    fn json(&mut self, _value: &Slot) -> Result<J, String> {
-        Err("`JsonValue` has no native form".into())
+    /// A `JsonValue` is written as the JSON it holds, its public form.
+    fn json(&mut self, value: &Slot) -> Result<J, String> {
+        if value.bits == 0 {
+            return Err("a `JsonValue` that was never made (a null value)".into());
+        }
+        // SAFETY: a native JsonValue slot holds a live JsonValue object.
+        Ok((**unsafe { super::json_value_object::json_value_of(value.bits as *const std::ffi::c_void) }).clone())
     }
     /// B06 — a native text-scalar slot holds its canonical text, read
     /// back with the parser the JSON form uses.

@@ -30,7 +30,7 @@ pub(crate) fn late_refusal(error: &anyhow::Error) -> Option<&CodegenError> {
     error
         .chain()
         .find_map(|cause| cause.downcast_ref::<CodegenError>())
-        .filter(|refusal| matches!(refusal.kind, CodegenErrorKind::NotSupported(_) | CodegenErrorKind::Cranelift(_)))
+        .filter(|refusal| matches!(refusal.kind, CodegenErrorKind::NotSupported(_) | CodegenErrorKind::Cranelift(_) | CodegenErrorKind::Internal(_)))
 }
 
 /// The refusal in words, with its line when the place is known. A span

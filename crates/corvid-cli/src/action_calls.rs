@@ -347,7 +347,7 @@ fn text_input(
         let value = match urlencoded_value(given, name, ty, types_by_id) {
             Ok(value) => value,
             Err(why) => {
-                refusals.add(crate::request_text::field_refused(given, sent, name, ty, why, None));
+                refusals.add(crate::request_text::field_refused(given, sent, name, ty, types_by_id, why.in_a_place_held_to(rule.as_ref()), None));
                 continue;
             }
         };

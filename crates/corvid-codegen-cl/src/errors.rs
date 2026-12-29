@@ -34,6 +34,12 @@ impl CodegenError {
         }
     }
 
+    /// A fault in what the compiler handed code generation. `message`
+    /// says what was found.
+    pub fn internal(message: impl Into<String>, span: Span) -> Self {
+        Self { kind: CodegenErrorKind::Internal(message.into()), span }
+    }
+
     pub fn link(message: impl Into<String>) -> Self {
         Self {
             kind: CodegenErrorKind::Link(message.into()),
@@ -63,6 +69,11 @@ pub enum CodegenErrorKind {
     /// failure, ISA miscompile). Should be rare; report and file a bug.
     Cranelift(String),
 
+    /// Code generation found a fault in what the compiler handed it, not
+    /// in the program: a bug in Corvid, refused before a wrong binary is
+    /// built.
+    Internal(String),
+
     /// System linker invocation failed.
     Link(String),
 
@@ -76,6 +87,7 @@ impl fmt::Display for CodegenErrorKind {
             Self::NotSupported(msg) => write!(f, "native codegen does not yet support: {msg}"),
             Self::NoEntryAgent(msg) => write!(f, "{msg}"),
             Self::Cranelift(msg) => write!(f, "cranelift error: {msg}"),
+            Self::Internal(msg) => write!(f, "internal compiler error: {msg}"),
             Self::Link(msg) => write!(f, "linker error: {msg}"),
             Self::Io(msg) => write!(f, "io error: {msg}"),
         }

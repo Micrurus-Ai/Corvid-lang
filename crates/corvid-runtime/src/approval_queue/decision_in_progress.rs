@@ -17,7 +17,7 @@ use super::{sqlite_error, validate_value, ApprovalQueueRecord, ApprovalQueueRunt
 use crate::approval_authorization::{ApprovalActorContext, ApprovalTransitionKind};
 use crate::approval_decider::ApprovalDecider;
 use crate::errors::RuntimeError;
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension};
 
 pub(super) const TABLE: &str = "create table if not exists approval_decisions_in_progress (
     approval_id text primary key,
@@ -60,7 +60,7 @@ impl ApprovalQueueRuntime {
         validate_value("approval id", id)?;
         validate_value("tenant id", tenant_id)?;
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         let status: Option<String> = tx
             .query_row("select status from approval_queue where id = ?1 and tenant_id = ?2", params![id, tenant_id], |row| row.get(0))
             .optional()
@@ -99,7 +99,7 @@ impl ApprovalQueueRuntime {
     /// The decision in progress on approval `id`, if there is one.
     pub fn decision_in_progress(&self, id: &str) -> Result<Option<DecisionInProgress>, RuntimeError> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin_reading(&mut conn).map_err(sqlite_error)?;
         in_progress_tx(&tx, id)
     }
 

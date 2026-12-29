@@ -188,6 +188,7 @@ pub mod parallel_group;
 pub mod run_progress;
 pub mod run_receipts;
 pub mod sqlite_schema;
+pub mod sqlite_writes;
 pub mod streamed_result;
 pub mod kept_answer;
 pub mod agent_frames;

@@ -589,30 +589,15 @@ pub(crate) fn build_message_segments(
 
     // The images go on the last user message, by the rule native code
     // attaches them by.
-    let mut attached = MessageSegments { system: Vec::new(), history: Vec::new(), turn };
-    attached.attach_images(images);
-    let mut turn = attached.turn;
+    let mut segments = MessageSegments { system, history, turn };
+    segments.attach_images(images);
 
-    // The escalation path appends continuation text to `rendered`;
-    // the canonical-prefix rule turns the suffix into a final user
-    // message (46b) — applies to the history form too.
+    // The escalation path appends continuation text to `rendered`; what
+    // it adds to the prompt's own text is one more user message, by the
+    // rule native code continues a conversation by
+    // (`MessageSegments::continued`). It applies to the history form too.
     let canonical = render_prompt(prompt, args, types).map_err(render_error)?;
-    if let Some(suffix) = rendered.strip_prefix(&canonical) {
-        let suffix = suffix.trim();
-        if !suffix.is_empty() {
-            turn.push(LlmMessage {
-                images: Vec::new(),
-                role: "user".to_string(),
-                content: suffix.to_string(),
-            });
-        }
-    }
-
-    Ok(MessageSegments {
-        system,
-        history,
-        turn,
-    })
+    Ok(segments.continued(&canonical, rendered))
 }
 
 /// How many images a prompt's arguments send: what an estimate before the
@@ -644,7 +629,7 @@ fn render_template(template: &str, prompt: &IrPrompt, args: &[Value], types: &Ty
                     return Err(format!("prompt `{}` was given too few arguments", prompt.name));
                 };
                 if is_prompt_image(value) {
-                    out.push_str("[image]");
+                    out.push_str(corvid_ast::prompt_template::IMAGE_IN_TEXT);
                 } else {
                     let text = to_model_text(value, &param.ty, types)
                         .map_err(|e| format!("prompt argument `{}`: {e}", param.name))?;
