@@ -317,6 +317,8 @@ pub fn typeinfo_data_for_refcounted_payload(
         Type::DbHandle => Some(runtime.db_handle_typeinfo),
         // std:json in a built program — a JSON value is the runtime's object.
         Type::JsonValue => Some(runtime.json_value_typeinfo),
+        // std:json in a built program — a builder is the runtime's object.
+        Type::JsonBuilder => Some(runtime.json_builder_typeinfo),
         // Native streamed prompts NS-2 — a stream is the runtime's own object.
         Type::Stream(_) if crate::native_stream_type(ty) => Some(runtime.stream_typeinfo),
         Type::Function { .. } if crate::native_function_type(ty, crate::NativeTypeQuestion::Lowering) => Some(runtime.callback_typeinfo),

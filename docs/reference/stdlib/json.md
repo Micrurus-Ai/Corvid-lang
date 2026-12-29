@@ -433,14 +433,12 @@ gates the URL through `[http] allow`. End-to-end through
   are field-level only (`json_get_int(value, "field")`). Nested
   access requires `json_get_object` + chained `json_get_*`. A
   query-language layer is post-v1.0.
-- **The builder in native code.** `JsonValue` and its reads
-  (`json_parse`, `json_get_*`) build into a native program and give
-  the interpreter's answers. The builder (`json_object_new`,
-  `json_object_set_*`, `json_object_finish`) still runs on the
-  interpreter only, and `corvid build` refuses it by name; a record's
-  `to_json()` writes the same JSON and builds. A run whose result is a
-  `JsonValue` is refused by `corvid build` too, as is a prompt or a
-  tool of the program's own that sends or reads one.
+- **A `JsonValue` in a prompt or a program's own tool, in native
+  code.** `JsonValue`, its reads and the builder build into a native
+  program and give the interpreter's answers, and a run whose result
+  is a `JsonValue` or a `JsonBuilder` prints alike on both engines.
+  A prompt or a tool of the program's own that sends or reads a
+  `JsonValue` is still refused by `corvid build`, by name.
 
 ## Related references
 

@@ -197,14 +197,6 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
             ),
-            Self::StandardToolNotNative { name, module: "json" } if name.starts_with("json_object_") => write!(
-                f,
-                "program calls `{name}` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds"
-            ),
-            Self::StandardToolNotNative { name, module: "json" } => write!(
-                f,
-                "program calls `{name}` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively"
-            ),
             Self::StandardToolNotNative { name, module } => {
                 // What a built program can do instead, where there is a
                 // native way to the same end.
