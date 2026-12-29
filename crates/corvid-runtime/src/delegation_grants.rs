@@ -91,9 +91,14 @@ pub fn create(
     now_ms: u64,
 ) -> (Answer, Done) {
     let refused = |status, error, detail: &str| (Answer::refused(status, error, detail), Done::default());
-    let Ok(request) = serde_json::from_slice::<Value>(body) else {
+    let Ok((request, repeated)) = corvid_public_json::repeated_keys::read_noting_repeats(body) else {
         return refused(400, "invalid_json", "the body is not JSON");
     };
+    // A grant that says two things is not made: what the person read when
+    // they agreed may be the other one.
+    if let Some(twice) = corvid_public_json::action_input_refusals::keys_given_twice(&repeated, corvid_public_json::refused_input::Sent::Body) {
+        return (Answer::json(400, twice.to_json()), Done::default());
+    }
     let label = request["label"].as_str().unwrap_or_default().trim().to_string();
     if label.is_empty() || label.chars().count() > LABEL_MAX_CHARS {
         return refused(400, "invalid_label", "`label` names the assistant, in 1 to 80 characters");

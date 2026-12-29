@@ -123,8 +123,9 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
             Err(refused) => return refused,
         },
     };
-    let Ok(request) = serde_json::from_slice::<Json_>(body) else {
-        return rpc_error(Json_::Null, answers::PARSE_ERROR, "the request is not JSON");
+    let answers::Asked { request, repeated_arguments } = match answers::read_request(body) {
+        Ok(asked) => asked,
+        Err(refused) => return Json(refused).into_response(),
     };
     let id = request.get("id").cloned();
     let method = request["method"].as_str().unwrap_or_default();
@@ -160,6 +161,9 @@ async fn handle(state: &Arc<ServeState>, offered: &[Offered], headers: &axum::ht
                 return Json(answers::unknown_tool(id, name)).into_response();
             };
             let arguments = request["params"].get("arguments").cloned().unwrap_or_else(|| json!({}));
+            if let Some(refused) = answers::arguments_given_twice(&repeated_arguments, tool.endpoint.whole_input.is_some()) {
+                return rpc_result(id, refused);
+            }
             // What the assistant says about its call, from the call's
             // `_meta`, never its arguments: kept on the person's record and
             // in the trace as its words, and decided by nowhere.

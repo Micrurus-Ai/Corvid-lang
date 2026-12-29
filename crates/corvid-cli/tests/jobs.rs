@@ -79,6 +79,22 @@ fn jobs_enqueue_and_run_one_persist_state() {
     );
 }
 
+/// A payload typed at the terminal that gives a key two values is refused
+/// by the key, and nothing is stored: the job would have run with the last.
+#[test]
+fn a_payload_that_gives_a_key_twice_is_not_enqueued() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let state = dir.path().join("jobs.sqlite");
+    let enqueue = Command::new(corvid_bin())
+        .args(["jobs", "enqueue", "--state", state.to_str().unwrap(), "--task", "digest", "--payload", r#"{"to":{"team":"eng","team":"all"}}"#])
+        .output()
+        .expect("run jobs enqueue");
+    let stderr = String::from_utf8_lossy(&enqueue.stderr);
+    assert_eq!(enqueue.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("the jobs payload gives a key more than one value: `to.team`: Give one value here."), "{stderr}");
+    assert!(!state.exists(), "nothing is stored");
+}
+
 #[test]
 fn jobs_delay_persists_and_skips_until_ready() {
     let dir = tempfile::tempdir().expect("tempdir");

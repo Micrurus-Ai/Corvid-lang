@@ -1358,6 +1358,14 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     // Read keeping each number's text, so a refused number is answered as
     // it was sent, as `corvid serve` answers it.
     let sent = corvid_public_json::sent_json::SentJson::read(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    // A body that gives a key two values is refused before it is read, as
+    // `corvid serve` refuses it. Not a verified delivery's: its provider
+    // writes it, and signed every byte.
+    if entry.verified.is_none() {
+        if let Some(refused) = corvid_public_json::action_input_refusals::keys_given_twice(sent.repeated_keys(), Sent::Body) {
+            answer_refused_input(&refused);
+        }
+    }
     let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
         // A provider defines a webhook's body and adds fields to it without
         // notice: its declared fields are read and the rest skipped, as

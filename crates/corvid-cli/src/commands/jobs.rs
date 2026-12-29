@@ -24,6 +24,18 @@ use crate::format::{
     print_schedule_summary, print_stall_check, print_stall_policy,
 };
 
+/// A job's `payload` as it was typed. One that gives a key two values is
+/// refused, as a request's body is: the job would run with the last, and
+/// its first may be what was meant.
+fn payload_json(payload: &str, named: &str) -> Result<serde_json::Value> {
+    use corvid_public_json::{action_input_refusals::keys_given_twice, refused_input::Sent, repeated_keys::read_noting_repeats};
+    let (json, repeated) = read_noting_repeats(payload.as_bytes()).with_context(|| format!("{named} must be valid JSON"))?;
+    match keys_given_twice(&repeated, Sent::ActionJson) {
+        Some(twice) => anyhow::bail!("the {named} gives a key more than one value: {}", twice.detail()),
+        None => Ok(json),
+    }
+}
+
 pub(crate) fn cmd_jobs_enqueue(
     state: &Path,
     task: &str,
@@ -39,7 +51,7 @@ pub(crate) fn cmd_jobs_enqueue(
 ) -> Result<u8> {
     // The flag, else the agent's declared `@retry`, else no retries.
     let mut declared_retries = None;
-    let payload_json: serde_json::Value = serde_json::from_str(payload).context("jobs payload must be valid JSON")?;
+    let payload_json = payload_json(payload, "jobs payload")?;
     // With the program, a task that names an action is checked against
     // the action's input now, so a bad job is refused before it is stored
     // rather than failing on a worker later (B10-4b).
@@ -824,7 +836,7 @@ pub(crate) fn cmd_jobs_schedule_add(
             .with_context(|| format!("failed to create jobs state dir `{}`", parent.display()))?;
     }
     let queue = DurableQueueRuntime::open(state)?;
-    let payload = serde_json::from_str(payload).context("schedule payload must be valid JSON")?;
+    let payload = payload_json(payload, "schedule payload")?;
     let now = corvid_runtime::tracing::now_ms();
     let schedule = queue.upsert_schedule(QueueScheduleManifest {
         id: id.to_string(),

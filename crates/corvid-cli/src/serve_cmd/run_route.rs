@@ -264,6 +264,14 @@ async fn answer_in_run(
                 Ok(sent) => sent,
                 Err(e) => return bad_request("invalid_json", &e.to_string()),
             };
+            // A body that gives a key two values is refused before it is
+            // read. Not a verified delivery's: its provider writes it, and
+            // signed every byte, so no one between read another value.
+            if meta.webhook.is_none() {
+                if let Some(refused) = corvid_public_json::action_input_refusals::keys_given_twice(sent.repeated_keys(), Sent::Body) {
+                    return super::plain_answers::json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text());
+                }
+            }
             // Route bodies follow the published contract, which declares
             // `additionalProperties: false`, so undeclared keys are refused.
             // A verified route's body is the provider's payload, which the

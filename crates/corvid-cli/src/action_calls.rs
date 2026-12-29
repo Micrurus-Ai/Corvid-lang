@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use corvid_driver::Value;
 use corvid_ir::{IrRoutePolicy, IrType};
+use corvid_public_json::action_input_refusals::keys_given_twice;
 use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules};
 use corvid_resolve::DefId;
 use corvid_types::action_input::{is_caller, whole_input_type, ACTIONS_PATH};
@@ -156,8 +157,24 @@ impl JsonInputRefused {
     }
 }
 
+/// The action's inputs from JSON text a caller sent, or its refusal:
+/// what `POST /actions/<name>` and `corvid act --json` read. Text that
+/// gives a key two values is refused before anything else in it is read.
+/// The text of each number is in reach, so a refused one is told as sent.
+pub(crate) fn sent_json_input_or_refusal(
+    endpoint: &ActionEndpoint,
+    sent: &corvid_public_json::sent_json::SentJson,
+    types_by_id: &HashMap<DefId, &IrType>,
+    rules: Rules<'_>,
+) -> Result<Vec<Value>, JsonInputRefused> {
+    if let Some(refused) = keys_given_twice(sent.repeated_keys(), json_input_sent(endpoint)) {
+        return Err(JsonInputRefused::Values(refused));
+    }
+    sent.reading(|json| json_input_or_refusal(endpoint, json, types_by_id, rules))
+}
+
 /// [`decode_json_input`], with the refusal still a refused input.
-pub(crate) fn json_input_or_refusal(
+fn json_input_or_refusal(
     endpoint: &ActionEndpoint,
     json: &serde_json::Value,
     types_by_id: &HashMap<DefId, &IrType>,

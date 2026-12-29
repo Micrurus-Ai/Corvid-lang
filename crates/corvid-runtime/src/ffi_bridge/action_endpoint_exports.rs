@@ -42,7 +42,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::route_runner_exports::{
-    answer_envelope, answer_policy_refusal, answer_refused, answer_refused_envelope, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
+    answer_envelope, answer_policy_refusal, answer_refused, answer_refused_envelope, answer_refused_input, authorization_trace, authorize, bad_request, form_pairs, now_ms, print_answer, request,
     session_store, stop, field_json, text_record_leaving_rules, text_refused, text_value, Credentials, PolicyEntry, QueryField, RouteTable,
 };
 use crate::activity::{ActivityRequest, ActivityStore, Execution, RequestedBy};
@@ -302,6 +302,13 @@ fn call_head(line: &str) -> Result<CallHead, String> {
     serde_json::from_str(line).map_err(|error| format!("the call's headers do not read: {error}"))
 }
 
+impl ActionEntry {
+    /// Whether one record is the action's whole input.
+    pub(super) fn takes_one_record(&self) -> bool {
+        self.whole
+    }
+}
+
 impl ActionCall {
     fn with_body(head: CallHead, body: Vec<u8>) -> Self {
         let media_type = head.content_type.as_deref().and_then(|value| value.split(';').next()).unwrap_or("").trim().to_ascii_lowercase();
@@ -382,6 +389,10 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
             } else {
                 SentJson::read(&call.body).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()))
             };
+            let sent_as = if entry.whole { Sent::ActionJson } else { Sent::ActionParameter };
+            if let Some(refused) = refusals::keys_given_twice(sent.repeated_keys(), sent_as) {
+                answer_refused_input(&refused);
+            }
             if !entry.whole {
                 let Some(object) = sent.json().as_object() else { answer_refused(&refusals::input_not_an_object().to_json()) };
                 if let Some(unknown) = object.keys().find(|key| !entry.params.iter().any(|param| param.name == **key)) {
