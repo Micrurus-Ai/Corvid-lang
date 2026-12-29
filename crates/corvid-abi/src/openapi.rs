@@ -1449,23 +1449,23 @@ server people:
     }
 
     const TRIPS: &str = "\
-choice Season:
+public choice Season:
     Spring
     Summer
 
-choice Leg:
+public choice Leg:
     Rest
     Ride(far: Int)
 
-type Trip:
+public type Trip:
     season: Season
     legs: List<Leg>
 
-type Stop:
+public type Stop:
     name: String
     leg: Leg
 
-type Booked:
+public type Booked:
     trip: Trip
     stop: Stop
 
@@ -1514,7 +1514,9 @@ server trips:
         // it and the record holding only it are described once.
         assert_eq!(schemas["Trip.request"]["properties"]["legs"], schemas["Trip"]["properties"]["legs"]);
         let named: Vec<&str> = schemas.as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(named, ["Booked", "Leg", "Season", "Season.request", "Stop", "Trip", "Trip.request"], "{schemas:#}");
+        // `Booked` holds a `Trip`, so it has a request form too, though no
+        // request here sends one: the split follows what a type holds.
+        assert_eq!(named, ["Booked", "Booked.request", "Leg", "Season", "Season.request", "Stop", "Trip", "Trip.request"], "{schemas:#}");
 
         let body = |path: &str| openapi["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"].clone();
         let answer = |path: &str, method: &str| openapi["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"].clone();

@@ -155,7 +155,8 @@ program. HTTP request bodies and JSON replies, `T.from_json` and
 | `Map<String, V>` | object |
 | `Map<K, V>` with another key type | array of `[key, value]` pairs |
 | `Result<T, E>` | `{"tag": "ok", "ok": T}` or `{"tag": "err", "err": E}`; `tag` is optional on input but must agree with the key present |
-| sum type | `{"tag": "variant", "type": "<Type>", "variant": "<Variant>", "fields": [...]}` with payload fields in declaration order; on input only `variant` and, for a payload, `fields` are required |
+| a choice whose options all carry no data | on input, the option's name as a string, `"Planned"`; the object in the next row is also read. On output, that object, with `"fields": []`. The published schema of a request gives the name first and the object after it, under `<Type>.request`; the schema of a reply is the object, under `<Type>` |
+| a choice with an option that carries data | `{"tag": "variant", "type": "<Type>", "variant": "<Variant>", "fields": [...]}` with payload fields in declaration order; on input only `variant` and, for a payload, `fields` are required. It is never its name alone |
 | `Grounded<T>` | `{"value": T, "sources": [...]}` on output only |
 | `JsonValue` | the JSON value itself |
 | `Decimal`, `Duration`, `Instant`, `TimeZone`, `ZonedTime`, `Currency`, `Locale` | a string in the type's exact text: `"19.90"`, `"PT1H30M"`, `"2026-07-11T08:30:00Z"`, `"Europe/Berlin"`, `"2026-03-29T03:30:00+02:00[Europe/Berlin]"`, `"EUR"`, `"de-DE"`. A JSON number for a `Decimal` is refused, because it could lose digits |
