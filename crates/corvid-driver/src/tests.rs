@@ -1991,8 +1991,8 @@ agent load(id: String) -> String:
     fn native_ability_names_the_standard_module_a_build_cannot_run() {
         let cases = [
             (
-                "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"notes\", \"today.txt\")\n",
-                "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
+                "import \"std:cache\" use cache_get\n\nagent main() -> String:\n    return match cache_get(\"notes\", \"today\"):\n        Ok(found) -> \"looked\"\n        Err(reason) -> reason\n",
+                "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
             (
                 "import \"std:db\" use db_open, db_query_rows\n\nagent main() -> String:\n    return match db_open(\"notes.sqlite\"):\n        Ok(handle) -> match db_query_rows(handle, \"select 1\", []):\n            Ok(rows) -> \"read\"\n            Err(reason) -> reason\n        Err(reason) -> reason\n",
@@ -2033,18 +2033,18 @@ agent load(id: String) -> String:
         // The modules a build refuses today; a module that becomes native
         // leaves this list on purpose.
         refused.dedup();
-        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:path", "std:rag"]);
+        assert_eq!(refused, ["std:browser", "std:cache", "std:db", "std:json", "std:rag"]);
     }
 
     /// A standard tool's refusal is placed at its call, in its agent.
     #[test]
     fn a_standard_refusal_is_placed_at_its_call() {
-        let source = "import \"std:path\" use path_join\n\nagent main() -> String:\n    return path_join(\"a\", \"b\")\n";
+        let source = "import \"std:cache\" use cache_get\n\nagent main() -> String:\n    return match cache_get(\"a\", \"b\"):\n        Ok(found) -> \"looked\"\n        Err(reason) -> reason\n";
         let ir = compile_to_ir(source).expect("compile");
         let refusal = crate::native_ability::native_refusal(&ir, false).expect_err("a build refuses it");
         assert_eq!(
             refusal.reason.to_string(),
-            "program calls `path_join` from std:path, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
+            "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet"
         );
         assert_eq!(refusal.agent_name(&ir), Some("main"));
         assert!(refusal.span.is_some());
