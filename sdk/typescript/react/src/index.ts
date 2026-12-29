@@ -1,5 +1,5 @@
-// `@corvid-lang/react` — optional React hooks over a Corvid application
-// (slice 51n). Generic implementations specialized by the types
+// `@corvid-lang/react` — optional React hooks over a Corvid application.
+// Generic implementations specialized by the types
 // `corvid contract ts-client` generates. Build on the shipped
 // `@corvid-lang/client` transport; nothing here is per-app.
 
@@ -20,6 +20,6 @@ export {
   type PaginatedHandle,
 } from "./useCorvidPaginated.js";
 
-// Optional prototype/admin components (slice 51p).
+// Optional prototype/admin components.
 export * from "./components/index.js";
 export { useCorvidRouteStream, type RouteStreamHandle } from "./useCorvidRouteStream.js";

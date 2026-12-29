@@ -1,6 +1,6 @@
-// Grounded-answer view (slice 51p). Renders a `Grounded<T>` value — the
+// Grounded-answer view. Renders a `Grounded<T>` value — the
 // answer plus its provenance sources — matching the shape the TS
-// generator emits for a grounded output (slice 51l):
+// generator emits for a grounded output:
 //   { value: T; sources: Array<{ kind: string; name: string }> }.
 
 import { type ReactNode } from "react";
