@@ -1,6 +1,6 @@
 # A built program builds JSON, and prints a JSON value
 
-Status: built 2026-12-29 (builder and printing). Readiness 764, which widens [a built program reads untyped JSON](a-built-program-reads-untyped-json.md).
+Status: built 2026-12-29 (builder, printing and prompts). Readiness 764, which widens [a built program reads untyped JSON](a-built-program-reads-untyped-json.md).
 
 ## What is wrong
 
@@ -32,9 +32,13 @@ A `JsonBuilder` in native code is built the way a `JsonValue` and a `DbHandle` a
 
 The interpreter's own `Display` and `value_to_json` in `corvid-vm` still write these forms themselves. A test runs one program on both engines and compares the printed text and the recorded result, so the two stay alike. Moving `corvid-vm` onto the shared functions is a one-line change in each place, in the other session's area. It is offered to that session.
 
+## Prompts
+
+A prompt's answer and arguments cross in the public JSON form, through the embedded plan. A `JsonValue`'s form is the JSON itself, which the codec already reads and writes. So a prompt that takes or answers a `JsonValue`, alone or inside a record, is accepted by two rules of its own, `native_prompt_reply_type` and `native_prompt_argument_type`. Both codegen and the driver's tier check use them. No other place a value crosses (a route's answer, a job's input, a table row) is widened by this change. Each of those needs its own proof on both engines.
+
 ## Still refused, by name
 
-- **A prompt, or a tool of the program's own, that sends or reads a `JsonValue`.** These are refused by name (`PromptTypeNotNative`, `ToolTypeNotNative`). They are the rest of readiness 764.
+- **A tool of the program's own (`--with-tools-lib`) that sends or reads a `JsonValue`.** It is refused by name (`ToolTypeNotNative`). Proving it on both engines needs a `JsonValue` tool in the shared test tools library. That is the rest of readiness 764.
 
 ## Alternatives considered
 

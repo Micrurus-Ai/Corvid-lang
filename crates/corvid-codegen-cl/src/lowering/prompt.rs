@@ -389,7 +389,7 @@ pub(super) fn lower_prompt_call(
             Type::Grounded(inner) => inner.as_ref(),
             other => other,
         };
-        if !super::public_json::native_json_encodable_type(shown, &types) {
+        if !super::public_json::native_prompt_argument_type(shown, &types) {
             return Err(CodegenError::not_supported(
                 format!(
                     "prompt `{callee_name}` takes a `{}`, which has no native JSON form; use the interpreter tier",
@@ -572,7 +572,7 @@ pub(super) fn lower_prompt_call(
     // The type the model is asked for: the stream itself, or the value a
     // grounded reply holds.
     let return_ty_shown = if streams { return_ty } else { bridge_return_ty };
-    if !super::public_json::native_public_json_type(reply_ty, &types) {
+    if !super::public_json::native_prompt_reply_type(reply_ty, &types) {
         return Err(CodegenError::not_supported(
             format!(
                 "prompt `{callee_name}` returns `{}`, which has no native JSON form; use the interpreter tier",

@@ -5,7 +5,7 @@ Readiness 764, slice 1. It widens 382, which let a built program read untyped JS
 - a run whose result was a `JsonValue` or a `JsonBuilder`, alone or inside another value;
 - by name, a prompt or a tool of the program's own that sends or reads a `JsonValue`.
 
-This slice builds the first two. The design is in `docs/proposals/a-built-program-builds-json.md`.
+This slice builds the first two, and the prompt half of the third. The design is in `docs/proposals/a-built-program-builds-json.md`.
 
 ## What changed
 
@@ -23,6 +23,9 @@ This slice builds the first two. The design is in `docs/proposals/a-built-progra
 - **Driver.**
   - Every `std:json` tool now runs natively, so the two `std:json` refusal sentences could no longer be reached. I removed them, and std:json left the list of refused modules.
   - A module an earlier `corvid add mcp` wrote builds its arguments with the builder. It used to be refused with advice to regenerate it; now it builds and runs alike on both engines. Its test asserts that instead of the refusal.
+
+- **Prompts.** A prompt's answer and arguments may hold a `JsonValue`, written as the JSON itself. That rule is `native_prompt_reply_type` and `native_prompt_argument_type`, which codegen and the driver both ask. Nothing else that crosses as public JSON is widened: a route's answer, a job's input and a table row each need their own proof on both engines. The driver test that held a `JsonValue` prompt refused now holds that it builds. It also holds that a `JsonBuilder` argument, which has no JSON form, is refused by name.
+- **Still refused, by name:** a tool of the program's own (`--with-tools-lib`) with a `JsonValue`. Proving it on both engines needs a `JsonValue` tool in the shared test tools library. It stays on 764.
 
 ## What I found, and what I did
 
@@ -43,6 +46,11 @@ This slice builds the first two. The design is in `docs/proposals/a-built-progra
   - both inside a record in a `Result`.
 
   The test also checks that neither engine records a `std:json` call. Before the change, `corvid run --target native` refused each program.
+- New `crates/corvid-cli/tests/a_prompt_sends_and_reads_untyped_json_alike_on_both_engines.rs`: 1 passed. Two prompts run on both engines from recorded answers:
+  - one takes and answers a `JsonValue`;
+  - one answers a record that holds one.
+
+  A recorded answer is found only when the question matches it, so the passing answer also shows that both engines asked the same text. The test compares every trace event, including both `llm_call`s with their rendered text and arguments. Before the change, `corvid build` refused the program.
 - `a_generated_mcp_module_runs_alike_on_both_tiers`: 2 passed. An earlier module that uses the builder, rebinding it with `args = json_object_set_string(args, ...)`, now builds and answers what the interpreter answers.
 - These also passed:
   - `corvid-runtime` lib (1282);

@@ -35,6 +35,22 @@ pub fn native_json_encodable_type(target: &Type, types: &[corvid_ir::IrType]) ->
     Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: false, json_values: false }.check(target, &mut HashSet::new())
 }
 
+/// Whether a prompt's answer of type `target` can be read by native code:
+/// what [`native_public_json_type`] decodes, and a `JsonValue`, whose form
+/// is the JSON itself, as the interpreter reads a model's answer into one.
+pub fn native_prompt_reply_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
+    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
+    Decodable { types: &by_id, secrets: false, grounded: false, embeddings: false, handles: false, json_values: true }.check(target, &mut HashSet::new())
+}
+
+/// Whether a prompt's argument of type `target` can be shown to a model by
+/// native code: what [`native_json_encodable_type`] writes, and a
+/// `JsonValue`, written as the JSON it holds, as the interpreter shows it.
+pub fn native_prompt_argument_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
+    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
+    Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: false, json_values: true }.check(target, &mut HashSet::new())
+}
+
 /// Whether a run's result of type `target` can be printed by native code:
 /// what [`native_json_encodable_type`] writes, a database handle in
 /// the form the interpreter prints it in (`DbHandleInner::recorded`), and

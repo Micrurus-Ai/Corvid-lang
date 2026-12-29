@@ -8,4 +8,6 @@ A run whose result is a `JsonValue` prints `JsonValue({"a":1})`, and one whose r
 
 `std:json` is pure, so neither engine writes its calls into a run's trace.
 
-Still refused by `corvid build`, by name: a prompt, or a tool of the program's own, that sends or reads a `JsonValue`. A builder still has no JSON form for `.to_json()`, a route's answer or a tool's argument, on either engine. Call `json_object_finish` for its text.
+A prompt that takes or answers a `JsonValue`, alone or inside a record, runs alike on both engines: the model is asked the same text, with the JSON shown as it is.
+
+Still refused by `corvid build`, by name: a tool of the program's own (`--with-tools-lib`) that sends or reads a `JsonValue`. A builder still has no JSON form for `.to_json()`, a route's answer or a tool's argument, on either engine. Call `json_object_finish` for its text.

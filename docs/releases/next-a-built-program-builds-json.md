@@ -8,7 +8,7 @@ This page is the record the next release's notes copy under its own heading. It 
 
 ## Who is affected
 
-A program that builds JSON with the builder, or returns untyped JSON from its run: `corvid build` now builds it, and `corvid run` runs it as native code instead of falling back to the interpreter. `corvid build` still refuses a prompt, or a tool of the program's own, that sends or reads a `JsonValue`.
+A program that builds JSON with the builder, or returns untyped JSON from its run: `corvid build` now builds it, and `corvid run` runs it as native code instead of falling back to the interpreter. It also builds a program with a prompt that takes or answers a `JsonValue`. `corvid build` still refuses a tool of the program's own that sends or reads a `JsonValue`.
 
 ## What to do
 
