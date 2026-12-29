@@ -610,7 +610,7 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
         )),
         Type::Segment | Type::ModelOutputs(_) => Err(CodegenError::not_supported(crate::map_support::NATIVE_TENSOR_REQUIREMENTS, span)),
         _ if role == "return" && prints_as_json(ty) => {
-            if native_json_encodable_type(ty, types) {
+            if super::public_json::native_printed_result_type(ty, types) {
                 Ok(())
             } else {
                 Err(CodegenError::not_supported(
@@ -830,7 +830,7 @@ fn emit_entry_result_print(
         // prints it (`printed_result`).
         ty if prints_as_json(ty) => {
             builder.declare_value_needs_stack_map(result_val);
-            let json_str = lower_json_encode(builder, module, runtime, ty, result_val, span)?;
+            let json_str = super::public_json::lower_printed_result_encode(builder, module, runtime, ty, result_val, span)?;
             builder.declare_value_needs_stack_map(json_str);
             let print_ref = module.declare_func_in_func(runtime.print_string, builder.func);
             builder.ins().call(print_ref, &[json_str]);
