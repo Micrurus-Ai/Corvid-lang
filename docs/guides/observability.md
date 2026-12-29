@@ -104,7 +104,7 @@ A trace holds what a run was given and what it answered: arguments, a request's 
 | `corvid run`, on either engine | `target/trace` in the project, with `traces: none` too |
 | `corvid act` | `target/trace` in the project, with `traces: none` too |
 | `corvid test` and `corvid eval` | `target/trace` in the project, with `traces: none` too |
-| `corvid jobs run` and `corvid schedule run` | each job of a `@replayable` agent, in `target/trace/jobs` under the folder the worker was started in, with `traces: none` too |
+| `corvid jobs run` and `corvid schedule run` | each job of a `@replayable` agent, in `target/trace/jobs` under the folder the worker was started in, with `traces: none` too. With `[jobs] run = "native"`, any other job is recorded in the `traces:` block's `location:`; on the interpreter it is not recorded |
 | `corvid serve` and a built server | each request, in the `traces:` block's `location:`; nothing with `traces: none` |
 | a program built with `corvid build` and started on its own | in the `traces:` block's `location:`; nothing with `traces: none`, or with no `traces:` |
 | `corvid repl` and `corvid replay` | nowhere |

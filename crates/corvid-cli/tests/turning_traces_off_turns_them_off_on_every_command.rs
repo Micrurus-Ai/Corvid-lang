@@ -209,7 +209,7 @@ impl Project {
         assert!(output.status.success(), "{way:?} {asked:?}: {}", said(&output));
         if matches!(way, Way::JobInterpreted | Way::JobNative) {
             let jobs = DurableQueueRuntime::open(&self.queue()).unwrap().list().unwrap();
-            assert_eq!(jobs.iter().map(|job| job.status).collect::<Vec<_>>(), [QueueJobStatus::Succeeded], "{way:?}: {}", said(&output));
+            assert_eq!(jobs.iter().map(|job| job.status.clone()).collect::<Vec<_>>(), [QueueJobStatus::Succeeded], "{way:?}: {}", said(&output));
         }
     }
 

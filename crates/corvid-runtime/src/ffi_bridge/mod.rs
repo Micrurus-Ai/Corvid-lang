@@ -42,7 +42,6 @@
 
 use crate::abi::CorvidString;
 use crate::errors::RuntimeError;
-use std::path::PathBuf;
 
 #[macro_use]
 pub(crate) mod log_line;
