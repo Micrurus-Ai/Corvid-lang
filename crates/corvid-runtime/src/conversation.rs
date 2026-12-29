@@ -56,6 +56,25 @@ impl MessageSegments {
         }
     }
 
+    /// The conversation a streamed answer's `escalate_to` sends the
+    /// stronger model: this one with what the `continuation`
+    /// (`Runtime::stream_continuation`) adds to `rendered`, as one more
+    /// user message. A prompt with no conversation stays without one, so
+    /// the stronger model is sent the continuation's text alone. The
+    /// interpreter builds the same turn from the continuation's text
+    /// (`build_message_segments`, which adds what extends the prompt's own
+    /// text as a user message).
+    pub fn continued(&self, rendered: &str, continuation: &str) -> MessageSegments {
+        let mut continued = self.clone();
+        if self.is_empty() {
+            return continued;
+        }
+        if let Some(suffix) = continuation.strip_prefix(rendered).map(str::trim).filter(|suffix| !suffix.is_empty()) {
+            continued.turn.push(LlmMessage { role: "user".to_string(), content: suffix.to_string(), images: Vec::new() });
+        }
+        continued
+    }
+
     pub fn is_empty(&self) -> bool {
         self.system.is_empty() && self.history.is_empty() && self.turn.is_empty()
     }

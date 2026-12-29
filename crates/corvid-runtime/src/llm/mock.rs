@@ -247,11 +247,15 @@ impl EnvVarMockAdapter {
             "prompt": req.prompt,
             "model": req.model,
             "rendered": req.rendered,
-            "messages": req.messages.iter().map(|message| serde_json::json!({ "role": message.role, "content": message.content })).collect::<Vec<_>>(),
+            "messages": req.messages.iter().map(logged_message).collect::<Vec<_>>(),
             "cache_point": cache_point,
         });
+        // One write per request: the members of an ensemble are asked at
+        // once, and a line written in pieces would interleave with theirs.
+        let mut whole = line.to_string();
+        whole.push('\n');
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
+            let _ = file.write_all(whole.as_bytes());
         }
     }
 
@@ -329,6 +333,17 @@ impl EnvVarMockAdapter {
                 .unwrap_or_default(),
         }
     }
+}
+
+/// A message as the request log writes it: its role and text, and the
+/// images it carries when it carries any, so a test can see that both
+/// engines send a prompt's picture the same way.
+fn logged_message(message: &crate::llm::LlmMessage) -> serde_json::Value {
+    let mut logged = serde_json::json!({ "role": message.role, "content": message.content });
+    if !message.images.is_empty() {
+        logged["images"] = message.images.iter().map(|image| serde_json::json!({ "media_type": image.media_type, "data_base64": image.data_base64 })).collect();
+    }
+    logged
 }
 
 impl LlmAdapter for EnvVarMockAdapter {
