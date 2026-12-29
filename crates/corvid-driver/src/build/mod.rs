@@ -158,7 +158,7 @@ fn build_native_entry(
         Err(diagnostics) => Ok(NativeBuildOutput {
             source,
             output_path: None,
-            server_routes: Vec::new(),
+            server_routes: Vec::new(), start_route_lines: Vec::new(),
             checks_tables: false,
             checks_python: false,
             diagnostics,
@@ -176,7 +176,7 @@ fn build_native_entry(
             let (durable, assistant_tools) = if serves_routes && !ir.actions.is_empty() {
                 match crate::compile_to_application_contract_with_config(&source, &source_path.display().to_string(), "", config.as_ref()) {
                     Ok(contract) => (contract.durable_action_names(), corvid_abi::assistant_tools::offered(&contract)),
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), start_route_lines: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 Default::default()
@@ -205,7 +205,7 @@ fn build_native_entry(
                         return Ok(NativeBuildOutput {
                             source,
                             output_path: None,
-                            server_routes: Vec::new(),
+                            server_routes: Vec::new(), start_route_lines: Vec::new(),
                             checks_tables: false,
                             checks_python: false,
                             diagnostics: refused
@@ -266,7 +266,7 @@ fn build_native_entry(
             if let Err(refusal) = refusal {
                 return Ok(NativeBuildOutput {
                     output_path: None,
-                    server_routes: Vec::new(),
+                    server_routes: Vec::new(), start_route_lines: Vec::new(),
                     checks_tables: false,
                     checks_python: false,
                     diagnostics: vec![native_refusal_diagnostic(&refusal, judged, source_path, &source)],
@@ -312,7 +312,7 @@ fn build_native_entry(
             let declared_schemas = if checks_at_start {
                 match crate::declared_schemas(&source, source_path) {
                     Ok(declared) => declared,
-                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
+                    Err(diagnostics) => return Ok(NativeBuildOutput { source, output_path: None, server_routes: Vec::new(), start_route_lines: Vec::new(), checks_tables: false, checks_python: false, diagnostics, warnings }),
                 }
             } else {
                 corvid_runtime::tables::DeclaredSchemas::default()
@@ -372,6 +372,7 @@ fn build_native_entry(
                     eprintln!("{line}");
                 }
             }
+            let start_route_lines = if serves_routes { crate::start_routes::start_route_lines(&ir, signs_in(&server_routes, &source)) } else { Vec::new() };
             Ok(NativeBuildOutput {
                 source,
                 output_path: Some(produced),
@@ -380,6 +381,7 @@ fn build_native_entry(
                 // server asks once before it listens.
                 checks_python: python.is_some() && serves_routes,
                 server_routes,
+                start_route_lines,
                 diagnostics: Vec::new(),
                 warnings,
             })
@@ -406,6 +408,9 @@ pub struct NativeBuildOutput {
     /// The routes a server build's route runner serves, by position;
     /// empty for any other build.
     pub server_routes: Vec<corvid_codegen_cl::route_runner::RunnerRoute>,
+    /// The routes the built server lists as it starts, in the words
+    /// `corvid serve` lists them (`crate::start_routes`).
+    pub start_route_lines: Vec<String>,
     /// Whether a server build's runner checks the program's tables before
     /// the server listens: it serves routes and declares a table.
     pub checks_tables: bool,
@@ -827,6 +832,12 @@ pub fn server_build_toolchain_status() -> Result<(), String> {
 /// What a server build without Rust is told, and what `corvid doctor` says.
 pub const SERVER_BUILD_NEEDS_RUST: &str = "`corvid build --target server` needs Rust: it compiles a small Rust program around your handlers with cargo, which is not installed here. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` (or see https://rustup.rs), then build again. The first server build also downloads Rust libraries from crates.io. A plain `corvid build`, and the built server once made, need no Rust.";
 
+/// Whether a built server signs people in: a program with routes and an
+/// `identity` block does, through its runner.
+fn signs_in(server_routes: &[corvid_codegen_cl::route_runner::RunnerRoute], source: &str) -> bool {
+    !server_routes.is_empty() && crate::declared_identity(source).is_some()
+}
+
 pub fn build_server_to_disk(
     source_path: &Path,
     extra_tool_libs: &[&Path],
@@ -865,7 +876,7 @@ pub fn build_server_to_disk_with(
     std::fs::create_dir_all(source_rs.parent().expect("server source dir"))?;
     // A program with routes and an `identity` block signs people in through
     // its runner.
-    let signs_in = !native.server_routes.is_empty() && crate::declared_identity(&native.source).is_some();
+    let signs_in = signs_in(&native.server_routes, &native.source);
     // A program whose `identity` block declares `delegation: up_to` lets a
     // person grant an assistant some of their actions (`/__delegations`).
     let grants = signs_in && crate::declared_identity(&native.source).is_some_and(|identity| identity.delegation.is_some());
@@ -955,7 +966,7 @@ pub fn build_server_to_disk_with(
     let handler_beside = path_from(&server_dir, &handler_path)?;
     let handler_digest = file_sha256(&handler_path)?;
     let handler_file = HandlerFile { beside: &handler_beside, digest: &handler_digest, built_for_tests: options.for_tests };
-    std::fs::write(&source_rs, render_axum_server_source(&handler_file, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets))?;
+    std::fs::write(&source_rs, render_axum_server_source(&handler_file, &native.server_routes, signs_in, grants, assistants, native.checks_tables, native.checks_python, &forms_script, &openapi, &contract_asked, &events, live.as_ref(), &assets, &native.start_route_lines))?;
     let package = server_package_name(stem, &server_dir);
     std::fs::write(
         server_dir.join("Cargo.toml"),

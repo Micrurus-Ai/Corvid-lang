@@ -620,6 +620,12 @@ jobs:
       - name: cargo test -p corvid-runtime --lib a_closed_trace
         run: cargo test -p corvid-runtime --lib a_closed_trace
 
+      # A worker that loses a job's lease stops the job's runner and every
+      # process it started; on Windows they are held in a job object, which
+      # only Windows can show.
+      - name: cargo test -p corvid-cli --bin corvid native_jobs
+        run: cargo test -p corvid-cli --bin corvid native_jobs
+
       # A native refusal names a module's file with `/` on every system;
       # Windows writes `\` in a path, so only Windows shows a difference.
       - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
@@ -954,6 +960,15 @@ jobs:
       # The servers' own test reads the sentences each control carries.
       - name: A form's own check says the rule's words in a browser
         run: python3 scripts/verify_form_check_says_the_rules_words.py --cli target/debug/corvid --channel chromium
+
+      # What a generated form tells the browser about its fields' rules, in
+      # a real browser on `corvid serve` and on a built server: the amount
+      # a field shows is one its rule accepts, a text's length is held in
+      # the server's characters and nothing pasted is cut, and a refused
+      # field is marked and described by its sentence, on the form drawn
+      # again and when the page shows the refusal without loading again.
+      - name: A generated form carries its rules to the browser
+        run: python3 scripts/verify_a_generated_form_carries_its_rules.py --cli target/debug/corvid --channel chromium
 
       # A page that edits a record in place, with optional fields, in a real
       # browser on `corvid serve` and on a built server: each optional
