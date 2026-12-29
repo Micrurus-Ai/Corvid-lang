@@ -354,6 +354,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0214` | `TypeWarningKind::UnusedParameter` | A parameter the function's body never reads. A name that starts with `_` says it is unused on purpose and is not warned about. | Yes |
 | `W0215` | `TypeWarningKind::FloatArithmeticAlwaysStops` | `Float` arithmetic that stops the run every time it is reached: written entirely as constants with no finite answer (`1.0 / 0.0`, `1e308 * 10.0`), or divided by a written zero. A warning, not an error, because these stops are new in 0.2.7 and a program that compiled keeps compiling for the period `docs/stability.md` gives. | Yes |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. | Yes |
+| `W0252` | `priced budget` | An agent's `@budget` that the compiler could not check, because what the agent can cost has no bound: the message names each reason, as the application contract gives them (a prompt with no `max_tokens`, text with no longest length, the deployment's default model, an image on a model with no published ceiling). Where the agent's effects declare costs, the budget was checked against those, and the warning says it was not checked against what the models charge. The budget is still held while the program runs. | Yes |
 
 ## W03xx: Warnings: names
 
