@@ -12,7 +12,7 @@ use crate::decl::{Decl, File, ModelDecl};
 use crate::effect::DimensionValue;
 
 /// The field of a `model` declaration that limits its answers.
-pub const MODEL_MAX_TOKENS_FIELD: &str = "max_tokens";
+const MODEL_MAX_TOKENS_FIELD: &str = "max_tokens";
 
 /// The limit a call carries: the prompt's own when it sets one, else the
 /// limit of the model the call goes to, else none (the provider's default
