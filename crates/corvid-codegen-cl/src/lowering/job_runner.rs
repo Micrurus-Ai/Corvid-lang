@@ -65,7 +65,7 @@ pub(crate) fn runner_table(
         // runner refuses it there too, with the same words.
         if let Some(index) = agent.params.iter().position(|param| corvid_types::action_input::is_caller(&param.ty)) {
             let before = &agent.params[..index];
-            if judged_agent.params[..index].iter().all(|param| native_public_json_type(&param.ty, &judged.types)) {
+            if judged_agent.params[..index].iter().all(|param| super::native_edge_input_type(&param.ty, &judged.types)) {
                 let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
                 agents.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "params": params }));
                 runnable.push(RunnerEntry::RefuseArgument {
@@ -97,7 +97,7 @@ pub(crate) fn runner_table(
 /// the words name `agent`'s, as the author wrote them.
 fn job_boundary_refusal(agent: &IrAgent, judged: &IrAgent, types: &[corvid_ir::IrType], judged_types: &[corvid_ir::IrType]) -> Option<String> {
     for (param, judged_param) in agent.params.iter().zip(&judged.params) {
-        if !native_public_json_type(&judged_param.ty, judged_types) {
+        if !super::native_edge_input_type(&judged_param.ty, judged_types) {
             return Some(format!(
                 "parameter `{}` of type `{}` has no native JSON form",
                 param.name,
@@ -105,7 +105,7 @@ fn job_boundary_refusal(agent: &IrAgent, judged: &IrAgent, types: &[corvid_ir::I
             ));
         }
     }
-    if !matches!(agent.return_ty, Type::Nothing) && !native_json_encodable_type(&judged.return_ty, judged_types) {
+    if !matches!(agent.return_ty, Type::Nothing) && !super::native_edge_answer_type(&judged.return_ty, judged_types) {
         return Some(format!("its result of type `{}` has no native JSON form", corvid_ir::type_name_among(types, &agent.return_ty)));
     }
     None
