@@ -67,7 +67,8 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
     // check, so doctor and the build never disagree.
     match corvid_driver::server_build_toolchain_status() {
         Ok(()) => println!("  OK Rust, needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source"),
-        Err(_) => println!("  .. Rust not installed: needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)"),
+        Err(corvid_driver::ServerToolchainMissing::NotInstalled) => println!("  .. Rust not installed: needed for `corvid build --target server`, to write tools in Rust and to build Corvid from source (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`)"),
+        Err(corvid_driver::ServerToolchainMissing::DidNotRun(said)) => println!("  .. Rust is installed but cargo did not run, and `corvid build --target server` needs it (with rustup, `rustup default stable` chooses a toolchain for this home folder): {said}"),
     }
     optional(
         command_output("rustup", &["target", "list", "--installed"])

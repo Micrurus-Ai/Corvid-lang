@@ -823,19 +823,52 @@ fn server_build_cargo() -> std::ffi::OsString {
 /// Rust program around the compiled handlers with cargo, so it needs Rust;
 /// a plain `corvid build` and the built server itself do not. The refusal
 /// says so, with the line that installs Rust, before any work is done.
-pub fn server_build_toolchain_status() -> Result<(), String> {
-    let found = std::process::Command::new(server_build_cargo())
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if found {
-        Ok(())
-    } else {
-        Err(SERVER_BUILD_NEEDS_RUST.to_string())
+pub fn server_build_toolchain_status() -> Result<(), ServerToolchainMissing> {
+    toolchain_status_of(&server_build_cargo())
+}
+
+/// Why a server build cannot run here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerToolchainMissing {
+    /// cargo cannot be started: Rust is not installed.
+    NotInstalled,
+    /// cargo is there and did not run; the first line it said.
+    DidNotRun(String),
+}
+
+impl std::fmt::Display for ServerToolchainMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotInstalled => f.write_str(SERVER_BUILD_NEEDS_RUST),
+            Self::DidNotRun(said) => write!(f, "{SERVER_BUILD_CARGO_FAILED} `cargo --version` said: {said}"),
+        }
     }
 }
+
+/// [`server_build_toolchain_status`] for the cargo `cargo` names. A cargo
+/// that cannot be started is not installed. One that starts and fails,
+/// such as rustup's with no toolchain chosen for this home folder, is
+/// there: it is refused in its own words, never called missing.
+fn toolchain_status_of(cargo: &std::ffi::OsStr) -> Result<(), ServerToolchainMissing> {
+    let ran = std::process::Command::new(cargo)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output();
+    match ran {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let said = said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("nothing");
+            Err(ServerToolchainMissing::DidNotRun(said.to_string()))
+        }
+        Err(_) => Err(ServerToolchainMissing::NotInstalled),
+    }
+}
+
+/// What a server build is told when cargo is there and does not run.
+pub const SERVER_BUILD_CARGO_FAILED: &str = "`corvid build --target server` compiles a small Rust program around your handlers with cargo, and cargo is installed here but did not run. With rustup, `rustup default stable` chooses a toolchain for this home folder; then build again.";
 
 /// What a server build without Rust is told, and what `corvid doctor` says.
 pub const SERVER_BUILD_NEEDS_RUST: &str = "`corvid build --target server` needs Rust: it compiles a small Rust program around your handlers with cargo, which is not installed here. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` (or see https://rustup.rs), then build again. The first server build also downloads Rust libraries from crates.io. A plain `corvid build`, and the built server once made, need no Rust.";
@@ -859,7 +892,7 @@ pub fn build_server_to_disk_with(
     extra_tool_libs: &[&Path],
     options: &NativeBuildOptions,
 ) -> anyhow::Result<ServerBuildOutput> {
-    server_build_toolchain_status().map_err(anyhow::Error::msg)?;
+    server_build_toolchain_status().map_err(|missing| anyhow::Error::msg(missing.to_string()))?;
     // Refused here, before any work, when the shared folder cannot be used.
     let shared_build_folder = shared_server_build::cargo_arguments()?;
     let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry, options)?;
@@ -1336,5 +1369,35 @@ mod path_from_tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("main"), b"").unwrap();
         assert_eq!(path_from(&server, &bin.join("main")).unwrap(), Path::new("..").join("bin").join("main"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod toolchain_status_tests {
+    use super::{toolchain_status_of, SERVER_BUILD_NEEDS_RUST};
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A cargo that runs and fails, as rustup's does with no toolchain
+    /// chosen for this home folder, is there: it is not called missing,
+    /// and its own words are passed on.
+    #[test]
+    fn a_cargo_without_a_toolchain_is_not_called_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cargo = dir.path().join("cargo");
+        std::fs::write(&cargo, "#!/bin/sh\necho \"error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured.\" >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = toolchain_status_of(cargo.as_os_str()).unwrap_err().to_string();
+        assert!(!refused.contains("which is not installed here"), "{refused}");
+        assert!(refused.contains("cargo is installed here but did not run"), "{refused}");
+        assert!(refused.ends_with("`cargo --version` said: error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured."), "{refused}");
+    }
+
+    /// A cargo that is not there is not installed.
+    #[test]
+    fn a_missing_cargo_is_called_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = toolchain_status_of(dir.path().join("cargo").as_os_str()).unwrap_err();
+        assert_eq!(refused, super::ServerToolchainMissing::NotInstalled);
+        assert_eq!(refused.to_string(), SERVER_BUILD_NEEDS_RUST);
     }
 }
