@@ -12,7 +12,7 @@
 //! one an app imports, and [`TypeNames`] keeps the two apart.
 
 use crate::app_contract::ApplicationContract;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The words TypeScript refuses as a parameter's name inside a class of a
 /// module.
@@ -24,10 +24,34 @@ const RESERVED: &[&str] = &[
     "yield",
 ];
 
-/// The words TypeScript keeps for its own types, beside [`RESERVED`].
+/// The words TypeScript refuses as the name of an interface or a type,
+/// beside [`RESERVED`]. A namespace can have any of them.
 const TYPE_WORDS: &[&str] = &[
     "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "undefined", "unknown",
 ];
+
+/// How `types.ts` declares one of the program's names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeclaredAs {
+    Interface,
+    Type,
+    /// A model, whose outputs are inside it.
+    Namespace,
+}
+
+/// Whether TypeScript refuses `name` for such a declaration. A name it
+/// takes is never changed, since an app may import it. Each word was tried
+/// with TypeScript 5.9 and 7.1.
+fn is_refused(name: &str, declared: DeclaredAs) -> bool {
+    match name {
+        // Refused as a parameter's name alone.
+        "arguments" | "eval" => false,
+        "as" => declared == DeclaredAs::Type,
+        // TypeScript 5.9 cannot read `readonly.Outputs`, and 7.1 can.
+        "infer" | "keyof" | "readonly" | "unique" => true,
+        _ => RESERVED.contains(&name) || (declared != DeclaredAs::Namespace && TYPE_WORDS.contains(&name)),
+    }
+}
 
 /// The names `api.ts` uses for what is not the program's: what it imports
 /// from the client's package, what it declares, and TypeScript's own.
@@ -100,7 +124,7 @@ enum WrittenIn {
 /// which no Corvid name holds, so nothing an app imports is renamed.
 pub(crate) struct TypeNames<'a> {
     /// The program's names, a model's outputs under the model's.
-    declared: BTreeSet<&'a str>,
+    declared: BTreeMap<&'a str, DeclaredAs>,
     file: WrittenIn,
 }
 
@@ -114,14 +138,19 @@ impl<'a> TypeNames<'a> {
     }
 
     fn of(contract: &'a ApplicationContract, file: WrittenIn) -> Self {
-        Self { declared: contract.types.iter().map(|ty| split(&ty.name).0).collect(), file }
+        let declared = contract.types.iter().map(|ty| match split(&ty.name) {
+            (model, rest) if !rest.is_empty() => (model, DeclaredAs::Namespace),
+            (name, _) if ty.variants.is_empty() => (name, DeclaredAs::Interface),
+            (name, _) => (name, DeclaredAs::Type),
+        });
+        Self { declared: declared.collect(), file }
     }
 
     /// The name `types.ts` exports the program's type `name` under.
     pub(crate) fn exported(&self, name: &str) -> String {
         let (first, rest) = split(name);
-        let word = RESERVED.contains(&first) || TYPE_WORDS.contains(&first);
-        let first = if word { free(format!("{first}_"), |other| self.declared.contains(other)) } else { first.to_string() };
+        let refused = self.declared.get(first).is_some_and(|declared| is_refused(first, *declared));
+        let first = if refused { free(format!("{first}_"), |other| self.declared.contains_key(other)) } else { first.to_string() };
         format!("{first}{rest}")
     }
 
@@ -146,7 +175,7 @@ impl<'a> TypeNames<'a> {
 
     /// Whether a record this file declares takes the name `name`.
     fn hides(&self, name: &str) -> bool {
-        self.file == WrittenIn::Types && self.declared.contains(name)
+        self.file == WrittenIn::Types && self.declared.contains_key(name)
     }
 
     /// What `api.ts` imports from `types.ts`, in the order `types` has.
@@ -230,6 +259,21 @@ mod tests {
         let named = contract.types.iter().map(|ty| ty.name.as_str());
         assert_eq!(api.imported(named), ["Page as Page$", "Array as Array$", "string__", "string_", "Card"]);
         assert_eq!(api.imported(["pair.Outputs", "pair.Inputs"].into_iter()), ["pair"], "a model's records are in its namespace");
+    }
+
+    /// An app imports these names today, so they stay.
+    #[test]
+    fn a_name_typescript_takes_for_a_type_is_never_changed() {
+        let refused = |name| [DeclaredAs::Interface, DeclaredAs::Type, DeclaredAs::Namespace].map(|declared| is_refused(name, declared));
+        for taken in ["arguments", "eval", "async", "type", "module", "of", "Order"] {
+            assert_eq!(refused(taken), [false; 3], "{taken}");
+        }
+        assert_eq!((refused("class"), refused("readonly")), ([true; 3], [true; 3]));
+        assert_eq!(refused("object"), [true, true, false]);
+        assert_eq!(refused("as"), [false, true, false]);
+        let contract = contract_for("public type arguments:\n    n: Int\n\npublic type readonly:\n    n: Int\n");
+        assert_eq!(TypeNames::in_types(&contract).exported("arguments"), "arguments");
+        assert_eq!(TypeNames::in_types(&contract).exported("readonly"), "readonly_");
     }
 
     #[test]

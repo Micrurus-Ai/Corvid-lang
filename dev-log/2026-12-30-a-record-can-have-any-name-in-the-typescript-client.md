@@ -9,7 +9,7 @@ Item 1003. A record named as something `api.ts` or `types.ts` uses gave a client
 - **The record keeps its name, and the client steps aside.** `api.ts` imports a record that clashes as `Page$`. No Corvid name holds a `$`, so this meets nothing, and an app never sees it.
 - **Not the other way round.** The item suggested importing the client's own names under other names. That leaves `Api`, which apps import, and `Promise`, which is not imported at all.
 - **`types.ts` declares the record, so there TypeScript's own type steps aside:** `globalThis.Array` and `globalThis.Record`, only in a program that declares such a record.
-- **A word TypeScript refuses gets an underscore,** as a parameter does.
+- **A word TypeScript refuses gets an underscore,** as a parameter does, and a name it takes is never changed. The first version reused the list for parameters, and would have renamed a record `arguments`, which compiled before. An automated review found it. The list is now what the compiler refuses. I tried 79 words, each as an interface, a type and a namespace, in TypeScript 5.9 and 7.1. They differ on four, for a namespace alone: `infer`, `keyof`, `readonly` and `unique`. Those are renamed, as 5.9 needs.
 
 ## Found on the way
 

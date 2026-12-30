@@ -46,17 +46,19 @@ await records.keep({ title: "One", tags: { new: 1 } });
 await records.count({ lines: [1] }, { counts: {} });
 await api.route("GET /lessons/{class}/{new}", "maths", 6);
 """
-# A caller names each record as the program does. `string` cannot name a
-# type in TypeScript, so it alone has another name.
+# A caller names each record as the program does, `arguments` too. `string`
+# and `readonly` cannot name a type in TypeScript, so they alone have
+# another name.
 USES = """import { client } from "./client";
 import { Api } from "./records/api";
-import type { ApprovalPending, Page, Promise as Kept, Record as Counts, string_ } from "./records/types";
+import type { ApprovalPending, arguments as Told, Page, Promise as Kept, readonly_, Record as Counts, string_ } from "./records/types";
 
 const api = new Api(client);
 
 const page: Page = { title: "One", tags: { new: 1 } };
 const counts: Counts = { counts: page.tags };
 export const missing: string_ = { variant: "Missing" };
+export const tell = (all: Told, once: readonly_) => api.tell(all, once);
 export async function uses(waiting: ApprovalPending): globalThis.Promise<Kept | number> {
   const settled = await api.settle(waiting);
   if ("kind" in settled) return settled.poll.length;

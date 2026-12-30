@@ -35,6 +35,12 @@ public type string:
     | Missing
     | Kept(by: Promise)
 
+public type arguments:
+    n: Int
+
+public type readonly:
+    n: Int
+
 public type File:
     @upload(max_bytes: 32, mime: "text/csv")
     sheet: Upload<Csv>
@@ -52,6 +58,9 @@ action count(all: Array, more: Record) -> List<Record> requires anyone:
 action settle(waiting: ApprovalPending) -> ApprovalPending requires permission("names.use"):
     approve Settle(waiting.id)
     return waiting
+
+action tell(all: arguments, once: readonly) -> Int requires anyone:
+    return all.n + once.n
 
 action first(api: Api) -> Option<Array> requires anyone:
     return None
