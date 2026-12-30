@@ -2090,16 +2090,18 @@ agent main() -> String:
     #[test]
     fn a_match_native_code_does_not_run_is_refused_naming_its_arm() {
         let ir = crate::compile_to_ir(r#"
-agent counted(result: Result<Map<String, Int>, String>) -> Map<String, Int>:
-    recovered = match result:
-        Ok(counts) -> counts
-        Err(reason) -> {reason: 1}
-    return recovered
+agent parsed(text: String) -> Result<Int, String>:
+    return Ok(text.length())
+
+agent counted(found: Option<String>) -> Result<Int, String>:
+    return match found:
+        Some(text) -> Ok(parsed(text)? * 2)
+        None -> Ok(0)
 "#).expect("a valid program");
-        let refused = native_ability(&ir).expect_err("the arm builds a map").to_string();
+        let refused = native_ability(&ir).expect_err("the arm passes a failure on with `?`").to_string();
         assert_eq!(
             refused,
-            "program has a `match` on `Result<Map<String, Int>, String>` whose `Err(...)` arm builds a map in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
+            "program has a `match` on `Option<String>` whose `Some(...)` arm passes a failure on with `?` in its body, which native code does not run in a `match` arm yet; it runs on the interpreter (`corvid run --target interp`)"
         );
     }
 

@@ -71,6 +71,7 @@ A built server checks, before it listens, that the machine has what the Python c
 - A module is imported once. What it keeps between calls (a loaded model, a cache, a counter) is still there for the next request, on both servers.
 - Python calls take turns, one at a time, on both servers.
 - If the server's Python stops, the server says so on its error stream and starts it once more; what the modules held starts fresh. A call that was running when it stopped answers that Python is not available, and is never run twice.
+- What Python writes to `sys.stderr` goes to the server's log a whole line at a time, with the secrets the server knows replaced by `<redacted>`, on both servers. What Python prints to its standard output is passed on as it is.
 - A server whose program imports no Python starts nothing extra and needs no Python installed.
 
 **A Python file changed after the build.** The check of each file's SHA-256 is made when the server starts, not on each request:
@@ -183,11 +184,24 @@ The PyO3 bridge converts these types in both directions:
 | `Int` | `int` |
 | `Float` | `float` |
 | `Bool` | `bool` |
+| `Decimal` | `decimal.Decimal` |
 | `String` | `str` |
 | `List<T>` | `list` |
 | `Nothing` | `None` |
 | `Option<T>` | `Optional[T]` (None ↔ None) |
 | `type` (struct) | `dict` (or typed `dataclass` when the Python side declares one) |
+
+A `Decimal` is Python's own exact number, both ways, wherever it is: the
+value itself, a list's item, a map's value or a record's field.
+`cost * 2` is exact, and a function may return a `decimal.Decimal` or its
+text. Two things to know:
+
+- Compare it with a number, not with text: `cost == "12"` is false in
+  Python, with no error. Write `cost == 12`.
+- Do not mix it with a `float`: Python stops `cost * 1.05` with a
+  `TypeError`. Write `cost * Decimal("1.05")`.
+
+A function in `tools.py` receives a `Decimal` as its text.
 
 A value of the wrong type stops the run with an error that names the
 function. An exception stops it too, with Python's traceback, unless you

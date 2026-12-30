@@ -118,18 +118,25 @@ fn a_fault_in_the_program_still_stops_the_run() {
     let missing_function = SHOP.replace("def note(", "def noted(");
     let wrong_type = SHOP.replace("return 2.5", "return \"free\"");
     let not_json = SHOP.replace("return 2.5", "return object()");
+    let a_set = SHOP.replace("return 2.5", "return {2.5}");
+    let not_a_number = SHOP.replace("return 2.5", "return __import__('decimal').Decimal('NaN')");
     let broken_file = format!("import no_such_module_anywhere\n{SHOP}");
     let stops = SHOP.replace("return 2.5", "raise SystemExit(3)");
     for (shop, expected) in [
         (missing_function, "has no attribute 'note'"),
         (wrong_type, "expected Float"),
-        (not_json, "is not JSON serializable"),
+        (not_json, "the function returned a value of Python's type `object`, which Corvid cannot read"),
+        (a_set, "the function returned a value of Python's type `set`, which Corvid cannot read; return a list"),
+        (not_a_number, "the function returned the amount NaN, which is not a number"),
         (broken_file, "no_such_module_anywhere"),
         (stops, "SystemExit"),
     ] {
         let dir = project(MAIN, &shop);
         let ran = corvid(dir.path(), &["run", "src/main.cor"]).output().unwrap();
         assert!(!ran.status.success() && said(&ran).contains(expected), "{expected}: {}", said(&ran));
+        // What was returned is told in one sentence, with none of Python's
+        // lines about writing it.
+        assert!(!expected.starts_with("the function returned") || !said(&ran).contains("Traceback"), "{}", said(&ran));
     }
 
     // With no `Result`, or an error type of the program's own, there is

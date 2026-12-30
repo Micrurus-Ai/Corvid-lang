@@ -81,7 +81,7 @@ pub fn unknown_activity() -> FeedAnswer {
 /// The answer when the store cannot be read. The reason goes to the
 /// server's log, never to the caller.
 pub fn store_failure(error: crate::errors::RuntimeError) -> FeedAnswer {
-    eprintln!("corvid: the activity store failed: {error}");
+    say!("corvid: the activity store failed: {error}");
     FeedAnswer { status: 500, body: json!({ "error": "activity_unavailable" }) }
 }
 
@@ -128,7 +128,7 @@ pub fn undo_answered(
 ) -> FeedAnswer {
     let recorded = |undo: serde_json::Value| {
         if let Err(error) = store.set_undo(id, &undo) {
-            eprintln!("corvid: the activity store failed: {error}");
+            say!("corvid: the activity store failed: {error}");
         }
     };
     match outcome {
@@ -141,7 +141,7 @@ pub fn undo_answered(
             FeedAnswer { status: 409, body: json!({ "tag": "variant", "type": "Conflict", "variant": "Changed", "fields": current }) }
         }
         Err(reason) => {
-            eprintln!("corvid: undo of {id} failed: {reason}");
+            say!("corvid: undo of {id} failed: {reason}");
             FeedAnswer { status: 500, body: json!({ "error": "undo_failed" }) }
         }
     }
