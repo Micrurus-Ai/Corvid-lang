@@ -496,10 +496,14 @@ fn a_caller_slow_to_read_does_not_make_the_request_late() {
         stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         write!(stream, "GET /long-answer HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
         std::thread::sleep(Duration::from_secs(4));
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
-        assert_eq!(answer.matches("event: chunk").count(), 60_000, "{server:?}");
-        assert!(answer.contains("event: completed") && !answer.contains("event: failed"), "{server:?}: {}", &answer[answer.len().saturating_sub(400)..]);
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let head = raw.windows(4).position(|four| four == b"\r\n\r\n").expect("an answer") + 4;
+        assert!(String::from_utf8_lossy(&raw[..head]).to_ascii_lowercase().contains("transfer-encoding: chunked"), "{server:?}");
+        let answer = String::from_utf8(serve_support::unchunked(&raw[head..])).unwrap();
+        let last = &answer[answer.len().saturating_sub(400)..];
+        assert_eq!(answer.matches("event: chunk\n").count(), 60_000, "{server:?} ended the answer with: {last}");
+        assert!(answer.contains("event: completed") && !answer.contains("event: failed"), "{server:?}: {last}");
     }
 }
 
@@ -603,4 +607,14 @@ fn a_run_with_a_receipt_goes_on_past_the_limit() {
         };
         assert_eq!(ended["state"], "succeeded", "{server:?}: {ended}");
     }
+}
+
+/// The built server relays its runner's output as it reads it, so a chunk
+/// may end inside `event: chunk`. Counted in the raw answer, that item is
+/// missed; the test above once failed so, one short of 60,000.
+#[test]
+fn an_event_split_between_two_chunks_is_read_whole() {
+    let raw = b"9\r\nevent: ch\r\nd\r\nunk\ndata: 1\n\n\r\n0\r\n\r\n";
+    assert_eq!(String::from_utf8_lossy(raw).matches("event: chunk").count(), 0);
+    assert_eq!(serve_support::unchunked(raw), b"event: chunk\ndata: 1\n\n");
 }
