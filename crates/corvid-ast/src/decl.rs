@@ -542,7 +542,97 @@ pub struct ServerDecl {
     /// program not written in it.
     #[serde(default)]
     pub page_language: Option<PageLanguage>,
+    /// `timeout: 30s` or `timeout: none`: how long each of the server's
+    /// requests may run, from once it is read until its answer starts.
+    /// Declared, because too short a limit fails a slow model call and no
+    /// limit lets a stuck one hold a runner for ever. A route's or an
+    /// action's own `timeout:` replaces it for that one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<RequestTimeout>,
     pub span: Span,
+}
+
+/// `timeout: 30s` or `timeout: none` on a server, a route or an action, as
+/// written. `seconds` is `None` for `none`, a request with no limit. The
+/// checker holds a number of seconds to 1 through 3600, as a connector's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestTimeout {
+    pub seconds: Option<u64>,
+    pub span: Span,
+}
+
+/// How long one request may run, as the source says it: the one rule for
+/// which `timeout:` applies, which the checker, the Application Contract
+/// and both servers read (`corvid_runtime::request_limit` keeps the clock
+/// and the answer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RequestLimit {
+    /// No server says. The checker warns, and until the warning becomes an
+    /// error each server keeps what it did before: `corvid serve` sets no
+    /// limit, and a built server reads `CORVID_HANDLER_TIMEOUT_MS`.
+    Undeclared,
+    /// `timeout: none`: no limit, written where a reader sees it.
+    NoLimit,
+    /// `timeout: 30s`.
+    Seconds(u64),
+}
+
+impl RequestLimit {
+    /// The limit a `timeout:` line declares, or [`RequestLimit::Undeclared`]
+    /// when there is none.
+    pub fn declared(line: Option<&RequestTimeout>) -> Self {
+        match line {
+            None => Self::Undeclared,
+            Some(RequestTimeout { seconds: None, .. }) => Self::NoLimit,
+            Some(RequestTimeout { seconds: Some(seconds), .. }) => Self::Seconds(*seconds),
+        }
+    }
+
+    /// The limit a route runs under: its own `timeout:` line when it
+    /// declares one, otherwise its server's. It takes the two lines, not
+    /// the declarations, so a server holding the parsed program and one
+    /// holding the lowered one ask the same rule.
+    pub fn for_route(server: Option<&RequestTimeout>, own: Option<&RequestTimeout>) -> Self {
+        Self::declared(own.or(server))
+    }
+
+    /// The limit an action runs under: its own `timeout:` when it declares
+    /// one, otherwise the one the program's servers declare, since every
+    /// server answers the action. `None` when the servers declare different
+    /// limits and the action declares none of its own, which the checker
+    /// refuses.
+    pub fn for_action<'a>(servers: impl IntoIterator<Item = Option<&'a RequestTimeout>>, own: Option<&RequestTimeout>) -> Option<Self> {
+        if own.is_some() {
+            return Some(Self::declared(own));
+        }
+        let mut limits = servers.into_iter().map(Self::declared);
+        let Some(first) = limits.next() else {
+            return Some(Self::Undeclared);
+        };
+        limits.all(|other| other == first).then_some(first)
+    }
+
+    /// The longest of `limits` that one request may run under when it
+    /// could be any of them: no limit before any number of seconds, and
+    /// [`RequestLimit::Undeclared`] only when none of them is declared. A
+    /// request the server cannot tie to one route (a person's approval,
+    /// which resumes whichever request it decides) is never cut shorter
+    /// than the route it resumes declared.
+    pub fn longest(limits: impl IntoIterator<Item = Self>) -> Self {
+        limits.into_iter().fold(Self::Undeclared, |longest, limit| match (longest, limit) {
+            (Self::NoLimit, _) | (_, Self::NoLimit) => Self::NoLimit,
+            (Self::Seconds(a), Self::Seconds(b)) => Self::Seconds(a.max(b)),
+            (Self::Undeclared, other) | (other, Self::Undeclared) => other,
+        })
+    }
+
+    /// The seconds of a declared limit; `None` for no limit or none said.
+    pub fn seconds(self) -> Option<u64> {
+        match self {
+            Self::Seconds(seconds) => Some(seconds),
+            Self::Undeclared | Self::NoLimit => None,
+        }
+    }
 }
 
 /// `page language: "fr"`, as written: the tag and where it is.
@@ -604,6 +694,10 @@ pub struct HttpRouteDecl {
     /// before the body is decoded. `None` = an ordinary route.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified: Option<WebhookVerification>,
+    /// `timeout:` as the route's first line: replaces the server's limit
+    /// for this route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<RequestTimeout>,
     pub body: Block,
     pub span: Span,
 }
@@ -2381,6 +2475,10 @@ pub struct ActionSpec {
     /// once, within the server's own count. Absent, it shares the server's.
     #[serde(default)]
     pub runs_at_once: Option<RunsAtOnce>,
+    /// `timeout:` among the action's first lines: replaces the server's
+    /// limit for this action.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<RequestTimeout>,
     pub span: Span,
 }
 

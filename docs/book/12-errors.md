@@ -264,6 +264,7 @@ type Move:
 traces: none
 
 server board:
+    timeout: 30s
     route GET "/spend/{amount: Int}" -> json Result<Int, String>:
         if path.amount > 10:
             return Err("too much")

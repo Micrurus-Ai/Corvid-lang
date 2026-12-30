@@ -182,6 +182,7 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
             }));
             operation.insert("x-corvid-verified".into(), json!(verified));
         }
+        add_time_limit(&mut operation, &mut responses, route.timeout_secs);
         operation.insert("responses".into(), Value::Object(responses));
 
         // A route requiring an approval-bearing effect OR an auth
@@ -384,6 +385,24 @@ fn sample_input_refusals() -> Vec<Value> {
     .collect()
 }
 
+/// A request's declared limit (`timeout:`): `x-corvid-timeout-seconds` on
+/// the operation, so a client can wait at least that long, and the `504`
+/// it is answered past it, in the shape of every failure: `error` is
+/// `request_timeout` and `detail` the sentence both servers write
+/// (`corvid_runtime::request_limit`).
+fn add_time_limit(operation: &mut Map<String, Value>, responses: &mut Map<String, Value>, timeout_secs: Option<u64>) {
+    let Some(seconds) = timeout_secs else { return };
+    operation.insert("x-corvid-timeout-seconds".into(), json!(seconds));
+    responses.insert("504".into(), json!({
+        "description": format!("The request did not finish within its {seconds}-second limit"),
+        "content": { "application/json": { "schema": {
+            "type": "object",
+            "required": ["error", "detail"],
+            "properties": { "error": { "type": "string", "const": "request_timeout" }, "detail": { "type": "string" } }
+        } } }
+    }));
+}
+
 fn add_input_refusal(responses: &mut Map<String, Value>) {
     let description = "Invalid request input";
     let refusal = input_refusal_schema();
@@ -447,6 +466,7 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract, for
         operation.insert("description".into(), json!(assistants.description));
         operation.insert("x-corvid-assistants".into(), json!(assistants.mode));
     }
+    add_time_limit(&mut operation, &mut responses, action.timeout_secs);
     operation.insert(
         "requestBody".into(),
         json!({
@@ -1000,6 +1020,7 @@ mod tests {
                 pagination: None,
                 policy: None,
                 verified: None,
+                timeout_secs: None,
             }],
             live: vec![],
             agents: vec![ContractCallable {
@@ -1295,6 +1316,7 @@ action look(id: Int) -> Int requires anyone:
             pagination: None,
             policy: None,
             verified: None,
+            timeout_secs: None,
         });
         let openapi = emit_openapi(&c);
         // Body carrying an upload is multipart/form-data.
@@ -1333,6 +1355,7 @@ action look(id: Int) -> Int requires anyone:
             pagination: None,
             policy: None,
             verified: None,
+            timeout_secs: None,
         });
         let schema =
             &emit_openapi(&c)["paths"]["/imports"]["post"]["requestBody"]["content"]
@@ -1381,6 +1404,7 @@ action look(id: Int) -> Int requires anyone:
             }),
             policy: None,
             verified: None,
+            timeout_secs: None,
         });
         let openapi = emit_openapi(&c);
         let op = &openapi["paths"]["/items"]["get"];
@@ -1460,6 +1484,7 @@ action look(id: Int) -> Int requires anyone:
                 permissions: vec![],
             }),
             verified: None,
+            timeout_secs: None,
         });
         let openapi = emit_openapi(&c);
         // Auth login path is present and carries the safeguards.

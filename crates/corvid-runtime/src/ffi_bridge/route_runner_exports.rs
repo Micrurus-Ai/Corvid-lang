@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+use corvid_public_json::UnknownFields;
 use corvid_public_json::refused_input::{error_code, one_line_because, Refused, RefusedInput, Sent, WhichRules, Why};
 use corvid_public_json::request_text::{field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
@@ -299,11 +300,19 @@ pub(super) struct RouteEntry {
     /// written on a page that does not say its own.
     #[serde(default)]
     page_language: Option<String>,
+    /// How long its request may run, as its server, route or action
+    /// declares it.
+    #[serde(default = "undeclared_limit")]
+    pub(super) limit: corvid_ast::RequestLimit,
     /// The route's `verified` clause, when it is a provider's signed call.
     #[serde(default)]
     verified: Option<super::webhook_delivery_exports::VerifiedEntry>,    /// The route's upload policy, when it takes `body Upload<Format>`.
     #[serde(default)]
     upload: Option<super::upload_route_exports::UploadEntry>,
+}
+
+fn undeclared_limit() -> corvid_ast::RequestLimit {
+    corvid_ast::RequestLimit::Undeclared
 }
 
 impl RouteEntry {
@@ -590,6 +599,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // A held request run again once approved, with its held arguments.
     if let Some(route) = super::held_run_exports::select(&table) {
         ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
+        // The approved request runs again with its whole limit.
+        super::request_deadline::start(table.routes[route].limit);
         if REQUEST.set(Request { route, path: HashMap::new(), query: HashMap::new(), table, caller: None, action: None }).is_err() {
             stop("internal compiler error: a route runner selected its route twice".into());
         }
@@ -608,6 +619,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
+    // Its clock starts as its runner selects it (`request_deadline`).
+    super::request_deadline::start(table.routes[route].limit);
     let label = table.routes[route].route.clone();
     // A live entry's authorization is answered here and ends the run; a
     // live evaluation runs as the caller its question carries.
@@ -1019,6 +1032,7 @@ pub(super) fn answer_envelope_at(status: u16, location: Option<String>, body: Va
 }
 
 fn write_envelope(status: u16, location: Option<String>, body: Value) {
+    super::request_deadline::answer_or_wait();
     let answer = crate::sign_in::answers::SignInAnswer { status, location, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
     use std::io::Write;
     let mut out = std::io::stdout().lock();
@@ -1208,6 +1222,7 @@ pub(super) unsafe fn text_record(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -1270,6 +1285,11 @@ pub(super) unsafe fn text_record(
         }
         record.insert(field.name.clone(), value);
     }
+    // A form's fields nobody declared come last, as `corvid serve` lists
+    // them; a query has none refused.
+    let declares = |name: &str| fields.iter().any(|field| field.name == name);
+    refused.extend(corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &record_name, declares));
+    refused.truncate(corvid_public_json::MOST_REFUSED);
     // `detail` is made from the list, and names the first refused field
     // as it is sent, whether or not it has a `shown as`.
     if let Some(input) = RefusedInput::new(kind, refused) {
@@ -1288,12 +1308,13 @@ pub(super) unsafe fn text_record_leaving_rules(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
     not_checked: fn(&str) -> !,
 ) -> i64 {
-    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, plan, plan_len, typeinfos) });
+    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, unknown, plan, plan_len, typeinfos) });
     match read {
         Ok(bits) => bits,
         Err(refused) => unsafe {
@@ -1317,7 +1338,7 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
     // Decoded with its calc rules left to the runner, which runs them next.
-    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, UnknownFields::Ignore, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
     unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, Sent::Query) };
     query
 }
@@ -1367,18 +1388,29 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");
-        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+        // A field nobody declared is refused, except in a verified
+        // delivery, whose provider adds fields without notice.
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, unknown, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
         unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, Sent::Form) };
         return form;
     }
     // Read keeping each number's text, so a refused number is answered as
     // it was sent, as `corvid serve` answers it.
     let sent = corvid_public_json::sent_json::SentJson::read(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    // A body that gives a key two values is refused before it is read, as
+    // `corvid serve` refuses it. Not a verified delivery's: its provider
+    // writes it, and signed every byte.
+    if entry.verified.is_none() {
+        if let Some(refused) = corvid_public_json::action_input_refusals::keys_given_twice(sent.repeated_keys(), Sent::Body) {
+            answer_refused_input(&refused);
+        }
+    }
     let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
         // A provider defines a webhook's body and adds fields to it without
         // notice: its declared fields are read and the rest skipped, as
         // `corvid serve` reads it. Any other body refuses an undeclared one.
-        let unknown = if entry.verified.is_some() { corvid_public_json::UnknownFields::Ignore } else { corvid_public_json::UnknownFields::Reject };
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
         sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, unknown) })
     });
     let body = match decoded {
@@ -1512,6 +1544,7 @@ fn answer_text(status: u16, text: String) -> ! {
 /// Print an answer envelope, and end the run with [`ANSWER_EXIT`].
 pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     use std::io::Write;
+    super::request_deadline::answer_or_wait();
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
     let _ = out.flush();
@@ -1520,6 +1553,7 @@ pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
 
 /// Print a handled request's answer and tell the server it is complete.
 pub(super) fn print_answer(text: &str) {
+    super::request_deadline::answer_or_wait();
     // The compiled `main` is not Rust's, so nothing flushes standard output
     // at exit: an answer without a final newline would be lost.
     use std::io::Write;
@@ -1602,6 +1636,9 @@ fn end_stream(event: &str, data: &str) {
     use crate::activity::StreamEnded;
     use std::io::Write;
     use std::sync::atomic::Ordering;
+    // Decided before the stream's end is claimed: a stream past its limit
+    // ends with the stop's event, not its own.
+    super::request_deadline::answer_or_wait();
     if ENDED.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -1643,9 +1680,11 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
     // waits for the stream's end.
     super::action_endpoint_exports::answers_a_stream();
     let send_chunk = |data: &str| {
-        let mut out = std::io::stdout().lock();
-        let _ = out.write_all(frame(CHUNK, data).as_bytes());
-        let _ = out.flush();
+        super::request_deadline::item_or_wait(|| {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(frame(CHUNK, data).as_bytes());
+            let _ = out.flush();
+        });
     };
     loop {
         let mut item = 0i64;

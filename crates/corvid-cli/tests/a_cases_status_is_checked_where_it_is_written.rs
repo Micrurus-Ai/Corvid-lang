@@ -15,6 +15,7 @@ public type LookupError:
     | Hidden(reason: String)
 
 server catalog:
+    timeout: 30s
     route GET "/books/{id: Int}" -> json Result<String, LookupError>:
         if path.id == 1:
             return Ok("Dune")

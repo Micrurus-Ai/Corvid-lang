@@ -736,6 +736,7 @@ identity executive_users:
 traces: none
 
 server personal_executive_agent_api:
+    timeout: 30s
     route GET "/schema" -> json ExecutiveSchemaManifest:
         return executive_schema_manifest()
     route GET "/schema/tenant" -> json ExecutiveTenant:

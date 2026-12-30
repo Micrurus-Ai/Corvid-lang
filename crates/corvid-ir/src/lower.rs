@@ -625,6 +625,7 @@ impl<'a> Lowerer<'a> {
                             approval: spec.approval.clone(),
                             assistants: spec.assistants.clone(),
                             runs_at_once: spec.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
+                            timeout: spec.timeout.clone(),
                             span: spec.span,
                         });
                     }
@@ -944,6 +945,7 @@ impl<'a> Lowerer<'a> {
             retries_answered_ms: s.retries_answered.as_ref().and_then(|kept| corvid_types::run_retention::retries_answered_millis(kept).ok()),
             runs_at_once: s.runs_at_once.as_ref().and_then(|declared| u32::try_from(declared.count).ok()),
             page_language: s.page_language.as_ref().map(|declared| declared.tag.clone()),
+            timeout: s.timeout.clone(),
             span: s.span,
         }
     }
@@ -990,6 +992,7 @@ impl<'a> Lowerer<'a> {
                 // The checker refused an unusable window before lowering.
                 window_secs: corvid_types::webhook::window_seconds(clause).ok().flatten(),
             }),
+            timeout: r.timeout.clone(),
             span: r.span,
         }
     }

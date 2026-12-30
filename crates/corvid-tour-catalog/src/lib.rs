@@ -96,6 +96,7 @@ agent plan_goal(goal: String) -> Int:
 traces: none
 
 server tasks:
+    timeout: 30s
     route GET "/cards" -> json List<Card>:
         return Card.all().take(100)
 
@@ -1052,6 +1053,7 @@ type Classified:
 traces: none
 
 server secure_api:
+    timeout: 30s
     # This route COMPILES and SERVES: `corvid serve` resolves the
     # caller's session to a verified `actor` and enforces the policy
     # before the handler runs — an unauthenticated request is a 401,
@@ -1118,6 +1120,7 @@ agent worker() -> Bool:
 traces: none
 
 server billing_api:
+    timeout: 30s
     # Enforced before the handler runs: a caller without a session is
     # 401, one lacking `admin` (or `refund:write`) is 403. `actor` is the
     # verified caller — never anything the request supplies.

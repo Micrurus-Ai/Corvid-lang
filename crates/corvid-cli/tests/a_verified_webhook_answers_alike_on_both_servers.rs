@@ -44,6 +44,11 @@ server payments:
 /// The provider's payload carries fields the program does not declare.
 const EVENT: &str = r#"{"id":"evt_1QZ","object":"event","type":"payment_intent.succeeded","data":{"amount":2000}}"#;
 
+/// A payload that gives a key twice. A provider writes its own payload and
+/// signs every byte, so it is read as it was, its last value kept, and
+/// not refused as a caller's body is.
+const EVENT_WITH_A_KEY_TWICE: &str = r#"{"id":"evt_1","id":"evt_2","object":"event"}"#;
+
 /// A payload the provider signs that does not decode as a `PaymentEvent`.
 const NOT_AN_EVENT: &str = r#"{"object":"event","type":"ping"}"#;
 
@@ -151,7 +156,9 @@ fn answers(port: u16) -> Vec<(&'static str, u16, String)> {
     let recent = stripe_signature(fresh - 240, EVENT);
     // Signed by the provider, but not a `PaymentEvent`: it has no `id`.
     let signed_not_an_event = stripe_signature(fresh, NOT_AN_EVENT);
+    let signed_with_a_key_twice = stripe_signature(fresh, EVENT_WITH_A_KEY_TWICE);
     let cases: Vec<(&'static str, Option<&str>, &str)> = vec![
+        ("signed, a key given twice", Some(&signed_with_a_key_twice), EVENT_WITH_A_KEY_TWICE),
         ("genuine", Some(&genuine), EVENT),
         ("recent", Some(&recent), EVENT),
         ("signed, not an event", Some(&signed_not_an_event), NOT_AN_EVENT),
@@ -258,6 +265,7 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
     let expected: Vec<(&str, u16, &str)> = vec![
         ("genuine", 200, "received evt_1QZ"),
         ("recent", 200, "received evt_1QZ"),
+        ("signed, a key given twice", 200, "received evt_2"),
         ("signed, not an event", 400, "invalid_body"),
         ("changed body", 401, "webhook_signature_invalid"),
         ("another key", 401, "webhook_signature_invalid"),
@@ -291,6 +299,7 @@ fn both_servers_answer_every_delivery_alike_and_never_say_the_secret() {
         serve_verified,
         vec![
             verified("/webhooks/github", "github", Some("gh-genuine-1")),
+            verified("/webhooks/stripe", "stripe", None),
             verified("/webhooks/stripe", "stripe", None),
             verified("/webhooks/stripe", "stripe", None),
             verified("/webhooks/stripe", "stripe", None),

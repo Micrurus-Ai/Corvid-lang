@@ -94,11 +94,11 @@ fn a_file_with_errors_is_reported_as_not_checked_never_passed_over() {
 }
 
 /// The list is the compiler's: every warning marked as "will stop
-/// compiling" is one `upgrade check` reports, and the five this release
+/// compiling" is one `upgrade check` reports, and the six this release
 /// has are all marked.
 #[test]
 fn the_warnings_this_release_deprecates_are_the_ones_listed() {
-    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212", "W0102", "W0103", "W0104"]);
+    assert_eq!(corvid_types::STOPS_COMPILING, ["W0211", "W0212", "W0102", "W0103", "W0104", "W0704"]);
     assert!(corvid_types::TypeWarningKind::ReviewerRuleMissing { subject: "route `/pay`".into(), steps: vec![] }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::UntrustedMcpCallWithoutApproval {
         subject: "action `look_up`".into(),
@@ -110,4 +110,44 @@ fn the_warnings_this_release_deprecates_are_the_ones_listed() {
     assert!(corvid_types::TypeWarningKind::FnKeywordDeprecated { name: "f".into() }.stops_compiling());
     assert!(corvid_types::TypeWarningKind::LambdaKeywordDeprecated.stops_compiling());
     assert!(!corvid_types::TypeWarningKind::BuiltinTypeHidden { name: "T".into() }.stops_compiling());
+}
+
+/// A server that declares no `timeout:` (W0704) is listed, and `apply`
+/// writes `timeout: 30s` as its first line, indented as its entries, the
+/// limit a built server already kept. A server that declares one, even
+/// `none`, is left as it is.
+#[test]
+fn apply_gives_each_server_without_a_time_limit_the_one_it_had() {
+    let source = "traces: none\n\nserver shop:\n  page language: \"en\"\n\n  route GET \"/stock\" -> json Int:\n    return 12\n\nserver desk:\n    timeout: none\n    route GET \"/count\" -> json Int:\n        return 3\n";
+    let dir = project(source);
+    let checked = corvid(dir.path(), &["upgrade", "check", "."]);
+    let said = text(&checked);
+    assert_eq!(checked.status.code(), Some(1), "{said}");
+    assert!(said.contains("main.cor:3 [deprecation] W0704") && said.contains("replacement=corvid upgrade apply"), "{said}");
+    assert!(said.contains("syntax.server_timeout occurrences=1"), "{said}");
+
+    let applied = corvid(dir.path(), &["upgrade", "apply", "."]);
+    assert!(applied.status.success(), "{}", text(&applied));
+    let now = std::fs::read_to_string(dir.path().join("main.cor")).unwrap();
+    assert_eq!(now, source.replace("server shop:\n", "server shop:\n  timeout: 30s\n"));
+    let checked = corvid(dir.path(), &["upgrade", "check", "."]);
+    assert_eq!(checked.status.code(), Some(0), "nothing left to change: {}", text(&checked));
+}
+
+/// A comment after the server's colon stays on the server's line, which it
+/// describes, with LF and with CRLF line ends alike.
+#[test]
+fn apply_keeps_a_comment_on_the_server_s_own_line() {
+    let source = "traces: none\n\nserver shop:  # the shop\n    route GET \"/stock\" -> json Int:\n        return 12\n";
+    for (ends, source) in [("LF", source.to_string()), ("CRLF", source.replace('\n', "\r\n"))] {
+        let dir = project(&source);
+        let applied = corvid(dir.path(), &["upgrade", "apply", "."]);
+        assert!(applied.status.success(), "{ends}: {}", text(&applied));
+        let now = std::fs::read_to_string(dir.path().join("main.cor")).unwrap();
+        let newline = if ends == "CRLF" { "\r\n" } else { "\n" };
+        let expected = source.replace(&format!("server shop:  # the shop{newline}"), &format!("server shop:  # the shop{newline}    timeout: 30s{newline}"));
+        assert_eq!(now, expected, "{ends}");
+        let checked = corvid(dir.path(), &["upgrade", "check", "."]);
+        assert_eq!(checked.status.code(), Some(0), "{ends}: nothing left to change: {}", text(&checked));
+    }
 }

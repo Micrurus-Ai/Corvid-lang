@@ -20,7 +20,7 @@ use corvid_ir::IrType;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 
-use crate::action_calls::{catalog, decode_json_input, decode_text_input, TextInputRefusal};
+use crate::action_calls::{catalog, decode_text_input, sent_json_input_or_refusal, TextInputRefusal};
 
 pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Option<&str>, remote: Option<crate::act_remote::Remote<'_>>, for_tests: bool, flags: &[String]) -> Result<u8> {
     let connector_mode = crate::run_cmd::parse_connector_mode(mode)?;
@@ -86,10 +86,10 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             // says it in, after the name of what was given here.
             let sent = corvid_public_json::sent_json::SentJson::read(text.as_bytes())
                 .map_err(|why| anyhow::anyhow!("`--json` is not JSON: {}", why.what()))?;
-            match sent.reading(|value| decode_json_input(endpoint, value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None })) {
+            match sent_json_input_or_refusal(endpoint, &sent, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
-                    print_refusal(&refused, Named::AsSent);
+                    print_refusal(&refused.to_json(), Named::AsSent);
                     return Ok(1);
                 }
             }

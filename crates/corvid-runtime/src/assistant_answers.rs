@@ -7,6 +7,9 @@
 //! answer from here, so an assistant is told the same by either
 //! (`docs/proposals/built-servers-serve-assistants.md`).
 
+use corvid_public_json::action_input_refusals::keys_given_twice;
+use corvid_public_json::refused_input::{one_line_because, Sent, Why};
+use corvid_public_json::repeated_keys::{read_noting_repeats, RepeatedKey};
 use serde_json::{json, Value};
 
 /// The protocol version Corvid's servers speak when a client names none.
@@ -22,6 +25,8 @@ pub const CONFIRMATION_WINDOW_MS: u64 = 15 * 60 * 1000;
 
 /// A request that is not JSON.
 pub const PARSE_ERROR: i64 = -32700;
+/// A request that is JSON and not one call: it gives a key two values.
+pub const INVALID_REQUEST: i64 = -32600;
 /// A method the endpoint does not answer.
 pub const METHOD_NOT_FOUND: i64 = -32601;
 /// A tool the caller may not call, or that does not exist; the answer
@@ -46,6 +51,46 @@ pub fn result(id: Value, result: Value) -> Value {
 /// A JSON-RPC error reply.
 pub fn error(id: Value, code: i64, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// What an assistant asked, read from its request's body.
+#[derive(Debug)]
+pub struct Asked {
+    pub request: Value,
+    /// Each key a call's `params.arguments` holds more than once, placed
+    /// within the arguments. They are the action's input, so they are
+    /// refused as one ([`arguments_given_twice`]), once the caller is known
+    /// to be offered the action.
+    pub repeated_arguments: Vec<RepeatedKey>,
+}
+
+/// Read an assistant's request, or the JSON-RPC error that answers one
+/// that is not JSON, or that gives a key of the call itself two values:
+/// which action it calls must not depend on which of two names is read.
+pub fn read_request(body: &[u8]) -> Result<Asked, Value> {
+    let Ok((request, repeated)) = read_noting_repeats(body) else {
+        return Err(error(Value::Null, PARSE_ERROR, "the request is not JSON"));
+    };
+    let mut repeated_arguments = Vec::new();
+    for key in &repeated {
+        match key.inside(&["params", "arguments"]) {
+            Some(argument) => repeated_arguments.push(argument),
+            None => {
+                // Which of two ids it is a reply to is not known either.
+                let id = if repeated.iter().any(|key| key.path() == "id") { Value::Null } else { request["id"].clone() };
+                return Err(error(id, INVALID_REQUEST, &one_line_because(&key.path(), &Why::GivenMoreThanOnce)));
+            }
+        }
+    }
+    Ok(Asked { request, repeated_arguments })
+}
+
+/// The tool error for a call whose arguments give a key two values, as
+/// `POST /actions/<name>` refuses the same input; `None` when they give
+/// none. `whole` is whether one record is the action's whole input.
+pub fn arguments_given_twice(repeated: &[RepeatedKey], whole: bool) -> Option<Value> {
+    let sent = if whole { Sent::ActionJson } else { Sent::ActionParameter };
+    keys_given_twice(repeated, sent).map(|refused| refused_tool(&refused.to_json(), "the input was refused"))
 }
 
 /// The error for a tool the caller may not call: the same as for one that
