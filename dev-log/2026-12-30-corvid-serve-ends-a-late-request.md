@@ -36,6 +36,10 @@ The caller's side is `serve_cmd/time_limit.rs`. A limited request runs on its ow
 - *An `atomic` block on Postgres dropped where it waited* (its caller left) gave its connection back to the pool with the transaction still open, so the next request could run inside it. A block's connection now goes back only after its commit or rollback succeeded; otherwise it is closed, which rolls the block back.
 - *A streamed answer's run was sent to the collector as the stream started,* without its end. It is now sent when the stream ends.
 
-**Tested (Linux).** TESTED_PLACEHOLDER
+**Tested (Linux).** Before the change, 8 of the 12 tests of `a_request_past_its_time_limit_is_ended_on_both_servers` failed (the server never answered within 20 seconds); the 4 that hold what must not change passed. After it, all 12 pass on `corvid serve`.
+- `serve_request_traces` 8. Its new test, that a streamed run is sent with its end, fails with the export as it was.
+- New unit tests: the clock and the stop (`corvid-runtime`), each way a busy run goes on and that it gives way (`corvid-vm`), and a caller answered while one long step goes on (`corvid-cli`, whose unit tests pass, 469).
+- Existing suites that go through the same code: an action's stream, a streamed action's record, retried calls, a caller that left, a cancelled run, run receipts, approvals in several steps, two servers and one approval, refused requests, the assistant endpoint, `try ... timeout` on both engines, failure pages, `serve_smoke` 35, and the book's snippets.
+- `cargo check --workspace --tests`.
 
 **Not tested.** The Postgres fix against a real Postgres (no server on this machine; the change is read, and the tests that use one run where `CORVID_TEST_POSTGRES_URL` is set). macOS and Windows locally. A late action through a real browser's live socket: it takes the same call every action takes, and only that call is tested. More busy requests than processors in single steps that cannot be cut short: each such step holds a thread until it ends, and with every thread held no request is answered, as before.
