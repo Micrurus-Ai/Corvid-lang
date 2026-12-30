@@ -404,9 +404,9 @@ impl DecisionServer for Deciding<'_> {
         decisions::decided(status, detail, result, page)
     }
 
-    fn reviewed(&self, id: &str, reviewer: &str, approved: bool) {
+    fn reviewed(&self, id: &str, reviewer: &str, decision: crate::approval_activity::Reviewed) {
         if let Err(error) = super::action_endpoint_exports::activity_store()
-            .and_then(|store| crate::approval_activity::reviewed(&store, id, reviewer, approved, now_ms()).map_err(|error| error.to_string()))
+            .and_then(|store| crate::approval_activity::reviewed(&store, id, reviewer, decision, now_ms()).map_err(|error| error.to_string()))
         {
             say!("corvid: the activity store failed: {error}");
         }

@@ -11,14 +11,37 @@ use crate::activity::{ActivityStore, Approval, Execution, RunCost};
 use crate::approval_decisions::Ran;
 use crate::RuntimeError;
 
-/// Record that `reviewer` decided approval `approval_id` at `at_ms`. A
-/// denied call's execution is refused: it will never run. A call with no
-/// record (a route's, not an action's) is left alone.
-pub fn reviewed(store: &ActivityStore, approval_id: &str, reviewer: &str, approved: bool, at_ms: u64) -> Result<(), RuntimeError> {
+/// How a reviewer's decision on an approval ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reviewed {
+    /// The reviewer said yes, and the request reached what they approved.
+    Approved,
+    /// The reviewer said no. The request never runs.
+    Denied,
+    /// The reviewer said yes, and the request ran to its end without
+    /// reaching the call it was held for: nothing was approved.
+    NotNeeded,
+}
+
+impl Reviewed {
+    /// The status the record's approval is given: the approval queue's
+    /// own word for the same ending.
+    pub fn status(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::Denied => "denied",
+            Self::NotNeeded => crate::approval_queue::NOT_NEEDED,
+        }
+    }
+}
+
+/// Record how `reviewer`'s decision on approval `approval_id` ended, at
+/// `at_ms`. A denied call's execution is refused: it will never run. A
+/// call with no record (a route's, not an action's) is left alone.
+pub fn reviewed(store: &ActivityStore, approval_id: &str, reviewer: &str, decision: Reviewed, at_ms: u64) -> Result<(), RuntimeError> {
     let Some(id) = store.by_approval(approval_id)? else { return Ok(()) };
-    let status = if approved { "approved" } else { "denied" };
-    store.set_approval(&id, &Approval { id: approval_id.into(), status: status.into(), reviewer: Some(reviewer.into()), at_ms: Some(at_ms) })?;
-    if !approved {
+    store.set_approval(&id, &Approval { id: approval_id.into(), status: decision.status().into(), reviewer: Some(reviewer.into()), at_ms: Some(at_ms) })?;
+    if decision == Reviewed::Denied {
         store.set_execution(&id, &Execution::Refused { at_ms, reason: "the reviewer denied it".into() })?;
     }
     Ok(())

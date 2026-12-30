@@ -36,7 +36,7 @@ impl ApprovalQueueRuntime {
                 && event.tenant_id == approval.tenant_id
         });
         let has_terminal_transition = match approval.status.as_str() {
-            "approved" | "denied" | "expired" => events.iter().any(|event| {
+            "approved" | "denied" | "expired" | super::NOT_NEEDED => events.iter().any(|event| {
                 event.status_before == "pending"
                     && event.status_after == approval.status
                     && event.trace_id == approval.trace_id
