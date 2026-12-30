@@ -40,4 +40,4 @@ On macOS against PostgreSQL 14:
 ## Not tested
 
 - PostgreSQL 17 with pgvector, which CI runs. There, `vector` is the extension in `public`.
-- A role that signs in with a password: on this Mac PostgreSQL trusts local connections, and CI checks the password.
+- A role that signs in on its own: the test takes the role for its session through the connection's `role` setting, so no password is made or stored.

@@ -56,19 +56,17 @@ impl Database {
     }
 
     /// A role that may connect and read, but may not create a schema in
-    /// this database, and the address that signs in as it.
+    /// this database, and an address that acts as it. The address signs
+    /// in as the test's own user and takes the role for the session, so
+    /// the role needs no password.
     fn role_without_create(&mut self) -> (String, String) {
         let role = format!("{}_reader", self.name);
-        let password = "planning-only";
         self.admin.batch_execute(&format!("DROP ROLE IF EXISTS {role}")).unwrap();
-        self.admin.batch_execute(&format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'")).unwrap();
+        self.admin.batch_execute(&format!("CREATE ROLE {role} NOLOGIN")).unwrap();
         self.roles.push(role.clone());
-        self.client()
-            .batch_execute(&format!("REVOKE CREATE ON DATABASE {} FROM PUBLIC, {role}; GRANT CONNECT ON DATABASE {} TO {role}", self.name, self.name))
-            .unwrap();
-        let (scheme, rest) = self.url.split_once("://").expect("a URL");
-        let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
-        (role.clone(), format!("{scheme}://{role}:{password}@{host}"))
+        self.client().batch_execute(&format!("REVOKE CREATE ON DATABASE {} FROM PUBLIC, {role}", self.name)).unwrap();
+        let separator = if self.url.contains('?') { '&' } else { '?' };
+        (role.clone(), format!("{}{separator}options=-crole%3D{role}", self.url))
     }
 
     fn client(&self) -> postgres::Client {
