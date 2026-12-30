@@ -564,10 +564,9 @@ pub(crate) fn cl_type_for(ty: &Type, span: Span) -> Result<clir::Type, CodegenEr
         // std:json's reads and `db_query_rows` in a built program — the
         // runtime's reference-counted JSON value.
         Type::JsonValue => Ok(I64),
-        Type::JsonBuilder => Err(CodegenError::not_supported(
-            "`JsonBuilder` - the JSON builder surface (`json_object_new` / `json_object_set_*` / `json_object_finish` from std/json.cor) runs on the interpreter only: a JSON builder is not compiled to native code yet. Use the interpreter (`corvid run --target interpreter`).",
-            span,
-        )),
+        // std:json's builder in a built program — the runtime's
+        // reference-counted builder object.
+        Type::JsonBuilder => Ok(I64),
         Type::JsonError => Err(CodegenError::cranelift(
             "internal compiler error: `JsonError` reached native lowering; `compile_to_object` represents it as a record first",
             span,

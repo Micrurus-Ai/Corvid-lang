@@ -1,4 +1,4 @@
-// Streaming agent view (slice 51p). Renders the accumulated chunks and
+// Streaming agent view. Renders the accumulated chunks and
 // the typed event log from `useCorvidStream`.
 
 import { type ReactNode } from "react";

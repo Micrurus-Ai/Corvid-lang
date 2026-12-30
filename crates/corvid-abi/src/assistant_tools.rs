@@ -27,6 +27,9 @@ pub struct AssistantTool {
 /// Every action the contract offers to assistants, in its order.
 pub fn offered(contract: &ApplicationContract) -> Vec<AssistantTool> {
     let components = json!({ "schemas": crate::openapi::component_schemas(&contract.types) });
+    // A tool's input is a request: each type is described as a request
+    // may send it, a plain choice by its option's name first.
+    let forms = crate::openapi::request_forms(&contract.types);
     contract
         .actions
         .iter()
@@ -41,7 +44,7 @@ pub fn offered(contract: &ApplicationContract) -> Vec<AssistantTool> {
                 name: action.callable.name.clone(),
                 description,
                 allows: line.mode == "allow",
-                input_schema: tool_input_schema(crate::openapi::action_input_schema(action), &components),
+                input_schema: tool_input_schema(crate::openapi::action_input_schema(action, &forms), &components),
             })
         })
         .collect()
@@ -63,6 +66,11 @@ pub fn offered(contract: &ApplicationContract) -> Vec<AssistantTool> {
 /// without a field's shape guesses it. Only the definitions the tool
 /// reaches are carried, so a tool's description does not grow with the
 /// application.
+///
+/// A type the contract describes twice, as a request sends it and as an
+/// answer writes it, is carried under its own name: everything in a
+/// tool's input is sent, so there is one description of each type here
+/// and nothing for `.request` to tell apart.
 pub fn tool_input_schema(mut schema: Value, components: &Value) -> Value {
     const IN_THE_CONTRACT: &str = "#/components/schemas/";
     let named = schema
@@ -73,15 +81,19 @@ pub fn tool_input_schema(mut schema: Value, components: &Value) -> Value {
     if let Some(record) = named {
         schema = record.clone();
     }
-    // Point each reference at `$defs`, and note the name it reaches.
+    // The name a component is carried under: its type's.
+    fn carried_as(component: &str) -> &str {
+        component.strip_suffix(crate::openapi::REQUEST_SUFFIX).unwrap_or(component)
+    }
+    // Point each reference at `$defs`, and note the component it reaches.
     fn repoint(at: &mut Value, reached: &mut Vec<String>) {
         match at {
             Value::Object(fields) => {
                 if let Some(Value::String(reference)) = fields.get_mut("$ref") {
-                    if let Some(name) = reference.strip_prefix(IN_THE_CONTRACT) {
-                        let name = name.to_string();
-                        *reference = format!("#/$defs/{name}");
-                        reached.push(name);
+                    if let Some(component) = reference.strip_prefix(IN_THE_CONTRACT) {
+                        let component = component.to_string();
+                        *reference = format!("#/$defs/{}", carried_as(&component));
+                        reached.push(component);
                     }
                 }
                 fields.values_mut().for_each(|value| repoint(value, reached));
@@ -93,14 +105,14 @@ pub fn tool_input_schema(mut schema: Value, components: &Value) -> Value {
     let mut waiting = Vec::new();
     repoint(&mut schema, &mut waiting);
     let mut carried = serde_json::Map::new();
-    while let Some(name) = waiting.pop() {
-        if carried.contains_key(&name) {
+    while let Some(component) = waiting.pop() {
+        if carried.contains_key(carried_as(&component)) {
             continue;
         }
-        let Some(definition) = components["schemas"].get(&name) else { continue };
+        let Some(definition) = components["schemas"].get(&component) else { continue };
         let mut definition = definition.clone();
         repoint(&mut definition, &mut waiting);
-        carried.insert(name, definition);
+        carried.insert(carried_as(&component).to_string(), definition);
     }
     if !carried.is_empty() {
         schema["$defs"] = Value::Object(carried);
@@ -125,5 +137,33 @@ mod tests {
         assert_eq!(schema["type"], "object");
         assert_eq!(schema["properties"]["column"]["$ref"], "#/$defs/Column");
         assert_eq!(schema["$defs"].as_object().unwrap().keys().collect::<Vec<_>>(), ["Column"]);
+    }
+
+    /// A tool's input is all sent, so a type described twice in the
+    /// contract is carried once, under its own name, as a request sends
+    /// it: a plain choice by its option's name first.
+    #[test]
+    fn a_tool_carries_a_type_as_a_request_sends_it_under_its_own_name() {
+        use crate::app_contract::{ContractField, ContractType, ContractVariant};
+        let field = |name: &str, type_name: &str| ContractField {
+            name: name.into(),
+            type_name: type_name.into(),
+            bounds: Default::default(),
+            ui: Default::default(),
+            upload: None,
+            label: None,
+            json_key: None,
+        };
+        let option = |name: &str| ContractVariant { name: name.into(), fields: vec![], status: None, ui: Default::default() };
+        let types = [
+            ContractType { name: "Season".into(), fields: vec![], variants: vec![option("Spring"), option("Summer")] },
+            ContractType { name: "Trip".into(), fields: vec![field("season", "Season"), field("days", "Int")], variants: vec![] },
+        ];
+        let components = json!({ "schemas": crate::openapi::component_schemas(&types) });
+        let schema = tool_input_schema(json!({ "$ref": "#/components/schemas/Trip.request" }), &components);
+        assert_eq!(schema["properties"]["season"]["$ref"], "#/$defs/Season", "{schema}");
+        assert_eq!(schema["$defs"].as_object().unwrap().keys().collect::<Vec<_>>(), ["Season"], "{schema}");
+        assert_eq!(schema["$defs"]["Season"]["oneOf"][0], json!({ "type": "string", "enum": ["Spring", "Summer"] }), "{schema}");
+        assert!(!schema.to_string().contains(crate::openapi::REQUEST_SUFFIX), "{schema}");
     }
 }

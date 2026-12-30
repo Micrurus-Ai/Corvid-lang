@@ -1462,6 +1462,12 @@ jobs:
         timeout-minutes: 10
         run: python scripts/verify_generated_route_stream.py --cli target/debug/corvid
 
+      # Packs `sdk/typescript/react`, and builds the starter on it. It
+      # publishes nothing.
+      - name: The React package installs, and the starter builds on it
+        timeout-minutes: 10
+        run: python scripts/verify_react_package.py --cli target/debug/corvid
+
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static
     # type-level analysis over multi-hop AI workflows; the drift

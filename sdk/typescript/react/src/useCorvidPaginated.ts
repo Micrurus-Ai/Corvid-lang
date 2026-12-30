@@ -1,5 +1,5 @@
-// React hook for cursor pagination (slice 51n), over `Page<Item>`
-// (slice 51f). Generic over the item type; the generated method
+// React hook for cursor pagination, over `Page<Item>`
+//. Generic over the item type; the generated method
 // signature specializes it at the call site.
 
 import { useCallback, useEffect, useRef, useState } from "react";

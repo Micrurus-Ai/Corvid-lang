@@ -72,3 +72,13 @@ pub(crate) unsafe fn slots_equal(left: u64, right: u64) -> bool {
 pub unsafe extern "C" fn corvid_json_value_eq(a: *const c_void, b: *const c_void) -> i64 {
     i64::from(**unsafe { json_value_of(a) } == **unsafe { json_value_of(b) })
 }
+
+/// A `JsonValue` as a program's printed result shows it on its own
+/// (`crate::json::shown_value`).
+///
+/// # Safety
+/// `value` must be a live native `JsonValue` object.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_json_value_display(value: *const c_void) -> crate::abi::CorvidString {
+    super::strings::string_from_rust(crate::json::shown_value(unsafe { json_value_of(value) }))
+}

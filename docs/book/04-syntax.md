@@ -156,7 +156,8 @@ like `@budget($0.50)` bound the whole subtree of calls beneath the
 agent. Here the compiler works out the worst case (at most 4,000
 characters in, at most 200 tokens out, at the model's prices) and
 refuses a budget below it. Where it cannot work out a worst case,
-for example a prompt with no `max_tokens`, it says why with warning
+for example a prompt with no `max_tokens` on a model that declares none
+either, it says why with warning
 `W0252`, and the budget is held while the program runs.
 
 ### `effect` — named effect declaration

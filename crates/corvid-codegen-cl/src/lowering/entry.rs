@@ -664,6 +664,9 @@ fn check_entry_boundary_type(ty: &Type, span: Span, role: &str, types: &[corvid_
             ),
             span,
         )),
+        // A `JsonValue` or `JsonBuilder` result prints in the interpreter's
+        // words (`corvid_runtime::json::shown_value`, `shown_builder`).
+        Type::JsonValue | Type::JsonBuilder if role == "return" => Ok(()),
         Type::JsonValue | Type::JsonBuilder | Type::JsonError => Err(CodegenError::not_supported(
             format!(
                 "entry agent {role} of type `{}` - a JSON handle runs on the interpreter only; an entry agent that returns a JSON handle has no native command-line representation. Convert to a printable shape (e.g. via `json_object_finish` returning String) for native execution, or use the interpreter tier (`corvid run --target interpreter`).",
@@ -816,6 +819,19 @@ fn emit_entry_result_print(
             let display = runtime.tensor_operations.get(&crate::tensor_methods::TensorOperation::Display).copied().ok_or_else(|| {
                 CodegenError::cranelift("the `Tensor` display operation was not declared", span)
             })?;
+            let display = module.declare_func_in_func(display, builder.func);
+            let call = builder.ins().call(display, &[result_val]);
+            let text = builder.inst_results(call)[0];
+            builder.declare_value_needs_stack_map(text);
+            let r = module.declare_func_in_func(runtime.print_string, builder.func);
+            builder.ins().call(r, &[text]);
+            emit_release(builder, module, runtime, text);
+            emit_release(builder, module, runtime, result_val);
+        }
+        // `JsonValue({"a":1})` and `JsonBuilder(2 fields)`, the
+        // interpreter's printed forms, written by the runtime.
+        Type::JsonValue | Type::JsonBuilder => {
+            let display = if *return_ty == Type::JsonValue { runtime.json_value_display } else { runtime.json_builder_display };
             let display = module.declare_func_in_func(display, builder.func);
             let call = builder.ins().call(display, &[result_val]);
             let text = builder.inst_results(call)[0];

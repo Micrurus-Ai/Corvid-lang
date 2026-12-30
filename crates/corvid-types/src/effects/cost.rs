@@ -52,9 +52,16 @@ fn worst_case_poll_count(protocol: &corvid_ast::ProviderProtocolDecl) -> u64 {
 }
 
 /// The cost estimate of one call to `prompt`, for a contract that lists
-/// the prompt as a callable of its own.
-pub fn compute_prompt_cost(prompt: &corvid_ast::PromptDecl, registry: &EffectRegistry) -> CostEstimate {
-    let tree = effect_node_for_prompt(prompt, registry, &|_| None);
+/// the prompt as a callable of its own. `file` declares the prompt, and
+/// `imports` are its program's other modules, so a model the prompt names
+/// is found with its own `max_tokens:`.
+pub fn compute_prompt_cost(
+    prompt: &corvid_ast::PromptDecl,
+    registry: &EffectRegistry,
+    file: &corvid_ast::File,
+    imports: Option<&CostImports<'_>>,
+) -> CostEstimate {
+    let tree = effect_node_for_prompt(prompt, registry, &|_| None, &|model| declared_token_limit(file, imports, model));
     CostEstimate { dimensions: tree.costs.clone(), tree, warnings: Vec::new(), bounded: true }
 }
 
@@ -1052,7 +1059,7 @@ impl<'a> CostAnalyzer<'a> {
         }
         if let Some(prompt) = method.prompt() {
             let local = |model: &str| self.local_model_costs(model);
-            let mut node = effect_node_for_prompt(prompt, self.registry, &local);
+            let mut node = effect_node_for_prompt(prompt, self.registry, &local, &|model| self.model_token_limit(model));
             node.name = label;
             node.span = span;
             return Some((node, true));
@@ -1132,7 +1139,7 @@ impl<'a> CostAnalyzer<'a> {
                 let prompt = find_prompt(self.file, name)?;
                 // A step is located where it is called, as tool steps are.
                 let local = |model: &str| self.local_model_costs(model);
-                let mut node = effect_node_for_prompt(prompt, self.registry, &local);
+                let mut node = effect_node_for_prompt(prompt, self.registry, &local, &|model| self.model_token_limit(model));
                 node.span = span;
                 Some(bounded(node))
             }
@@ -1195,6 +1202,11 @@ impl<'a> CostAnalyzer<'a> {
             _ => None,
         })?;
         Some(effect_node_for_decl(&name.name, CostNodeKind::Tool, &import.effect_row, Effect::Safe, self.registry, span))
+    }
+
+    /// The `max_tokens:` of the model a prompt here names `name`.
+    fn model_token_limit(&self, name: &str) -> Option<u64> {
+        declared_token_limit(self.file, self.imports, name)
     }
 
     /// What one call to the model a prompt routes to, by `name`, costs when
@@ -1504,10 +1516,23 @@ fn effect_node_for_decl(
     }
 }
 
+/// The `max_tokens:` of the model declared under `name`: in `file`, or in
+/// any other module of its program. A model is one name across a program
+/// (two files may declare one name only as the same model), and the
+/// runtime finds a call's model by that name alone, so this finds the
+/// declaration whose limit the request carries. `None` when no model of
+/// that name is declared, or it gives no limit.
+fn declared_token_limit(file: &corvid_ast::File, imports: Option<&CostImports<'_>>, name: &str) -> Option<u64> {
+    corvid_ast::declared_max_tokens_in(file, name).or_else(|| {
+        imports?.all_modules.values().find_map(|module| corvid_ast::declared_max_tokens_in(&module.file, name))
+    })
+}
+
 fn effect_node_for_prompt(
     prompt: &corvid_ast::PromptDecl,
     registry: &EffectRegistry,
     local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, Decimal>>,
+    model_token_limit: &dyn Fn(&str) -> Option<u64>,
 ) -> CostTreeNode {
     let effect_names: Vec<&str> = prompt
         .effect_row
@@ -1579,7 +1604,7 @@ fn effect_node_for_prompt(
         span: prompt.span,
         dangerous: false,
         file: None,
-        model_calls: Some(prompt_calls(prompt)),
+        model_calls: Some(prompt_calls(prompt, model_token_limit)),
     }
 }
 

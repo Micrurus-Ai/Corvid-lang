@@ -421,7 +421,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, judged: &IrFile, plain: &dyn Fn(&T
     let Some(judged_handler) = judged.agents.iter().find(|agent| agent.id == handler.id) else {
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
     };
-    let encodable = |ty: &Type| crate::native_json_encodable_type(ty, &judged.types);
+    let encodable = |ty: &Type| crate::lowering::native_edge_answer_type(ty, &judged.types);
     let returned_error = matches!(route.response_kind, RouteResponseKind::Json).then(|| returned_error(ir, &handler.return_ty)).flatten();
     let stream = match (&route.response_ty, &judged_handler.return_ty) {
         (Type::Stream(item), Type::Stream(judged_item)) => {

@@ -533,7 +533,10 @@ impl<'ir> Interpreter<'ir> {
                     rendered: retry_rendered.clone(),
                     args: self.model_args(prompt, arg_values, span)?,
                     output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
-                    sampling: self.resolve_sampling(prompt, &actual_model),
+                    // The first request's own, as native code retries: a
+                    // retry carries no other limit or temperature than the
+                    // request it repeats.
+                    sampling,
                     // A prompt with an image keeps it on its retry, by the
                     // rule native code retries by.
                     messages: corvid_runtime::conversation::retry_messages(&first_messages, rendered, &retry_rendered),

@@ -195,3 +195,104 @@ fn an_image_on_a_model_with_no_ceiling_is_unknown_and_never_free() {
     let free = Prices { default_model: Some("local"), schema_tokens: 0 };
     assert_eq!(known(bound(LOOK, "main", &free)), Decimal::ZERO);
 }
+
+/// A prompt over two models, `haiku` ($1 in, $5 out a million) and `sonnet`
+/// ($3, $15), each with the limit given it, and `body` for its clauses.
+fn over_two_models(haiku: Option<u64>, sonnet: Option<u64>, body: &str) -> String {
+    let model = |name: &str, limit: Option<u64>| match limit {
+        Some(limit) => format!("model {name}:\n    max_tokens: {limit}\n\n"),
+        None => format!("model {name}:\n    temperature: 0.1\n\n"),
+    };
+    format!(
+        "{}{}prompt ask(text: String where len_between(1, 100), short: Bool) -> String:\n{body}    \"Answer: {{text}}\"\n\n\
+         agent main(text: String where len_between(1, 100), short: Bool) -> String:\n    return ask(text, short)\n",
+        model("haiku", haiku),
+        model("sonnet", sonnet),
+    )
+}
+
+/// The input of one call of [`over_two_models`]' prompt.
+const ASKED: i64 = 8 + 100 * 6 + 2 + 16 + 64;
+
+/// Dollars for `tokens` at so many dollars a million.
+fn at(tokens: i64, dollars: i64) -> Decimal {
+    Decimal::from_int(tokens * dollars).checked_mul(&Decimal::parse("0.000001").unwrap()).unwrap()
+}
+
+fn sum(parts: &[Decimal]) -> Decimal {
+    parts.iter().fold(Decimal::ZERO, |total, part| total.checked_add(part).unwrap())
+}
+
+const TO_HAIKU: &str = "    route:\n        _ -> haiku\n";
+const TO_EITHER: &str = "    route:\n        short -> haiku\n        _ -> sonnet\n";
+
+/// The limit counted is the one the request carries: the prompt's when it
+/// sets one, though it be the larger, else its model's.
+#[test]
+fn a_models_own_limit_is_counted_where_the_prompt_sets_none() {
+    let with = |own: &str| known(bound(&over_two_models(Some(200), None, &format!("{TO_HAIKU}{own}")), "main", &PRICED));
+    let out = |tokens: i64| sum(&[at(ASKED, 1), at(tokens, 5)]);
+    assert_eq!(with(""), out(200), "its model's");
+    assert_eq!(with("    with max_tokens 50\n"), out(50), "the prompt's, the smaller");
+    assert_eq!(with("    with max_tokens 900\n"), out(900), "the prompt's, the larger");
+}
+
+/// Of several models, each counts at its own limit and price, and the
+/// dearest is the bound: whichever is chosen, no call costs more.
+#[test]
+fn a_routed_prompt_is_bounded_by_the_dearest_of_its_models_at_their_own_limits() {
+    let either = |haiku, sonnet| known(bound(&over_two_models(Some(haiku), Some(sonnet), TO_EITHER), "main", &PRICED));
+    let haiku = |limit: i64| sum(&[at(ASKED, 1), at(limit, 5)]);
+    let sonnet = |limit: i64| sum(&[at(ASKED, 3), at(limit, 15)]);
+    assert!(haiku(5_000) > sonnet(100), "the cheap model's large answer is the dearer");
+    assert_eq!(either(5_000, 100), haiku(5_000));
+    assert_eq!(either(100, 5_000), sonnet(5_000));
+    let rollout = known(bound(&over_two_models(Some(5_000), Some(100), "    rollout 10% sonnet, else haiku\n"), "main", &PRICED));
+    assert_eq!(rollout, haiku(5_000));
+}
+
+/// Where each of several models is asked, each counts at its own limit.
+#[test]
+fn every_model_a_prompt_asks_counts_at_its_own_limit() {
+    let both = sum(&[at(ASKED, 1), at(200, 5), at(ASKED, 3), at(100, 15)]);
+    for body in ["    ensemble [haiku, sonnet] vote majority\n", "    progressive:\n        haiku below 0.80\n        sonnet\n"] {
+        assert_eq!(known(bound(&over_two_models(Some(200), Some(100), body), "main", &PRICED)), both, "{body}");
+    }
+}
+
+/// A model with no limit leaves the bound unknown, and the reason names
+/// that model and not the one that has a limit.
+#[test]
+fn a_model_with_no_limit_is_named() {
+    let message = |body: &str| match bound(&over_two_models(Some(200), None, body), "main", &PRICED) {
+        CostBound::Unknown(reasons) => {
+            assert_eq!(reasons.len(), 1, "{reasons:#?}");
+            assert_eq!((reasons[0].kind, reasons[0].subject.as_str()), (UnknownKind::NoMaxTokens, "ask"));
+            reasons[0].message.clone()
+        }
+        CostBound::Known(amount) => panic!("expected an unknown bound, got {amount}"),
+    };
+    for body in [
+        TO_EITHER,
+        "    rollout 10% sonnet, else haiku\n",
+        "    ensemble [haiku, sonnet] vote majority\n",
+        "    progressive:\n        haiku below 0.80\n        sonnet\n",
+    ] {
+        let said = message(body);
+        assert!(said.contains("nor model sonnet,") && !said.contains("haiku"), "{body}: {said}");
+    }
+    // A prompt that names no model sends no model's limit, even when the
+    // deployment's default is one that declares its own.
+    let unnamed = message("");
+    assert_eq!(unnamed, "Prompt ask has no max_tokens, so its reply has no length bound.");
+}
+
+/// A prompt that says only what format it needs is sent to the cheapest
+/// model that gives it, not to the deployment's default, so its price is
+/// unknown even where the default is known.
+#[test]
+fn a_model_picked_by_output_format_is_not_priced_at_the_default() {
+    let src = "model haiku:\n    output_format: strict_json\n\nprompt ask(short: Bool) -> String:\n    output_format: strict_json\n    with max_tokens 10\n    \"Answer {short}\"\n\n\
+               agent main(short: Bool) -> String:\n    return ask(short)\n";
+    assert_eq!(kinds(bound(src, "main", &PRICED)), vec![(UnknownKind::ModelChosenAtRunTime, "ask".into())]);
+}
