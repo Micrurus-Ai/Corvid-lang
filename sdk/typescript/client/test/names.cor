@@ -1,0 +1,44 @@
+# Names that are ordinary in Corvid and mean something else in TypeScript.
+# The generated client and the starter must compile with every one of them,
+# and send each value under its Corvid name or JSON key:
+# `scripts/verify_react_package.py` checks both.
+
+identity users:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("public")
+    roles:
+        member: "names.use"
+
+traces: none
+
+type Signup:
+    new: String
+    @json(key: "cf-turnstile-response")
+    captcha: String
+    @json(key: "first-visit")
+    visits: Int
+
+action sign_up(new: Signup) -> String requires anyone:
+    return new.new
+
+action move(class: Int, class_: Int, default: String) -> Int requires anyone:
+    return class + class_
+
+action client(id: Int) -> Int requires anyone:
+    return id
+
+action client_(id: Int) -> Int requires anyone:
+    return id
+
+action constructor(function: String) -> Stream<String> requires anyone:
+    yield function
+
+action logout(var: Int) -> Int requires anyone:
+    return var
+
+server names:
+    timeout: 30s
+    route GET "/lessons/{class}/{new: Int}" -> json String:
+        return path.class
