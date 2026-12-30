@@ -1,6 +1,6 @@
 # Planning a migration in a schema of its own
 
-Status: draft, for the session that owns the front end and documentation to read before it is built. Readiness item 1167.
+Status: read by the session that owns the front end and documentation, with the five changes below folded in, and built with it. Readiness item 1167.
 
 ## What happens today
 
@@ -16,11 +16,12 @@ corvid migrate plan src/main.cor --in-its-own-schema
 
 The planner connects to the database the program's `database` block declares, with its `tls:` policy, as `corvid migrate up --program` does, so no connection string is typed. Inside one transaction it:
 
-1. records which tables exist outside the planning schema;
-2. creates a schema named `corvid_plan_<process id>_<random>`, refusing one that already exists;
-3. sets `search_path` for the transaction to that schema alone, plus the schema of an extension the history needs (below);
-4. applies every migration, checking after each file that no table outside the planning schema was locked for writing, and stops with a refusal naming the table and the file if one was;
-5. compares, writes the new migration file, and rolls the transaction back.
+1. refuses, before anything runs, what the text shows would reach outside (below);
+2. records every table, sequence, index and view outside the planning schema;
+3. creates a schema named `corvid_plan_<process id>_<random>`;
+4. sets, for the transaction, `search_path` to that schema followed by the schema of each extension the history creates, `lock_timeout` to two seconds and `statement_timeout` to ten;
+5. applies every migration one statement at a time, and after each statement reads `pg_locks` for this connection and the four settings back, stopping with a refusal at the first write lock on something recorded at step 2 or the first changed setting;
+6. compares, writes the new migration file, and rolls the transaction back.
 
 The rollback removes the schema and everything in it. If the planner is stopped or the connection drops, PostgreSQL rolls back the open transaction, so nothing is left behind in any case. The planner never commits.
 
@@ -34,14 +35,27 @@ The planner refuses a named schema that holds anything, and works in it the same
 
 ### What is refused, and why
 
-Each refusal is a sentence that says what to do instead. All of them leave the database as it was.
+Each refusal is a sentence that says what to do instead. The text is read first, by the one scanner that also finds `BEGIN` and `COMMIT` in a migration and now splits a file into statements, so strings, comments and dollar-quoted bodies are skipped:
 
-- **A migration that names a schema** (`public.notes`, `"app"."notes"`). It would write outside the planning schema. Checked before anything runs, by the same scanner that already finds `BEGIN` and `COMMIT` in a migration, so strings, comments and dollar-quoted bodies are skipped.
-- **An extension the database does not have.** Corvid writes `CREATE EXTENSION IF NOT EXISTS vector;` for a table with embeddings. Creating an extension changes the whole database, not one schema. When the extension is already installed, the statement does nothing, and the planner puts the extension's schema on `search_path` after the planning schema so `vector(3)` resolves. When it is not installed, the planner refuses and says to install it first (`CREATE EXTENSION vector;`, by the database's owner), or to plan with `--scratch` against an empty database.
-- **A write to a table outside the planning schema,** caught after each file. With the planning schema first on `search_path`, an unqualified name only reaches another schema when the history refers to a table it never created (`DROP TABLE IF EXISTS old_notes`, for example, or a table made by hand). The check reads `pg_locks` for this connection against the tables recorded at step 1. This was tried on PostgreSQL 14: `DROP TABLE IF EXISTS live` with `public` on the path took an `AccessExclusiveLock` on the live table, which the check names, and the rollback kept its row. Without `public` on the path, the same statement does nothing.
-- **Waiting on a busy table.** `lock_timeout` is set to two seconds for the transaction, so a plan never queues behind the application's own work. A plan that would wait is refused with the table's name.
+- **A migration that names a schema** (`public.notes`, `"app"."notes"`). A name before a `.` counts as a schema when the database has a schema of that name, so `notes.id` is not one.
+- **An extension the database does not have.** Corvid writes `CREATE EXTENSION IF NOT EXISTS vector;` for a table with embeddings. Creating an extension changes the whole database. When the extension is installed, the statement does nothing, and its schema goes on `search_path` after the planning schema so `vector(3)` resolves. When it is not, the planner says to install it first or to plan with `--scratch`. `ALTER EXTENSION` and `DROP EXTENSION` are refused outright.
+- **What acts outside the transaction,** which no lock shows and no rollback undoes: `dblink`, `COPY ... TO` a file or `TO PROGRAM`, `lo_export`, the server's file functions, and ending or signalling other connections. The whole text is read for these, strings and function bodies too, since `EXECUTE` can run what a string holds. A function an extension provides can still act outside unseen; the reference says plainly that such a migration is planned with `--scratch`.
 
-The planner holds a lock on a live table only from the statement that takes it to the end of that file, and only when the history reaches outside its own tables, which is the case it then refuses. The reference says so.
+Then, after each statement:
+
+- **A write lock on a table or sequence outside the planning schema.** This is the second line of defence, and the only one that sees a write from inside a `DO` block or function (`EXECUTE 'DELETE FROM public.notes'`). With the planning schema first on `search_path`, an unqualified name reaches another schema only when the history refers to something it never created (`DROP TABLE IF EXISTS old_notes`). Checking after each statement, not each file, holds a live table only for the statement that took it, and `statement_timeout` bounds that at ten seconds. A sequence is recorded too: `nextval` takes a write lock on it. Its number is not rolled back, so the refusal says the sequence's next number skips.
+- **A changed setting.** A migration that runs `SET search_path`, changes either timeout, or `SET ROLE` is refused at that statement.
+- **Waiting on a busy table.** `lock_timeout` is two seconds, so a plan never queues behind the application's own work.
+
+This was tried on PostgreSQL 14 before it was built: `DROP TABLE IF EXISTS live` with `public` on the path took an `AccessExclusiveLock` on the live table, a dropped table no longer joins to `pg_class` in the same transaction (so the check compares against identifiers recorded first), and `nextval` on a live sequence took a `RowExclusiveLock` whose effect survived the rollback.
+
+### The weakest configuration
+
+An installed extension usually lives in `public`, beside the live tables, so `public` is on the planning path. Every test runs there.
+
+### Found while building
+
+The query asking whether the embedding record table exists found one anywhere on `search_path`; every other catalog query reads only the current schema. With `public` on the path, a plan would have compared its history with the live database's records. It now reads only the current schema, which is what the start check means too.
 
 ### Run only when asked
 
@@ -69,16 +83,13 @@ Two flags are added and nothing is renamed. `--scratch` behaves as before, apart
 
 ## Slices
 
-1. `--in-its-own-schema` and `--in-schema NAME`, with every refusal above, the reference page and the book's chapter on tables. Tests run against PostgreSQL where `CORVID_TEST_POSTGRES_URL` is set, as the existing migration lifecycle test does:
-   - a second plan on a database that already holds the first migration's tables writes the same file `--scratch` writes against an empty database;
-   - after the plan, no schema named `corvid_plan_%` remains, and the live rows are unchanged;
-   - a migration naming `public.` is refused before it runs;
-   - a history that drops a table it never created is refused, naming the table;
-   - a missing extension is refused, and an installed one plans;
-   - a named schema that holds a table is refused.
-2. The `--scratch` refusal names the new flag.
+1. One slice: `--in-its-own-schema` and `--in-schema NAME`, every refusal above, the reference page, the command reference and the book's chapter on tables, and the `--scratch` refusal naming the new flag. The tests run where `CORVID_TEST_POSTGRES_URL` is set, each in a database of its own with `citext` installed in `public` and a live table holding rows and a sequence. Before and after each plan or refusal they compare the schemas, every table's rows and every sequence's last value:
+   - a second plan on a database holding the first migration's tables writes what `--scratch` writes against an empty database;
+   - a named schema is used and left empty, one holding a table is refused, and a missing one is refused;
+   - each refusal: a named schema, a missing extension, `DROP EXTENSION`, `dblink`, `COPY ... TO PROGRAM`, `COMMIT`, a `DO` block's `EXECUTE`, an unqualified `DROP TABLE IF EXISTS` that falls through to `public`, an `UPDATE` of a live table, and `SET` of each setting;
+   - `nextval` on a live sequence is refused, and the sequence is the one thing that moved.
 
 ## Out of scope
 
-- Planning for a program whose tables live in more than one database. That is already planned work for `--scratch` too.
+- Planning for a program whose tables live in more than one database, which is refused by name. That is already planned work for `--scratch` too.
 - SQLite, which needs none of this.

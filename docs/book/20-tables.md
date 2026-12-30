@@ -139,6 +139,8 @@ corvid migrate plan main.cor
 plan: wrote migrations/001_create_shelf.sql for Shelf
 ```
 
+On Postgres, add `--in-its-own-schema`: the planner works in your database, inside a schema it creates and removes again, and refuses a migration that would reach anything outside it. The [tables reference](../reference/tables.md#planning-on-postgres) says how, and how to plan against an empty database instead.
+
 The file it wrote is plain SQL for you to read before anything runs:
 
 ```sql

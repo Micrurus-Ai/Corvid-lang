@@ -1087,12 +1087,66 @@ have no scratch database. Instead, once every migration is applied,
 exit 1 naming what no migration makes. Status skips the comparison
 while migrations are pending, since they may make it.
 
-On SQLite the planner's database is in memory. On Postgres it is a scratch
-database you name, and `migrate up` reads the database from the program:
+On SQLite the planner's database is in memory. On Postgres there are two
+ways, and you choose one by name.
+
+### Planning on Postgres
+
+With one database, plan in it, inside a schema of the plan's own:
+
+```sh
+corvid migrate plan src/main.cor --in-its-own-schema
+corvid migrate up --program src/main.cor
+```
+
+The planner connects to the database the program's `database` block
+declares, with its `tls:` policy. Inside one transaction it creates a
+schema named `corvid_plan_...`, applies every migration there, compares,
+writes the new migration file, and rolls the transaction back. The
+rollback removes the schema and everything in it, and so does a
+connection that drops partway: nothing the plan made is left behind. A
+role that may not create a schema makes an empty one once and names it
+with `--in-schema NAME`; the planner refuses one that holds anything, and
+leaves it empty.
+
+The plan's `search_path` is its own schema, followed by the schema of
+each extension the migrations create. Each statement of each migration
+runs on its own, and after each one the planner checks that it took no
+write lock on a table or sequence outside the planning schema and did not
+change `search_path`, `lock_timeout`, `statement_timeout` or the role.
+These are refused, each with a sentence saying what to do instead:
+
+- a migration that names a schema, such as `public.notes`, checked
+  before anything runs;
+- `CREATE EXTENSION` for an extension the database does not have, since
+  creating one changes the whole database (install it first), and any
+  `ALTER EXTENSION` or `DROP EXTENSION`; an installed extension's
+  `CREATE EXTENSION IF NOT EXISTS` does nothing and is allowed;
+- a statement that writes to a table or sequence outside the planning
+  schema, even from inside a `DO` block or a function, where only the
+  check after the statement sees it;
+- a statement that waits more than two seconds for a lock, or runs for
+  more than ten;
+- anything that acts outside the transaction, which no lock shows and no
+  rollback undoes: `dblink`, `COPY ... TO` a file or `TO PROGRAM`,
+  `lo_export`, the server's file functions, and ending or signalling
+  other connections.
+
+What the check after a statement catches has already run, inside the
+transaction. The rollback undoes it, with one exception: a sequence's
+number is never rolled back, so a refused `nextval` leaves a gap in that
+sequence's numbers, and the refusal says so. A live table can be held by
+a statement the plan then refuses for at most ten seconds, the longest a
+statement may run, and only when a migration reaches outside its own
+tables. A function an extension provides can act outside the transaction
+in ways no check sees; a migration that calls such things, or that must
+reach the database's own tables, is planned with `--scratch` against an
+empty database.
+
+The other way is a scratch database you name:
 
 ```sh
 corvid migrate plan src/main.cor --scratch SCRATCH_DATABASE_URL
-corvid migrate up --program src/main.cor
 ```
 
 `--scratch` names the environment variable holding an empty database's

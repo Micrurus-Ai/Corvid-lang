@@ -179,15 +179,24 @@ fn apply_pending(tx: &mut Transaction<'_>, migrations: &[MigrationFile], state: 
 /// Run migration SQL inside the runner's transaction, refusing any
 /// statement that would end it.
 pub(crate) fn run_migration_sql(tx: &mut Transaction<'_>, sql: &str) -> Result<()> {
+    refuse_transaction_control(sql)?;
+    tx.batch_execute(sql).map_err(|e| anyhow::anyhow!("{}", database_error_detail(&e)))
+}
+
+/// Refuse SQL holding a statement that would begin or end the runner's
+/// transaction.
+pub(crate) fn refuse_transaction_control(sql: &str) -> Result<()> {
     if let Some(statement) = transaction_control(sql) {
         bail!(
             "the migration contains `{statement}`; `corvid migrate` runs each migration in its own transaction, so a migration may not begin or end one"
         );
     }
-    tx.batch_execute(sql).map_err(|e| {
-        let detail = e.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| e.to_string());
-        anyhow::anyhow!("{detail}")
-    })
+    Ok(())
+}
+
+/// What the database said about a statement it refused.
+pub(crate) fn database_error_detail(error: &postgres::Error) -> String {
+    error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string())
 }
 
 /// A table's columns as stored in the current schema; empty if the table

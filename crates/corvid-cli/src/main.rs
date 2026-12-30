@@ -69,6 +69,7 @@ mod lineage_cmd;
 mod lineage_input;
 mod migrate_cmd;
 mod migrate_plan_cmd;
+mod migrate_plan_schema;
 mod migrate_postgres;
 mod migrate_rekey_cmd;
 mod migrate_sqlite;
