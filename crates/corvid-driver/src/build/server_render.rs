@@ -588,10 +588,16 @@ fn checked_runner(refused: &str, after: &str) -> std::io::Result<()> {{
     let matches = match checked.as_ref() {{
         Some((known, matches)) if *known == stamp => *matches,
         _ => {{
-            let found = std::fs::read(handler_path()).map(|bytes| {{
+            // Read a piece at a time. The runner is large, and read whole
+            // it took as much new memory at every start: more than a small
+            // container has, and over a minute to be given on a machine
+            // short of free pages, as one is just after a build.
+            let found = {{
                 use sha2::Digest;
-                Sha256::digest(&bytes)
-            }})?;
+                let mut hasher = Sha256::new();
+                std::io::copy(&mut std::fs::File::open(handler_path())?, &mut hasher)?;
+                hasher.finalize()
+            }};
             let matches = found.as_slice() == HANDLER_SHA256.as_slice();
             *checked = Some((stamp, matches));
             matches
