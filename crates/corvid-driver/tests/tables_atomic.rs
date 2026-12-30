@@ -116,10 +116,14 @@ async fn a_recorded_atomic_run_replays_without_the_database() {
 /// inside an `atomic:` block, the block's writes are undone, and nothing
 /// that runs next runs inside its transaction. On Postgres its connection
 /// once went back to the pool with the transaction open: the next caller's
-/// writes joined it, and were lost with it.
+/// writes joined it, and were lost with it. A block on SQLite never waits
+/// once it has its turn, so it is not dropped part way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_block_dropped_where_it_waits_is_undone_and_holds_nobody_else() {
     for database in TestDatabase::every_engine().await {
+        if database.label() == TestDatabase::sqlite().label() {
+            continue;
+        }
         let source = format!(
             "{}\nagent fill(start: Int) -> Int:\n    atomic:\n        for i in range(start, start + 1000000):\n            entry = Ledger.insert(Ledger(i, \"abandoned\"))\n    return 1\n\nagent add(entry: Int) -> Int:\n    kept = Ledger.insert(Ledger(entry, \"kept\"))\n    return 1\n\nagent notes() -> String:\n    out = \"\"\n    for row in Ledger.all():\n        out = out + row.note + \",\"\n    return out\n",
             program(&database.settings())
