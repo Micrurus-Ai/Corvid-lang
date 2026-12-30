@@ -43,7 +43,7 @@ pub fn can_hold_a_decimal(ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> b
 }
 
 fn walk(json: &J, ty: &Type, types: &HashMap<DefId, &IrType>, at: &str, found: &mut Vec<String>) {
-    let mut under = |key: &str, held: &Type, found: &mut Vec<String>| {
+    let under = |key: &str, held: &Type, found: &mut Vec<String>| {
         if let Some(value) = json.get(key) {
             walk(value, held, types, &format!("{at}/{}", escaped(key)), found);
         }

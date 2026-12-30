@@ -9,3 +9,7 @@ An amount Python returns is written in plain digits. `str(Decimal("1E+3"))` is `
 The plugin's version goes from 5 to 6.
 
 **Narrowing, filed.** `tools.py` functions take arguments with no declared places, so they still receive text. The guide says so.
+
+**Tested, on Linux:** one program on `corvid run` and as a built program: an amount doubled, summed inside a list of records, given in a map and an `Option`, returned as a `decimal.Decimal`, as text and with an exponent, and a name that looks like an amount, which stays text. The older tests of Python calls, exceptions, replays and libraries pass.
+
+**Not tested:** Windows and macOS here; CI runs them.

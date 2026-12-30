@@ -498,7 +498,7 @@ fn a_caller_slow_to_read_does_not_make_the_request_late() {
         std::thread::sleep(Duration::from_secs(4));
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
-        assert_eq!(answer.matches("event: chunk").count(), 60_000, "{server:?}");
+        assert_eq!(answer.matches("event: chunk").count(), 60_000, "{server:?} ended the answer with: {}", &answer[answer.len().saturating_sub(400)..]);
         assert!(answer.contains("event: completed") && !answer.contains("event: failed"), "{server:?}: {}", &answer[answer.len().saturating_sub(400)..]);
     }
 }
