@@ -55,6 +55,10 @@ def check(browser, url):
     too_long_author = "B" * 90
     title.fill(too_long_title)
     author.fill(too_long_author)
+    # The browser's own check holds a text's longest length too. It is set
+    # aside here, as for a browser that does not make it, so that the
+    # server refuses and draws the form again.
+    page.locator("form").evaluate("form => { form.noValidate = true; }")
     with page.expect_navigation() as sent:
         page.get_by_role("button", name="Add book").click()
     assert sent.value.status == 400, f"a refused form answers 400, got {sent.value.status}"

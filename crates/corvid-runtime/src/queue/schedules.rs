@@ -246,7 +246,7 @@ impl DurableQueueRuntime {
     ) -> Result<Option<QueueJob>, RuntimeError> {
         let event_id = format!("{}:{fire_ms}", schedule.id);
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(|err| {
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(|err| {
             RuntimeError::Other(format!(
                 "failed to start schedule recovery transaction: {err}"
             ))

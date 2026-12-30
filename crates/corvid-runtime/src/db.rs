@@ -610,7 +610,7 @@ impl SqliteDbRuntime {
 
     pub fn execute_batch_transaction(&self, statements: &[&str]) -> Result<DbExecuteResult, RuntimeError> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(redacted_sql_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(redacted_sql_error)?;
         let mut rows_affected = 0_u64;
         for statement in statements {
             rows_affected = rows_affected.saturating_add(

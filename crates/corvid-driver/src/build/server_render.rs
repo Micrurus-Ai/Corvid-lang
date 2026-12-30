@@ -72,7 +72,7 @@ mod embedded_rule_tests {
     #[test]
     fn a_built_server_carries_the_secret_rules_of_corvid_text_word_for_word() {
         let events = ServedEventScripts { scripts: Vec::new(), events_tag: String::new(), quantity_tag: String::new() };
-        let source = render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32], built_for_tests: false }, &[], false, false, false, false, false, "", "{}", "{}", &events, None, &[]);
+        let source = render_axum_server_source(&HandlerFile { beside: Path::new("../bin/main-routes"), digest: &[0; 32], built_for_tests: false }, &[], false, false, false, false, false, "", "{}", "{}", &events, None, &[], &[]);
         let text = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corvid-text/src");
         for (module, file) in [("library_error", "library_error.rs"), ("secret_names", "secret_names.rs"), ("address_credentials", "address_credentials.rs"), ("url_component", "url_component.rs")] {
             let on_disk = std::fs::read_to_string(text.join(file)).unwrap();
@@ -196,7 +196,10 @@ pub(super) fn render_axum_server_source(
     events: &ServedEventScripts,
     live: Option<&super::live_socket_render::LiveSocket>,
     assets: &[(String, &'static str, ServedBytes)],
+    start_route_lines: &[String],
 ) -> String {
+    // The routes it lists as it starts, as `corvid serve` lists them.
+    let start_route_lines = start_route_lines.iter().map(|line| format!("{line:?}")).collect::<Vec<_>>().join(", ");
     // A program with a `live` route: its socket, the live client's
     // modules, the listening runner, and the commits route runners report
     // (`live_socket_render`).
@@ -644,6 +647,8 @@ const CHECKS_TABLES: bool = {checks_tables};
 /// Whether the runner checks, before this server listens, that the machine
 /// has what the program's Python calls need, as `corvid serve` does.
 const CHECKS_PYTHON: bool = {checks_python};
+/// The routes this server lists as it starts, in `corvid serve`'s words.
+const START_ROUTE_LINES: &[&str] = &[{start_route_lines}];
 const PYTHON_CHECK_ENV: &str = {python_check_env};
 const ANSWER_EXIT: i32 = {answer_exit};
 /// The exit status of a runner that asks this server to run an action for
@@ -1091,6 +1096,9 @@ async fn serve() -> std::io::Result<()> {{
     let stop_signals = stop_signals();
     println!("listening: http://{{addr}}");
     print_start_lines();
+    for line in START_ROUTE_LINES {{
+        println!("{{line}}");
+    }}
     for line in SIGN_IN_NOTES.get().into_iter().flatten() {{
         println!("{{line}}");
     }}

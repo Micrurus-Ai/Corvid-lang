@@ -56,7 +56,6 @@ use corvid_runtime::approvals::ProgrammaticApprover;
 mod approval_endpoints;
 mod approval_reader;
 mod approvals_page;
-mod approve_reach;
 mod action_runs;
 mod durable_runs;
 /// The one-call approver a held request re-runs under, the runtime's.
@@ -94,7 +93,7 @@ mod webhook;
 use approval_endpoints::{
     approve_approval, deny_approval, get_approval, list_approvals,
 };
-use approve_reach::{agent_body_contains_approve, approval_gated};
+use corvid_driver::approve_reach::approval_gated;
 use browser_asset::browser_asset;
 use caller::{
     authorize_stored_actor, authorized_caller, cookie_value, enforce_grant, enforce_route_policy,
@@ -1032,48 +1031,10 @@ pub(crate) fn cmd_serve(
                 "warning: this app's requests can wait for approval, but without CORVID_SERVE_DATA_DIR a restart loses every pending approval and the request it holds"
             );
         }
-        // Slice 52a: every declared route is served — its body executes
-        // through the synthetic per-route handler agent. The
-        // approval-gated label (33Q9) is a recursive IR walk of the
-        // handler body for a reachable `IrStmt::Approve` (a conservative
-        // under-count — no false positives).
-        // What can wait for a person's approval is marked, a route or an
-        // action alike, in words an operator reads.
-        const WAITS: &str = "  (can wait for approval: answers 202 while it waits)";
-        for server in &state_for_banner.ir.servers {
-            for route in http_routes(server) {
-                let approves =
-                    agent_body_contains_approve(&state_for_banner.ir, &route.handler_agent);
-                let tag = if approves { WAITS } else { "" };
-                println!("  {:<6} {}{tag}", route.method.as_str(), route.path);
-            }
-        }
-        for action in &state_for_banner.ir.actions {
-            // The checker requires an action that can reach an `approve`
-            // to say who decides it.
-            let tag = if action.approval.is_some() { WAITS } else { "" };
-            println!("  POST   {}{}{tag}", corvid_types::action_input::ACTIONS_PATH, action.name);
-        }
-        if state_for_banner.ir.actions.iter().any(|action| action.assistants.is_some()) {
-            println!("  POST   {:<28} -> assistant tools (MCP); each call waits for its person", assistant_endpoint::MCP_PATH);
-            println!("  POST   /__confirmations/<id>/confirm|decline -> the person decides their assistant's call");
-        }
-        // The approval addresses only for a program whose requests can
-        // wait for one: listed for every program, they told a reader of a
-        // program with no approvals that it had some.
-        if holds_requests {
-            println!("  GET    /__approvals                -> pending approvals: a page for approvers, JSON for programs");
-            println!("  GET    /__approvals/<id>           -> fetch one pending approval");
-            println!("  POST   /__approvals/<id>/approve   -> approve + re-execute the original request");
-            println!("  POST   /__approvals/<id>/deny      -> deny + drop the pending invocation");
-        }
-        println!("  GET    /.well-known/corvid         -> the Application Contract");
-        println!("  GET    /openapi.json               -> OpenAPI 3.1");
-        if mounts_auth {
-            println!("  GET    /auth/<provider>/login      -> begin OAuth login (PKCE + state + nonce)");
-            println!("  GET    /auth/<provider>/callback   -> complete login, issue a session cookie");
-            println!("  POST   /auth/logout                -> revoke the session + clear the cookie");
-            println!("  GET    /auth/session               -> the current authenticated actor");
+        // The routes, in the one list a built server prints too
+        // (`corvid_driver::start_routes`).
+        for line in corvid_driver::start_routes::start_route_lines(&state_for_banner.ir, mounts_auth) {
+            println!("{line}");
         }
         if cookie_left_unmarked {
             println!("corvid serve: {}", crate::serve_auth::plain_http_here::NOTE);

@@ -217,21 +217,70 @@ A rule holds for every value of the field, wherever the value comes
 from: built in your code, a JSON body, a form, a query string, an
 action's input, a model's answer and an assistant's call. A constant in
 the source that breaks a rule is a compile error. A form generated for
-the type carries an `Int`'s range, a text's smallest length and
-`not_blank` to the browser, which checks before sending; the server
-checks either way. A `Decimal` is typed into a text field, so that what
-is typed is never rewritten; the browser checks that it has the shape of
-a decimal number, with no more digits after the point than
-`at_most_places` allows, and the server checks its range. A text's greatest
-length is checked by the server only. In a box of several lines, which a text that allows more than 100
-characters gets, the browser refuses empty text for `not_blank` and the
-server refuses text that is only white space. A rule of your own that
-refuses empty text makes its field required in the browser; the rest of
-what it refuses is checked by the server. When the browser refuses a
-value, it says the sentence the server's refusal says for the same text
-(the rule's sentence, your words after `else`, or for text that is not a
-number at all, "Write a whole number."), set by the page's forms script,
-on `corvid serve` and on a built server.
+the type carries an `Int`'s range, a text's lengths and `not_blank` to
+the browser, which checks before sending; the server checks either way.
+The table below says what each rule gives its control. A `Decimal` is
+typed into a text field, so that what is typed is never rewritten; the
+browser checks that it has the shape of a decimal number, with no more
+digits after the point than `at_most_places` allows, and the server
+checks its range. A rule of your own that refuses empty text makes its
+field required in the browser; the rest of what it refuses is checked by
+the server. When the browser refuses a value, it says the sentence the
+server's refusal says for the same text (the rule's sentence, your words
+after `else`, or for text that is not a number at all, "Write a whole
+number."), set by the page's forms script, on `corvid serve` and on a
+built server.
+
+| Rule | What the field's control carries | What the browser checks before sending |
+| --- | --- | --- |
+| `between(min, max)` on an `Int` | `min` and `max` | the range |
+| `between(min, max)` on a `Decimal` | nothing for the range | only that it is an amount; the server checks the range |
+| `at_most_places(n)` | a `pattern` with no more than `n` digits after the point | the places |
+| `len_between(min, max)` on a `String` | `required` and `minlength` when `min` is 1 or more, and a `pattern` that holds both lengths | both lengths |
+| `not_blank` | `required`, `minlength="1"` and a `pattern` that needs a character that is not white space | that it is not blank |
+| `len_between(min, max) and not_blank` | the two rows above, in one `pattern` | both lengths and that it is not blank |
+| a `calc` of your own | `required` when it refuses empty text | only that |
+
+A text's length is counted in characters, in the browser as on the
+server: `Ada` is three, and one emoji is one. The control does not carry
+HTML's `maxlength`. That attribute counts in UTF-16 units, two for an
+emoji, so `maxlength="20"` on `len_between(2, 20)` would stop a person at
+ten emoji that the server accepts; it also cuts a paste short without
+saying so. The `pattern` counts characters as the server does and refuses
+the whole text in the rule's sentence, "Write text of 2 to 20
+characters.", so nothing typed or pasted is cut and nothing the server
+accepts is refused.
+
+A text that allows more than 100 characters is a box of several lines,
+and HTML gives such a box no `pattern`. The box carries the same pattern
+in `data-corvid-pattern`, and the page's forms script checks it, counting
+each line end as the two characters a form sends for it, which is how
+the server counts it. Without the script the browser checks the box's
+`required` and `minlength` only, and the server refuses the rest.
+
+### The amount a refusal shows
+
+Text that is no amount is told to write one, with an example: "Write an
+amount such as 12.50." On a field held to a rule the example is an
+amount that rule accepts, in the form before anything is sent and in the
+server's refusal alike:
+
+| Field | It is told |
+| --- | --- |
+| `price: Decimal` | Write an amount such as 12.50. |
+| `tip: Decimal where at_most_places(1)` | Write an amount such as 12.5. |
+| `units: Decimal where at_most_places(0)` | Write an amount such as 12. |
+| `fee: Decimal where between(100, 200)` | Write an amount such as 100. |
+| `share: Decimal where between(0, 1)` | Write an amount such as 0.50. |
+| a `Decimal` held to a `calc` of your own | Write an amount in digits, with a point before any decimals. |
+
+The example is the first of `12.50`, `1.50` and `0.50`, written with no
+more places than the rule allows, that the rule accepts; then one of the
+range's own bounds. A rule of your own has to be run to know what it
+accepts, so its field is shown no example, and neither is a field whose
+range and places no amount can meet. An argument given on the command
+line to `corvid run`, or to a built program, is not read with its
+parameter's rule in hand yet and is still shown `12.50`.
 
 An optional field left empty on a form, or sent as empty text in a
 query, is `None`, as a field left out is; in a JSON body, `null` and a

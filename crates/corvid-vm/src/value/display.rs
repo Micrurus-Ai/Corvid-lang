@@ -129,11 +129,9 @@ impl fmt::Display for Value {
             Value::Stream(stream) => write!(f, "Stream({})", stream.backpressure_label()),
             // The runtime's one text, which native code shows too.
             Value::DbHandle(inner) => f.write_str(&inner.shown()),
-            Value::JsonValue(value) => write!(f, "JsonValue({})", value),
-            Value::JsonBuilder(builder) => match builder.lock() {
-                Ok(map) => write!(f, "JsonBuilder({} fields)", map.len()),
-                Err(_) => write!(f, "JsonBuilder(<poisoned>)"),
-            },
+            // The runtime's one text for each, which native code shows too.
+            Value::JsonValue(value) => f.write_str(&corvid_runtime::json::shown_value(value)),
+            Value::JsonBuilder(builder) => f.write_str(&corvid_runtime::json::shown_builder(builder)),
             Value::HeldUpload(held) => write!(f, "<upload held on disk, {} bytes>", held.size()),
         }
     }

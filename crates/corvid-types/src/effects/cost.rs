@@ -24,11 +24,13 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 mod model_calls;
+mod program_models;
 mod query;
 mod render;
 pub use model_calls::{
     cost_bound, plan_bound, prompt_calls, CallModel, CostBound, CostPlan, PlanKind, PlanStep, ModelCall, ModelPrice, PromptCalls, Pricing, UnknownKind, UnknownReason,
 };
+pub use program_models::program_models;
 pub use query::{cost_path_for_dimension, numeric_constraint_value};
 pub use render::{format_numeric_dimension, render_cost_tree};
 
@@ -52,9 +54,21 @@ fn worst_case_poll_count(protocol: &corvid_ast::ProviderProtocolDecl) -> u64 {
 }
 
 /// The cost estimate of one call to `prompt`, for a contract that lists
-/// the prompt as a callable of its own.
-pub fn compute_prompt_cost(prompt: &corvid_ast::PromptDecl, registry: &EffectRegistry) -> CostEstimate {
-    let tree = effect_node_for_prompt(prompt, registry, &|_| None);
+/// the prompt as a callable of its own. `file` declares the prompt, and
+/// `imports` are its program's other modules, so a model the prompt names
+/// is found with its own `max_tokens:`.
+pub fn compute_prompt_cost(
+    prompt: &corvid_ast::PromptDecl,
+    registry: &EffectRegistry,
+    file: &corvid_ast::File,
+    imports: Option<&CostImports<'_>>,
+) -> CostEstimate {
+    let tree = effect_node_for_prompt(prompt, &PromptNames {
+        registry,
+        local_model_costs: &|_| None,
+        model_token_limit: &|model| declared_token_limit(file, imports, model),
+        prompt: &|name| find_prompt(file, name),
+    });
     CostEstimate { dimensions: tree.costs.clone(), tree, warnings: Vec::new(), bounded: true }
 }
 
@@ -1051,8 +1065,7 @@ impl<'a> CostAnalyzer<'a> {
             ));
         }
         if let Some(prompt) = method.prompt() {
-            let local = |model: &str| self.local_model_costs(model);
-            let mut node = effect_node_for_prompt(prompt, self.registry, &local);
+            let mut node = self.prompt_node(prompt);
             node.name = label;
             node.span = span;
             return Some((node, true));
@@ -1131,8 +1144,7 @@ impl<'a> CostAnalyzer<'a> {
             corvid_resolve::DeclKind::Prompt => {
                 let prompt = find_prompt(self.file, name)?;
                 // A step is located where it is called, as tool steps are.
-                let local = |model: &str| self.local_model_costs(model);
-                let mut node = effect_node_for_prompt(prompt, self.registry, &local);
+                let mut node = self.prompt_node(prompt);
                 node.span = span;
                 Some(bounded(node))
             }
@@ -1195,6 +1207,16 @@ impl<'a> CostAnalyzer<'a> {
             _ => None,
         })?;
         Some(effect_node_for_decl(&name.name, CostNodeKind::Tool, &import.effect_row, Effect::Safe, self.registry, span))
+    }
+
+    /// What one call to `prompt`, which this file declares, costs.
+    fn prompt_node(&self, prompt: &corvid_ast::PromptDecl) -> CostTreeNode {
+        effect_node_for_prompt(prompt, &PromptNames {
+            registry: self.registry,
+            local_model_costs: &|model| self.local_model_costs(model),
+            model_token_limit: &|model| declared_token_limit(self.file, self.imports, model),
+            prompt: &|name| find_prompt(self.file, name),
+        })
     }
 
     /// What one call to the model a prompt routes to, by `name`, costs when
@@ -1504,11 +1526,32 @@ fn effect_node_for_decl(
     }
 }
 
-fn effect_node_for_prompt(
-    prompt: &corvid_ast::PromptDecl,
-    registry: &EffectRegistry,
-    local_model_costs: &dyn Fn(&str) -> Option<HashMap<String, Decimal>>,
-) -> CostTreeNode {
+/// The `max_tokens:` of the model the program declares under `name`
+/// ([`program_models`]). `None` when it declares none of that name, or the
+/// model gives no limit.
+fn declared_token_limit(file: &corvid_ast::File, imports: Option<&CostImports<'_>>, name: &str) -> Option<u64> {
+    program_models::program_model(file, imports, name).and_then(corvid_ast::declared_max_tokens)
+}
+
+/// What a prompt's names mean where it is declared.
+struct PromptNames<'n, 'f> {
+    registry: &'n EffectRegistry,
+    /// What a call to an imported model file costs, by its import's effects.
+    local_model_costs: &'n dyn Fn(&str) -> Option<HashMap<String, Decimal>>,
+    /// A declared model's own `max_tokens:`.
+    model_token_limit: &'n dyn Fn(&str) -> Option<u64>,
+    /// The prompt an `adversarial` stage names.
+    prompt: &'n dyn Fn(&str) -> Option<&'f corvid_ast::PromptDecl>,
+}
+
+fn effect_node_for_prompt(prompt: &corvid_ast::PromptDecl, names: &PromptNames<'_, '_>) -> CostTreeNode {
+    prompt_node_within(prompt, names, &mut Vec::new())
+}
+
+/// [`effect_node_for_prompt`], inside the `adversarial` checks named in
+/// `within`, so a check that is a stage of itself is said to have no bound.
+fn prompt_node_within(prompt: &corvid_ast::PromptDecl, names: &PromptNames<'_, '_>, within: &mut Vec<String>) -> CostTreeNode {
+    let PromptNames { registry, local_model_costs, model_token_limit, .. } = names;
     let effect_names: Vec<&str> = prompt
         .effect_row
         .effects
@@ -1571,16 +1614,53 @@ fn effect_node_for_prompt(
             *value = amount::times(*value, 2);
         }
     }
+    // An `adversarial` check sends no request of its own: it asks its three
+    // stages, which are prompts, and is charged what each of them is. Its
+    // own declared costs, counted three times above, stay a floor.
+    let children = adversarial_stages(prompt, names, within);
+    for (dimension, value) in &mut costs {
+        let stages = children.iter().filter_map(|stage| stage.costs.get(dimension)).fold(Decimal::ZERO, |sum, stage| amount::add(sum, *stage));
+        *value = (*value).max(stages);
+    }
     CostTreeNode {
         name: prompt.name.name.clone(),
         kind: CostNodeKind::Prompt,
         costs,
-        children: Vec::new(),
+        children,
         span: prompt.span,
         dangerous: false,
         file: None,
-        model_calls: Some(prompt_calls(prompt)),
+        model_calls: Some(prompt_calls(prompt, model_token_limit)),
     }
+}
+
+/// The three stages an `adversarial` check asks, in order, each as the
+/// prompt it names. None for any other prompt.
+fn adversarial_stages(prompt: &corvid_ast::PromptDecl, names: &PromptNames<'_, '_>, within: &mut Vec<String>) -> Vec<CostTreeNode> {
+    let Some(check) = &prompt.adversarial else { return Vec::new() };
+    within.push(prompt.name.name.clone());
+    let stages = [&check.proposer, &check.challenger, &check.adjudicator]
+        .into_iter()
+        .map(|stage| match (names.prompt)(&stage.name) {
+            Some(found) if !within.contains(&stage.name) => prompt_node_within(found, names, within),
+            _ => CostTreeNode {
+                name: stage.name.clone(),
+                kind: CostNodeKind::Prompt,
+                costs: zero_costs(),
+                children: Vec::new(),
+                span: stage.span,
+                dangerous: false,
+                file: None,
+                model_calls: Some(PromptCalls::unknown(
+                    UnknownKind::Recursion,
+                    &stage.name,
+                    format!("Prompt {} is a stage of its own check, and nothing bounds how deep it goes.", stage.name),
+                )),
+            },
+        })
+        .collect();
+    within.pop();
+    stages
 }
 
 /// Per dimension, the most any one model file the prompt can reach costs

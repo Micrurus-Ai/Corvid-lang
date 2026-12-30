@@ -9,7 +9,7 @@
 //! a call the same way. Amounts are exact decimal strings, as frontend
 //! review item 18 asked: a page that rounds rounds up.
 
-use corvid_ast::{Decl, DimensionValue, File, ModelDecl};
+use corvid_ast::{DimensionValue, File, ModelDecl};
 use corvid_types::effects::amount::Decimal;
 use corvid_types::effects::{CostBound, CostEstimate, CostPlan, ModelPrice, Pricing};
 use serde::{Deserialize, Serialize};
@@ -79,6 +79,12 @@ pub struct ContractModel {
     pub cache_read_per_million: Option<String>,
     pub cache_write_per_million: Option<String>,
     pub priced_by: PricedBy,
+    /// The models a failed call to this one moves to, in order, from the
+    /// `corvid.toml` the contract was priced with (`fall_back_to`). The
+    /// bound of a call to this model covers them. Absent when it moves to
+    /// none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fall_back_to: Vec<String>,
 }
 
 /// A model's prices per million tokens. Its JSON holds each price as exact
@@ -134,6 +140,22 @@ struct PricedModel {
     prices: Option<ModelPrices>,
     priced_by: PricedBy,
     declared: bool,
+    /// The most tokens the model counts for one image, when its provider
+    /// publishes it: from the declaration by the runtime's own rule
+    /// (`corvid_ast::declared_image_token_ceiling`), or from the runtime
+    /// that prices the contract.
+    #[serde(default)]
+    image_tokens: Option<u64>,
+    /// The models a failed call to it moves to, in order.
+    #[serde(default)]
+    fall_back_to: Vec<String>,
+}
+
+impl PricedModel {
+    /// A model the source does not declare, before anything prices it.
+    fn undeclared(provider: Option<String>) -> Self {
+        Self { provider, prices: None, priced_by: PricedBy::Unpriced, declared: false, image_tokens: None, fall_back_to: Vec::new() }
+    }
 }
 
 /// The prices a contract's bounds are computed with. Its JSON is what a
@@ -147,25 +169,33 @@ pub struct ContractPricing {
     /// Whether the reply schemas were measured: until they are, a
     /// structured reply's bound is unknown, never counted as nothing.
     schemas_measured: bool,
+    /// Why the `corvid.toml` that prices the calls could not be read, when
+    /// it could not: every bound is then unknown.
+    #[serde(default)]
+    unreadable: Option<String>,
 }
 
 impl ContractPricing {
-    /// The source's own prices: each `model` declaration's.
-    pub fn declared(file: &File) -> Self {
+    /// The source's own prices: each `model` declaration's, in `file` and
+    /// in every module it imports, found as a model's `max_tokens` is
+    /// ([`program_models`](corvid_types::effects::program_models)).
+    pub fn declared(file: &File, imports: Option<&corvid_types::CostImports<'_>>) -> Self {
         let mut pricing = Self::default();
-        for decl in &file.decls {
-            if let Decl::Model(model) = decl {
-                let prices = declared_prices(model);
-                pricing.models.insert(
-                    model.name.name.clone(),
-                    PricedModel {
-                        provider: name_field(model, "provider"),
-                        priced_by: if prices.is_some() { PricedBy::Declared } else { PricedBy::Unpriced },
-                        prices,
-                        declared: true,
-                    },
-                );
-            }
+        for model in corvid_types::effects::program_models(file, imports) {
+            let prices = declared_prices(model);
+            let provider = name_field(model, "provider");
+            let image_tokens = corvid_ast::declared_image_token_ceiling(&model.name.name, provider.as_deref(), name_field(model, "name").as_deref());
+            pricing.models.insert(
+                model.name.name.clone(),
+                PricedModel {
+                    provider,
+                    priced_by: if prices.is_some() { PricedBy::Declared } else { PricedBy::Unpriced },
+                    prices,
+                    declared: true,
+                    image_tokens,
+                    fall_back_to: Vec::new(),
+                },
+            );
         }
         pricing
     }
@@ -174,12 +204,7 @@ impl ContractPricing {
     /// over any declared price. A model the source does not declare, such as
     /// the default model, is added.
     pub fn configure(&mut self, model: &str, provider: Option<String>, prices: ModelPrices, priced_by: PricedBy) {
-        let entry = self.models.entry(model.to_string()).or_insert(PricedModel {
-            provider: None,
-            prices: None,
-            priced_by: PricedBy::Unpriced,
-            declared: false,
-        });
+        let entry = self.models.entry(model.to_string()).or_insert_with(|| PricedModel::undeclared(None));
         if entry.provider.is_none() {
             entry.provider = provider;
         }
@@ -190,12 +215,40 @@ impl ContractPricing {
     /// The model a prompt that names none runs on.
     pub fn set_default_model(&mut self, model: &str, provider: Option<String>) {
         self.default_model = Some(model.to_string());
-        self.models.entry(model.to_string()).or_insert(PricedModel {
-            provider,
-            prices: None,
-            priced_by: PricedBy::Unpriced,
-            declared: false,
-        });
+        self.models.entry(model.to_string()).or_insert_with(|| PricedModel::undeclared(provider));
+    }
+
+    /// A failed call to `model` moves to `fallbacks`, in order, each with
+    /// the provider that serves it (`fall_back_to` in the `corvid.toml` that
+    /// prices the calls). One the source does not declare is added.
+    pub fn set_fallbacks(&mut self, model: &str, fallbacks: Vec<(String, Option<String>)>) {
+        for (fallback, provider) in &fallbacks {
+            self.models.entry(fallback.clone()).or_insert_with(|| PricedModel::undeclared(provider.clone()));
+        }
+        if let Some(entry) = self.models.get_mut(model) {
+            entry.fall_back_to = fallbacks.into_iter().map(|(fallback, _)| fallback).collect();
+        }
+    }
+
+    /// The `corvid.toml` that prices the calls could not be read, for `why`,
+    /// so no bound is known.
+    pub fn set_unreadable(&mut self, why: String) {
+        self.unreadable = Some(why);
+    }
+
+    /// Whether anything outside the source changes what a call here can
+    /// cost: a configured price, or a model a failed call moves to.
+    pub fn is_configured(&self) -> bool {
+        self.models.values().any(|model| model.priced_by == PricedBy::Configured || !model.fall_back_to.is_empty())
+    }
+
+    /// The runtime that prices the contract counts one image on `model` at
+    /// `image_tokens`, its own ceiling for that model, over the
+    /// declaration's: a deployment's model catalog can name it differently.
+    pub fn set_image_tokens(&mut self, model: &str, image_tokens: Option<u64>) {
+        if let Some(entry) = self.models.get_mut(model) {
+            entry.image_tokens = image_tokens;
+        }
     }
 
     /// The tokens of each prompt's reply schema, by prompt name: the schema
@@ -206,17 +259,24 @@ impl ContractPricing {
         let types: HashMap<_, _> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
         for prompt in &ir.prompts {
             if let Some(schema) = corvid_prompt_format::prompt_reply_schema(&prompt.return_ty, &types) {
-                self.reply_schema_tokens.insert(prompt.name.clone(), schema.to_string().len() as u64);
+                // Two modules may each have a prompt of one name: the
+                // larger of their schemas holds for either.
+                let tokens = schema.to_string().len() as u64;
+                self.reply_schema_tokens.entry(prompt.name.clone()).and_modify(|known| *known = tokens.max(*known)).or_insert(tokens);
             }
         }
     }
 
-    /// The models the contract lists: every declared one, and any other a
-    /// prompt runs on, such as the deployment's default.
+    /// The models the contract lists: every declared one, any other a
+    /// prompt runs on, such as the deployment's default, and those a failed
+    /// call to one of them moves to.
     pub fn models(&self) -> Vec<ContractModel> {
+        let runs = |name: &str, model: &PricedModel| model.declared || self.default_model.as_deref() == Some(name);
+        let moved_to: std::collections::BTreeSet<&str> =
+            self.models.iter().filter(|(name, model)| runs(name, model)).flat_map(|(_, model)| model.fall_back_to.iter().map(String::as_str)).collect();
         self.models
             .iter()
-            .filter(|(name, model)| model.declared || self.default_model.as_deref() == Some(name.as_str()))
+            .filter(|(name, model)| runs(name, model) || moved_to.contains(name.as_str()))
             .map(|(name, model)| {
                 let text = |amount: Option<Decimal>| amount.map(|amount| amount.to_string());
                 ContractModel {
@@ -227,6 +287,7 @@ impl ContractPricing {
                     cache_read_per_million: text(model.prices.and_then(|p| p.cache_read_per_million)),
                     cache_write_per_million: text(model.prices.and_then(|p| p.cache_write_per_million)),
                     priced_by: model.priced_by,
+                    fall_back_to: model.fall_back_to.clone(),
                 }
             })
             .collect()
@@ -312,6 +373,18 @@ impl Pricing for ContractPricing {
 
     fn default_model(&self) -> Option<String> {
         self.default_model.clone()
+    }
+
+    fn fallbacks(&self, model: &str) -> Vec<String> {
+        self.models.get(model).map(|priced| priced.fall_back_to.clone()).unwrap_or_default()
+    }
+
+    fn unreadable(&self) -> Option<String> {
+        self.unreadable.clone()
+    }
+
+    fn image_tokens(&self, model: &str) -> Option<u64> {
+        self.models.get(model).and_then(|priced| priced.image_tokens)
     }
 
     fn reply_schema_tokens(&self, prompt: &str) -> Option<u64> {

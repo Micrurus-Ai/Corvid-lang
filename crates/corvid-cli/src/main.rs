@@ -92,6 +92,8 @@ mod act_run;
 mod action_calls;
 mod host_tools;
 mod jobs_actions;
+#[cfg(windows)]
+mod job_object;
 mod native_jobs;
 mod request_text;
 mod serve_auth;

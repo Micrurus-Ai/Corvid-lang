@@ -314,7 +314,13 @@ impl Refused {
     /// request text says it ([`crate::request_text`]): nothing sent
     /// ([`Why::Missing`], which is [`Refused::missing_text`]), text that
     /// is not a value of the field's type, or a name given more than once.
-    /// `rule` is the field's type.
+    /// `rule` is the field's type, by the name the decoder gives it
+    /// ([`crate::text_type_name`]).
+    ///
+    /// What refused text that is not a value of its type is what a JSON
+    /// value there is told refused it: the type, or for a choice its
+    /// options (`one of Small, Large`, [`Why::expected_of_text`]), so an
+    /// entry's `rule` is the same however the value was sent.
     ///
     /// The value carried is `text`, the text that was typed, when one was.
     /// `label` is the field's `shown as`, from a caller that holds the
@@ -323,6 +329,10 @@ impl Refused {
         let refused = match why {
             Why::Missing => Self::missing_text(sent, name, rule),
             why => {
+                let rule = match &why {
+                    Why::NotA(_) => why.expected_of_text(rule).unwrap_or_else(|| rule.to_string()),
+                    _ => rule.to_string(),
+                };
                 let mut refused = Self::text(sent, name, why, text, rule);
                 refused.value = text.map(|typed| Value::String(typed.to_string()));
                 refused
@@ -383,6 +393,30 @@ impl Refused {
             RefusedBy::Decoder { why: Why::Missing, .. } | RefusedBy::MissingText { .. } => "nothing",
             RefusedBy::Decoder { found, .. } | RefusedBy::OwnRule { found, .. } => found,
             RefusedBy::Text { text, .. } => text.as_deref().unwrap_or("nothing"),
+        }
+    }
+
+    /// What was expected there and what was found, in words, as the keys
+    /// `expected` and `found` beside an answer's list say them of its
+    /// first entry: the one place the pair is made, for every way a value
+    /// arrives. `None` for a rule of the program's own, which has no such
+    /// words.
+    ///
+    /// The JSON decoder's refusal says its own. Request text says what the
+    /// decoder says was expected of a JSON value the same rule or type
+    /// refuses ([`Why::expected_of_text`]), and for what was found the
+    /// text as it was sent, or for a list what the rule measured (`a list
+    /// of 3 items`), which is what its entry's `found` says. A field left
+    /// out is found as a JSON body's is: [`crate::FIELD_MISSING`].
+    pub fn expected_and_found(&self) -> Option<(String, String)> {
+        match &self.by {
+            RefusedBy::Decoder { expected, found, .. } => Some((expected.clone(), found.clone())),
+            RefusedBy::OwnRule { .. } => None,
+            RefusedBy::MissingText { rule } => Some((rule.clone(), crate::FIELD_MISSING.to_string())),
+            RefusedBy::Text { why, text, rule } => {
+                let found = text.clone().unwrap_or_else(|| crate::FIELD_MISSING.to_string());
+                Some((why.expected_of_text(rule)?, found))
+            }
         }
     }
 
@@ -493,10 +527,12 @@ fn rule_of(by: &RefusedBy) -> &str {
 pub const BESIDE_THE_LIST: [&str; 3] = ["path", "rule", "message"];
 
 /// The keys beside the list that are older than the list and are not
-/// always there: each is written only for the kind of refusal that always
-/// had it, with the value it always had. `found` is the decoder's own
-/// words, which differ from the entry's for a field left out (`no value
-/// (the field is missing)` beside the entry's `nothing`); read `missing`.
+/// always there. `expected` and `found` are written whenever the first
+/// value's type or a built-in rule refused it, however it was sent
+/// ([`Refused::expected_and_found`]); `parameter` and `field` each only
+/// for the kind of refusal that always had it. `found` beside the list
+/// differs from the entry's for a field left out (`no value (the field is
+/// missing)` beside the entry's `nothing`); read `missing`.
 pub const OLDER_KEYS: [&str; 4] = ["expected", "found", "parameter", "field"];
 
 /// What the keys beside an answer's `refused` list say.
@@ -584,10 +620,12 @@ impl RefusedInput {
     /// whatever refused the value and however it was sent
     /// (docs/proposals/a-refusal-has-one-shape.md).
     ///
-    /// The older keys ([`OLDER_KEYS`]) are written with the values they
-    /// always had, each only for the kind of refusal that always had it:
-    /// `expected` and `found` for the decoder, with `parameter` for one
-    /// of an action's several; `field` for a rule of the program's own.
+    /// Of the older keys ([`OLDER_KEYS`]), `expected` and `found` are
+    /// written whenever the first value's type or a built-in rule refused
+    /// it, however it was sent: the pair [`Refused::expected_and_found`]
+    /// gives, which is the one place it is made. `parameter` is written
+    /// for the decoder's refusal in one of an action's several, and
+    /// `field` for a rule of the program's own.
     pub fn to_json(&self) -> Value {
         let mut body = json!({ "error": self.error, "detail": self.detail() });
         let entries: Vec<Value> = self.refused.iter().map(Refused::entry).collect();
@@ -602,10 +640,12 @@ impl RefusedInput {
         for key in BESIDE_THE_LIST {
             body[key] = entry[key].clone();
         }
+        if let Some((expected, found)) = first.expected_and_found() {
+            body["expected"] = json!(expected);
+            body["found"] = json!(found);
+        }
         match &first.by {
-            RefusedBy::Decoder { expected, found, .. } => {
-                body["expected"] = json!(expected);
-                body["found"] = json!(found);
+            RefusedBy::Decoder { .. } => {
                 if let Some(parameter) = &first.under {
                     body["parameter"] = json!(parameter);
                 }

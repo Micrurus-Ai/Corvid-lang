@@ -125,6 +125,7 @@ fn classify_lifecycle(record: &ApprovalQueueRecord) -> String {
         "approved" => "approved".to_string(),
         "denied" => "denied".to_string(),
         "expired" => "expired".to_string(),
+        corvid_runtime::approval_queue::NOT_NEEDED => "not_needed".to_string(),
         other => format!("other:{other}"),
     }
 }
@@ -168,6 +169,16 @@ fn render_headline(record: &ApprovalQueueRecord, lifecycle: &str) -> String {
                 .as_deref()
                 .unwrap_or("(approver missing)"),
         ),
+        "not_needed" => format!(
+            "Not needed: `{}` on {}/{} ran without reaching its approval when {} approved it, so nothing was approved or denied.",
+            record.action,
+            record.target_kind,
+            record.target_id,
+            record
+                .approver_actor_id
+                .as_deref()
+                .unwrap_or("(approver missing)"),
+        ),
         "expired" => format!(
             "Expired: `{}` on {}/{} timed out before review.",
             record.action, record.target_kind, record.target_id,
@@ -198,7 +209,7 @@ fn suggest_next_steps(record: &ApprovalQueueRecord, lifecycle: &str) -> Vec<Stri
                     .to_string()
             },
         ],
-        "approved" | "denied" => vec![
+        "approved" | "denied" | "not_needed" => vec![
             "resolution is final; the audit trail is the source of truth for compliance review"
                 .to_string(),
             "if the resolution was wrong, raise a follow-up via the host backend (the \
@@ -349,6 +360,34 @@ mod tests {
             .find(|t| t.event_kind == "approved")
             .expect("approval transition recorded");
         assert!(report.sources.contains(&approval_transition.audit_event_id));
+    }
+
+    /// A request that ran without reaching its approval is explained as
+    /// not needed, naming who pressed Approve, and never as denied.
+    #[test]
+    fn approvals_explain_says_an_approval_was_not_needed() {
+        let (_dir, approvals_state) = temp_paths();
+        seed_pending(&approvals_state, "ap-n", "tenant-1", "Admin");
+        let runtime = ApprovalQueueRuntime::open(&approvals_state).unwrap();
+        let actor = ApprovalActorContext {
+            actor_id: "reviewer-alpha".to_string(),
+            tenant_id: "tenant-1".to_string(),
+            role: "Admin".to_string(),
+        };
+        let decider = corvid_runtime::approval_decider::ApprovalDecider::alone().unwrap();
+        runtime.begin_decision("ap-n", "tenant-1", &decider, 1).unwrap();
+        runtime.close_begun_as_not_needed_at("ap-n", "tenant-1", &actor, 2, &decider).unwrap();
+        let report = run_approvals_explain(ApprovalsExplainArgs {
+            approvals_state,
+            tenant_id: "tenant-1".to_string(),
+            approval_id: "ap-n".to_string(),
+        })
+        .unwrap();
+        assert_eq!(report.lifecycle_position, "not_needed");
+        assert!(report.headline.starts_with("Not needed:") && report.headline.contains("reviewer-alpha"), "{}", report.headline);
+        assert!(!report.headline.contains("Denied") && !report.headline.contains("refused"), "{}", report.headline);
+        assert!(report.transitions.iter().any(|t| t.event_kind == "not_needed"));
+        assert!(report.suggested_next_steps.iter().any(|step| step.contains("resolution is final")));
     }
 
     /// Slice 35V2-P39-G-LR (adversarial): a missing approval id

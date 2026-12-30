@@ -173,3 +173,34 @@ fn a_budgeted_call_to_an_unpriced_billed_model_is_refused_before_it_is_sent() {
         other => panic!("expected the unpriced call refused, got {other:?}"),
     }
 }
+
+/// The model an `ensemble` asks when its members disagree is held to the
+/// same rule as its members: unpriced and billed, it is never asked under a
+/// budget.
+#[test]
+fn an_unpriced_model_asked_on_a_disagreement_is_refused_before_it_is_sent() {
+    let model = |name: &str| format!("model {name}:\n    temperature: 0.1\n\n");
+    let src = format!(
+        "{}{}{}prompt voted() -> String:\n    ensemble [a, b] vote majority on disagreement escalate_to o3\n    \"Vote.\"\n\n\
+         @budget($0.50)\nagent main() -> String:\n    return voted()\n",
+        model("a"),
+        model("b"),
+        model("o3"),
+    );
+    let ir = ir_of(&src);
+    let rt = Runtime::builder()
+        .llm(Arc::new(MockAdapter::new("a").reply("voted", json!("yes"))))
+        .llm(Arc::new(MockAdapter::new("b").reply("voted", json!("no"))))
+        .llm(Arc::new(corvid_runtime::llm::openai::OpenAiAdapter::new("not-a-key").with_base_url("http://127.0.0.1:9")))
+        .build();
+    let err = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async { run_agent(&ir, "main", vec![], &rt).await })
+        .expect_err("the unpriced call is refused");
+    match err.kind {
+        InterpErrorKind::Runtime(corvid_runtime::RuntimeError::UnpricedModelUnderBudget { model, .. }) => assert_eq!(model, "o3"),
+        other => panic!("expected the unpriced call refused, got {other:?}"),
+    }
+}

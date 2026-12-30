@@ -470,12 +470,22 @@ fn record_refusal(status: u16, body: &[u8]) {
     }
 }
 
-/// Read the line with a form route's media type, and answer `415` when it
-/// is not a form's, recorded in the run.
-fn refuse_a_form_of_another_media_type() {
+/// The line with a form route's media type, which the server writes ahead
+/// of the form.
+pub(super) fn read_media_type_line() -> String {
     use std::io::BufRead;
     let mut line = String::new();
     std::io::stdin().lock().read_line(&mut line).unwrap_or_else(|error| stop(format!("the request's media type could not be read: {error}")));
+    line
+}
+
+/// Answer `415` when a form route's media type is not a form's, recorded
+/// in the run.
+fn refuse_a_form_of_another_media_type() {
+    let line = match super::webhook_delivery_exports::media_type_line() {
+        Some(line) => line.to_string(),
+        None => read_media_type_line(),
+    };
     let media_type = line.split(';').next().unwrap_or("").trim();
     if !media_type.eq_ignore_ascii_case("application/x-www-form-urlencoded") {
         use corvid_public_json::action_input_refusals::{unsupported_media_type, EXPECTED_FORM_MEDIA_TYPE};
@@ -655,7 +665,7 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // A provider's signed call is checked over the bytes that arrived
     // before anything reads them, as `corvid serve` checks it.
     if let Some(verified) = request().table.routes[route].verified.as_ref() {
-        super::webhook_delivery_exports::verify_delivery(&label, verified);
+        super::webhook_delivery_exports::verify_delivery(&label, verified, request().table.routes[route].form.is_some());
     }
     route as i64
 }
@@ -1207,6 +1217,8 @@ pub(super) unsafe fn text_record(
     // A value left to a calc rule is listed under the record's own name:
     // the rule's refusal names its field by it (`Order.sku`).
     let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
+    let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
+    let types_by_id = read_plan.types_by_id();
     let mut record = serde_json::Map::new();
     let mut refused: Vec<Refused> = Vec::new();
     for field in fields {
@@ -1214,7 +1226,9 @@ pub(super) unsafe fn text_record(
             break;
         }
         let declared = declared.iter().find(|declared| declared.name == field.name);
-        let type_name = declared.map(|declared| declared.ty.display_name()).unwrap_or_default();
+        // Named as the JSON decoder names it, as `corvid serve` does: a
+        // choice by its declared name, an `Option<Int>` as the `Int` read.
+        let type_name = declared.map(|declared| corvid_public_json::text_type_name(&declared.ty, &types_by_id)).unwrap_or_default();
         // Text not of the field's shape, or JSON not a value of its type
         // (a `Decimal`'s or a time's exact text, a choice's variant), is
         // refused at the field, as serve refuses it, so every such field
@@ -1229,6 +1243,7 @@ pub(super) unsafe fn text_record(
         let value = match read {
             Ok(value) => value,
             Err(why) => {
+                let why = why.in_a_place_held_to(declared.and_then(|declared| declared.refinement.as_ref()));
                 refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.and_then(|declared| declared.label.as_deref())));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());

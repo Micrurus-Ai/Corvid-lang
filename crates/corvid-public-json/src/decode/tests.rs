@@ -14,7 +14,7 @@ use std::collections::HashSet;
 /// Values are tokens; `live` holds every token built and not yet
 /// consumed by a parent or discarded.
 #[derive(Default)]
-struct Counting {
+pub(super) struct Counting {
     next: u32,
     live: HashSet<u32>,
 }

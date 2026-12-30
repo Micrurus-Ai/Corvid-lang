@@ -68,6 +68,9 @@ struct EnsembleCall<'a> {
     calibrated: bool,
     required_output_format: Option<&'a str>,
     completion_tokens: u64,
+    /// How many images the prompt sends: each member's choice counts them
+    /// at that model's ceiling, as the interpreter's does.
+    image_count: u64,
 }
 
 /// Why an ensemble gave no answer.
@@ -102,7 +105,7 @@ fn ensemble_answer(
                 call.prompt,
                 &member.model,
                 call.required_output_format,
-                crate::estimate_tokens(call.rendered),
+                crate::PromptSize::new(crate::estimate_tokens(call.rendered), call.image_count),
                 call.completion_tokens,
                 None,
                 None,
@@ -153,7 +156,7 @@ fn ensemble_answer(
     // recorded; answers the decoded value and its text for the vote.
     let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String), EnsembleFailure> {
         if let Some(declared) = call.declared {
-            charge_declared_when_unpriced(state, model, declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
+            charge_declared_when_unpriced(state, response.charged_model(model), declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
         let recorded_from = response.recorded_from.clone();
         let answer = decode(response.value).map_err(|reason| EnsembleFailure::Unusable(reason, recorded_from))?;
@@ -486,25 +489,12 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
     let history_index = usize::try_from(history_arg).ok();
     // The images the prompt's image parameters hold, read and checked as
     // the interpreter reads them; one that is not an image stops the call.
-    let images = {
-        let text = unsafe { borrow_corvid_string(&image_params) };
-        let positions: Vec<(usize, String)> = if text.is_empty() {
-            Vec::new()
-        } else {
-            serde_json::from_str(text).unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` image parameters are not JSON: {err}"))
-        };
-        let mut images = Vec::with_capacity(positions.len());
-        for (position, name) in positions {
-            let value = llm_args.get(position).cloned().unwrap_or_default();
-            match crate::llm::PromptImage::from_argument(&name, value) {
-                Ok(image) => images.push(image),
-                Err(message) => {
-                    fail(message, None, payload);
-                    return 0;
-                }
-            }
+    let images = match unsafe { super::prompt_conversation::images_of(&prompt_name, &image_params, &llm_args) } {
+        Ok(images) => images,
+        Err(message) => {
+            fail(message, None, payload);
+            return 0;
         }
-        images
     };
     // What a route's model is estimated at counts each image at its ceiling.
     let image_count = images.len() as u64;
@@ -545,6 +535,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
             calibrated: calibrated != 0,
             required_output_format: (!required_output_format.is_empty()).then_some(required_output_format),
             completion_tokens: u64::try_from(prompt_max_tokens).unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE),
+            image_count,
         };
         let shown = |answer: &crate::ffi_bridge::typed_json::NativeAnswer| unsafe {
             crate::ffi_bridge::typed_json::judged_text(answer, plan, plan_len, typeinfos)
@@ -754,7 +745,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // broken configuration is a deployment bug, not a
                     // provider outage, so no `try` takes it, as on the
                     // interpreter.
-                    if let Err(e) = charge_declared_when_unpriced(state, &model, declared) {
+                    if let Err(e) = charge_declared_when_unpriced(state, response.charged_model(&model), declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                         return fail(prompt_failure(&prompt_name, &e), None, payload);
                     }
@@ -883,7 +874,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                                 &prompt_name,
                                 &to.model,
                                 (!required_output_format.is_empty()).then_some(required_output_format),
-                                crate::estimate_tokens(&continuation),
+                                crate::PromptSize::new(crate::estimate_tokens(&continuation), image_count),
                                 completion,
                                 None,
                                 None,
@@ -899,7 +890,26 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                             }
                         };
                         let stronger_sampling = crate::llm::SamplingParams { temperature: to.temperature, top_p: to.top_p, max_tokens: to.max_tokens };
-                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), reply_type.as_deref(), false, false, cache_point, &[], stronger_sampling) {
+                        // The conversation goes with the continuation, image
+                        // included, fitted to the stronger model's window,
+                        // as on the interpreter.
+                        let stronger_reserve = stronger_sampling.max_tokens.unwrap_or(crate::DEFAULT_COMPLETION_TOKEN_ESTIMATE);
+                        let stronger_window = windows.get(runtime.answering_model(&stronger)).copied();
+                        let (continuation, continued_messages) =
+                            match super::prompt_conversation::as_sent_to_model(&conversation.continued(&rendered, &continuation), &prompt_name, &continuation, stronger_window, stronger_reserve) {
+                                Ok(sent) => sent,
+                                Err(super::prompt_conversation::ConversationRefusal::InvalidRole(message)) => {
+                                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                    return fail(message, None, payload);
+                                }
+                                Err(super::prompt_conversation::ConversationRefusal::Window(e)) => {
+                                    record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
+                                    super::outage::fail_error_at(prompt_failure(&prompt_name, &e), &e, &prompt_name, place);
+                                    unsafe { payload.write(0) };
+                                    return 0;
+                                }
+                            };
+                        let response = match call_llm_structured(state, &prompt_name, &stronger, &continuation, &llm_args, schema.as_ref(), reply_type.as_deref(), false, false, cache_point, &continued_messages, stronger_sampling) {
                             Ok(response) => response,
                             Err(e) => {
                                 record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);

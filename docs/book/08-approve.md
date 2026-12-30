@@ -341,7 +341,7 @@ HTTP/1.1 200 OK
 {"id":"serve-1796927831960681615-0","action":"CloseAsRefunded","status":"pending", ...}
 ```
 
-`status` becomes `approved`, `denied` or `expired` once it is decided. Only the person who made the request and a reviewer can read it; a reviewer also sees the arguments. Hana cannot approve her own request, because she is not a manager:
+`status` becomes `approved`, `denied`, `expired` or `not_needed` once it is decided; `not_needed` is a request that ran without reaching its `approve`, described below. Only the person who made the request and a reviewer can read it; a reviewer also sees the arguments. Hana cannot approve her own request, because she is not a manager:
 
 ```text
 HTTP/1.1 403 Forbidden
@@ -386,7 +386,9 @@ This holds for servers on one computer. A data directory shared between computer
 
 A person whose button or form sent a request for approval is shown **Sent for approval**, with **See where it stands**, whether an action or a route took it. A route's form is named by the words its `form_for` gave its button ("Ask for a refund is waiting for someone to approve it"), or by its record's name when the post does not say which form it is. That link opens a page that says, in words, whether the request is still waiting, was approved (and what it returned), was not approved, or expired; reload it to see a decision. A program reading the same address gets the JSON above.
 
-That JSON also says whether the request ran, in `ran`: `"yes"`, `"no"` or `"unknown"`. The status alone does not say it. A request that no longer reaches its `approve` when it is run on approval does its work and is closed as `denied`, because it did not need the approval, and a request whose server stopped while deciding it is closed as `denied` too. The first has `ran: "yes"`, and its page says it has run and need not be sent again; the second has `ran: "unknown"`, and its page says to check before sending it again.
+A request that no longer reaches its `approve` when it is run on approval does its work, and nothing was approved. Its status is `not_needed`: the reviewer who pressed Approve is answered that, and the person who asked reads it, with what the request returned and a `detail` that says so in words. Its page says it has run and need not be sent again.
+
+That JSON also says whether the request ran, in `ran`: `"yes"`, `"no"` or `"unknown"`. An `approved` or `not_needed` request ran, and an `expired` one did not. `denied` alone does not say it: a request a reviewer said no to has `ran: "no"`, and a request whose server stopped while deciding it is closed as `denied` too, with `ran: "unknown"`, and its page says to check before sending it again. An approval closed as not needed by Corvid 0.2.6, or by a test release of 0.2.7, is stored as `denied` and stays so, with `ran: "yes"`.
 
 ### More than one approval in one request
 

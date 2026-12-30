@@ -104,3 +104,15 @@ fn the_kept_value_store_opens_at_once_in_every_place() {
     };
     assert_eq!(opened_at_once_from_many_places(earlier, kept_values), Vec::<String>::new());
 }
+
+fn sign_ins(path: &Path) -> Result<(), crate::errors::RuntimeError> {
+    crate::auth::SessionAuthRuntime::open(path).map(|_| ())
+}
+
+/// The sign-in store has gained no column since it was first made, so the
+/// store an earlier release left is the one this release makes.
+#[test]
+fn the_sign_in_store_opens_at_once_in_every_place() {
+    let earlier = |path: &Path| sign_ins(path).unwrap();
+    assert_eq!(opened_at_once_from_many_places(earlier, sign_ins), Vec::<String>::new());
+}

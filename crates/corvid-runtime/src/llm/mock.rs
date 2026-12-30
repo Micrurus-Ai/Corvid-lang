@@ -204,6 +204,11 @@ pub struct EnvVarMockAdapter {
     /// `CORVID_TEST_MOCK_LLM_BATCH_STATE`, the checks are kept in that
     /// directory instead, across processes.
     batches_checked: Mutex<std::collections::HashSet<String>>,
+    /// `CORVID_TEST_MOCK_LLM_FAILS`: a JSON list of models whose calls fail
+    /// as a provider's do in an outage, so a test can have a call move to
+    /// the model its `corvid.toml` names (`fall_back_to`). The request is
+    /// still written to the requests file.
+    fails: std::collections::HashSet<String>,
     /// `CORVID_TEST_MOCK_LLM_CONFIDENCE`: a JSON object mapping a prompt's
     /// name, or `prompt@model` for one model's answers, to the confidence
     /// every answer to it reports, so a test can
@@ -233,8 +238,9 @@ pub struct EnvVarMockAdapter {
 
 impl EnvVarMockAdapter {
     /// Write `req` to the requests file, when a test asked for one: the
-    /// prompt, the model, the text, and where the provider was asked to
-    /// cache it.
+    /// prompt, the model, the text, where the provider was asked to cache
+    /// it, and, only when the request carries one, the most tokens its
+    /// answer may take (`max_tokens`).
     fn log_request(&self, req: &LlmRequestRef<'_>) {
         use std::io::Write;
         let Some(path) = &self.requests_log else { return };
@@ -243,15 +249,22 @@ impl EnvVarMockAdapter {
             Some(crate::llm::CachePoint::AfterSystem) => serde_json::json!("after_system"),
             Some(crate::llm::CachePoint::AfterPrefix { bytes }) => serde_json::json!({ "after_prefix": bytes }),
         };
-        let line = serde_json::json!({
+        let mut line = serde_json::json!({
             "prompt": req.prompt,
             "model": req.model,
             "rendered": req.rendered,
-            "messages": req.messages.iter().map(|message| serde_json::json!({ "role": message.role, "content": message.content })).collect::<Vec<_>>(),
+            "messages": req.messages.iter().map(logged_message).collect::<Vec<_>>(),
             "cache_point": cache_point,
         });
+        if let Some(limit) = req.sampling.max_tokens {
+            line["max_tokens"] = serde_json::json!(limit);
+        }
+        // One write per request: the members of an ensemble are asked at
+        // once, and a line written in pieces would interleave with theirs.
+        let mut whole = line.to_string();
+        whole.push('\n');
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = writeln!(file, "{line}");
+            let _ = file.write_all(whole.as_bytes());
         }
     }
 
@@ -309,6 +322,10 @@ impl EnvVarMockAdapter {
             latencies_ms: Mutex::new(latencies_ms),
             usage,
             batches_checked: Mutex::default(),
+            fails: std::env::var("CORVID_TEST_MOCK_LLM_FAILS")
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default(),
             confidences: std::env::var("CORVID_TEST_MOCK_LLM_CONFIDENCE")
                 .ok()
                 .and_then(|raw| serde_json::from_str::<HashMap<String, f64>>(&raw).ok())
@@ -329,6 +346,17 @@ impl EnvVarMockAdapter {
                 .unwrap_or_default(),
         }
     }
+}
+
+/// A message as the request log writes it: its role and text, and the
+/// images it carries when it carries any, so a test can see that both
+/// engines send a prompt's picture the same way.
+fn logged_message(message: &crate::llm::LlmMessage) -> serde_json::Value {
+    let mut logged = serde_json::json!({ "role": message.role, "content": message.content });
+    if !message.images.is_empty() {
+        logged["images"] = message.images.iter().map(|image| serde_json::json!({ "media_type": image.media_type, "data_base64": image.data_base64 })).collect();
+    }
+    logged
 }
 
 impl LlmAdapter for EnvVarMockAdapter {
@@ -362,6 +390,10 @@ impl LlmAdapter for EnvVarMockAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         let prompt = req.prompt;
         self.log_request(req);
+        if self.fails.contains(req.model) {
+            let failed = RuntimeError::AdapterFailed { adapter: self.name.clone(), message: format!("model `{}` is not answering", req.model) };
+            return Box::pin(async move { Err(failed) });
+        }
         // A confidence named `prompt@model` is that model's, so a test can
         // have a stronger model answer more surely than the first.
         let confidence = self.confidences.get(&format!("{prompt}@{}", req.model)).or_else(|| self.confidences.get(prompt)).copied();

@@ -287,8 +287,9 @@ pub(crate) fn lower_driver_file(
 }
 
 /// [`lower_driver_file`], with what the compiler has to say that is not an
-/// error: a constant expression it left for run time. `corvid check`
-/// shows these with the warnings.
+/// error: a `@budget` it could not check, and a constant expression it left
+/// for run time. Every command that compiles a program shows these with
+/// its warnings.
 pub(crate) fn lower_driver_file_with_notes(
     file: &File,
     resolved: &Resolved,
@@ -362,7 +363,8 @@ pub(crate) fn lower_driver_file_with_notes(
             );
         }
     }
-    diagnostics.extend(priced_budgets::priced_budget_diagnostics(file, resolved, typechecked, &ir));
+    let budgets = priced_budgets::priced_budget_diagnostics(file, resolved, typechecked, &ir);
+    diagnostics.extend(budgets.errors);
     if !diagnostics.is_empty() {
         return Err(diagnostics);
     }
@@ -371,7 +373,9 @@ pub(crate) fn lower_driver_file_with_notes(
     let constants = constant_calls::evaluate_constant_calls(&ir, source);
     if constants.errors.is_empty() {
         constant_calls::mark_rules_that_refuse_empty_text(&mut ir);
-        Ok((ir, constants.notes))
+        // A budget the compiler could not check is said with the notes,
+        // which every command and the editor show as warnings.
+        Ok((ir, budgets.warnings.into_iter().chain(constants.notes).collect()))
     } else {
         Err(constants.errors)
     }

@@ -69,7 +69,8 @@ pub struct Confirmation {
 pub struct Approval {
     /// The approval queue's ID for it.
     pub id: String,
-    /// `pending`, `approved`, `denied` or `expired`.
+    /// `pending`, `approved`, `denied`, `expired` or `not_needed`: the
+    /// call ran without reaching its `approve`, so nothing was approved.
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reviewer: Option<String>,
@@ -544,7 +545,7 @@ impl ActivityStore {
             return Err(RuntimeError::Other(format!("no activity entry `{id}`")));
         };
         let mut conn = self.lock()?;
-        let transaction = conn.transaction().map_err(store_error)?;
+        let transaction = crate::sqlite_writes::begin(&mut conn).map_err(store_error)?;
         let earlier: Option<String> = transaction
             .query_row("select cost from action_activity where seq = ?1", params![seq], |row| row.get(0))
             .optional()
@@ -639,7 +640,7 @@ impl ActivityStore {
     /// left pending.
     pub fn end_confirmations_under(&self, delegation: &str) -> Result<Vec<WaitingConfirmation>, RuntimeError> {
         let mut conn = self.lock()?;
-        let transaction = conn.transaction().map_err(store_error)?;
+        let transaction = crate::sqlite_writes::begin(&mut conn).map_err(store_error)?;
         let ended = {
             let mut select = transaction
                 .prepare(&format!("select {WAITING_COLUMNS} from waiting_confirmation where delegation = ?1"))

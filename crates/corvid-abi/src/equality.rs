@@ -45,6 +45,12 @@ pub enum EqualityLayout {
     /// `std:db`'s `DbHandle` object: two are equal when they hold the same
     /// connection, compared by the runtime, which alone can read one.
     DbHandle,
+    /// std:json's `JsonValue` object: two are equal when their JSON is
+    /// equal, compared by the runtime, which alone can read one.
+    JsonValue,
+    /// std:json's `JsonBuilder` object: two are equal when they are one
+    /// builder, compared by the runtime, which alone can read one.
+    JsonBuilder,
 }
 
 impl EqualityLayout {

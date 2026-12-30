@@ -1,7 +1,7 @@
-// React hooks for invoking Corvid agents (slice 51n).
+// React hooks for invoking Corvid agents.
 //
 // These are GENERIC over the call shape — a frontend passes a bound
-// method from the generated `Api` (slice 51l) and the generated types
+// method from the generated `Api` and the generated types
 // specialize the hook automatically. Nothing here is per-app.
 
 import { useCallback, useRef, useState } from "react";
