@@ -65,6 +65,9 @@ pub enum Kind {
     NumberNotNearZero,
     /// A `String`.
     Text,
+    /// Text a request brings, sent with a NUL character in it, which
+    /// PostgreSQL cannot store and nobody can see ([`holds_nul`]).
+    TextWithoutNul,
     /// A `Bool`.
     TrueOrFalse,
     /// A `Decimal`.
@@ -222,6 +225,14 @@ pub fn one_of<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> String {
     format!("one of {}", names.join(", "))
 }
 
+/// Whether `text`, which a request brought, holds a NUL character: both
+/// readers of a request ask here, the decoder of a body and the reader of
+/// request text (docs/proposals/text-with-a-nul-character-is-refused.md).
+/// Text already stored or recorded is not asked.
+pub(crate) fn holds_nul(text: &str) -> bool {
+    text.contains('\0')
+}
+
 /// The amount a refusal shows where no rule says otherwise.
 const USUAL_AMOUNT: &str = "12.50";
 
@@ -334,6 +345,7 @@ impl Kind {
             // as a person would write it (`f64::from_bits(1)`).
             Kind::NumberNotNearZero => "Write 0, or a number no nearer to zero than 5e-324.".to_string(),
             Kind::Text => "Write text.".to_string(),
+            Kind::TextWithoutNul => "Write text without a NUL character (the character with the number 0).".to_string(),
             Kind::TrueOrFalse => "Write true or false.".to_string(),
             Kind::Amount => write_an_amount(Some(USUAL_AMOUNT), false),
             Kind::AmountAsText => write_an_amount(Some(USUAL_AMOUNT), true),
@@ -484,6 +496,7 @@ mod tests {
             Kind::NumberInRange,
             Kind::NumberNotNearZero,
             Kind::Text,
+            Kind::TextWithoutNul,
             Kind::TrueOrFalse,
             Kind::Amount,
             Kind::AmountAsText,

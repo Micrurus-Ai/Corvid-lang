@@ -1,6 +1,6 @@
 # Text with a NUL character is refused
 
-**Status:** proposed 2026-12-30, waiting for the owner's written word. Nothing here is built. It changes which requests a correct program accepts, so [the stability promise](../stability.md) asks for that approval. Market readiness item 1161, found by three of the five AI testers of the third round.
+**Status:** approved by the owner on 2026-12-30, and built. It changes which requests a correct program accepts, so [the stability promise](../stability.md) asked for that approval. Market readiness item 1161, found by three of the five AI testers of the third round.
 
 ## The problem
 
@@ -29,7 +29,7 @@ Nothing is written in the source. This is not a policy with several reasonable a
 
 ### Where it goes
 
-Both servers read a request through the same two shared readers, so each refusal is written once. A body, a form and an assistant's call go through `corvid_public_json::decode_every_refusal` and its companion for one parameter. A path or query value goes through `corvid_public_json::request_text`. Both use one check and one sentence. The contract and the schema an assistant is given say it too, so a generated client can refuse before it sends.
+Both servers read a request through the same two shared readers, so each refusal is written once. A body, a form and an assistant's call go through `corvid_public_json::decode_every_refusal` and its companion for one parameter. A path or query value goes through `corvid_public_json::request_text`. Both use one check and one sentence. The contract and an assistant's schema do not say it. As proposed they would have, but that puts a pattern on every piece of text in every contract, for a character nobody types; the server's answer says it.
 
 ### What is left alone
 
@@ -50,8 +50,4 @@ Text that does not come from a request, such as a model's answer or what a Pytho
 
 ## How it will be proved
 
-One program, on `corvid serve` and as a built server, on SQLite and on PostgreSQL, sent a NUL in a JSON field, a form field, a path parameter, a query parameter, an item of a list and a map's key. Each is refused with the field named, and none reaches the program. A row with a NUL, stored before, is still read. Before it is built, every example, recipe and reference application in the repository is run against it, as the stability page asks.
-
-## For the owner
-
-May requests whose text holds a NUL be refused? The recommendation is yes.
+One program, on `corvid serve` and as a built server, on SQLite and on PostgreSQL, sent a NUL in a JSON field, a form field, a path parameter, a query parameter, an item of a list, a map's key and untyped JSON. Each is refused with the field named, and none reaches the program. A row with a NUL, stored before, is still read. Before it is built, every example, recipe and reference application in the repository is run against it, as the stability page asks.
