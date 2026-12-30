@@ -195,7 +195,7 @@ If you forget to migrate, the program does not start. `corvid run`, `corvid serv
 error: `corvid run` did not start: table `Shelf` of database `library` has no column `shelved_on` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
 ```
 
-They stop for three things: a table that is not there, a column that is not there, and a column stored as another type than the one declared. Nothing of the program has run when they stop. The check covers every table the program declares, whether or not this run would use it.
+They stop for four things: a table that is not there, a column that is not there, a column stored as another type than the one declared, and an index that a `unique` line or one of your queries needs. So adding a query can ask for a migration too: Corvid works out which index the query needs, and `corvid migrate plan` writes it. Nothing of the program has run when they stop. The check covers every table the program declares, whether or not this run would use it.
 
 A test is not stopped: `corvid test` gives each test its own database, made from the declarations.
 

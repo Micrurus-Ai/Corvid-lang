@@ -60,7 +60,7 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 
 ### The build
 
-**It needs Rust.** The build writes a small Rust program around your handlers and compiles it with `cargo`. Without Rust it stops before any work and prints the line that installs Rust. A plain `corvid build`, and the server once built, need no Rust.
+**It needs Rust.** The build writes a small Rust program around your handlers and compiles it with `cargo`. Without Rust it stops before any work and prints the line that installs Rust. If `cargo` is there but does not run, as when rustup has no toolchain chosen for your home folder, it says so, with what `cargo` said; `rustup default stable` chooses one. A plain `corvid build`, and the server once built, need no Rust.
 
 **The first build takes minutes.** It compiles the Rust libraries the server is made of, and the first time on a machine it downloads them from crates.io. Later builds reuse what was compiled, and still compile and link your program's route runner. Measured once each on one machine (a 4-core Xeon Silver 4208 under WSL2, Rust 1.98, a debug build of Corvid, 2026-12-27), with the libraries already downloaded: the first build of the [first application](21-your-first-app.md) took 1 minute 27 seconds, and the next build 1 minute 15 seconds. Five outside testers, each on a shared machine that also downloaded the libraries, waited five to seven minutes for their first build.
 

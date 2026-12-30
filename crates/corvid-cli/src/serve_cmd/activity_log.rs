@@ -187,7 +187,7 @@ impl Drop for UntilAnswered {
         // Only while the record is pending: a server past its drain
         // deadline has already recorded that it stopped the call.
         if logged(self.state.activity.end_if_pending(&id, &Execution::caller_left(super::epoch_ms()))) == Some(true) {
-            eprintln!("corvid serve: {}: stopped, because {}", self.route, corvid_runtime::activity::CALLER_LEFT_UNANSWERED);
+            say!("corvid serve: {}: stopped, because {}", self.route, corvid_runtime::activity::CALLER_LEFT_UNANSWERED);
         }
     }
 }
@@ -316,7 +316,7 @@ fn logged<T>(result: Result<T, corvid_runtime::RuntimeError>) -> Option<T> {
     match result {
         Ok(value) => Some(value),
         Err(error) => {
-            eprintln!("corvid serve: the activity store failed: {error}");
+            say!("corvid serve: the activity store failed: {error}");
             None
         }
     }

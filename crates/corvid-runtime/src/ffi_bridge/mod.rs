@@ -43,8 +43,6 @@
 use crate::abi::CorvidString;
 use crate::errors::RuntimeError;
 
-#[macro_use]
-pub(crate) mod log_line;
 mod equality;
 mod list_sort;
 mod number_text;

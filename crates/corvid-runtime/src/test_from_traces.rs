@@ -520,23 +520,23 @@ fn push_outcome(report: &mut TestFromTracesReport, outcome: TraceOutcome) {
 }
 
 fn print_divergence_summary(path: &Path, divergences: &[Divergence]) {
-    eprintln!("trace `{}` diverged:", path.display());
+    say!("trace `{}` diverged:", path.display());
     for divergence in divergences {
         match divergence {
             Divergence::Replay(div) => {
-                eprintln!("  step {} {} {}", div.step, div.got_kind, div.got_description);
+                say!("  step {} {} {}", div.step, div.got_kind, div.got_description);
             }
             Divergence::DifferentialLlm(div) => {
-                eprintln!("  step {} llm `{}` {:?} -> {:?}", div.step, div.prompt, div.recorded, div.live);
+                say!("  step {} llm `{}` {:?} -> {:?}", div.step, div.prompt, div.recorded, div.live);
             }
             Divergence::DifferentialSubstitution(div) => {
-                eprintln!("  step {} substitution {}", div.step, div.got_description);
+                say!("  step {} substitution {}", div.step, div.got_description);
             }
             Divergence::DifferentialModel(div) => {
-                eprintln!("  step {} local model `{}` {:?} -> {:?}", div.step, div.model, div.recorded, div.live);
+                say!("  step {} local model `{}` {:?} -> {:?}", div.step, div.model, div.recorded, div.live);
             }
             Divergence::DifferentialRunCompletion(div) => {
-                eprintln!("  run completion at step {} changed", div.step);
+                say!("  run completion at step {} changed", div.step);
             }
         }
     }
@@ -599,7 +599,7 @@ impl Promoter {
     fn read_stdin_decision(&mut self) -> io::Result<PromoteDecision> {
         if !io::stdin().is_terminal() {
             if !self.warned_noninteractive {
-                eprintln!(
+                say!(
                     "note: stdin is not a TTY; defaulting all `--promote` prompts to `N` for CI safety"
                 );
                 self.warned_noninteractive = true;

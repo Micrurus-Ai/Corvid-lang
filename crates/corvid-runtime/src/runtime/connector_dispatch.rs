@@ -88,7 +88,7 @@ impl Runtime {
                 observation.attempt = attempt as u32 + 1;
                 self.record_http_exchange(Some(&spec.connector), &spec.operation, observation);
             };
-            match self.http.send_observed(&request, &record).await {
+            match self.http.send_telling(&request, &record).await {
                 Ok(got) => {
                     // Retry only what the previous policy retried: a 5xx.
                     // A 4xx is the provider's answer, not a hiccup, and
@@ -100,9 +100,13 @@ impl Runtime {
                     response = Some(got);
                     break;
                 }
-                Err(err) => {
-                    last_err = Some(err);
-                    if attempt + 1 >= attempts {
+                // A refusal, such as a redirect the declared policy
+                // forbids, is final: sending the request again would only
+                // be refused again, and the provider would see it again.
+                Err(failure) => {
+                    let retryable = failure.retryable;
+                    last_err = Some(failure.error);
+                    if !retryable || attempt + 1 >= attempts {
                         break;
                     }
                 }

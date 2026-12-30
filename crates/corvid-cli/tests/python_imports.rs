@@ -43,7 +43,7 @@ public agent compute() -> Int:
                 .replace("gcd(left: Int, right: Int) -> Int", "object() -> String")
                 .replace("return m.gcd(18, 12)", "value = m.object()\n    return 1"),
             false,
-            "is not JSON serializable",
+            "the function returned a value of Python's type `object`, which Corvid cannot read",
         ),
         (
             source.replace("gcd(18, 12)", "missing(18, 12)"),

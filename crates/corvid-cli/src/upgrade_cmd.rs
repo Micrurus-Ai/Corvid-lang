@@ -589,7 +589,7 @@ fn deprecations(root: &Path) -> Result<Vec<UpgradeFinding>> {
             // A server with no `timeout:` is given one by `apply`'s own
             // rewrite ([`servers_without_timeout`]); the rest by `corvid fmt`'s.
             let rewritten = warning.code == SERVER_TIMEOUT_WARNING
-                || crate::fmt_cmd::respelled(&source).is_ok_and(|text| text.is_some());
+                || crate::fmt_cmd::respelled(&source, &path).is_ok_and(|text| text.is_some());
             findings.push(UpgradeFinding {
                 path: path.display().to_string(),
                 rule_id: warning.code,
@@ -624,7 +624,7 @@ fn respell_files(root: &Path) -> Result<Vec<UpgradeFinding>> {
             continue;
         }
         let source = fs::read_to_string(&path).with_context(|| format!("read `{}`", path.display()))?;
-        match crate::fmt_cmd::respelled(&source) {
+        match crate::fmt_cmd::respelled(&source, &path) {
             Ok(None) => {}
             Ok(Some(text)) => {
                 fs::write(&path, text).with_context(|| format!("write `{}`", path.display()))?;

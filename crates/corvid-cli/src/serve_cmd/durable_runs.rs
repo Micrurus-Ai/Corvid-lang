@@ -432,7 +432,7 @@ pub(super) fn spawn_worker(state: Arc<ServeState>) {
                 }
                 Err(error) => {
                     drop(slot);
-                    eprintln!("durable runs: cannot lease a run: {error}");
+                    say!("durable runs: cannot lease a run: {error}");
                     tokio::time::sleep(IDLE * 10).await;
                 }
             }
@@ -539,7 +539,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     // whoever holds the lease now records how it goes. The queue keeps why
     // in the job's `lease_lost` audit event.
     let (false, Some(admitted)) = (held.release(), admitted) else {
-        eprintln!("durable runs: run `{}` is no longer this worker's (its lease was lost), so it stopped here", run.run);
+        say!("durable runs: run `{}` is no longer this worker's (its lease was lost), so it stopped here", run.run);
         return;
     };
     // A run asked to stop ends cancelled, unless it finished first (cancel
@@ -559,7 +559,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
     match admitted {
         super::actions::JobRun::Waiting { until_ms, reason } => {
             if let Err(error) = runs.queue.wait_leased(&job.id, &worker, until_ms, reason) {
-                eprintln!("durable runs: cannot release a waiting run: {error}");
+                say!("durable runs: cannot release a waiting run: {error}");
             }
             runs.changed(&run.run);
         }
@@ -574,7 +574,7 @@ async fn run_one(state: &Arc<ServeState>, runs: &Arc<DurableRuns>, job: QueueJob
                 None => 0,
             };
             if let Err(error) = runs.queue.fail_leased_with(&job.id, &worker, "durable_run_failed", "the run did not finish; retrying as its @retry says", &delay) {
-                eprintln!("durable runs: cannot schedule a retry: {error}");
+                say!("durable runs: cannot schedule a retry: {error}");
             }
             runs.changed(&run.run);
         }

@@ -27,10 +27,11 @@
 
 use std::path::{Path, PathBuf};
 
-/// What a `.map_err(...)` must mention: the constructor, or one of the
-/// two functions in `http_trust.rs` that call it after checking for a
-/// refused certificate.
-const THROUGH_THE_CONSTRUCTOR: &[&str] = &["library_error::message(", "http_trust::send_failure(", "http_trust::refused_or(", "send_failure(", "refused_or("];
+/// What a `.map_err(...)` must mention: the constructor, one of the two
+/// functions in `http_trust.rs` that call it after checking for a refused
+/// certificate, or `connect_failure` in `tables/postgres.rs`, which makes
+/// each cause of a failed connection through it.
+const THROUGH_THE_CONSTRUCTOR: &[&str] = &["library_error::message(", "http_trust::send_failure(", "http_trust::refused_or(", "send_failure(", "refused_or(", "connect_failure("];
 
 /// Calls on a response or a request that fail with the HTTP library's
 /// own error.
@@ -259,14 +260,22 @@ fn no_library_error_becomes_text_outside_the_constructor() {
     );
 }
 
-/// The two functions other files may call in place of the constructor
-/// call it themselves, and the reader of a model's stream does too.
+/// The functions other files may call in place of the constructor call it
+/// themselves, and the reader of a model's stream does too.
 #[test]
 fn the_functions_that_stand_in_for_the_constructor_call_it() {
     let source = |file: &str| code_of(&std::fs::read_to_string(crates_dir().join(file)).unwrap());
     let trust = source("corvid-runtime/src/http_trust.rs");
     assert!(function_calls_the_constructor(&trust, "send_failure") || function_calls_the_constructor(&trust, "refused_or"));
     assert!(function_calls_the_constructor(&trust, "refused_or"), "`refused_or` makes the error's text through the constructor");
+    // Every text `connect_failure` makes of the driver's error and of a
+    // cause under it is the constructor's; it writes none itself.
+    let postgres = source("corvid-runtime/src/tables/postgres.rs");
+    let declared = postgres.find("fn connect_failure(").expect("the one text of a failed connection");
+    let body_open = declared + postgres[declared..].find('{').unwrap();
+    let (body, _) = bracketed(&postgres, body_open).unwrap();
+    assert_eq!(body.matches("library_error::message(").count(), 3, "the server's answer, the driver's error and each cause: {body}");
+    assert!(!body.contains("to_string()") && !body.contains("{error"), "no other text is made of an error: {body}");
     assert!(source("corvid-runtime/src/llm/sse.rs").contains("library_error::message("), "a stream's read error is made through the constructor");
     let runtime = source("corvid-runtime/src/library_error.rs");
     assert!(runtime.contains("corvid_text::library_error::message("), "the runtime's constructor is the shared one, with the known secrets replaced");

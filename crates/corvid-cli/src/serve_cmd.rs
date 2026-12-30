@@ -134,7 +134,7 @@ pub(crate) fn cmd_serve(
         return Ok(1);
     };
     if ir.servers.is_empty() && ir.actions.is_empty() {
-        eprintln!("error: no `server` block or `action` found in {}", file.display());
+        say!("error: no `server` block or `action` found in {}", file.display());
         return Ok(1);
     }
 
@@ -149,14 +149,14 @@ pub(crate) fn cmd_serve(
     capabilities.live_subscriptions = identity.is_some();
     let closure_gaps = corvid_driver::check_contract_closure(&ir, capabilities);
     if !closure_gaps.is_empty() {
-        eprintln!(
+        say!(
             "error: {} is not contract-closed — {} route(s) the contract advertises \
              cannot be executed by this runtime yet:",
             file.display(),
             closure_gaps.len()
         );
         for gap in &closure_gaps {
-            eprintln!("  {}", gap.message());
+            say!("  {}", gap.message());
         }
         return Ok(1);
     }
@@ -166,9 +166,9 @@ pub(crate) fn cmd_serve(
     // leave its operator believing the server is guarded.
     let retired = corvid_runtime::retired_settings::set_in_environment();
     if !retired.is_empty() {
-        eprintln!("error: {}", corvid_runtime::retired_settings::CANNOT_START);
+        say!("error: {}", corvid_runtime::retired_settings::CANNOT_START);
         for line in retired {
-            eprintln!("  {line}");
+            say!("  {line}");
         }
         return Ok(1);
     }
@@ -181,7 +181,7 @@ pub(crate) fn cmd_serve(
     let switches = match corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::serve(for_tests)) {
         Ok(switches) => switches,
         Err(refusal) => {
-            eprintln!("error: {refusal}");
+            say!("error: {refusal}");
             return Ok(corvid_driver::refused::REFUSED_STATUS);
         }
     };
@@ -197,7 +197,7 @@ pub(crate) fn cmd_serve(
     let data_dir = match serve_data_dir() {
         Ok(dir) => dir,
         Err(err) => {
-            eprintln!("error: {err}");
+            say!("error: {err}");
             return Ok(1);
         }
     };
@@ -218,11 +218,11 @@ pub(crate) fn cmd_serve(
     if dev_sign_in {
         let public_url = std::env::var("CORVID_PUBLIC_URL").ok();
         if let Some(reason) = crate::serve_auth::dev_sign_in::refusal(listen, public_url.as_deref()) {
-            eprintln!("error: {reason}");
+            say!("error: {reason}");
             return Ok(1);
         }
         if identity.is_none() {
-            eprintln!("corvid serve: `--dev-sign-in` has nothing to do: {} declares no `identity` block", file.display());
+            say!("corvid serve: `--dev-sign-in` has nothing to do: {} declares no `identity` block", file.display());
         }
     }
     let mut cookie_left_unmarked = false;
@@ -239,7 +239,7 @@ pub(crate) fn cmd_serve(
                 // not start.
                 let public_url = std::env::var(corvid_runtime::sign_in::public_address::PUBLIC_URL_ENV).ok();
                 if let Some(reason) = corvid_runtime::sign_in::public_address::refusal(!ctx.providers.is_empty(), listen, public_url.as_deref()) {
-                    eprintln!("error: {reason}");
+                    say!("error: {reason}");
                     return Ok(1);
                 }
                 // Over plain HTTP on this computer a cookie marked `Secure`
@@ -249,12 +249,12 @@ pub(crate) fn cmd_serve(
                 Some(Arc::new(ctx))
             }
             Err(err) => {
-                eprintln!(
+                say!(
                     "error: {} declares an `identity` block whose login surface cannot be served: {err}",
                     file.display()
                 );
                 if err.starts_with("missing OAuth client") {
-                    eprintln!("       or, to try the app on this computer without a provider, run `corvid serve --dev-sign-in`");
+                    say!("       or, to try the app on this computer without a provider, run `corvid serve --dev-sign-in`");
                 }
                 return Ok(1);
             }
@@ -295,12 +295,12 @@ pub(crate) fn cmd_serve(
                 Ok(calls) => {
                     // Answers kept past the declared time go when serve starts.
                     if let Err(problem) = calls.sweep(corvid_runtime::tracing::now_ms()) {
-                        eprintln!("corvid serve: old answers for retried calls could not be removed: {problem}");
+                        say!("corvid serve: old answers for retried calls could not be removed: {problem}");
                     }
                     Some(Arc::new(calls))
                 }
                 Err(problem) => {
-                    eprintln!("error: {} cannot keep answers for retried calls: {problem}", file.display());
+                    say!("error: {} cannot keep answers for retried calls: {problem}", file.display());
                     return Ok(1);
                 }
             }
@@ -338,6 +338,10 @@ pub(crate) fn cmd_serve(
     // interpreter's existing `UnknownTool` error surfaces the gap
     // at call time — the same behaviour the trial documented as
     // P1.1, now an honest signal rather than a silent regression.
+    //
+    // `tools.py` is the first Python that runs, so what Python writes to
+    // its error stream goes through the log's writer from here on.
+    corvid_runtime::python_plugin::error_stream_to_log()?;
     let host_tools = crate::host_tools::host_tools(file, &ir, tools_cdylib, "corvid serve")?;
 
     // What the project's `corvid.toml` says the program may reach (the
@@ -346,7 +350,7 @@ pub(crate) fn cmd_serve(
     let mut builder = match corvid_driver::apply_project_config(Runtime::builder(), file) {
         Ok(builder) => builder,
         Err(problem) => {
-            eprintln!("error: {} cannot start: {problem}", file.display());
+            say!("error: {} cannot start: {problem}", file.display());
             return Ok(1);
         }
     };
@@ -388,14 +392,14 @@ pub(crate) fn cmd_serve(
     )
     .build();
     if let Some(error) = runtime.model_catalog_error() {
-        eprintln!("error: {error}");
+        say!("error: {error}");
         return Ok(1);
     }
     // A program that calls Python refuses to start, naming what is
     // missing, instead of failing its first request that calls Python.
     // `corvid run` and a built server run the same check.
     if let Err(problem) = runtime.check_python_at_start() {
-        eprintln!("error: {} cannot start: {problem}", file.display());
+        say!("error: {} cannot start: {problem}", file.display());
         return Ok(1);
     }
 
@@ -420,7 +424,7 @@ pub(crate) fn cmd_serve(
             _ => continue,
         };
         if let Err(problem) = checked {
-            eprintln!("error: {} cannot start: {problem}", file.display());
+            say!("error: {} cannot start: {problem}", file.display());
             return Ok(1);
         }
     }
@@ -436,7 +440,7 @@ pub(crate) fn cmd_serve(
         match opened {
             Ok(store) => ctx.caller_tokens.attach_store(store),
             Err(problem) => {
-                eprintln!("error: {} cannot keep provider tokens: {problem}", file.display());
+                say!("error: {} cannot keep provider tokens: {problem}", file.display());
                 return Ok(1);
             }
         }
@@ -472,7 +476,7 @@ pub(crate) fn cmd_serve(
         let refusals = corvid_driver::check_connector_startup(&ir, &ctx);
         if !refusals.is_empty() {
             for refusal in &refusals {
-                eprintln!("{}", refusal.message());
+                say!("{}", refusal.message());
             }
             return Ok(1);
         }
@@ -522,7 +526,7 @@ pub(crate) fn cmd_serve(
     let durable_settings = match durable_run_settings(&durable_actions, &contract, &ir, data_dir.is_some()) {
         Ok(settings) => settings,
         Err(problem) => {
-            eprintln!("error: {} {problem}", file.display());
+            say!("error: {} {problem}", file.display());
             return Ok(1);
         }
     };
@@ -530,7 +534,7 @@ pub(crate) fn cmd_serve(
         (Some(settings), Some(dir)) => match durable_runs::DurableRuns::open(&dir.join("durable_runs"), settings.kept_ms, settings.at_once, &settings.per_action) {
             Ok(runs) => Some(Arc::new(runs)),
             Err(problem) => {
-                eprintln!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
+                say!("error: {} has durable actions, but their runs cannot be kept: {problem}", file.display());
                 return Ok(1);
             }
         },
@@ -543,17 +547,17 @@ pub(crate) fn cmd_serve(
     if let Some(runs) = &durable_runs {
         for id in runs.unended_activities() {
             if let Err(problem) = activity.hand_to_queue(&id) {
-                eprintln!("corvid serve: the activity store failed: {problem}");
+                say!("corvid serve: the activity store failed: {problem}");
             }
         }
     }
     match corvid_runtime::unanswered_calls::end_calls_of_ended_starts(&activity, data_dir.as_deref(), epoch_ms()) {
         Ok(ended) => {
             if let Some(said) = corvid_runtime::unanswered_calls::said_at_start(ended) {
-                eprintln!("corvid serve: {said}");
+                say!("corvid serve: {said}");
             }
         }
-        Err(problem) => eprintln!("corvid serve: the activity store failed: {problem}"),
+        Err(problem) => say!("corvid serve: the activity store failed: {problem}"),
     }
     let contract_json =
         serde_json::to_string(&contract).context("serialize live Corvid Application Contract")?;
@@ -634,7 +638,7 @@ pub(crate) fn cmd_serve(
         match base.and_then(|base| corvid_runtime::held_upload::UploadDir::open(&base)) {
             Ok(dir) => Some(Arc::new(dir)),
             Err(problem) => {
-                eprintln!("error: {} holds large uploads on disk (`disk_over_mb`), but {problem}", file.display());
+                say!("error: {} holds large uploads on disk (`disk_over_mb`), but {problem}", file.display());
                 return Ok(1);
             }
         }
@@ -647,19 +651,19 @@ pub(crate) fn cmd_serve(
     let recording = match corvid_runtime::trace_switch::Recording::from_environment() {
         Ok(recording) => recording,
         Err(problem) => {
-            eprintln!("error: {problem}");
+            say!("error: {problem}");
             return Ok(1);
         }
     };
     let request_traces = match request_traces::RequestTraces::from_source(&recording, &source, file) {
         Ok(traces) => traces.map(Arc::new),
         Err(problem) => {
-            eprintln!("error: {} records its requests (`traces:`), but {problem}", file.display());
+            say!("error: {} records its requests (`traces:`), but {problem}", file.display());
             return Ok(1);
         }
     };
     if let Err(problem) = request_traces::sweep_while_serving(request_traces.as_deref(), &source) {
-        eprintln!("corvid serve: traces past the declared `keep:` could not be deleted: {problem}");
+        say!("corvid serve: traces past the declared `keep:` could not be deleted: {problem}");
     }
     // A request held for approval is stored beside the approval queue, so an
     // approval decided after a restart still runs what it approved (durable
@@ -671,14 +675,14 @@ pub(crate) fn cmd_serve(
             let refusals = held_requests::unholdable_entry_points(&ir);
             if !refusals.is_empty() {
                 for refusal in &refusals {
-                    eprintln!("error: {refusal}");
+                    say!("error: {refusal}");
                 }
                 return Ok(1);
             }
             match held_requests::HeldRequests::open(dir) {
                 Ok(store) => Arc::new(store),
                 Err(error) => {
-                    eprintln!("error: could not open the held-request store: {error}");
+                    say!("error: could not open the held-request store: {error}");
                     return Ok(1);
                 }
             }
@@ -691,7 +695,7 @@ pub(crate) fn cmd_serve(
         Some(dir) => match approved_results::ApprovedResults::open(dir) {
             Ok(store) => Arc::new(store),
             Err(error) => {
-                eprintln!("error: could not open the approved-result store: {error}");
+                say!("error: could not open the approved-result store: {error}");
                 return Ok(1);
             }
         },
@@ -744,7 +748,7 @@ pub(crate) fn cmd_serve(
                 match queue.and(sign_in) {
                     Ok(()) => StatusCode::OK.into_response(),
                     Err(error) => {
-                        eprintln!("corvid serve: not ready: {error}");
+                        say!("corvid serve: not ready: {error}");
                         (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": corvid_runtime::readiness::NOT_READY }))).into_response()
                     }
                 }
@@ -1036,7 +1040,7 @@ pub(crate) fn cmd_serve(
         // without a data directory, so say so where an operator looks
         // (durable held requests HR-2).
         if data_dir.is_none() && holds_requests {
-            eprintln!(
+            say!(
                 "warning: this app's requests can wait for approval, but without CORVID_SERVE_DATA_DIR a restart loses every pending approval and the request it holds"
             );
         }
@@ -1063,7 +1067,7 @@ pub(crate) fn cmd_serve(
         }
         state_for_banner.live_shutdown.send_replace(true);
         let _ = shutdown.send(());
-        eprintln!("corvid serve: {}", corvid_runtime::server_stop::DRAINING);
+        say!("corvid serve: {}", corvid_runtime::server_stop::DRAINING);
         let drain = async {
             let result = server.await;
             state_for_banner.live_shutdown.closed().await;
@@ -1077,7 +1081,7 @@ pub(crate) fn cmd_serve(
         let drained = match tokio::time::timeout(std::time::Duration::from_secs(corvid_runtime::server_stop::DRAIN_SECONDS), drain).await {
             Ok(outcome) => outcome.context("drain server"),
             Err(_) => {
-                eprintln!("corvid serve: {}", corvid_runtime::server_stop::deadline_passed());
+                say!("corvid serve: {}", corvid_runtime::server_stop::deadline_passed());
                 Ok(())
             }
         };
@@ -1088,10 +1092,10 @@ pub(crate) fn cmd_serve(
         match corvid_runtime::unanswered_calls::end_calls_of(&state_for_banner.activity, &state_for_banner.server_start, epoch_ms()) {
             Ok(ended) => {
                 if let Some(said) = corvid_runtime::unanswered_calls::said_at_stop(ended) {
-                    eprintln!("corvid serve: {said}");
+                    say!("corvid serve: {said}");
                 }
             }
-            Err(problem) => eprintln!("corvid serve: the activity store failed: {problem}"),
+            Err(problem) => say!("corvid serve: the activity store failed: {problem}"),
         }
         drained
     })?;

@@ -26,7 +26,7 @@ impl ReplayRedrawnTokens {
         let warning = format!(
             "warning: replay drew a fresh token for `{tool}`, because the recorded token was never stored in the trace; anything this run computes from the token's value can differ from the recording from here on"
         );
-        eprintln!("{warning}");
+        say!("{warning}");
         self.warnings.lock().expect("token warning lock").push(warning);
     }
 

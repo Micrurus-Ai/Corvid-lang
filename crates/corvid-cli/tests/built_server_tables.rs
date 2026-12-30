@@ -452,5 +452,20 @@ fn both_servers_refuse_a_postgres_database_changed_by_hand_in_the_same_words() {
         let (_built, addr) = start_built(dir.path());
         assert_eq!(send(&addr, "GET", "/notes/a", ""), (200, serde_json::json!("no note a")));
     }
+
+    // The database is as its migrations made it, and the program changed:
+    // a query was added that needs an index. The refusal once said that
+    // the database had been changed, and named the compiler's own handler.
+    std::fs::write(
+        dir.path().join("main.cor"),
+        format!("{POSTGRES_DESK}
+    route GET \"/about/{{text}}\" -> json Int:
+        return Note.where(note -> note.text == path.text).count()
+"),
+    )
+    .unwrap();
+    let served = refused_served_start(dir.path());
+    let said = sentence(&served, "corvid serve");
+    assert!(said.contains("table `Note` has no index on (text), which the queries in `GET /about/{text}` need; if the program changed since its last migration, run `corvid migrate plan`"), "{served}");
     admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE")).unwrap();
 }

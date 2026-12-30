@@ -271,7 +271,7 @@ where
         body: bytes.to_vec(),
     };
     if let Err(problem) = calls.answer(&call.actor, &call.action, &call.key, &kept) {
-        eprintln!("corvid serve: an answer could not be kept for retries: {problem}");
+        say!("corvid serve: an answer could not be kept for retries: {problem}");
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))
 }

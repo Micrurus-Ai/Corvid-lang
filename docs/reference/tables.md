@@ -1081,6 +1081,15 @@ with what is stored and what is declared:
 error: `corvid serve` did not start: database `desk` is not stored as declared: table `Note`: column `text` is stored as an optional `String`; the program declares `String`; the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`
 ```
 
+On Postgres the server cannot replay the migrations, so it cannot tell
+whether the program or the database is what changed. It says what is
+different, and then what to do in either case. A query you added that
+needs an index is told this way too:
+
+```text
+error: `corvid serve` did not start: database `depot` is not stored as declared: table `Job` has no index on (ridden_km), which the queries in `GET /brakes` need; if the program changed since its last migration, run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`; if the database was changed outside its migrations, put it back as they made it
+```
+
 For Postgres only `plan` replays the files, because the other commands
 have no scratch database. Instead, once every migration is applied,
 `up` and `status` compare the live database with the declarations, and

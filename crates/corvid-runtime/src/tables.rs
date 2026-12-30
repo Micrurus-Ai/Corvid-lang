@@ -90,7 +90,7 @@ pub use migration::{plan_table_change, PlanRefusal, StoredColumn, TableChange};
 pub use query::{aggregate_sql, query_sql, refuse_negative_take, InnerQuery, NearestOrder, TableAggregate, TableFilter, TableQuery, MOST_LIST_VALUES};
 pub use nearest::{cosine_similarity, rank_nearest};
 pub use schema::{column_kind, create_table_sql, create_table_sql_on, is_sealed_column, untainted, ColumnKind, TableColumn, TableSchema};
-pub use postgres::{connection_config, PostgresTables, VerifiedTls};
+pub use postgres::{connect_failure, connection_config, PostgresTables, VerifiedTls};
 pub use presence::TablePresence;
 use recorded::{call_name, json_row, row_json, value_json};
 use schema::{create_table_named, quote};
