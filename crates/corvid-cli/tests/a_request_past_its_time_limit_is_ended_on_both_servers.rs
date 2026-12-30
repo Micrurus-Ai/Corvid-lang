@@ -233,7 +233,7 @@ impl Desk {
             .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
             .env("CORVID_MODEL", "test-model")
             .env("CORVID_TEST_MOCK_LLM", "1")
-            .env("CORVID_TEST_MOCK_LLM_RESPONSE", "\"answered\"")
+            .env("CORVID_TEST_MOCK_LLM_RESPONSE", "answered")
             .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", waits.to_string());
         let (child, port) = serve_support::serve_on_its_own_port(&mut command);
         Desk { child, port, dir, helper, manager }
@@ -445,7 +445,7 @@ fn a_stream_is_held_to_the_limit_for_each_item() {
         let watched = desk.send("POST", "/actions/watch", r#"{"card":1}"#, &desk.helper);
         assert_eq!((watched.status, watched.events()), (200, one_then_late), "{server:?}: an action's stream");
         let call = desk.newest_call();
-        assert_eq!((&call["execution"]["status"], &call["execution"]["detail"]), (&json!("failed"), &json!(LATE)), "{server:?}: {call}");
+        assert_eq!((&call["execution"]["status"], &call["execution"]["error"]["public"]), (&json!("failed"), &json!(LATE)), "{server:?}: {call}");
     }
 }
 
@@ -500,7 +500,7 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
         let desk = Desk::open(server);
         let recorded = |what: &str| {
             let call = desk.newest_call();
-            assert_eq!((&call["action"], &call["execution"]["status"], &call["execution"]["detail"]), (&json!("summarize"), &json!("failed"), &json!(LATE)), "{server:?} {what}: {call}");
+            assert_eq!((&call["action"], &call["execution"]["status"], &call["execution"]["error"]["public"]), (&json!("summarize"), &json!("failed"), &json!(LATE)), "{server:?} {what}: {call}");
         };
 
         // JSON, with a key: the retry gets the kept answer, and nothing
