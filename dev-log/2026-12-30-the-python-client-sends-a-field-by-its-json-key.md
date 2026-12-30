@@ -20,8 +20,11 @@ On Windows:
 - `a_python_client_sends_a_field_by_its_json_key.rs`: a generated client against `corvid serve` and a built server, with a key that is not a Python name, a choice, a field left empty, a camel-case query, and two fields whose keys are each other's names. Those two came back swapped before the change, and as they were sent after it.
 - Requests by hand, under each name, to `corvid serve` and a built server made from the commit before #1618.
 - The tests of `corvid-abi`, with mypy and pyright on the generated client; the client's other tests against a server; the workspace check; the launch check.
+- With #1619 on `main`, which makes a form refuse a field nobody declared: this test and three others of the generated Python client against a server.
+
+On Linux: the pull request's full run, before #1619 was merged in.
 
 ## Not tested
 
-- Linux, until the pull request's own run.
+- Linux together with #1619, until the pull request's next run.
 - Any older release's published download. The older servers were built from source.
