@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::process::Command;
 
-const SERVER: &str = "calc doubled(n: Int) -> Int:\n    return n + n\n\naction add_one(n: Int) -> Int requires anyone:\n    return doubled(n)\n\nagent greet() -> String:\n    return \"hi\"\n\nagent other() -> Int:\n    return doubled(2)\n\ntraces: none\n\nserver shop:\n    route GET \"/hi\" -> json String:\n        return greet()\n";
+const SERVER: &str = "calc doubled(n: Int) -> Int:\n    return n + n\n\naction add_one(n: Int) -> Int requires anyone:\n    return doubled(n)\n\nagent greet() -> String:\n    return \"hi\"\n\nagent other() -> Int:\n    return doubled(2)\n\ntraces: none\n\nserver shop:\n    timeout: 30s\n\n    route GET \"/hi\" -> json String:\n        return greet()\n";
 
 const SEVERAL: &str = "calc doubled(n: Int) -> Int:\n    return n + n\n\nagent first() -> Int:\n    return doubled(1)\n\nagent second() -> Int:\n    return doubled(2)\n";
 

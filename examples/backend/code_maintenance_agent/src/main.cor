@@ -505,6 +505,7 @@ identity maintenance_users:
 traces: none
 
 server code_maintenance_agent_api:
+    timeout: 30s
     route GET "/config" -> json CodeConfig:
         return code_config()
     route GET "/schema" -> json CodeSchemaManifest:

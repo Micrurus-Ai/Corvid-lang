@@ -208,7 +208,7 @@ impl<'a> Parser<'a> {
 
     /// `timeout: <n>s` — a whole number of seconds. The unit is required,
     /// so a reader never wonders whether `timeout: 10` means milliseconds.
-    fn parse_timeout_secs(&mut self) -> Result<u64, ParseError> {
+    pub(super) fn parse_timeout_secs(&mut self) -> Result<u64, ParseError> {
         let secs = self.parse_u64_literal("a timeout in seconds, such as `timeout: 10s`")?;
         if !self.peek_ident_is("s") {
             return Err(ParseError {

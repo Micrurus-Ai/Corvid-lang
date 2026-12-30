@@ -617,11 +617,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
             for extra in object.keys().filter(|k| !ir_type.fields.iter().any(|f| f.key() == k.as_str())) {
                 let mark = path.len();
                 push_path_key(path, extra);
-                // No field is declared for it, so it is named as a form
-                // would name a field of that name.
-                let error = JsonDecodeError::new(path, format!("no field (`{}` declares no `{extra}`)", ir_type.name), "a value")
-                    .because(Why::NotAField)
-                    .in_field(&corvid_ir::readable_label::readable_label(extra));
+                let error = not_declared(path, &ir_type.name, extra);
                 path.truncate(mark);
                 if !self.every {
                     return Err(error);
@@ -1033,6 +1029,17 @@ fn float_from_text(path: &str, text: &str) -> Result<f64, JsonDecodeError> {
         FloatText::NotANumber => format!("the number {text}"),
     };
     Err(JsonDecodeError::new(path, "Float", found).because(Why::not_a_float(text)))
+}
+
+/// The refusal of `name`, sent at `path`, which `owner` (a record, or an
+/// action) declares no field of: a JSON body's key, and a posted form's
+/// field ([`crate::request_text::undeclared_fields`]). It is named as a
+/// form would name a field of that name, and carries no value: no type
+/// says what it holds, so it may be a secret sent to the wrong place.
+pub(crate) fn not_declared(path: &str, owner: &str, name: &str) -> JsonDecodeError {
+    JsonDecodeError::new(path, format!("no field (`{owner}` declares no `{name}`)"), "a value")
+        .because(Why::NotAField)
+        .in_field(&corvid_ir::readable_label::readable_label(name))
 }
 
 fn mismatch(path: &str, expected: &str, found: &J) -> JsonDecodeError {

@@ -13,11 +13,11 @@ fn warnings(program: &str) -> Vec<(String, String)> {
     check(program).warnings.iter().map(|w| (w.kind.code().to_string(), w.kind.message())).collect()
 }
 
-/// A server with two page routes, a JSON route, and `line` as its first
-/// line, when there is one.
+/// A server with two page routes, a JSON route, and `line` after its
+/// time limit, when there is one.
 fn library(line: &str) -> String {
     format!(
-        "traces: none\n\nserver library:\n{line}    route GET \"/\" -> html:\n        return \"<h1>Library</h1>\"\n    route GET \"/books\" -> html:\n        return \"<h1>Books</h1>\"\n    route GET \"/count\" -> json Int:\n        return 3\n"
+        "traces: none\n\nserver library:\n    timeout: 30s\n{line}    route GET \"/\" -> html:\n        return \"<h1>Library</h1>\"\n    route GET \"/books\" -> html:\n        return \"<h1>Books</h1>\"\n    route GET \"/count\" -> json Int:\n        return 3\n"
     )
 }
 
@@ -64,7 +64,7 @@ fn a_server_of_pages_that_says_no_language_is_warned_once_by_name() {
 
 #[test]
 fn each_server_of_pages_is_named_and_a_server_with_no_pages_is_not() {
-    let program = "traces: none\n\nserver shop:\n    route GET \"/\" -> html:\n        return \"<h1>Shop</h1>\"\n\nserver api:\n    route GET \"/count\" -> json Int:\n        return 3\n\nserver desk:\n    page language: \"fr\"\n    route GET \"/\" -> html:\n        return \"<h1>Bureau</h1>\"\n";
+    let program = "traces: none\n\nserver shop:\n    timeout: 30s\n    route GET \"/\" -> html:\n        return \"<h1>Shop</h1>\"\n\nserver api:\n    timeout: 30s\n    route GET \"/count\" -> json Int:\n        return 3\n\nserver desk:\n    timeout: 30s\n    page language: \"fr\"\n    route GET \"/\" -> html:\n        return \"<h1>Bureau</h1>\"\n";
     let named: Vec<String> = warnings(program).into_iter().map(|(code, message)| format!("{code} {message}")).collect();
     assert_eq!(named.len(), 1, "{named:?}");
     assert!(named[0].starts_with("W0702 the pages of server `shop` "), "{named:?}");
@@ -72,7 +72,7 @@ fn each_server_of_pages_is_named_and_a_server_with_no_pages_is_not() {
 
 #[test]
 fn a_server_with_no_page_routes_may_say_a_language_and_is_not_warned() {
-    let program = "traces: none\n\nserver api:\n    page language: \"en\"\n    route GET \"/count\" -> json Int:\n        return 3\n";
+    let program = "traces: none\n\nserver api:\n    timeout: 30s\n    page language: \"en\"\n    route GET \"/count\" -> json Int:\n        return 3\n";
     assert!(errors(program).is_empty(), "{:?}", errors(program));
     assert!(warnings(program).is_empty(), "{:?}", warnings(program));
 }

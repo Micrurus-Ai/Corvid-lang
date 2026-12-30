@@ -113,6 +113,11 @@ pub(crate) fn cmd_doctor() -> Result<u8> {
         ok = false;
         println!("  XX {line}");
     }
+    // A setting still read for now, which a declaration in the program
+    // replaces: a server warns as it starts.
+    for line in corvid_runtime::retired_settings::retiring_in_environment() {
+        println!("  .. {line}");
+    }
     // A test switch that is on here. It is right for a test and wrong for
     // production, which only the reader knows, so it is said and not
     // marked as something to fix. The value is never shown.

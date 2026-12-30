@@ -277,6 +277,7 @@ identity staff:
 traces: none
 
 server helpdesk:
+    timeout: 30s
     route POST "/open" -> json String:
         return open_one()
 

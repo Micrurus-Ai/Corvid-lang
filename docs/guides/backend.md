@@ -64,6 +64,7 @@ identity users:
 traces: none
 
 server refund_api:
+    timeout: 30s
     route GET "/status" -> json RefundStatus:
         return refund_status()
     @approval(role: "finance_reviewer", risk: "financial_refund", data: "financial", expires_ms: 600000, max_cost_usd: $2500.0, irreversible: true)
@@ -184,6 +185,67 @@ The typechecker enforces:
 - Body types are `serde`-roundtrippable (otherwise the codegen
   fails).
 
+### How long a request may run
+
+A server says how long each of its requests may run:
+
+```corvid
+type Notes:
+    text: String
+
+agent summarize(text: String) -> String:
+    return text
+
+traces: none
+
+server shop:
+    timeout: 30s
+
+    route GET "/stock" -> json Int:
+        return 12
+
+    route POST "/summaries" body Notes -> json String:
+        timeout: 120s
+        return summarize(body.text)
+```
+
+- The clock starts once the request is read and stops when its answer
+  starts. A streamed answer is held to the limit for its first item, then
+  for each wait between items; one past it ends with
+  `event: failed` and the same code and sentence. Time the caller takes
+  to read does not count.
+- A request past its limit is answered `504` with
+  `{"error": "request_timeout", "detail": "this request did not finish within its 30-second limit"}`,
+  and its run is recorded as failed with that sentence. The program is
+  stopped between two steps, even in a loop that calls nothing. An
+  `atomic` block still open at the limit rolls back. One whose commit has
+  already begun finishes it, and the program stops right after, so its
+  writes are kept. What was done stays done, and no `try` in the
+  program sees the stop. A call with an `Idempotency-Key`
+  keeps that answer for its retries. A browser is shown the sentence in a
+  page, and an assistant reads it as the tool's error.
+- A request waiting for a person's approval does not count that time: its
+  clock starts again from zero when the person decides.
+- A route's first line, or one of an action's first lines, may write its
+  own `timeout:`, which replaces the server's for that one. `timeout: none`
+  says there is no limit. Seconds run from 1 to 3600; work that takes
+  longer belongs in a durable action (`Prefer: respond-async`) or a job.
+- Every server answers every action, so an action with no `timeout:` of
+  its own runs under the one its servers declare, and must write its own
+  when they differ.
+- A server that says nothing is warned about (W0704) and keeps what it
+  did before: `corvid serve` sets no limit, and a built server ends a
+  handler after `CORVID_HANDLER_TIMEOUT_MS`, 30 seconds unless set. That
+  becomes an error in a release on or after 2027-06-30. A built server
+  reads that setting only for a server that declares no limit, and not
+  after 2027-06-30; when it is set, the server warns by name as it
+  starts, and `corvid doctor` says the same.
+  `corvid upgrade apply .` writes `timeout: 30s` into each such server.
+- The Application Contract gives each route's and action's limit as
+  `timeout_secs`, and the OpenAPI description as
+  `x-corvid-timeout-seconds` with its `504`, so a page or a client can
+  say how long a request may take and wait at least that long.
+
 ### JSON bodies and replies
 
 A `body` route reads ordinary JSON, and a `json` route replies with
@@ -249,8 +311,8 @@ absence to mean that nothing was sent (`missing` says that):
   whole is not sent back, and neither is a list of such records. A field
   beside the `Secret` that is refused on its own is.
 - It is longer than 200 characters of JSON.
-- The key is one the type does not declare. No type says what it holds,
-  so it is not sent back.
+- The key is one the type does not declare, or was given two values. No
+  type has read what it holds, so it is not sent back.
 
 Two more things to know about it:
 
@@ -328,6 +390,33 @@ and nothing else.
 | JSON to an action that takes several inputs, or one input that is not a record | `invalid_input` |
 | JSON to an action that takes one record, when its type or a built-in rule refuses any value | `invalid_body` |
 | JSON to an action that takes one record, when only `calc` rules of your own refuse | `invalid_input` |
+
+**A form carries the fields it declares.** A posted form with a field
+nobody declared is refused by the field's name, as a JSON body with an
+undeclared key is: `extra=1` answers `"detail": "`extra`: This is not a
+field of what is expected here."`. So a misspelt field, or a page still
+sending one you renamed, is told and not dropped in silence. What was
+typed into it is not sent back, and its entry comes after the ones for
+fields the form does have. The fields Corvid's own forms add
+(`corvid_csrf`, `corvid_form`, `corvid_back`) go through. In a form you
+write by hand, a button with a `name` is a field too: leave the name out,
+or declare it. A query is not held to this: a link gathers parameters as
+it is shared (`utm_source`, `fbclid`), and the person who follows it
+cannot take them out, so a parameter your route does not declare is
+ignored. Nor is a `verified` route, whose provider adds fields without
+notice.
+
+**JSON says one thing under each key.** `{"title": "", "title": "Dune"}`
+gives `title` two values, and is refused by that key wherever in the body
+it is: `"detail": "`title`: Give one value here."`, the sentence a form
+with `title` twice is told. A proxy or a log that reads the first value
+would otherwise see one thing and your program another. Its entry says
+`"rule": "one value"` and `"found": "2 values"`, never the values, and
+nothing else in the body is read. The same holds for an action's JSON, an
+assistant's call, a person's grant to an assistant, `corvid act --json`
+and the payload of `corvid jobs enqueue`. It does not hold for a
+`verified` route, whose provider signs every byte, nor for text your
+program reads itself with `T.from_json`: both take the last value.
 
 Route types do not need to be `public` to appear in the published
 schema. The [JSON reference](../reference/stdlib/json.md#public-json-mapping)

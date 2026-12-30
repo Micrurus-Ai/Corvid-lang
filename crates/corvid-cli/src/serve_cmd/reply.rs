@@ -114,7 +114,8 @@ pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
 /// (`corvid_runtime::page_part::fetched_by_a_script`): a part of a page a
 /// script fetched is sent as it is, and any other is sent as a whole page.
 /// `sent` is how the request's input was sent, which a returned refusal's
-/// answer says of the fields it names.
+/// answer says of the fields it names. `stop` is the request's time limit,
+/// which a streamed answer is held to item by item.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     outcome: Result<Value, RunError>,
@@ -126,13 +127,14 @@ pub(super) fn finish(
     fetched_by_a_script: bool,
     reply: ReplyEncoding,
     route: String,
+    stop: Option<Arc<corvid_runtime::request_stop::RequestStop>>,
 ) -> Response {
     match outcome {
         // A Stream-returning handler answers with Server-Sent Events in
         // the one stream protocol (`chunk`, `completed`, `failed`).
         Ok(Value::Stream(stream)) => {
             let stream_ty = reply.ty.clone();
-            route_stream::route_stream_response(stream, &stream_ty, reply, route, None, None, None)
+            route_stream::route_stream_response(stream, &stream_ty, reply, route, None, None, None, stop)
         }
         Ok(Value::String(html)) if response_kind == RouteResponseKind::Html => {
             let mut document = html.to_string();

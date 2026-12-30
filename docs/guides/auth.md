@@ -23,6 +23,7 @@ action add_note(text: String, by: Caller) -> String requires permission("notes.w
 traces: none
 
 server notes:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html requires anyone:

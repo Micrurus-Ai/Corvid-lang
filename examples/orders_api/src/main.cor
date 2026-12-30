@@ -81,6 +81,7 @@ agent order_activity() -> Stream<OrderEvent>:
 traces: none
 
 server orders_api:
+    timeout: 30s
     # Path parameter → `path.id`.
     route GET "/orders/{id}" -> json OrderView:
         return OrderView(path.id, "open", 42.0)

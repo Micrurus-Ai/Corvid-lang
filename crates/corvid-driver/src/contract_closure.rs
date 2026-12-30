@@ -297,6 +297,7 @@ mod tests {
             upload_format: None,
             policy: None,
             verified: None,
+            timeout: None,
             span: span(),
         }
     }
@@ -327,6 +328,7 @@ mod tests {
                 retries_answered_ms: None,
                 runs_at_once: None,
                 page_language: None,
+                timeout: None,
                 span: span(),
             }],
             models: vec![],

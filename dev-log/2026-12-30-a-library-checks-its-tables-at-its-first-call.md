@@ -15,7 +15,7 @@ A library has no load hook that runs on every platform and for a static link, an
 ## Tested
 
 - `crates/corvid-driver/tests/a_library_checks_its_tables_at_its_first_call.rs`: a missing table and a declaration no migration holds. Each loads the built library in a host, compares its refusal with what `corvid run` says for the same program, and then migrates and calls again. Both tests failed with the runtime change taken out (the calls answered `Ok`) and pass with it.
-- `library_tables.rs` now migrates its project and calls from its folder; its comparison with the interpreter still passes.
+- `library_tables.rs` now migrates its project and calls from its folder; its comparison with the interpreter still passes. So does `the_runtime_works_on_a_stack_of_its_own.rs`'s library host, which CI found calling from the test crate's folder, where the check rightly found no migrations.
 - `cargo check --workspace --all-targets`, `corvid-codegen-cl --lib`, `corvid-runtime --lib`, and the built-program table tests.
 
 ## Not tested

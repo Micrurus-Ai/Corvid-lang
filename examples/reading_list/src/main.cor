@@ -293,6 +293,7 @@ agent save_and_show(reading: Reading) -> Result<String, String>:
 traces: none
 
 server library:
+    timeout: 30s
     page language: "en"
     route GET "/search" query Search -> html:
         return search_page(query.term)
