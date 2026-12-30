@@ -19,6 +19,13 @@ use crate::Runtime;
 const HAND_EDIT_FIX: &str =
     "the database was changed outside its migrations: put it back as they made it, or, if the change should stay, declare it and run `corvid migrate plan`";
 
+/// What to do about a PostgreSQL database that is not as declared. Its
+/// migrations are not replayed at a start, which needs a scratch database,
+/// so either the program or the database may be what changed since they
+/// ran. The usual one is first: a column or a query was added to the
+/// program and no migration has been planned for it.
+const PROGRAM_OR_HAND_EDIT_FIX: &str = "if the program changed since its last migration, run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`; if the database was changed outside its migrations, put it back as they made it";
+
 /// The refusal `program` starts with when a database's stored tables are
 /// not as `declared`, or `None` when each is. `tables` are the program's
 /// tables as the runtime finds them, which say where each is stored. A
@@ -29,7 +36,7 @@ const HAND_EDIT_FIX: &str =
 /// with a warning; one whose catalog cannot be read is answered as the
 /// reason, for the caller to word.
 pub async fn hand_edit_refusal(runtime: &Runtime, tables: &[DeclaredTable], declared: &DeclaredSchemas, program: &str) -> Result<Option<String>, String> {
-    let mut found = Vec::new();
+    let (mut found, mut on_postgres) = (Vec::new(), false);
     let mut asked: Vec<&str> = Vec::new();
     for table in tables {
         let database = table.database.name.as_str();
@@ -57,8 +64,10 @@ pub async fn hand_edit_refusal(runtime: &Runtime, tables: &[DeclaredTable], decl
         .map_err(|e| format!("{e:#}"))?;
         let lines = difference_lines(diff, Worded::AsStored);
         if !lines.is_empty() {
+            on_postgres |= matches!(schemas[0].engine, TableEngine::Postgres { .. });
             found.push(format!("database `{database}` is not stored as declared: {}", lines.join("; ")));
         }
     }
-    Ok((!found.is_empty()).then(|| format!("`{program}` did not start: {}; {HAND_EDIT_FIX}", found.join("; "))))
+    let fix = if on_postgres { PROGRAM_OR_HAND_EDIT_FIX } else { HAND_EDIT_FIX };
+    Ok((!found.is_empty()).then(|| format!("`{program}` did not start: {}; {fix}", found.join("; "))))
 }
