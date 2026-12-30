@@ -3,7 +3,7 @@
 //! `[io] root` its configuration declares, writes and reads it with every
 //! kind of parameter (text that looks like SQL is bound as data), is
 //! answered `Err` for a statement SQLite refuses and for a path that leaves
-//! the root, opens `":memory:"`, compares handles, and gives the same answer
+//! the root, and for a parameter whose kind no database takes, opens `":memory:"`, compares handles, and gives the same answer
 //! on both engines. With no root configured, both refuse a file alike. Each
 //! engine records `db_open` in the same form, and replays a recording made
 //! on either as the other does.
@@ -15,7 +15,7 @@ use corvid_driver::{build_or_get_cached_native, compile_to_ir_with_config_at_pat
 use corvid_runtime::Runtime;
 use corvid_vm::Value;
 
-const PROGRAM: &str = r#"import "std:db" use db_open, db_query, db_execute, db_param_text, db_param_int, db_param_float, db_param_bool, db_param_null
+const PROGRAM: &str = r#"import "std:db" use db_open, db_query, db_execute, db_param_text, db_param_int, db_param_float, db_param_bool, db_param_null, db_param
 
 agent wrote(handle: DbHandle, id: Int, customer: String) -> String:
     return match db_execute(handle, "insert into orders (id, customer, total, paid, note) values (?1, ?2, ?3, ?4, ?5)", [db_param_int(id), db_param_text(customer), db_param_float(12.5), db_param_bool(true), db_param_null()]):
@@ -26,6 +26,18 @@ agent counted(handle: DbHandle, customer: String) -> String:
     return match db_query(handle, "select id from orders where customer = ?1 and total = ?2 and paid = ?3 and note is ?4", [db_param_text(customer), db_param_float(12.5), db_param_bool(true), db_param_null()]):
         Ok(rows) -> rows.length().to_string() + " rows"
         Err(why) -> "refused: " + why
+
+agent misspelled(handle: DbHandle) -> String:
+    written = match db_execute(handle, "insert into orders (id, customer) values (?1, ?2)", [db_param_int(3), db_param("customer", "Text", false)]):
+        Ok(done) -> "written as nothing"
+        Err(why) -> why
+    read = match db_query(handle, "select id from orders where customer is ?1", [db_param("customer", "text", false)]):
+        Ok(rows) -> "asked for nothing"
+        Err(why) -> why
+    left = match db_query(handle, "select id from orders where id = 3", []):
+        Ok(rows) -> rows.length().to_string() + " stored"
+        Err(why) -> why
+    return written + " | " + read + " | " + left
 
 agent opened(path: String) -> String:
     return match db_open(path):
@@ -44,7 +56,7 @@ agent used(handle: DbHandle) -> String:
     bad = match db_query(handle, "select nonsense from", []):
         Ok(rows) -> "no error"
         Err(why) -> "refused: " + why
-    return made + " | " + wrote(handle, 1, "ada") + " | " + wrote(handle, 2, "'; drop table orders; --") + " | " + counted(handle, "ada") + " | " + counted(handle, "'; drop table orders; --") + " | " + counted(handle, "nobody") + " | " + bad + " | " + compared(handle)
+    return made + " | " + wrote(handle, 1, "ada") + " | " + wrote(handle, 2, "'; drop table orders; --") + " | " + counted(handle, "ada") + " | " + counted(handle, "'; drop table orders; --") + " | " + counted(handle, "nobody") + " | " + bad + " | " + misspelled(handle) + " | " + compared(handle)
 
 agent main() -> String:
     tail = opened("../outside.sqlite") + " | " + opened(":memory:")
@@ -56,7 +68,7 @@ agent main() -> String:
 /// Both engines' answer with a root, in full: SQLite's own words for the
 /// bad statement, and the confinement's for the path outside the root,
 /// are part of what must match.
-const EXPECTED_PARTS: [&str; 10] = [
+const EXPECTED_PARTS: [&str; 13] = [
     "made",
     "1 written",
     "1 written",
@@ -64,6 +76,9 @@ const EXPECTED_PARTS: [&str; 10] = [
     "1 rows",
     "0 rows",
     "refused: std.db sqlite error: ",
+    "std.db: parameter 2 has the kind `Text`, which is not one a database takes: `Int`, `Float`, `String`, `Bool` or `Null`",
+    "std.db: parameter 1 has the kind `text`",
+    "0 stored",
     "true false true",
     "refused: ",
     "opened",

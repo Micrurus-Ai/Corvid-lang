@@ -95,6 +95,14 @@ mod grounded_comparisons;
 mod refinements;
 #[path = "parity/nested_match.rs"]
 mod nested_match;
+#[path = "parity/methods_in_arms.rs"]
+mod methods_in_arms;
+#[path = "parity/maps_in_arms.rs"]
+mod maps_in_arms;
+#[path = "parity/functions_in_arms.rs"]
+mod functions_in_arms;
+#[path = "parity/failures_in_arms.rs"]
+mod failures_in_arms;
 #[path = "parity/comparison_literals.rs"]
 mod comparison_literals;
 #[path = "parity/unwrap_or.rs"]

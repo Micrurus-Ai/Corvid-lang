@@ -489,6 +489,8 @@ pub(super) fn emit_runtime_start(
     emit_register_python_calls(builder, module, runtime, span)?;
     // What the build was made for, before the runtime is built.
     super::build_mark::emit_build_mark(builder, module, runtime);
+    // The settings it was built with, before the runtime reads them.
+    super::build_mark::emit_settings_mark(builder, module, runtime, span)?;
     // The program's rules, which its decoder runs on what it decodes.
     super::rule_entries::emit_register_rules(builder, module, runtime);
     if uses_runtime {

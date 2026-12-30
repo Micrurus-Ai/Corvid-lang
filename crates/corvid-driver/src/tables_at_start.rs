@@ -80,7 +80,7 @@ pub fn refusal_before_a_run(command: &str, ir: &IrFile, source: &str, file: &Pat
 async fn refuse_unready(command: &str, ir: &IrFile, runtime: &Runtime, source: &str, file: &Path, tables: &[IrTable]) -> anyhow::Result<()> {
     let found = corvid_vm::table_presence(ir, runtime, tables).await;
     for warning in found.warnings() {
-        eprintln!("{warning}");
+        corvid_runtime::say!("{warning}");
     }
     if let Some(refusal) = found.refusal(command) {
         anyhow::bail!(refusal);

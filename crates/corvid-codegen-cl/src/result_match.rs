@@ -50,11 +50,16 @@ fn operand_supported(expr: &IrExpr) -> bool {
         IrExprKind::Index { target, index } => operand_supported(target) && operand_supported(index),
         // `Err(problem) -> problem.message`: a record field read.
         IrExprKind::FieldAccess { target, .. } => operand_supported(target),
-        IrExprKind::BuiltinMethod { receiver, args, kind } => {
-            use corvid_types::BuiltinMethodKind::*;
-            (crate::native_string_method(*kind) || crate::native_text_method(*kind) || crate::is_native_decimal_method(*kind) || crate::is_native_time_method(*kind) || crate::is_native_currency_method(*kind) || crate::is_native_bytes_method(*kind) || crate::native_numeric_conversion(*kind) || crate::native_scalar_to_string(*kind) || matches!(kind, ListLength | ListAppend | ListFirst | ListLast | MapKeys | MapValues | MapLength | JsonEncode | ResponseStatus | ResponseBody | ResponseHeader))
-                && operand_supported(receiver)
-                && args.iter().all(operand_supported)
+        // A method lowers in an arm as anywhere: whether native code runs
+        // it is asked of the method itself, where the program is checked
+        // (`native_ability`) and where it is lowered, and each method
+        // releases the reference an arm's read of a name takes.
+        IrExprKind::BuiltinMethod { receiver, args, .. } => operand_supported(receiver) && args.iter().all(operand_supported),
+        // A function written in place lowers in an arm as anywhere, once
+        // its body is lifted into a call of an agent of its own: the
+        // closure takes its own reference to each name it holds.
+        IrExprKind::Lambda { body, .. } => {
+            crate::native_function_type(&expr.ty, crate::NativeTypeQuestion::Lowering) && crate::native_lambda_locals(body).is_some()
         }
         // A tool or prompt call lowers in an arm as anywhere: each call
         // releases its own temporaries before it returns, so nothing it
@@ -111,6 +116,9 @@ fn operand_supported(expr: &IrExpr) -> bool {
         // it is lowered as any `match` is, and releases its own subject
         // before it gives its value, so nothing it makes outlives the arm.
         IrExprKind::Match { scrutinee, arms } => operand_supported(scrutinee) && supports_match(&scrutinee.ty, arms),
+        // A map literal takes each key and value it is given, as a list
+        // literal takes its items: `Some(name) -> {name: count}`.
+        IrExprKind::MapLiteral { keys, values } => keys.iter().chain(values).all(operand_supported),
         _ => false,
     }
 }
@@ -193,9 +201,8 @@ fn expression_words(expr: &IrExpr) -> &'static str {
         IrExprKind::Call { kind: IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. }, .. } => "calls a function passed as a value",
         IrExprKind::Lambda { .. } => "writes a function in place",
         IrExprKind::Call { .. } => "makes a call",
-        IrExprKind::BuiltinMethod { .. } => "calls a method",
         IrExprKind::Match { .. } => "holds another `match`",
-        IrExprKind::MapLiteral { .. } => "builds a map",
+        IrExprKind::TryPropagate { .. } => "passes a failure on with `?`",
         IrExprKind::Literal(IrLiteral::Nothing) => "gives nothing",
         _ => "holds an expression",
     }

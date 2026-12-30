@@ -97,7 +97,7 @@ pub(super) async fn in_time<T: Send + 'static>(route: &str, runtime: &Runtime, w
             Err(_) => unreachable!("only a request dropped with its caller stops its task"),
         },
         None => {
-            eprintln!(
+            say!(
                 "corvid serve: {route}: still in one step a second past its {}-second limit; its caller is answered without it, and the program ends when that step does",
                 stop.seconds()
             );

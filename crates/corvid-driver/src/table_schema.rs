@@ -2,6 +2,7 @@
 //! migrations: each table's name, key, checked column types and its
 //! `renamed from` and `retired` clauses, and the engine its database runs on.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::{compile_to_ir_with_config_at_path, load_corvid_config_for, Diagnostic};
@@ -258,11 +259,21 @@ fn tables_reached(
 /// condition requires to be equal and the one it compares or orders by,
 /// read from the condition's top-level `and`s. Anything under `or` or
 /// `not` is left to the database to filter.
+///
+/// A route is named as its author wrote it (`GET /brakes`), not by the
+/// agent the compiler makes for it: the names are shown in a migration's
+/// comments and where a missing index stops a start.
 fn query_shapes(ir: &IrFile) -> Vec<(String, QueryShape)> {
+    let routes: HashMap<&str, String> = ir
+        .servers
+        .iter()
+        .flat_map(|server| &server.routes)
+        .map(|route| (route.handler_agent.as_str(), format!("{} {}", route.method.as_str(), route.path)))
+        .collect();
     let mut shapes = Vec::new();
     corvid_ir::for_each_expr(ir, &mut |agent, expr| {
         if let IrExprKind::TableQuery { table, filter, order, .. } = &expr.kind {
-            let mut shape = QueryShape { agent: agent.to_string(), equal: Vec::new(), range: None, order: order.clone() };
+            let mut shape = QueryShape { agent: routes.get(agent).cloned().unwrap_or_else(|| agent.to_string()), equal: Vec::new(), range: None, order: order.clone() };
             if let Some(filter) = filter {
                 read_conjuncts(filter, &mut shape);
             }

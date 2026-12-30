@@ -15,7 +15,7 @@
 
 use crate::sdk_gen::TypeName;
 use crate::app_contract::{
-    ApplicationContract, ContractAction, ContractField, ContractType, ContractUpload,
+    ApplicationContract, ContractAction, ContractApprovalPolicy, ContractField, ContractRoutePolicy, ContractType, ContractUpload,
 };
 use serde_json::{json, Map, Value};
 
@@ -167,7 +167,9 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
             &route.response_type,
             route.returned_error_status,
             route.returned_error_status_by_case.as_ref(),
+            contract,
         );
+        add_access_and_approval(&mut responses, route.policy.as_ref(), route.approval.as_ref());
         if operation.contains_key("requestBody") || operation.contains_key("parameters") {
             add_input_refusal(&mut responses);
         }
@@ -450,7 +452,9 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract, for
         &action.callable.output_type,
         action.returned_error_status,
         action.returned_error_status_by_case.as_ref(),
+        contract,
     );
+    add_access_and_approval(&mut responses, action.policy.as_ref(), action.approval.as_ref());
     add_input_refusal(&mut responses);
     if crate::action_status::returns_a_refusal(&action.callable.output_type, action.returned_error_status) {
         add_returned_refusal(&mut responses, "action");
@@ -802,6 +806,69 @@ fn body_type_has_upload(body: &str, contract: &ApplicationContract) -> bool {
         .is_some_and(|t| t.fields.iter().any(|f| f.upload.is_some()))
 }
 
+/// The answers a caller gets before the program has one to give: `401` and
+/// `403` where the source `requires` a signed-in caller, and `202` where it
+/// declares who approves. For an action whose every run reaches its
+/// `approve`, the `202` is the usual answer and `200` never comes, so a
+/// client made from a document without it misreads every call.
+///
+/// The body of the `202` is `corvid_runtime::approval_answers::queued`,
+/// where a test holds it to this description.
+fn add_access_and_approval(responses: &mut Map<String, Value>, policy: Option<&ContractRoutePolicy>, approval: Option<&ContractApprovalPolicy>) {
+    let refused = json!({
+        "type": "object",
+        "properties": { "error": { "type": "string" }, "detail": { "type": "string" } },
+        "required": ["error"]
+    });
+    let mut add = |status: &str, answer: Value| {
+        // A program's own error may be answered with the same status, and
+        // is told apart by its body.
+        match responses.get_mut(status) {
+            None => {
+                responses.insert(status.to_string(), answer);
+            }
+            Some(declared) => {
+                let own = answer["description"].as_str().unwrap_or_default().to_string();
+                declared["description"] = json!(format!("{} Or: {own}", declared["description"].as_str().unwrap_or_default()));
+                let schema = &mut declared["content"]["application/json"]["schema"];
+                *schema = json!({ "anyOf": [schema.take(), answer["content"]["application/json"]["schema"].clone()] });
+            }
+        }
+    };
+    let asks_who = policy.is_some_and(|policy| policy.authenticated || !policy.roles.is_empty() || !policy.permissions.is_empty());
+    if asks_who {
+        add("401", json!({ "description": "Nobody is signed in.", "content": { "application/json": { "schema": refused } } }));
+        add("403", json!({ "description": "The caller is signed in and may not do this.", "content": { "application/json": { "schema": refused } } }));
+    }
+    if let Some(approval) = approval {
+        add(
+            "202",
+            json!({
+                "description": format!(
+                    "It waits for a person with the role `{}` to approve it, and has not run yet. Read the decision, and then the result, at `poll`.",
+                    approval.role
+                ),
+                "headers": { "Location": { "description": "The same address as `poll`.", "schema": { "type": "string" } } },
+                "content": { "application/json": { "schema": approval_queued_schema() } }
+            }),
+        );
+    }
+}
+
+/// The body of the answer to a request whose approval was queued.
+pub fn approval_queued_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "approval_id": { "type": "string" },
+            "status": { "type": "string", "enum": ["pending"] },
+            "poll": { "type": "string" },
+            "detail": { "type": "string" }
+        },
+        "required": ["approval_id", "status", "poll", "detail"]
+    })
+}
+
 /// The answers a route or an action is given when it runs: `200` with what
 /// it returned, and, when it can return an error, the status the contract
 /// carries for a returned `Err` (`returned_error_status`, read by the rule
@@ -812,7 +879,9 @@ fn body_type_has_upload(body: &str, contract: &ApplicationContract) -> bool {
 ///
 /// A case of the error type that names its own status
 /// (`returned_error_status_by_case`) is listed under that status too, with
-/// the same `Err` schema: a caller tells the cases apart by the body.
+/// the same `Err` schema: a caller tells the cases apart by the body. When
+/// every case names its own, none is left to be answered with the default,
+/// which is then not listed.
 fn add_answers(
     responses: &mut Map<String, Value>,
     success: &str,
@@ -820,6 +889,7 @@ fn add_answers(
     response_type: &str,
     returned_error_status: Option<u16>,
     returned_error_status_by_case: Option<&std::collections::BTreeMap<String, u16>>,
+    contract: &ApplicationContract,
 ) {
     let declared = TypeName::parse(response_type);
     // A returned refusal is answered as a refused input, so `200` is only
@@ -842,7 +912,14 @@ fn add_answers(
     } else {
         "It refused: the body is the `Err` it returned.".to_string()
     };
-    let mut descriptions = std::collections::BTreeMap::from([(status, default)]);
+    let every_case_has_its_own = returned_error_status_by_case.is_some_and(|by_case| {
+        split
+            && contract.types.iter().find(|ty| ty.name == declared.arg(1).head).is_some_and(|error| !error.variants.is_empty() && error.variants.iter().all(|case| by_case.contains_key(&case.name)))
+    });
+    let mut descriptions = std::collections::BTreeMap::new();
+    if !every_case_has_its_own {
+        descriptions.insert(status, default);
+    }
     for (name, case_status) in returned_error_status_by_case.into_iter().flatten() {
         let named = format!("`{name}`");
         descriptions
@@ -1132,6 +1209,49 @@ server people:
         assert_eq!(first["400"]["description"], "A value the route refused: the body names each field, with the rule and the sentence for a person", "{first}");
         assert_eq!(first["400"]["content"]["application/json"]["schema"], input_refusal_schema(), "{first}");
         assert!(first.get("422").is_none(), "{first}");
+    }
+
+    /// An action that needs a person's approval says so in its answers: a
+    /// permitted caller is answered `202`, not `200`.
+    #[test]
+    fn an_action_lists_who_may_call_it_and_the_wait_for_approval() {
+        let contract = crate::sdk_gen::tests::contract_for(
+            r#"
+identity shop:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("shop")
+    roles:
+        helper: "shifts.manage"
+        manager: "shifts.manage, approvals.decide"
+
+public type CancelError:
+    @status(404)
+    | NoSuchShift
+    @status(409)
+    | Started
+
+@approval(role: "manager", risk: "cancels", data: "shift", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+action cancel(id: Int) -> Result<String, CancelError> requires permission("shifts.manage"):
+    approve Cancel(id)
+    return Ok("cancelled")
+
+action look(id: Int) -> Int requires anyone:
+    return id
+"#,
+        );
+        let openapi = emit_openapi(&contract);
+        let answers = |name: &str| openapi["paths"][format!("/actions/{name}")]["post"]["responses"].clone();
+        let cancel = answers("cancel");
+        let listed: Vec<&str> = cancel.as_object().unwrap().keys().map(String::as_str).collect();
+        // No `422`: each case of its error names its own status.
+        assert_eq!(listed, ["200", "202", "400", "401", "403", "404", "409"], "{cancel}");
+        assert_eq!(cancel["202"]["content"]["application/json"]["schema"], approval_queued_schema(), "{cancel}");
+        assert!(cancel["202"]["description"].as_str().unwrap().contains("role `manager`"), "{cancel}");
+        assert_eq!(cancel["403"]["content"]["application/json"]["schema"]["required"], json!(["error"]), "{cancel}");
+        let look = answers("look");
+        assert_eq!(look.as_object().unwrap().keys().collect::<Vec<_>>(), ["200", "400"], "{look}");
     }
 
     #[test]

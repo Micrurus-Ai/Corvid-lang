@@ -27,7 +27,7 @@ impl PythonRuntime {
         args: &[Value],
         policy: &PythonSandboxProfile,
     ) -> Result<Value, RuntimeError> {
-        self.call(module, None, function, args, policy, false)?.map_err(|raised| raised.failure)
+        self.call(module, None, function, args, &[], policy, false)?.map_err(|raised| raised.failure)
     }
 
     /// `typed` decodes the result through Python's `json.dumps`, so a value
@@ -42,6 +42,7 @@ impl PythonRuntime {
         file: Option<&std::path::Path>,
         function: &str,
         args: &[Value],
+        exact: &[String],
         policy: &PythonSandboxProfile,
         typed: bool,
     ) -> Result<Result<Value, PythonRaised>, RuntimeError> {
@@ -50,7 +51,7 @@ impl PythonRuntime {
         if file.is_none() {
             policy.check_call(module, function)?;
         }
-        let request = json!({"op": "call", "module": module, "file": file.map(|file| file.to_string_lossy()), "function": function, "args": args, "typed": typed});
+        let request = json!({"op": "call", "module": module, "file": file.map(|file| file.to_string_lossy()), "function": function, "args": args, "exact": exact, "typed": typed});
         let error = match python_plugin::request(&request)? {
             Ok(value) => return Ok(Ok(value)),
             Err(error) => error,

@@ -298,3 +298,15 @@ fn the_absolute_value_of_an_amount_has_the_places_the_amount_has() {
         (3, "USD".to_string(), 2)
     );
 }
+
+/// An amount with a rule that allows more places than the currency shows
+/// is told what the rule allows: "nothing bounds" was not true of it.
+#[test]
+fn an_amount_bounded_above_its_currency_is_told_its_bound() {
+    let checked = check(&format!("{RULED}
+agent main(i: Invoice) -> String:
+    return i.amount.format_currency(\"JPY\", \"ja-JP\")
+"));
+    let warned: Vec<String> = checked.warnings.iter().filter(|w| w.kind.code() == "W0501").map(|w| w.message()).collect();
+    assert_eq!(warned, ["`i.amount` can have up to 2 digits after the point, and `format_currency` stops the program when an amount has more than JPY shows (no digits)"]);
+}

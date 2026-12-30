@@ -321,7 +321,10 @@ fn build_native_entry(
             };
             // A build for tests marks what it makes; only that honours a
             // test switch (`corvid_runtime::test_switches`).
-            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, ..Default::default() };
+            // The settings it carries, read once: what is recorded in the
+            // program is what is put beside it.
+            let settings = settings_to_carry(source_path)?;
+            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, settings: settings.recorded(), ..Default::default() };
             let produced = match product {
                 NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas, built_for),
                 NativeProduct::ServerEntry if serves_routes => {
@@ -346,7 +349,7 @@ fn build_native_entry(
                 }
             }
             .map_err(native_build_failure)?;
-            carry_config_beside(source_path, &produced)?;
+            settings.put_beside(&produced)?;
             // And the certificate authorities that `corvid.toml` trusts.
             for placed in trust_beside::place_trust_beside(source_path, &produced)? {
                 eprintln!("placed certificate authority `{}` beside the binary", placed.display());
@@ -829,19 +832,52 @@ fn server_build_cargo() -> std::ffi::OsString {
 /// Rust program around the compiled handlers with cargo, so it needs Rust;
 /// a plain `corvid build` and the built server itself do not. The refusal
 /// says so, with the line that installs Rust, before any work is done.
-pub fn server_build_toolchain_status() -> Result<(), String> {
-    let found = std::process::Command::new(server_build_cargo())
-        .arg("--version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success());
-    if found {
-        Ok(())
-    } else {
-        Err(SERVER_BUILD_NEEDS_RUST.to_string())
+pub fn server_build_toolchain_status() -> Result<(), ServerToolchainMissing> {
+    toolchain_status_of(&server_build_cargo())
+}
+
+/// Why a server build cannot run here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerToolchainMissing {
+    /// cargo cannot be started: Rust is not installed.
+    NotInstalled,
+    /// cargo is there and did not run; the first line it said.
+    DidNotRun(String),
+}
+
+impl std::fmt::Display for ServerToolchainMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotInstalled => f.write_str(SERVER_BUILD_NEEDS_RUST),
+            Self::DidNotRun(said) => write!(f, "{SERVER_BUILD_CARGO_FAILED} `cargo --version` said: {said}"),
+        }
     }
 }
+
+/// [`server_build_toolchain_status`] for the cargo `cargo` names. A cargo
+/// that cannot be started is not installed. One that starts and fails,
+/// such as rustup's with no toolchain chosen for this home folder, is
+/// there: it is refused in its own words, never called missing.
+fn toolchain_status_of(cargo: &std::ffi::OsStr) -> Result<(), ServerToolchainMissing> {
+    let ran = std::process::Command::new(cargo)
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .output();
+    match ran {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let said = String::from_utf8_lossy(&out.stderr);
+            let said = said.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("nothing");
+            Err(ServerToolchainMissing::DidNotRun(said.to_string()))
+        }
+        Err(_) => Err(ServerToolchainMissing::NotInstalled),
+    }
+}
+
+/// What a server build is told when cargo is there and does not run.
+pub const SERVER_BUILD_CARGO_FAILED: &str = "`corvid build --target server` compiles a small Rust program around your handlers with cargo, and cargo is installed here but did not run. With rustup, `rustup default stable` chooses a toolchain for this home folder; then build again.";
 
 /// What a server build without Rust is told, and what `corvid doctor` says.
 pub const SERVER_BUILD_NEEDS_RUST: &str = "`corvid build --target server` needs Rust: it compiles a small Rust program around your handlers with cargo, which is not installed here. Install Rust with `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh` (or see https://rustup.rs), then build again. The first server build also downloads Rust libraries from crates.io. A plain `corvid build`, and the built server once made, need no Rust.";
@@ -865,7 +901,7 @@ pub fn build_server_to_disk_with(
     extra_tool_libs: &[&Path],
     options: &NativeBuildOptions,
 ) -> anyhow::Result<ServerBuildOutput> {
-    server_build_toolchain_status().map_err(anyhow::Error::msg)?;
+    server_build_toolchain_status().map_err(|missing| anyhow::Error::msg(missing.to_string()))?;
     // Refused here, before any work, when the shared folder cannot be used.
     let shared_build_folder = shared_server_build::cargo_arguments()?;
     let native = build_native_entry(source_path, extra_tool_libs, NativeProduct::ServerEntry, options)?;
@@ -1194,24 +1230,48 @@ pub fn wasm_output_dir_for(source_path: &Path) -> PathBuf {
 /// project without one leaves no file there, so an earlier build's copy is
 /// never read after the project dropped it.
 fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> {
-    let Some(dir) = binary.parent() else { return Ok(()) };
-    let beside = dir.join("corvid.toml");
-    // A project file that does not parse is refused, never taken for no
-    // file, which would remove the copy beside the binary.
+    settings_to_carry(source_path)?.put_beside(binary)
+}
+
+/// The project's `corvid.toml`, read once, as a build carries it: the
+/// program records its SHA-256 and holds the file beside it to that when
+/// it starts (`corvid_runtime::ffi_bridge::build_mark`), and these bytes
+/// are what is put there. A project file that does not parse is refused,
+/// never taken for no file, which would remove the copy beside the binary.
+struct SettingsToCarry(Option<(PathBuf, Vec<u8>)>);
+
+fn settings_to_carry(source_path: &Path) -> anyhow::Result<SettingsToCarry> {
     match crate::config_loader::project_config_for(source_path)? {
         Some((project_file, _)) => {
-            std::fs::copy(&project_file, &beside).map_err(|error| {
-                anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())
-            })?;
+            let bytes = std::fs::read(&project_file).map_err(|error| anyhow::anyhow!("read `{}`: {error}", project_file.display()))?;
+            Ok(SettingsToCarry(Some((project_file, bytes))))
         }
-        None if beside.exists() => {
-            std::fs::remove_file(&beside).map_err(|error| {
-                anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())
-            })?;
-        }
-        None => {}
+        None => Ok(SettingsToCarry(None)),
     }
-    Ok(())
+}
+
+impl SettingsToCarry {
+    /// What the program records of them.
+    fn recorded(&self) -> corvid_codegen_cl::CarriedSettings {
+        match &self.0 {
+            Some((_, bytes)) => corvid_codegen_cl::CarriedSettings::file(&corvid_runtime::python_calls::sha256_hex(bytes)),
+            None => corvid_codegen_cl::CarriedSettings::NoFile,
+        }
+    }
+
+    /// Put them beside `binary`, or remove a file an earlier build left
+    /// there when the project has none.
+    fn put_beside(&self, binary: &Path) -> anyhow::Result<()> {
+        let Some(dir) = binary.parent() else { return Ok(()) };
+        let beside = dir.join("corvid.toml");
+        match &self.0 {
+            Some((project_file, bytes)) => std::fs::write(&beside, bytes)
+                .map_err(|error| anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())),
+            None if beside.exists() => std::fs::remove_file(&beside)
+                .map_err(|error| anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())),
+            None => Ok(()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1342,5 +1402,35 @@ mod path_from_tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("main"), b"").unwrap();
         assert_eq!(path_from(&server, &bin.join("main")).unwrap(), Path::new("..").join("bin").join("main"));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod toolchain_status_tests {
+    use super::{toolchain_status_of, SERVER_BUILD_NEEDS_RUST};
+    use std::os::unix::fs::PermissionsExt;
+
+    /// A cargo that runs and fails, as rustup's does with no toolchain
+    /// chosen for this home folder, is there: it is not called missing,
+    /// and its own words are passed on.
+    #[test]
+    fn a_cargo_without_a_toolchain_is_not_called_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let cargo = dir.path().join("cargo");
+        std::fs::write(&cargo, "#!/bin/sh\necho \"error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured.\" >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let refused = toolchain_status_of(cargo.as_os_str()).unwrap_err().to_string();
+        assert!(!refused.contains("which is not installed here"), "{refused}");
+        assert!(refused.contains("cargo is installed here but did not run"), "{refused}");
+        assert!(refused.ends_with("`cargo --version` said: error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, and no default is configured."), "{refused}");
+    }
+
+    /// A cargo that is not there is not installed.
+    #[test]
+    fn a_missing_cargo_is_called_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let refused = toolchain_status_of(dir.path().join("cargo").as_os_str()).unwrap_err();
+        assert_eq!(refused, super::ServerToolchainMissing::NotInstalled);
+        assert_eq!(refused.to_string(), SERVER_BUILD_NEEDS_RUST);
     }
 }

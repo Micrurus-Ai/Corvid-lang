@@ -8,12 +8,14 @@
 //! syntax trees with positions and the "written the old way" marks left
 //! out. A rewrite that would change anything else is refused.
 
+use corvid_ast::Span;
 use corvid_syntax::{lex, parse_file, TokKind, Token};
 
 /// The source with every deprecated spelling rewritten, `None` when it
-/// has none, or why the rewrite was refused.
-pub(super) fn rewrite(source: &str, tokens: &[Token]) -> Result<Option<String>, String> {
-    let edits = edits(tokens);
+/// has none, or why the rewrite was refused. `undecided` is where the
+/// checker found an `@approval` that must say who may approve its steps.
+pub(super) fn rewrite(source: &str, tokens: &[Token], undecided: &[Span]) -> Result<Option<String>, String> {
+    let edits = edits(tokens, undecided);
     if edits.is_empty() {
         return Ok(None);
     }
@@ -44,8 +46,8 @@ struct Edit {
     text: &'static str,
 }
 
-/// The replacements, from the tokens alone.
-fn edits(tokens: &[Token]) -> Vec<Edit> {
+/// The replacements, from the tokens and the policies the checker named.
+fn edits(tokens: &[Token], undecided: &[Span]) -> Vec<Edit> {
     let kind = |at: usize| tokens.get(at).map(|token| &token.kind);
     let mut edits = Vec::new();
     let mut depth = 0usize;
@@ -92,21 +94,17 @@ fn edits(tokens: &[Token]) -> Vec<Edit> {
             _ => {}
         }
     }
-    edits.extend(reviewer_rules(tokens));
+    edits.extend(reviewer_rules(tokens, undecided));
     edits
 }
 
 /// `reviewers: may_repeat`, today's rule, written into each `@approval`
 /// that says nothing about who may approve the steps of a request
-/// (warning W0102). Only in a file where an entry point can ask for more
-/// than one approval: one with two `approve` statements, or one in a loop.
-/// Elsewhere there is nothing to decide, so nothing is added.
-fn reviewer_rules(tokens: &[Token]) -> Vec<Edit> {
-    let approves = tokens.iter().filter(|token| matches!(token.kind, TokKind::KwApprove)).count();
-    let loops = tokens.iter().any(|token| matches!(token.kind, TokKind::KwFor | TokKind::KwWhile));
-    if approves == 0 || (approves == 1 && !loops) {
-        return Vec::new();
-    }
+/// (warning W0102), and to no other: the checker follows each entry point
+/// to the approvals it can ask for, and `undecided` is where it found more
+/// than one. This once guessed from the file, and a loop that drew a table
+/// was enough to write an access policy into an `@approval` of one step.
+fn reviewer_rules(tokens: &[Token], undecided: &[Span]) -> Vec<Edit> {
     let mut edits = Vec::new();
     for (at, token) in tokens.iter().enumerate() {
         let is_policy = matches!(token.kind, TokKind::At)
@@ -116,6 +114,10 @@ fn reviewer_rules(tokens: &[Token]) -> Vec<Edit> {
             continue;
         }
         let Some(close) = closing(tokens, at + 2) else { continue };
+        let policy = token.span.start..tokens[close].span.end;
+        if !undecided.iter().any(|named| named.start < policy.end && policy.start < named.end) {
+            continue;
+        }
         let inside = &tokens[at + 3..close];
         if inside.iter().any(|token| matches!(&token.kind, TokKind::Ident(name) if name == "reviewers")) {
             continue;
@@ -202,7 +204,8 @@ mod tests {
     use super::*;
 
     fn rewritten(source: &str) -> Option<String> {
-        rewrite(source, &lex(source).expect("lexes")).expect("the rewrite is the same program")
+        let undecided = super::super::undecided_policies(source, std::path::Path::new("main.cor"));
+        rewrite(source, &lex(source).expect("lexes"), &undecided).expect("the rewrite is the same program")
     }
 
     #[test]
@@ -254,7 +257,7 @@ mod tests {
         // next line here, so the closing parenthesis cannot be placed.
         let source = "type Level:\n    | Low\n\ncalc pick(level: Level) -> (Int) -> Int:\n    return match level:\n        Low -> fn (x) -> match x:\n            0 -> 1\n            _ -> x\n";
         let tokens = lex(source).expect("lexes");
-        match rewrite(source, &tokens) {
+        match rewrite(source, &tokens, &[]) {
             Err(reason) => assert!(reason.contains("left as it is"), "{reason}"),
             Ok(result) => {
                 // If it is accepted, it must be the same program.
@@ -281,6 +284,11 @@ mod tests {
         assert_eq!(rewritten(&declared), None, "a declared rule is left alone");
         let one = two.replace("    approve Second(id)\n", "");
         assert_eq!(rewritten(&one), None, "one step has nothing to decide");
+        // A loop elsewhere in the file asks for no approval.
+        let one_beside_a_loop = format!("{one}\nagent added(numbers: List<Int>) -> Int:\n    total = 0\n    for n in numbers:\n        total = total + n\n    return total\n");
+        assert_eq!(rewritten(&one_beside_a_loop), None, "one step beside a loop has nothing to decide");
+        let one_in_a_loop = one.replace("    approve First(id)\n", "    for n in [1, 2]:\n        approve First(n)\n");
+        assert!(rewritten(&one_in_a_loop).expect("written in").contains("reviewers: may_repeat)"));
     }
 
     #[test]

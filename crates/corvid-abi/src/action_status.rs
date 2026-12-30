@@ -15,6 +15,7 @@
 //! (`returned_error_status`) for OpenAPI and every generated client to
 //! read. `corvid_runtime::action_status` is this module.
 
+use corvid_public_json::returned_refusal::InputField;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,9 +49,22 @@ pub struct ReturnedErrorStatus {
     /// and never the returned value as a typed `Err`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub refusal: bool,
+    /// For a refusal, the fields of the request's input ([`input_of`]):
+    /// the answer names a refused field as its form does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub input: Vec<InputField>,
 }
 
 impl ReturnedErrorStatus {
+    /// This status, answering a request to `handler` of `ir`: a returned
+    /// refusal then names its field as that request's input does.
+    pub fn of_request_to(mut self, ir: &corvid_ir::IrFile, handler: &str) -> Self {
+        if self.refusal {
+            self.input = input_of(ir, handler);
+        }
+        self
+    }
+
     /// The status for a returned error of the case named `case`, or for
     /// an error that is not a case of a sum type.
     pub fn for_case(&self, case: Option<&str>) -> u16 {
@@ -83,7 +97,7 @@ impl ReturnedErrorStatus {
     /// gives. `None` for any other declared error or answer, whose body is
     /// the value that was returned.
     pub fn refused_input(&self, answer: &serde_json::Value, sent: corvid_public_json::refused_input::Sent) -> Option<corvid_public_json::refused_input::RefusedInput> {
-        self.refusal.then(|| corvid_public_json::returned_refusal::of_answer(answer, sent)).flatten()
+        self.refusal.then(|| corvid_public_json::returned_refusal::of_answer(answer, sent, &self.input)).flatten()
     }
 
     /// Every status a returned error of this type can be answered with.
@@ -126,10 +140,31 @@ pub fn of_returned_error(declared_return: &Type, cases: &CasesOf<'_>) -> Option<
             REFUSED,
             cases(*id).into_iter().filter_map(|(name, status)| Some((name, status?))).collect(),
         ),
-        error if is_a_refusal(error) => return Some(ReturnedErrorStatus { status: REFUSED_VALUE, by_case: BTreeMap::new(), refusal: true }),
+        error if is_a_refusal(error) => return Some(ReturnedErrorStatus { status: REFUSED_VALUE, by_case: BTreeMap::new(), refusal: true, input: Vec::new() }),
         _ => (REFUSED, BTreeMap::new()),
     };
-    Some(ReturnedErrorStatus { status, by_case, refusal: false })
+    Some(ReturnedErrorStatus { status, by_case, refusal: false, input: Vec::new() })
+}
+
+/// The fields of the input a request to `handler` sends, the agent of a
+/// route or an action: a route's body, then its query, or the record an
+/// action takes as its whole input. An action that takes separate values
+/// has no record, and a refusal names each by its parameter.
+pub fn input_of(ir: &corvid_ir::IrFile, handler: &str) -> Vec<InputField> {
+    let fields = |ty: &Type| {
+        let id = match bare(ty) {
+            Type::Struct(id) => *id,
+            Type::ImportedStruct(imported) => imported.def_id,
+            _ => return Vec::new(),
+        };
+        ir.types.iter().find(|declared| declared.id == id).map(|record| record.fields.iter().map(InputField::of).collect()).unwrap_or_default()
+    };
+    let route = ir.servers.iter().flat_map(|server| &server.routes).find(|route| route.handler_agent == handler);
+    if let Some(route) = route {
+        return route.body_ty.iter().chain(&route.query_ty).flat_map(fields).collect();
+    }
+    let action = ir.agents.iter().find(|agent| agent.name == handler);
+    action.and_then(|agent| corvid_types::action_input::whole_input_type(agent.params.iter().map(|param| &param.ty))).map(fields).unwrap_or_default()
 }
 
 /// Whether a declared error type is a refusal the program returns: the
@@ -150,7 +185,7 @@ fn is_a_refusal(error: &Type) -> bool {
 /// `Err` from the body for exactly these.
 pub fn listed_statuses(status: Option<u16>, by_case: Option<&BTreeMap<String, u16>>) -> Vec<u16> {
     let Some(status) = status else { return Vec::new() };
-    let answered = ReturnedErrorStatus { status, by_case: by_case.cloned().unwrap_or_default(), refusal: false };
+    let answered = ReturnedErrorStatus { status, by_case: by_case.cloned().unwrap_or_default(), refusal: false, input: Vec::new() };
     answered.statuses().into_iter().collect()
 }
 
@@ -242,7 +277,7 @@ mod tests {
     fn an_error_type_with_no_marked_case_has_one_status() {
         let declared = result(Type::Struct(DefId(7)));
         let answered = of_returned_error(&declared, &|_| vec![("Banned".into(), None)]).unwrap();
-        assert_eq!(answered, ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new(), refusal: false });
+        assert_eq!(answered, ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new(), refusal: false, input: Vec::new() });
     }
 
     #[test]
@@ -271,7 +306,7 @@ mod tests {
         let answered = of_returned_error(&result(Type::Struct(DefId(7))), &lend_error).unwrap();
         let written = serde_json::to_string(&answered).unwrap();
         assert_eq!(serde_json::from_str::<ReturnedErrorStatus>(&written).unwrap(), answered);
-        let plain = ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new(), refusal: false };
+        let plain = ReturnedErrorStatus { status: REFUSED, by_case: BTreeMap::new(), refusal: false, input: Vec::new() };
         assert_eq!(serde_json::to_string(&plain).unwrap(), r#"{"status":422}"#);
     }
 

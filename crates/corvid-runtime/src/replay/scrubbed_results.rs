@@ -70,7 +70,7 @@ impl ReplayScrubbedResults {
     }
 
     fn warn(&self, warning: String) {
-        eprintln!("{warning}");
+        say!("{warning}");
         self.warnings.lock().expect("scrub warning lock").push(warning);
     }
 
