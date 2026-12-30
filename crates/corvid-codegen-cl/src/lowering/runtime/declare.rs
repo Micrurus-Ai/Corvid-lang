@@ -1586,7 +1586,12 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         page_handlers: Default::default(),
         returns_page_status: Default::default(),
         rules,
-        build_mark: crate::lowering::BuildMark { func: crate::lowering::declare_build_mark(module)?, for_tests: None },
+        build_mark: crate::lowering::BuildMark {
+            func: crate::lowering::declare_build_mark(module)?,
+            for_tests: None,
+            settings_func: crate::lowering::declare_settings_mark(module)?,
+            settings: crate::CarriedSettings::Unchecked,
+        },
         // Default to the native (link-time wrapper) dispatch; `lower_file`
         // sets this true for library targets (cdylib/staticlib).
         tools_via_registry: false,
