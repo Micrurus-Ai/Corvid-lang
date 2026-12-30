@@ -73,6 +73,7 @@ mod migrate_postgres;
 mod migrate_rekey_cmd;
 mod migrate_sqlite;
 mod migrate_target;
+mod migration_sql;
 mod observe_cmd;
 mod observe_helpers_cmd;
 mod ops_cmd;
