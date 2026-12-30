@@ -30,6 +30,12 @@ const PROGRAM: &str = r#"type Card:
 action rename(card: Int, title: String) -> String requires anyone:
     return "card " + card.to_string() + " is now " + title
 
+agent turning_after_one() -> Stream<Int>:
+    yield 1
+    turns = 0
+    while turns >= 0:
+        turns = turns + 1
+
 traces:
     location: env("CORVID_TEST_TRACE_DIR")
     keep: 720 hours
@@ -37,6 +43,10 @@ traces:
 server board:
     route POST "/cards" body Card -> json String:
         return "added " + body.title
+
+    route GET "/stalled" -> Stream<Int>:
+        timeout: 1s
+        return turning_after_one()
 "#;
 
 fn corvid() -> PathBuf {
@@ -262,6 +272,21 @@ fn each_finished_run_is_sent_to_the_declared_collector() {
     let (line, body) = received.recv_timeout(Duration::from_secs(30)).expect("the collector receives the run");
     assert!(line.starts_with("POST /v1/traces"), "{line}");
     assert!(body.contains("/cards"), "the exported run names its route: {body}");
+}
+
+/// A streamed answer's run ends with the stream, so it is sent then, whole:
+/// this one says it failed, which is only known once the stream ran past
+/// its limit. It used to be sent as the stream started, without its end.
+#[test]
+fn a_streams_run_is_sent_to_the_collector_when_the_stream_ends() {
+    let (collector_port, received) = collector();
+    let app = serve_exporting(&format!("http://127.0.0.1:{collector_port}"));
+    let (status, _, events) = serve_support::request(app.port, "GET", "/stalled", "", &[]).expect("the server answers");
+    let events = events.as_str().unwrap();
+    assert!(status == 200 && events.contains("event: chunk") && events.contains("request_timeout"), "{events}");
+    let (_, body) = received.recv_timeout(Duration::from_secs(30)).expect("the collector receives the run");
+    assert!(body.contains("/stalled") && body.contains("STATUS_CODE_ERROR"), "the run is sent as failed: {body}");
+    assert!(received.recv_timeout(Duration::from_millis(500)).is_err(), "a run is sent once");
 }
 
 /// A program that exports to a collector whose variable is not set does

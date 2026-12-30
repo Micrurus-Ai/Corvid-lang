@@ -479,6 +479,12 @@ impl<'ir> Interpreter<'ir> {
             .map_err(runtime_error)?;
         self.table_transaction = Some(Arc::new(transaction));
         let outcome = self.eval_block(body).await;
+        // A block whose last step ended past the request's limit is not
+        // committed: its caller is told the request did not finish.
+        let outcome = match outcome {
+            Ok(super::Flow::Normal) => super::out_of_time::between_steps(self.runtime, span).await.map(|()| super::Flow::Normal),
+            ended => ended,
+        };
         let transaction = self
             .table_transaction
             .take()

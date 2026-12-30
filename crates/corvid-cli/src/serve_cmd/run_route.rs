@@ -22,7 +22,7 @@ use super::plain_answers::{bad_request, holding_rules, internal_error, invalid_b
 use super::reply::{capture_pending_invocation_if_queued, finish, reply_encoding};
 use super::route_table::{bind_path, RouteMeta};
 use super::upload_body::{parse_multipart_upload, RouteRequestBody};
-use super::{browser_form, epoch_ms, request_traces, ServeState};
+use super::{browser_form, epoch_ms, request_traces, time_limit, ServeState};
 
 /// Execute a declared route: parse path params / query struct / typed
 /// body from the request, then invoke the route's synthetic handler
@@ -107,7 +107,7 @@ pub(super) async fn run_route(
         verified.record(&opened);
     }
     let handler_started = std::sync::atomic::AtomicBool::new(false);
-    let response = answer_in_run(&state, &meta, &opened, &named, &raw_query, &headers, body, enforced_actor, fetched_by_a_script, &handler_started).await;
+    let response = answer_in_run(&state, meta.clone(), &opened, &named, &raw_query, &headers, body, enforced_actor, fetched_by_a_script, &handler_started).await;
     // A request refused before the handler started ends the run with its
     // status and the code its answer carries, whatever the status: a value
     // refused (400) or a form sent in another media type (415), as an
@@ -145,7 +145,7 @@ pub(super) async fn refused_in_run(opened: &Runtime, response: Response) -> Resp
 #[allow(clippy::too_many_arguments)]
 async fn answer_in_run(
     state: &Arc<ServeState>,
-    meta: &RouteMeta,
+    meta: Arc<RouteMeta>,
     opened: &Runtime,
     named: &[(String, String)],
     raw_query: &str,
@@ -303,14 +303,45 @@ async fn answer_in_run(
     }
 
     handler_started.store(true, std::sync::atomic::Ordering::Release);
+    // Where a refusal the handler returns says its fields were sent: a
+    // posted form, or else the body of a request that has one, or else
+    // the query.
+    let sent = match (&posted_form, meta.method) {
+        (Some(_), _) => Sent::Form,
+        (None, corvid_ast::HttpMethod::Get | corvid_ast::HttpMethod::Delete | corvid_ast::HttpMethod::Head) => Sent::Query,
+        (None, _) => Sent::Body,
+    };
+    // The request is read, so its clock starts.
+    let opened = time_limit::limited(opened, time_limit::of_handler(&state.ir, &meta.handler_agent));
+    let handled = run_handler(state.clone(), meta, opened.clone(), args, enforced_actor, sent, fetched_by_a_script);
+    let mut response = time_limit::answer_in_time(state, &opened, handled).await;
+    if let Some(posted) = posted_form {
+        response.extensions_mut().insert(posted);
+    }
+    response
+}
+
+/// Run the route's handler on `args` in the request's run `opened`, and
+/// answer what it returned, naming the run. Everything the request leaves
+/// behind (its approval, its run's trace) is written here, so it is
+/// written whether or not its caller is still waiting.
+async fn run_handler(
+    state: Arc<ServeState>,
+    meta: Arc<RouteMeta>,
+    opened: Runtime,
+    args: Vec<Value>,
+    enforced_actor: Option<EnforcedRouteActor>,
+    sent: Sent,
+    fetched_by_a_script: bool,
+) -> Response {
     let label = format!("{} {}", meta.method.as_str(), meta.route_path);
     // Kept until the request is answered: the same request sent meanwhile
     // waits, then joins the approval this run reaches.
-    let (joined, _running) = match start_or_join(state, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args).await {
+    let (joined, _running) = match start_or_join(&state, &opened, enforced_actor.as_ref(), meta.approval_policy.as_ref(), &label, &args).await {
         Ok(running) => (None, running),
         Err(stopped) => (Some(stopped), None),
     };
-    let request_runtime = runtime_in_run(state, opened, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);
+    let request_runtime = runtime_in_run(&state, &opened, enforced_actor.as_ref(), meta.approval_policy.as_ref(), label, &args);
     // The page's refusal, when it was returned with one, comes back with
     // this request's own result, never through anything another request
     // could see. The same request already waiting is joined, and nothing
@@ -324,15 +355,7 @@ async fn answer_in_run(
     };
     capture_pending_invocation_if_queued(&state, &request_runtime, &meta.handler_agent, &args, &outcome);
     let route = format!("{} {}", meta.method.as_str(), meta.route_path);
-    // Where a refusal the handler returns says its fields were sent: a
-    // posted form, or else the body of a request that has one, or else
-    // the query.
-    let sent = match (&posted_form, meta.method) {
-        (Some(_), _) => Sent::Form,
-        (None, corvid_ast::HttpMethod::Get | corvid_ast::HttpMethod::Delete | corvid_ast::HttpMethod::Head) => Sent::Query,
-        (None, _) => Sent::Body,
-    };
-    let mut response = finish(
+    let response = finish(
         outcome,
         sent,
         page_status,
@@ -342,11 +365,9 @@ async fn answer_in_run(
         fetched_by_a_script,
         reply_encoding(&state, &meta.handler_agent),
         route,
+        opened.request_stop().cloned(),
     );
-    if let Some(posted) = posted_form {
-        response.extensions_mut().insert(posted);
-    }
-    response
+    with_run_header(&state, &opened, response)
 }
 
 /// The request's run, opened as soon as the request reaches its handler's
@@ -386,17 +407,37 @@ pub(super) fn answer_in_its_run(state: &ServeState, label: &str, traces: Vec<(&'
 }
 
 
+/// On an answer whose `Corvid-Run` was set for this request. The header
+/// alone does not say so: an answer kept for a retried call carries the
+/// first call's.
+#[derive(Clone)]
+struct NamesItsRun;
+
 /// The response to a request, with its run id in `Corvid-Run` when the
-/// program records its requests.
-pub(super) fn with_run_header(state: &ServeState, runtime: &Runtime, mut response: Response) -> Response {
-    if let Some(traces) = &state.request_traces {
+/// program records its requests. An answer that names its run already is
+/// left as it is: whoever named it sends the run on.
+pub(super) fn with_run_header(state: &ServeState, runtime: &Runtime, response: Response) -> Response {
+    if response.extensions().get::<NamesItsRun>().is_some() {
+        return response;
+    }
+    let response = naming_its_run(state, runtime, response);
+    match &state.request_traces {
+        // The request's run is finished, or ends with the stream it
+        // answers: send it to the declared collector, if any (lineage L4).
+        Some(traces) => traces.export_when_sent(runtime.tracer().path().to_path_buf(), response),
+        None => response,
+    }
+}
+
+/// `response`, naming its run in `Corvid-Run` when the program records its
+/// requests, for a run that has not ended yet.
+pub(super) fn naming_its_run(state: &ServeState, runtime: &Runtime, mut response: Response) -> Response {
+    if state.request_traces.is_some() {
         if let Ok(value) = axum::http::HeaderValue::from_str(runtime.tracer().run_id()) {
             response.headers_mut().insert(request_traces::RUN_HEADER, value);
         }
-        // The request's run is finished: send it to the declared
-        // collector, if any (lineage L4).
-        traces.export_finished(runtime.tracer().path().to_path_buf());
     }
+    response.extensions_mut().insert(NamesItsRun);
     response
 }
 
@@ -446,9 +487,11 @@ fn queue_approver(
 /// meanwhile waits for this run to end, then joins the approval it
 /// reached (`corvid_runtime::request_run`). `Ok(None)` for a request that
 /// cannot wait for approval. The request is named exactly as its
-/// `approve` would name it.
+/// `approve` would name it. The wait is held to the time limit of the
+/// request, whose run is `opened`: past it, the `Err` is that stop.
 pub(super) async fn start_or_join(
     state: &ServeState,
+    opened: &Runtime,
     enforced: Option<&EnforcedRouteActor>,
     policy: Option<&corvid_ast::ApprovalSpec>,
     label: &str,
@@ -464,7 +507,12 @@ pub(super) async fn start_or_join(
                     corvid_ast::Span::new(0, 0),
                 )))
             }
-            RunStart::Wait => tokio::time::sleep(request_run::ASK_AGAIN_AFTER).await,
+            RunStart::Wait => {
+                if let Some(late) = time_limit::late_before_it_ran(opened) {
+                    return Err(late);
+                }
+                tokio::time::sleep(request_run::ASK_AGAIN_AFTER).await
+            }
         }
     }
 }

@@ -208,6 +208,11 @@ impl Runtime {
                     borrowed.discard();
                     return Err(error);
                 }
+                // Until the block ends, nobody else may have the
+                // connection: a block dropped where it waits (its caller
+                // left, or its request ran out of time) leaves the
+                // transaction open on it, and closing it rolls that back.
+                borrowed.discard();
                 Ok((TableConnection::PostgresHeld(Arc::new(tokio::sync::Mutex::new(borrowed))), None))
             }
         }
@@ -260,6 +265,7 @@ impl Runtime {
                     borrowed.discard();
                     return Err(named_database(database, error));
                 }
+                borrowed.keep();
             }
             Some(TableConnection::Postgres(_)) => {
                 return Err(RuntimeError::Other(format!("the `atomic:` block on `{database}` holds no connection")));

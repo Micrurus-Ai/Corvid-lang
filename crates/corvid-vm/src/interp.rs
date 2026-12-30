@@ -40,6 +40,7 @@ mod prompt;
 #[path = "interp/replay.rs"]
 mod replay;
 #[path = "interp/run_validate.rs"]
+mod out_of_time;
 mod run_validate;
 mod constant_eval;
 mod calc_rules;
@@ -90,6 +91,7 @@ pub use run_validate::{
     run_agent_with_env, run_this_agent,
 };
 pub use tables::WrittenKeys;
+pub use out_of_time::out_of_time;
 pub use form::{refused_action_form, FormField};
 pub use constant_eval::evaluate_constant;
 pub use calc_rules::{decode_all_holding_rules, decode_holding_rules, has_calc_rules, hold_decoded, hold_decoded_every, AlsoRefused, RuleRefusal, RulesRefused, Undecoded};
@@ -1990,6 +1992,7 @@ impl<'ir> Interpreter<'ir> {
         if !closure.forwards() {
             self.spend_round(span)?;
         }
+        out_of_time::between_steps(self.runtime, span).await?;
         let mut call_env = Env::new();
         for (lid, v) in closure.env_cloned() {
             call_env.bind(lid, v);
@@ -2216,7 +2219,9 @@ impl<'ir> Interpreter<'ir> {
         if outside {
             *self.waiting_on.lock().expect("waiting-on marker poisoned") = Some(callee_name.to_string());
         }
-        let mut result = self.dispatch_evaluated_call(kind, callee_name, arg_values, result_ty, span).await;
+        let runtime = self.runtime;
+        let call = self.dispatch_evaluated_call(kind, callee_name, arg_values, result_ty, span);
+        let mut result = if outside { out_of_time::before_the_limit(runtime, span, call).await } else { call.await };
         if let Err(error) = &mut result {
             if outside && error.call.is_none() && error.is_outage() {
                 error.call = Some(callee_name.to_string());
