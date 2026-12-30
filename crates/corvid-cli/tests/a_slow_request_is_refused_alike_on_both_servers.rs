@@ -24,6 +24,8 @@ const PROGRAM: &str = r#"type Note:
 traces: none
 
 server desk:
+    timeout: 30s
+
     route GET "/n" -> json Int:
         return 7
 
