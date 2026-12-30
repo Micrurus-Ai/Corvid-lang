@@ -30,7 +30,7 @@
   },
   "peerDependencies": {
     "@corvid-lang/client": "0.1.0",
-    "react": ">=18"
+    "react": "^18.0.0 || ^19.0.0"
   },
   "devDependencies": {
     "@corvid-lang/client": "file:../client",
