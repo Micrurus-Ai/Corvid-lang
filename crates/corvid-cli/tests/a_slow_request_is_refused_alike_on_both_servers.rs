@@ -218,6 +218,26 @@ fn an_upload_that_stalls_is_answered_408() {
     }
 }
 
+/// What the server answers a slow body is what its description says, on
+/// each route and action that takes a body, and on none that does not.
+#[test]
+fn the_description_lists_the_answer_to_a_slow_body() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let mut stream = desk.connect();
+        stream.write_all(b"GET /openapi.json HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n").unwrap();
+        let said = answer(&mut stream);
+        let (_, body) = said.split_once("\r\n\r\n").unwrap_or_else(|| panic!("{server:?}: {said}"));
+        let openapi: serde_json::Value = serde_json::from_str(body).unwrap_or_else(|error| panic!("{server:?}: {error}: {body}"));
+        let answered: serde_json::Value = serde_json::from_str(SLOW_BODY).unwrap();
+        for (path, method) in [("/notes", "post"), ("/files", "post")] {
+            let listed = &openapi["paths"][path][method]["responses"]["408"]["content"]["application/json"]["example"];
+            assert_eq!(listed, &answered, "{server:?}: {path}");
+        }
+        assert!(openapi["paths"]["/n"]["get"]["responses"].get("408").is_none(), "{server:?}: a route with no body lists no 408");
+    }
+}
+
 /// A server not built for tests refuses to start with the test switch set.
 #[test]
 fn the_switch_is_refused_outside_tests() {

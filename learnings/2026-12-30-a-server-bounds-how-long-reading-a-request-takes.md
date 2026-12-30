@@ -10,6 +10,6 @@ A built server no longer waits for ever on a slow client:
   {"detail": "the request's body arrived too slowly to be read", "error": "request_body_timeout"}
   ```
 
-  The route does not run. A live page's socket and a streamed answer are not bounded.
+  The route does not run. The OpenAPI description lists this `408` on every route and action that takes a body. A live page's socket and a streamed answer are not bounded.
 
 The bounds are fixed, like the body size limit, and not declared in the program. `corvid serve` takes the same bounds in a later change. See [the proposal](../docs/proposals/a-server-bounds-how-long-reading-a-request-takes.md).

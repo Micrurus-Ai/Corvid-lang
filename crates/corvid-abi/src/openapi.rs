@@ -171,6 +171,9 @@ pub fn emit_openapi(contract: &ApplicationContract) -> Value {
         if operation.contains_key("requestBody") || operation.contains_key("parameters") {
             add_input_refusal(&mut responses);
         }
+        if operation.contains_key("requestBody") {
+            add_body_too_slow(&mut responses);
+        }
         if crate::action_status::returns_a_refusal(&route.response_type, route.returned_error_status) {
             add_returned_refusal(&mut responses, "route");
         }
@@ -397,6 +400,30 @@ fn add_input_refusal(responses: &mut Map<String, Value>) {
     }
 }
 
+/// The `408` of an operation that takes a body: both servers answer it
+/// when the body arrives too slowly, before the program runs.
+fn add_body_too_slow(responses: &mut Map<String, Value>) {
+    use crate::body_too_slow::{DETAIL, ERROR, STATUS};
+    responses.insert(
+        STATUS.to_string(),
+        json!({
+            "description": "The request's body arrived too slowly to be read: it stopped arriving, or arrived below the slowest rate the server reads. Nothing of the program ran.",
+            "content": { "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "error": { "type": "string", "const": ERROR },
+                        "detail": { "type": "string", "const": DETAIL },
+                    },
+                    "required": ["detail", "error"],
+                    "additionalProperties": false,
+                },
+                "example": { "error": ERROR, "detail": DETAIL },
+            } },
+        }),
+    );
+}
+
 /// The `400` of an action or a route that can return a refusal: the body
 /// a refused input has, naming each field the program refused. When the
 /// `400` is already described for the request's own input, the two share
@@ -433,6 +460,8 @@ fn action_operation(action: &ContractAction, contract: &ApplicationContract, for
         action.returned_error_status_by_case.as_ref(),
     );
     add_input_refusal(&mut responses);
+    // Every action takes a body.
+    add_body_too_slow(&mut responses);
     if crate::action_status::returns_a_refusal(&action.callable.output_type, action.returned_error_status) {
         add_returned_refusal(&mut responses, "action");
     }
@@ -1038,6 +1067,50 @@ server board:
         assert!(ping.get("422").is_none() && ping.get("409").is_none(), "an action that cannot return an error lists neither: {ping}");
         assert_eq!(ping["200"]["content"]["application/json"]["schema"]["type"], "string", "{ping}");
         assert!(openapi["paths"]["/count"]["get"]["responses"].get("422").is_none());
+    }
+
+    const TAKES_BODIES: &str = r#"
+type Note:
+    text: String
+
+traces: none
+
+server desk:
+    route GET "/n" -> json Int:
+        return 7
+
+    route GET "/find/{word}" -> json String:
+        return path.word
+
+    route POST "/notes" body Note -> json String:
+        return body.text
+
+    @upload(max_mb: 8, mime: "text/plain")
+    route POST "/files" body Upload<Text> -> json Int:
+        return body.size()
+
+action ping(word: String) -> String requires anyone:
+    return word
+"#;
+
+    /// Every route and action that takes a body lists the `408` both
+    /// servers answer when it arrives too slowly, with the code and the
+    /// sentence they answer with; none that takes no body lists it.
+    #[test]
+    fn an_operation_that_takes_a_body_lists_the_answer_to_a_slow_one() {
+        let openapi = emit_openapi(&crate::sdk_gen::tests::contract_for(TAKES_BODIES));
+        let slow = |path: &str, method: &str| openapi["paths"][path][method]["responses"].get("408").cloned();
+        let answer = json!({ "error": crate::body_too_slow::ERROR, "detail": crate::body_too_slow::DETAIL });
+        for (path, method) in [("/notes", "post"), ("/files", "post"), ("/actions/ping", "post")] {
+            let listed = slow(path, method).unwrap_or_else(|| panic!("{path} lists no 408: {openapi}"));
+            let content = &listed["content"]["application/json"];
+            assert_eq!(content["example"], answer, "{path}");
+            assert_eq!(content["schema"]["properties"]["error"]["const"], answer["error"], "{path}");
+            assert_eq!(content["schema"]["properties"]["detail"]["const"], answer["detail"], "{path}");
+        }
+        for (path, method) in [("/n", "get"), ("/find/{word}", "get")] {
+            assert!(slow(path, method).is_none(), "{path} takes no body: {openapi}");
+        }
     }
 
     const ASKS_A_RULE: &str = r#"

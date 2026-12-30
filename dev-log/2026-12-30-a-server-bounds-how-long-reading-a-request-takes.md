@@ -15,6 +15,7 @@ The design, its alternatives and the three tiers are in `docs/proposals/a-server
   - `read_body` says whether a body was too large or too slow, so the five places that read one answer `413` or `408` themselves and the request log records the right status.
   - An upload that arrives too slowly says so before its runner's input closes, so the server stops the runner (`HandlerError::BodyTooSlow`) and answers the `408`. An action call's entry ends with the same sentence.
   - `CORVID_TEST_READ_LIMIT_MS` is refused at start outside a server built for tests.
+- **`crates/corvid-abi/src/body_too_slow.rs` (new):** the `408`'s status, code and sentence, written once. `request_limits` re-exports them for both servers, and the OpenAPI writer, which both servers serve, lists them as the `408` of every route and action that takes a body, uploads included, and of none that takes none. Desktop asked for it on this branch: nothing lands until `corvid serve`'s half is here too, so the description never promises an answer a server does not give.
 
 ## Tested
 
@@ -25,7 +26,10 @@ The design, its alternatives and the three tiers are in `docs/proposals/a-server
 - an idle kept-alive connection outlives the head bound, is used, and is then closed past 75 (scaled) seconds;
 - a stalled body and a trickling body are each answered `408`, and a body sent at once is answered `200`;
 - a stalled upload is answered `408`, and one sent at once is answered `200`;
-- the switch is refused outside tests.
+- the switch is refused outside tests;
+- the server's `/openapi.json` lists the `408` it answers on `/notes` and `/files`, and none on `/n`.
+
+`an_operation_that_takes_a_body_lists_the_answer_to_a_slow_one` in `corvid-abi` holds the same for a route, an upload, an action and two routes without a body. The generated clients: the Python client reads only a route's request body from the description, and its strict mypy check passes; the TypeScript client is built from the contract's types, not the description. `generated_client_output` passes. Pyright and `tsc` are not installed on this machine, so those two checks did not run here.
 
 Also run and passing: `corvid-driver --lib` (379), and the two upload tests both servers already share.
 
@@ -33,6 +37,5 @@ Also run and passing: `corvid-driver --lib` (379), and the two upload tests both
 
 - `corvid serve` is not held yet. Its half is Desktop's, so the shared test runs on the built server only for now.
 - The test does not show the runner of a stalled upload being stopped, as opposed to refusing its short body. The server's log shows a `408` with no refusal passed on from the runner.
-- The Application Contract and OpenAPI do not publish the `408` yet. Doing so changes `corvid serve`'s `/openapi.json`, so it waits for Desktop's word on which half carries it.
 - The test program declares no `timeout:` because `main` does not have it yet. The line goes back in after the time limit lands.
 - HTTP/2 shares the in-flight count, but the test speaks HTTP/1 only.

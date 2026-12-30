@@ -53,11 +53,8 @@ pub const BODY_WAIT_SECS: u64 = 30;
 pub const BODY_FLOOR_BYTES_PER_SEC: u64 = 500;
 
 /// The code and sentence a body that arrives too slowly is answered `408`
-/// with, on both servers.
-pub const BODY_TOO_SLOW_ERROR: &str = "request_body_timeout";
-/// The sentence that goes with [`BODY_TOO_SLOW_ERROR`], true of a stalled
-/// body and of one that trickles.
-pub const BODY_TOO_SLOW_DETAIL: &str = "the request's body arrived too slowly to be read";
+/// with, on both servers: the ones the OpenAPI description publishes.
+pub use corvid_abi::body_too_slow::{DETAIL as BODY_TOO_SLOW_DETAIL, ERROR as BODY_TOO_SLOW_ERROR};
 
 /// A test switch that shortens every bound above to this many milliseconds
 /// for each of its seconds, so a test does not wait half a minute. Read

@@ -12,6 +12,7 @@ mod introspection_catalog;
 mod provenance_emit;
 pub mod app_contract;
 pub mod assistant_tools;
+pub mod body_too_slow;
 pub mod contract_cost;
 pub mod corvid_ai;
 pub mod dev_console;

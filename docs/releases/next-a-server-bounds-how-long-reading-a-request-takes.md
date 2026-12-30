@@ -9,7 +9,7 @@ A built server used to read a request for as long as its client took. Now:
 - a connection that sends nothing is closed after 30 seconds, and a kept-alive connection after 75 seconds of quiet;
 - a body may wait at most 30 seconds for its next bytes, and after its first 30 seconds must average 500 bytes a second.
 
-A slow head is closed without an answer. A slow body, an upload included, is answered `408` with `{"detail": "the request's body arrived too slowly to be read", "error": "request_body_timeout"}`, and the route does not run.
+A slow head is closed without an answer. A slow body, an upload included, is answered `408` with `{"detail": "the request's body arrived too slowly to be read", "error": "request_body_timeout"}`, and the route does not run. The OpenAPI description lists this `408` on every route and action that takes a body.
 
 ## Who is affected
 
