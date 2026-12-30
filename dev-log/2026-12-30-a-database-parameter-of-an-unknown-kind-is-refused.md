@@ -7,3 +7,5 @@ Readiness 384. `DbValue::from_param` turned any kind it did not know into `NULL`
 This is a fix by [the stability rules](../docs/stability.md): the reference already said never to build a parameter with another kind.
 
 **Not changed.** `db_param(name, kind, redacted)` describes a parameter and holds no value, so binding a `"String"` made by it stores the empty text. The reference now says so.
+
+**Tested, on Linux:** the runtime's database tests, the replay quarantine tests, and one program on both engines, which writes with the kind `Text`, asks with `text` and then counts. With the old rule in place the same test shows the row stored with nothing in it.

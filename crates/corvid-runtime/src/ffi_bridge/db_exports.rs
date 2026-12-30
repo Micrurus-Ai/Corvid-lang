@@ -82,7 +82,7 @@ pub unsafe extern "C" fn corvid_db_call(
         Ok(params) => params,
         Err(why) => {
             return unsafe {
-                super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": why.to_string() }), plan, plan_len, typeinfos, payload)
+                super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": why.to_string() }), plan, plan_len, typeinfos, payload, super::outage::static_place(place, place_len))
             }
         }
     };
