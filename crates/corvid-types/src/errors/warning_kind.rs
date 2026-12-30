@@ -70,9 +70,10 @@ pub enum TypeWarningKind {
     /// consequential policy, so it is declared, never assumed.
     ServerSetsNoTimeLimit { server: String },
     /// An action whose input holds a file. No server hands an action a
-    /// file yet, so every call from a form, a client or an assistant is
-    /// refused. A warning, not an error, because the program itself can
-    /// still call the action, from a route that took the file.
+    /// file yet, so a form, a client or an assistant cannot send one. A
+    /// warning, not an error, because the program itself can still call
+    /// the action, from a route that took the file, and a file that may be
+    /// left out can be.
     ActionTakesAFile { action: String, input: String, at: String },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
@@ -253,7 +254,7 @@ impl TypeWarningKind {
                 format!("{has}, and `format_currency` stops the program when an amount has more than {shows}")
             }
             Self::ActionTakesAFile { action, input, at } => format!(
-                "nobody outside the program can call `{action}`: its input `{input}` takes a file{at}, and an action does not take a file on either server yet"
+                "`{action}` cannot be sent a file from outside the program: its input `{input}` takes one{at}, and an action does not take a file on either server yet"
             ),
             Self::FloatArithmeticAlwaysStops { reason } => {
                 format!("this arithmetic stops the run every time it is reached: {reason}")

@@ -21,12 +21,12 @@ fn an_action_that_takes_a_file_is_warned_about_where_the_file_is() {
     assert_eq!(said[0].0, "W0705");
     assert_eq!(
         said[0].1,
-        "nobody outside the program can call `scan`: its input `new` takes a file in field `Scan.sheet`, and an action does not take a file on either server yet"
+        "`scan` cannot be sent a file from outside the program: its input `new` takes one in field `Scan.sheet`, and an action does not take a file on either server yet"
     );
     assert!(said[0].2.as_deref().is_some_and(|hint| hint.contains("`body Upload<Format>`")), "{said:?}");
 
     let said = warned("traces: none\n\naction scan(sheet: Upload<Csv>) -> Int requires anyone:\n    return sheet.size()\n");
-    assert!(said.iter().any(|(code, message, _)| code == "W0705" && message.contains("its input `sheet` takes a file, and")), "{said:?}");
+    assert!(said.iter().any(|(code, message, _)| code == "W0705" && message.contains("its input `sheet` takes one, and")), "{said:?}");
 }
 
 #[test]
@@ -51,4 +51,13 @@ fn an_upload_is_named_without_an_unknown_format() {
     let checked = check("traces: none\n\nagent wrong(sheet: Upload<Csv>) -> Int:\n    return sheet\n");
     let said = checked.errors.iter().map(|e| e.kind.message()).collect::<Vec<_>>().join("\n");
     assert!(said.contains("`Upload`") && !said.contains("unknown"), "{said}");
+}
+
+/// A file that may be left out still cannot be sent, and the warning does
+/// not claim that the action cannot be called at all.
+#[test]
+fn an_optional_file_is_warned_about_without_calling_the_action_unreachable() {
+    let said = warned("traces: none\n\naction note(text: String, sheet: Option<Upload<Csv>>) -> String requires anyone:\n    return text\n");
+    let about: Vec<&String> = said.iter().filter(|(code, ..)| code == "W0705").map(|(_, message, _)| message).collect();
+    assert_eq!(about, ["`note` cannot be sent a file from outside the program: its input `sheet` takes one, and an action does not take a file on either server yet"]);
 }
