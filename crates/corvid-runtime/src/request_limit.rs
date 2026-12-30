@@ -125,6 +125,16 @@ mod tests {
         assert_eq!(LATE_STATUS, 504);
     }
 
+    /// A native runner stops a late request as a declared stop, and that
+    /// stop says what both servers answer: the same status, code and words.
+    #[test]
+    fn a_late_stop_answers_as_a_late_request_does() {
+        let stop = crate::public_failure_text::TypedStop::RequestLate { seconds: 2 };
+        assert_eq!(stop.status(), LATE_STATUS);
+        let body = serde_json::json!({ "error": stop.code(), "detail": stop.detail() }).to_string();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap(), serde_json::from_str::<serde_json::Value>(&late_answer_body(2)).unwrap());
+    }
+
     #[test]
     fn the_clock_counts_running_time_and_each_wait_of_a_stream() {
         let start = Instant::now();
