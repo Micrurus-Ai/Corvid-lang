@@ -22,6 +22,8 @@ struct Database {
     admin: postgres::Client,
     name: String,
     url: String,
+    /// Roles the test made, dropped after the database.
+    roles: Vec<String>,
 }
 
 impl Database {
@@ -41,7 +43,7 @@ impl Database {
             Some(query) => format!("{root}/{name}?{query}"),
             None => format!("{root}/{name}"),
         };
-        let database = Database { admin, name, url };
+        let database = Database { admin, name, url, roles: Vec::new() };
         // The weakest configuration: an extension in `public`, beside a
         // table the migrations never made, with a sequence of its own.
         database.client().batch_execute(
@@ -51,6 +53,22 @@ impl Database {
         )
         .unwrap();
         Some(database)
+    }
+
+    /// A role that may connect and read, but may not create a schema in
+    /// this database, and the address that signs in as it.
+    fn role_without_create(&mut self) -> (String, String) {
+        let role = format!("{}_reader", self.name);
+        let password = "planning-only";
+        self.admin.batch_execute(&format!("DROP ROLE IF EXISTS {role}")).unwrap();
+        self.admin.batch_execute(&format!("CREATE ROLE {role} LOGIN PASSWORD '{password}'")).unwrap();
+        self.roles.push(role.clone());
+        self.client()
+            .batch_execute(&format!("REVOKE CREATE ON DATABASE {} FROM PUBLIC, {role}; GRANT CONNECT ON DATABASE {} TO {role}", self.name, self.name))
+            .unwrap();
+        let (scheme, rest) = self.url.split_once("://").expect("a URL");
+        let host = rest.rsplit_once('@').map_or(rest, |(_, host)| host);
+        (role.clone(), format!("{scheme}://{role}:{password}@{host}"))
     }
 
     fn client(&self) -> postgres::Client {
@@ -91,6 +109,9 @@ impl Database {
 impl Drop for Database {
     fn drop(&mut self) {
         let _ = self.admin.batch_execute(&format!("DROP DATABASE IF EXISTS {} WITH (FORCE)", self.name));
+        for role in &self.roles {
+            let _ = self.admin.batch_execute(&format!("DROP ROLE IF EXISTS {role}"));
+        }
     }
 }
 
@@ -245,4 +266,30 @@ fn a_scratch_database_that_holds_data_names_the_new_flag() {
         .expect("run corvid");
     let stderr = refused(&out);
     assert!(stderr.contains("is not empty") && stderr.contains("--in-its-own-schema"), "{stderr}");
+}
+
+/// A person whose role may not create a schema is told to make one and
+/// name it; with an empty schema the role owns, the plan runs there and
+/// leaves it empty.
+#[test]
+fn a_role_that_may_not_create_a_schema_plans_in_one_it_was_given() {
+    let Some(mut database) = Database::new("role") else { return };
+    let dir = applied_project(&database);
+    let root = dir.path();
+    std::fs::write(root.join("src/main.cor"), source("    title: String\n    note: Option<String>")).unwrap();
+    let (role, url) = database.role_without_create();
+    let as_role = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_corvid")).args(args).current_dir(root).env(PROGRAM_ENV, &url).output().expect("run corvid")
+    };
+
+    let before = database.state();
+    let stderr = refused(&as_role(&["migrate", "plan", "src/main.cor", "--in-its-own-schema"]));
+    assert!(stderr.contains("cannot create the planning schema") && stderr.contains("--in-schema NAME"), "{stderr}");
+    assert_eq!(database.state(), before, "the refused plan left the database as it was");
+
+    database.client().batch_execute(&format!("CREATE SCHEMA planning AUTHORIZATION {role}")).unwrap();
+    let before = database.state();
+    let planned = ok(&as_role(&["migrate", "plan", "src/main.cor", "--in-schema", "planning"]));
+    assert!(planned.contains("plan: wrote"), "{planned}");
+    assert_eq!(database.state(), before, "the given schema is left empty and nothing else moved");
 }

@@ -26,10 +26,11 @@ The query that asks whether the embedding record table exists found one anywhere
 ## Tested
 
 On macOS against PostgreSQL 14:
-- The three new tests pass. Each runs in a database of its own with `citext` installed in `public`, and compares schemas, rows and sequences before and after:
+- The four new tests pass. Each runs in a database of its own with `citext` installed in `public`, and compares schemas, rows and sequences before and after:
   - a second plan writes what `--scratch` writes;
   - twelve refusals leave the database as it was;
-  - `nextval` moves only its sequence.
+  - `nextval` moves only its sequence;
+  - a role that may not create a schema is told to name one, and plans in an empty schema it was given, which is left empty.
 - These also pass:
   - the record-table test;
   - the scanner's and the refusal list's unit tests;
@@ -39,4 +40,4 @@ On macOS against PostgreSQL 14:
 ## Not tested
 
 - PostgreSQL 17 with pgvector, which CI runs. There, `vector` is the extension in `public`.
-- A role without the privilege to create a schema.
+- A role that signs in with a password: on this Mac PostgreSQL trusts local connections, and CI checks the password.

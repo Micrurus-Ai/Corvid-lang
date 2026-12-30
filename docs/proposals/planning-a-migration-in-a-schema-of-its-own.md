@@ -86,6 +86,7 @@ Two flags are added and nothing is renamed. `--scratch` behaves as before, apart
 1. One slice: `--in-its-own-schema` and `--in-schema NAME`, every refusal above, the reference page, the command reference and the book's chapter on tables, and the `--scratch` refusal naming the new flag. The tests run where `CORVID_TEST_POSTGRES_URL` is set, each in a database of its own with `citext` installed in `public` and a live table holding rows and a sequence. Before and after each plan or refusal they compare the schemas, every table's rows and every sequence's last value:
    - a second plan on a database holding the first migration's tables writes what `--scratch` writes against an empty database;
    - a named schema is used and left empty, one holding a table is refused, and a missing one is refused;
+   - a role that may not create a schema is refused by `--in-its-own-schema` with the way to name one, and plans in an empty schema it was given;
    - each refusal: a named schema, a missing extension, `DROP EXTENSION`, `dblink`, `COPY ... TO PROGRAM`, `COMMIT`, a `DO` block's `EXECUTE`, an unqualified `DROP TABLE IF EXISTS` that falls through to `public`, an `UPDATE` of a live table, and `SET` of each setting;
    - `nextval` on a live sequence is refused, and the sequence is the one thing that moved.
 
