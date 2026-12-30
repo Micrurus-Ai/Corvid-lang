@@ -50,12 +50,11 @@ fn operand_supported(expr: &IrExpr) -> bool {
         IrExprKind::Index { target, index } => operand_supported(target) && operand_supported(index),
         // `Err(problem) -> problem.message`: a record field read.
         IrExprKind::FieldAccess { target, .. } => operand_supported(target),
-        IrExprKind::BuiltinMethod { receiver, args, kind } => {
-            use corvid_types::BuiltinMethodKind::*;
-            (crate::native_string_method(*kind) || crate::native_text_method(*kind) || crate::is_native_decimal_method(*kind) || crate::is_native_time_method(*kind) || crate::is_native_currency_method(*kind) || crate::is_native_bytes_method(*kind) || crate::native_numeric_conversion(*kind) || crate::native_scalar_to_string(*kind) || matches!(kind, ListLength | ListAppend | ListFirst | ListLast | MapKeys | MapValues | MapLength | JsonEncode | ResponseStatus | ResponseBody | ResponseHeader))
-                && operand_supported(receiver)
-                && args.iter().all(operand_supported)
-        }
+        // A method lowers in an arm as anywhere: whether native code runs
+        // it is asked of the method itself, where the program is checked
+        // (`native_ability`) and where it is lowered, and each method
+        // releases the reference an arm's read of a name takes.
+        IrExprKind::BuiltinMethod { receiver, args, .. } => operand_supported(receiver) && args.iter().all(operand_supported),
         // A tool or prompt call lowers in an arm as anywhere: each call
         // releases its own temporaries before it returns, so nothing it
         // allocates outlives the arm that made it.

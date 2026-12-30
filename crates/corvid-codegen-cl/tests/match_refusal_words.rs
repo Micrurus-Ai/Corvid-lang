@@ -64,14 +64,14 @@ fn a_refused_match_names_what_it_matches_as_the_check_does() {
 /// naming the side by when it is chosen, not by its pattern.
 const CHOICE: &str = r#"
 agent pick(xs: List<Int>, wide: Bool) -> Bool:
-    return xs.contains(1) if wide else false
+    return {"a": xs.length()}.contains_key("a") if wide else false
 "#;
 
 const MATCH_ON_A_BOOL: &str = r#"
 agent pick(xs: List<Int>, wide: Bool) -> Bool:
     return match wide:
         true -> false
-        _ -> xs.contains(1)
+        _ -> {"a": xs.length()}.contains_key("a")
 "#;
 
 #[test]
@@ -79,7 +79,7 @@ fn a_refused_choice_between_two_values_is_named_as_either_form_is_written() {
     let chosen = check_words(CHOICE);
     assert_eq!(
         chosen,
-        "a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is true calls a method, which native code does not run there yet"
+        "a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is true builds a map, which native code does not run there yet"
     );
     assert!(refusal_of(CHOICE).contains(&chosen), "the code generator and the check give the same words");
     assert_eq!(check_words(MATCH_ON_A_BOOL), chosen.replace("when it is true", "when it is false"), "`_` is the side no other arm names");
