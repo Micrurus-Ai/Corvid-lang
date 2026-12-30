@@ -53,6 +53,18 @@ action add_scored(name: String, points: Int) -> Result<String, List<Refused>> re
 action order(sku: String) -> Result<String, Refused> requires anyone:
     return Order.sku.check(sku.trim())
 
+type NewOrder:
+    sku: String shown as "Stock code" where not_blank
+    @json(key: "cf-turnstile-response")
+    answer: String shown as "Are you a person?" where not_blank
+
+type Answered:
+    answer: String where len_between(4, 40)
+
+action order_as_a_person(new: NewOrder) -> Result<String, Refused> requires anyone:
+    Answered.answer.check(new.answer)?
+    return Order.sku.check(new.sku.trim())
+
 action count_people() -> Int requires anyone:
     return Person.all().count()
 
@@ -137,6 +149,12 @@ fn calls() -> Vec<(&'static str, &'static str, String, bool, u16)> {
         // A rule of the program's own, with its author's words.
         ("order", JSON, json!({"sku": "sku 1"}).to_string(), false, 400),
         ("order", JSON, json!({"sku": " SKU-123456 "}).to_string(), false, 200),
+        // The rule asked is another type's: the entry names the field the
+        // person filled in, by its label and its JSON key.
+        ("order_as_a_person", JSON, json!({"sku": "sku 1", "cf-turnstile-response": "a token"}).to_string(), false, 400),
+        ("order_as_a_person", FORM, "sku=sku+1&cf-turnstile-response=a+token".into(), true, 400),
+        ("order_as_a_person", JSON, json!({"sku": "SKU-123456", "cf-turnstile-response": "abc"}).to_string(), false, 400),
+        ("order_as_a_person", FORM, "sku=SKU-123456&cf-turnstile-response=abc".into(), true, 400),
         // Nobody asked: the program's fault, and nothing stored.
         ("add_unchecked", JSON, json!({"name": " a "}).to_string(), false, 500),
         // One row was stored, by the first call.
@@ -215,4 +233,23 @@ fn a_route_that_returns_a_refusal_answers_alike_on_both_servers() {
         assert_eq!(post(built.1, name), from_serve, "the built server answers {name:?} as `corvid serve` does");
     }
     assert_eq!(post(served.1, " a ").0, 400);
+}
+
+/// A refusal of a rule the program asked says the label the person read on
+/// the form, whichever type's rule it was, and the key a client sent.
+#[test]
+fn a_returned_refusal_names_the_field_the_person_filled_in() {
+    let served = served();
+    let entry = |sku: &str, answer: &str| {
+        let body = json!({ "sku": sku, "cf-turnstile-response": answer }).to_string();
+        ask(served.1, "order_as_a_person", JSON, &body, false).1["refused"][0].clone()
+    };
+    let stock = entry("sku 1", "a token");
+    assert_eq!((&stock["path"], &stock["label"]), (&json!("sku"), &json!("Stock code")), "{stock}");
+    let person = entry("SKU-123456", "abc");
+    assert_eq!((&person["path"], &person["label"]), (&json!("[\"cf-turnstile-response\"]"), &json!("Are you a person?")), "{person}");
+
+    // On the page, the list at the top says the label the control has.
+    let page = ask(served.1, "order_as_a_person", FORM, "sku=sku+1&cf-turnstile-response=a+token", true).1.to_string();
+    assert!(page.contains("Stock code: Use the format SKU-123456"), "{page}");
 }

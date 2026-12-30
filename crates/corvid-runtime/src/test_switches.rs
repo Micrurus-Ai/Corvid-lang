@@ -275,7 +275,7 @@ impl Honoured {
     pub fn say_line_once(&self) {
         static SAID: std::sync::Once = std::sync::Once::new();
         if let Some(line) = self.line() {
-            SAID.call_once(|| eprintln!("{line}"));
+            SAID.call_once(|| say!("{line}"));
         }
     }
 }
@@ -371,11 +371,11 @@ pub fn fixed_numbers(list: &str) -> Vec<(String, i64)> {
             continue;
         }
         let Some((name, value)) = pair.split_once(':') else {
-            eprintln!("corvid: malformed {TOOL_NUMBERS} entry `{pair}` (expected `name:value`); skipping");
+            say!("corvid: malformed {TOOL_NUMBERS} entry `{pair}` (expected `name:value`); skipping");
             continue;
         };
         let Ok(number) = value.trim().parse::<i64>() else {
-            eprintln!("corvid: {TOOL_NUMBERS} value `{value}` for `{name}` isn't a valid i64; skipping");
+            say!("corvid: {TOOL_NUMBERS} value `{value}` for `{name}` isn't a valid i64; skipping");
             continue;
         };
         numbers.push((name.trim().to_string(), number));

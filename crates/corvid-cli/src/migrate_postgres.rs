@@ -38,12 +38,10 @@ pub(crate) fn connect(url: &str, engine: TableEngine) -> Result<Client> {
     }
 }
 
-/// What a person reads when the database cannot be reached. The driver's
-/// error is made into text by the one function that does it, so an
-/// address in it never shows a password.
+/// What a person reads when the database cannot be reached, in the words a
+/// server says it in.
 fn connect_failed(error: postgres::Error, tls: bool) -> anyhow::Error {
-    let hint = if tls { "; the `database` block says `tls: required`, so the server's certificate must verify" } else { "" };
-    anyhow::anyhow!("cannot connect to the Postgres database: {}{hint}", corvid_runtime::library_error::message(&error))
+    anyhow::anyhow!(corvid_runtime::tables::connect_failure(&error, tls))
 }
 
 /// `corvid migrate status` and `up` against a Postgres database. Once

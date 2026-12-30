@@ -18,6 +18,12 @@ pub(super) fn serve_when_asked() {
         return;
     }
     super::state::not_a_run_from_now();
+    // The server relays this runner's error stream line by line. A key of
+    // several lines is recognised only whole, so it is replaced here.
+    #[cfg(feature = "python")]
+    if let Err(error) = crate::python_plugin::error_stream_to_log() {
+        super::route_runner_exports::stop(format!("corvid: {error}"));
+    }
     // A first host makes the token; a restarted one is given the first
     // one's, and listens where the first one did, so route runners already
     // running reach it.

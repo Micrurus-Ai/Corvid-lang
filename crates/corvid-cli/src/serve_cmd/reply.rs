@@ -52,7 +52,7 @@ pub(super) fn capture_pending_invocation_if_queued(
         _ => return drop_record(),
     };
     let Some(agent) = state.ir.agents.iter().find(|candidate| candidate.name == agent) else {
-        eprintln!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
+        say!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
         return drop_record();
     };
     // Startup refuses an entry point whose request could not be stored, so
@@ -65,7 +65,7 @@ pub(super) fn capture_pending_invocation_if_queued(
         return drop_record();
     }
     if let Err(error) = state.held_requests.hold(&approval_id, agent, args, record_key.as_deref()) {
-        eprintln!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
+        say!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
         drop_record();
     }
 }
@@ -76,6 +76,8 @@ pub(super) fn capture_pending_invocation_if_queued(
 pub(super) struct ReplyEncoding {
     pub(super) ty: Type,
     pub(super) types: Arc<Vec<IrType>>,
+    /// What a returned `Err` of the handler is answered with.
+    pub(super) returned_error: Option<corvid_runtime::action_status::ReturnedErrorStatus>,
 }
 
 impl ReplyEncoding {
@@ -95,6 +97,7 @@ pub(super) fn approved_answer(state: &ServeState, agent: &str, status: &str, det
 }
 
 pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
+    use corvid_runtime::action_status::{cases_in, of_returned_error};
     let ty = state
         .ir
         .agents
@@ -102,7 +105,8 @@ pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
         .find(|candidate| candidate.name == agent)
         .map(|candidate| candidate.return_ty.clone())
         .unwrap_or(Type::Unknown);
-    ReplyEncoding { ty, types: state.declared_types.clone() }
+    let returned_error = of_returned_error(&ty, &cases_in(&state.declared_types)).map(|answered| answered.of_request_to(&state.ir, agent));
+    ReplyEncoding { ty, types: state.declared_types.clone(), returned_error }
 }
 
 /// Turn the handler's result into the declared HTTP response, or
@@ -143,7 +147,7 @@ pub(super) fn finish(
             // is not put back to the default: the page is not sent.
             let asked = corvid_runtime::page_part::PageRequest { route: &route, fetched_by_a_script };
             if let Err(why) = browser_asset::with_the_look_it_declares(&mut document, page_language, asked) {
-                eprintln!("corvid serve: {route}: {why}");
+                say!("corvid serve: {route}: {why}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
             }
             // The page's status, by the rule both servers share: a page
@@ -153,7 +157,7 @@ pub(super) fn finish(
             let answer = match corvid_runtime::page_answer::page_answer(page_status, &document) {
                 Ok(answer) => answer,
                 Err(why) => {
-                    eprintln!("corvid serve: {route}: {why}");
+                    say!("corvid serve: {route}: {why}");
                     return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
                 }
             };
@@ -189,14 +193,8 @@ pub(super) fn finish(
             // rule every server answers from; the body is the value it
             // returned.
             Ok(body) => {
-                let answered = returned_an_error(&value)
-                    .then(|| {
-                        use corvid_runtime::action_status::{cases_in, of_returned_error};
-                        of_returned_error(&reply.ty, &cases_in(&reply.types))
-                    })
-                    .flatten();
+                let answered = reply.returned_error.as_ref().filter(|_| returned_an_error(&value));
                 let status = answered
-                    .as_ref()
                     // The case's own status when it names one, read from the
                     // answer as a built server reads it.
                     .and_then(|answered| answered.for_answer(&body))

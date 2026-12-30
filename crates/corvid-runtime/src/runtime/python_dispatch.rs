@@ -88,6 +88,7 @@ impl Runtime {
         {
             let policy = crate::PythonSandboxProfile::new(spec.effects.iter().cloned());
             let returns = spec.returns;
+            let exact = spec.exact_places(args).map_err(|why| RuntimeError::ToolFailed { tool: name.into(), message: why })?;
             let args = args.to_vec();
             let called = tokio::task::spawn_blocking(move || {
                 crate::PythonRuntime::new().call(
@@ -95,6 +96,7 @@ impl Runtime {
                     spec.file.as_ref().map(|file| file.path.as_path()),
                     &spec.member,
                     &args,
+                    &exact,
                     &policy,
                     true,
                 )
@@ -146,6 +148,7 @@ mod tests {
             file: None,
             effects: Vec::new(),
             returns: PythonReturns::Value,
+            exact: Vec::new(),
         };
         [(spec.tool_name(), spec)].into()
     }

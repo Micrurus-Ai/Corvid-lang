@@ -35,7 +35,7 @@ impl<T> AttestationStore<T> {
         }
         let leaked = self.handles.len();
         if leaked > 0 {
-            eprintln!(
+            say!(
                 "warning: {} shut down with {leaked} unreleased handle(s)",
                 self.label
             );

@@ -76,7 +76,7 @@ pub enum TypeWarningKind {
     /// stops the program when it has too many. A warning, not an error,
     /// because a program that stores only what it rounded is correct where
     /// the compiler cannot see it.
-    AmountNotBoundedForCurrency { amount: Option<String>, currency: String, digits: Option<u8> },
+    AmountNotBoundedForCurrency { amount: Option<String>, currency: String, digits: Option<u8>, allowed: Option<u8> },
     /// `Float` arithmetic that stops the run every time it is reached:
     /// written entirely as constants with no finite answer (`1.0 / 0.0`,
     /// `1e308 * 10.0`), or divided by a written zero. A warning, not an
@@ -232,15 +232,19 @@ impl TypeWarningKind {
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
-            Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
+            Self::AmountNotBoundedForCurrency { amount, currency, digits, allowed } => {
                 let amount = amount.as_ref().map_or_else(|| "this amount".to_string(), |amount| format!("`{amount}`"));
                 let shows = match digits {
                     Some(digits) => format!("{currency} shows ({})", crate::checker::digits_in_words(*digits)),
                     None => format!("`{currency}` shows"),
                 };
-                format!(
-                    "nothing bounds how many digits after the point {amount} has, and `format_currency` stops the program when an amount has more than {shows}"
-                )
+                // The source bounds it, at more than the currency shows, or
+                // nothing does.
+                let has = match allowed {
+                    Some(allowed) => format!("{amount} can have up to {} after the point", crate::checker::digits_in_words(*allowed)),
+                    None => format!("nothing bounds how many digits after the point {amount} has"),
+                };
+                format!("{has}, and `format_currency` stops the program when an amount has more than {shows}")
             }
             Self::FloatArithmeticAlwaysStops { reason } => {
                 format!("this arithmetic stops the run every time it is reached: {reason}")
@@ -309,7 +313,7 @@ impl TypeWarningKind {
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),
-            Self::AmountNotBoundedForCurrency { amount, currency, digits } => {
+            Self::AmountNotBoundedForCurrency { amount, currency, digits, .. } => {
                 let amount = amount.clone().unwrap_or_else(|| "(...)".to_string());
                 Some(match digits {
                     Some(digits) => format!(
