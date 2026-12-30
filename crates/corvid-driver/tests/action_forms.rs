@@ -310,3 +310,21 @@ agent page() -> String:
     assert!(html.contains(r#"<input required type="number" step="any" data-corvid-unreadable="Write a number." name="grams" value="2.0">"#), "{html}");
     assert!(html.contains(r#"<input type="hidden" name="grams" value="0.5">"#), "{html}");
 }
+
+/// A form sends a field under its JSON key, so the key cannot be a name a
+/// form keeps for itself either: for an action's one input record, and for
+/// a route's form record. The same record read as JSON is not refused.
+#[test]
+fn no_field_of_a_form_can_be_sent_under_a_name_the_form_keeps() {
+    let record = "type Tagged:\n    @json(key: \"corvid_csrf\")\n    token: String\n\n";
+    let found = errors(&format!("{record}action tag(t: Tagged) -> String requires anyone:\n    return t.token\n"));
+    assert!(found.iter().any(|e| e.contains("has an input named `corvid_csrf`, the field a form for an action carries its CSRF token in")), "{found:#?}");
+    let route = |body: &str| format!("{record}traces: none\n\nserver api:\n    route POST \"/save\" {body} Tagged -> html:\n        return \"saved\"\n");
+    let found = errors(&route("form"));
+    assert!(
+        found.iter().any(|e| e.contains("field `token` has the JSON key `corvid_csrf`, which is reserved: a form carries its CSRF token under that name; give the field another key")),
+        "{found:#?}"
+    );
+    let json = errors(&route("body"));
+    assert!(json.is_empty(), "a record read as JSON is not a form: {json:#?}");
+}

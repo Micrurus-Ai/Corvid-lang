@@ -261,16 +261,26 @@ impl<'a> Checker<'a> {
 
     /// A route's form record may not have a field named like a hidden
     /// field a form to that route carries for the server (its CSRF token,
-    /// its own number): the two would arrive under one name. An action's
+    /// its own number), nor one sent as such a name, its JSON key: the two
+    /// would arrive under one name. An action's
     /// input is held to the same rule by `check_action_reserved_names`.
     pub(super) fn check_route_form_reserved_name(&mut self, ty: &Type, span: Span) {
         use crate::action_input::form_own_field;
-        let taken: Vec<(String, &str)> = self
+        let taken: Vec<String> = self
             .record_decl(ty)
-            .map(|record| record.fields.iter().filter_map(|field| Some((field.name.name.clone(), form_own_field(&field.name.name)?))).collect())
-            .unwrap_or_default();
-        for (name, carries) in taken {
-            self.form_error(span, format!("field `{name}` is reserved: a form carries {carries} under that name; rename the field"));
+            .into_iter()
+            .flat_map(|record| record.fields.iter().map(|field| (field, corvid_ast::json_key(&field.name.name, field.json_key.as_deref(), record.json_case))))
+            .filter_map(|(field, key)| {
+                let name = &field.name.name;
+                match (form_own_field(name), form_own_field(&key)) {
+                    (Some(carries), _) => Some(format!("field `{name}` is reserved: a form carries {carries} under that name; rename the field")),
+                    (None, Some(carries)) => Some(format!("field `{name}` has the JSON key `{key}`, which is reserved: a form carries {carries} under that name; give the field another key")),
+                    (None, None) => None,
+                }
+            })
+            .collect();
+        for problem in taken {
+            self.form_error(span, problem);
         }
     }
 

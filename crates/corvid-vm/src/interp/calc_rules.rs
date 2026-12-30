@@ -321,7 +321,7 @@ fn hold_one(held: Result<(), InterpError>, field: &IrField, path: &str, refused:
     match held {
         Ok(()) => Ok(()),
         Err(error) if matches!(error.kind, InterpErrorKind::RuleRefused { .. }) => {
-            refused.push(RuleRefusal { path: path.to_string(), error, label: field.label.clone() });
+            refused.push(RuleRefusal { path: path.to_string(), error, label: Some(field.shown_label()) });
             Ok(())
         }
         Err(error) => Err(error),

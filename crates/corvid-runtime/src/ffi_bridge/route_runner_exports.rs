@@ -1172,8 +1172,8 @@ pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>
 
 /// The refusal of `field` of request text `sent`, refused for `why`, as
 /// `corvid serve` writes it: the first text sent under its name, and the
-/// type it holds. `shown_as` is the field's `shown as`, which its entry's
-/// label says; `None` names it from its name.
+/// type it holds. `shown_as` is what a page calls the field, which its
+/// entry's label says; `None` makes it from `field`.
 pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, why: Why, rule: &str, shown_as: Option<&str>) -> Refused {
     let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
     Refused::text_refused(sent, field, why, raw, rule, shown_as)
@@ -1219,13 +1219,19 @@ pub(super) unsafe fn text_record(
     let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
     let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
     let types_by_id = read_plan.types_by_id();
+    // A form and a query are read by each field's JSON key, by the rule
+    // `corvid serve` reads them by. The plan holds the keys and reads the
+    // record by them.
+    let given = &*corvid_public_json::request_names::under_their_keys(given, &declared);
+    let called = |name: &str| declared.iter().find(|field| field.name == name).map_or(name, |field| field.key()).to_string();
+    let fields: Vec<QueryField> = fields.iter().map(|field| QueryField { name: called(&field.name), shape: field.shape }).collect();
     let mut record = serde_json::Map::new();
     let mut refused: Vec<Refused> = Vec::new();
-    for field in fields {
+    for field in &fields {
         if refused.len() >= corvid_public_json::MOST_REFUSED {
             break;
         }
-        let declared = declared.iter().find(|declared| declared.name == field.name);
+        let declared = declared.iter().find(|declared| declared.key() == field.name);
         // Named as the JSON decoder names it, as `corvid serve` does: a
         // choice by its declared name, an `Option<Int>` as the `Int` read.
         let type_name = declared.map(|declared| corvid_public_json::text_type_name(&declared.ty, &types_by_id)).unwrap_or_default();
@@ -1244,7 +1250,7 @@ pub(super) unsafe fn text_record(
             Ok(value) => value,
             Err(why) => {
                 let why = why.in_a_place_held_to(declared.and_then(|declared| declared.refinement.as_ref()));
-                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.and_then(|declared| declared.label.as_deref())));
+                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.map(|declared| declared.shown_label()).as_deref()));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
                 continue;
@@ -1254,7 +1260,7 @@ pub(super) unsafe fn text_record(
         // reading calls, so the next field is read too. A value left to a
         // calc rule is listed, in its public JSON form, for when another
         // field is refused.
-        if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &field.name, declared, &value)) {
+        if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &corvid_public_json::request_names::path_in_request_text(&field.name), declared, &value)) {
             // The one text sent, or none for a list, which the rule
             // measures as a whole.
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
@@ -1265,7 +1271,7 @@ pub(super) unsafe fn text_record(
         record.insert(field.name.clone(), value);
     }
     // `detail` is made from the list, and names the first refused field
-    // by its name whether or not it has a `shown as`.
+    // as it is sent, whether or not it has a `shown as`.
     if let Some(input) = RefusedInput::new(kind, refused) {
         return Err(input);
     }
