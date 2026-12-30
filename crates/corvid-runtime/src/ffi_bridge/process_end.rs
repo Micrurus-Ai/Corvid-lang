@@ -11,6 +11,59 @@
 //! directory on Windows alone, for that reason. Every early end in native
 //! code goes through [`end_process`], so the end is the same everywhere;
 //! a test holds that no other way is used.
+//!
+//! The end is one thread's. `exit` runs the runtime's shutdown while the
+//! program's other threads go on, and a thread blocked on the runtime (a
+//! model call, a table write) then finds it gone. A panic there unwinds
+//! into the compiled program's frames, which have no unwind tables, and
+//! the process aborts with a signal before the end's own status: a built
+//! server answered a request stopped at its time limit 500, not 504. So
+//! once one thread ends the process, every other thread that would end
+//! it, or whose wait fails as the runtime goes, holds and lets that end
+//! finish ([`hold_if_ended_elsewhere`]), and says nothing while it holds.
+
+use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by the thread that ends the process.
+static ENDING: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// Whether this thread is the one ending the process.
+    static ENDS_HERE: Cell<bool> = const { Cell::new(false) };
+    /// A test's stand-in for another thread ending the process.
+    #[cfg(test)]
+    static ENDED_ELSEWHERE_FOR_A_TEST: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether another thread is ending the process, or a request's stop at
+/// its limit has begun on another thread and will end it.
+pub(super) fn ended_elsewhere() -> bool {
+    #[cfg(test)]
+    if ENDED_ELSEWHERE_FOR_A_TEST.with(Cell::get) {
+        return true;
+    }
+    (ENDING.load(Ordering::Acquire) && !ENDS_HERE.with(Cell::get)) || super::request_deadline::stopped_elsewhere()
+}
+
+/// Hold this thread, saying nothing, while another ends the process.
+pub(super) fn hold_if_ended_elsewhere() {
+    if ended_elsewhere() {
+        hold()
+    }
+}
+
+fn hold() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+/// A test's stand-in for another thread ending the process, on this thread.
+#[cfg(test)]
+pub(super) fn pretend_ended_elsewhere() {
+    ENDED_ELSEWHERE_FOR_A_TEST.with(|ended| ended.set(true));
+}
 
 extern "C" {
     #[link_name = "exit"]
@@ -21,6 +74,21 @@ extern "C" {
 /// `atexit` has run, on every platform.
 pub fn end_process(status: i32) -> ! {
     use std::io::Write;
+    // One thread ends the process; another that would holds, so the first
+    // one's status is the process's.
+    hold_if_ended_elsewhere();
+    if ENDING.swap(true, Ordering::AcqRel) && !ENDS_HERE.with(Cell::get) {
+        hold()
+    }
+    ENDS_HERE.with(|here| here.set(true));
+    // A thread that panics as the runtime goes says nothing: the end's own
+    // line says what happened.
+    let said = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !ended_elsewhere() {
+            said(info)
+        }
+    }));
     // What Rust buffers is written before the C library ends the process.
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
@@ -50,4 +118,41 @@ mod tests {
         }
         assert!(found.is_empty(), "end the process with `super::process_end::end_process`, which runs the runtime's shutdown on Windows too: {found:?}");
     }
+
+    /// A thread blocked on the runtime when another thread ends the process
+    /// finds the runtime gone. It holds, saying nothing, and never unwinds:
+    /// in a built program that unwinding reaches frames with no unwind
+    /// tables, and the process aborts with a signal before the end's own
+    /// status (a request stopped at its time limit was answered 500).
+    #[test]
+    fn a_wait_whose_runtime_goes_while_another_thread_ends_the_process_holds() {
+        let (gone_tx, gone_rx) = std::sync::mpsc::channel();
+        let waiter = std::thread::spawn(move || {
+            super::pretend_ended_elsewhere();
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+            let handle = runtime.handle().clone();
+            // The runtime goes, as `exit`'s shutdown takes it.
+            drop(runtime);
+            gone_tx.send(()).unwrap();
+            super::super::waiting::wait(&handle, async { tokio::time::sleep(std::time::Duration::from_secs(60)).await });
+        });
+        gone_rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(!waiter.is_finished(), "the wait held its thread, and did not unwind");
+    }
+
+    /// Without another thread ending the process, the failed wait's panic
+    /// comes back to its caller as before.
+    #[test]
+    fn a_wait_whose_runtime_goes_otherwise_panics_as_before() {
+        let waited = std::thread::spawn(|| {
+            let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+            let handle = runtime.handle().clone();
+            drop(runtime);
+            super::super::waiting::wait(&handle, async { tokio::time::sleep(std::time::Duration::from_secs(60)).await });
+        })
+        .join();
+        assert!(waited.is_err(), "the wait's panic came back to its caller");
+    }
+
 }

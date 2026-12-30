@@ -22,3 +22,7 @@ A server without `timeout:` is warned about (W0704) and behaves as before: `corv
 
 - An `atomic` block on Postgres whose request was dropped while it waited (its caller left) could hand its connection to the next request with the transaction still open. The connection is now closed, which rolls the block back.
 - Under `corvid serve`, the run of a streamed answer was sent to the collector `export:` names as the stream started, without its end. It is sent when the stream ends.
+
+## A built program that is ended by another thread ends with that thread's status
+
+When a thread other than the program's own ended a built program while the program waited on a call, the program's thread found the runtime gone. Its failure could abort the process with a signal before the end's own status: a built server answered a request stopped at its time limit `500` where it should have answered `504`. Now the waiting thread holds, says nothing, and the process ends with the status of the thread that ended it. Besides the time limit, this covers a job runner whose worker went away and a live listener whose database line failed. A `parallel:` block or a fan-out runs its arms on the program's one thread, so a stop in one arm never met this.

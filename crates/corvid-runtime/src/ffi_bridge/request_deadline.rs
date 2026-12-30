@@ -96,10 +96,8 @@ fn stop_late(seconds: u64) -> ! {
     let stop = crate::public_failure_text::TypedStop::RequestLate { seconds };
     let sentence = stop.detail();
     crate::native_trace::run_failed(&sentence);
-    // The process ends now: a thread still waiting on a call finds its
-    // runtime shut down and panics, which says nothing the stop's own line
-    // does not, so the log keeps only that line.
-    std::panic::set_hook(Box::new(|_| {}));
+    // The process ends now: a thread still waiting on a call holds and
+    // says nothing (`process_end`), so the log keeps only the stop's line.
     super::outage::stop_program(&format!("corvid: {sentence}"), Some(stop))
 }
 
@@ -179,6 +177,16 @@ pub(super) fn whole<T>(commit: impl FnOnce() -> T) -> T {
         WAKE.notify_all();
     }
     done
+}
+
+/// Whether a stop at the limit has begun on another thread: it will end
+/// the process, and this thread must not end it first.
+pub(super) fn stopped_elsewhere() -> bool {
+    if STOPPING.with(Cell::get) {
+        return false;
+    }
+    let clock = CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    clock.as_ref().is_some_and(|running| running.phase == Phase::Late)
 }
 
 /// Hold this thread while the stop that came first ends the process.
