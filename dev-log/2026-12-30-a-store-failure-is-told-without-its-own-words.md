@@ -22,3 +22,11 @@ When a grant is revoked and the calls waiting under it cannot be ended, the answ
 ## Left as it is
 
 `POST /__delegations` answers `400` when the store fails, where the other two answer `500`. Changing a status is a change of meaning, so it is filed and not changed here.
+
+## Tested
+
+On Linux: one program under `corvid serve` and as a built server, with a table of each store replaced by one the server does not know. The test compares all four answers with the fixed sentences and finds each cause in the log. On the code before the change both servers failed it, each answering the database's text. The tests of grants and of retried calls on both servers pass, and the workspace compiles.
+
+## Not tested
+
+Windows and macOS here; CI runs them. A grant revoked while the calls waiting under it cannot be ended: that sentence was not seen from a running server.
