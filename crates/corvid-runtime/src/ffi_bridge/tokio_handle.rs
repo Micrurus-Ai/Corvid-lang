@@ -125,7 +125,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -371,7 +371,7 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -419,17 +419,22 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
 /// The collector, when the block exports, is reached trusting `trust`.
 pub(super) fn build_tracer_from_env_or_default(trust: &crate::http_trust::HttpTrust) -> Result<Tracer, String> {
     let recording = Recording::from_environment().map_err(|reason| format!("corvid: {reason}"))?;
-    if recording != Recording::AsUsual {
-        // The run's id is the one its file is named for, when the caller
-        // gave it (`corvid run`); otherwise a fresh one.
-        let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
-        // Off or in the named file, so the usual folder is never used.
-        return Ok(recording.tracer(std::path::Path::new(""), run_id));
-    }
     let declared = REGISTERED_TRACES.get().map(|text| {
         serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
             .unwrap_or_else(|reason| panic!("internal compiler error: the embedded `traces:` declaration does not read: {reason}"))
     });
+    if recording != Recording::AsUsual {
+        // The declared folder is not recorded in, and what it holds past
+        // `keep:` still goes.
+        if let Err(reason) = crate::trace_directory::clear_declared(declared.as_ref()) {
+            say!("corvid: traces past the declared `keep:` could not be deleted: {reason}");
+        }
+        // The run's id is the one its file is named for, when the caller
+        // gave it (`corvid run`); otherwise a fresh one.
+        let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
+        // Off or in the named file, so nothing is written in a folder.
+        return Ok(recording.tracer(std::path::Path::new(""), run_id));
+    }
     // A block that exports names its collector; one that is not set stops
     // the program now, as it stops `corvid serve` (lineage L4).
     if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), export_auth, .. }) = &declared {

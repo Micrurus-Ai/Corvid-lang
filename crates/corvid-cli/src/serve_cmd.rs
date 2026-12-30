@@ -657,8 +657,8 @@ pub(crate) fn cmd_serve(
             return Ok(1);
         }
     };
-    if let Some(traces) = &request_traces {
-        traces.clone().spawn_sweeper();
+    if let Err(problem) = request_traces::sweep_while_serving(request_traces.as_deref(), &source) {
+        eprintln!("corvid serve: traces past the declared `keep:` could not be deleted: {problem}");
     }
     // A request held for approval is stored beside the approval queue, so an
     // approval decided after a restart still runs what it approved (durable
