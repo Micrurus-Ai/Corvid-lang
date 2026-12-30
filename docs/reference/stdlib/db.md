@@ -130,6 +130,12 @@ db_param_bool(true)         # value_kind = "Bool",   bool_value   = true
 db_param_null()             # value_kind = "Null",   all fields zeroed
 ```
 
+A `value_kind` that is none of the five is refused: the call is the `Err` that names
+the parameter and the kinds, and nothing is sent to the database.
+
+`db_param(name, value_kind, redacted)` describes a parameter and holds no value, so do
+not bind with it: a `"String"` made that way is the empty text.
+
 The runtime reads only the field matching `value_kind` and
 threads it through `rusqlite::params_from_iter` as a typed
 `DbValue`. There is no path that interpolates `string_value`

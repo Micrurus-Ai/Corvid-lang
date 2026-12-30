@@ -112,6 +112,9 @@ fn a_library_called_from_a_small_thread_writes_as_the_interpreter_does() {
     let built = corvid(dir.path(), &["build", "src/main.cor", "--target=cdylib"]);
     assert!(built.status.success(), "{}", text(&built));
     let library = dir.path().join("target").join("release").join(shared_library_name("main"));
+    // A library checks its tables at its first call, reading `migrations/`
+    // from its host's working directory: this host works in the project.
+    std::env::set_current_dir(dir.path()).expect("enter the project");
 
     let answer = std::thread::Builder::new()
         .stack_size(SMALL_STACK_KB * 1024)

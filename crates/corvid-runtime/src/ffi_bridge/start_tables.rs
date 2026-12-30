@@ -60,6 +60,56 @@ pub unsafe extern "C" fn corvid_entry_check_tables(tables: CorvidString) -> i64 
     0
 }
 
+/// What a library carries to ask about, kept by its declarations
+/// ([`corvid_library_start_tables`]).
+static LIBRARY_TABLES: std::sync::OnceLock<EntryTables> = std::sync::OnceLock::new();
+/// Set once a library's tables have been found ready; never asked again.
+static LIBRARY_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A library keeps the tables it declares and what its migrations must
+/// hold, for the check its calls make until they are ready. The first
+/// keeping counts. Returns 0.
+///
+/// # Safety
+/// `tables` must be a live Corvid string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_library_start_tables(tables: CorvidString) -> i64 {
+    match serde_json::from_str::<EntryTables>(unsafe { tables.as_str() }) {
+        Ok(tables) => {
+            let _ = LIBRARY_TABLES.set(tables);
+        }
+        Err(error) => {
+            say!("corvid: internal compiler error: the library's table list does not read: {error}");
+            super::process_end::end_process(1)
+        }
+    }
+    0
+}
+
+/// The refusal a library's call returns while one of its tables is not in
+/// its database as declared, under the library's file's name; `None` once
+/// they are, and for a library that declares none. Asked after its runtime
+/// has started, on each call until the answer is `None`.
+pub(super) fn library_refusal() -> Option<String> {
+    use std::sync::atomic::Ordering;
+    if LIBRARY_READY.load(Ordering::Acquire) {
+        return None;
+    }
+    let Some(tables) = LIBRARY_TABLES.get() else {
+        return None;
+    };
+    let name = crate::catalog_c_api::current_library_path()
+        .ok()
+        .and_then(|path| path.file_stem().map(|stem| stem.to_string_lossy().into_owned()))
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "this library".to_string());
+    let refused = refusal(&tables.checked_tables, &tables.declared_schemas, &name);
+    if refused.is_none() {
+        LIBRARY_READY.store(true, Ordering::Release);
+    }
+    refused
+}
+
 /// Ask about `tables`: each database that could not be asked is named on
 /// stderr, and the refusal naming `program` is returned when a table is
 /// missing or behind its declaration, or when `declared` needs a change no

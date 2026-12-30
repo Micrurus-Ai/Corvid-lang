@@ -1046,9 +1046,17 @@ start, and refuses in the same words under the name it was started as:
 
 It exits 1, as `corvid run` does for this refusal.
 
-Not yet: a library built with `--target=cdylib` makes no check when it is
-loaded. A call that reaches a missing table or an absent column returns
-`RuntimeError` to its host, with the same words and the migrate commands.
+A library built with `--target=cdylib` or `--target=staticlib` makes the
+same check at its first call, since a library has no start of its own. A
+refusal is the call's failure: the call returns `RuntimeError` with the
+refusal's words, under the name of the library's file, and the agent does
+not run. Each call asks again until the tables are ready, so the host can
+migrate and call again without reloading the library. It reads
+`migrations/` from the host's working directory:
+
+```text
+`libbooks` did not start: table `Book` of database `library` does not exist yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
 
 For a SQLite program, `migrate status`, `migrate up`, `serve`, `run` and
 `act` also compare the declarations with the result of replaying the migration

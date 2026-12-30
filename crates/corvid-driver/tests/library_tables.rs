@@ -1,9 +1,9 @@
 //! A compiled library reads and writes a table's rows as the interpreter
 //! does. The same calls run on the interpreter and through the library's C
 //! interface (`corvid_call_agent`), each on its own database made by the
-//! same migration, and the answers are compared. A call whose table is
-//! missing returns to the host as the call's status, with the
-//! interpreter's words, and the host keeps running.
+//! same migration, and the answers are compared. A library whose table is
+//! missing refuses its call before the agent runs
+//! (`a_library_checks_its_tables_at_its_first_call.rs`).
 
 use corvid_runtime::catalog::{CorvidApprovalRequired, CorvidCallStatus};
 use std::ffi::{c_char, CStr, CString};
@@ -117,9 +117,11 @@ async fn a_library_reads_and_writes_rows_as_the_interpreter_does() {
     let interpreted = interpreted(true, CALLS).await;
     let database = TestDatabase::sqlite();
     let source = program(&database.settings());
-    database.create_tables(&source).await;
-    let (_dir, path) = write(&source);
+    let (dir, path) = write(&source);
+    database.migrate_tables_in(&source, dir.path()).await;
     let library = build_library(&path);
+    // The library reads `migrations/` from its host's working directory.
+    std::env::set_current_dir(dir.path()).expect("enter the project");
     let mut called = Vec::new();
     unsafe {
         let lib = libloading::Library::new(&library).expect("load the library");
@@ -137,35 +139,4 @@ async fn a_library_reads_and_writes_rows_as_the_interpreter_does() {
         ["\"note 1 milk\"", "\"note 2 bread\"", "\"already note 1\"", "\"bread r1\"", "\"nothing\""].map(|answer| Ok(answer.to_string())),
         "the rows each call wrote are there for the next"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_library_whose_table_is_missing_returns_the_failure_to_its_host() {
-    let calls = &CALLS[..1];
-    let said = match interpreted(false, calls).await.remove(0) {
-        Err(said) => said,
-        Ok(answer) => panic!("a call that cannot reach its table fails: {answer}"),
-    };
-    assert!(said.contains("table `Note` does not exist in its database yet"), "{said}");
-    let database = TestDatabase::sqlite();
-    let source = program(&database.settings());
-    let (_dir, path) = write(&source);
-    let library = build_library(&path);
-    unsafe {
-        let lib = libloading::Library::new(&library).expect("load the library");
-        for _ in 0..2 {
-            let (status, text) = call(&lib, "remember", "[\"milk\"]");
-            assert_eq!(status, CorvidCallStatus::RuntimeError, "{text:?}");
-            let text = text.unwrap_or_default();
-            assert!(text.contains("table `Note` does not exist in its database yet; run `corvid migrate plan`"), "the interpreter's words: {text}");
-        }
-        database.create_tables(&source).await;
-        assert_eq!(
-            call(&lib, "remember", "[\"milk\"]"),
-            (CorvidCallStatus::Ok, Some("\"note 1 milk\"".to_string())),
-            "the host migrated the database and the call runs"
-        );
-        std::mem::forget(lib);
-    }
-    database.finish().await;
 }
