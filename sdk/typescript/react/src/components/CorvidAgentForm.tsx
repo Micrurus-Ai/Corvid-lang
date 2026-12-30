@@ -6,7 +6,7 @@
 // contract's shape. Build product UI with the hooks directly; reach for
 // these to stand something up fast.
 
-import { useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { CorvidError } from "@corvid-lang/client";
 import { useCorvidAgent } from "../useCorvidAgent.js";
 
@@ -41,6 +41,9 @@ export interface CorvidAgentFormProps<T> {
   className?: string;
 }
 
+/** An answer is wrapped, so a long one never makes the page wider. */
+const WRAPPED = { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
+
 /** What a field holds before a person touches it. */
 const untouched = (field: FieldSpec): string => (field.type === "checkbox" ? "false" : "");
 
@@ -54,11 +57,13 @@ function isJson(text: string): boolean {
 }
 
 /** The control of one field, which its label holds. */
-function Control({ field, value, set, unreadable }: {
+function Control({ field, value, set, unreadable, sentence }: {
   field: FieldSpec;
   value: string;
   set: (value: string) => void;
   unreadable: boolean;
+  /** The id of the sentence that says what is wrong with it. */
+  sentence: string;
 }): ReactNode {
   const { name, options, type = "text", required, step, placeholder } = field;
   if (options) {
@@ -75,7 +80,8 @@ function Control({ field, value, set, unreadable }: {
   if (type === "json") {
     return (
       <textarea name={name} required={required} placeholder={placeholder} value={value}
-        aria-invalid={unreadable || undefined} onChange={(e) => set(e.target.value)} />
+        aria-invalid={unreadable || undefined}
+        aria-describedby={unreadable ? sentence : undefined} onChange={(e) => set(e.target.value)} />
     );
   }
   return (
@@ -90,9 +96,12 @@ export function CorvidAgentForm<T>(props: CorvidAgentFormProps<T>): ReactNode {
   const [values, setValues] = useState<Record<string, string>>({});
   const [unreadable, setUnreadable] = useState<string[]>([]);
   const agent = useCorvidAgent(call);
+  const id = useId();
+  const form = useRef<HTMLFormElement>(null);
 
   return (
     <form
+      ref={form}
       className={className}
       onSubmit={(e) => {
         e.preventDefault();
@@ -100,19 +109,27 @@ export function CorvidAgentForm<T>(props: CorvidAgentFormProps<T>): ReactNode {
         const wrong = fields.filter((f) => f.type === "json" && filled[f.name] !== "" && !isJson(filled[f.name]));
         setUnreadable(wrong.map((f) => f.name));
         if (wrong.length === 0) void agent.run(filled).catch(() => {});
+        // The person is taken to the first box to correct.
+        else (form.current?.elements.namedItem(wrong[0].name) as HTMLElement | null)?.focus();
       }}
     >
       {fields.map((f) => (
-        <label key={f.name} style={{ display: "block", margin: "6px 0" }}>
-          <span style={{ display: "block", fontSize: 12, opacity: 0.7 }}>{f.label ?? f.name}</span>
-          <Control
-            field={f}
-            value={values[f.name] ?? untouched(f)}
-            set={(value) => setValues((v) => ({ ...v, [f.name]: value }))}
-            unreadable={unreadable.includes(f.name)}
-          />
-          {unreadable.includes(f.name) && <span role="alert">This is not JSON. Write a list as [1, 2] and text as "text".</span>}
-        </label>
+        <div key={f.name} style={{ margin: "6px 0" }}>
+          <label style={{ display: "block" }}>
+            <span style={{ display: "block", fontSize: 14 }}>{f.label ?? f.name}</span>
+            <Control
+              field={f}
+              value={values[f.name] ?? untouched(f)}
+              set={(value) => setValues((v) => ({ ...v, [f.name]: value }))}
+              unreadable={unreadable.includes(f.name)}
+              sentence={`${id}-${f.name}`}
+            />
+          </label>
+          {/* Beside the label and not in it, where it would be part of the field's name. */}
+          {unreadable.includes(f.name) && (
+            <span id={`${id}-${f.name}`} role="alert">This is not JSON. Write a list as [1, 2] and text as "text".</span>
+          )}
+        </div>
       ))}
       <button type="submit" disabled={agent.loading}>
         {agent.loading ? "…" : submitLabel}
@@ -121,13 +138,16 @@ export function CorvidAgentForm<T>(props: CorvidAgentFormProps<T>): ReactNode {
         (renderError ? (
           renderError(agent.error)
         ) : (
-          <pre className="corvid-error" role="alert">
+          <pre className="corvid-error" role="alert" style={WRAPPED}>
             {/* No status: the call failed here, so its body is no answer. */}
             {agent.error.status ? `${agent.error.status}: ${JSON.stringify(agent.error.body, null, 2)}` : agent.error.message}
           </pre>
         ))}
-      {agent.data != null &&
-        (renderResult ? renderResult(agent.data) : <pre>{JSON.stringify(agent.data, null, 2)}</pre>)}
+      {/* On the page, empty, before a result arrives, so its arrival is said. */}
+      <div role="status">
+        {agent.data != null &&
+          (renderResult ? renderResult(agent.data) : <pre style={WRAPPED}>{JSON.stringify(agent.data, null, 2)}</pre>)}
+      </div>
     </form>
   );
 }

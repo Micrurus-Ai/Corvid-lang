@@ -8,6 +8,10 @@ This page is the record the next release's notes copy. It is not a release's not
 
 An action that takes a file has a sentence in place of a form: the generated client cannot send a file to an action yet.
 
+**The React starter reaches your app.** A browser blocked every call it made, because the page and `corvid serve` were at two addresses. `npm run dev` now passes the calls on to `corvid serve`, at `http://localhost:8080` unless `VITE_CORVID_BACKEND` names another address. In a starter you already have, copy `vite.config.ts` and `src/client.ts` from a new one.
+
+**The starter can be used with a keyboard and a screen reader.** Each button is named for its action, a result is announced, and focus is drawn.
+
 ## Changed
 
 **`CorvidAgentForm`** gives `""` for a box nobody touched, where it gave nothing. Its fields can also be `checkbox` or `json`, have `options`, and be `required`.
