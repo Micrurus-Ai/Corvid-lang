@@ -610,6 +610,20 @@ impl RequestLimit {
         limits.all(|other| other == first).then_some(first)
     }
 
+    /// The longest of `limits` that one request may run under when it
+    /// could be any of them: no limit before any number of seconds, and
+    /// [`RequestLimit::Undeclared`] only when none of them is declared. A
+    /// request the server cannot tie to one route (a person's approval,
+    /// which resumes whichever request it decides) is never cut shorter
+    /// than the route it resumes declared.
+    pub fn longest(limits: impl IntoIterator<Item = Self>) -> Self {
+        limits.into_iter().fold(Self::Undeclared, |longest, limit| match (longest, limit) {
+            (Self::NoLimit, _) | (_, Self::NoLimit) => Self::NoLimit,
+            (Self::Seconds(a), Self::Seconds(b)) => Self::Seconds(a.max(b)),
+            (Self::Undeclared, other) | (other, Self::Undeclared) => other,
+        })
+    }
+
     /// The seconds of a declared limit; `None` for no limit or none said.
     pub fn seconds(self) -> Option<u64> {
         match self {
