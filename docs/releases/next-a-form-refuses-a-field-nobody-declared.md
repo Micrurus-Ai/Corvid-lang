@@ -20,4 +20,13 @@ It is listed after any other refused field, so the first thing said is one the f
 
 **What to do.** Forms made by `form_for` and `button_for` need nothing. For a form you wrote by hand, or a program that posts one: send only the fields the record or action declares. A button with a `name` (`<button name="save">`) sends a field: remove the name, or declare it (`save: Option<String>`). If another service posts forms to your route, declare the fields it sends, or give the route a `verified` line where the service signs its calls.
 
-**Not possible yet:** a form field whose name is not a Corvid name, such as a captcha's `cf-turnstile-response`, cannot be declared, so a form that carries one is refused. Send such a form from a script of your own, without that field.
+**A captcha's field must be declared.** A form that carries `cf-turnstile-response` or `g-recaptcha-response` is refused until its record has the field. Name it by its JSON key, which a form now reads ([release note](next-a-form-reads-a-field-by-its-json-key.md)):
+
+```corvid-fragment
+type NewComment:
+    name: String where not_blank
+    @json(key: "cf-turnstile-response")
+    captcha: String
+```
+
+Declaring it does not check it. Your program sends the token to the captcha's service and decides on the answer.

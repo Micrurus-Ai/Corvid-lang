@@ -77,7 +77,7 @@ What else was looked for, and what happens to it:
 | A submit button Corvid draws | has no `name`, so it sends nothing |
 | A hand-written form's button with a name (`<button name="save">`) | refused, named. Remove the `name`, or declare the field: `reading_list`'s checkpoint form does (`command: String`) |
 | `_charset_`, a `dirname` field, an image button's `x` and `y` | a browser sends these only where the page's author wrote them. Refused, named, and the author removes them or declares them |
-| A captcha's field (`cf-turnstile-response`) | refused. Its name is not a name a Corvid field can have, so it cannot be declared yet: see [what it costs](#what-it-costs) |
+| A captcha's field (`cf-turnstile-response`) | refused, unless the program declares it: see [what it costs](#what-it-costs) |
 | A browser extension | the ones people use fill fields that are there; they add none. One that adds a field is refused by name |
 | The query string on a form's address (`POST /books?utm_source=x`) | not read by a route that declares no `query`, and not part of the form. Unchanged |
 
@@ -141,7 +141,7 @@ One test sent a field its form does not declare beside a required one left out (
 
 - **A page left open across a release that removed a field** still sends it. Before, that form was accepted; now the person gets it back once, without the field and holding what they typed, and sends it again. A renamed required field was already refused.
 - **Another service that posts forms to a route with no `verified` line** sends fields the program did not declare, and may add more. Such a route must declare them, as a JSON `body` route already must, or take `body Bytes`. When the service signs its calls by a scheme `verified` knows, that line is the better answer.
-- **A field whose name is not a Corvid name** (`cf-turnstile-response`, `g-recaptcha-response`) cannot be declared for a form: `@json(key:)` names a JSON key only. Until a form reads it, such a widget's page sends its form through its own script. This is worth building and is reported with this change.
+- **A field somebody else names** (`cf-turnstile-response`, `g-recaptcha-response`) must be declared, by its JSON key: `@json(key: "cf-turnstile-response")`. [A form reads a field by its JSON key](a-form-reads-a-field-by-its-json-key.md) landed first, so that such a form can be taken.
 
 ## Three tiers
 
