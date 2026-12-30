@@ -30,7 +30,7 @@ pub(super) async fn parse_multipart_upload(
         .await
         .map_err(|refusal| {
             if let Some(cause) = &refusal.cause {
-                eprintln!("corvid serve: an upload could not be held on disk: {cause}");
+                say!("corvid serve: an upload could not be held on disk: {cause}");
             }
             let status = axum::http::StatusCode::from_u16(refusal.status).unwrap_or(axum::http::StatusCode::INTERNAL_SERVER_ERROR);
             (status, axum::Json(refusal.body())).into_response()

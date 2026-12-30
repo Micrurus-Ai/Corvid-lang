@@ -52,7 +52,7 @@ pub(super) fn capture_pending_invocation_if_queued(
         _ => return drop_record(),
     };
     let Some(agent) = state.ir.agents.iter().find(|candidate| candidate.name == agent) else {
-        eprintln!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
+        say!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
         return drop_record();
     };
     // Startup refuses an entry point whose request could not be stored, so
@@ -65,7 +65,7 @@ pub(super) fn capture_pending_invocation_if_queued(
         return drop_record();
     }
     if let Err(error) = state.held_requests.hold(&approval_id, agent, args, record_key.as_deref()) {
-        eprintln!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
+        say!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
         drop_record();
     }
 }
@@ -143,7 +143,7 @@ pub(super) fn finish(
             // is not put back to the default: the page is not sent.
             let asked = corvid_runtime::page_part::PageRequest { route: &route, fetched_by_a_script };
             if let Err(why) = browser_asset::with_the_look_it_declares(&mut document, page_language, asked) {
-                eprintln!("corvid serve: {route}: {why}");
+                say!("corvid serve: {route}: {why}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
             }
             // The page's status, by the rule both servers share: a page
@@ -153,7 +153,7 @@ pub(super) fn finish(
             let answer = match corvid_runtime::page_answer::page_answer(page_status, &document) {
                 Ok(answer) => answer,
                 Err(why) => {
-                    eprintln!("corvid serve: {route}: {why}");
+                    say!("corvid serve: {route}: {why}");
                     return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
                 }
             };

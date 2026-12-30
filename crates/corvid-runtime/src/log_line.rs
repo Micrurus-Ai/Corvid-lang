@@ -16,6 +16,7 @@ pub fn say(line: &str) {
 }
 
 /// [`say`] a line made as `format!` makes one.
+#[macro_export]
 macro_rules! say {
     ($($made:tt)*) => {
         $crate::log_line::say(&format!($($made)*))

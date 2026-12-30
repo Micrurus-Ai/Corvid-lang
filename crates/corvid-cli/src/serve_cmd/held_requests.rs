@@ -120,7 +120,7 @@ impl HeldRequests {
         match &self.disk {
             Some(disk) => {
                 if let Err(error) = disk.drop_record(key) {
-                    eprintln!("corvid serve: could not drop a request's record: {error}");
+                    say!("corvid serve: could not drop a request's record: {error}");
                 }
             }
             None => {
