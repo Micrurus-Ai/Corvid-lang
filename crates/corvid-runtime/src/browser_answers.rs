@@ -911,7 +911,7 @@ mod tests {
         assert_eq!(said(case("SignupError", "BadPhone", serde_json::json!(["too short"]))), "Bad phone: too short");
         assert_eq!(said(case("Conflict", "Changed", serde_json::json!([{ "id": 7, "revision": 4 }]))), "Someone changed it first. Go back to see how it is now.");
         assert_eq!(said(case("Conflict", "Taken", serde_json::json!([{ "id": 7 }]))), "That is already taken.");
-        assert_eq!(said(serde_json::json!({ "reason": "closed", "opens_at": 9 })), "Reason: closed; Opens at: 9");
+        assert_eq!(said(serde_json::json!({ "reason": "closed", "opens_at": 9 })), "Opens at: 9; Reason: closed");
         assert_eq!(said(serde_json::json!(["a", "b"])), "a; b");
         assert_eq!(said(serde_json::json!([])), "Return to the page to see its current state.");
         // A case named like a conflict's, of the program's own type, is its own.

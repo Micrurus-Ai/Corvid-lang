@@ -1205,7 +1205,7 @@ identity shop:
         helper: "shifts.manage"
         manager: "shifts.manage, approvals.decide"
 
-type CancelError:
+public type CancelError:
     @status(404)
     | NoSuchShift
     @status(409)
