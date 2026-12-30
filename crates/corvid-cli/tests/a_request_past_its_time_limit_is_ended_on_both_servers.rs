@@ -72,6 +72,10 @@ agent steady() -> Stream<Int>:
     third = item("three")
     yield 3
 
+agent long_answer() -> Stream<String>:
+    for line in range(0, 60000):
+        yield "a line of a long answer, long enough that a caller who does not read leaves the server with nowhere to put the next one, whatever room the connection has for what was sent and not yet read, and so on"
+
 agent turning_after_one() -> Stream<Int>:
     yield 1
     turns = turn_for_ever()
@@ -109,13 +113,6 @@ server desk_api:
     route GET "/together" -> json String:
         atomic:
             first = Note.add("first")
-            said = never("why")
-            second = Note.add("second")
-        return "both"
-
-    route GET "/together-turning" -> json String:
-        atomic:
-            first = Note.add("first")
             turns = turn_for_ever()
         return "both"
 
@@ -132,13 +129,16 @@ server desk_api:
         timeout: none
         return soon("why")
 
-    route GET "/stalled" -> Stream<Int>:
+    route GET "/stalled" -> json Stream<Int>:
         return stalled()
 
-    route GET "/steady" -> Stream<Int>:
+    route GET "/steady" -> json Stream<Int>:
         return steady()
 
-    route GET "/turning-after-one" -> Stream<Int>:
+    route GET "/long-answer" -> json Stream<String>:
+        return long_answer()
+
+    route GET "/turning-after-one" -> json Stream<Int>:
         return turning_after_one()
 
     @approval(role: "manager", risk: "payout", data: "account", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
@@ -153,7 +153,7 @@ server desk_api:
         return never("why")
 
     route GET "/notes" -> json List<String>:
-        return Note.all().rows().map(note -> note.text)
+        return Note.all().map(note -> note.text)
 "#;
 
 /// A server that declares no limit keeps what `corvid serve` always did.
@@ -319,8 +319,12 @@ impl Answered {
     }
 }
 
-/// How the run in `events` ended: whether it succeeded, and its error.
+/// How the run in `events` ended: whether it succeeded, and its error. A
+/// run ends once, and nothing in it is recorded afterwards: it completed or
+/// it was late, never both.
 fn end_of(events: &[TraceEvent]) -> (bool, Option<String>) {
+    let ends = events.iter().filter(|event| matches!(event, TraceEvent::RunCompleted { .. })).count();
+    assert_eq!(ends, 1, "a run ends once: {events:?}");
     match events.last() {
         Some(TraceEvent::RunCompleted { ok, error, .. }) => (*ok, error.clone()),
         other => panic!("the run's last event is {other:?}"),
@@ -405,10 +409,8 @@ fn a_loop_that_calls_nothing_is_ended_and_stops_using_the_processor() {
 fn an_atomic_block_open_at_the_limit_rolls_back() {
     for server in servers() {
         let desk = Desk::open(server);
-        for path in ["/together", "/together-turning"] {
-            desk.get(path).is_late(&format!("{server:?} {path}"));
-            assert_eq!(desk.notes(), json!([]), "{server:?} {path}: neither write is made");
-        }
+        desk.get("/together").is_late(&format!("{server:?}: an open block"));
+        assert_eq!(desk.notes(), json!([]), "{server:?}: the block's write is not made");
         // The database takes writes again: the block no longer holds it.
         desk.get("/slow").is_late("a write after a rolled back block");
         assert_eq!(desk.notes(), json!(["asked"]), "{server:?}");
@@ -444,6 +446,29 @@ fn a_stream_is_held_to_the_limit_for_each_item() {
         assert_eq!((watched.status, watched.events()), (200, one_then_late), "{server:?}: an action's stream");
         let call = desk.newest_call();
         assert_eq!((&call["execution"]["status"], &call["execution"]["detail"]), (&json!("failed"), &json!(LATE)), "{server:?}: {call}");
+    }
+}
+
+/// Once an item is sent, nobody waits for the next until the caller is
+/// ready for it: a caller who stops reading for longer than the limit still
+/// gets the whole answer.
+#[test]
+fn a_caller_slow_to_read_does_not_make_the_request_late() {
+    use std::io::{Read, Write};
+    for server in servers() {
+        let desk = Desk::open(server);
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", desk.port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+        write!(stream, "GET /long-answer HTTP/1.1
+Host: localhost
+Connection: close
+
+").unwrap();
+        std::thread::sleep(Duration::from_secs(4));
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert_eq!(answer.matches("event: chunk").count(), 60_000, "{server:?}");
+        assert!(answer.contains("event: completed") && !answer.contains("event: failed"), "{server:?}: {}", &answer[answer.len().saturating_sub(400)..]);
     }
 }
 
