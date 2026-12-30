@@ -52,7 +52,7 @@ pub(super) fn capture_pending_invocation_if_queued(
         _ => return drop_record(),
     };
     let Some(agent) = state.ir.agents.iter().find(|candidate| candidate.name == agent) else {
-        eprintln!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
+        say!("corvid serve: approval `{approval_id}` was queued by `{agent}`, which the program does not declare");
         return drop_record();
     };
     // Startup refuses an entry point whose request could not be stored, so
@@ -65,7 +65,7 @@ pub(super) fn capture_pending_invocation_if_queued(
         return drop_record();
     }
     if let Err(error) = state.held_requests.hold(&approval_id, agent, args, record_key.as_deref()) {
-        eprintln!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
+        say!("corvid serve: could not hold the request for approval `{approval_id}`: {error}");
         drop_record();
     }
 }
@@ -114,7 +114,8 @@ pub(super) fn reply_encoding(state: &ServeState, agent: &str) -> ReplyEncoding {
 /// (`corvid_runtime::page_part::fetched_by_a_script`): a part of a page a
 /// script fetched is sent as it is, and any other is sent as a whole page.
 /// `sent` is how the request's input was sent, which a returned refusal's
-/// answer says of the fields it names.
+/// answer says of the fields it names. `stop` is the request's time limit,
+/// which a streamed answer is held to item by item.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn finish(
     outcome: Result<Value, RunError>,
@@ -126,13 +127,14 @@ pub(super) fn finish(
     fetched_by_a_script: bool,
     reply: ReplyEncoding,
     route: String,
+    stop: Option<Arc<corvid_runtime::request_stop::RequestStop>>,
 ) -> Response {
     match outcome {
         // A Stream-returning handler answers with Server-Sent Events in
         // the one stream protocol (`chunk`, `completed`, `failed`).
         Ok(Value::Stream(stream)) => {
             let stream_ty = reply.ty.clone();
-            route_stream::route_stream_response(stream, &stream_ty, reply, route, None, None, None)
+            route_stream::route_stream_response(stream, &stream_ty, reply, route, None, None, None, stop)
         }
         Ok(Value::String(html)) if response_kind == RouteResponseKind::Html => {
             let mut document = html.to_string();
@@ -141,7 +143,7 @@ pub(super) fn finish(
             // is not put back to the default: the page is not sent.
             let asked = corvid_runtime::page_part::PageRequest { route: &route, fetched_by_a_script };
             if let Err(why) = browser_asset::with_the_look_it_declares(&mut document, page_language, asked) {
-                eprintln!("corvid serve: {route}: {why}");
+                say!("corvid serve: {route}: {why}");
                 return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
             }
             // The page's status, by the rule both servers share: a page
@@ -151,7 +153,7 @@ pub(super) fn finish(
             let answer = match corvid_runtime::page_answer::page_answer(page_status, &document) {
                 Ok(answer) => answer,
                 Err(why) => {
-                    eprintln!("corvid serve: {route}: {why}");
+                    say!("corvid serve: {route}: {why}");
                     return (StatusCode::INTERNAL_SERVER_ERROR, format!("This page could not be shown: {why}.")).into_response();
                 }
             };

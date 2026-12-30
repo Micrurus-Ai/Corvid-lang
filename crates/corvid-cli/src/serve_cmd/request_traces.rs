@@ -107,7 +107,7 @@ impl ExportQueue {
                     let exporter = exporter.clone();
                     sending.spawn(async move {
                         if let Err(error) = exporter.export_run(&trace).await {
-                            eprintln!("corvid serve: could not export the run `{}`: {error}", trace.display());
+                            say!("corvid serve: could not export the run `{}`: {error}", trace.display());
                         }
                     });
                 }
@@ -121,7 +121,7 @@ impl ExportQueue {
         if tx.try_send(trace).is_err() {
             let dropped = self.dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if dropped == 1 || dropped.is_power_of_two() {
-                eprintln!("corvid serve: the collector is behind; {dropped} finished run(s) were not exported");
+                say!("corvid serve: the collector is behind; {dropped} finished run(s) were not exported");
             }
         }
     }
@@ -132,6 +132,26 @@ impl ExportQueue {
         let worker = self.worker.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(worker) = worker {
             let _ = worker.await;
+        }
+    }
+}
+
+/// A streamed answer being sent, then what sends its run on: dropped in
+/// this order, so the stream's own end is in the trace first.
+struct StreamSent {
+    events: axum::body::BodyDataStream,
+    _export: ExportsWhenDropped,
+}
+
+/// Sends the run recorded at its path on when dropped.
+struct ExportsWhenDropped(std::sync::Arc<RequestTraces>, std::path::PathBuf);
+
+impl Drop for ExportsWhenDropped {
+    fn drop(&mut self) {
+        // Dropped with the server itself, there is no runtime left to send
+        // from.
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.0.export_finished(std::mem::take(&mut self.1));
         }
     }
 }
@@ -180,6 +200,25 @@ impl RequestTraces {
         }
     }
 
+    /// [`RequestTraces::export_finished`], once `response` has been sent:
+    /// at once for an answer already made, and when a streamed one ends,
+    /// since its run ends with it and not when its first byte is sent.
+    pub(super) fn export_when_sent(self: &std::sync::Arc<Self>, trace: std::path::PathBuf, response: axum::response::Response) -> axum::response::Response {
+        use axum::http::header::CONTENT_TYPE;
+        let streamed = response.headers().get(CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+        if self.exports.is_none() || !streamed {
+            self.export_finished(trace);
+            return response;
+        }
+        let export = ExportsWhenDropped(self.clone(), trace);
+        response.map(|body| {
+            let sent = StreamSent { events: body.into_data_stream(), _export: export };
+            axum::body::Body::from_stream(futures::stream::unfold(sent, |mut sent| async move {
+                futures::StreamExt::next(&mut sent.events).await.map(|part| (part, sent))
+            }))
+        })
+    }
+
     /// Send the runs still queued before the server stops.
     pub(super) async fn drain_exports(&self) {
         if let Some(exports) = &self.exports {
@@ -225,7 +264,7 @@ impl RequestTraces {
             std::time::SystemTime::now(),
         );
         if let Err(error) = recorded {
-            eprintln!("corvid serve: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
+            say!("corvid serve: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
         }
     }
 
@@ -278,7 +317,7 @@ pub(super) fn sweep_while_serving(traces: Option<&RequestTraces>, source: &str) 
     };
     let removed = directory.sweep();
     if removed > 0 {
-        eprintln!("corvid serve: removed {removed} trace file(s) older than the declared `keep:`");
+        say!("corvid serve: removed {removed} trace file(s) older than the declared `keep:`");
     }
     std::thread::Builder::new()
         .name("corvid-trace-sweeper".into())

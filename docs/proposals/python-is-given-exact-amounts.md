@@ -72,9 +72,8 @@ The interface gains nothing directly. The backend does: a price typed in a form,
 
 ## Slices
 
-1. A returned `decimal.Decimal` is read, and an answer Corvid cannot read is told in one sentence.
-2. Python is given `decimal.Decimal`, on both engines, held by one program run on both.
-3. The guide's type table gains `Decimal`, with the comparison above.
+1. Built as one, since it was approved whole: a returned `decimal.Decimal` is read, an answer Corvid cannot read is told in one sentence, and Python is given `decimal.Decimal`, on both engines, held by one program run on both.
+2. The guide's type table gains `Decimal`, with the comparison above.
 
 ## Not here
 

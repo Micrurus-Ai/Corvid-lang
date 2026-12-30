@@ -28,6 +28,9 @@
 // alongside a written rationale.
 #![deny(unsafe_code)]
 
+// First, so every module below can write to the log with `say!`.
+#[macro_use]
+pub mod log_line;
 pub mod arithmetic_error;
 pub mod abi;
 // The status a returned error is answered with lives beside the contract,
@@ -121,6 +124,8 @@ pub mod approval_queue;
 pub mod approval_call;
 pub mod approval_pages;
 pub mod data_dir;
+pub mod request_limit;
+pub mod request_stop;
 pub mod retired_settings;
 pub mod test_switches;
 /// The text of [`test_switches`], which `corvid build` writes into the

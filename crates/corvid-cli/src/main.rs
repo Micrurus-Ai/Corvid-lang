@@ -33,6 +33,11 @@
 // act_cmd.rs). Refused here, where it is a warning nobody reads.
 #![deny(unreachable_patterns)]
 
+// `say!`: the one way a server's log line is written, with every secret in
+// it replaced (`corvid_runtime::log_line`).
+#[macro_use(say)]
+extern crate corvid_runtime;
+
 mod answers_cmd;
 mod abi_cmd;
 mod app_cmd;

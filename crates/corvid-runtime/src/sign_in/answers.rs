@@ -336,7 +336,7 @@ fn run_callback(
             let expires_ms = identity.access_expires_in.map(|secs| at.saturating_add(secs.saturating_mul(1000)));
             let refresh = identity.refresh_token.clone().filter(|_| ctx.refreshed_providers.contains(provider));
             if let Err(error) = ctx.caller_tokens.keep(&provisioned.actor.id, provider, token, expires_ms, refresh) {
-                eprintln!("corvid serve: a provider token could not be stored, so it lasts only until a restart: {error}");
+                say!("corvid serve: a provider token could not be stored, so it lasts only until a restart: {error}");
             }
         }
     }
@@ -392,7 +392,7 @@ pub fn logout(ctx: &AuthContext, cookie_header: Option<&str>) -> SignInAnswer {
             let actor = &resolution.session.actor_id;
             if matches!(ctx.auth.has_live_session(actor, at), Ok(false)) {
                 if let Err(error) = ctx.caller_tokens.forget(actor) {
-                    eprintln!("corvid serve: the kept tokens of a person who signed out could not be removed: {error}");
+                    say!("corvid serve: the kept tokens of a person who signed out could not be removed: {error}");
                 }
             }
         }

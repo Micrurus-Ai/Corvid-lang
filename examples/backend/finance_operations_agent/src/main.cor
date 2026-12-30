@@ -572,6 +572,7 @@ identity finance_users:
 traces: none
 
 server finance_operations_agent_api:
+    timeout: 30s
     route GET "/config" -> json FinanceConfig:
         return finance_config()
     route GET "/schema" -> json FinanceSchemaManifest:

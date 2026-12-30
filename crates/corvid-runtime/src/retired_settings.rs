@@ -22,6 +22,31 @@ pub const RETIRED: &[(&str, &str)] = &[
     ),
 ];
 
+/// Settings still read, with a warning at start, until the date in their
+/// line, because a declaration in the program now says what they said.
+/// Each is named with the whole line a server says when it is set; a line
+/// never shows the setting's value. After its date a setting moves to
+/// [`RETIRED`], and a server started with it refuses to start.
+pub const RETIRING: &[(&str, &str)] = &[(
+    "CORVID_HANDLER_TIMEOUT_MS",
+    "`CORVID_HANDLER_TIMEOUT_MS` is set. It is read only for a request whose server declares no time limit, and no longer after 2027-06-30. Write the limit in the program instead: `timeout: 30s` in the server, or `timeout: none` for no limit",
+)];
+
+/// The line for each retiring setting this process was started with. A
+/// setting that is unset or empty is not set.
+pub fn retiring_in_environment() -> Vec<&'static str> {
+    retiring_in(|name| std::env::var(name).ok())
+}
+
+/// [`retiring_in_environment`] for settings read some other way.
+pub fn retiring_in(read: impl Fn(&str) -> Option<String>) -> Vec<&'static str> {
+    RETIRING
+        .iter()
+        .filter(|(name, _)| read(name).is_some_and(|value| !value.trim().is_empty()))
+        .map(|(_, line)| *line)
+        .collect()
+}
+
 /// What a server says above the lines, as a built server says it above
 /// every setting it cannot start with.
 pub const CANNOT_START: &str = "this server cannot start until these settings are fixed:";
@@ -62,6 +87,21 @@ mod tests {
         // value, so no spelling is silently ignored.
         assert_eq!(set_in(|_| Some("0".to_string())).len(), RETIRED.len());
         assert_eq!(set_in(|_| Some("false".to_string())).len(), RETIRED.len());
+    }
+
+    #[test]
+    fn a_retiring_setting_names_its_date_and_the_declaration_that_replaces_it() {
+        for (name, line) in super::RETIRING {
+            let said = super::retiring_in(|asked| (asked == *name).then(|| "12345".to_string()));
+            assert_eq!(said, vec![*line]);
+            assert!(line.starts_with(&format!("`{name}` is set.")), "{line}");
+            assert!(line.contains("no longer after 2027-06-30"), "{line}");
+            assert!(!line.contains("12345"), "{line}");
+            assert!(!RETIRED.iter().any(|(retired, _)| retired == name), "{name} is both retiring and retired");
+        }
+        let timeout = super::RETIRING.iter().find(|(name, _)| *name == "CORVID_HANDLER_TIMEOUT_MS").unwrap().1;
+        assert!(timeout.contains("`timeout: 30s` in the server") && timeout.contains("`timeout: none`"), "{timeout}");
+        assert!(super::retiring_in(|_| None).is_empty());
     }
 
     #[test]

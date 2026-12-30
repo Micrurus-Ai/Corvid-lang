@@ -46,7 +46,7 @@ pub(super) async fn sign_in(
         &fields,
     );
     if let Some(said) = signed_in.said {
-        eprintln!("corvid serve: {said}");
+        say!("corvid serve: {said}");
     }
     super::routes::response(signed_in.answer)
 }

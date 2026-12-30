@@ -21,6 +21,7 @@ use axum::response::{IntoResponse, Response, Sse};
 use std::sync::Arc;
 
 use corvid_runtime::activity::StreamEnded;
+use corvid_runtime::request_stop::RequestStop;
 use corvid_runtime::run_progress::RunProgress;
 use corvid_types::Type;
 use corvid_vm::StreamValue;
@@ -46,7 +47,9 @@ pub(super) type OnStreamItem = Box<dyn FnMut(&serde_json::Value) + Send>;
 /// ended as its last event is sent, or, when the caller goes away first, as
 /// the stream is dropped. `run` is the run the stream belongs to, if any:
 /// when its person cancelled it, the stop that ends the stream is logged as
-/// their stop, never as a failure.
+/// their stop, never as a failure. `stop` is the request's time limit, if
+/// it has one: a wait for an item, the first included, that passes it ends
+/// the stream with `failed`, since the answer's status is already sent.
 pub(super) fn route_stream_response(
     stream: StreamValue,
     stream_ty: &Type,
@@ -55,6 +58,7 @@ pub(super) fn route_stream_response(
     mut on_item: Option<OnStreamItem>,
     on_end: Option<OnStreamEnd>,
     run: Option<Arc<RunProgress>>,
+    stop: Option<Arc<RequestStop>>,
 ) -> Response {
     let item_ty = match stream_ty {
         Type::Stream(item) => (**item).clone(),
@@ -63,16 +67,23 @@ pub(super) fn route_stream_response(
     let events = async_stream::stream! {
         let mut ending = Ending { on_end, sent: 0 };
         loop {
-            match stream.next().await {
+            match next_in_time(&stream, stop.as_deref()).await {
                 Some(Ok(item)) => match reply.encode(&item, &item_ty) {
                     Ok(payload) => {
                         if let Some(on_item) = on_item.as_mut() {
                             on_item(&payload);
                         }
                         ending.sent += 1;
+                        if let Some(stop) = &stop {
+                            stop.item_sent();
+                        }
                         yield Ok::<_, std::convert::Infallible>(
                             Event::default().event(CHUNK).data(payload.to_string()),
                         );
+                        // The connection asks for the next item.
+                        if let Some(stop) = &stop {
+                            stop.next_is_awaited();
+                        }
                     }
                     Err(reason) => {
                         let failure = unencodable_item();
@@ -97,6 +108,20 @@ pub(super) fn route_stream_response(
         }
     };
     Sse::new(events).into_response()
+}
+
+/// The stream's next item, or, past the request's time limit, the stop it
+/// ends with: the run it belongs to is recorded as ended by it.
+async fn next_in_time(stream: &StreamValue, stop: Option<&RequestStop>) -> Option<Result<corvid_vm::Value, corvid_vm::InterpError>> {
+    let Some(stop) = stop else { return stream.next().await };
+    match stop.in_time(stream.next()).await {
+        Some(next) => next,
+        None => {
+            let late = corvid_vm::out_of_time(stop, corvid_ast::Span::new(0, 0));
+            stream.end_with(&late);
+            Some(Err(late))
+        }
+    }
 }
 
 /// How a stream of `route` that stopped short with `failure` ended, logged

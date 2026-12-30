@@ -5,9 +5,11 @@
 //! JSON reply, so the runtime links no Python and nothing above this
 //! boundary changes:
 //!
-//! - `{"op":"call","module","file","function","args","typed"}` calls
+//! - `{"op":"call","module","file","function","args","exact","typed"}` calls
 //!   `module.function(*args)`; a `file` is loaded by its path and `module`
-//!   only names it in errors; `typed` decodes through `json.dumps`, so a
+//!   only names it in errors; `exact` lists the JSON pointers into `args`
+//!   where the text is a `Decimal`, which the function is given as a
+//!   `decimal.Decimal`; `typed` decodes through `json.dumps`, so a
 //!   value that is not JSON-shaped is refused by Python's own encoder.
 //! - `{"op":"check","modules","files"}` asks, before a program starts,
 //!   whether each installed module, and each module a project file
@@ -24,6 +26,9 @@
 //! "traceback"}}`. The plugin uses only Python's stable ABI, so any Python
 //! 3.8 or newer serves it.
 
+mod error_stream;
+mod printed;
+
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::sync::{Mutex, OnceLock};
@@ -35,12 +40,22 @@ use serde_json::{json, Map, Number, Value};
 
 /// The boundary's version. The runtime refuses a plugin whose version it
 /// does not speak, by name, instead of misreading its replies. Version 4
-/// added the `check` request.
-pub const ABI_VERSION: u32 = 4;
+/// added the `check` request, version 5 [`corvid_python_write_errors_to`], and
+/// version 6 the `exact` places of a call.
+pub const ABI_VERSION: u32 = 6;
 
 #[no_mangle]
 pub extern "C" fn corvid_python_abi() -> u32 {
     ABI_VERSION
+}
+
+/// Sends what Python writes to `sys.stderr` to `writer` from now on, and
+/// says whether it does. The writer gets UTF-8 text and its length, may be
+/// called from any thread Python code runs on, and must not call Python.
+#[no_mangle]
+pub extern "C" fn corvid_python_write_errors_to(writer: error_stream::ErrorWriter) -> bool {
+    printed::start_python();
+    error_stream::write_through(writer).is_ok()
 }
 
 /// Handles one JSON request; the reply must be released with
@@ -71,14 +86,20 @@ pub unsafe extern "C" fn corvid_python_free(reply: *mut c_char) {
 }
 
 fn handle(request: &Value) -> Value {
-    static INITIALIZED: OnceLock<()> = OnceLock::new();
-    INITIALIZED.get_or_init(|| Python::initialize());
+    printed::start_python();
+    let reply = answer(request);
+    printed::write_what_is_held();
+    reply
+}
+
+fn answer(request: &Value) -> Value {
     let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let args: Vec<Value> = request.get("args").and_then(Value::as_array).cloned().unwrap_or_default();
     match request.get("op").and_then(Value::as_str) {
         Some("call") => {
             let typed = request.get("typed").and_then(Value::as_bool).unwrap_or(false);
-            call(&text("module"), request.get("file").and_then(Value::as_str), &text("function"), &args, typed)
+            let exact: std::collections::HashSet<String> = request.get("exact").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            call(&text("module"), request.get("file").and_then(Value::as_str), &text("function"), &args, &exact, typed)
         }
         Some("check") => {
             let texts = |key: &str| -> Vec<String> {
@@ -96,7 +117,7 @@ fn error_reply(module: &str, function: &str, traceback: String, kind: &str) -> V
     json!({"error": {"kind": kind, "module": module, "function": function, "traceback": traceback}})
 }
 
-fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], typed: bool) -> Value {
+fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], exact: &std::collections::HashSet<String>, typed: bool) -> Value {
     Python::attach(|py| {
         let mut raised = None;
         let result = (|| -> PyResult<Value> {
@@ -105,7 +126,8 @@ fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], typed:
                 None => py.import(module)?.into_any(),
             };
             let function_obj = module_obj.getattr(function)?;
-            let py_args = args.iter().map(|arg| json_to_py(py, arg)).collect::<PyResult<Vec<_>>>()?;
+            let amounts = Amounts { exact, decimal: if exact.is_empty() { None } else { Some(py.import("decimal")?.getattr("Decimal")?) } };
+            let py_args = args.iter().enumerate().map(|(index, arg)| json_to_py_with(py, arg, &amounts, &format!("/{index}"))).collect::<PyResult<Vec<_>>>()?;
             let result = function_obj.call1(PyTuple::new(py, py_args)?).inspect_err(|err| raised = exception_line(py, err))?;
             if typed { typed_python_result(&result) } else { py_to_json(&result) }
         })();
@@ -337,6 +359,35 @@ fn invoke_tool(name: &str, args: &[Value]) -> Value {
     })
 }
 
+/// The places in a call's arguments that hold a `Decimal`, and Python's own
+/// class for one, imported when there is any.
+struct Amounts<'a, 'py> {
+    exact: &'a std::collections::HashSet<String>,
+    decimal: Option<Bound<'py, PyAny>>,
+}
+
+/// [`json_to_py`] for an argument of a typed call: the text at each exact
+/// place becomes a `decimal.Decimal`, which keeps every digit. `at` is the
+/// JSON pointer to `value`.
+fn json_to_py_with(py: Python<'_>, value: &Value, amounts: &Amounts<'_, '_>, at: &str) -> PyResult<Py<PyAny>> {
+    let Some(decimal) = &amounts.decimal else { return json_to_py(py, value) };
+    match value {
+        Value::String(text) if amounts.exact.contains(at) => Ok(decimal.call1((text,))?.unbind()),
+        Value::Array(values) => {
+            let items = values.iter().enumerate().map(|(index, value)| json_to_py_with(py, value, amounts, &format!("{at}/{index}"))).collect::<PyResult<Vec<_>>>()?;
+            Ok(PyList::new(py, items)?.into_any().unbind())
+        }
+        Value::Object(values) => {
+            let dict = PyDict::new(py);
+            for (key, value) in values {
+                dict.set_item(key, json_to_py_with(py, value, amounts, &format!("{at}/{}", key.replace('~', "~0").replace('/', "~1")))?)?;
+            }
+            Ok(dict.into_any().unbind())
+        }
+        other => json_to_py(py, other),
+    }
+}
+
 fn json_to_py(py: Python<'_>, value: &Value) -> PyResult<Py<PyAny>> {
     Ok(match value {
         Value::Null => py.None(),
@@ -367,16 +418,46 @@ fn json_to_py(py: Python<'_>, value: &Value) -> PyResult<Py<PyAny>> {
     })
 }
 
-/// A typed import accepts JSON-shaped Python values. Python's encoder
-/// diagnoses unsupported objects and cycles before the declared type is
-/// decoded.
+/// A typed import accepts JSON-shaped Python values, and a
+/// `decimal.Decimal`, which is written as its exact text. Python's encoder
+/// diagnoses cycles before the declared type is decoded, and a value of
+/// any other kind is refused by name ([`ANSWER_WRITER`]).
 fn typed_python_result(value: &Bound<'_, PyAny>) -> PyResult<Value> {
     let py = value.py();
-    let options = PyDict::new(py);
-    options.set_item("allow_nan", false)?;
-    let json: String = py.import("json")?.getattr("dumps")?.call((value,), Some(&options))?.extract()?;
+    static WRITER: OnceLock<Py<PyModule>> = OnceLock::new();
+    if WRITER.get().is_none() {
+        let writer = PyModule::from_code(py, ANSWER_WRITER, c"<corvid>", c"corvid_answer_writer")?;
+        let _ = WRITER.set(writer.unbind());
+    }
+    let json: String = WRITER.get().expect("set above").bind(py).getattr("write")?.call1((value,))?.extract()?;
     serde_json::from_str(&json).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
 }
+
+/// Writes what a function returned as JSON. An amount is written in plain
+/// digits: `str` may write one with an exponent (`1E+3`), which is not a
+/// `Decimal`'s text.
+const ANSWER_WRITER: &CStr = cr#"
+import decimal, json
+
+def other(value):
+    if isinstance(value, decimal.Decimal):
+        if not value.is_finite():
+            raise ValueError(f"the function returned the amount {value}, which is not a number")
+        return format(value, "f")
+    kind = type(value).__name__
+    hints = {
+        "set": "; return a list",
+        "frozenset": "; return a list",
+        "generator": "; return a list",
+        "bytes": "; return its text, such as value.decode()",
+        "date": "; return its text, such as value.isoformat()",
+        "datetime": "; return its text, such as value.isoformat()",
+    }
+    raise TypeError(f"the function returned a {kind}, which has no form in Corvid{hints.get(kind, '')}")
+
+def write(value):
+    return json.dumps(value, allow_nan=False, default=other)
+"#;
 
 fn py_to_json(value: &Bound<'_, PyAny>) -> PyResult<Value> {
     if value.is_none() {

@@ -517,6 +517,7 @@ identity support_users:
 traces: none
 
 server customer_support_agent_api:
+    timeout: 30s
     route GET "/config" -> json SupportConfig:
         return support_config()
     route GET "/schema" -> json SupportSchemaManifest:

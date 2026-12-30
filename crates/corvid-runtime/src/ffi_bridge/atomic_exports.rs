@@ -95,7 +95,9 @@ pub extern "C" fn corvid_atomic_commit() {
         return;
     }
     let database = transaction.database().to_string();
-    let committed = super::outage::within_deadline(&state.tokio_handle(), async move { runtime.table_commit(transaction).await });
+    // A commit that has begun ends whole before the request's limit can
+    // stop the run (`request_deadline`).
+    let committed = super::request_deadline::whole(|| super::outage::within_deadline(&state.tokio_handle(), async move { runtime.table_commit(transaction).await }));
     if let Err(err) = committed {
         let call = format!("table:{database}.commit");
         super::stop_if_replay_failed(&format!("corvid: `{call}`"), &err);

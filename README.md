@@ -43,7 +43,7 @@ calc move_button(card: Card, to: Column, position: Int, label: String) -> View:
 - **`prompt plan`** is the AI call. It returns a list of cards, not text to parse.
 - **`move_button`** is the interface. The button is made from the action, so it cannot send what the action does not take.
 
-[The whole file](examples/project_board/src/main.cor) is 251 lines of code, 301 with its blank lines and comments. `corvid new board` gives it to you, ready to run.
+[The whole file](examples/project_board/src/main.cor) is 252 lines of code, 302 with its blank lines and comments. `corvid new board` gives it to you, ready to run.
 
 ## Try it in one minute
 
@@ -101,6 +101,7 @@ agent open_ticket(input: NewTicket) -> String:
 traces: none
 
 server helpdesk:
+    timeout: 30s
     route POST "/tickets" body NewTicket -> json String:
         return open_ticket(body)
 ```
@@ -160,7 +161,7 @@ A message with no recorded answer is refused, and the server's log gives the lin
 
 ## The same feature, two ways
 
-We built the board's assistant box both ways. The usual way is 396 lines of TypeScript in seven files. The whole board in Corvid, which also signs people in and keeps a history with undo, is 251 lines in one file. Both counts leave out blank lines and comments. [Both are in the repository](benches/comparisons/board_composer/), with the script that counts them.
+We built the board's assistant box both ways. The usual way is 396 lines of TypeScript in seven files. The whole board in Corvid, which also signs people in and keeps a history with undo, is 252 lines in one file. Both counts leave out blank lines and comments. [Both are in the repository](benches/comparisons/board_composer/), with the script that counts them.
 
 | | Typical stack | Corvid |
 | --- | --- | --- |

@@ -100,67 +100,116 @@ server talking:
         return talker.greet("ana")
 "#;
 
-/// A Python function that writes the value of a variable named like a
-/// secret to the error stream, as a careless debugging line might.
-const TALKER: &str = r#"import os
+/// A Python function that writes the values of variables named like a
+/// secret to the error stream, in each of the ways a careless debugging
+/// line might: `print`, `logging`, the stream's bytes, a traceback, and a
+/// thread of its own.
+const TALKER: &str = r#"import logging
+import os
 import sys
+import threading
+import traceback
 
 
 def greet(name):
-    print("talking with key " + os.environ["TALKER_API_KEY"], file=sys.stderr, flush=True)
+    key = os.environ["TALKER_API_KEY"]
+    print("talking with key " + key, file=sys.stderr, flush=True)
     print("searching with key " + os.environ["SEARCH_QUERY_KEY_PLAIN"], file=sys.stderr, flush=True)
+    print(os.environ["TALKER_SIGNING_KEY"], file=sys.stderr)
+    logging.warning("logging with key %s", key)
+    sys.stderr.buffer.write(b"bytes with key " + key.encode() + b"\n")
+    sys.stderr.buffer.flush()
+    try:
+        raise ValueError("raised with key " + key)
+    except ValueError:
+        traceback.print_exc()
+    other = threading.Thread(target=lambda: print("thread with key " + key, file=sys.stderr))
+    other.start()
+    other.join()
+    print("part one, ", end="", file=sys.stderr, flush=True)
+    print("part two", file=sys.stderr)
+    print("caf\u00e9 \udce9", file=sys.stderr)
+    sys.stderr.write("x" * 70000)
+    print(" the last line", file=sys.stderr)
     return 7
 "#;
 
-const TALKER_KEY: &str = "fake-talker-key-in-a-built-log";
+const TALKER_KEY: &str = "fake-talker-key-in-a-log";
+
+/// A key of several lines, as a signing key is. It is recognised only
+/// when the log is handed the whole of it at once.
+const SIGNING_KEY: &str = "-----FAKE KEY-----\nfake-second-line-in-a-log\nfake-third-line-in-a-log\n-----END FAKE KEY-----";
 
 /// A key written inside an address's query, encoded there; the variable
 /// holding the address is not named like a secret, so only the address
 /// rule finds it.
-const SEARCH_URL: &str = "https://search.example/v1?api_key=fake%2Dsearch-key-in-a-built-log&page=2";
-const SEARCH_KEY: &str = "fake-search-key-in-a-built-log";
+const SEARCH_URL: &str = "https://search.example/v1?api_key=fake%2Dsearch-key-in-a-log&page=2";
+const SEARCH_KEY: &str = "fake-search-key-in-a-log";
 
-/// What a built server's own process writes to its log hides the value of
-/// every variable named like a secret, by the rule the runtime's log
-/// follows. Its Python host's error stream is relayed through that log.
-///
-/// Built server only: `corvid serve` runs Python inside its own process,
-/// whose error stream reaches the log unread, which is filed to be made
-/// the same.
-#[test]
-fn a_built_server_s_log_hides_a_variable_named_like_a_secret() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    std::fs::write(root.join("main.cor"), PYTHON_PROGRAM).unwrap();
-    std::fs::create_dir_all(root.join("python")).unwrap();
-    std::fs::write(root.join("python/talker.py"), TALKER).unwrap();
-    std::fs::write(root.join("corvid.toml"), "[python]\nlibrary = \"found\"\n").unwrap();
-    let mut built = serve_support::built_server(root);
+/// Everything the server `command` starts wrote to its log around one
+/// request that calls Python.
+fn python_log(command: &mut Command) -> String {
     for name in ["PYTHONPATH", "CORVID_PYTHON_PLUGIN", "CORVID_PYTHON_LIBRARY"] {
-        built.env_remove(name);
+        command.env_remove(name);
     }
-    built
+    command
         .env("CORVID_SERVE_STATE", "memory")
         .env("TALKER_API_KEY", TALKER_KEY)
+        .env("TALKER_SIGNING_KEY", SIGNING_KEY)
         .env("SEARCH_URL", SEARCH_URL)
         // What Python is given to print: the key decoded, under a name the
         // secret-names rule does not read.
         .env("SEARCH_QUERY_KEY_PLAIN", SEARCH_KEY)
         .stdin(Stdio::null())
         .stderr(Stdio::piped());
-    let (mut child, port) = serve_support::serve_on_its_own_port(&mut built);
+    let (mut child, port) = serve_support::serve_on_its_own_port(command);
+    // Read as it comes: more is written than a pipe holds.
+    let mut err = child.stderr.take().expect("the server's log");
+    let reader = std::thread::spawn(move || {
+        use std::io::Read;
+        let mut said = Vec::new();
+        let _ = err.read_to_end(&mut said);
+        String::from_utf8_lossy(&said).into_owned()
+    });
     let answer = serve_support::request(port, "GET", "/greet", "", &[]);
-    assert!(matches!(answer, Some((200, _, _))), "the route answers: {answer:?}");
     std::thread::sleep(std::time::Duration::from_millis(500));
     let _ = Command::new("kill").args(["-TERM", &child.id().to_string()]).status();
     let _ = child.wait();
-    let mut said = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        use std::io::Read;
-        let _ = err.read_to_string(&mut said);
+    let said = reader.join().unwrap();
+    assert!(matches!(answer, Some((200, _, _))), "the route answers: {answer:?}");
+    said
+}
+
+/// What a Python function writes to its error stream reaches the log of
+/// either server with every secret in it replaced, whichever way Python
+/// wrote it. `corvid serve` runs Python inside its own process, and a
+/// built server in a host whose stream it relays.
+#[test]
+fn what_python_writes_to_its_error_stream_holds_no_secret_on_either_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("main.cor"), PYTHON_PROGRAM).unwrap();
+    std::fs::create_dir_all(root.join("python")).unwrap();
+    std::fs::write(root.join("python/talker.py"), TALKER).unwrap();
+    std::fs::write(root.join("corvid.toml"), "[python]\nlibrary = \"found\"\n").unwrap();
+
+    let mut serve = Command::new(env!("CARGO_BIN_EXE_corvid"));
+    serve.args(["serve", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(root);
+    let from_serve = python_log(&mut serve);
+    let from_built = python_log(&mut serve_support::built_server(root));
+
+    for (server, log) in [("corvid serve", &from_serve), ("the built server", &from_built)] {
+        // The long line is shown as its length.
+        let shown = log.replace(&"x".repeat(70000), "<70000 x>");
+        for line in ["talking", "searching", "logging", "bytes", "raised", "thread"] {
+            assert!(log.contains(&format!("{line} with key <redacted>")), "{server} passed on what Python wrote ({line}), with the key hidden:\n{shown}");
+        }
+        for part in [TALKER_KEY, SEARCH_KEY, "fake-second-line-in-a-log", "fake-third-line-in-a-log"] {
+            assert!(!log.contains(part), "{server} logged a key ({part}):\n{shown}");
+        }
+        assert!(log.contains("Traceback (most recent call last)"), "{server} passed on the traceback:\n{shown}");
+        assert!(log.contains("part one, part two\n"), "{server} kept a line written in two parts whole:\n{shown}");
+        assert!(log.contains("café \\udce9\n"), "{server} wrote what is not text as Python escapes it:\n{shown}");
+        assert!(log.contains(&"x".repeat(70000)) && log.contains(" the last line\n"), "{server} passed on a very long line:\n{shown}");
     }
-    assert!(said.contains("talking with key <redacted>"), "the built server relayed what Python wrote, with the key hidden:\n{said}");
-    assert!(!said.contains(TALKER_KEY), "the built server logged the key:\n{said}");
-    assert!(said.contains("searching with key <redacted>"), "a key in an address's query is hidden too, decoded:\n{said}");
-    assert!(!said.contains(SEARCH_KEY), "the built server logged the key from an address:\n{said}");
 }

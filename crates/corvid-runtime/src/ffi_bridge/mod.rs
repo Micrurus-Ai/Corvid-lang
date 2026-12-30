@@ -43,8 +43,6 @@
 use crate::abi::CorvidString;
 use crate::errors::RuntimeError;
 
-#[macro_use]
-pub(crate) mod log_line;
 mod equality;
 mod list_sort;
 mod number_text;
@@ -169,6 +167,7 @@ mod prompt_stream_object;
 mod stream_fan_out;
 mod state;
 mod refinement_hold;
+mod request_deadline;
 pub mod rule_budget;
 mod library_float_arguments;
 pub mod call_depth;

@@ -155,7 +155,7 @@ impl RuntimeBuilder {
         if let Some(raw) = switches.tool_answers() {
             match serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(raw) {
                 Ok(map) => self.register_mock_tool_responses(map),
-                Err(_) => eprintln!(
+                Err(_) => say!(
                     "corvid: `{}` is not a JSON object of tool names, so it replaces no tool",
                     crate::test_switches::TOOL_ANSWERS
                 ),
@@ -581,6 +581,7 @@ impl RuntimeBuilder {
             model_catalog,
             model_catalog_error,
             run_progress: None,
+            request_stop: None,
             change_log: None,
             declared_prices: Default::default(),
             declared_routing: Default::default(),

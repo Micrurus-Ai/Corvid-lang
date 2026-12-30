@@ -593,22 +593,24 @@ impl<'a> Parser<'a> {
         };
         self.expect(TokKind::Colon, "`:` after the action's signature")?;
         self.expect_newline()?;
-        // `assistants:` and `runs at once:` are recognized only among an
-        // action's first lines, in either order and each once, so the words
-        // stay ordinary names everywhere else.
+        // `assistants:`, `runs at once:` and `timeout:` are recognized only
+        // among an action's first lines, in any order and each once, so the
+        // words stay ordinary names everywhere else.
         let header_line = |parser: &Self, offset: usize| match parser.peek_ahead(offset) {
             TokKind::Ident(word) if word == "assistants" => matches!(parser.peek_ahead(offset + 1), TokKind::Colon),
+            TokKind::Ident(word) if word == "timeout" => parser.request_timeout_line(offset),
             TokKind::Ident(word) if word == "runs" => {
                 matches!(parser.peek_ahead(offset + 1), TokKind::Ident(at) if at == "at")
                     && matches!(parser.peek_ahead(offset + 2), TokKind::Ident(once) if once == "once")
             }
             _ => false,
         };
-        let (assistants, runs_at_once, body) = if matches!(self.peek(), TokKind::Indent) && header_line(self, 1) {
+        let (assistants, runs_at_once, timeout, body) = if matches!(self.peek(), TokKind::Indent) && header_line(self, 1) {
             let block_start = self.peek_span();
             self.bump(); // Indent
             let mut assistants = None;
             let mut runs_at_once: Option<corvid_ast::RunsAtOnce> = None;
+            let mut timeout: Option<corvid_ast::RequestTimeout> = None;
             while header_line(self, 0) {
                 let line_span = self.peek_span();
                 let twice = |what: &str| ParseError {
@@ -623,6 +625,11 @@ impl<'a> Parser<'a> {
                         return Err(twice("assistants:"));
                     }
                     assistants = Some(self.parse_assistant_exposure()?);
+                } else if matches!(self.peek(), TokKind::Ident(word) if word == "timeout") {
+                    if timeout.is_some() {
+                        return Err(twice("timeout:"));
+                    }
+                    timeout = Some(self.parse_request_timeout()?);
                 } else {
                     if runs_at_once.is_some() {
                         return Err(twice("runs at once:"));
@@ -630,12 +637,12 @@ impl<'a> Parser<'a> {
                     runs_at_once = Some(self.parse_runs_at_once()?);
                 }
             }
-            (assistants, runs_at_once, self.parse_block_after_indent(block_start)?)
+            (assistants, runs_at_once, timeout, self.parse_block_after_indent(block_start)?)
         } else {
-            (None, None, self.parse_indented_block()?)
+            (None, None, None, self.parse_indented_block()?)
         };
         let end = body.span;
-        let spec = ActionSpec { policy, approval: None, assistants, runs_at_once, span: start.merge(name_span) };
+        let spec = ActionSpec { policy, approval: None, assistants, runs_at_once, timeout, span: start.merge(name_span) };
         Ok(AgentDecl {
             name: Ident::new(name, name_span),
             retired: None,

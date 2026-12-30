@@ -149,6 +149,7 @@ identity staff:
 traces: none
 
 server payments:
+    timeout: 30s
     @approval(role: "finance_reviewer", risk: "financial_transfer", data: "financial", expires_ms: 600000, max_cost_usd: $2500.0, irreversible: true)
     route POST "/payments" body Payment -> json Receipt requires authenticated:
         return submit_payment(body)
@@ -1373,6 +1374,7 @@ agent import_rows(file: Upload<Csv>) -> ImportReceipt:
 traces: none
 
 server imports:
+    timeout: 30s
     @upload(max_mb: 25, mime: "text/csv")
     route POST "/imports" body Upload<Csv> -> json ImportReceipt:
         return import_rows(body)
