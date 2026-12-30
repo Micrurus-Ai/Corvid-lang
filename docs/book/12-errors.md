@@ -281,6 +281,12 @@ A browser that asks for the answer as a page is shown the error's own
 words with the same status. The author writes nothing for this: the
 status comes from the declared error type, which the compiler knows.
 
+Those words are the text you returned, or for a case of an error type,
+its name and the text it holds: `BadPhone("too short")` is shown as "Bad
+phone: too short", and `ShiftFull(3)` as "Shift full." A conflict says
+what happened: "Someone changed it first." To say more, return a
+`String`, or draw the page yourself in a route that answers `html`.
+
 Everything that describes the app says the same, because it reads the
 same rule:
 
