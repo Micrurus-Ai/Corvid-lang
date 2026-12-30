@@ -119,7 +119,7 @@ pub fn compile_to_application_contract_with_config(
     generated_at: &str,
     config: Option<&CorvidConfig>,
 ) -> Result<corvid_abi::app_contract::ApplicationContract, Vec<Diagnostic>> {
-    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, &|_| {}).map(|(contract, _)| contract)
+    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, None).map(|(contract, _)| contract)
 }
 
 /// [`compile_to_application_contract_with_config`], priced with the
@@ -132,7 +132,7 @@ pub fn compile_to_application_contract_and_plan(
     generated_at: &str,
     config: Option<&CorvidConfig>,
 ) -> Result<(corvid_abi::app_contract::ApplicationContract, corvid_abi::contract_cost::ContractPlan), Vec<Diagnostic>> {
-    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, &|_| {})
+    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, None)
 }
 
 /// [`compile_to_application_contract_with_config`], with each cost bound
@@ -147,7 +147,7 @@ pub fn compile_to_application_contract_priced(
     config: Option<&CorvidConfig>,
     price: &dyn Fn(&mut corvid_abi::contract_cost::ContractPricing),
 ) -> Result<corvid_abi::app_contract::ApplicationContract, Vec<Diagnostic>> {
-    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, price).map(|(contract, _)| contract)
+    compile_to_application_contract_with_sources(source, source_path_for_contract, generated_at, config, &|_| None, Some(price)).map(|(contract, _)| contract)
 }
 
 /// [`compile_to_application_contract_with_config`], with each imported
@@ -160,7 +160,7 @@ pub(crate) fn compile_to_application_contract_with_sources(
     generated_at: &str,
     config: Option<&CorvidConfig>,
     open_source: &dyn Fn(&std::path::Path) -> Option<Vec<u8>>,
-    price: &dyn Fn(&mut corvid_abi::contract_cost::ContractPricing),
+    price: Option<&dyn Fn(&mut corvid_abi::contract_cost::ContractPricing)>,
 ) -> Result<(corvid_abi::app_contract::ApplicationContract, corvid_abi::contract_cost::ContractPlan), Vec<Diagnostic>> {
     let mut diagnostics: Vec<Diagnostic> = Vec::new();
     let tokens = match lex(source) {
@@ -209,10 +209,14 @@ pub(crate) fn compile_to_application_contract_with_sources(
         &outcome.result.schema_imports,
     );
     let cost_imports = outcome.result.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config));
-    let mut pricing = corvid_abi::contract_cost::ContractPricing::declared(&file);
-    pricing.count_reply_schemas(&ir);
-    price(&mut pricing);
-    Ok(corvid_abi::app_contract::emit_application_contract_and_plan(
+    let mut declared = corvid_abi::contract_cost::ContractPricing::declared(&file, cost_imports.as_ref());
+    declared.count_reply_schemas(&ir);
+    let mut pricing = declared.clone();
+    match price {
+        Some(price) => price(&mut pricing),
+        None => super::priced_budgets::price_with_project(&mut pricing, config),
+    }
+    let (contract, mut plan) = corvid_abi::app_contract::emit_application_contract_and_plan(
         &file,
         &resolved,
         &checked,
@@ -224,5 +228,11 @@ pub(crate) fn compile_to_application_contract_with_sources(
             pricing: Some(&pricing),
             cost_imports: cost_imports.as_ref(),
         },
-    ))
+    );
+    // A server prices the contract with its own configuration when it
+    // starts, over the source's prices alone: a price or a fallback this
+    // project's `corvid.toml` gives is not carried into a deployment whose
+    // file does not.
+    plan.pricing = declared;
+    Ok((contract, plan))
 }

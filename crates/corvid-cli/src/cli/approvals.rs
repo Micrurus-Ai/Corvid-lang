@@ -11,7 +11,7 @@ pub enum ApprovalsCommand {
         approvals_state: Option<PathBuf>,
         #[arg(long)]
         tenant: String,
-        /// Filter by status: `pending`, `approved`, `denied`, `expired`.
+        /// Filter by status: `pending`, `approved`, `denied`, `expired`, `not_needed`.
         #[arg(long)]
         status: Option<String>,
     },

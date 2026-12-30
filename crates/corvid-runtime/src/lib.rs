@@ -298,6 +298,7 @@ pub mod test_from_traces;
 pub mod tools;
 pub mod run_export;
 pub mod trace_directory;
+pub mod trace_switch;
 pub mod tracing;
 pub mod unanswered_calls;
 pub mod usage;

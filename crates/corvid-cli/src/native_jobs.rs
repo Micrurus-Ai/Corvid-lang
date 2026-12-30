@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use corvid_runtime::queue::QueueJob;
+use corvid_runtime::trace_switch::{Recording, PATH_ENV};
 use corvid_runtime::worker_pool::JobOutcome;
 use corvid_runtime::{Runtime, RuntimeError};
 use corvid_vm::JobRuntimeExecutor;
@@ -33,6 +34,8 @@ pub(crate) struct NativeJobExecutor {
 
 /// How the jobs of `@replayable` agents are recorded.
 pub(crate) struct JobTraces {
+    /// What the worker's environment asks for, which wins over the rest.
+    pub(crate) recording: Recording,
     /// The directory each job's trace is written in.
     pub(crate) dir: PathBuf,
     /// How a trace in `dir` names the program (`source_for_trace`).
@@ -93,12 +96,18 @@ impl JobRuntimeExecutor for NativeJobExecutor {
         // A `@replayable` agent's job writes its own trace, named for the
         // job, whose header names the program, so `corvid replay <trace>`
         // runs it again without being told where the program is.
-        if let Some(traces) = self.traces.as_ref().filter(|traces| traces.agents.contains(&job.task)) {
-            let _ = std::fs::create_dir_all(&traces.dir);
-            command
-                .env("CORVID_TRACE_PATH", traces.dir.join(format!("{}.jsonl", job.id)))
-                .env(corvid_runtime::TRACE_RUN_ID_ENV, &job.id)
-                .env(corvid_runtime::TRACE_SOURCE_ENV, &traces.source);
+        // What the worker's environment asks for wins, and the runner reads
+        // it itself: recording off records no job, and a file it names
+        // holds every job, as the interpreter's executor does.
+        if let Some(traces) = &self.traces {
+            let replayable = traces.agents.contains(&job.task);
+            if traces.recording == Recording::AsUsual && replayable {
+                let _ = std::fs::create_dir_all(&traces.dir);
+                command.env(PATH_ENV, traces.dir.join(format!("{}.jsonl", job.id)));
+            }
+            if replayable || traces.recording.file().is_some() {
+                command.env(corvid_runtime::TRACE_RUN_ID_ENV, &job.id).env(corvid_runtime::TRACE_SOURCE_ENV, &traces.source);
+            }
         }
         let Some(run) = output_while_leased(command, runtime) else {
             return Err(RuntimeError::Other(format!("the worker no longer holds job `{}`, so its run was stopped", job.id)));

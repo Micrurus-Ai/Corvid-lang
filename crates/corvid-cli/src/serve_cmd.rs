@@ -643,7 +643,15 @@ pub(crate) fn cmd_serve(
     };
     // Lineage L3b: a program that records its requests says where and
     // for how long; a location that cannot be made refuses to start.
-    let request_traces = match request_traces::RequestTraces::from_source(&source, file) {
+    // What the environment asks for wins, as it does on a built server.
+    let recording = match corvid_runtime::trace_switch::Recording::from_environment() {
+        Ok(recording) => recording,
+        Err(problem) => {
+            eprintln!("error: {problem}");
+            return Ok(1);
+        }
+    };
+    let request_traces = match request_traces::RequestTraces::from_source(&recording, &source, file) {
         Ok(traces) => traces.map(Arc::new),
         Err(problem) => {
             eprintln!("error: {} records its requests (`traces:`), but {problem}", file.display());

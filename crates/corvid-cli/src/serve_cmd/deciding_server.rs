@@ -140,8 +140,8 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         approved_answer(self.0, handler, status, detail, result)
     }
 
-    fn reviewed(&self, id: &str, reviewer: &str, approved: bool) {
-        activity_log::reviewed(self.0, id, reviewer, approved);
+    fn reviewed(&self, id: &str, reviewer: &str, decision: corvid_runtime::approval_activity::Reviewed) {
+        activity_log::reviewed(self.0, id, reviewer, decision);
     }
 
     fn waits_for_next_step(&self, id: &str, next_id: &str) {

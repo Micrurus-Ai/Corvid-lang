@@ -44,6 +44,10 @@ pub(crate) struct ConversationJournal {
 /// refused reply it retries.
 const RETRY_OF: &str = "retry_of";
 
+/// The model that gave a turn's reply when the call moved to it from the
+/// one it was sent to (`fall_back_to`).
+const ANSWERED_BY: &str = "answered_by";
+
 /// The mark each turn written under the name both engines give carries, so
 /// native code can tell a conversation an earlier release saved.
 const NAMED_BY_SOURCE: &str = "source";
@@ -136,6 +140,9 @@ impl ConversationJournal {
             .clone();
         let usage =
             serde_json::from_value(step.payload["usage"].clone()).map_err(|e| e.to_string())?;
+        // The model that answered when the call moved to it (`fall_back_to`):
+        // the turn is charged at its price again.
+        let answered_by = step.payload[ANSWERED_BY].as_str().map(str::to_string);
         if step.kind == JobCheckpointKind::AgentStep {
             // An answer is the conversation's last turn, unless a retry of
             // it follows.
@@ -145,7 +152,7 @@ impl ConversationJournal {
             }
             self.saved.pop_front();
         }
-        Ok(Some(LlmResponse::new(value, usage)))
+        Ok(Some(LlmResponse { answered_by, ..LlmResponse::new(value, usage) }))
     }
 
     pub(crate) fn tool_result(
@@ -226,6 +233,9 @@ impl ConversationJournal {
             JobCheckpointKind::AgentStep
         };
         let mut payload = json!({"response": response.value, "usage":response.usage, "result":result});
+        if let Some(model) = &response.answered_by {
+            payload[ANSWERED_BY] = json!(model);
+        }
         if self.named_by_source {
             payload["named"] = json!(NAMED_BY_SOURCE);
         }

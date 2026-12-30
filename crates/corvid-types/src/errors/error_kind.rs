@@ -46,16 +46,16 @@ pub enum TypeErrorKind {
     ConditionalSides { then_type: String, else_type: String },
 
     /// A name is read where some path to the read gave it no value: it is
-    /// bound in only one side of an `if`, in only some arms of a `match`,
-    /// only in a loop body (which may run zero times), or in a `while true`
+    /// bound in only one side of an `if`, only in a loop body (which may
+    /// run zero times), or in a `while true`
     /// loop only on some paths to a `break`. `path` says which path leaves it
     /// without one, and `before` what to give it a value before. A branch
     /// that ends with `return`, `break` or `continue` does not count, since
     /// nothing after it runs on that path.
     LocalMayHaveNoValue { name: String, path: String, before: String },
 
-    /// A name that held a value before an `if`, an `else`, a loop or a
-    /// match arm is given a value of another type inside it. When that
+    /// A name that held a value before an `if`, an `else` or a loop is
+    /// given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
     /// the name still holds the first value, so code reading it as the new
     /// type would get the old one. Inside such a block such a name keeps
@@ -65,27 +65,11 @@ pub enum TypeErrorKind {
     /// allowed, since nothing can skip the first binding.
     LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
 
-    /// A name that the arms of a `match` bind with different types
-    /// (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after
-    /// the `match`, or in a later arm when the earlier arms whose guard can
-    /// fail (`Ok(v) if v > 0`) bound it with different types. There it
-    /// could hold either value. Inside each arm that binds it, the name is
-    /// that arm's own and has that arm's type.
-    LocalTypeDependsOnArm { name: String, types: String },
-
     /// A name first bound in a loop body is read after the loop, and a
     /// `break` or `continue` in the body left it holding a value of
     /// another type than the body's end gives it. After the loop it could
     /// hold either. Bound again after the loop, it holds one type.
     LocalTypeDependsOnLoopExit { name: String, types: String },
-
-    /// A `match` arm reads a name that only an earlier arm's pattern gives
-    /// a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can
-    /// run when that pattern did not match (with `Err(...)`), so the name
-    /// would have no value. It is allowed where every value this arm takes
-    /// passed through an earlier arm whose pattern binds the name and whose
-    /// guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`).
-    LocalMayHaveNoValueInArm { name: String },
 
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
@@ -1056,9 +1040,7 @@ impl TypeErrorKind {
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } | Self::TypeOfTheSameName { .. } => "E0208",
             Self::LocalMayHaveNoValue { .. } => "E0275",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
-            Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
-            Self::LocalMayHaveNoValueInArm { .. } => "E0274",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1310,12 +1292,6 @@ impl TypeErrorKind {
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
-            }
-            Self::LocalTypeDependsOnArm { name, types } => {
-                format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
-            }
-            Self::LocalMayHaveNoValueInArm { name } => {
-                format!("`{name}` may have no value here: only an earlier arm's pattern gives it one, and this arm can run when that pattern did not match")
             }
             Self::LocalTypeDependsOnLoopExit { name, types } => {
                 format!("a `break` or `continue` in the loop above leaves `{name}` with the types {types}, so here it could hold either")
@@ -2133,12 +2109,6 @@ impl TypeErrorKind {
             )),
             Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
                 "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
-            )),
-            Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
-                "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
-            )),
-            Self::LocalMayHaveNoValueInArm { name } => Some(format!(
-                "bind `{name}` in this arm's own pattern, such as `Ok({name})`, or give it a value before the `match`"
             )),
             Self::LocalTypeDependsOnLoopExit { name, .. } => Some(format!(
                 "give the value bound after the `break` or `continue` its own name, or bind `{name}` again after the loop before reading it"

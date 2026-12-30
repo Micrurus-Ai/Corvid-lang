@@ -1235,32 +1235,47 @@ impl Runtime {
     /// where it knows a budget is open: native code here, from its budget
     /// scopes; the interpreter at its prompt calls, from its own budgets. A
     /// replayed call sends nothing, and a mock or local model bills nothing.
-    pub fn require_billed_price(&self, model: &str) -> Result<(), RuntimeError> {
+    ///
+    /// A call that `moves` when it fails (every call but a stream's and a
+    /// batch's) is charged at the model that answers it, so each model its
+    /// `corvid.toml` entry falls back to needs a price too.
+    pub fn require_billed_price(&self, model: &str, moves: bool) -> Result<(), RuntimeError> {
         if self.replay_source()?.is_some() {
             return Ok(());
         }
-        let model = if model.is_empty() { self.default_model() } else { model };
-        if self.model_prices(model).is_some() {
-            return Ok(());
+        for model in self.models_that_can_answer(model, moves) {
+            if self.model_prices(&model).is_some() {
+                continue;
+            }
+            if let Some(provider) = self.llms.serving_provider(&model).filter(|provider| provider.billed) {
+                return Err(RuntimeError::UnpricedModelUnderBudget {
+                    model,
+                    provider: provider.name.to_string(),
+                    price_fields: vec![corvid_ast::MODEL_INPUT_PRICE_FIELD.to_string(), corvid_ast::MODEL_OUTPUT_PRICE_FIELD.to_string()],
+                });
+            }
         }
-        match self.llms.serving_provider(model) {
-            Some(provider) if provider.billed => Err(RuntimeError::UnpricedModelUnderBudget {
-                model: model.to_string(),
-                provider: provider.name.to_string(),
-                price_fields: vec![corvid_ast::MODEL_INPUT_PRICE_FIELD.to_string(), corvid_ast::MODEL_OUTPUT_PRICE_FIELD.to_string()],
-            }),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 
-    fn require_cache_write_price(&self, model: &str) -> Result<(), RuntimeError> {
-        match self.model_prices(model) {
-            Some(prices) if prices.cache_write_per_million.is_none() => Err(RuntimeError::Other(format!(
-                "the prompt asks `{model}`'s provider to cache its fixed text, but `{model}` is priced without `{}`; a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget: declare the provider's cache write price",
-                corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
-            ))),
-            _ => Ok(()),
+    /// The model a call to `model` is sent to, and, when it `moves` on a
+    /// failure, those it can move to, in order.
+    fn models_that_can_answer(&self, model: &str, moves: bool) -> Vec<String> {
+        let model = if model.is_empty() { self.default_model() } else { model };
+        let fallbacks = if moves { self.model_catalog.fallbacks_of(model) } else { Vec::new() };
+        std::iter::once(model.to_string()).chain(fallbacks.into_iter().map(|fallback| fallback.name.clone())).collect()
+    }
+
+    fn require_cache_write_price(&self, model: &str, moves: bool) -> Result<(), RuntimeError> {
+        for model in self.models_that_can_answer(model, moves) {
+            if self.model_prices(&model).is_some_and(|prices| prices.cache_write_per_million.is_none()) {
+                return Err(RuntimeError::Other(format!(
+                    "the prompt asks `{model}`'s provider to cache its fixed text, but `{model}` is priced without `{}`; a cache write can cost more than an ordinary prompt token, so the call could not be charged to its budget: declare the provider's cache write price",
+                    corvid_ast::MODEL_CACHE_WRITE_PRICE_FIELD
+                )));
+            }
         }
+        Ok(())
     }
 
     pub async fn call_llm_stream(
@@ -1273,10 +1288,10 @@ impl Runtime {
             req.model = self.default_model().to_owned();
         }
         if req.cache_point.is_some() && self.replay_source()?.is_none() {
-            self.require_cache_write_price(&req.model)?;
+            self.require_cache_write_price(&req.model, false)?;
         }
         if crate::observation_handles::budget_open() {
-            self.require_billed_price(&req.model)?;
+            self.require_billed_price(&req.model, false)?;
         }
         if self.replay_source()?.is_some() {
             // Replay: substitute the whole recorded response, then
@@ -1551,10 +1566,10 @@ impl Runtime {
         let trace_rendered = trace_rendered_override.unwrap_or(req.rendered);
         let replay = self.replay_source()?;
         if replay.is_none() && req.cache_point.is_some() {
-            self.require_cache_write_price(req.model)?;
+            self.require_cache_write_price(req.model, !batch)?;
         }
         if replay.is_none() && crate::observation_handles::budget_open() {
-            self.require_billed_price(req.model)?;
+            self.require_billed_price(req.model, !batch)?;
         }
         // A batch call is refused before it is traced or sent when it
         // cannot be sent as a batch (batch requests BR-3).
@@ -1651,7 +1666,13 @@ impl Runtime {
         };
         let resp = if let super::job_journal::Journaled::Served(recorded) = &journaled {
             let usage = serde_json::from_value(recorded["usage"].clone()).map_err(|error| RuntimeError::Other(format!("the job's recorded answer to `{}` is unreadable: {error}", req.prompt)))?;
-            LlmResponse::new(recorded["response"].clone(), usage)
+            // An answer another model gave when the call failed is charged
+            // at that model's price again (`fall_back_to`).
+            let answered_by = recorded["answered_by"].as_str().map(str::to_string);
+            if let Some(model) = &answered_by {
+                actual_model = model.clone();
+            }
+            LlmResponse { answered_by, ..LlmResponse::new(recorded["response"].clone(), usage) }
         } else if let Some(replay) = replay {
             let live_req = if let Some(model) = live_model_override.as_deref() {
                 req.with_model(model)
@@ -1708,14 +1729,9 @@ impl Runtime {
                         }),
                     );
                     let mut last_err = primary_err;
-                    let fallbacks = self.model_catalog.compatible_fallbacks_for(
-                        req.model,
-                        estimate_tokens(trace_rendered),
-                        0,
-                    );
                     let mut fallback_response = None;
-                    for fallback in fallbacks {
-                        let fallback_req = req.with_model(&fallback.model);
+                    for fallback in self.model_catalog.fallbacks_of(req.model) {
+                        let fallback_req = req.with_model(&fallback.name);
                         match self.llms.call_with_adapter_name(&fallback_req).await {
                             Ok(outcome) => {
                                 self.emit_host_event(
@@ -1724,16 +1740,16 @@ impl Runtime {
                                         "prompt": req.prompt,
                                         "from_model": req.model,
                                         "from_provider": self.model_catalog.get(req.model).and_then(|model| model.provider.clone()),
-                                        "to_model": fallback.model.clone(),
+                                        "to_model": fallback.name.clone(),
                                         "to_provider": fallback.provider.clone(),
                                         "adapter": outcome.adapter,
                                     }),
                                 );
-                                actual_model = fallback.model;
+                                actual_model = fallback.name.clone();
                                 actual_adapter = Some(outcome.adapter);
                                 result_trace_model = actual_model.clone();
                                 result_trace_model_version = self.model_version(&actual_model);
-                                fallback_response = Some(outcome.response);
+                                fallback_response = Some(LlmResponse { answered_by: Some(actual_model.clone()), ..outcome.response });
                                 break;
                             }
                             Err(err) => {
@@ -1741,7 +1757,7 @@ impl Runtime {
                                     "llm.provider_degraded",
                                     serde_json::json!({
                                         "prompt": req.prompt,
-                                        "model": fallback.model.clone(),
+                                        "model": fallback.name.clone(),
                                         "provider": fallback.provider.clone(),
                                         "error": err.to_string(),
                                     }),
@@ -1755,7 +1771,11 @@ impl Runtime {
             }
         };
         if let super::job_journal::Journaled::Record(label) = &journaled {
-            self.journal_record(label, &serde_json::json!({ "response": resp.value, "usage": resp.usage }))?;
+            let mut answer = serde_json::json!({ "response": resp.value, "usage": resp.usage });
+            if let Some(model) = &resp.answered_by {
+                answer["answered_by"] = serde_json::json!(model);
+            }
+            self.journal_record(label, &answer)?;
         }
         if let Some(fingerprint) = cache_fingerprint.as_deref() {
             self.prompt_cache

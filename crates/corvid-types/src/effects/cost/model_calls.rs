@@ -109,6 +109,8 @@ pub enum UnknownKind {
     Recursion,
     ModuleNotLoaded,
     ReplySchemaNotMeasured,
+    /// The `corvid.toml` that prices the calls could not be read.
+    ConfigurationUnreadable,
     /// The estimate has no bound for a cause the tree does not name: never
     /// expected, kept so a bound is never reported known when it is not.
     Unbounded,
@@ -130,6 +132,7 @@ impl UnknownKind {
             Self::Recursion => "recursion",
             Self::ModuleNotLoaded => "module_not_loaded",
             Self::ReplySchemaNotMeasured => "reply_schema_not_measured",
+            Self::ConfigurationUnreadable => "configuration_unreadable",
             Self::Unbounded => "unbounded",
         }
     }
@@ -171,6 +174,11 @@ impl PromptCalls {
 /// `model_limit` answers a declared model's own `max_tokens:` by the name
 /// a prompt names it by, as the runtime finds it when it sends a request.
 pub fn prompt_calls(prompt: &PromptDecl, model_limit: &dyn Fn(&str) -> Option<u64>) -> PromptCalls {
+    // An `adversarial` check sends no request of its own; its three stages
+    // are prompts, each a step of the cost tree with calls of its own.
+    if prompt.adversarial.is_some() {
+        return PromptCalls::default();
+    }
     let name = prompt.name.name.as_str();
     let mut unknown = Vec::new();
     // Why a reply has no length bound; said before the other reasons, as
@@ -178,9 +186,7 @@ pub fn prompt_calls(prompt: &PromptDecl, model_limit: &dyn Fn(&str) -> Option<u6
     let mut no_limit = Vec::new();
     let input_tokens = input_bound(prompt, &mut unknown);
     // Every call is counted as sending the prompt's images: each model it
-    // can reach, and an escalation, is sent them. An adversarial check's
-    // later stages send text only, so counting the images there too can
-    // only over-count, which keeps the bound sound.
+    // can reach, and an escalation, is sent them.
     let images = prompt.params.iter().filter(|param| is_image(&param.ty)).count() as u64;
     if prompt.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. })) {
         unknown.push(UnknownReason::new(
@@ -194,6 +200,13 @@ pub fn prompt_calls(prompt: &PromptDecl, model_limit: &dyn Fn(&str) -> Option<u6
             UnknownKind::ReplyFedBack,
             name,
             format!("Prompt {name} sends the model's reply back to a model (repair or a judge), and a reply's bytes have no bound."),
+        ));
+    }
+    if let Some(stronger) = &prompt.stream.escalate_to {
+        unknown.push(UnknownReason::new(
+            UnknownKind::ReplyFedBack,
+            name,
+            format!("Prompt {name} hands a weak answer to model {} to continue (`escalate_to`), and a reply's bytes have no bound.", stronger.name),
         ));
     }
     // Either requirement alone has the runtime pick the cheapest model that
@@ -225,10 +238,6 @@ pub fn prompt_calls(prompt: &PromptDecl, model_limit: &dyn Fn(&str) -> Option<u6
         calls.extend(ensemble.disagreement_escalation.iter().map(|model| call(CallModel::Named(model.name.clone()))));
     } else if let Some(progressive) = &prompt.progressive {
         calls.extend(progressive.stages.iter().map(|stage| call(CallModel::Named(stage.model.name.clone()))));
-    } else if let Some(adversarial) = &prompt.adversarial {
-        for role in [&adversarial.proposer, &adversarial.challenger, &adversarial.adjudicator] {
-            calls.push(call(CallModel::Named(role.name.clone())));
-        }
     } else if let Some(route) = &prompt.route {
         calls.push(call(CallModel::DearestOf(route.arms.iter().map(|arm| arm.model.name.clone()).collect())));
     } else if let Some(rollout) = &prompt.rollout {
@@ -264,9 +273,6 @@ fn output_bound(
         }
     };
     let models: &[String] = match model {
-        // An adversarial check names its three stages, which are prompts:
-        // no model's limit is read for one.
-        CallModel::Named(_) if prompt.adversarial.is_some() => &[],
         CallModel::Named(model) => std::slice::from_ref(model),
         CallModel::DearestOf(models) => models,
         // The request of a prompt that names no model carries no model's
@@ -420,6 +426,18 @@ pub trait Pricing {
     }
     /// The model a prompt that names none runs on, when it is known.
     fn default_model(&self) -> Option<String>;
+    /// The models a call to `model` can move to when it fails, as the
+    /// deployment's configuration says (`fall_back_to`). Only the model that
+    /// answers is charged, so a call costs at most the dearest of `model`
+    /// and these.
+    fn fallbacks(&self, _model: &str) -> Vec<String> {
+        Vec::new()
+    }
+    /// Why the configuration that prices a call could not be read, when it
+    /// could not: every bound is then unknown.
+    fn unreadable(&self) -> Option<String> {
+        None
+    }
     /// The tokens of the reply schema `prompt` sends, when it asks for a
     /// structured reply; `None` when the schema was not measured, which
     /// leaves the bound unknown rather than counting it as nothing.
@@ -627,6 +645,13 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
         .collect();
     let subject = qualified(file, prompt);
     let mut total = Decimal::ZERO;
+    if let Some(why) = pricing.unreadable().filter(|_| !calls.calls.is_empty()) {
+        reasons.push(UnknownReason {
+            kind: UnknownKind::ConfigurationUnreadable,
+            subject: "corvid.toml".to_string(),
+            message: format!("What the models charge is not known, because their configuration cannot be read: {why}."),
+        });
+    }
     for call in &calls.calls {
         let models: Vec<String> = match &call.model {
             CallModel::Named(model) => vec![model.clone()],
@@ -654,14 +679,26 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
         };
         let input = call.input_tokens.saturating_add(schema);
         let mut dearest = Decimal::ZERO;
-        for model in &models {
+        // Each model that can answer, with the model the call was sent to,
+        // whose limit the request keeps when it moves. A `with batch` call
+        // never moves.
+        let answering = models.iter().flat_map(|sent_to| {
+            let moves = if call.batch { Vec::new() } else { pricing.fallbacks(sent_to) };
+            std::iter::once((sent_to.clone(), sent_to)).chain(moves.into_iter().map(move |model| (model, sent_to)))
+        });
+        for (model, sent_to) in answering {
+            let model = &model;
             let price = if call.batch { pricing.batch_price(model) } else { pricing.price(model) };
             match price {
                 ModelPrice::Free => {}
                 ModelPrice::Unpriced => reasons.push(UnknownReason {
                     kind: UnknownKind::UnpricedModel,
                     subject: model.clone(),
-                    message: format!("Model {model} has no price, so a call to it costs an unknown amount."),
+                    message: if model == sent_to {
+                        format!("Model {model} has no price, so a call to it costs an unknown amount.")
+                    } else {
+                        format!("Model {model} has no price, and a failed call to {sent_to} moves to it (`fall_back_to`), so the call costs an unknown amount.")
+                    },
                 }),
                 ModelPrice::Priced { input_per_million, output_per_million } => {
                     // Each image at this model's ceiling, or no bound for it.
@@ -682,7 +719,7 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
                             }
                         }
                     };
-                    dearest = dearest.max(call_cost(input, call.output_tokens_of(model), input_per_million, output_per_million));
+                    dearest = dearest.max(call_cost(input, call.output_tokens_of(sent_to), input_per_million, output_per_million));
                 }
             }
         }

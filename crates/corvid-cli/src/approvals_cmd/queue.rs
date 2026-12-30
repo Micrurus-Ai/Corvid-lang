@@ -16,7 +16,7 @@ use super::{summarise, summarise_audit, ApprovalSummary, AuditEventSummary};
 pub struct ApprovalsQueueArgs {
     pub approvals_state: PathBuf,
     pub tenant_id: String,
-    /// Optional status filter: `pending`, `approved`, `denied`, `expired`.
+    /// Optional status filter: `pending`, `approved`, `denied`, `expired`, `not_needed`.
     pub status: Option<String>,
 }
 

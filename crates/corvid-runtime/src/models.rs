@@ -622,13 +622,11 @@ impl ModelCatalog {
         }
     }
 
-    pub fn compatible_fallbacks_for(
-        &self,
-        primary_model: &str,
-        prompt_tokens: impl Into<PromptSize>,
-        completion_tokens: u64,
-    ) -> Vec<ModelSelection> {
-        let prompt_tokens: PromptSize = prompt_tokens.into();
+    /// The models a failed call to `primary_model` moves to, in the order
+    /// its entry declares them (`fall_back_to`). Each is tried once, a
+    /// fallback's own fallbacks are not, and only the one that answers is
+    /// charged. The call, its price check and the cost bound all ask this.
+    pub fn fallbacks_of(&self, primary_model: &str) -> Vec<&RegisteredModel> {
         let Some(primary) = self.get(primary_model) else {
             return Vec::new();
         };
@@ -639,8 +637,46 @@ impl ModelCatalog {
             .iter()
             .filter_map(|name| self.get(name))
             .filter(|candidate| candidate.name != primary.name && model_is_compatible_fallback(primary, candidate).is_ok())
-            .map(|candidate| self.describe_named_model(&candidate.name, prompt_tokens, completion_tokens))
             .collect()
+    }
+
+    /// Prices `pricing` as this catalog says: which models a failed call
+    /// moves to, and each model's configured price over its declared one.
+    /// The compiler prices a project's bounds with its `corvid.toml` through
+    /// this, and a server its contract with its own
+    /// (`Runtime::price_contract`), so neither leaves out a model the other
+    /// counts.
+    pub fn price_contract(&self, pricing: &mut corvid_abi::contract_cost::ContractPricing) {
+        for model in pricing.model_names() {
+            let fallbacks: Vec<(String, Option<String>)> =
+                self.fallbacks_of(&model).into_iter().map(|fallback| (fallback.name.clone(), fallback.provider.clone())).collect();
+            if !fallbacks.is_empty() {
+                pricing.set_fallbacks(&model, fallbacks);
+            }
+        }
+        for model in pricing.model_names() {
+            let Some(entry) = self.get(&model) else { continue };
+            if let Some(prices) = entry.prices().filter(|_| entry.priced) {
+                pricing.configure(&model, entry.provider.clone(), prices.into(), corvid_abi::contract_cost::PricedBy::Configured);
+            }
+            // A declaration names the model as its provider knows it, so its
+            // own ceiling stands.
+            if corvid_types::effects::Pricing::image_tokens(pricing, &model).is_none() {
+                pricing.set_image_tokens(&model, entry.image_token_ceiling);
+            }
+        }
+    }
+}
+
+impl From<CallPrices> for corvid_abi::contract_cost::ModelPrices {
+    fn from(prices: CallPrices) -> Self {
+        Self {
+            input_per_million: prices.input_per_million,
+            output_per_million: prices.output_per_million,
+            cache_read_per_million: prices.cache_read_per_million,
+            cache_write_per_million: prices.cache_write_per_million,
+            batch_per_million: prices.batch_per_million,
+        }
     }
 }
 
@@ -1320,10 +1356,10 @@ output_cost_per_million = 75
                 .cost_per_token_in(0.0000001),
         );
 
-        let fallbacks = catalog.compatible_fallbacks_for("primary", 100, 0);
+        let fallbacks = catalog.fallbacks_of("primary");
         let names: Vec<_> = fallbacks
             .into_iter()
-            .map(|selection| selection.model)
+            .map(|fallback| fallback.name.clone())
             .collect();
         // The declared order, not the cheapest first; a declared model of the
         // same provider is the author's choice; one outside the primary's
@@ -1338,7 +1374,7 @@ output_cost_per_million = 75
         let mut catalog = ModelCatalog::new();
         catalog.register(RegisteredModel::new("primary").provider("openai"));
         catalog.register(RegisteredModel::new("anything").provider("anthropic"));
-        assert!(catalog.compatible_fallbacks_for("primary", 100, 0).is_empty());
+        assert!(catalog.fallbacks_of("primary").is_empty());
     }
 
     /// A declared fallback that is not a model, or that breaks what the

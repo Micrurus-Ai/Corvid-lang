@@ -286,12 +286,6 @@ fn both_engines_send_the_limit_the_budget_counts() {
     let mut counted = BTreeMap::new();
     calls_by_prompt(&plan.costs["main"].tree, &mut counted);
     for (prompt, model, limit) in &expected {
-        // An adversarial check's stages are prompts, which its bound names
-        // and does not follow, so it is unknown whatever they carry.
-        if matches!(prompt.as_str(), "propose_it" | "critique" | "settle") {
-            assert!(!counted["checked"].unknown.is_empty(), "{:#?}", counted["checked"]);
-            continue;
-        }
         let calls = counted.get(prompt).unwrap_or_else(|| panic!("the plan reaches {prompt}: {counted:#?}"));
         match limit {
             Some(limit) => assert!(

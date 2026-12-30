@@ -48,7 +48,8 @@ pub(super) fn answer_when_asked(table: &RouteTable) {
     match request.action.as_str() {
         "list" => {
             let caller = authorize(table, &signed_in, &format!("GET {DELEGATIONS_PATH}"), request.credentials);
-            answered(("GET", DELEGATIONS_PATH.to_string()), grants::list(&store, &caller.actor.id, now_ms()), Done::default())
+            let (answer, done) = grants::list(&store, &caller.actor.id, now_ms());
+            answered(("GET", DELEGATIONS_PATH.to_string()), answer, done)
         }
         "create" => {
             let caller = authorize(table, &signed_in, &format!("POST {DELEGATIONS_PATH}"), request.credentials);
@@ -82,12 +83,12 @@ fn read_request() -> (DelegationsRequest, Vec<u8>) {
 }
 
 /// Trace what the request to `route` (its method, and the route as
-/// declared) did in a run of its own, report any record that could not be
-/// written, and answer.
+/// declared) did in a run of its own, say in the log why any store failed,
+/// and answer.
 fn answered((method, route): (&str, String), answer: Answer, done: Done) -> ! {
     super::route_runner_exports::record_in_its_run(method, &route, done.traces);
     for failure in done.store_failures {
-        say!("corvid server: the activity store failed: {failure}");
+        say!("corvid server: {method} {route} failed (store_failed): {failure}");
     }
     match answer.body {
         Some(body) => answer_envelope(answer.status, body),

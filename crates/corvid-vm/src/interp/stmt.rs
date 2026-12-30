@@ -276,13 +276,15 @@ impl<'ir> Interpreter<'ir> {
 
     /// Refuses a call to `model` before it is sent when a budget is open and
     /// the model bills per token with no price (model prices MP-2), through
-    /// the runtime's one rule, so both tiers refuse the same calls.
-    pub(super) fn require_price_under_budget(&self, model: &str, span: Span) -> Result<(), InterpError> {
+    /// the runtime's one rule, so both tiers refuse the same calls. `moves`
+    /// says whether a failed call can move to another model, which a
+    /// stream's and a batch's cannot.
+    pub(super) fn require_price_under_budget(&self, model: &str, moves: bool, span: Span) -> Result<(), InterpError> {
         if self.budget_left().is_none() {
             return Ok(());
         }
         self.runtime
-            .require_billed_price(model)
+            .require_billed_price(model, moves)
             .map_err(|error| InterpError::new(InterpErrorKind::Runtime(error), span))
     }
 

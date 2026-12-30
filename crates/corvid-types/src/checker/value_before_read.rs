@@ -20,9 +20,9 @@
 //!
 //! Only the names a body binds itself are held to this: a parameter, a
 //! route's own values and a name bound some other way hold a value from
-//! the start. A later arm of a `match` reading a name only an earlier
-//! arm's pattern binds is the matrix rule's (E0274), not this one, so it
-//! is not reported twice.
+//! the start. A name a `match` pattern binds is its arm's own, a new
+//! local the resolver lets nothing outside the arm read, so the arms of a
+//! `match` never give a name of the body a value: an arm is an expression.
 //!
 //! See `docs/proposals/a-name-has-a-value-before-it-is-read.md`.
 
@@ -112,15 +112,6 @@ struct OpenMatch {
     start: FlowState,
     /// The state at the end of each arm checked so far.
     ends: Vec<FlowState>,
-    /// The names the patterns of the arms checked so far bound, which a
-    /// later arm's read leaves to the matrix rule (E0274).
-    earlier_patterns: HashSet<LocalId>,
-    /// The names this arm's pattern bound, once it is checked.
-    this_pattern: HashSet<LocalId>,
-    /// The names that held a value when this arm's pattern began.
-    before_pattern: HashSet<LocalId>,
-    /// The names an earlier arm's pattern bound, while this arm is checked.
-    excused: HashSet<LocalId>,
     from_if_else: bool,
 }
 
@@ -271,18 +262,9 @@ impl Checker<'_> {
 
     /// An arm starts, from the state where every arm starts.
     pub(super) fn flow_enter_arm(&mut self) {
-        let Some(frame) = self.value_flow.matches.last_mut() else { return };
-        frame.excused = frame.earlier_patterns.clone();
-        frame.before_pattern = frame.start.valued.clone();
+        let Some(frame) = self.value_flow.matches.last() else { return };
         let start = frame.start.clone();
         self.flow_restore(start);
-    }
-
-    /// The arm's pattern is checked: the names it bound are noted.
-    pub(super) fn flow_after_pattern(&mut self) {
-        let now = self.value_flow.now.valued.clone();
-        let Some(frame) = self.value_flow.matches.last_mut() else { return };
-        frame.this_pattern = now.difference(&frame.before_pattern).copied().collect();
     }
 
     /// The arm ends.
@@ -290,9 +272,6 @@ impl Checker<'_> {
         let now = self.flow_snapshot();
         let Some(frame) = self.value_flow.matches.last_mut() else { return };
         frame.ends.push(now);
-        let this_pattern = std::mem::take(&mut frame.this_pattern);
-        frame.earlier_patterns.extend(this_pattern);
-        frame.excused.clear();
     }
 
     /// The `match` ends: a name goes on with a value when every arm gave
@@ -312,9 +291,6 @@ impl Checker<'_> {
     pub(super) fn flow_refuses_read(&mut self, local: LocalId, name: &str, span: Span) -> bool {
         let flow = &self.value_flow;
         if !flow.tracked.contains(&local) || flow.now.ended || flow.now.valued.contains(&local) {
-            return false;
-        }
-        if flow.matches.iter().any(|frame| frame.excused.contains(&local)) {
             return false;
         }
         let (path, before) = match flow.gaps.get(&local) {

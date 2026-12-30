@@ -307,7 +307,7 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, judged: &IrFile, pla
         .iter()
         .find(|agent| agent.id == action.agent)
         .ok_or_else(|| "internal compiler error: the action has no lowered body".to_string())?;
-    let encodable = |ty: &Type| crate::native_json_encodable_type(ty, &judged.types);
+    let encodable = |ty: &Type| crate::lowering::native_edge_answer_type(ty, &judged.types);
     if agent.params.iter().any(|param| is_caller(&param.ty)) && !action.policy.requires_auth() {
         return Err("it reads its caller but requires no sign-in".into());
     }
