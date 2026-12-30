@@ -10,6 +10,10 @@ A test makes a keyed call to a built server, ages that call's row by two days in
 
 Each keyed call sweeps the answers past their time before it is admitted, with the store's own `sweep`. A sweep that finds the store busy is left to the next call, and the call goes on.
 
+## After review
+
+The automated review found that the store's `sweep` deleted every row older than the declared time, a call still running included, while `arrive` keeps an unfinished call's key for ten minutes whatever the declared time. With `retries answered for: 1 minute` and an action that runs longer, a retry after a minute would have found nothing and run the action again. The sweep now deletes by the rule `arrive` reads: an answer past the declared time, and a call unanswered past ten minutes. A unit test holds both, and that before that much time has passed nothing is stale.
+
 ## Tested
 
 On macOS:
