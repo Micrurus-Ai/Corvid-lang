@@ -15,9 +15,7 @@
 //!   and a run whose caller left can be dropped.
 
 use std::future::Future;
-use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
@@ -111,32 +109,15 @@ impl RequestStop {
     }
 
     /// Between two steps of a working program: gives way when it has
-    /// worked for a while. Needs no timer, so it may be called on any
-    /// executor.
+    /// worked for a while. Timers and connections are served before it goes
+    /// on, which waking itself would not do.
     pub async fn gives_way(&self) {
         let now = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX);
         if now.saturating_sub(self.gave_way.load(Ordering::Relaxed)) < GIVES_WAY_AFTER.as_micros() as u64 {
             return;
         }
         self.gave_way.store(now, Ordering::Relaxed);
-        GiveWay(false).await
-    }
-}
-
-/// Pending once, waking itself: the executor runs what else is ready
-/// first. Unlike `tokio::task::yield_now`, it wakes at once on an executor
-/// that is not tokio's.
-struct GiveWay(bool);
-
-impl Future for GiveWay {
-    type Output = ();
-
-    fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
-        if std::mem::replace(&mut self.0, true) {
-            return Poll::Ready(());
-        }
-        context.waker().wake_by_ref();
-        Poll::Pending
+        tokio::task::yield_now().await
     }
 }
 
