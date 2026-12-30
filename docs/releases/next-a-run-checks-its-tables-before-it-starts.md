@@ -47,8 +47,8 @@ An operation that meets a column the program declares and the stored table does 
 database `library`: table `Book` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
 ```
 
-With the start check, a program meets this only when its table is changed while it runs, or when it was built with `corvid build` and started on its own.
+With the start check, a program meets this only when its table is changed while it runs.
 
 ## Not yet
 
-A program built with `corvid build` and started on its own does not make the start check. It stops at its first operation on a missing table or an absent column, and it starts on a column whose type changed. A built server (`corvid build --target=server`) and a built job runner do make the check.
+A library built with `--target=cdylib` makes no check when it is loaded: a call that reaches a missing table returns `RuntimeError` to its host, with the same words and the migrate commands. A program built with `corvid build` makes it before its entry agent runs, in the same words under its own name, as a built server and a built job runner do.
