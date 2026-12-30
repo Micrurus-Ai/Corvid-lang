@@ -27,6 +27,7 @@ mod trust_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
+mod server_libraries;
 mod server_render;
 mod shared_server_build;
 mod live_socket_render;
@@ -1022,10 +1023,13 @@ pub fn build_server_to_disk_with(
         server_dir.join("Cargo.toml"),
         render_server_cargo_toml(&package, live.is_some()),
     )?;
+    // The libraries at the versions Corvid ships, never the newest that day.
+    std::fs::write(server_dir.join("Cargo.lock"), server_libraries::cargo_lock(&package, live.is_some()))?;
 
     let output = std::process::Command::new(server_build_cargo())
         .arg("build")
         .arg("--release")
+        .arg("--locked")
         .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(server_dir.join("Cargo.toml"))
