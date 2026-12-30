@@ -187,10 +187,17 @@ struct Desk {
     dir: tempfile::TempDir,
     helper: Vec<(String, String)>,
     manager: Vec<(String, String)>,
+    /// What the server wrote to its log, also echoed to the test's.
+    log: std::sync::Arc<std::sync::Mutex<String>>,
 }
 
 impl Drop for Desk {
+    /// Stops the server, and holds, for every test, that no runner of it
+    /// aborted (`no_runner_aborted`).
     fn drop(&mut self) {
+        if !std::thread::panicking() {
+            self.no_runner_aborted();
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -238,9 +245,33 @@ impl Desk {
             .env("CORVID_MODEL", "test-model")
             .env("CORVID_TEST_MOCK_LLM", "1")
             .env("CORVID_TEST_MOCK_LLM_RESPONSE", "answered")
-            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", waits.to_string());
-        let (child, port) = serve_support::serve_on_its_own_port(&mut command);
-        Desk { child, port, dir, helper, manager }
+            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", waits.to_string())
+            .stderr(std::process::Stdio::piped());
+        let (mut child, port) = serve_support::serve_on_its_own_port(&mut command);
+        let log = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        if let Some(stderr) = child.stderr.take() {
+            let kept = log.clone();
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                    eprintln!("{line}");
+                    let mut text = kept.lock().unwrap();
+                    text.push_str(&line);
+                    text.push('\n');
+                }
+            });
+        }
+        Desk { child, port, dir, helper, manager, log }
+    }
+
+    /// No runner of this server ended by aborting: a runner stopped at its
+    /// limit while its program's thread waited once aborted as it ended,
+    /// and its request was answered with the general failure.
+    fn no_runner_aborted(&self) {
+        // The last lines may still be on their way.
+        std::thread::sleep(Duration::from_millis(200));
+        let log = self.log.lock().unwrap();
+        assert!(!log.contains("fatal runtime error") && !log.contains("SIGABRT"), "a runner aborted:\n{log}");
     }
 
     fn send(&self, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Answered {
@@ -474,6 +505,7 @@ fn a_caller_slow_to_read_does_not_make_the_request_late() {
 
 #[test]
 fn time_spent_waiting_for_a_person_does_not_count() {
+    let mut late_approvals = Vec::new();
     for server in servers() {
         let desk = Desk::open(server);
         let ask = |path: &str| {
@@ -491,6 +523,19 @@ fn time_spent_waiting_for_a_person_does_not_count() {
         let ended = approve(&slow);
         assert!(ended.took >= Duration::from_millis(1_900) && ended.took < Duration::from_secs(4), "{server:?}: {ended:?}");
         assert!(ended.body.to_string().contains(LATE), "{server:?}: {ended:?}");
+        // Its retry names the approval, which is each server's own.
+        let mut body = ended.body.clone();
+        if let Some(url) = body.pointer_mut("/retry/url") {
+            *url = json!(url.as_str().unwrap_or_default().replace(slow.as_str(), "<id>"));
+        }
+        late_approvals.push((server, ended.status, body));
+    }
+    // The approval of a run past its limit is answered alike by both
+    // servers, `corvid serve`'s answer first, status and body: a runner
+    // that aborted as it stopped was answered with the general failure.
+    let (reference, status, body) = &late_approvals[0];
+    for (server, other_status, other_body) in &late_approvals[1..] {
+        assert_eq!((other_status, other_body), (status, body), "{server:?} answers the late approval as {reference:?} does");
     }
 }
 
