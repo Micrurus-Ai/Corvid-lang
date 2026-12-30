@@ -146,6 +146,14 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
     let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::developer_command("corvid act", for_tests))
         .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
     switches.say_line_once();
+    // An action run here opens the program's own tables, so it starts only
+    // when each is in its database as declared: the check `corvid run` and
+    // `corvid serve` make, in the same words. Sent to a server, the server
+    // made it when it started.
+    if let Some(refusal) = corvid_driver::tables_at_start::refusal_before_a_run("corvid act", &ir, &source, file) {
+        eprintln!("error: {refusal}");
+        return Ok(1);
+    }
     let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode, &switches)? else {
         return Ok(1);
     };

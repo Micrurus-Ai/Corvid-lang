@@ -98,6 +98,12 @@ fn a_rule_is_asked_alike_on_both_engines() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("people.cor"), PEOPLE).unwrap();
     std::fs::write(dir.path().join("main.cor"), MAIN).unwrap();
+    // The program declares a table, so it starts only once the table is in
+    // its database, though asking a rule never reads it.
+    for step in [&["migrate", "plan", "main.cor"][..], &["migrate", "up", "--program", "main.cor"][..]] {
+        let migrated = Command::new(env!("CARGO_BIN_EXE_corvid")).args(step).current_dir(dir.path()).output().unwrap();
+        assert!(migrated.status.success(), "{step:?}: {}{}", String::from_utf8_lossy(&migrated.stdout), String::from_utf8_lossy(&migrated.stderr));
+    }
     let interpreted = run(dir.path(), "interp");
     assert_eq!((interpreted.0, interpreted.1.as_str()), (Some(0), EXPECTED), "the interpreter: {}", interpreted.2);
     let native = run(dir.path(), "native");
