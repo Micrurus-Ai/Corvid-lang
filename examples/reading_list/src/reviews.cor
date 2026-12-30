@@ -180,6 +180,7 @@ agent review_screen(selected: Int) -> Result<String, String>:
 traces: none
 
 server reviews:
+    timeout: 30s
     page language: "en"
     route GET "/" -> html:
         return match review_screen(0):

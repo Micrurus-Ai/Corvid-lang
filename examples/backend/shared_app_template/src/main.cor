@@ -87,6 +87,7 @@ agent connector_mocks() -> ConnectorMockSummary:
 traces: none
 
 server shared_app_template:
+    timeout: 30s
     route GET "/healthz" -> json HealthResponse:
         return healthz()
     route GET "/readyz" -> json ReadinessResponse:

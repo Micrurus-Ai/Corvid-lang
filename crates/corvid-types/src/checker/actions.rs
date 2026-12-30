@@ -22,6 +22,9 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
+        if let Some(declared) = &spec.timeout {
+            self.check_request_timeout(format!("action `{}`", agent.name.name), declared);
+        }
         // An assistant acts for a signed-in person, who confirms its calls,
         // so offering one needs a way to sign in.
         if let Some(line) = &spec.assistants {

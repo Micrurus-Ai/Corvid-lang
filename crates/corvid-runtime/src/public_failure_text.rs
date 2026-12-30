@@ -42,6 +42,10 @@ pub enum TypedStop {
     /// An action called with a `Caller` that lacks what its `requires`
     /// declares (shared actions).
     InsufficientAuthority,
+    /// A request that ran past the time limit its server, route or action
+    /// declares (`timeout: 30s`), in the words of
+    /// [`crate::request_limit`].
+    RequestLate { seconds: u64 },
 }
 
 impl TypedStop {
@@ -50,6 +54,7 @@ impl TypedStop {
         match self {
             TypedStop::Timeout { .. } => 504,
             TypedStop::InsufficientAuthority => 403,
+            TypedStop::RequestLate { .. } => crate::request_limit::LATE_STATUS,
             _ => 500,
         }
     }
@@ -62,6 +67,7 @@ impl TypedStop {
             TypedStop::ConfidenceFloor { .. } => "confidence_below_floor",
             TypedStop::Timeout { .. } => "handler_timeout",
             TypedStop::InsufficientAuthority => "insufficient_authority",
+            TypedStop::RequestLate { .. } => crate::request_limit::LATE_CODE,
         }
     }
 
@@ -74,6 +80,7 @@ impl TypedStop {
             TypedStop::ConfidenceFloor { floor } => format!("the stream's confidence fell below its declared floor of {floor:.3}"),
             TypedStop::Timeout { milliseconds } => timeout_detail(u128::from(*milliseconds)),
             TypedStop::InsufficientAuthority => "an action this request called requires authority the caller does not hold".to_string(),
+            TypedStop::RequestLate { seconds } => crate::request_limit::late_sentence(*seconds),
         }
     }
 }

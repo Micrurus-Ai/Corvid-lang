@@ -840,6 +840,16 @@ pub enum TypeErrorKind {
     /// whole number from 1 to 256.
     /// `owner` is "server `api`" or "action `summarize_archive`".
     RunsAtOnceInvalid { owner: String, count: i64 },
+    /// A request's `timeout:` on a server, a route or an action is not
+    /// from 1 to 3600 seconds. `owner` is "server `shop`", "route `GET
+    /// /stock`" or "action `summarize`".
+    RequestTimeoutInvalid { owner: String, seconds: u64 },
+    /// An action with no `timeout:` of its own, in a program whose servers
+    /// declare different ones: which applies would depend on the server a
+    /// caller reached.
+    /// `undeclared` names the servers that declare no `timeout:` at all,
+    /// when some do and some do not.
+    ActionTimeLimitDiffersByServer { action: String, servers: Vec<String>, undeclared: Vec<String> },
     /// `retries answered for:` outside 1 minute to 720 hours.
     RetriesAnsweredInvalid { server: String, message: String },
     /// A server's `page language:` that is not a language tag Corvid
@@ -1201,6 +1211,8 @@ impl TypeErrorKind {
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
             Self::RunRetentionInvalid { .. } => "E0730",
             Self::RunsAtOnceInvalid { .. } => "E0731",
+            Self::RequestTimeoutInvalid { .. } => "E0750",
+            Self::ActionTimeLimitDiffersByServer { .. } => "E0751",
             Self::RetriesAnsweredInvalid { .. } => "E0733",
             Self::PageLanguageNotATag { .. } => "E0743",
             Self::WebhookVerificationInvalid { .. } => "E0718",
@@ -1448,6 +1460,22 @@ impl TypeErrorKind {
             }
             Self::RunsAtOnceInvalid { owner, count } => {
                 format!("{owner}'s `runs at once: {count}` is not from 1 to 256")
+            }
+            Self::RequestTimeoutInvalid { owner, seconds } => {
+                format!("{owner}'s `timeout: {seconds}s` is not from 1 to 3600 seconds")
+            }
+            Self::ActionTimeLimitDiffersByServer { action, servers, undeclared } => {
+                let named = |names: &[String]| names.iter().map(|server| format!("`{server}`")).collect::<Vec<_>>().join(", ");
+                if undeclared.is_empty() {
+                    format!("action `{action}` is answered by servers {}, which declare different `timeout:`s, and declares none of its own", named(servers))
+                } else {
+                    let (them, verb) = if undeclared.len() == 1 { ("server", "declares") } else { ("servers", "declare") };
+                    format!(
+                        "action `{action}` is answered by servers {}; {them} {} {verb} no `timeout:` while another does, so its limit would depend on the server, and the action declares none of its own",
+                        named(servers),
+                        named(undeclared)
+                    )
+                }
             }
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
@@ -2218,6 +2246,16 @@ impl TypeErrorKind {
             ),
             Self::PageLanguageNotATag { .. } => Some(
                 "write the language the pages are written in as a BCP 47 tag, such as `page language: \"en\"`, `\"fr\"`, `\"pt-BR\"` or `\"sw\"`".into(),
+            ),
+            Self::ActionTimeLimitDiffersByServer { undeclared, .. } if !undeclared.is_empty() => Some(format!(
+                "add the `timeout:` line to {}, the same as the other server's, or write the action's own limit among its first lines, such as `timeout: 30s`",
+                undeclared.iter().map(|server| format!("server `{server}`")).collect::<Vec<_>>().join(" and ")
+            )),
+            Self::ActionTimeLimitDiffersByServer { .. } => Some(
+                "write the action's own limit among its first lines, such as `timeout: 30s`, or declare the same `timeout:` in every server".into(),
+            ),
+            Self::RequestTimeoutInvalid { .. } => Some(
+                "write how long a request may run, from 1 to 3600 seconds, such as `timeout: 30s`, or `timeout: none` for no limit; work that takes longer belongs in a durable action (`Prefer: respond-async`) or a job".into(),
             ),
             Self::RunsAtOnceInvalid { .. } => Some(
                 "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),
