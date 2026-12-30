@@ -261,6 +261,8 @@ impl Lifter<'_> {
                     if let Some(guard) = &mut arm.guard {
                         if self.plan.can_fail_or_trap(guard) && !self.is_checkable_call(guard) {
                             self.lift(guard, owner);
+                        } else {
+                            self.expr(guard, owner);
                         }
                     }
                     // An arm that works on a grounded value it has not
@@ -269,6 +271,12 @@ impl Lifter<'_> {
                     // operand, as it does everywhere else.
                     if (self.plan.can_fail_or_trap(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body) {
                         self.lift(&mut arm.body, owner);
+                    } else {
+                        // An arm or guard kept in place is walked as any
+                        // expression is, so a function written in it is
+                        // lifted as one written anywhere else:
+                        // `Some(n) -> holds((m) -> m > n)`.
+                        self.expr(&mut arm.body, owner);
                     }
                 }
             }

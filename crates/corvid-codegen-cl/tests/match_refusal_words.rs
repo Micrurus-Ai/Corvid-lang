@@ -21,13 +21,15 @@ fn ir_of(src: &str) -> IrFile {
     lower(&file, &resolved, &checked)
 }
 
-/// The code generator's refusal of `src`, built as a library without the
-/// driver's check in front of it.
+/// The code generator's refusal of `src`, built as a program's object
+/// without the driver's check in front of it. A library lifts every arm
+/// that can fail into a function of its own, so it is built as the
+/// program `corvid check --native` checks.
 fn refusal_of(src: &str) -> String {
     let ir = ir_of(src);
     let dir = tempfile::tempdir().expect("tempdir");
     let object = dir.path().join("refused.o");
-    let error = compile_to_object(&ir, "refused", &object, None, None, None, true).expect_err("the code generator refuses this match");
+    let error = compile_to_object(&ir, "refused", &object, None, None, None, false).expect_err("the code generator refuses this match");
     error.to_string()
 }
 
@@ -63,21 +65,21 @@ fn a_refused_match_names_what_it_matches_as_the_check_does() {
 /// refusal says what is true of both forms: a choice between two values,
 /// naming the side by when it is chosen, not by its pattern.
 const CHOICE: &str = r#"
-agent holds(check: (Int) -> Bool, n: Int) -> Bool:
-    return check(n)
+agent parsed(text: String) -> Result<Int, String>:
+    return Ok(text.length())
 
-agent pick(xs: List<Int>, wide: Bool) -> Bool:
-    return holds((n) -> n > 0, xs.length()) if wide else false
+agent pick(text: String, wide: Bool) -> Result<Int, String>:
+    return Ok(parsed(text)? + 1) if wide else Ok(0)
 "#;
 
 const MATCH_ON_A_BOOL: &str = r#"
-agent holds(check: (Int) -> Bool, n: Int) -> Bool:
-    return check(n)
+agent parsed(text: String) -> Result<Int, String>:
+    return Ok(text.length())
 
-agent pick(xs: List<Int>, wide: Bool) -> Bool:
+agent pick(text: String, wide: Bool) -> Result<Int, String>:
     return match wide:
-        true -> false
-        _ -> holds((n) -> n > 0, xs.length())
+        true -> Ok(0)
+        _ -> Ok(parsed(text)? + 1)
 "#;
 
 #[test]
@@ -85,7 +87,7 @@ fn a_refused_choice_between_two_values_is_named_as_either_form_is_written() {
     let chosen = check_words(CHOICE);
     assert_eq!(
         chosen,
-        "a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is true writes a function in place, which native code does not run there yet"
+        "a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is true passes a failure on with `?`, which native code does not run there yet"
     );
     assert!(refusal_of(CHOICE).contains(&chosen), "the code generator and the check give the same words");
     assert_eq!(check_words(MATCH_ON_A_BOOL), chosen.replace("when it is true", "when it is false"), "`_` is the side no other arm names");

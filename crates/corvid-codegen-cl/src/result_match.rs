@@ -55,6 +55,12 @@ fn operand_supported(expr: &IrExpr) -> bool {
         // (`native_ability`) and where it is lowered, and each method
         // releases the reference an arm's read of a name takes.
         IrExprKind::BuiltinMethod { receiver, args, .. } => operand_supported(receiver) && args.iter().all(operand_supported),
+        // A function written in place lowers in an arm as anywhere, once
+        // its body is lifted into a call of an agent of its own: the
+        // closure takes its own reference to each name it holds.
+        IrExprKind::Lambda { body, .. } => {
+            crate::native_function_type(&expr.ty, crate::NativeTypeQuestion::Lowering) && crate::native_lambda_locals(body).is_some()
+        }
         // A tool or prompt call lowers in an arm as anywhere: each call
         // releases its own temporaries before it returns, so nothing it
         // allocates outlives the arm that made it.
@@ -196,6 +202,7 @@ fn expression_words(expr: &IrExpr) -> &'static str {
         IrExprKind::Lambda { .. } => "writes a function in place",
         IrExprKind::Call { .. } => "makes a call",
         IrExprKind::Match { .. } => "holds another `match`",
+        IrExprKind::TryPropagate { .. } => "passes a failure on with `?`",
         IrExprKind::Literal(IrLiteral::Nothing) => "gives nothing",
         _ => "holds an expression",
     }
