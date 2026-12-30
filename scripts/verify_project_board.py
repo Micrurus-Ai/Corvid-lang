@@ -1,6 +1,6 @@
 """Exercise drag, keyboard and confirmed assistant moves on a freshly scaffolded board."""
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from http.cookies import SimpleCookie
 import json
 import os
@@ -9,11 +9,12 @@ from pathlib import Path
 import secrets
 import sqlite3
 import subprocess
+import time
 from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
 from serve_test_session import seed_session, set_role
 from verify_reading_list import serve
 
@@ -29,6 +30,43 @@ def request(url, headers, payload=None):
             return reply.status, json.load(reply)
     except HTTPError as error:
         return error.code, json.load(error)
+
+
+@contextmanager
+def explained(url, credentials):
+    """Say what the page, its reads and the server each held when a step fails."""
+    seen = {"events": []}
+    try:
+        yield seen
+    except (AssertionError, PlaywrightError):
+        page, events = seen.get("page"), seen["events"]
+        if page:
+            print("Failed at:", round(time.monotonic() - seen["opened"], 2))
+            markup = page.evaluate("document.querySelector('[data-corvid-activity]')?.outerHTML ?? 'no activity panel'")
+            print("Panel markup:", markup[:4000])
+            print("Page events:", *events[-60:], sep="\n  ")
+            print("Server history:", json.dumps(request(url + "/__activity?limit=5", credentials)[1])[:3000], flush=True)
+        raise
+
+
+def watch(page, seen):
+    """Keep what `page` logs, where it goes, and how each read of its activity ended."""
+    seen.update(page=page, opened=time.monotonic())
+
+    def note(text):
+        seen["events"].append(f"{time.monotonic() - seen['opened']:.2f} {text}")
+
+    def of_activity(asked, how):
+        if "/__activity" in asked.url:
+            note(f"{asked.method} {asked.url} {how}")
+
+    page.on("console", lambda message: note(f"console {message.type}: {message.text}"))
+    page.on("pageerror", lambda error: note(f"page error: {error}"))
+    page.on("framenavigated", lambda frame: note(f"navigated: {frame.url}") if frame == page.main_frame else None)
+    page.on("request", lambda asked: of_activity(asked, "asked"))
+    page.on("response", lambda reply: of_activity(reply.request, f"answered {reply.status}"))
+    page.on("requestfinished", lambda asked: of_activity(asked, "read whole"))
+    page.on("requestfailed", lambda asked: of_activity(asked, f"failed: {asked.failure}"))
 
 
 def trial(cli, browser, root, renamed):
@@ -132,12 +170,9 @@ def trial(cli, browser, root, renamed):
                                       "httpOnly": key == "corvid_session"}])
             return context
 
-        with session(editor) as context, session(viewer) as observer:
+        with session(editor) as context, session(viewer) as observer, explained(url, editor) as seen:
             page = context.new_page()
-            events = []
-            page.on("console", lambda message: events.append(f"console {message.type}: {message.text}"))
-            page.on("pageerror", lambda error: events.append(f"page error: {error}"))
-            page.on("framenavigated", lambda frame: events.append(f"navigated: {frame.url}") if frame == page.main_frame else None)
+            watch(page, seen)
             page.goto(url)
             remote = observer.new_page()
             remote.goto(url)
@@ -291,14 +326,7 @@ def trial(cli, browser, root, renamed):
             newer = row()
             expect(entries.first).to_contain_text("You: " + label)
             change = entries.filter(has_text="position: 2, to: In progress").filter(has_text="You confirmed it")
-            try:
-                expect(change).to_have_count(1)
-            except AssertionError:
-                print("Activity panel:", activity.inner_text())
-                print("Panel markup:", page.evaluate("document.querySelector('[data-corvid-activity]')?.outerHTML")[:2000])
-                print("Page events:", "\n".join(events[-30:]))
-                print("Server history:", json.dumps(request(url + "/__activity?limit=5", editor)[1])[:3000])
-                raise
+            expect(change).to_have_count(1)
             change.get_by_role("button", name="Undo").click()
             expect(said).to_have_text("Undo refused: the change was edited since. The newer edit was kept.")
             expect(change).to_contain_text("Undo refused: a newer edit was kept")
