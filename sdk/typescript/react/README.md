@@ -2,7 +2,7 @@
 
 [Corvid](https://github.com/Micrurus-Ai/Corvid-lang) is a language for building a whole application: its pages, its backend and its AI. This package lets a React page use a Corvid app: call an action, read a stream as it arrives, and page through results. It works over [`@corvid-lang/client`](https://github.com/Micrurus-Ai/Corvid-lang/tree/main/sdk/typescript/client#readme), and the types come from the client `corvid` writes for your app.
 
-It needs React 18 or newer, and the same version of `@corvid-lang/client`.
+It works with React 18 and 19, and needs the same version of `@corvid-lang/client`.
 
 ## Quick start
 

@@ -6,10 +6,13 @@ It builds the package beside the client, runs the tests of its hooks, and
 checks which files are in it. Then it writes the starter
 (`corvid generate frontend`) for an app, installs both packed files there,
 type-checks and builds it, and renders components from the installed
-package in Node. Nothing is published. It needs Node and npm.
+package in Node. All of it is done on each React the package says it works
+with: the one it is developed on, and the one the starter is written with.
+Nothing is published. It needs Node and npm.
 """
 import argparse
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -30,6 +33,33 @@ console.log(renderToStaticMarkup(createElement(CorvidAgentForm, { fields: [{ nam
 """
 
 
+def on_starter(npm: str, node: str, starter: Path, files: list[str], react: list[str]) -> None:
+    """The packed files, used in the starter with the React it names, or the one given."""
+    run([npm, "install", "--no-audit", "--no-fund", "--save-exact", *files, *react], starter)
+    version = json.loads((starter / "node_modules/react/package.json").read_text(encoding="utf-8"))["version"]
+    # `skipLibCheck` is turned off, so the package's own types are checked
+    # against this React's.
+    run([node, "node_modules/typescript/bin/tsc", "--noEmit", "--skipLibCheck", "false"], starter)
+    run([npm, "run", "build"], starter)
+    if not list((starter / "dist").rglob("*.js")):
+        sys.exit("The starter's build wrote no JavaScript.")
+    print(f"The starter type-checks and builds on the installed packages, with React {version}")
+
+    # A mistake in a component's props is caught by the package's types.
+    page = starter / "src/App.tsx"
+    text = page.read_text(encoding="utf-8")
+    page.write_text(text.replace("providers={", "provider={").replace("fields={", "field={"), encoding="utf-8")
+    if "does not exist" not in run([npm, "run", "typecheck"], starter, passes=False):
+        sys.exit("A wrong prop was not named.")
+    print("A prop the package does not have is refused")
+
+    (starter / "renders.mjs").write_text(RENDERS, encoding="utf-8")
+    text = run([node, "renders.mjs"], starter)
+    if "Sign in with google" not in text or "<form>" not in text or ">card</span>" not in text:
+        sys.exit(f"The installed components did not render as expected:\n{text}")
+    print("The installed components render in Node")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", type=Path, required=True, help="the corvid to write the starter with")
@@ -43,34 +73,32 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
+        starter = work / "starter"
+        run([cli, "generate", "frontend", str(APP), "--out", str(starter)], work)
+        written = json.loads((starter / "package.json").read_text(encoding="utf-8"))
+        newer, newer_types = written["dependencies"]["react"], written["devDependencies"]["@types/react"]
+        older, older_types = manifest["devDependencies"]["react"], manifest["devDependencies"]["@types/react"]
+        tested = " || ".join(f"^{version.split('.')[0]}.0.0" for version in (older, newer))
+        if manifest["peerDependencies"]["react"] != tested:
+            sys.exit(f"{manifest['name']} says it works with React {manifest['peerDependencies']['react']}, and is tested on {tested}.")
+
         # The package is built with the client beside it, so that is first.
         client_file = packed(npm, CLIENT, built(npm, CLIENT, work), work)
         source = built(npm, REACT, work)
-        run([npm, "test"], source)
-        print("The hooks pass their tests")
         react_file = packed(npm, REACT, source, work)
+        run([npm, "test"], source)
+        print(f"The hooks pass their tests on React {older}")
+        run([npm, "install", "--no-audit", "--no-fund", "--no-save", f"react@{newer}", f"react-test-renderer@{newer}", f"@types/react@{newer_types}"], source)
+        run([npm, "run", "build"], source)
+        run([npm, "test"], source)
+        print(f"The hooks build and pass their tests on React {newer}")
 
-        starter = work / "starter"
-        run([cli, "generate", "frontend", str(APP), "--out", str(starter)], work)
-        run([npm, "install", "--no-audit", "--no-fund", str(client_file), str(react_file)], starter)
-        run([npm, "run", "build"], starter)
-        if not list((starter / "dist").rglob("*.js")):
-            sys.exit("The starter's build wrote no JavaScript.")
-        print("The starter type-checks and builds on the installed packages")
-
-        # A mistake in a component's props is caught by the package's types.
-        page = starter / "src/App.tsx"
-        text = page.read_text(encoding="utf-8")
-        page.write_text(text.replace("providers={", "provider={").replace("fields={", "field={"), encoding="utf-8")
-        if "does not exist" not in run([npm, "run", "typecheck"], starter, passes=False):
-            sys.exit("A wrong prop was not named.")
-        print("A prop the package does not have is refused")
-
-        (starter / "renders.mjs").write_text(RENDERS, encoding="utf-8")
-        text = run([node, "renders.mjs"], starter)
-        if "Sign in with google" not in text or "<form>" not in text or ">card</span>" not in text:
-            sys.exit(f"The installed components did not render as expected:\n{text}")
-        print("The installed components render in Node")
+        files = [str(client_file), str(react_file)]
+        on_older = work / "starter-on-older"
+        shutil.copytree(starter, on_older)
+        on_starter(npm, node, starter, files, [])
+        types = [f"@types/react@{older_types}", f"@types/react-dom@{older_types}"]
+        on_starter(npm, node, on_older, files, [f"react@{older}", f"react-dom@{older}", *types])
 
 
 if __name__ == "__main__":
