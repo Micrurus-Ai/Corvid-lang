@@ -216,7 +216,7 @@ mod tests {
     fn a_returned_refusal_is_a_tool_error_the_assistant_can_correct() {
         use corvid_public_json::refused_input::Sent;
         let returned = json!({ "tag": "err", "err": { "field": "name", "rule": "len_between(2, 60)", "message": "Write text of 2 to 60 characters.", "found": "\"A\"" } });
-        let body = corvid_public_json::returned_refusal::of_answer(&returned, Sent::ActionParameter).unwrap().to_json_text();
+        let body = corvid_public_json::returned_refusal::of_answer(&returned, Sent::ActionParameter, &[]).unwrap().to_json_text();
         let told = tool_result("add_person", 400, body.as_bytes());
         assert_eq!(told["isError"], json!(true));
         assert_eq!(told["content"][0]["text"], "`name`: Write text of 2 to 60 characters.");

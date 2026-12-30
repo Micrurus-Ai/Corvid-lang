@@ -150,6 +150,8 @@ fn evaluation(
     let encoding = ReplyEncoding {
         ty: agent.return_ty.clone(),
         types,
+        // A live page's query returns rows, never a declared error.
+        returned_error: None,
     };
     let mut args = Vec::with_capacity(agent.params.len());
     let mut key = QueryKey {
