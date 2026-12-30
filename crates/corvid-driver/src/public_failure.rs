@@ -56,10 +56,7 @@ fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
     let typed = |stop: TypedStop| PublicFailure::new(stop.status(), stop.code(), stop.detail());
     match kind {
         InterpErrorKind::Timeout { milliseconds } => typed(TypedStop::Timeout { milliseconds: *milliseconds }),
-        InterpErrorKind::RequestTimeLimit { seconds } => {
-            use corvid_runtime::request_limit::{late_sentence, LATE_CODE, LATE_STATUS};
-            PublicFailure::new(LATE_STATUS, LATE_CODE, late_sentence(*seconds))
-        }
+        InterpErrorKind::RequestTimeLimit { seconds } => typed(TypedStop::RequestLate { seconds: *seconds }),
         InterpErrorKind::BudgetExceeded { budget, .. } => typed(TypedStop::Budget { budget: *budget }),
         InterpErrorKind::TokenLimitExceeded { limit, .. } => typed(TypedStop::TokenLimit { limit: *limit }),
         InterpErrorKind::ConfidenceFloorBreached { floor, .. } => typed(TypedStop::ConfidenceFloor { floor: *floor }),
