@@ -92,6 +92,10 @@ fn stop_late(seconds: u64) -> ! {
     let stop = crate::public_failure_text::TypedStop::RequestLate { seconds };
     let sentence = stop.detail();
     crate::native_trace::run_failed(&sentence);
+    // The process ends now: a thread still waiting on a call finds its
+    // runtime shut down and panics, which says nothing the stop's own line
+    // does not, so the log keeps only that line.
+    std::panic::set_hook(Box::new(|_| {}));
     super::outage::stop_program(&format!("corvid: {sentence}"), Some(stop))
 }
 
