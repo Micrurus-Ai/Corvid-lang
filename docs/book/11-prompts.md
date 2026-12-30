@@ -471,9 +471,13 @@ agent brief(text: String) -> String:
   `corvid run`, `corvid serve` and the other commands read it from the
   program's project. A compiled binary reads the `corvid.toml` beside
   it, which `corvid build` copies there, and never one near the
-  directory it is started in. `CORVID_CONFIG=<file>` names another
-  file; a named file that is missing or broken stops the program at
-  start, naming it, and is never priced as if it were absent.
+  directory it is started in. It starts only with the file it was built
+  with: one that another build, or an edit, put there after it stops it
+  at start, naming the file, so its budget is never counted with prices
+  it was not built with. `CORVID_CONFIG=<file>` names another file,
+  which is taken as it is; a named file that is missing or broken stops
+  the program at start, naming it, and is never priced as if it were
+  absent.
 
 ## Failover
 

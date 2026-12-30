@@ -13,6 +13,7 @@
 
 use crate::app_contract::{ApplicationContract, ContractAction, ContractCallable};
 use crate::ts_client::{emit_ts_client, GeneratedFile};
+use crate::ts_names;
 
 /// Generate the React starter project files for a contract.
 pub fn emit_react_frontend(contract: &ApplicationContract) -> Result<Vec<GeneratedFile>, crate::sdk_gen::SdkRefusal> {
@@ -90,11 +91,11 @@ fn action_section(action: &ContractAction, contract: &ApplicationContract) -> St
         .and_then(|ty| contract.types.iter().find(|t| &t.name == ty));
     let (fields, call) = match record {
         Some(record) => {
-            let fields: Vec<String> = record.fields.iter().map(|f| format!("{{ name: \"{}\" }}", f.key())).collect();
+            let fields: Vec<String> = record.fields.iter().map(|f| format!("{{ name: {} }}", ts_names::quote(f.key()))).collect();
             let value: Vec<String> = record
                 .fields
                 .iter()
-                .map(|f| format!("{}: {}", f.key(), coerce_field(f.key(), &f.type_name)))
+                .map(|f| format!("{}: {}", ts_names::property(f.key()), coerce_field(f.key(), &f.type_name)))
                 .collect();
             (fields, format!("{{ {} }}", value.join(", ")))
         }
@@ -104,18 +105,16 @@ fn action_section(action: &ContractAction, contract: &ApplicationContract) -> St
         ),
     };
     format!(
-        "      <section>\n        <h2>{name}</h2>\n        <{form} fields={{[{fields}]}} call={{(v) => api.{name}({call})}} />\n      </section>\n",
+        "      <section>\n        <h2>{name}</h2>\n        <{form} fields={{[{fields}]}} call={{(v) => api.{method}({call})}} />\n      </section>\n",
         fields = fields.join(", "),
+        method = ts_names::action_method(contract, name),
     )
 }
 
 /// Map a form field (always a string) into the agent's parameter type.
 fn coerce_field(name: &str, ty: &str) -> String {
-    if ty == "Int" || ty == "Float" {
-        format!("Number(v.{name})")
-    } else {
-        format!("v.{name}")
-    }
+    let value = ts_names::read_property("v", name);
+    if ty == "Int" || ty == "Float" { format!("Number({value})") } else { value }
 }
 
 /// `CORVID_VERSION` is this Corvid's own version, which a release publishes
@@ -318,6 +317,15 @@ public agent helper(x: Int) -> Int:
         assert!(package.contains("\"typescript\": \"5.9.3\""));
         assert!(!package.contains("\": \"*\""));
         assert!(!package.contains("\": \"^"));
+    }
+
+    #[test]
+    fn a_field_whose_key_is_no_name_is_read_and_sent_by_its_key() {
+        let contract = contract_for(
+            "public type Signup:\n    @json(key: \"first-visit\")\n    visits: Int\n\naction client(new: Signup) -> Int requires anyone:\n    return new.visits\n",
+        );
+        let app = app_tsx(&contract);
+        assert!(app.contains(r#"fields={[{ name: "first-visit" }]} call={(v) => api.client_({ "first-visit": Number(v["first-visit"]) })}"#), "{app}");
     }
 
     #[test]

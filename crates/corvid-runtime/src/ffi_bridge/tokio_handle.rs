@@ -90,6 +90,9 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
     // The test switches the build honours, from its mark: a plain build
     // started with one set stops here and names it.
     let switches = super::build_mark::honoured()?;
+    // The settings beside it are the ones it was built with, or named by
+    // the operator, before anything reads them.
+    super::build_mark::settings_refusal()?;
     // The models the program imports, opened beside the binary before it
     // runs (a library calls no model yet); a missing or changed file stops it here (NL-2b).
     super::model_exports::open_registered_models();
