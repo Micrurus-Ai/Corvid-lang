@@ -137,8 +137,9 @@ pub struct StartTables<'a> {
 /// What a compiled object's `main` runs, if it has one.
 #[derive(Clone, Copy, Debug)]
 pub enum ObjectEntry<'a> {
-    /// No `main`: a library, called through its exported agents.
-    Library,
+    /// No `main`: a library, called through its exported agents, which
+    /// checks these tables at its first call when it has any.
+    Library(Option<StartTables<'a>>),
     /// A `main` that runs this agent with its command-line arguments,
     /// after checking these tables, as `corvid run` does, when it has any.
     Agent(&'a str, Option<StartTables<'a>>),
@@ -170,7 +171,7 @@ pub fn compile_to_object(
 ) -> Result<(), CodegenError> {
     let entry = match entry_agent_name {
         Some(name) => ObjectEntry::Agent(name, None),
-        None => ObjectEntry::Library,
+        None => ObjectEntry::Library(None),
     };
     compile_object(ir, module_name, object_path, entry, embedded_descriptor, embedded_attestation, tools_via_registry, BuiltFor::default())
 }
@@ -213,7 +214,7 @@ fn compile_object(
     // below, as `corvid run` refuses it). A library's catalog calls any
     // agent by name with arguments its host writes, so a host could name
     // any caller; a library keeps the refusal.
-    for action in ir.actions.iter().filter(|_| matches!(entry, ObjectEntry::Library)) {
+    for action in ir.actions.iter().filter(|_| matches!(entry, ObjectEntry::Library(_))) {
         if let Some(agent) = ir.agents.iter().find(|agent| agent.id == action.agent) {
             if agent.params.iter().any(|p| corvid_types::action_input::is_caller(&p.ty)) {
                 return Err(CodegenError::not_supported(
@@ -435,7 +436,24 @@ pub fn build_library_to_disk_with(
     embedded_attestation: Option<&[u8]>,
     built_for: BuiltFor,
 ) -> Result<PathBuf, CodegenError> {
-    cdylib::build_library_to_disk(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, built_for)
+    build_checked_library_to_disk_with(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, None, built_for)
+}
+
+/// [`build_library_to_disk_with`], for a library that checks `start` at
+/// its first call, as a built program checks them before it starts.
+#[allow(clippy::too_many_arguments)]
+pub fn build_checked_library_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    output_path: &Path,
+    target: BuildTarget,
+    extra_tool_libs: &[&Path],
+    embedded_descriptor: Option<&[u8]>,
+    embedded_attestation: Option<&[u8]>,
+    start: Option<StartTables<'_>>,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
+    cdylib::build_library_to_disk(ir, module_name, output_path, target, extra_tool_libs, embedded_descriptor, embedded_attestation, start, built_for)
 }
 
 fn define_embedded_attestation(

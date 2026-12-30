@@ -616,7 +616,12 @@ pub fn build_target_to_disk_with(
                     corvid_codegen_cl::build_program_to_disk_with(&frontend.ir, &stem, &requested, extra_tool_libs, Some(start), built_for)
                 }
                 BuildTarget::Cdylib | BuildTarget::Staticlib => {
-                    corvid_codegen_cl::build_library_to_disk_with(
+                    // Its calls check its tables until they are ready, as a
+                    // built program checks them before it starts.
+                    let checked = declared_tables(&frontend.ir, &source, source_path);
+                    let declared = crate::declared_schemas(&source, source_path)
+                        .map_err(|diagnostics| anyhow::anyhow!("{}", crate::render_all_pretty(&diagnostics, source_path, &source)))?;
+                    corvid_codegen_cl::build_checked_library_to_disk_with(
                         &frontend.ir,
                         &stem,
                         &requested,
@@ -626,6 +631,7 @@ pub fn build_target_to_disk_with(
                             .as_ref()
                             .map(|descriptor| descriptor.embedded_bytes.as_slice()),
                         attestation_bytes.as_deref(),
+                        Some(corvid_codegen_cl::StartTables { checked: &checked, declared: &declared }),
                         built_for,
                     )
                 }
