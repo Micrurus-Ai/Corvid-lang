@@ -63,6 +63,18 @@ class ThePackageNamesItself(unittest.TestCase):
             publish.check_package(folder, publish.manifest(folder))
         self.assertIn(publish.manifest("client")["name"], publish.manifest("react")["peerDependencies"])
 
+    def test_a_react_package_that_does_not_ask_for_the_client_as_a_peer_is_refused(self):
+        client = "@corvid-lang/client"
+        for changed in [
+            {"peerDependencies": {"react": ">=18"}},
+            {"peerDependencies": {"react": ">=18"}, "dependencies": {client: "0.1.0"}},
+            {"dependencies": {client: "0.1.0"}},
+            {"optionalDependencies": {client: "0.1.0"}},
+        ]:
+            with self.subTest(changed=changed), self.assertRaises(publish.Refused) as refused:
+                publish.check_packages({"client": CLIENT, "react": dict(REACT, **changed)})
+            self.assertIn(f"must list `{client}` under `peerDependencies`", str(refused.exception))
+
     def test_a_package_without_its_repository_is_told_the_line_to_add(self):
         with self.assertRaises(publish.Refused) as refused:
             publish.check_package("client", {"name": "@corvid-lang/client"})
@@ -100,13 +112,18 @@ class WithoutTheTokenNothingIsPublished(unittest.TestCase):
         self.assertIn("sdk/typescript/react/package.json must name its repository", printed)
 
 
+    def test_the_skip_names_a_react_package_that_does_not_ask_for_the_client(self):
+        printed, _, _ = self.run_without_token(CLIENT, dict(REACT, peerDependencies={"react": ">=18"}))
+        self.assertIn("Before then: sdk/typescript/react/package.json must list `@corvid-lang/client`", printed)
+
+
 class TheClientGoesFirst(unittest.TestCase):
     """What npm is asked, in order, when the token is there."""
 
-    def publish(self, on_npm=(), fails=None):
+    def publish(self, on_npm=(), fails=None, react=REACT):
         asked, sent = [], {}
         with tempfile.TemporaryDirectory() as dir:
-            write(dir, CLIENT, REACT)
+            write(dir, CLIENT, react)
 
             def run(command, cwd, check=False, **_):
                 folder = Path(cwd).name
@@ -126,7 +143,7 @@ class TheClientGoesFirst(unittest.TestCase):
                     mock.patch.object(publish.subprocess, "run", side_effect=run), redirect_stdout(io.StringIO()):
                 try:
                     publish.main("v0.2.7")
-                except publish.subprocess.CalledProcessError:
+                except (publish.subprocess.CalledProcessError, publish.Refused):
                     stopped = True
         return asked, sent, stopped
 
@@ -147,6 +164,10 @@ class TheClientGoesFirst(unittest.TestCase):
         self.assertTrue(stopped)
         self.assertEqual(asked[-1], ("client", "publish"))
         self.assertNotIn("react", sent)
+
+    def test_a_react_package_that_does_not_ask_for_the_client_publishes_neither(self):
+        react = dict(REACT, peerDependencies={"react": ">=18"})
+        self.assertEqual(self.publish(react=react), ([], {}, True))
 
     def test_a_package_that_does_not_build_publishes_neither(self):
         _, sent, stopped = self.publish(fails=("react", "run"))

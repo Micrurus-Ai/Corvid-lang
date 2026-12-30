@@ -75,6 +75,34 @@ def check_package(folder, package):
         )
 
 
+def check_client_is_a_peer(folder, package, client):
+    """Refuse a package that would be published without the exact client it needs.
+
+    `at_version` writes that version under `peerDependencies`, so the client
+    must be listed there, and nowhere else that npm would install it from.
+    """
+    elsewhere = [kind for kind in ("dependencies", "optionalDependencies") if client in package.get(kind, {})]
+    if client not in package.get("peerDependencies", {}) or elsewhere:
+        raise Refused(
+            f"sdk/typescript/{folder}/package.json must list `{client}` under `peerDependencies`, and not under "
+            "`dependencies` or `optionalDependencies`, so that it asks for exactly the client published with it."
+        )
+
+
+def check_packages(packages):
+    """Refuse everything that is wrong with the packages, all of it named at once."""
+    problems = []
+    for folder, package in packages.items():
+        try:
+            check_package(folder, package)
+            if folder != "client":
+                check_client_is_a_peer(folder, package, packages["client"].get("name"))
+        except Refused as refused:
+            problems.append(str(refused))
+    if problems:
+        raise Refused(" ".join(problems))
+
+
 def say_skipped(message):
     """A skip shown on the run's page and in its summary, not only in the log."""
     print(f"::warning title=The TypeScript packages were not published::{message}")
@@ -103,9 +131,8 @@ def published(name, version):
 def at_version(package, version, client):
     """`package` at the release's version, asking for exactly that `client`."""
     package = dict(package, version=version)
-    peers = package.get("peerDependencies", {})
-    if client in peers:
-        package["peerDependencies"] = dict(peers, **{client: version})
+    if package["name"] != client:
+        package["peerDependencies"] = dict(package["peerDependencies"], **{client: version})
     return package
 
 
@@ -116,20 +143,17 @@ def main(release_tag):
     if not os.environ.get("NODE_AUTH_TOKEN"):
         # Until the owner adds the secret, a release is not failed for it;
         # what would stop the publish once it is added is said now.
-        problems = []
-        for folder, package in packages.items():
-            try:
-                check_package(folder, package)
-            except Refused as refused:
-                problems.append(str(refused))
-        also = f" Before then: {' '.join(problems)}" if problems else ""
+        also = ""
+        try:
+            check_packages(packages)
+        except Refused as refused:
+            also = f" Before then: {refused}"
         say_skipped(
             f"The repository secret NPM_TOKEN is not set, so {release_tag} was released without {names}. "
             f"Add an npm automation token that may publish the packages' scope as NPM_TOKEN, then run this job again.{also}"
         )
         return
-    for folder, package in packages.items():
-        check_package(folder, package)
+    check_packages(packages)
     waiting = [folder for folder in PACKAGES if not published(packages[folder]["name"], version)]
     if not waiting:
         print(f"{names} are already on npm at {version}; nothing to publish.")
