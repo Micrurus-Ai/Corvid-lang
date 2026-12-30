@@ -54,7 +54,7 @@ Measured once, on 2026-12-28, with debug builds on one Linux machine: `corvid ru
 
 `corvid run` asks before it chooses an engine, so the interpreter and native code refuse with the same words and status; one test runs each program with `--target interp` and `--target native` and compares everything said.
 
-**Open: a program built with `corvid build` and started on its own.** A built server and a built job runner carry their tables' declarations and ask at start. A plain built program carries none, so it does not ask yet: it stops at its first operation on a missing table or an absent column, with the migrate commands, and it still starts on a column whose type changed. Closing it means the build writing `checked_tables` and `declared_schemas` into the plain program, as it does for the two runners, and its start calling `ffi_bridge::start_tables::refusal`. That is code generation's part, and is filed for it.
+**A program built with `corvid build` and started on its own** (the second half, built after this one). A built server and a built job runner carry their tables' declarations and ask at start. The build now writes the program's `checked_tables` and `declared_schemas` into the plain program too, and its `main` calls `corvid_entry_check_tables` before it reads its arguments, which asks `ffi_bridge::start_tables::refusal`, the function the two runners ask. The refusal names the program as it was started, as a job runner's does. A program with no table carries nothing and asks nothing. `corvid run --target native` builds without the check, since `corvid run` has asked already.
 
 ## Stability
 
@@ -70,4 +70,4 @@ The record is [`docs/releases/next-a-run-checks-its-tables-before-it-starts.md`]
 
 ## Slices
 
-One slice: the move, the two call sites, the absent-column words, tests and pages. Out of scope: the plain built program's start check (above), and sharing the check's connection with the run.
+One slice: the move, the two call sites, the absent-column words, tests and pages. The plain built program's start check (above) followed as a second slice. Out of scope: sharing the check's connection with the run.

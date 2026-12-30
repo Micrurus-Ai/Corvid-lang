@@ -199,7 +199,7 @@ They stop for three things: a table that is not there, a column that is not ther
 
 A test is not stopped: `corvid test` gives each test its own database, made from the declarations.
 
-Not yet: a program built with `corvid build` and started on its own does not make this check. It stops at its first operation on a missing table or column, with the same commands.
+A program built with `corvid build` makes the same check when it starts, before its entry agent runs, and refuses in the same words under its own name, as in `` `main` did not start: … ``. It reads `migrations/` beside it at each start, so a migration applied after the build counts.
 
 ## Several writes that must happen together
 

@@ -152,6 +152,9 @@ pub(super) fn emit_entry_main(
     // startup benchmark baseline.
     uses_runtime: bool,
     connector_specs: Option<&str>,
+    // The tables the program checks before it reads its arguments, as
+    // `corvid run` checks them before it runs (`corvid_entry_check_tables`).
+    start_tables: Option<&str>,
 ) -> Result<(), CodegenError> {
     // I32 is imported at file scope since runtime setup needs it in
     // `declare_runtime_funcs` too.
@@ -203,6 +206,11 @@ pub(super) fn emit_entry_main(
         // is LIFO), so any refcount activity from the runtime settles
         // before the counter prints — that's the intended ordering.
         emit_runtime_start(&mut builder, module, runtime, uses_runtime, connector_specs, entry_agent.span)?;
+        if let Some(tables) = start_tables {
+            let tables = super::prompt::emit_string_const(&mut builder, module, runtime, tables, entry_agent.span)?;
+            let check = module.declare_func_in_func(runtime.entry_check_tables, builder.func);
+            builder.ins().call(check, &[tables]);
+        }
 
         // 2. The arguments, read as the interpreter reads them: the count
         // checked once, then each argument by the request-text rule and

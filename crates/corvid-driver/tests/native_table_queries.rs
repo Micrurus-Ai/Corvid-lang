@@ -49,10 +49,12 @@ const EXPECTED: &str = "Beloved,Emma,Ulysses, | Dune, | Ulysses,Dune, | Ulysses,
 /// same seed, and the program that queries it.
 async fn seeded(database: &TestDatabase, dir: &std::path::Path, queries: &str) -> (corvid_ir::IrFile, std::path::PathBuf) {
     let seed = library(&database.settings(), SEED);
-    database.create_tables(&seed).await;
+    let program = library(&database.settings(), queries);
+    // Migrated where the built program starts, as it checks at start, with
+    // the indexes its queries need.
+    database.migrate_tables_in(&program, dir).await;
     let seed_ir = compile_to_ir(&seed).unwrap_or_else(|d| panic!("seed: {d:#?}"));
     run_ir_with_runtime(&seed_ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("the rows are stored");
-    let program = library(&database.settings(), queries);
     let path = dir.join("main.cor");
     std::fs::write(&path, &program).expect("write the program");
     let ir = compile_to_ir_with_config_at_path(&program, &path, None).unwrap_or_else(|d| panic!("queries: {d:#?}"));
@@ -65,7 +67,23 @@ fn built_answer(ir: &corvid_ir::IrFile, path: &std::path::Path, label: &str) -> 
     native_ability(ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
     let built = corvid_driver::build_native_to_disk(path, &[]).expect("builds");
     assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
-    let output = std::process::Command::new(built.output_path.expect("a binary")).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
+    answer_of(&built.output_path.expect("a binary"), path, label)
+}
+
+/// The program built as `corvid run --target native` builds it, with no
+/// check of its tables at start, since `corvid run` has asked already: the
+/// failing database stands for one that fails after the program started,
+/// which a program `corvid build` makes refuses to start on
+/// (`a_built_program_checks_its_tables_before_it_starts`).
+fn built_without_the_start_check(ir: &corvid_ir::IrFile, path: &std::path::Path) -> std::path::PathBuf {
+    corvid_codegen_cl::build_native_to_disk_with(ir, "main", &path.with_file_name("main"), &[], corvid_codegen_cl::BuiltFor::default()).expect("builds")
+}
+
+/// What the binary at `binary` printed, started in `path`'s folder, after
+/// checking it freed what it made.
+fn answer_of(binary: &std::path::Path, path: &std::path::Path, label: &str) -> String {
+    let dir = path.parent().expect("the program's folder");
+    let output = std::process::Command::new(binary).current_dir(dir).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "on {label}: stderr={stderr}");
     let count = |name: &str| -> i64 {
@@ -118,7 +136,9 @@ async fn a_try_catches_a_failing_query_on_the_interpreter_and_built() {
         let path = dir.path().join("main.cor");
         std::fs::write(&path, &source).expect("write the program");
         let ir = compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
-        assert_eq!(built_answer(&ir, &path, &label), expected, "the built binary's answer on {label}");
+        native_ability(&ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
+        let binary = built_without_the_start_check(&ir, &path);
+        assert_eq!(answer_of(&binary, &path, &label), expected, "the built binary's answer on {label}");
         native_db.finish().await;
     }
 }

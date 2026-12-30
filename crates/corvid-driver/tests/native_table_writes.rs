@@ -61,9 +61,10 @@ async fn both_ways_after(main: &str, sql: &str) -> (Result<String, String>, (boo
     };
     let database = TestDatabase::sqlite();
     let source = board(&database.settings(), main);
-    database.create_tables(&source).await;
-    run_sql(&database, sql);
+    // Migrated where the built program starts, as it checks at start.
     let dir = tempfile::tempdir().expect("tempdir");
+    database.migrate_tables_in(&source, dir.path()).await;
+    run_sql(&database, sql);
     let path = dir.path().join("main.cor");
     std::fs::write(&path, &source).expect("write");
     let ir = compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
@@ -71,6 +72,7 @@ async fn both_ways_after(main: &str, sql: &str) -> (Result<String, String>, (boo
     let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
     assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
     let output = std::process::Command::new(built.output_path.expect("a binary"))
+        .current_dir(dir.path())
         .env("CORVID_DEBUG_ALLOC", "1")
         .output()
         .expect("runs");

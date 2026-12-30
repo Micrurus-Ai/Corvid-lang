@@ -2,15 +2,63 @@
 //! the program declares is in its database as declared. The questions and
 //! the words are the runtime's (`TablePresence`), as under `corvid serve`
 //! and the job workers, with the program's own name in the refusal. A
-//! built server's runner asks before its server listens, and a job runner
-//! before it reads its job.
+//! built server's runner asks before its server listens, a job runner
+//! before it reads its job, and a program built with `corvid build` before
+//! its entry agent runs ([`corvid_entry_check_tables`]), as `corvid run`
+//! asks.
 //!
 //! Then, as there, the migrations in `migrations/` beside the program are
 //! asked whether they hold every SQLite declaration
 //! ([`DeclaredSchemas::start_refusal`]). They are read at each start, so a
 //! migration written after the build counts.
 
+use crate::abi::CorvidString;
 use crate::tables::{DeclaredSchemas, DeclaredTable, TablePresence};
+
+/// What a program built with `corvid build` carries to ask about: every
+/// table it declares and what its migrations must hold, written by the
+/// build as JSON.
+#[derive(serde::Deserialize)]
+struct EntryTables {
+    checked_tables: Vec<DeclaredTable>,
+    declared_schemas: DeclaredSchemas,
+}
+
+/// The name a built program was started as, as its refusal names it: the
+/// file, without a directory or an extension.
+pub(super) fn started_as() -> Option<String> {
+    std::env::args_os()
+        .next()
+        .as_deref()
+        .map(std::path::Path::new)
+        .and_then(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+}
+
+/// A program built with `corvid build` asks about its tables before its
+/// entry agent runs, as `corvid run` asks before it runs the program, and
+/// ends with 1 and the refusal, under its own name, when one is missing,
+/// behind its declaration or changed by hand.
+///
+/// # Safety
+/// `tables` must be a live Corvid string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_entry_check_tables(tables: CorvidString) -> i64 {
+    let tables: EntryTables = match serde_json::from_str(unsafe { tables.as_str() }) {
+        Ok(tables) => tables,
+        Err(error) => {
+            say!("corvid: internal compiler error: the program's table list does not read: {error}");
+            super::process_end::end_process(1)
+        }
+    };
+    let program = started_as().unwrap_or_else(|| "this program".to_string());
+    if let Some(refusal) = refusal(&tables.checked_tables, &tables.declared_schemas, &program) {
+        say!("{refusal}");
+        super::process_end::end_process(1)
+    }
+    0
+}
 
 /// Ask about `tables`: each database that could not be asked is named on
 /// stderr, and the refusal naming `program` is returned when a table is

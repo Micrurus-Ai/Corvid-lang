@@ -98,7 +98,8 @@ agent main() -> String:\n    return shown(1) + \" | \" + shown(2) + \" | \" + sh
 /// same seed, and the program that reads it.
 async fn seeded(database: &TestDatabase, dir: &std::path::Path) -> (corvid_ir::IrFile, std::path::PathBuf) {
     let seed = shelf(&database.settings(), SEED);
-    database.create_tables(&seed).await;
+    // Migrated where the built program starts, as it checks at start.
+    database.migrate_tables_in(&seed, dir).await;
     let seed_ir = compile_to_ir(&seed).unwrap_or_else(|d| panic!("seed: {d:#?}"));
     run_ir_with_runtime(&seed_ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("the rows are stored");
     let read = shelf(&database.settings(), READ_SHELVES);
@@ -127,6 +128,7 @@ async fn a_row_read_with_get_is_the_same_on_the_interpreter_and_built() {
         let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
         assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
         let output = std::process::Command::new(built.output_path.expect("a binary"))
+            .current_dir(dir.path())
             .env("CORVID_DEBUG_ALLOC", "1")
             .output()
             .expect("runs");
@@ -151,6 +153,15 @@ agent direct(id: Int) -> String:\n    found = try Shelf.get(id) else None\n    r
 agent put() -> String:\n    return match Shelf.insert(Shelf(9, \"Maps\", true, None, [], 1.00)):\n        Ok(kept) -> kept.title\n        Err(_) -> \"conflict\"\n\n\
 agent main() -> String:\n    return (try shown(1) else \"the shelf could not be read\") + \" | \" + direct(2) + \" | \" + (try put() else \"the shelf could not be written\")\n";
 
+/// The program built as `corvid run --target native` builds it, with no
+/// check of its tables at start, since `corvid run` has asked already: the
+/// failing database stands for one that fails after the program started,
+/// which a program `corvid build` makes refuses to start on
+/// (`a_built_program_checks_its_tables_before_it_starts`).
+fn built_without_the_start_check(ir: &corvid_ir::IrFile, path: &std::path::Path) -> std::path::PathBuf {
+    corvid_codegen_cl::build_native_to_disk_with(ir, "main", &path.with_file_name("main"), &[], corvid_codegen_cl::BuiltFor::default()).expect("builds")
+}
+
 /// A database that fails is an outage a `try` catches, on the interpreter
 /// and in a built binary alike, and the binary frees what it made.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -172,9 +183,7 @@ async fn a_try_catches_a_failing_read_on_the_interpreter_and_built() {
         std::fs::write(&path, &source).expect("write the program");
         let ir = compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
         native_ability(&ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
-        let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
-        assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
-        let output = std::process::Command::new(built.output_path.expect("a binary")).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
+        let output = std::process::Command::new(built_without_the_start_check(&ir, &path)).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "on {label}: stderr={stderr}");
         assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), expected, "the built binary's answer on {label}");

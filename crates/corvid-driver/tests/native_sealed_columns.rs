@@ -115,8 +115,11 @@ async fn on_the_interpreter(source: &str) -> Result<String, String> {
 
 /// One run of `source` built as native code: whether it succeeded, its
 /// output and its error stream. A run that succeeds frees what it made.
-fn built(source: &str) -> (bool, String, String) {
+/// It starts where the migration that made `database`'s tables is, as a
+/// built program checks its tables at start.
+fn built(database: &TestDatabase, source: &str) -> (bool, String, String) {
     let dir = tempfile::tempdir().expect("tempdir");
+    database.write_migration_in(source, dir.path());
     let path = dir.path().join("main.cor");
     std::fs::write(&path, source).expect("write the program");
     let ir = compile_to_ir_with_config_at_path(source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
@@ -124,6 +127,7 @@ fn built(source: &str) -> (bool, String, String) {
     let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
     assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
     let output = std::process::Command::new(built.output_path.expect("a binary"))
+        .current_dir(dir.path())
         .env("CORVID_DEBUG_ALLOC", "1")
         .output()
         .expect("runs");
@@ -176,7 +180,7 @@ async fn a_row_sealed_by_either_engine_is_opened_by_the_other() {
         database.create_tables(&write).await;
         assert_eq!(on_the_interpreter(&write).await.as_deref(), Ok(WRITTEN), "{label}");
         assert_sealed(&stored_column(&database, 1).await, &label);
-        let (ok, stdout, stderr) = built(&program(&database.settings(), &key_named(KEY), READ));
+        let (ok, stdout, stderr) = built(&database, &program(&database.settings(), &key_named(KEY), READ));
         assert!(ok, "{label}: {stderr}");
         assert_eq!(stdout, READ_BACK, "{label}");
         database.finish().await;
@@ -187,13 +191,13 @@ async fn a_row_sealed_by_either_engine_is_opened_by_the_other() {
         let label = format!("built then interpreter, {}", database.label());
         let write = program(&database.settings(), &key_named(KEY), WRITE);
         database.create_tables(&write).await;
-        let (ok, stdout, stderr) = built(&write);
+        let (ok, stdout, stderr) = built(&database, &write);
         assert!(ok, "{label}: {stderr}");
         assert_eq!(stdout, WRITTEN, "{label}");
         assert_sealed(&stored_column(&database, 1).await, &label);
         let read = program(&database.settings(), &key_named(KEY), READ);
         assert_eq!(on_the_interpreter(&read).await.as_deref(), Ok(READ_BACK), "{label}");
-        let (ok, stdout, stderr) = built(&read);
+        let (ok, stdout, stderr) = built(&database, &read);
         assert!(ok, "{label}: {stderr}");
         assert_eq!(stdout, READ_BACK, "{label}");
         database.finish().await;
@@ -222,7 +226,7 @@ async fn a_sealed_value_moved_to_another_row_or_column_opens_on_neither_engine()
             let read = program(&database.settings(), &key_named(KEY), READ);
             let refused = on_the_interpreter(&read).await.expect_err("the interpreter refuses a moved value");
             assert!(refused.contains("column `stripe_key` of table `Customer`: "), "{label}: {refused}");
-            let (ok, _, stderr) = built(&read);
+            let (ok, _, stderr) = built(&database, &read);
             assert!(!ok, "{label}: a built program refuses a moved value");
             let words = refused.split("column `stripe_key` of table `Customer`: ").nth(1).expect("the cause");
             let words = words.lines().next().unwrap_or(words).trim();
@@ -249,7 +253,7 @@ async fn a_missing_or_short_key_is_refused_by_name_on_both_without_quoting_it() 
         let write = program(&database.settings(), &key_named(key), WRITE);
         database.create_tables(&write).await;
         let interpreted = on_the_interpreter(&write).await;
-        let (ok, stdout, stderr) = built(&write);
+        let (ok, stdout, stderr) = built(&database, &write);
         let interpreted_text = match &interpreted {
             Ok(answer) => answer.clone(),
             Err(problem) => problem.clone(),
@@ -279,7 +283,7 @@ async fn rows_a_built_program_sealed_are_rekeyed_and_read_by_a_built_program() {
         let label = database.label();
         let write = program(&database.settings(), &key_named(OLD), WRITE);
         database.create_tables(&write).await;
-        let (ok, stdout, stderr) = built(&write);
+        let (ok, stdout, stderr) = built(&database, &write);
         assert!(ok && stdout == WRITTEN, "{label}: {stdout} {stderr}");
 
         let rotating = program(&database.settings(), &format!("key(secret(\"{NEW}\"), previous: secret(\"{OLD}\"))"), READ);
@@ -294,7 +298,7 @@ async fn rows_a_built_program_sealed_are_rekeyed_and_read_by_a_built_program() {
             assert_eq!(corvid_crypto::DataKey::sealed_key_id(&stored_column(&database, id).await).unwrap(), new_id, "{label}: row {id}");
         }
 
-        let (ok, stdout, stderr) = built(&program(&database.settings(), &key_named(NEW), READ));
+        let (ok, stdout, stderr) = built(&database, &program(&database.settings(), &key_named(NEW), READ));
         assert!(ok, "{label}: {stderr}");
         assert_eq!(stdout, READ_BACK, "{label}");
         database.finish().await;
@@ -326,7 +330,7 @@ agent main() -> String:
     database.create_tables(&source).await;
     let refused = on_the_interpreter(&source).await.expect_err("the interpreter refuses a decoded key");
     assert!(refused.contains(sentence), "{refused}");
-    let (ok, _, stderr) = built(&source);
+    let (ok, _, stderr) = built(&database, &source);
     assert!(!ok && stderr.contains(sentence), "a built program refuses it alike: {stderr}");
     let TestDatabase::Sqlite { path, .. } = &database else { unreachable!() };
     let rows: i64 = rusqlite::Connection::open(path).unwrap().query_row("SELECT COUNT(*) FROM Customer", [], |row| row.get(0)).unwrap();
