@@ -69,6 +69,11 @@ pub enum TypeWarningKind {
     /// `docs/stability.md` gives, then an error: a time limit is a
     /// consequential policy, so it is declared, never assumed.
     ServerSetsNoTimeLimit { server: String },
+    /// An action whose input holds a file. No server hands an action a
+    /// file yet, so every call from a form, a client or an assistant is
+    /// refused. A warning, not an error, because the program itself can
+    /// still call the action, from a route that took the file.
+    ActionTakesAFile { action: String, input: String, at: String },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -127,6 +132,7 @@ impl TypeWarningKind {
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
             Self::ServerSetsNoTimeLimit { .. } => "W0704",
+            Self::ActionTakesAFile { .. } => "W0705",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
             Self::ReviewerRuleMissing { .. } => "W0102",
@@ -246,6 +252,9 @@ impl TypeWarningKind {
                 };
                 format!("{has}, and `format_currency` stops the program when an amount has more than {shows}")
             }
+            Self::ActionTakesAFile { action, input, at } => format!(
+                "nobody outside the program can call `{action}`: its input `{input}` takes a file{at}, and an action does not take a file on either server yet"
+            ),
             Self::FloatArithmeticAlwaysStops { reason } => {
                 format!("this arithmetic stops the run every time it is reached: {reason}")
             }
@@ -324,6 +333,9 @@ impl TypeWarningKind {
                     ),
                 })
             }
+            Self::ActionTakesAFile { .. } => Some(
+                "take the file in a route, with `body Upload<Format>` under `@upload(max_mb: N)`; the route may call this action with it".into(),
+            ),
             Self::FloatArithmeticAlwaysStops { .. } => Some(
                 "check the divisor or the size first and say what the answer is then, such as `None` for \"no value yet\"".into(),
             ),
