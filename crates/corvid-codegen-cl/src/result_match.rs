@@ -220,11 +220,36 @@ pub fn why_not_native(ty: &Type, subject: &str, arms: &[IrMatchArm]) -> Option<S
             return Some(format!("a `match` on `{subject}` with an arm (`{named}`) whose pattern native code does not run yet"));
         }
         let held = arm.guard.as_ref().and_then(unsupported_words).map(|words| ("guard", words)).or_else(|| unsupported_words(&arm.body).map(|words| ("body", words)));
+        if let (Some((_, words)), Some(side)) = (held, choice_side(ty, arms, &arm.pattern)) {
+            return Some(format!("a choice between two values (`a if condition else b`, or a `match` on a `Bool`) where the value when it is {side} {words}, which native code does not run there yet"));
+        }
         if let Some((part, words)) = held {
             return Some(format!("a `match` on `{subject}` whose `{named}` arm {words} in its {part}, which native code does not run in a `match` arm yet"));
         }
     }
     Some(format!("a `match` on `{subject}` is not one native code runs yet"))
+}
+
+/// Which side of a choice between two values `pattern` is, `"true"` or
+/// `"false"`, when `arms` are such a choice: a `match` on a `Bool` whose
+/// arms are only `true`, `false` or `_`, with no guard. `a if condition
+/// else b` is written as one, and the syntax tree's mark of which it was
+/// does not reach here, so the words are true of both forms.
+fn choice_side(ty: &Type, arms: &[IrMatchArm], pattern: &IrPattern) -> Option<&'static str> {
+    let flag = |pattern: &IrPattern| match pattern {
+        IrPattern::Literal(IrLiteral::Bool(holds)) => Some(Some(*holds)),
+        IrPattern::Wildcard => Some(None),
+        _ => None,
+    };
+    if *ty != Type::Bool || arms.iter().any(|arm| arm.guard.is_some() || flag(&arm.pattern).is_none()) {
+        return None;
+    }
+    let side = match flag(pattern)? {
+        Some(holds) => holds,
+        // `_` is whichever side no earlier arm names.
+        None => !arms.iter().find_map(|arm| flag(&arm.pattern).flatten())?,
+    };
+    Some(if side { "true" } else { "false" })
 }
 
 /// Why native code does not run this `match`, in the words both the check

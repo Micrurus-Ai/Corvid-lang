@@ -29,7 +29,7 @@ action add_comment(new: NewComment) -> String requires anyone:
     return new.name
 ```
 
-The name in the quotes is the field's key. It is what a JSON body, a form and a query string call the field, on `corvid serve` and on a built server, and what OpenAPI and the TypeScript client publish. `form_for`, `button_for` and `address_for` send it. Your code uses the field's name, `new.captcha`. `@json(case: camel)` before a `type` gives every field of it such a key (`reply_to` is `replyTo`); `pascal` and `kebab` do the same.
+The name in the quotes is the field's key. It is what a JSON body, a form and a query string call the field, on `corvid serve` and on a built server, what OpenAPI publishes, and what the generated TypeScript and Python clients send. `form_for`, `button_for` and `address_for` send it. Your code uses the field's name, `new.captcha`. `@json(case: camel)` before a `type` gives every field of it such a key (`reply_to` is `replyTo`); `pascal` and `kebab` do the same.
 
 This is how a form with a captcha is read: the captcha adds a field with a name of its own to the page's form, such as `cf-turnstile-response` or `g-recaptcha-response`. Write that form by hand, as `form_for` would draw a second control with the same name.
 

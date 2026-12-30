@@ -9,15 +9,20 @@ use corvid_vm::Value;
 
 /// `source` built as native code and run: its output, or what it stopped
 /// with. A run that finishes frees what it made.
+///
+/// It is built as `corvid run --target native` builds it, with no check of
+/// its tables at start, as the interpreter's half runs with none: these
+/// tests hold the two engines to the same operation, on a database each
+/// test makes as it needs. A program `corvid build` makes checks its tables
+/// first (`corvid-cli`'s `a_built_program_checks_its_tables_before_it_starts`).
 pub fn built(source: &str) -> Result<String, String> {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("main.cor");
     std::fs::write(&path, source).expect("write the program");
     let ir = compile_to_ir_with_config_at_path(source, &path, None).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
     native_ability(&ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
-    let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
-    assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
-    let output = std::process::Command::new(built.output_path.expect("a binary")).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
+    let binary = corvid_codegen_cl::build_native_to_disk_with(&ir, "main", &path.with_file_name("main"), &[], corvid_codegen_cl::BuiltFor::default()).expect("builds");
+    let output = std::process::Command::new(binary).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if !output.status.success() {
         return Err(stderr);

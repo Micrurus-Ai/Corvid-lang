@@ -41,6 +41,17 @@ impl InterpError {
         self.kind.is_outage()
     }
 
+    /// This failure as its run's record says it: where in the source it
+    /// arose, then what happened. A request that ran out of time arose
+    /// nowhere in the source, so its record is the sentence its caller was
+    /// answered with.
+    pub fn as_recorded(&self) -> String {
+        match self.kind {
+            InterpErrorKind::RequestTimeLimit { .. } => self.kind.to_string(),
+            _ => self.to_string(),
+        }
+    }
+
     /// The call this failure came out of: the one the interpreter saw
     /// return it, else the one the runtime's error names itself.
     pub fn failed_call(&self) -> Option<String> {
@@ -82,6 +93,7 @@ impl InterpErrorKind {
             | Self::MissingReturn
             | Self::Other(_) => true,
             Self::Timeout { .. }
+            | Self::RequestTimeLimit { .. }
             | Self::StepLimit
             | Self::CallsNestTooDeep { .. }
             | Self::UndefinedLocal(_)
@@ -125,8 +137,11 @@ impl InterpErrorKind {
             Self::Timeout { .. } => Some(FailureKind::Timeout),
             Self::UnusableReply(_) => Some(FailureKind::Unusable),
             Self::Runtime(error) => error.outage_kind(),
+            // A request's own limit is a stop, not a call that failed: no
+            // `try` may take it.
+            Self::RequestTimeLimit { .. }
             // A spent step budget is never an outage: `try` must not catch it.
-            Self::StepLimit
+            | Self::StepLimit
             | Self::CallsNestTooDeep { .. }
             | Self::UndefinedLocal(_)
             | Self::TypeMismatch { .. }
@@ -169,6 +184,11 @@ pub enum TestCallerRefusal {
 #[derive(Debug, Clone)]
 pub enum InterpErrorKind {
     Timeout { milliseconds: u64 },
+    /// The request this run answers is past the `timeout:` its server,
+    /// route or action declares, so the run was ended between two steps.
+    /// Nothing in the program sees it: never an outage, so no `try` takes
+    /// it (`interp/out_of_time.rs`).
+    RequestTimeLimit { seconds: u64 },
     /// An evaluation given a step budget used all of it. Only the
     /// compiler sets one, to evaluate a constant expression; it reads this
     /// as "not known while compiling", never as a failure of the program.
@@ -351,6 +371,8 @@ impl fmt::Display for InterpErrorKind {
                 write!(f, "approval denied for action `{action}`")
             }
             Self::Timeout { milliseconds } => write!(f, "timed out after {milliseconds}ms"),
+            // The sentence the caller is answered with, from one copy.
+            Self::RequestTimeLimit { seconds } => f.write_str(&corvid_runtime::request_limit::late_sentence(*seconds)),
             Self::StepLimit => write!(f, "the evaluation used its whole step budget"),
             Self::CallsNestTooDeep { limit } => f.write_str(&corvid_runtime::call_depth::calls_nested_too_deep(*limit)),
             Self::CallerLacksAuthority { action, caller, missing } => {

@@ -155,10 +155,27 @@ impl TestDatabase {
     /// both in the database and in their migrations.
     #[allow(dead_code)]
     pub async fn migrate_tables_in(&self, source: &str, dir: &std::path::Path) {
-        let sql = self.creation_sql(source, std::path::Path::new("program.cor"));
-        std::fs::create_dir_all(dir.join("migrations")).expect("migrations folder");
-        std::fs::write(dir.join("migrations").join("0001_tables.sql"), &sql).expect("write the migration");
+        self.write_migration_in(source, dir);
         self.create_tables(source).await;
+    }
+
+    /// Write the migration that creates the tables of `source` to
+    /// `dir/migrations/`, without running it: for a database whose tables
+    /// [`Self::create_tables`] already made, so a program started in `dir`
+    /// finds them in their migrations too.
+    #[allow(dead_code)]
+    pub fn write_migration_in(&self, source: &str, dir: &std::path::Path) {
+        let sql = self.creation_sql(source, std::path::Path::new("program.cor"));
+        write_migration(dir, &sql);
+    }
+
+    /// [`Self::write_migration_in`] for a program at `path`, whose imports,
+    /// such as a model folder, resolve beside it: the migration is written
+    /// to `migrations/` in `path`'s folder.
+    #[allow(dead_code)]
+    pub fn write_migration_beside(&self, source: &str, path: &std::path::Path) {
+        let sql = self.creation_sql(source, path);
+        write_migration(path.parent().expect("the program's folder"), &sql);
     }
 
     /// The SQL that creates the tables of `source`, their indexes and its
@@ -231,4 +248,10 @@ impl TestDatabase {
     pub fn label(&self) -> &'static str {
         self.engine().name()
     }
+}
+
+/// Write `sql` to `dir/migrations/` as its one migration.
+fn write_migration(dir: &std::path::Path, sql: &str) {
+    std::fs::create_dir_all(dir.join("migrations")).expect("migrations folder");
+    std::fs::write(dir.join("migrations").join("0001_tables.sql"), sql).expect("write the migration");
 }

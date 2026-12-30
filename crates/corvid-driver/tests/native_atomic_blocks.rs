@@ -98,8 +98,9 @@ async fn interpreted(main: &str) -> Ran {
 async fn built(main: &str) -> (Ran, String) {
     let database = TestDatabase::sqlite();
     let source = program(&database.settings(), main);
-    database.create_tables(&source).await;
+    // Migrated where it starts, as a built program checks at start.
     let dir = tempfile::tempdir().expect("tempdir");
+    database.migrate_tables_in(&source, dir.path()).await;
     let path = dir.path().join("main.cor");
     std::fs::write(&path, &source).expect("write");
     let ir = compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
@@ -108,6 +109,7 @@ async fn built(main: &str) -> (Ran, String) {
     assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
     let trace = dir.path().join("native.jsonl");
     let output = std::process::Command::new(built.output_path.expect("a binary"))
+        .current_dir(dir.path())
         .env("CORVID_DEBUG_ALLOC", "1")
         .env("CORVID_TRACE_PATH", &trace)
         .env_remove("CORVID_REPLAY_TRACE_PATH")

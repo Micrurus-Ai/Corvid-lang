@@ -118,7 +118,31 @@ pub unsafe extern "C" fn corvid_trace_run_completed_json(text: CorvidString) {
     emit_run_completed(result);
 }
 
+/// Whether the run's trace has its end, written once: by the run that
+/// finished, or by its stop at the request's limit.
+static RUN_ENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// End the run's trace as failed with `sentence`, the words its caller is
+/// answered with, unless it has ended already.
+pub(crate) fn run_failed(sentence: &str) {
+    if RUN_ENDED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let runtime = runtime();
+    let _ = runtime.complete_run(false, None, Some(sentence));
+    emit(TraceEvent::RunCompleted {
+        ts_ms: now_ms(),
+        run_id: runtime.tracer().run_id().to_string(),
+        ok: false,
+        result: None,
+        error: Some(sentence.to_string()),
+    });
+}
+
 fn emit_run_completed(result: Value) {
+    if RUN_ENDED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
     let runtime = runtime();
     runtime
         .complete_run(true, Some(&result), None)

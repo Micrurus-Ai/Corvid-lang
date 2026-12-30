@@ -63,6 +63,12 @@ pub enum TypeWarningKind {
     /// own leaves a screen reader to guess the voice. A warning, not an
     /// error, for the period `docs/stability.md` gives.
     PagesSayNoLanguage { server: String },
+    /// A server that does not say how long a request may run. Until it
+    /// does, `corvid serve` sets no limit and a built server keeps
+    /// `CORVID_HANDLER_TIMEOUT_MS`, as before. A warning for the period
+    /// `docs/stability.md` gives, then an error: a time limit is a
+    /// consequential policy, so it is declared, never assumed.
+    ServerSetsNoTimeLimit { server: String },
     /// A `Decimal` reaches `format_currency` with nothing to say it has no
     /// more digits after the point than the currency shows: no
     /// `at_most_places` on the field or parameter it came from, and no
@@ -120,6 +126,7 @@ impl TypeWarningKind {
             Self::UnusedParameter { .. } => "W0214",
             Self::LambdaKeywordDeprecated => "W0212",
             Self::PagesSayNoLanguage { .. } => "W0702",
+            Self::ServerSetsNoTimeLimit { .. } => "W0704",
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
             Self::ReviewerRuleMissing { .. } => "W0102",
@@ -135,7 +142,7 @@ impl TypeWarningKind {
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -219,6 +226,9 @@ impl TypeWarningKind {
             Self::IrreversibleEffectWithoutTrust { effect } => format!(
                 "the effect `{effect}` cannot be undone (`reversible: false`) and does not say who may perform it, so any tool or agent that uses it runs it with nobody asked"
             ),
+            Self::ServerSetsNoTimeLimit { server } => format!(
+                "server `{server}` sets no time limit for a request"
+            ),
             Self::PagesSayNoLanguage { server } => format!(
                 "the pages of server `{server}` do not say their language: add `page language: \"en\"` (or the language they are written in) to the server"
             ),
@@ -293,6 +303,9 @@ impl TypeWarningKind {
             Self::IrreversibleEffectWithoutTrust { effect } => Some(format!(
                 "add one line to `effect {effect}`: `trust: human_required` (a person approves each call, with `approve`), `trust: supervisor_required` (a supervisor approves), or `trust: autonomous` (it runs with nobody asked). This compiles for now and stops compiling in a release on or after 2027-06-25"
             )),
+            Self::ServerSetsNoTimeLimit { .. } => Some(
+                "write `timeout: 30s` in the server, or `timeout: none` for no limit; a route or an action may write its own `timeout:` as its first line. `corvid upgrade` writes `timeout: 30s` for you. This compiles for now and stops compiling in a release on or after 2027-06-30".into(),
+            ),
             Self::PagesSayNoLanguage { .. } => Some(
                 "a screen reader reads a page in the voice its language names; the server writes the language on each page that does not already say its own".into(),
             ),

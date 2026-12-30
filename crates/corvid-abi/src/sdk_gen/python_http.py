@@ -64,12 +64,12 @@ def _text(value: Any) -> str:
 
 
 def _fields(record: Any, name: str) -> str:
+    # A form and a query call a field what a JSON body calls it.
     pairs: list[tuple[str, str]] = []
-    for field, _, ty in _RECORDS[name][1]:
-        value = _encode(ty, getattr(record, field))
+    for key, value in to_json(record, name).items():
         if value is not None:
             for item in value if isinstance(value, list) else [value]:
-                pairs.append((field, _text(item)))
+                pairs.append((key, _text(item)))
     return _url.urlencode(pairs)
 
 

@@ -19,6 +19,8 @@ const NOTES: &str = r#"identity users:
 traces: none
 
 server notes:
+    timeout: 30s
+
     route GET "/notes" -> json String requires anyone:
         return "kept"
 "#;

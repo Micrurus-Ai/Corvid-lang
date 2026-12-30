@@ -330,6 +330,8 @@ fn fail_stop_held(
 use super::stop_place::StopPlace;
 
 pub(crate) fn stop_program(message: &str, typed: Option<crate::public_failure_text::TypedStop>) -> ! {
+    // Another thread is ending the process: its answer and line are the run's.
+    super::process_end::hold_if_ended_elsewhere();
     let status = super::route_runner_exports::answer_stop(typed).unwrap_or(1);
     say!("{message}");
     super::process_end::end_process(status);

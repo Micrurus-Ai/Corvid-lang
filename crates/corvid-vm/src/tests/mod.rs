@@ -34,6 +34,7 @@ mod secrets;
 mod passwords;
 mod ed25519;
 mod outages;
+mod out_of_time;
 mod failure_values;
 mod parameter_refinements;
 mod prompt_json;

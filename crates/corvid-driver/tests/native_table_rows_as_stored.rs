@@ -27,11 +27,16 @@ fn interpreted(answer: Result<corvid_vm::Value, corvid_driver::RunError>) -> Res
 /// Build the program at `path` and run it: its answer on stdout, or what
 /// it said on stderr when it failed. Every allocation it made is freed
 /// when it succeeds.
-fn built(path: &Path) -> Result<String, String> {
+///
+/// It starts in its program's folder, beside the migration that made
+/// `database`'s tables, as a built program checks its tables at start.
+fn built(database: &TestDatabase, path: &Path) -> Result<String, String> {
     corvid_test_paths::linked_test_tools_staticlib();
+    let dir = path.parent().expect("the program's folder");
+    database.write_migration_in(&std::fs::read_to_string(path).expect("the program"), dir);
     let build = corvid_driver::build_native_to_disk(path, &[]).expect("builds");
     assert!(build.diagnostics.is_empty(), "{:#?}", build.diagnostics);
-    let output = Command::new(build.output_path.expect("a binary")).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
+    let output = Command::new(build.output_path.expect("a binary")).current_dir(dir).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     if !output.status.success() {
         return Err(stderr);
@@ -63,9 +68,12 @@ agent main() -> Int:\n    return stored(Book(1, \"Emma\", 3)) + stored(Book(2, \
 /// Stores two rows through the program, then gives the second a value its
 /// rule refuses, with plain SQL, as a row written before the rule was
 /// tightened holds it.
-async fn seeded_books(database: &TestDatabase) {
+///
+/// The tables are made for `agents`, the program that reads them, with the
+/// indexes its queries need, as its migration makes them.
+async fn seeded_books(database: &TestDatabase, agents: &str) {
     let seed = books(&database.settings(), SEED_BOOKS);
-    database.create_tables(&seed).await;
+    database.create_tables(&books(&database.settings(), agents)).await;
     let ir = compile_to_ir(&seed).unwrap_or_else(|d| panic!("seed: {d:#?}"));
     run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("the rows are stored");
     database.execute("UPDATE Book SET copies = 5000 WHERE id = 2").await;
@@ -82,7 +90,7 @@ const READ_BOOKS: [(&str, &str); 4] = [
 async fn a_stored_value_that_breaks_its_rule_fails_the_read_both_ways() {
     for (case, agents) in READ_BOOKS {
         let interpreter_db = TestDatabase::sqlite();
-        seeded_books(&interpreter_db).await;
+        seeded_books(&interpreter_db, agents).await;
         let source = books(&interpreter_db.settings(), agents);
         let dir = tempfile::tempdir().expect("tempdir");
         let (ir, _) = program_at(dir.path(), &source);
@@ -90,11 +98,11 @@ async fn a_stored_value_that_breaks_its_rule_fails_the_read_both_ways() {
         interpreter_db.finish().await;
 
         let native_db = TestDatabase::sqlite();
-        seeded_books(&native_db).await;
+        seeded_books(&native_db, agents).await;
         let source = books(&native_db.settings(), agents);
         let dir = tempfile::tempdir().expect("tempdir");
         let (_, path) = program_at(dir.path(), &source);
-        let on_native = built(&path);
+        let on_native = built(&native_db, &path);
         native_db.finish().await;
 
         let broken = "a stored `Book` row breaks `Book.copies` must be between(0, 1000): it holds 5000";
@@ -176,7 +184,7 @@ async fn a_row_keyed_by_two_columns_is_read_alike_on_both() {
         run_ir_with_runtime(&seed_ir, Some("main"), vec![], &Runtime::builder().build()).await.expect("the rows are stored");
         let dir = tempfile::tempdir().expect("tempdir");
         let (ir, path) = program_at(dir.path(), &edits(&database.settings(), READ_EDITS));
-        answers.push(if native { built(&path) } else { interpreted(run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await) });
+        answers.push(if native { built(&database, &path) } else { interpreted(run_ir_with_runtime(&ir, Some("main"), vec![], &Runtime::builder().build()).await) });
         database.finish().await;
     }
     assert_eq!(answers[0], Ok("Odyssey r1 | Persuasion r1 | Emma r1 | none".to_string()), "the interpreter's answer");
@@ -213,7 +221,7 @@ async fn a_stored_record_column_with_a_calc_rule_fails_the_read_alike_on_both() 
     native_db.create_tables(&source).await;
     let dir = tempfile::tempdir().expect("tempdir");
     let (_, path) = program_at(dir.path(), &source);
-    let on_native = built(&path);
+    let on_native = built(&native_db, &path);
     native_db.finish().await;
 
     let said = on_interpreter.expect_err("the interpreter stops the read");
