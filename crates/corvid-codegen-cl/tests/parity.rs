@@ -99,6 +99,8 @@ mod nested_match;
 mod methods_in_arms;
 #[path = "parity/maps_in_arms.rs"]
 mod maps_in_arms;
+#[path = "parity/unwrap_or_of_a_result.rs"]
+mod unwrap_or_of_a_result;
 #[path = "parity/functions_in_arms.rs"]
 mod functions_in_arms;
 #[path = "parity/failures_in_arms.rs"]
