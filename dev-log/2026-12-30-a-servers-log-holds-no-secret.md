@@ -22,6 +22,12 @@ The plugin's version goes from 4 to 5. `corvid` and its plugin are installed tog
 
 `say!` also no longer panics when nobody reads the log any more. The line is lost, and the request that wrote it goes on.
 
+## What Python prints (found by two of the AI testers, 30 December)
+
+Python keeps what it prints to a pipe or a file until its buffer is full or it shuts down. The plugin never shuts Python down, so a plain `print()` was lost whenever no terminal was looking. The plugin now has Python write each printed line as it ends, and writes what is left when a call is over. In a host program that ran Python first, the output is the host's and is left alone.
+
+The test that said both servers pass on what Python prints used `flush=True`, which is why it never saw this. It prints plainly now.
+
 ## A job's stored reason (579)
 
 The worker has replaced secrets before storing a failure's reason since #1407. A record written earlier still holds the reason as it was, and only two of the commands that show one replaced it again. It is now done where the record is read, for the job's reason and its history's, so every command and a server's answer about a waiting job get it, and the two copies are gone.

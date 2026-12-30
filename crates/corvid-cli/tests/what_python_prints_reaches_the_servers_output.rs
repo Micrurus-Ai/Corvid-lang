@@ -3,6 +3,11 @@
 //! to `sys.stderr` the server's error stream. A built server's Python host
 //! used to close its standard output after its first line and drop its
 //! error stream, so a function that printed lost what it printed.
+//!
+//! A program started by a command or built is held to the same: Python
+//! keeps what it prints to a pipe until its buffer is full, and nothing
+//! ever emptied it, so a plain `print()` was lost unless a person was
+//! looking at a terminal.
 
 mod serve_support;
 
@@ -29,8 +34,8 @@ const TALKER: &str = r#"import sys
 
 
 def greet(name):
-    print("hello from python, " + name, flush=True)
-    print("a warning from python", file=sys.stderr, flush=True)
+    print("hello from python, " + name)
+    print("a warning from python", file=sys.stderr)
     return 7
 "#;
 
@@ -116,4 +121,51 @@ fn what_python_prints_reaches_the_servers_output_on_both_servers() {
 
     assert_eq!(from_serve, (200, serde_json::json!(7), true, true), "corvid serve answers and passes on what Python printed");
     assert_eq!(from_built, from_serve, "the built server answers and passes on what Python printed as corvid serve does");
+}
+
+/// `print()` reaches the output of a program run by a command and of a
+/// built one, when that output is a pipe: a whole line, and a line the
+/// function did not end.
+#[test]
+fn what_python_prints_reaches_a_programs_output_on_both_engines() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("main.cor"),
+        "import python \"./python/printer\" as printer effects: pure:
+    fn count() -> Int
+
+agent main() -> Int:
+    return printer.count()
+",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join("python")).unwrap();
+    fs::write(dir.path().join("python/printer.py"), "def count():
+    print(\"a whole line\")
+    print(\"a line not ended\", end=\" \")
+    return 7
+").unwrap();
+    fs::write(dir.path().join("corvid.toml"), "[python]
+library = \"found\"
+").unwrap();
+    let said = |command: &mut Command| {
+        for name in ["PYTHONPATH", "CORVID_PYTHON_PLUGIN", "CORVID_PYTHON_LIBRARY", "PYTHONUNBUFFERED"] {
+            command.env_remove(name);
+        }
+        let output = command.current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        String::from_utf8_lossy(&output.stdout).replace("
+", "
+")
+    };
+    let corvid = env!("CARGO_BIN_EXE_corvid");
+    let interpreted = said(Command::new(corvid).args(["run", "--target", "interp", "main.cor"]));
+    said(Command::new(corvid).args(["build", "main.cor"]).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE"));
+    let built = said(&mut Command::new(dir.path().join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" })));
+    assert!(interpreted.contains("a whole line
+a line not ended 7
+"), "corvid run: {interpreted}");
+    assert!(built.contains("a whole line
+a line not ended 7
+"), "the built program: {built}");
 }

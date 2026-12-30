@@ -25,6 +25,7 @@
 //! 3.8 or newer serves it.
 
 mod error_stream;
+mod printed;
 
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
@@ -50,7 +51,7 @@ pub extern "C" fn corvid_python_abi() -> u32 {
 /// called from any thread Python code runs on, and must not call Python.
 #[no_mangle]
 pub extern "C" fn corvid_python_write_errors_to(writer: error_stream::ErrorWriter) -> bool {
-    initialize();
+    printed::start_python();
     error_stream::write_through(writer).is_ok()
 }
 
@@ -81,14 +82,14 @@ pub unsafe extern "C" fn corvid_python_free(reply: *mut c_char) {
     }
 }
 
-/// Start Python, once.
-fn initialize() {
-    static INITIALIZED: OnceLock<()> = OnceLock::new();
-    INITIALIZED.get_or_init(|| Python::initialize());
+fn handle(request: &Value) -> Value {
+    printed::start_python();
+    let reply = answer(request);
+    printed::write_what_is_held();
+    reply
 }
 
-fn handle(request: &Value) -> Value {
-    initialize();
+fn answer(request: &Value) -> Value {
     let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let args: Vec<Value> = request.get("args").and_then(Value::as_array).cloned().unwrap_or_default();
     match request.get("op").and_then(Value::as_str) {
