@@ -2,11 +2,23 @@
 
 This page is the record the next release's notes copy under its own heading, because a budget that was always too small can now stop a program compiling. It is not a release's notes by itself.
 
+## A run could spend more than its budget
+
+**On the interpreter (`corvid run`, `corvid serve`, `corvid test`), a run could pass its `@budget` without being stopped.** It happened when all of these held:
+
+- the project's `corvid.toml` gives a model a `fall_back_to`;
+- a call to that model failed and moved to a dearer one;
+- the dearer price took the run past its budget.
+
+The interpreter charged the budget at the price of the model that failed. For example, under `@budget($0.0149)` a call answered for $0.015 finished, and the run's own trace recorded the $0.015. A built program stopped, as it should.
+
+The run above was made on the code as it was before this change. The same charge is in the source of every release back to 0.1.0. If you use `fall_back_to` with a dearer model on the interpreter, compare your runs' recorded costs (`cost_usd` in the trace) with their budgets.
+
 ## What changed
 
 **Fallbacks and configured prices.** `fall_back_to` in `corvid.toml` moves a failed call to another model, which may charge more. The compile-time `@budget` check and the contract's `bound_usd` did not count it. Now each call is counted at the dearest model it can reach. The compile-time check also uses the prices the project's `corvid.toml` gives, which replace the declared ones when the program runs.
 
-**On the interpreter, a moved call is charged at the model that answered.** The interpreter charged a moved call to its `@budget` at the price of the model that failed. A built program already charged the model that answered. Both now stop at the same amount.
+**On the interpreter, a moved call is charged at the price of the model that answered,** as in a built program. Both now stop at the same amount.
 
 **Imported models.** A model declared in an imported module has its price in the bound. It was said to have none.
 

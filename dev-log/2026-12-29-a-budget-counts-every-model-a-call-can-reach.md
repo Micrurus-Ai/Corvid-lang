@@ -9,7 +9,7 @@ Follows the entry on a model's own token limit. Three things made the published 
 | Is the failed call charged? | No, on either engine. |
 | How many moves? | One for each model in the entry's list, in order, each tried once. A fallback's own list is not followed. |
 | What is charged? | The answer, once, at the price of the model that gave it, with the limit the request first carried. |
-| Did the run's budget hold it? | In a built program, yes. On the interpreter, no: it charged the budget at the price of the model that failed. Fixed. |
+| Did the run's budget hold it? | In a built program, yes. On the interpreter, no: it charged the budget at the price of the model that failed, so under `@budget($0.0149)` a run whose trace records $0.015 finished with exit 0. The same charge is in the source of every release back to 0.1.0 (read, not run). Fixed. |
 | A streamed or a `with batch` call? | It does not move. |
 
 So a call costs at most the dearest model it can reach: a maximum, not a sum. What a provider itself bills for a call that failed is not known to Corvid and is not counted.
@@ -29,4 +29,10 @@ So a call costs at most the dearest model it can reach: a maximum, not a sum. Wh
 
 **Alternatives.** Adding the failed calls to the bound (they are not charged). A sum over the list (at most one answer). Reading `CORVID_CONFIG` while compiling (the same source would compile or not by the environment). A streamed prompt counted without its fallbacks: whether a prompt streams is decided after the bound is made, so it is counted as if it moves, which can only over-count.
 
-RESULTS
+**Not changed here.** When a provider reports no usage, a call is charged by its reply's bytes, which can pass the tokens its `max_tokens` allows (1907).
+
+**Tested (Linux, under WSL).** On the code before this change, `a_call_that_moves_is_charged_at_the_model_that_answers` fails: the interpreter finishes a run its budget should stop, and the built program stops. After it, both stop, and both finish at exactly $0.015. New tests: that one (2, both engines); `a_budget_counts_every_model_a_call_can_reach` (7, compile time and the contract a build writes); five bound tests in `model_call_bounds`; an unpriced fallback refused under a budget; a saved turn keeping the model that answered. `both_servers_serve_the_same_contract_priced_as_they_charge` now also runs each server with another deployment's file. `a_request_carries_the_limit_its_budget_counts` now holds an adversarial check's three stages to the bound too.
+
+`corvid check` over the 274 programs in `examples/`, `tests/corpus` and `benches/`, and the 45 tours, says the same with the compiler from before this change and after it: nothing is newly refused.
+
+**Not tested.** Windows and macOS (CI runs them). No real provider was called, and no older release was run. The compile-time tests were not run against the old compiler.

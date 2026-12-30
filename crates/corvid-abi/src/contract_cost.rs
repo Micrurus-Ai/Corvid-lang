@@ -9,7 +9,7 @@
 //! a call the same way. Amounts are exact decimal strings, as frontend
 //! review item 18 asked: a page that rounds rounds up.
 
-use corvid_ast::{Decl, DimensionValue, File, ModelDecl};
+use corvid_ast::{DimensionValue, File, ModelDecl};
 use corvid_types::effects::amount::Decimal;
 use corvid_types::effects::{CostBound, CostEstimate, CostPlan, ModelPrice, Pricing};
 use serde::{Deserialize, Serialize};
