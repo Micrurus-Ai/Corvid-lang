@@ -26,11 +26,17 @@ The declared request time limit (`timeout: 30s`, [a request's time limit is decl
 
 ### How a server tells the idle wait from the head
 
-Hyper's own header timer starts when hyper begins waiting for a head. On a kept-alive connection that may include the idle wait, which would close the connection at 30 seconds. So the server does not rely on it. It wraps each connection's input in a reader that knows which of the two waits it is in:
-- **idle** from the connection's start, or from the moment the previous answer has been written in full with nothing more received;
-- **head** from the first byte after that, until hyper starts reading the body.
+Hyper's own header timer (1.9) starts as soon as a connection is ready for its next head, so it counts the idle wait of a kept-alive connection and would close it at 30 seconds. The server does not use it.
 
-The reader enforces 30 or 75 seconds while idle and 30 seconds for the head. The shared test holds both: an idle connection kept past the head bound and then used, and a head sent too slowly.
+The connection's own reader cannot tell the waits apart from its bytes alone either. A streamed answer that pauses between items is quiet in both directions, just like an idle connection. So each connection keeps a count of its requests in flight:
+- the server's service raises the count when a request reaches it, which is also the moment its head has been read;
+- it lowers the count when that request's answer body has been sent in full, or dropped.
+
+The connection's reader runs its clocks only while the count is zero:
+- **idle**: 30 seconds on a new connection, 75 seconds after an answer, until a byte arrives;
+- **head**: 30 seconds from that first byte, until the request reaches the service.
+
+This works for HTTP/1 and HTTP/2 alike, and a streamed answer, which keeps the count above zero, is never cut. The shared test holds both: an idle connection kept past the head bound and then used, and a head sent too slowly.
 
 ## The three tiers
 

@@ -33,3 +33,33 @@ pub const BODY_TOO_LARGE_DETAIL: &str = "request exceeds server body limit";
 /// How long a Corvid server waits for the rest of a body too large to read
 /// before it answers `413` anyway.
 pub const REFUSED_BODY_DRAIN_MILLIS: u64 = 2_000;
+
+/// How long a Corvid server waits for a request's whole head (its line and
+/// headers) once its first byte arrives, in seconds; and for a new
+/// connection's first byte. Past it the connection is closed without an
+/// answer (docs/proposals/a-server-bounds-how-long-reading-a-request-takes.md).
+pub const HEAD_READ_SECS: u64 = 30;
+
+/// How long a kept-alive connection may wait quietly for its next request,
+/// in seconds: longer than the 60 seconds a load balancer keeps an idle
+/// connection by default, so one that reuses it never sends as it closes.
+pub const KEPT_ALIVE_IDLE_SECS: u64 = 75;
+
+/// The longest wait for more of a request's body, in seconds.
+pub const BODY_WAIT_SECS: u64 = 30;
+
+/// After a body's first [`BODY_WAIT_SECS`], the slowest average rate it may
+/// arrive at, in bytes a second: the rate Apache's `mod_reqtimeout` uses.
+pub const BODY_FLOOR_BYTES_PER_SEC: u64 = 500;
+
+/// The code and sentence a body that arrives too slowly is answered `408`
+/// with, on both servers.
+pub const BODY_TOO_SLOW_ERROR: &str = "request_body_timeout";
+/// The sentence that goes with [`BODY_TOO_SLOW_ERROR`], true of a stalled
+/// body and of one that trickles.
+pub const BODY_TOO_SLOW_DETAIL: &str = "the request's body arrived too slowly to be read";
+
+/// A test switch that shortens every bound above to this many milliseconds
+/// for each of its seconds, so a test does not wait half a minute. Read
+/// only by a server built for tests; any other refuses to start with it.
+pub const TEST_READ_LIMIT_ENV: &str = "CORVID_TEST_READ_LIMIT_MS";
