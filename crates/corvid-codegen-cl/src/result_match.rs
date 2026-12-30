@@ -110,6 +110,9 @@ fn operand_supported(expr: &IrExpr) -> bool {
         // it is lowered as any `match` is, and releases its own subject
         // before it gives its value, so nothing it makes outlives the arm.
         IrExprKind::Match { scrutinee, arms } => operand_supported(scrutinee) && supports_match(&scrutinee.ty, arms),
+        // A map literal takes each key and value it is given, as a list
+        // literal takes its items: `Some(name) -> {name: count}`.
+        IrExprKind::MapLiteral { keys, values } => keys.iter().chain(values).all(operand_supported),
         _ => false,
     }
 }
@@ -192,9 +195,7 @@ fn expression_words(expr: &IrExpr) -> &'static str {
         IrExprKind::Call { kind: IrCallKind::ClosureLocal { .. } | IrCallKind::ClosureValue { .. }, .. } => "calls a function passed as a value",
         IrExprKind::Lambda { .. } => "writes a function in place",
         IrExprKind::Call { .. } => "makes a call",
-        IrExprKind::BuiltinMethod { .. } => "calls a method",
         IrExprKind::Match { .. } => "holds another `match`",
-        IrExprKind::MapLiteral { .. } => "builds a map",
         IrExprKind::Literal(IrLiteral::Nothing) => "gives nothing",
         _ => "holds an expression",
     }
