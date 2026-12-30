@@ -104,6 +104,24 @@ jobs:
           full_suite=true
           touched=
           draft=false
+          # The labels as they are now, not as the event that started the
+          # run saw them: `gh pr create --label full-ci` opens the pull
+          # request and adds the label a moment later, so the "opened"
+          # event can carry none, and the run would take the short check
+          # while its checks still read green. A list that cannot be read
+          # keeps what the event said.
+          if [ "$EVENT" = "pull_request" ] && [ -n "$PULL_REQUEST" ]; then
+            if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/labels" --jq '.[].name'); then
+              if printf '%s\n' "$labels" | grep -qx 'full-ci'; then
+                FULL_CI_LABEL=true
+              else
+                FULL_CI_LABEL=false
+              fi
+              echo "labels now: $(printf '%s' "$labels" | tr '\n' ' ')"
+            else
+              echo "the pull request's labels could not be read; using the event's"
+            fi
+          fi
           # A pull request labelled full-ci runs the long checks too: with
           # no merge queue to run them before main, the label is what
           # tests a pull request in full before it lands.

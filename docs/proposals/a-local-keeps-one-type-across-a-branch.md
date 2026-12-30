@@ -1,5 +1,7 @@
 # A local keeps one type across a branch
 
+**Changed on 2026-12-28.** What this page says about a name a `match` pattern binds (read after the `match`, read in a later arm, bound again from before the `match`; `E0272` and `E0274`) was replaced by [a pattern's name belongs to its arm](a-patterns-name-belongs-to-its-arm.md). The rest stands.
+
 Market-readiness item 483, found by the native side while making item 481
 native. It gave wrong results, so it went first.
 

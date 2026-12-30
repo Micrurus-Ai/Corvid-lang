@@ -65,6 +65,77 @@ A guard can call an agent with the values bound by its pattern. Corvid tries mat
 
 Guarded arms never count toward exhaustiveness — a guard can fail.
 
+## A pattern's names belong to its arm
+
+A name a pattern binds lives in its own arm: the arm's guard and its
+result read it, and it ends with the arm. So two arms may use one name,
+each for its own value, of its own type:
+
+```corvid
+agent size(r: Result<Int, String>) -> Int:
+    return match r:
+        Ok(v) if v > 10 -> v * 2
+        Ok(v) -> v + 100
+        Err(v) -> v.length()
+```
+
+What you want after a `match` is the `match`'s own value. Give it a name:
+
+```corvid
+agent next(r: Result<Int, Int>) -> Int:
+    v = match r:
+        Ok(found) -> found
+        Err(code) -> 0 - code
+    return v + 1
+```
+
+Reading a pattern's name after the `match`, or in another arm, does not
+compile. The arm that bound it may not be the one that ran:
+
+```corvid-error E0346
+agent next(r: Result<Int, Int>) -> Int:
+    match r:
+        Ok(v) -> v
+        Err(v) -> v
+    return v + 1
+```
+
+```text
+error: `v` is read outside the match arm that binds it: the pattern on line 4 gives `v` a value for its own arm only, so here it holds nothing
+    Help: give the `match` a name and read that: `result = match ...:` with each arm ending in the value wanted, as in `Ok(v) -> v`
+```
+
+A pattern's name is always new. It cannot take a name that already has a
+value where the `match` is written (a name of the body, a parameter, a
+loop variable, a lambda's parameter or a name an enclosing arm bound),
+and one pattern cannot bind a name twice:
+
+```corvid-error E0347
+agent next(r: Result<Int, Int>) -> Int:
+    count = 100
+    step = match r:
+        Ok(count) -> count
+        Err(_) -> 0
+    return count + step
+```
+
+```text
+error: this pattern binds `count`, and `count` already has a value here, given on line 2. A name a pattern binds is new and belongs to its match arm; it cannot take a name that is already in use
+    Help: give the pattern another name, and read that name inside the arm: for example `inner_count`
+```
+
+This is where `match` differs from `if`. A name both sides of an
+`if ... else` give a value is a name of the body, and is read after it:
+
+```corvid
+agent label(ready: Bool) -> String:
+    if ready:
+        word = "go"
+    else:
+        word = "wait"
+    return word
+```
+
 ## Exhaustiveness
 
 This block is compiled in CI and pinned to KEEP failing:
