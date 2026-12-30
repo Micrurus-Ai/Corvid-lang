@@ -292,3 +292,27 @@ fn a_missing_module_stops_all_four_ways_in_the_same_words() {
         assert_eq!(refusal(output), words, "{way}, then corvid run");
     }
 }
+
+/// A Python function whose answer is not of its declared type stops both
+/// engines with the same words, shown where the call is written, as an
+/// exception that stops a run is.
+#[test]
+fn an_answer_of_the_wrong_type_stops_both_engines_at_its_call_in_the_same_words() {
+    let program = "import python \"./python/forecast\" as forecast effects: pure:\n    fn loaves() -> Int\n\nagent main() -> Int:\n    return forecast.loaves() + 1\n\ntraces:\n    location: env(\"CORVID_TEST_TRACE_DIR\")\n    keep: 720 hours\n";
+    let dir = project(program);
+    let root = dir.path();
+    fs::write(root.join("python/forecast.py"), "def loaves():\n    return \"eighty\"\n").unwrap();
+    let traces = tempfile::tempdir().unwrap();
+
+    let interpreted = corvid(root, &["run", "main.cor", "--target", "interp"]).env("CORVID_TEST_TRACE_DIR", traces.path()).output().unwrap();
+    build(root);
+    let native = run_built(root, traces.path());
+
+    let stderr = |output: &Output| String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let words = stderr(&interpreted);
+    assert!(!interpreted.status.success(), "{}", said(&interpreted));
+    assert!(words.starts_with("error: unusable reply: ") && words.contains("expected Int"), "{words}");
+    assert!(words.contains("main.cor:5:12") && words.contains("return forecast.loaves() + 1"), "the place of the call: {words}");
+    assert!(!native.status.success(), "{}", said(&native));
+    assert_eq!(stderr(&native), words, "the built binary, then corvid run");
+}
