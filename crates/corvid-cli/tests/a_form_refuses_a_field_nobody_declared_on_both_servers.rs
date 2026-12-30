@@ -236,6 +236,8 @@ fn a_form_with_a_field_nobody_declared_is_refused_by_name_on_both_servers() {
     let signature = format!("sha256={}", hmac_sha256(&Bytes::new(delivery.as_bytes()), HmacKey::Bytes(&Bytes::from_utf8_text(PROVIDER_KEY))).to_hex());
     let signed = [("X-Hub-Signature-256".to_string(), signature), ("X-GitHub-Delivery".to_string(), "d-1".to_string())];
     assert_eq!(both("a verified delivery", "POST", "/deliveries", FORM, delivery, &signed), (200, json!("hello")));
+    assert_eq!(both("a verified delivery, changed", "POST", "/deliveries", FORM, "text=hullo", &signed).0, 401);
+    assert_eq!(both("a verified delivery of another media type", "POST", "/deliveries", JSON, delivery, &signed).0, 415);
 
     // A password typed into the wrong form is in no answer, page, log or
     // trace; and the page draws the form again without the field, so

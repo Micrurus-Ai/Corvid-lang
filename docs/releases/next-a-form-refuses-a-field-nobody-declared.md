@@ -21,3 +21,7 @@ It is listed after any other refused field, so the first thing said is one the f
 **What to do.** Forms made by `form_for` and `button_for` need nothing. For a form you wrote by hand, or a program that posts one: send only the fields the record or action declares. A button with a `name` (`<button name="save">`) sends a field: remove the name, or declare it (`save: Option<String>`). If another service posts forms to your route, declare the fields it sends, or give the route a `verified` line where the service signs its calls.
 
 **Not possible yet:** a form field whose name is not a Corvid name, such as a captcha's `cf-turnstile-response`, cannot be declared, so a form that carries one is refused. Send such a form from a script of your own, without that field.
+
+## Fixed
+
+**A built server accepts a provider's signed form.** A route with both `form` and `verified` answered every delivery `401 webhook_signature_invalid` on a built server, because the signature was checked over the body and one line the server had put before it. `corvid serve` accepted them. Both now check the bytes the provider signed.

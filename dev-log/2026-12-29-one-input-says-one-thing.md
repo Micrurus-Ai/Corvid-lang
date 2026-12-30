@@ -19,5 +19,7 @@
 
 - An action called over a live page's socket was handed its JSON through a `Value`, so a key given twice was already gone, and a number's own text with it. Both servers now hand on the frame's text as it was written. The built server's generated project turns on `serde_json`'s `raw_value` for it, which adds a type and no crate.
 
-**In the built server's files** (`crates/corvid-runtime/src/ffi_bridge`): `route_runner_exports.rs` and `action_endpoint_exports.rs` call the two shared functions where they read a form and JSON, and `text_record` takes `UnknownFields`; `assistant_endpoint_exports.rs` reads the request through the shared `read_request`. No logic of its own.
+- A built server refused every delivery to a route that is both `form` and `verified`, a chat service's signed command among them, with `401 webhook_signature_invalid`. The server hands the runner a form after a line with its media type, and the signature was checked over that line and the body. The runner now reads the line first, and checks the bytes the provider signed. `corvid serve` was right.
+
+**In the built server's files** (`crates/corvid-runtime/src/ffi_bridge`): `route_runner_exports.rs` and `action_endpoint_exports.rs` call the two shared functions where they read a form and JSON, and `text_record` takes `UnknownFields`; `assistant_endpoint_exports.rs` reads the request through the shared `read_request`; `webhook_delivery_exports.rs` reads a form's media type line before it checks the signature.
 
