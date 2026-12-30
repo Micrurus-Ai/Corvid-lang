@@ -258,6 +258,14 @@ pub const STORE_BUSY: (&str, &str) = (
     "the store that keeps answers for retried calls is busy, so this call was not run; send it again with the same `Idempotency-Key`",
 );
 
+/// The refusal of a keyed call whose store could not be read or written:
+/// its code and sentence, the same on both servers. The cause names tables
+/// and files, so it is for the server's log ([`RetryRefusal::cause`]).
+pub const STORE_FAILED: (&str, &str) = (
+    "store_failed",
+    "the store that keeps answers for retried calls failed, so this call was not run; the server log has the details",
+);
+
 impl From<StoreProblem> for RetryRefusal {
     fn from(problem: StoreProblem) -> Self {
         match problem {
@@ -279,6 +287,15 @@ impl RetryRefusal {
         }
     }
 
+    /// What the server's log says of the refusal and its body does not: why
+    /// the store failed. `None` when the caller is told everything.
+    pub fn cause(&self) -> Option<&str> {
+        match self {
+            Self::StoreFailed(problem) => Some(problem),
+            _ => None,
+        }
+    }
+
     /// The refusal's body: its code and a sentence saying what to do.
     pub fn body(&self) -> serde_json::Value {
         let (error, detail) = match self {
@@ -287,7 +304,7 @@ impl RetryRefusal {
             Self::KeyReused { action } => ("idempotency_key_reused", format!("this `Idempotency-Key` was used for another input to `{action}`; send a new key for a new call")),
             Self::StillRunning => ("retry_in_progress", "the first call with this key is still running; retry once it has answered".to_string()),
             Self::StoreBusy => (STORE_BUSY.0, STORE_BUSY.1.to_string()),
-            Self::StoreFailed(problem) => ("store_failed", problem.clone()),
+            Self::StoreFailed(_) => (STORE_FAILED.0, STORE_FAILED.1.to_string()),
             Self::KeyOnAStream => (RETRY_KEY_ON_A_STREAM.0, RETRY_KEY_ON_A_STREAM.1.to_string()),
         };
         serde_json::json!({ "error": error, "detail": detail })

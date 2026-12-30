@@ -102,24 +102,16 @@ fn recorded(trace: &Path) -> (Vec<(String, String)>, serde_json::Value) {
     (events, result)
 }
 
-/// The interpreter's trace, which `corvid run` keeps under `target/trace`.
-fn interpreter_trace(dir: &Path) -> std::path::PathBuf {
-    let traces = dir.join("target").join("trace");
-    let mut found: Vec<_> = std::fs::read_dir(&traces).unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert_eq!(found.len(), 1, "one interpreter trace in {}", traces.display());
-    found.remove(0)
-}
-
 /// Runs `program` on both engines and returns what the interpreter printed
 /// and recorded as its result, once both are held equal.
 fn alike(program: &str) -> (String, serde_json::Value) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), program).unwrap();
-    let native_trace = dir.path().join("native.jsonl");
-    let interpreted = run(dir.path(), "interp", &native_trace);
+    let (interpreted_trace, native_trace) = (dir.path().join("interpreted.jsonl"), dir.path().join("native.jsonl"));
+    let interpreted = run(dir.path(), "interp", &interpreted_trace);
     assert!(interpreted.status.success(), "{}", String::from_utf8_lossy(&interpreted.stderr));
     let answer = String::from_utf8_lossy(&interpreted.stdout).to_string();
-    let (interpreted_events, interpreted_result) = recorded(&interpreter_trace(dir.path()));
+    let (interpreted_events, interpreted_result) = recorded(&interpreted_trace);
     let built = run(dir.path(), "native", &native_trace);
     assert!(built.status.success(), "a built program runs it: {}", String::from_utf8_lossy(&built.stderr));
     assert_eq!(String::from_utf8_lossy(&built.stdout), answer, "a built program prints what the interpreter prints");

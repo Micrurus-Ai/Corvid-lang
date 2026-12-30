@@ -26,7 +26,7 @@ pub fn emit_react_frontend(contract: &ApplicationContract) -> Result<Vec<Generat
         });
     }
 
-    files.push(GeneratedFile { filename: "package.json".into(), contents: PACKAGE_JSON.into() });
+    files.push(GeneratedFile { filename: "package.json".into(), contents: PACKAGE_JSON.replace("CORVID_VERSION", env!("CARGO_PKG_VERSION")) });
     files.push(GeneratedFile { filename: "tsconfig.json".into(), contents: TSCONFIG.into() });
     files.push(GeneratedFile { filename: "vite.config.ts".into(), contents: VITE_CONFIG.into() });
     files.push(GeneratedFile { filename: "index.html".into(), contents: INDEX_HTML.into() });
@@ -118,6 +118,8 @@ fn coerce_field(name: &str, ty: &str) -> String {
     }
 }
 
+/// `CORVID_VERSION` is this Corvid's own version, which a release publishes
+/// both of Corvid's packages at.
 const PACKAGE_JSON: &str = r#"{
   "name": "corvid-frontend",
   "private": true,
@@ -128,8 +130,8 @@ const PACKAGE_JSON: &str = r#"{
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@corvid-lang/client": "0.1.0",
-    "@corvid-lang/react": "0.1.0",
+    "@corvid-lang/client": "CORVID_VERSION",
+    "@corvid-lang/react": "CORVID_VERSION",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
@@ -306,10 +308,13 @@ public agent helper(x: Int) -> Int:
             .find(|f| f.filename == "package.json")
             .unwrap()
             .contents;
-        assert!(package.contains("\"@corvid-lang/client\": \"0.1.0\""));
+        // A release publishes Corvid's own packages at its own version.
+        for name in ["client", "react"] {
+            let line = format!("\"@corvid-lang/{name}\": \"{}\"", env!("CARGO_PKG_VERSION"));
+            assert!(package.contains(&line), "{package}");
+        }
         assert!(README.contains("sdk/typescript/client && npm ci && npm run build"), "the client is installed built");
         assert!(README.contains("sdk/typescript/react && npm ci && npm run build"), "the hooks are installed built");
-        assert!(package.contains("\"@corvid-lang/react\": \"0.1.0\""));
         assert!(package.contains("\"typescript\": \"5.9.3\""));
         assert!(!package.contains("\": \"*\""));
         assert!(!package.contains("\": \"^"));

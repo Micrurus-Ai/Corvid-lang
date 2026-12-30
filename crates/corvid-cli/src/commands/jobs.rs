@@ -175,6 +175,9 @@ pub(crate) async fn job_worker(
     let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::worker(command, for_tests))
         .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
     switches.say_line_once();
+    // Whether jobs are recorded, and where: a value the environment gives
+    // that asks for nothing known stops the worker before it runs a job.
+    let recording = corvid_runtime::trace_switch::Recording::from_environment().map_err(corvid_driver::refused::refused)?;
     // The program's host tools, as `corvid serve` loads them (worker tools
     // WT-1); a declared tool nothing implements fails by name when called.
     let tools = crate::host_tools::worker_tools(source_path, &ir, tools_cdylib, command)?;
@@ -215,7 +218,7 @@ pub(crate) async fn job_worker(
     // finds the program without being told.
     let interpreted = DefaultJobRuntimeExecutor::new(ir.clone()).with_durable_queue(queue.clone());
     let trace_dir = std::path::absolute(interpreted.trace_dir()).unwrap_or_else(|_| interpreted.trace_dir().to_path_buf());
-    let trace_source = corvid_driver::source_for_trace(source_path, &trace_dir);
+    let trace_source = corvid_driver::source_for_trace(source_path, &recording.folder(&trace_dir));
     let interpreted = interpreted.with_trace_source(Some(trace_source.clone()));
     let mut executor = crate::jobs_actions::ActionJobExecutor::new(ir.clone(), interpreted)?;
     match tier {
@@ -237,6 +240,7 @@ pub(crate) async fn job_worker(
             let runner = build_job_runner(source_path, for_tests)?;
             println!("jobs run: native ({})", runner.display());
             let traces = crate::native_jobs::JobTraces {
+                recording,
                 dir: trace_dir,
                 source: trace_source,
                 agents: ir.agents.iter().filter(|agent| agent.is_replayable).map(|agent| agent.name.clone()).collect(),

@@ -132,7 +132,14 @@ struct Frontend {
     tools: HashMap<String, ToolDecl>,
 }
 
+/// The two runs are compared by the traces they write, so a verification
+/// started with recording off is refused before it runs anything.
+fn refuse_without_traces() -> Result<()> {
+    corvid_runtime::trace_switch::refuse_when_off("`corvid verify`").map_err(corvid_driver::refused::refused)
+}
+
 pub fn verify_program(path: &Path) -> Result<DivergenceReport> {
+    refuse_without_traces()?;
     let frontend = Frontend::load(path)?;
     let checker = checker_report(&frontend)?;
     let interpreter = interpreter_report(&frontend)?;
@@ -160,6 +167,7 @@ pub struct CorpusVerification {
 }
 
 pub fn scan_corpus(dir: &Path) -> Result<CorpusVerification> {
+    refuse_without_traces()?;
     let mut files = collect_programs(dir)?;
     files.sort();
     let mut result = CorpusVerification::default();

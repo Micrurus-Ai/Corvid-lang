@@ -54,8 +54,11 @@ agent main() -> Int:
     );
 }
 
+/// A name a pattern binds belongs to its arm, so a read after the `match`
+/// is refused where names are resolved (`E0346`), and once: this rule adds
+/// nothing about a value some arm did not give.
 #[test]
-fn a_name_only_some_arms_bind_is_refused_in_a_file_program() {
+fn a_pattern_name_read_after_the_match_is_refused_in_a_file_program() {
     let main = "agent pick(r: Result<Int, String>) -> Int:
     n = match r:
         Ok(v) -> 1
@@ -66,11 +69,9 @@ agent main() -> Int:
     return pick(Err(\"no\"))
 ";
     let found = compile(&[], main).expect_err("the read is refused");
-    assert_eq!(
-        refused(&found, main),
-        [("`v` may have no value here: an arm of the `match` above does not give it one".to_string(), "v".to_string())],
-        "{found:#?}"
-    );
+    let codes: Vec<&str> = found.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["E0346"], "{found:#?}");
+    assert_eq!(&main[found[0].span.start..found[0].span.end], "v");
 }
 
 #[test]

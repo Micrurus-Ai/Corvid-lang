@@ -154,6 +154,9 @@ pub(crate) fn run(cli: Cli) -> Result<u8> {
             args,
         }) => {
             let file = resolve_project_source(file)?;
+            if record {
+                crate::answers_cmd::refuse_without_a_trace(&file)?;
+            }
             if live {
                 // One run asks the configured model (B21), as
                 // `CORVID_MODEL` overrides the model for one run.

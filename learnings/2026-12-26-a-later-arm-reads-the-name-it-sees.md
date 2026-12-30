@@ -1,5 +1,7 @@
 # A later match arm reads the name an earlier arm's failed guard left
 
+**No longer so, from 2026-12-28.** A later arm does not read an earlier arm's name: a name a pattern binds belongs to its arm, and the later arm binds the value in its own pattern (`Ok(v) -> v + 100`). `E0272` and `E0274` are retired. See [a pattern's name belongs to its arm](2026-12-28-a-patterns-name-belongs-to-its-arm.md). What follows is what was true for two days and was never released.
+
 A `match` arm is tried only when every arm before it failed. An arm can fail two ways: its pattern does not match, and then it binds nothing, since a pattern binds its names only when it matches whole; or its pattern matches and its guard is false, and then the names the pattern bound keep those values. An arm that matched with no guard ran, and no later arm is tried.
 
 So a later arm may read a name an earlier guarded arm hands it:
