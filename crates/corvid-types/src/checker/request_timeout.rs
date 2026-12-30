@@ -54,6 +54,7 @@ impl<'a> Checker<'a> {
                     TypeErrorKind::ActionTimeLimitDiffersByServer {
                         action: agent.name.name.clone(),
                         servers: servers.iter().map(|server| server.name.name.clone()).collect(),
+                        undeclared: servers.iter().filter(|server| server.timeout.is_none()).map(|server| server.name.name.clone()).collect(),
                     },
                     agent.name.span,
                 ));
