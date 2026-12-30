@@ -94,14 +94,14 @@ pub(crate) fn lower_file(
     // The tables a built program checks before it starts, as the JSON its
     // start reads (`corvid_entry_check_tables`); none when it has none.
     let start_tables = match entry {
-        crate::ObjectEntry::Agent(_, Some(start)) if !start.checked.is_empty() => Some(
+        crate::ObjectEntry::Agent(_, Some(start)) | crate::ObjectEntry::Library(Some(start)) if !start.checked.is_empty() => Some(
             serde_json::json!({ "checked_tables": start.checked, "declared_schemas": start.declared }).to_string(),
         ),
         _ => None,
     };
     let entry_agent_name = match entry {
         crate::ObjectEntry::Agent(name, _) => Some(name),
-        crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_) => None,
+        crate::ObjectEntry::Library(_) | crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_) => None,
     };
 
     // A `match` arm that can raise an outage becomes a call to an agent
@@ -206,7 +206,7 @@ pub(crate) fn lower_file(
     // has (below). Any other build refuses a table operation by name.
     runtime.tables_run_here = match entry {
         crate::ObjectEntry::Agent(..) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(..) => !tools_via_registry,
-        crate::ObjectEntry::Library => tools_via_registry,
+        crate::ObjectEntry::Library(_) => tools_via_registry,
     };
     runtime.tables = tables;
     runtime.traces_declaration = corvid_runtime::trace_directory::traces_declaration_json(ir);
@@ -439,9 +439,9 @@ pub(crate) fn lower_file(
     // A library installs its declarations through one exported function,
     // which its runtime calls before it starts and each wrapper calls too
     // (library failures LF-2b).
-    if tools_via_registry && matches!(entry, crate::ObjectEntry::Library) {
+    if tools_via_registry && matches!(entry, crate::ObjectEntry::Library(_)) {
         let declare = library_declare::declare_library_declarations(module)?;
-        library_declare::define_library_declarations(module, &runtime, declare)?;
+        library_declare::define_library_declarations(module, &runtime, declare, start_tables.as_deref())?;
         runtime.library_declare = Some(declare);
     }
     for agent in &ir.agents {

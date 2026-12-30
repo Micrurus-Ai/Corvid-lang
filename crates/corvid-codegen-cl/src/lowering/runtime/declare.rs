@@ -219,6 +219,9 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     // A built program's start: corvid_entry_check_tables(tables) ends the
     // process when its database's tables do not match the program.
     let entry_check_tables = declare_word_import("corvid_entry_check_tables", 1)?;
+    // A library's: corvid_library_start_tables(tables) keeps them for the
+    // check its first call makes.
+    let library_start_tables = declare_word_import("corvid_library_start_tables", 1)?;
     let job_argument = declare_word_import("corvid_job_argument", 4)?;
     let job_succeeded = declare_word_import("corvid_job_succeeded", 4)?;
     // corvid_job_argument_without_form(index, type name) -> never returns.
@@ -1385,6 +1388,7 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         json_decode_typed: json_decode_typed_id,
         job_select,
         entry_check_tables,
+        library_start_tables,
         job_argument,
         job_succeeded,
         job_argument_without_form,

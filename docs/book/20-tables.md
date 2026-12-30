@@ -199,7 +199,7 @@ They stop for three things: a table that is not there, a column that is not ther
 
 A test is not stopped: `corvid test` gives each test its own database, made from the declarations.
 
-A program built with `corvid build` makes the same check when it starts, before its entry agent runs, and refuses in the same words under its own name, as in `` `main` did not start: … ``. It reads `migrations/` beside it at each start, so a migration applied after the build counts.
+A program built with `corvid build` makes the same check when it starts, before its entry agent runs, and refuses in the same words under its own name, as in `` `main` did not start: … ``. It reads `migrations/` beside it at each start, so a migration applied after the build counts. A library built with `--target=cdylib` makes the check at its first call: until its tables are migrated, each call returns the refusal to its host and its agent does not run.
 
 ## Several writes that must happen together
 

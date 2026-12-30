@@ -15,6 +15,7 @@ pub fn build_library_to_disk(
     extra_tool_libs: &[&Path],
     embedded_descriptor: Option<&[u8]>,
     embedded_attestation: Option<&[u8]>,
+    start: Option<crate::StartTables<'_>>,
     built_for: crate::BuiltFor,
 ) -> Result<PathBuf, CodegenError> {
     if !ir
@@ -82,7 +83,7 @@ pub fn build_library_to_disk(
         ir,
         module_name,
         &object_path,
-        crate::ObjectEntry::Library,
+        crate::ObjectEntry::Library(start),
         embedded_descriptor,
         embedded_attestation,
         // Library target: dispatch tool calls through the runtime
