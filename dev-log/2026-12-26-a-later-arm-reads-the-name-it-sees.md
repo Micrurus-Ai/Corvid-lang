@@ -1,5 +1,7 @@
 # A later match arm reads the name an earlier arm's failed guard left
 
+**Replaced on 2026-12-28**, before any release: a name a pattern binds now belongs to its arm, and a later arm does not read an earlier arm's name. See [a pattern's name belongs to its arm](2026-12-28-a-patterns-name-belongs-to-its-arm.md). This entry stands as the record of what was built then.
+
 Market-readiness item 527, found with item 483 (#1368).
 
 ## What was wrong

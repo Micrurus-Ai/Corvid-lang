@@ -113,20 +113,6 @@ fn a_name_one_nested_branch_leaves_without_a_value_is_refused() {
 }
 
 #[test]
-fn a_name_only_some_arms_bind_is_refused_after_the_match() {
-    refused_once(
-        "agent pick(r: Result<Int, String>) -> Int:
-    n = match r:
-        Ok(v) -> 1
-        Err(_) -> 0
-    return v + n
-",
-        "v",
-        "an arm of the `match` above does not give it one",
-    );
-}
-
-#[test]
 fn a_name_bound_in_a_for_body_is_refused_after_the_loop() {
     refused_once(
         "agent last_of(xs: List<Int>) -> Int:
@@ -345,18 +331,6 @@ fn a_parameter_bound_again_in_a_branch_is_accepted() {
 }
 
 #[test]
-fn a_name_every_arm_binds_is_accepted_after_the_match() {
-    checks(
-        "agent pick(r: Result<Int, Int>) -> Int:
-    n = match r:
-        Ok(v) -> 1
-        Err(v) -> 0
-    return v + n
-",
-    );
-}
-
-#[test]
 fn a_name_read_inside_its_own_arm_is_accepted() {
     checks(
         "agent pick(r: Result<Int, String>) -> Int:
@@ -378,34 +352,4 @@ fn a_name_bound_earlier_in_a_loop_body_is_accepted_later_in_it() {
     return total
 ",
     );
-}
-
-/// A later arm reading a name an earlier guarded arm's pattern bound is
-/// the matrix rule's (E0274): this rule does not report it a second time.
-#[test]
-fn a_later_arm_reading_an_earlier_arms_name_is_left_to_the_matrix_rule() {
-    let found = refusals(
-        "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        Ok(_) -> v
-        Err(_) -> 0
-",
-    );
-    assert!(found.is_empty(), "{found:?}");
-
-    // Where the earlier pattern need not have matched, the read is refused
-    // once, by the matrix rule.
-    let codes: Vec<&str> = check(
-        "agent pick(r: Result<Int, String>) -> Int:
-    return match r:
-        Ok(v) if v > 10 -> 1
-        _ -> v
-",
-    )
-    .errors
-    .iter()
-    .map(|e| e.kind.code())
-    .collect();
-    assert_eq!(codes, ["E0274"]);
 }
