@@ -85,7 +85,12 @@ jobs:
           if [ "$DRAFT" = "true" ]; then
             echo "This pull request is a draft, so its native tests wait: they run in full when it is marked ready for review."
           elif [ "$SHORT_CHECK" = "true" ]; then
-            echo "A pull request runs the short check: this leg runs in full in the merge queue. Label the pull request full-ci and push to run it here."
+            # Said where the person merging looks, not only in the log: a
+            # leg that ran nothing passes in seconds, which reads like a
+            # full green run.
+            said="This leg ran no tests: the pull request runs the short check. Add the full-ci label to run it in full now."
+            echo "::warning title=workspace tests (${{ matrix.shard }}) not run::$said"
+            echo "**workspace tests (${{ matrix.shard }}): not run.** $said" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "The native shard reads no documentation, and this change is to documentation alone, so its tests are skipped."
           fi
