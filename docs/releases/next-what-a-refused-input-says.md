@@ -60,6 +60,7 @@ The tables are written by a test from the code that refuses each value (`crates/
 | `Float`, sent `two` | `must be Float` | `` `two` is not a number `` | `Write a number.` |
 | `Bool`, sent `yes` | `must be Bool` | `` `yes` is not `true` or `false` `` | `Write true or false.` |
 | `String`, sent a number | `must be String` | (cannot be sent so) | `Write text.` |
+| `String`, sent text with a NUL character in it | (it was taken) | (it was taken) | `Write text without a NUL character (the character with the number 0).` |
 | `Decimal`, sent `12,50` or left empty | `must be Decimal` | `` `12,50` is not Decimal; `` is not Decimal `` | `Write an amount such as 12.50.` |
 | `Decimal`, sent a JSON number | `must be Decimal` | (cannot be sent so) | `Write an amount as text, such as "12.50".` |
 | `Duration`, sent `an hour` | `must be Duration` | `` `an hour` is not Duration `` | `Write a length of time such as PT1H30M.` |

@@ -59,7 +59,7 @@ mod runtime_call;
 mod rule_rounds;
 mod rule_entries;
 mod build_mark;
-pub(crate) use build_mark::{declare_build_mark, BuildMark};
+pub(crate) use build_mark::{declare_build_mark, declare_settings_mark, BuildMark};
 mod table_call;
 mod parallel;
 pub(crate) mod job_runner;
@@ -157,6 +157,7 @@ pub(crate) fn lower_file(
     // keeps the line to itself.
     let runner = matches!(entry, crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_));
     runtime.build_mark.for_tests = built_for.tests.then_some(runner || built_for.started_by_one_that_says_the_line);
+    runtime.build_mark.settings = built_for.settings;
 
     // Populate the IR type registry so lowering functions can resolve
     // field offsets and constructor arities without threading `&IrFile`.

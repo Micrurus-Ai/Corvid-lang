@@ -73,6 +73,10 @@ enum Way {
     BuiltServer,
 }
 
+/// The native job runner goes last: it is built into `target/bin/` with
+/// the `[jobs]` setting it runs under, which replaces the `corvid.toml`
+/// there, and a program built before it refuses settings it was not built
+/// with.
 const WAYS: [Way; 10] = [
     Way::RunInterpreted,
     Way::RunNative,
@@ -81,9 +85,9 @@ const WAYS: [Way; 10] = [
     Way::Eval,
     Way::Act,
     Way::JobInterpreted,
-    Way::JobNative,
     Way::Serve,
     Way::BuiltServer,
+    Way::JobNative,
 ];
 
 struct Running(Child);

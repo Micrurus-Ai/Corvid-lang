@@ -18,6 +18,7 @@
 //!   audited place.
 
 use crate::sdk_gen::TypeName;
+use crate::ts_names::{self, property, quote};
 use crate::app_contract::{ApplicationContract, ContractType};
 
 /// A generated source file: a repo-relative-ish filename plus its
@@ -221,19 +222,6 @@ fn emit_protocol_types(contract: &ApplicationContract) -> String {
     out
 }
 
-/// A record property name: bare when it is a plain identifier, quoted
-/// otherwise.
-fn ts_property(key: &str) -> String {
-    let mut chars = key.chars();
-    let plain = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$');
-    if plain { key.to_string() } else { quote(key) }
-}
-
-fn quote(value: &str) -> String {
-    serde_json::to_string(value).expect("a string is a JSON literal")
-}
-
 fn upper_first(name: &str) -> String {
     let mut chars = name.chars();
     match chars.next() {
@@ -270,7 +258,7 @@ fn type_declaration(ty: &ContractType) -> String {
         };
         // The property is the wire key (`@json(key:)`, B01), quoted when
         // it is not a plain identifier, such as `created-at`.
-        out.push_str(&format!("  {}{}: {};\n", ts_property(f.key()), optional, ts));
+        out.push_str(&format!("  {}{}: {};\n", property(f.key()), optional, ts));
     }
     out.push_str("}\n");
     out
@@ -375,15 +363,16 @@ fn emit_api(contract: &ApplicationContract) -> String {
     // agents and prompts get no method: no server answers a call to one,
     // and serving one would open what no source declared callable.
     for action in &contract.actions {
-        out.push_str(&action_method(action));
+        out.push_str(&action_method(action, &ts_names::action_method(contract, &action.callable.name)));
     }
 
     // Auth helpers from the identity block (slice 51h).
     for identity in &contract.identities {
         for provider in &identity.providers {
             out.push_str(&format!(
-                "  loginWith_{p}(): void {{ this.client.login(\"{p}\"); }}\n",
-                p = sanitize_ident(&provider.name)
+                "  {}(): void {{ this.client.login(\"{}\"); }}\n",
+                ts_names::login_method(&provider.name),
+                ts_names::identifier(&provider.name)
             ));
         }
         out.push_str("  session(): Promise<unknown> { return this.client.session(); }\n");
@@ -456,10 +445,10 @@ fn http_routes(contract: &ApplicationContract) -> HttpRoutes {
             let pending = if route.approval.is_some() { " | ApprovalPending" } else { "" };
             (if html { "html" } else { "json" }, format!("Promise<{result}{pending}>"))
         };
-        let mut args: Vec<String> = route
-            .path_params
+        let mut args: Vec<String> = ts_names::parameters(route.path_params.iter().map(|param| param.name.as_str()))
             .iter()
-            .map(|param| format!("{}: {}", sanitize_ident(&param.name), ts_type(&param.type_name)))
+            .zip(&route.path_params)
+            .map(|(name, param)| format!("{name}: {}", ts_type(&param.type_name)))
             .collect();
         if let Some(query) = &route.query_type {
             args.push(format!("query: {}", ts_type(query)));
@@ -527,18 +516,19 @@ fn http_routes(contract: &ApplicationContract) -> HttpRoutes {
 /// with one field per parameter. An action with `@approval` can answer
 /// with an `ApprovalPending`, and its return type says so, so a caller
 /// that ignores the pending case does not compile.
-fn action_method(action: &crate::app_contract::ContractAction) -> String {
+/// `name` is the method's ([`ts_names::action_method`]). A parameter
+/// renamed for TypeScript is still sent under its own name.
+fn action_method(action: &crate::app_contract::ContractAction, name: &str) -> String {
     let c = &action.callable;
-    let params: Vec<String> = c
-        .inputs
-        .iter()
-        .map(|p| format!("{}: {}", sanitize_ident(&p.name), ts_type(&p.type_name)))
-        .collect();
-    let input = match (&action.input_type, c.inputs.first()) {
-        (Some(_), Some(only)) => sanitize_ident(&only.name),
-        _ => format!("{{ {} }}", c.inputs.iter().map(|p| sanitize_ident(&p.name)).collect::<Vec<_>>().join(", ")),
+    let named = ts_names::parameters(c.inputs.iter().map(|p| p.name.as_str()));
+    let params: Vec<String> = named.iter().zip(&c.inputs).map(|(name, p)| format!("{name}: {}", ts_type(&p.type_name))).collect();
+    let input = match (&action.input_type, named.first()) {
+        (Some(_), Some(only)) => only.clone(),
+        _ => {
+            let sent = named.iter().zip(&c.inputs).map(|(name, p)| if *name == p.name { name.clone() } else { format!("{}: {name}", ts_names::property(&p.name)) });
+            format!("{{ {} }}", sent.collect::<Vec<_>>().join(", "))
+        }
     };
-    let name = sanitize_ident(&c.name);
     let params = params.join(", ");
     let orig = &c.name;
     // A retired action is marked so an editor strikes through each call
@@ -689,15 +679,6 @@ fn generic_inner(name: &str) -> Option<String> {
     TypeName::parse(name).args.first().map(ts_type_expression)
 }
 
-
-/// Make an identifier safe for TS (the contract already uses valid
-/// identifiers, but a defensive replace keeps generated code from ever
-/// producing a syntax error on an odd provider alias).
-fn sanitize_ident(name: &str) -> String {
-    name.chars()
-        .map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' })
-        .collect()
-}
 
 #[cfg(test)]
 mod tests {
@@ -903,6 +884,42 @@ action rename(card: Int, title: String) -> String requires anyone:
         assert!(api.contains("rename(card: number, title: string): Promise<string>"), "{api}");
         assert!(api.contains("this.client.action<string>(\"rename\", { card, title })"), "{api}");
         assert!(!api.contains("ApprovalPending"), "no action here can wait for approval: {api}");
+    }
+
+    /// A caller writes another name where TypeScript takes the word, and
+    /// the value is sent under the name the program declared.
+    #[test]
+    fn a_name_typescript_reserves_is_renamed_for_the_caller_and_not_for_the_server() {
+        let contract = contract_for(
+            "public type Signup:
+    new: String
+    @json(key: \"cf-turnstile-response\")
+    captcha: String
+
+action sign_up(new: Signup) -> String requires anyone:
+    return new.new
+
+action move(class: Int, to: Int) -> Int requires anyone:
+    return class
+
+action client(id: Int) -> Int requires anyone:
+    return id
+
+traces: none
+
+server lessons:
+    route GET \"/lessons/{class}\" -> json String:
+        return path.class
+",
+        );
+        let api = &files_api(&contract);
+        assert!(api.contains("sign_up(new_: Signup): Promise<string>") && api.contains("(\"sign_up\", new_)"), "{api}");
+        assert!(api.contains("move(class_: number, to: number)") && api.contains("(\"move\", { class: class_, to })"), "{api}");
+        assert!(api.contains("client_(id: number)") && api.contains("this.client.action<number>(\"client\", { id })"), "{api}");
+        assert!(api.contains("args: [class_: string]") && api.contains("params: [\"class\"]"), "{api}");
+        // A record's field is a property, which can have any name.
+        let types = emit_ts_client(&contract).unwrap().into_iter().find(|file| file.filename == "types.ts").unwrap().contents;
+        assert!(types.contains("  new: string;\n  \"cf-turnstile-response\": string;"), "{types}");
     }
 
     /// A call that can return an error tells the client the status that
