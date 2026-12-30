@@ -220,7 +220,7 @@ server shop:
   stopped between two steps, even in a loop that calls nothing. An
   `atomic` block still open at the limit rolls back. One whose commit has
   already begun finishes it, and the program stops right after, so its
-  writes are kept. An effect already sent stays sent, and no `try` in the
+  writes are kept. What was done stays done, and no `try` in the
   program sees the stop. A call with an `Idempotency-Key`
   keeps that answer for its retries. A browser is shown the sentence in a
   page, and an assistant reads it as the tool's error.
