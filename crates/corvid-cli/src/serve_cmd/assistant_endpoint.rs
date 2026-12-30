@@ -292,7 +292,7 @@ async fn decide(
     debug_assert!(traces.is_empty(), "a confirmed call is traced in its run");
     let did_not_run = |reason: &str| {
         if let Some(error) = confirmations::did_not_run(&state.activity, pending.activity.as_deref(), reason, epoch_ms()) {
-            eprintln!("corvid serve: the activity store failed: {error}");
+            say!("corvid serve: the activity store failed: {error}");
         }
     };
     let Some(tool) = offered.iter().find(|o| o.endpoint.name == pending.action) else {
@@ -353,7 +353,7 @@ fn report(runtime: &corvid_driver::Runtime, done: Done) {
 /// hand back what it traced, to record in the request's run.
 fn reported_failures(done: Done) -> Vec<(&'static str, Json_)> {
     for failure in done.store_failures {
-        eprintln!("corvid serve: the activity store failed: {failure}");
+        say!("corvid serve: the activity store failed: {failure}");
     }
     done.traces
 }

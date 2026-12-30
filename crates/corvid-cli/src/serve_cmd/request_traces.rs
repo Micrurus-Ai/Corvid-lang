@@ -107,7 +107,7 @@ impl ExportQueue {
                     let exporter = exporter.clone();
                     sending.spawn(async move {
                         if let Err(error) = exporter.export_run(&trace).await {
-                            eprintln!("corvid serve: could not export the run `{}`: {error}", trace.display());
+                            say!("corvid serve: could not export the run `{}`: {error}", trace.display());
                         }
                     });
                 }
@@ -121,7 +121,7 @@ impl ExportQueue {
         if tx.try_send(trace).is_err() {
             let dropped = self.dropped.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
             if dropped == 1 || dropped.is_power_of_two() {
-                eprintln!("corvid serve: the collector is behind; {dropped} finished run(s) were not exported");
+                say!("corvid serve: the collector is behind; {dropped} finished run(s) were not exported");
             }
         }
     }
@@ -264,7 +264,7 @@ impl RequestTraces {
             std::time::SystemTime::now(),
         );
         if let Err(error) = recorded {
-            eprintln!("corvid serve: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
+            say!("corvid serve: a refused webhook delivery could not be recorded in {}: {error}", dir.display());
         }
     }
 
@@ -317,7 +317,7 @@ pub(super) fn sweep_while_serving(traces: Option<&RequestTraces>, source: &str) 
     };
     let removed = directory.sweep();
     if removed > 0 {
-        eprintln!("corvid serve: removed {removed} trace file(s) older than the declared `keep:`");
+        say!("corvid serve: removed {removed} trace file(s) older than the declared `keep:`");
     }
     std::thread::Builder::new()
         .name("corvid-trace-sweeper".into())

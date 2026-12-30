@@ -139,7 +139,7 @@ impl Drop for BegunDecision {
         if let Err(e) = self.queue.give_back_decision(&self.id, &self.decider) {
             // The row stays under this decider's name, so the approval
             // reads as interrupted and a denial closes it.
-            eprintln!("could not give back the decision on approval `{}`: {e}", self.id);
+            say!("could not give back the decision on approval `{}`: {e}", self.id);
         }
     }
 }
