@@ -7,17 +7,6 @@
 //! plugin its writer, and `sys.stderr` becomes a text stream like the one
 //! Python makes, whose bytes go there.
 //!
-//! A process that is given a writer is a server, which answers other people
-//! too, so two more things are held here:
-//!
-//! - `os._exit` ends the process at once, with nothing said. One request's
-//!   function would end the server for everybody, so here it ends that
-//!   function's call instead, with an error that says so. A process Python
-//!   forked is its own to end.
-//! - A crash in a Python package cannot be undone. Python's `faulthandler`
-//!   writes where it happened to the process's error stream before the
-//!   process goes: the file, line and function of each frame, no values.
-//!
 //! What does not pass through `sys.stderr` is not seen here: a C
 //! extension that writes to the process's error stream itself, and a
 //! program Python starts, which inherits it.
@@ -60,7 +49,7 @@ fn write(text: &Bound<'_, PyBytes>) {
 /// `fileno` is the process's own stream, so a program Python starts with
 /// `stderr=sys.stderr` still has one to write to.
 const STREAM: &CStr = cr#"
-import faulthandler, io, os, sys
+import io, sys
 
 LONGEST_HELD = 64 * 1024
 
@@ -92,19 +81,7 @@ class ErrorLog(io.RawIOBase):
             self._held = held
         return len(data)
 
-server, end_at_once = os.getpid(), os._exit
-
-def end_the_call(status):
-    if os.getpid() != server:
-        end_at_once(status)
-    raise SystemExit(f"os._exit({status!r}) was called in a server, where it ends this call and not the server")
-
 def install(write):
-    os._exit = end_the_call
-    try:
-        faulthandler.enable(sys.stderr)
-    except Exception:
-        pass  # no error stream of the process's own to write to
     stream = io.BufferedWriter(ErrorLog(write, sys.stderr))
     sys.stderr = io.TextIOWrapper(stream, encoding="utf-8", errors="backslashreplace", line_buffering=True)
 "#;
