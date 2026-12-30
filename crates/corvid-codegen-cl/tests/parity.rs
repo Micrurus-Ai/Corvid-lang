@@ -101,6 +101,8 @@ mod methods_in_arms;
 mod maps_in_arms;
 #[path = "parity/functions_in_arms.rs"]
 mod functions_in_arms;
+#[path = "parity/failures_in_arms.rs"]
+mod failures_in_arms;
 #[path = "parity/comparison_literals.rs"]
 mod comparison_literals;
 #[path = "parity/unwrap_or.rs"]
