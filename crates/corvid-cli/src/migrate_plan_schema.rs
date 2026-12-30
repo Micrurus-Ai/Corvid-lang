@@ -39,6 +39,11 @@ pub(crate) enum PlanningSchema {
 /// Words that act outside the transaction, which no lock shows: a
 /// rollback cannot take back what they did.
 const LEAVES_THE_TRANSACTION: &[&str] = &[
+    // A sequence's number is not rolled back. `nextval` only skips
+    // numbers, and the locks refuse it after the statement; `setval` can
+    // move a live sequence backwards, so the application's next row would
+    // take an id a row already has. It is refused before anything runs.
+    "setval",
     "lo_export",
     "pg_file_write",
     "pg_file_rename",
@@ -379,6 +384,8 @@ mod tests {
         assert_eq!(leaves_the_transaction("DO $$ BEGIN PERFORM lo_export(1, '/tmp/x'); END $$").as_deref(), Some("lo_export"));
         assert_eq!(leaves_the_transaction("CREATE TABLE t (a int); COPY t FROM STDIN"), None);
         assert_eq!(leaves_the_transaction("CREATE TABLE program (a int)"), None);
+        assert_eq!(leaves_the_transaction("SELECT setval('public.notes_id_seq', 1, false)").as_deref(), Some("setval"));
+        assert_eq!(leaves_the_transaction("CREATE TABLE t (id serial, a int)"), None);
     }
 
     #[test]

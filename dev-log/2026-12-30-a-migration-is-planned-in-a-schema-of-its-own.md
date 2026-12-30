@@ -10,7 +10,7 @@ Readiness 1167. On PostgreSQL, `corvid migrate plan` needed an empty scratch dat
 - Refused before anything runs:
   - a migration that names a schema;
   - an extension the database does not have, and `ALTER` or `DROP EXTENSION`;
-  - anything that acts outside the transaction (`dblink`, `COPY ... TO`, `lo_export`, the server's file functions, ending other connections).
+  - anything that acts outside the transaction (`dblink`, `COPY ... TO`, `lo_export`, the server's file functions, ending other connections, `setval`).
 - Refused after the statement that does it:
   - a write lock on a table or sequence outside the planning schema;
   - a changed `search_path`, `lock_timeout`, `statement_timeout` or role;
@@ -23,12 +23,16 @@ Readiness 1167. On PostgreSQL, `corvid migrate plan` needed an empty scratch dat
 
 The query that asks whether the embedding record table exists found one anywhere on `search_path`, while every other catalog query reads only the current schema. A plan with `public` on its path would have read the live database's records as its history's. It now reads only the current schema, with a test against PostgreSQL that fails before the change. This query is shared with the start check, where it changes nothing for a database whose record table is in its own schema.
 
+## After review
+
+The automated review found that `SELECT setval('public.notes_id_seq', 1, false);` got past every check before it ran: the schema-qualified name is in a string, which the schema check skips, and the lock check sees the write only after the statement. On PostgreSQL 14 a `setval` inside a transaction that is rolled back keeps its value, so the plan would have moved the application's live sequence backwards and its next rows would have taken ids rows already have; the refusal then said only that the next number skips. `ALTER SEQUENCE ... RESTART` is rolled back, so the lock check is enough for it. `setval` is now refused before anything runs, wherever the word appears, as `dblink` is. The refusal test holds three cases (the reviewer's, one in a `DO` block, and `pg_catalog.setval`), each leaving the database as it was; it failed before the change.
+
 ## Tested
 
 On macOS against PostgreSQL 14:
 - The four new tests pass. Each runs in a database of its own with `citext` installed in `public`, and compares schemas, rows and sequences before and after:
   - a second plan writes what `--scratch` writes;
-  - twelve refusals leave the database as it was;
+  - fifteen refusals leave the database as it was;
   - `nextval` moves only its sequence;
   - a role that may not create a schema is told to name one, and plans in an empty schema it was given, which is left empty.
 - These also pass:

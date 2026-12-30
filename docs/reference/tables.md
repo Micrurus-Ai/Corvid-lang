@@ -1138,8 +1138,12 @@ These are refused, each with a sentence saying what to do instead:
   more than ten;
 - anything that acts outside the transaction, which no lock shows and no
   rollback undoes: `dblink`, `COPY ... TO` a file or `TO PROGRAM`,
-  `lo_export`, the server's file functions, and ending or signalling
-  other connections.
+  `lo_export`, the server's file functions, ending or signalling other
+  connections, and `setval`. A sequence's number is not rolled back, and
+  `setval` can move a live sequence backwards, so the application's next
+  row would take an id a row already has. The word is refused wherever
+  it appears, strings and function bodies too, since a sequence named in
+  a string is out of sight of the check for other schemas.
 
 What the check after a statement catches has already run, inside the
 transaction. The rollback undoes it, with one exception: a sequence's

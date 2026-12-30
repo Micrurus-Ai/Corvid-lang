@@ -223,6 +223,13 @@ fn a_migration_that_reaches_outside_its_schema_is_refused() {
         ("SELECT dblink_exec('dbname=x', 'DROP TABLE live_notes');", "uses `dblink_exec`"),
         ("COPY \"Shelf\" TO PROGRAM 'cat';", "uses `to program`"),
         ("CREATE TABLE t (a int);\nCOMMIT;", "the migration contains `COMMIT`"),
+        // A sequence's number set by `setval` is not rolled back, and can
+        // go backwards, so the application's next row would take an id a
+        // row already has. The name is in a string, out of the schema
+        // check's sight, so the word itself is refused.
+        ("SELECT setval('public.live_notes_id_seq', 1, false);", "uses `setval`"),
+        ("DO $$ BEGIN PERFORM setval('live_notes_id_seq', 1); END $$;", "uses `setval`"),
+        ("SELECT pg_catalog.setval('live_notes_id_seq', 1);", "uses `setval`"),
         // Seen only by the locks, after the statement.
         ("DO $$ BEGIN EXECUTE 'DELETE FROM public.live_notes'; END $$;", "writes to table `public.live_notes`"),
         ("CREATE TABLE kept (a int);\nDROP TABLE IF EXISTS live_notes;", "writes to table `public.live_notes`"),
