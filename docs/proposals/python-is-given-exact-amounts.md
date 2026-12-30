@@ -1,6 +1,6 @@
 # Python is given exact amounts
 
-**Status:** proposed 2026-12-30. What a Python function receives changes for some programs, so this waits for the owner's word ([what may change](../stability.md)).
+**Status:** proposed and approved by the owner, 2026-12-30.
 
 ## What goes wrong today
 
