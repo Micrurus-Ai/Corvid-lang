@@ -70,7 +70,8 @@ fn entry(refused: &Value, sent: Sent, input: &[InputField]) -> Option<Refused> {
     let text = |key: &str| refused.get(key).and_then(Value::as_str);
     let name = text("field")?;
     let asked = input.iter().find(|field| field.name == name);
-    let path = asked.map_or_else(|| name.to_string(), |field| path_in_request_text(&field.key));
+    // A flag is the field's Corvid name; any other caller sent its key.
+    let path = asked.filter(|_| sent != Sent::Flag).map_or_else(|| name.to_string(), |field| path_in_request_text(&field.key));
     Some(Refused::returned(sent, path, text("rule")?, text("message")?, text("found")?).shown_as(asked.map(|field| field.label.as_str())))
 }
 
