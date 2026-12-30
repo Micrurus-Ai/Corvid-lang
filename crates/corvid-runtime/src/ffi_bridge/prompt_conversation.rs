@@ -2,8 +2,8 @@
 //! history an argument holds, and the turn, as compiled code passes them,
 //! and that conversation as one model is sent it. A whole-answer call
 //! (`corvid_prompt_call_typed`) and a streamed one
-//! (`corvid_prompt_stream_open`) both build theirs here, so the two send
-//! the same conversation.
+//! (`corvid_prompt_stream_open`) both build theirs here, and read the
+//! images it carries here, so the two send the same conversation.
 
 use super::*;
 use crate::conversation::MessageSegments;
@@ -52,6 +52,31 @@ pub(super) unsafe fn conversation_of(
     let mut conversation = MessageSegments { system, history, turn };
     conversation.attach_images(images);
     conversation
+}
+
+/// The images a prompt's image parameters hold, read and checked as the
+/// interpreter reads them (`PromptImage::from_argument`). `image_params` is
+/// what compiled code passes: a JSON array of `[position, name]` pairs, or
+/// nothing when the prompt takes no image. An argument that is not an
+/// image is the message the call stops with.
+///
+/// # Safety
+/// `image_params` must be a live Corvid string.
+pub(super) unsafe fn images_of(
+    prompt_name: &str,
+    image_params: &CorvidString,
+    llm_args: &[serde_json::Value],
+) -> Result<Vec<crate::llm::PromptImage>, String> {
+    let text = unsafe { borrow_corvid_string(image_params) };
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    let positions: Vec<(usize, String)> = serde_json::from_str(text)
+        .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` image parameters are not JSON: {err}"));
+    positions
+        .into_iter()
+        .map(|(position, name)| crate::llm::PromptImage::from_argument(&name, llm_args.get(position).cloned().unwrap_or_default()))
+        .collect()
 }
 
 /// Why a conversation cannot be sent to a model.

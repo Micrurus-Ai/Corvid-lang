@@ -246,7 +246,7 @@ Non-scope: `@grounded_pure` forbids laundering inside an agent's body; it does n
 
 #### Compile-Time Budgets
 
-`@budget` is a static constraint over composed declared cost. The compiler rejects workflows whose worst-case cost exceeds the bound.
+`@budget` is a static constraint over composed declared cost. The compiler rejects workflows whose worst-case cost exceeds the bound. An answer is counted at the `max_tokens` its request carries: the prompt's, else its model's own. Where it cannot work out a worst case (a call with no `max_tokens` from its prompt or its model, text with no longest length, the deployment's default model), it says so on the `@budget` line with warning `W0252`, naming each reason, and the budget is held while the program runs.
 
 Cost becomes part of the program contract instead of a surprise on the provider invoice.
 

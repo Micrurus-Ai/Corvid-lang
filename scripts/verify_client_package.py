@@ -84,25 +84,56 @@ def run(command: list[str], cwd: Path, passes: bool = True) -> str:
     return text
 
 
-def wrong_files(names: set[str]) -> list[str]:
+def tools() -> tuple[str, str]:
+    """npm and Node."""
+    npm, node = shutil.which("npm"), shutil.which("node")
+    if not npm or not node:
+        sys.exit("Node and npm are needed, and were not found. Nothing was checked.")
+    return npm, node
+
+
+def wrong_files(package: Path, names: set[str]) -> list[str]:
     """What is missing from the package, and what should not be in it."""
-    modules = {path.stem for path in (CLIENT / "src").glob("*.ts")}
+    source = package / "src"
+    modules = {path.relative_to(source).with_suffix("").as_posix() for path in source.rglob("*.ts*")}
     expected = {"package.json", "README.md", "LICENSE"} | {f"dist/{name}{end}" for name in modules for end in (".js", ".d.ts")}
     return [f"missing: {name}" for name in sorted(expected - names)] + [f"not expected: {name}" for name in sorted(names - expected)]
+
+
+def built(npm: str, package: Path, work: Path) -> Path:
+    """The package built in a clean copy, so an old build cannot be what is packed."""
+    if (package / "LICENSE").read_text(encoding="utf-8") != (ROOT / "LICENSE").read_text(encoding="utf-8"):
+        sys.exit(f"The LICENSE of {package.name} is not the repository's. Copy it again.")
+    source = work / "source" / package.name
+    shutil.copytree(package, source, ignore=shutil.ignore_patterns("node_modules", "dist", "*.tgz"))
+    run([npm, "ci", "--no-audit", "--no-fund"], source)
+    run([npm, "run", "build"], source)
+    return source
+
+
+def packed(npm: str, package: Path, source: Path, work: Path) -> Path:
+    """The file npm would publish for the package built in `source`."""
+    out = work / "packed" / package.name
+    out.mkdir(parents=True)
+    run([npm, "pack", "--pack-destination", str(out)], source)
+    [file] = out.glob("*.tgz")
+    with tarfile.open(file) as archive:
+        names = {name.removeprefix("package/") for name in archive.getnames()}
+    if problems := wrong_files(package, names):
+        sys.exit("The package holds the wrong files:\n  " + "\n  ".join(problems))
+    name = json.loads((package / "package.json").read_text(encoding="utf-8"))["name"]
+    print(f"{name} packs {len(names)} files, {file.stat().st_size / 1024:.1f} KB")
+    return file
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", type=Path, required=True, help="the corvid to write the client with")
     cli = str(parser.parse_args().cli.resolve())
-    npm, node = shutil.which("npm"), shutil.which("node")
-    if not npm or not node:
-        sys.exit("Node and npm are needed, and were not found. Nothing was checked.")
+    npm, node = tools()
 
     manifest = json.loads((CLIENT / "package.json").read_text(encoding="utf-8"))
     package = manifest["name"]
-    if (CLIENT / "LICENSE").read_text(encoding="utf-8") != (ROOT / "LICENSE").read_text(encoding="utf-8"):
-        sys.exit("The client's LICENSE is not the repository's. Copy it again.")
     generator = (ROOT / "crates/corvid-abi/src/ts_client.rs").read_text(encoding="utf-8")
     named = set(re.findall(r'from \\"(@[^"\\]+)\\"', generator))
     if named != {package}:
@@ -110,24 +141,13 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        # A clean copy, so an old build cannot be what is packed.
-        source = work / "source"
-        shutil.copytree(CLIENT, source, ignore=shutil.ignore_patterns("node_modules", "dist", "*.tgz"))
-        run([npm, "ci", "--no-audit", "--no-fund"], source)
-        run([npm, "run", "build"], source)
-        run([npm, "pack", "--pack-destination", str(work)], source)
-        [packed] = work.glob("*.tgz")
-        with tarfile.open(packed) as archive:
-            names = {name.removeprefix("package/") for name in archive.getnames()}
-        if problems := wrong_files(names):
-            sys.exit("The package holds the wrong files:\n  " + "\n  ".join(problems))
-        print(f"{package} packs {len(names)} files, {packed.stat().st_size / 1024:.1f} KB")
+        client = packed(npm, CLIENT, built(npm, CLIENT, work), work)
 
         project = work / "project"
         project.mkdir()
         compiler = manifest["devDependencies"]["typescript"]
         (project / "package.json").write_text(json.dumps({"name": "uses-the-client", "private": True, "type": "module"}), encoding="utf-8")
-        run([npm, "install", "--no-audit", "--no-fund", str(packed), f"typescript@{compiler}"], project)
+        run([npm, "install", "--no-audit", "--no-fund", str(client), f"typescript@{compiler}"], project)
         app = work / "app"
         shutil.copytree(EXAMPLE, app, ignore=shutil.ignore_patterns("runs", "state", "generated", "*.sqlite*"))
         run([cli, "contract", "ts-client", "src/main.cor", "--out", str(project / "client")], app)

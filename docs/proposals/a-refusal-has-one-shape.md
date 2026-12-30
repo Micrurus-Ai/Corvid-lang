@@ -104,7 +104,7 @@ Four keys beside the list are older than the list, belong to one kind of refusal
 
 | Key | Written when the first value was refused by | What it holds |
 | --- | --- | --- |
-| `expected`, `found` | its type or a built-in rule, in JSON | the decoder's words for what it expected and found |
+| `expected`, `found` | its type or a built-in rule, in JSON (and, since 2026-12-29, in a form or a query: [below](#expected-and-found-for-a-forms-and-a-querys-text)) | the decoder's words for what it expected and found |
 | `parameter` | the same, in one of an action's several parameters | the parameter's name |
 | `field` | a rule of the program's own | the field by its declaring type, `NewOrder.bought_on` |
 
@@ -182,6 +182,51 @@ The generated TypeScript and Python clients do not type a refused input today: t
 - `corvid-public-json`: `the_keys_beside_the_list_are_the_first_entrys_however_it_was_refused`, every kind of refusal crossed with every way of arriving; the table of every shape's bytes, with the new keys.
 - `corvid-abi`: `a_refusals_schema_describes_every_key_any_refusal_writes`.
 - `corvid-cli`: `a_refusal_says_one_sentence_on_both_servers`, which now also holds, for each of its requests on both servers, that `path`, `rule` and `message` beside the list are the first entry's and that the keys are the same set; with a request for a parameter of the wrong type.
+
+## `expected` and `found` for a form's and a query's text
+
+Added 2026-12-29, market readiness item 881, on `corvid serve` and on a built server.
+
+**What was wrong.** A tester sent one refused value three ways and compared the tops of the answers. `{"seats": 0}` answered with `expected` and `found` beside the list; `seats=0` in a form or a query answered without them. The table of older keys above said so ("in JSON"), and a caller that read the pair for one way of sending found nothing for the other two.
+
+Read from `corvid serve` on `main` at `08799f060`, the keys beside the list for `seats: Int where between(1, 6)`, `size: Size` (a choice of `Small` and `Large`) and `floor: Option<Int>`:
+
+| Sent | JSON body | Form or query, before | Form or query, now |
+| --- | --- | --- | --- |
+| `seats` as `0` | `expected: "a number between 1 and 6"`, `found: "0"`, `rule: "between(1, 6)"` | no `expected`, no `found` | `expected: "a number between 1 and 6"`, `found: "0"` |
+| `seats` as `two` | `expected: "Int"`, `found: "a string"`, `rule: "Int"` | neither | `expected: "Int"`, `found: "two"` |
+| `seats` left out | `expected: "Int"`, `found: "no value (the field is missing)"` | neither | the same two as JSON |
+| `size` as `Huge` | `expected: "one of Small, Large"`, `found: "\"Huge\""`, `rule: "one of Small, Large"` | neither, and `rule: "struct"` | `expected: "one of Small, Large"`, `found: "Huge"`, `rule: "one of Small, Large"` |
+| `size` left out | `expected: "Size"`, `rule: "Size"` | neither, and `rule: "struct"` | `expected: "Size"`, `rule: "Size"` |
+| `floor` as `two` | `expected: "Int"`, `rule: "Int"` | neither, and `rule: "Option<Int>"` | `expected: "Int"`, `rule: "Int"` |
+
+**The decision.** The pair is written whenever the first value's type or a built-in rule refused it, however it was sent. One function makes it for every kind of refusal, `Refused::expected_and_found`, and `RefusedInput::to_json` writes what it gives.
+
+- **`expected` is the decoder's own words for the same refusal.** A built-in rule expects what it allows: the reason a text refusal carries (`Why::Rule`) already holds those words, and they are the decoder's by construction, since both come from `Refinement::in_words`. A choice expects `one of` its options, from one function the decoder now calls too (`refusal_words::one_of`). Anything else expects the type, by the name the decoder gives it. So a client reads one `expected` whatever way the value arrived. A test holds it row by row over the table of every sentence.
+- **`found` is the text as it was sent,** or for a list what the rule measured, which is what the entry's `found` already says. It is not made equal to JSON's `found`: JSON's is a description by the JSON reader (`a string`, `"Huge"` with its quotes), and a form has no JSON kinds to describe. Showing the text is the more useful of the two, and nothing new is shown: the same text is in the entry's `found` and `value` already.
+- **A field left out says what JSON says:** `no value (the field is missing)`. The words are one constant, `FIELD_MISSING`, which the decoder uses. An action's parameter left out of a form says the same, since in a form it is a field; in JSON to an action with several inputs it stays `no value (the parameter is missing)`.
+- **A rule of the program's own has neither key,** in a form as in JSON. It has `field`.
+- **Nothing here can show a secret.** A `Secret` cannot be a form's or a query's field (`text_shape` gives it no shape, and the checker refuses the declaration), so no text refusal is of one. For JSON the decoder's `found` for a `Secret` is the kind (`a string`), never the value, and is unchanged.
+
+**A fault found on the way, fixed with it.** Both servers named the type of a refused text with `Type::display_name`, which calls every declared type `struct` and keeps the `Option`. So an entry's `rule`, the key a program branches on, said `struct` for a choice and `Option<Int>` for an optional number, where a JSON body's refusal of the same value said `one of Small, Large`, `Size` and `Int`. Without the fix the new `expected` would have said `struct` too. Both servers now name the type through one function, `corvid_public_json::text_type_name`, which is the decoder's own naming (`type_name`), and `Refused::text_refused` says a choice's options as the decoder does.
+
+**Alternatives considered.**
+
+- *Carry the decoder's `expected` through both servers' readers of text, as a new argument.* It changes six call sites in two crates for a value that can be derived, in one place, from what each refusal already carries. Rejected under "one implementation of each piece of logic": the derivation is the single copy.
+- *Write the pair for a rule of the program's own too.* JSON does not, and the earlier decision is that the top never mixes kinds.
+- *Add `expected` to each entry of `refused`.* That is the larger change the earlier proposal keeps for its later slices, and it needs the generated clients, which read every key of an entry.
+
+**Stability.** "Output meant for programs keeps its field names; fields may be added." Two keys are added to answers that had none; nothing is removed or renamed. The `rule` values in the last three rows change under "behaviour that contradicts the reference is a bug and is fixed": the guide says `rule` is the rule as the source writes it or the expected type, and that an entry has one shape however the value was sent. The release notes list each old value beside the new one.
+
+**Three tiers.** The backend already knew what it expected: the rule's own words. The interface gets nothing new to draw, since Corvid's pages read the entries. A caller that is a program, an assistant correcting a tool call among them, reads `expected` and `found` at the top the same way for a form, a query and JSON, where it had to know which way it had sent the value.
+
+**Native code.** A built server writes a refused input through the same `to_json_text`, so the pair needs nothing of its own there. The naming fix changes one line in each of `route_runner_exports.rs` and `action_endpoint_exports.rs`: the type's name comes from `text_type_name`.
+
+**The contract and the clients.** The OpenAPI schema already described `expected` and `found` as optional strings beside the list, so the document does not change. No entry has a new key, so the generated clients, which read entries, need nothing.
+
+**Tests.** `corvid-public-json`: `expected_and_found_are_beside_the_list_however_the_value_was_sent`, `text_not_of_its_type_is_refused_by_what_a_json_value_is`, `a_forms_text_is_told_what_a_json_bodys_value_is_told_was_expected` over every row of the table of sentences, and the bytes of each shape. `corvid-cli`: `what_was_expected_and_found_is_said_however_a_value_arrives` sends seven refused values five ways to both servers and compares the answers whole.
+
+**Still open.** A list sent in a form or a query whose item is not of its type is refused as the whole field and found as its first text, even when a later text is the one that is no value: `days=1&days=x` for a `List<Int>` answers `found: "1"`, `value: "1"` and `rule: "List<Int>"`, where JSON names the item, `days[1]`, and says `Int`. That was so before this change, in the entry; `found` beside the list now repeats it.
 
 ## Out of scope
 

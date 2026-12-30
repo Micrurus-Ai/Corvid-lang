@@ -19,6 +19,7 @@
 use std::ops::DerefMut;
 use std::sync::Arc;
 
+use crate::approval_activity::Reviewed;
 use crate::approval_authorization::ApprovalActorContext;
 use crate::approval_decision::{BegunDecision, CannotBegin};
 use crate::approval_queue::WhetherItRan;
@@ -109,8 +110,9 @@ pub trait DecisionServer {
     /// with its `detail` and `result`, shaped as this server answers a
     /// handler's result. It is then kept for its readers ([`keep_result`]).
     fn decided_answer(&self, handler: &str, status: &str, detail: Option<String>, result: serde_json::Value) -> serde_json::Value;
-    /// Record that `reviewer` decided approval `id`.
-    fn reviewed(&self, id: &str, reviewer: &str, approved: bool);
+    /// Record how `reviewer`'s decision on approval `id` ended, through
+    /// `crate::approval_activity::reviewed`.
+    fn reviewed(&self, id: &str, reviewer: &str, decision: Reviewed);
     /// Record that the call approval `id` held now waits for its next
     /// step, approval `next_id`.
     fn waits_for_next_step(&self, id: &str, next_id: &str);
@@ -351,17 +353,19 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
         // The request ran to its end without reaching the approved call:
         // what it does no longer needs approval. Its work is done, so it
         // must not stay held to be run again. Nothing was approved, and
-        // the record says so: the approval is closed as not needed.
+        // the record says so: the approval is closed as not needed, the
+        // status everyone who reads it is then given.
         Ran::Answered { encoded, returned_error, page_status } if !granted.used() => {
             let result = answered_result(&encoded);
             let actor = reviewer_context(reviewer, record);
-            if let Err(e) = decision.deny_after_running(&actor, crate::approval_queue::NOT_NEEDED_REASON) {
+            if let Err(e) = decision.close_as_not_needed(&actor) {
                 return store_failure(server, &route, "approval_transition_failed", &e, serde_json::json!({ "handler_outcome": "succeeded" }));
             }
             server.drop_held(id);
+            server.reviewed(id, &reviewer.id, Reviewed::NotNeeded);
             server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error, page_status });
             let detail = format!("the request ran without asking for `{}`, so nothing was approved", call_text(&record.action, &shown));
-            let answer = with_refusal(server.decided_answer(&handler, "not_needed", Some(detail), result), page_status);
+            let answer = with_refusal(server.decided_answer(&handler, crate::approval_queue::NOT_NEEDED, Some(detail), result), page_status);
             Answer::new(200, keep_result(server, record, &handler, answer))
         }
         Ran::Answered { encoded, returned_error, page_status } => {
@@ -379,7 +383,7 @@ pub async fn approve(server: &impl DecisionServer, id: &str, reviewer: &AuthActo
                 return store_failure(server, &route, "approval_transition_failed", &e, serde_json::json!({ "handler_outcome": "succeeded" }));
             }
             server.drop_held(id);
-            server.reviewed(id, &reviewer.id, true);
+            server.reviewed(id, &reviewer.id, Reviewed::Approved);
             server.ran_after_approval(id, &handler, &Ran::Answered { encoded, returned_error, page_status });
             let answer = with_refusal(server.decided_answer(&handler, "approved", None, result), page_status);
             Answer::new(200, keep_result(server, record, &handler, answer))
@@ -426,7 +430,7 @@ pub fn deny(server: &impl DecisionServer, id: &str, reviewer: &AuthActor, record
         return store_failure(server, &format!("POST /__approvals/{id}/deny"), "approval_transition_failed", &e, serde_json::json!({}));
     }
     server.drop_held(id);
-    server.reviewed(id, &reviewer.id, false);
+    server.reviewed(id, &reviewer.id, Reviewed::Denied);
     Answer::new(200, serde_json::json!({ "status": "denied", "id": id }))
 }
 
@@ -563,6 +567,7 @@ pub fn reviewer_view(server: &impl DecisionServer, id: &str, tenant: &str) -> An
                 "created_ms": record.created_ms,
                 "updated_ms": record.updated_ms,
             });
+            say_not_needed(&mut body, &record.status);
             // A reviewer asking why an approval is still pending after they
             // approved it reads the failure, and that they may retry or deny.
             if let Some(err) = server.last_held_error(id) {
@@ -632,9 +637,10 @@ fn read_failed(error: &dyn std::fmt::Display) -> Answer {
 }
 
 /// What the person who made `record`'s request reads of it: which request,
-/// what it asked to do, and where it stands, with whether it ran (`yes`,
-/// `no` or `unknown`: a request closed as denied may have run without
-/// needing the approval), and what an approved run returned while they may
+/// what it asked to do, and where it stands (`not_needed` for a request
+/// that ran without reaching its `approve`, with a `detail` that says so),
+/// with whether it ran (`yes`, `no` or `unknown`: a request closed as
+/// denied may have run), and what an approved run returned while they may
 /// still ask. Not the arguments, which the program computed and may hold
 /// what the requester never sent; not the reviewer's retry details; not
 /// the tenant or the requester's own id.
@@ -655,11 +661,21 @@ pub fn requester_view(server: &impl DecisionServer, record: &ApprovalQueueRecord
         "created_ms": record.created_ms,
         "updated_ms": now.updated_ms,
     });
+    say_not_needed(&mut view, &now.status);
     if steps.len() > 1 {
         view["steps"] = steps.iter().map(|step| serde_json::json!({ "id": step.id, "action": step.action, "status": step.status })).collect();
     }
     add_result(server, &mut view, now, Reader::Requester);
     view
+}
+
+/// Say in words, in `view`'s `detail`, that an approval whose `status` is
+/// not needed ran without needing approval. A reader of the JSON is told
+/// what the status means where they read it.
+fn say_not_needed(view: &mut serde_json::Value, status: &str) {
+    if status == crate::approval_queue::NOT_NEEDED {
+        view["detail"] = serde_json::json!(crate::approval_queue::NOT_NEEDED_DETAIL);
+    }
 }
 
 /// A run's result as a decided answer holds it: what could not be encoded
@@ -752,7 +768,7 @@ fn approve_and_wait(
         return store_failure(server, route, "approval_transition_failed", &e, serde_json::json!({ "handler_outcome": "waits for its next step" }));
     }
     server.drop_held(id);
-    server.reviewed(id, &reviewer.id, true);
+    server.reviewed(id, &reviewer.id, Reviewed::Approved);
     server.waits_for_next_step(id, next_id);
     Answer::new(
         202,

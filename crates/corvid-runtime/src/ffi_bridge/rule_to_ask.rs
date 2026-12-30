@@ -31,13 +31,20 @@ pub unsafe extern "C" fn corvid_rule_breached_at(slot: CorvidString) {
     *BREACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(slot);
 }
 
-/// The line a run stops with when a value breaks a field's rule:
-/// `sentence` as a run-time error, and, while the program serves a request
-/// and compiled code named the field, the `check` to ask first.
-pub(super) fn breach_stop_line(sentence: &str) -> String {
+/// Stop the run on `sentence`, a value that breaks a field's rule, at
+/// `place`. While the program serves a request it stops with the line a
+/// server's log has always given: the sentence as a run-time error and,
+/// when compiled code named the field, the `check` to ask first. From the
+/// command line it stops with the interpreter's lines, `error:`, the
+/// sentence and where the value is written, or with the sentence alone
+/// when the program was compiled without its sources.
+pub(super) fn stop_on_breach(sentence: &str, place: super::stop_place::StopPlace) -> ! {
     let breached = BREACHED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
-    match breached.filter(|_| super::route_runner_exports::serving()) {
-        Some(slot) => format!("corvid: runtime error: {sentence}; {}", corvid_ast::ask_the_rule_first(&slot)),
-        None => format!("corvid: runtime error: {sentence}"),
+    if !super::route_runner_exports::serving() {
+        place.stop(sentence, sentence)
+    }
+    match breached {
+        Some(slot) => super::outage::stop_program(&format!("corvid: runtime error: {sentence}; {}", corvid_ast::ask_the_rule_first(&slot)), None),
+        None => super::outage::stop_program(&format!("corvid: runtime error: {sentence}"), None),
     }
 }

@@ -17,7 +17,7 @@ use super::{sqlite_error, validate_value, ApprovalQueueRecord, ApprovalQueueRunt
 use crate::approval_authorization::{ApprovalActorContext, ApprovalTransitionKind};
 use crate::approval_decider::ApprovalDecider;
 use crate::errors::RuntimeError;
-use rusqlite::{params, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, OptionalExtension};
 
 pub(super) const TABLE: &str = "create table if not exists approval_decisions_in_progress (
     approval_id text primary key,
@@ -60,7 +60,7 @@ impl ApprovalQueueRuntime {
         validate_value("approval id", id)?;
         validate_value("tenant id", tenant_id)?;
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(sqlite_error)?;
         let status: Option<String> = tx
             .query_row("select status from approval_queue where id = ?1 and tenant_id = ?2", params![id, tenant_id], |row| row.get(0))
             .optional()
@@ -99,7 +99,7 @@ impl ApprovalQueueRuntime {
     /// The decision in progress on approval `id`, if there is one.
     pub fn decision_in_progress(&self, id: &str) -> Result<Option<DecisionInProgress>, RuntimeError> {
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(sqlite_error)?;
+        let tx = crate::sqlite_writes::begin_reading(&mut conn).map_err(sqlite_error)?;
         in_progress_tx(&tx, id)
     }
 
@@ -127,6 +127,23 @@ impl ApprovalQueueRuntime {
         decider: &ApprovalDecider,
     ) -> Result<ApprovalQueueRecord, RuntimeError> {
         self.transition_status_at(id, tenant_id, actor, ApprovalTransitionKind::Deny, "denied", "denied", reason, at_ms, Some(decider.name()))
+    }
+
+    /// Record the decision `decider` began as not needed: its request ran
+    /// to its end without reaching the call it was held for, so nobody
+    /// approved it and nobody denied it. Who may record it is who may
+    /// deny: the run was begun while approving was allowed, and its work is
+    /// done whether or not the approval's time has since passed.
+    pub fn close_begun_as_not_needed_at(
+        &self,
+        id: &str,
+        tenant_id: &str,
+        actor: &ApprovalActorContext,
+        at_ms: u64,
+        decider: &ApprovalDecider,
+    ) -> Result<ApprovalQueueRecord, RuntimeError> {
+        use super::whether_it_ran::{NOT_NEEDED, NOT_NEEDED_REASON};
+        self.transition_status_at(id, tenant_id, actor, ApprovalTransitionKind::Deny, NOT_NEEDED, NOT_NEEDED, Some(NOT_NEEDED_REASON), at_ms, Some(decider.name()))
     }
 
     /// Close, as denied, an approval whose decision was begun by

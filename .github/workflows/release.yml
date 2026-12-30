@@ -624,14 +624,15 @@ jobs:
             -f "client_payload[ref]=$RELEASE_TAG"
           echo "Asked corvid-lang.org to publish the docs of $RELEASE_TAG."
 
-  # The TypeScript client a generated app's code imports
-  # (sdk/typescript/client, under the name its package.json gives) is
-  # published to npm at the release's version once a stable or beta
-  # release is published: never for a nightly, a branch or a pull request.
+  # The TypeScript client a generated app's code imports, then the React
+  # package that works over it (sdk/typescript/client and react, under the
+  # names their package.json files give), are published to npm at the
+  # release's version once a stable or beta release is published: never for
+  # a nightly, a branch or a pull request.
   # A beta goes to npm's `beta` dist-tag, so `latest` stays the newest
-  # stable release. npm's provenance ties the package to this run, which
+  # stable release. npm's provenance ties each package to this run, which
   # is what `id-token: write` is for. Without the repository secret
-  # NPM_TOKEN the publish is skipped with a warning on the run's page;
+  # NPM_TOKEN nothing is published: the publish is skipped with a warning on the run's page;
   # running the job again after adding it publishes, and a version already
   # on npm is left alone. scripts/publish_npm_client.py does the work.
   npm-client:
@@ -647,7 +648,7 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - name: Publish the TypeScript client at the release's version
+      - name: Publish the TypeScript packages at the release's version
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}

@@ -156,7 +156,7 @@ impl DurableQueueRuntime {
         }
         let spend_usd_delta = checked_dollar_amount("loop usage spend_usd", spend_usd_delta)?;
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(|err| {
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(|err| {
             RuntimeError::Other(format!("failed to start loop usage transaction: {err}"))
         })?;
         let report = Self::apply_loop_usage(
@@ -443,7 +443,7 @@ impl DurableQueueRuntime {
             ));
         }
         let mut conn = self.conn.lock().unwrap();
-        let tx = conn.transaction().map_err(|err| {
+        let tx = crate::sqlite_writes::begin(&mut conn).map_err(|err| {
             RuntimeError::Other(format!("failed to start stall check transaction: {err}"))
         })?;
         let (status_before, job_updated_ms) = tx

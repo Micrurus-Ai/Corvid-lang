@@ -333,3 +333,132 @@ mod tests {
         assert!(second.contains("\"version\":2"));
     }
 }
+
+/// The names of std:json's reading tools: `json_parse` and the six
+/// `json_get_*` accessors. Each is a pure function of its arguments.
+pub fn is_read_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "json_parse" | "json_get_int" | "json_get_float" | "json_get_string" | "json_get_bool" | "json_get_object" | "json_get_array"
+    )
+}
+
+/// A reading tool's answer, in its public JSON form (`{"ok": ...}` or
+/// `{"err": ...}`), from its arguments in theirs: a `JsonValue` argument
+/// is the JSON itself. `None` when `name` is not a reading tool.
+///
+/// A built program answers these here, by the functions above that the
+/// interpreter's tools call, and records nothing, as the interpreter
+/// records nothing for them: they are pure, so a trace and a replay
+/// have nothing to hold. `Err` is a fault in the caller, never the
+/// tool's own `Err` answer: arguments that are not the declared types.
+pub fn dispatch_read(name: &str, args: &[JsonValue]) -> Option<Result<JsonValue, String>> {
+    use serde_json::json;
+    if !is_read_tool(name) {
+        return None;
+    }
+    let text = |index: usize| -> Result<&str, String> {
+        args.get(index).and_then(JsonValue::as_str).ok_or_else(|| format!("`{name}`'s argument {index} is not text"))
+    };
+    let answer = |result: Result<JsonValue, String>| match result {
+        Ok(value) => json!({ "ok": value }),
+        Err(message) => json!({ "err": message }),
+    };
+    Some((|| {
+        if name == "json_parse" {
+            return Ok(answer(parse(text(0)?).map(|value| (*value).clone())));
+        }
+        let value = args.first().ok_or_else(|| format!("`{name}` was given no value"))?;
+        let field = text(1)?;
+        Ok(answer(match name {
+            "json_get_int" => get_int(value, field).map(JsonValue::from),
+            "json_get_float" => get_float(value, field).map(JsonValue::from),
+            "json_get_string" => get_string(value, field).map(JsonValue::from),
+            "json_get_bool" => get_bool(value, field).map(JsonValue::from),
+            "json_get_object" => get_object(value, field).map(|value| (*value).clone()),
+            _ => get_array(value, field).map(|items| JsonValue::Array(items.iter().map(|item| (**item).clone()).collect())),
+        }))
+    })())
+}
+
+/// The names of std:json's builder tools: `json_object_new`, the four
+/// `json_object_set_*` and `json_object_finish`.
+pub fn is_builder_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "json_object_new" | "json_object_set_int" | "json_object_set_float" | "json_object_set_string" | "json_object_set_bool" | "json_object_finish"
+    )
+}
+
+/// What a builder tool answers: the builder (`json_object_new` and each
+/// `json_object_set_*`, which answers the builder it was given) or the
+/// finished text (`json_object_finish`).
+pub enum Built {
+    Builder(Arc<Mutex<Map<String, JsonValue>>>),
+    Text(String),
+}
+
+/// A builder tool's answer, from the builder it was given (none for
+/// `json_object_new`) and its other arguments in their public JSON form,
+/// by the functions above that the interpreter's tools call. Like the
+/// reads, nothing is recorded: the builder is pure and in memory. `None`
+/// when `name` is not a builder tool; an `Err` is a fault: arguments that
+/// are not the declared types, or the builder's lock poisoned.
+pub fn dispatch_build(
+    name: &str,
+    builder: Option<Arc<Mutex<Map<String, JsonValue>>>>,
+    args: &[JsonValue],
+) -> Option<Result<Built, RuntimeError>> {
+    if !is_builder_tool(name) {
+        return None;
+    }
+    let fault = |what: &str| RuntimeError::Other(format!("`{name}` {what}"));
+    Some((|| {
+        if name == "json_object_new" {
+            return Ok(Built::Builder(object_new()));
+        }
+        let builder = builder.ok_or_else(|| fault("was given no builder"))?;
+        if name == "json_object_finish" {
+            return object_finish(&builder).map(Built::Text);
+        }
+        let key = args.first().and_then(JsonValue::as_str).ok_or_else(|| fault("was given a key that is not text"))?;
+        let value = args.get(1).ok_or_else(|| fault("was given no value"))?;
+        match name {
+            "json_object_set_int" => object_set_int(builder, key, value.as_i64().ok_or_else(|| fault("was given a value that is not an Int"))?),
+            "json_object_set_float" => object_set_float(builder, key, value.as_f64().ok_or_else(|| fault("was given a value that is not a Float"))?),
+            "json_object_set_string" => object_set_string(builder, key, value.as_str().ok_or_else(|| fault("was given a value that is not text"))?),
+            _ => object_set_bool(builder, key, value.as_bool().ok_or_else(|| fault("was given a value that is not a Bool"))?),
+        }
+        .map(Built::Builder)
+    })())
+}
+
+/// A `JsonValue` as a program's printed result shows it on its own,
+/// `JsonValue({"a":1})`: the form a built program prints. The
+/// interpreter's `Display` writes the same text, and a test runs one
+/// program on both engines to hold them alike
+/// (`untyped_json_builds_alike_on_both_engines`).
+pub fn shown_value(value: &JsonValue) -> String {
+    format!("JsonValue({value})")
+}
+
+/// A `JsonBuilder` as a program's printed result shows it on its own,
+/// `JsonBuilder(2 fields)`, held alike as [`shown_value`] is.
+pub fn shown_builder(builder: &Mutex<Map<String, JsonValue>>) -> String {
+    match builder.lock() {
+        Ok(map) => format!("JsonBuilder({} fields)", map.len()),
+        Err(_) => "JsonBuilder(<poisoned>)".to_string(),
+    }
+}
+
+/// A `JsonBuilder` as a trace records it and a run's printed result
+/// shows it when it sits inside another value: the fields it holds now,
+/// as an object. A builder is never read back from JSON. The interpreter
+/// writes the same form (`corvid-vm`'s `value_to_json`), held alike by a
+/// test that runs one program on both engines.
+pub fn builder_fields(builder: &Mutex<Map<String, JsonValue>>) -> JsonValue {
+    match builder.lock() {
+        Ok(map) => JsonValue::Object(map.clone()),
+        Err(_) => serde_json::json!({ "tag": "json_builder_poisoned" }),
+    }
+}

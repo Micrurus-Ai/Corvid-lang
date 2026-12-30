@@ -51,7 +51,7 @@ impl RagSqliteIndex {
     }
 
     pub fn insert_chunks(&mut self, chunks: &[RagChunk]) -> Result<(), RuntimeError> {
-        let tx = self.conn.transaction().map_err(|err| {
+        let tx = crate::sqlite_writes::begin(&mut self.conn).map_err(|err| {
             RuntimeError::Other(format!("failed to start RAG chunk insert: {err}"))
         })?;
         Self::write_chunks(&tx, chunks)?;
@@ -88,7 +88,7 @@ impl RagSqliteIndex {
         embeddings: &[RagEmbeddingRecord],
     ) -> Result<(), RuntimeError> {
         let failure = |err| RuntimeError::Other(format!("failed to replace RAG document: {err}"));
-        let tx = self.conn.transaction().map_err(failure)?;
+        let tx = crate::sqlite_writes::begin(&mut self.conn).map_err(failure)?;
         tx.execute(
             "delete from rag_chunk_embeddings where chunk_id in
             (select chunk_id from rag_chunks where doc_id = ?1)",
@@ -184,7 +184,7 @@ impl RagSqliteIndex {
         &mut self,
         embeddings: &[RagEmbeddingRecord],
     ) -> Result<(), RuntimeError> {
-        let tx = self.conn.transaction().map_err(|err| {
+        let tx = crate::sqlite_writes::begin(&mut self.conn).map_err(|err| {
             RuntimeError::Other(format!("failed to start RAG embedding insert: {err}"))
         })?;
         Self::write_embeddings(&tx, embeddings)?;

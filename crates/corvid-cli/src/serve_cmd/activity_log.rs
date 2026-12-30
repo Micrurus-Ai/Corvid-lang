@@ -234,10 +234,10 @@ pub(super) async fn undo(State(state): State<Arc<ServeState>>, Path(id): Path<St
     feed_response(activity_feed::undo_answered(&state.activity, &tenant, &actor, &id, outcome, super::epoch_ms()))
 }
 
-/// A reviewer decided the approval `approval_id`: its call's approval part,
-/// and, when denied, its end.
-pub(super) fn reviewed(state: &ServeState, approval_id: &str, reviewer: &str, approved: bool) {
-    logged(corvid_runtime::approval_activity::reviewed(&state.activity, approval_id, reviewer, approved, super::epoch_ms()));
+/// A reviewer's decision on the approval `approval_id` ended as `decision`:
+/// its call's approval part, and, when denied, its end.
+pub(super) fn reviewed(state: &ServeState, approval_id: &str, reviewer: &str, decision: corvid_runtime::approval_activity::Reviewed) {
+    logged(corvid_runtime::approval_activity::reviewed(&state.activity, approval_id, reviewer, decision, super::epoch_ms()));
 }
 
 /// The call an approval held now waits for its request's next step.

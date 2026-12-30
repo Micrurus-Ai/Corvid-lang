@@ -147,7 +147,7 @@ impl<'ir> Interpreter<'ir> {
             other => self.model_json(other, &prompt.return_ty, span)?.to_string(),
         };
         // The judge runs on the default model, a call like any other.
-        self.require_price_under_budget("", span)?;
+        self.require_price_under_budget("", true, span)?;
         let score = super::judge_score(self.runtime, criteria, &rendered_value)
             .await
             .map_err(|e| {
@@ -172,6 +172,9 @@ impl<'ir> Interpreter<'ir> {
         arg_values: &[Value],
         rendered: &str,
         actual_model: &str,
+        // The model the answer is charged at: `actual_model`, or the one
+        // its failed call moved to (`LlmResponse::charged_model`).
+        charged_model: &str,
         response_value: serde_json::Value,
         usage: TokenUsage,
         response_confidence: Option<f64>,
@@ -280,7 +283,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             super::super::effect_compose::estimate_tokens(&self.model_json(&value, &answer_ty, span)?.to_string())
         };
-        let cost = self.prompt_call_cost(prompt, actual_model, rendered, usage, reply_bytes, span)?;
+        let cost = self.prompt_call_cost(prompt, charged_model, rendered, usage, reply_bytes, span)?;
 
         Ok(PromptCallResult {
             value,
@@ -400,7 +403,7 @@ impl<'ir> Interpreter<'ir> {
         } else {
             req.model.clone()
         };
-        self.require_price_under_budget(&actual_model, span)?;
+        self.require_price_under_budget(&actual_model, !prompt.batch, span)?;
         // A cancelled run, or arm, makes no further model call (cancel a run
         // CR-1). A model call undoes nothing, so it never crosses a gate.
         if self.arm_gate.as_ref().is_some_and(|gate| gate.is_cancelled()) {
@@ -481,6 +484,7 @@ impl<'ir> Interpreter<'ir> {
             arg_values,
             rendered,
             &actual_model,
+            resp.charged_model(&actual_model),
             resp.value.clone(),
             resp.usage,
             resp.confidence,
@@ -503,7 +507,7 @@ impl<'ir> Interpreter<'ir> {
         let (mut last_err, mut refused_by, mut wasted_cost) = match first {
             Ok(result) => return Ok(result),
             Err((e, refused_by)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                let wasted = self.prompt_call_cost(prompt, &actual_model, rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
+                let wasted = self.prompt_call_cost(prompt, resp.charged_model(&actual_model), rendered, resp.usage, reply_text_bytes(&resp.value), span)?;
                 (e, refused_by, wasted)
             }
             Err((e, _)) => return Err(e),
@@ -533,7 +537,10 @@ impl<'ir> Interpreter<'ir> {
                     rendered: retry_rendered.clone(),
                     args: self.model_args(prompt, arg_values, span)?,
                     output_schema: crate::schema::prompt_output_schema(&prompt.return_ty, &self.types_by_id),
-                    sampling: self.resolve_sampling(prompt, &actual_model),
+                    // The first request's own, as native code retries: a
+                    // retry carries no other limit or temperature than the
+                    // request it repeats.
+                    sampling,
                     // A prompt with an image keeps it on its retry, by the
                     // rule native code retries by.
                     messages: corvid_runtime::conversation::retry_messages(&first_messages, rendered, &retry_rendered),
@@ -552,6 +559,7 @@ impl<'ir> Interpreter<'ir> {
                 arg_values,
                 &retry_rendered,
                 &actual_model,
+                retry_resp.charged_model(&actual_model),
                 retry_resp.value.clone(),
                 retry_resp.usage,
                 retry_resp.confidence,
@@ -569,7 +577,7 @@ impl<'ir> Interpreter<'ir> {
                     return Ok(result);
                 }
                 Err((e, kind)) if matches!(e.kind, InterpErrorKind::UnusableReply(_)) => {
-                    let wasted = self.prompt_call_cost(prompt, &actual_model, &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
+                    let wasted = self.prompt_call_cost(prompt, retry_resp.charged_model(&actual_model), &retry_rendered, retry_resp.usage, reply_text_bytes(&retry_resp.value), span)?;
                     wasted_cost = super::super::add_spend(wasted_cost, wasted, span)?;
                     failed_value = retry_resp.value;
                     recorded_from = retry_resp.recorded_from;

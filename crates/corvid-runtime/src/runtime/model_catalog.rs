@@ -141,26 +141,25 @@ impl Runtime {
 
     /// Prices a contract's cost bounds as this runtime charges a call: its
     /// effective prices, a `corvid.toml` override included, and its default
-    /// model (model prices MP-4b). Every server that publishes a contract
-    /// prices it here, so what it advertises is what it charges.
+    /// model (model prices MP-4b), and the models a failed call moves to.
+    /// Every server that publishes a contract prices it here when it starts,
+    /// with the `corvid.toml` it runs with, which need not be the one the
+    /// program was checked with: so what it advertises is what it charges.
     pub fn price_contract(&self, pricing: &mut corvid_abi::contract_cost::ContractPricing) {
-        use corvid_abi::contract_cost::{ModelPrices, PricedBy};
+        use corvid_abi::contract_cost::PricedBy;
         let default_model = self.default_model().to_string();
         if !default_model.is_empty() {
             pricing.set_default_model(&default_model, self.model_provider_name(&default_model).map(str::to_string));
         }
+        self.model_catalog.price_contract(pricing);
         for model in pricing.model_names() {
             if let Some(prices) = self.model_prices(&model) {
                 let priced_by = if self.model_price_is_configured(&model) { PricedBy::Configured } else { PricedBy::Declared };
-                let prices = ModelPrices {
-                    input_per_million: prices.input_per_million,
-                    output_per_million: prices.output_per_million,
-                    cache_read_per_million: prices.cache_read_per_million,
-                    cache_write_per_million: prices.cache_write_per_million,
-                    batch_per_million: prices.batch_per_million,
-                };
-                pricing.configure(&model, self.model_provider_name(&model).map(str::to_string), prices, priced_by);
+                pricing.configure(&model, self.model_provider_name(&model).map(str::to_string), prices.into(), priced_by);
             }
+            // An image on this model counts at this runtime's own ceiling,
+            // the one its estimate and its check after a call use.
+            pricing.set_image_tokens(&model, self.image_token_ceiling(&model));
         }
     }
 
@@ -544,7 +543,7 @@ fn routing_candidate(declaration: &ModelDeclaration) -> Option<crate::models::Re
     }
     let routing = &declaration.routing;
     let mut model = crate::models::RegisteredModel::new(declaration.name.clone()).provider(provider.clone());
-    model.image_token_ceiling = corvid_ast::image_token_ceiling(Some(provider), declaration.model_id.as_deref()?);
+    model.image_token_ceiling = corvid_ast::declared_image_token_ceiling(&declaration.name, Some(provider), declaration.model_id.as_deref());
     model.capability = routing.capability.clone();
     model.output_format = routing.output_format.clone();
     model.privacy_tier = routing.privacy_tier.clone();

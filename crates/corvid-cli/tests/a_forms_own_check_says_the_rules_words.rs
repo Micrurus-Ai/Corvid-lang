@@ -77,10 +77,11 @@ const REFUSED: &[(&str, &str, &str)] = &[
     ("name", "A", RULE),
     ("name", "", RULE),
     ("code", "", RULE),
+    ("code", "ABCDEFGHI", RULE),
     ("day", "", RULE),
     ("day", "2027-03-14", RULE),
-    // 81 characters: the browser checks only the least length of an
-    // optional text, and the sentence it says is the one the server says.
+    // 81 characters: the browser checks the longest length of an optional
+    // text too, by its pattern, and says the sentence the server says.
     ("note", concat!("xxxxxxxxx", "xxxxxxxxx", "xxxxxxxxx", "xxxxxxxxx", "xxxxxxxxx", "xxxxxxxxx", "xxxxxxxxx", "xxxxxxxxx", "xxxxxxxxx"), RULE),
     ("age", "151", RULE),
     ("age", "old", UNREADABLE),
@@ -172,8 +173,8 @@ fn every_sentence_a_form_says_before_it_is_sent_is_the_one_the_server_refuses_wi
         assert_eq!(said("age", RULE).as_deref(), Some("Write an age from 0 to 150"), "{server}");
         assert_eq!(said("price", RULE).as_deref(), Some("Write an amount with at most 2 decimal places."), "{server}");
         assert_eq!(said("copies", RULE).as_deref(), Some("Write a number between 1 and 9."), "{server}");
-        // Text is never unreadable, and a check the browser does not make
-        // is not said: `code`'s longest length is the server's alone.
+        // Text is never unreadable. `code`'s longest length is checked by
+        // the browser too, by its pattern, in the author's words.
         for text in ["name", "code", "day", "note"] {
             assert_eq!(said(text, UNREADABLE), None, "{server}: {text}");
         }

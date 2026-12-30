@@ -79,7 +79,7 @@ const CONFIRMATION = {
     pending: "Waiting for you", confirmed: "You confirmed it", declined: "You declined it",
     expired: "Expired before you decided", revoked: "The assistant's access was revoked first"
 };
-const APPROVAL = {pending: "Waiting for a reviewer", approved: "Approved", denied: "Denied", expired: "Expired"};
+const APPROVAL = {pending: "Waiting for a reviewer", approved: "Approved", denied: "Denied", expired: "Expired", not_needed: "Not needed"};
 
 function errorText(error) {
     if (!error) return "";

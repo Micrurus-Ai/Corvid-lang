@@ -1,4 +1,4 @@
-// Optional prototype/admin components over the Corvid hooks (slice 51p).
+// Optional prototype/admin components over the Corvid hooks.
 // Scaffolds, not polished product UI — restyle via `className` or build
 // your own with the hooks directly.
 

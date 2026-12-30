@@ -245,12 +245,19 @@ impl RunnerRoute {
 pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
     let types_by_id: HashMap<DefId, &IrType> = ir.types.iter().map(|ty| (ty.id, ty)).collect();
     let plain = |ty: &Type| corvid_ir::has_plain_variants(ty, &types_by_id);
+    // Whether a type has a native JSON form is judged on the program native
+    // code lowers, with the language's own types already its records and
+    // sum types, so the table and lowering answer from one program. What
+    // the table says and serves (names, forms, how an error answers) is
+    // read from the program as the author wrote it.
+    let mut judged = ir.clone();
+    let _ = crate::native_program::rewrite_types(&mut judged);
     let mut routes = Vec::new();
     let mut refused = Vec::new();
     for server in &ir.servers {
         for route in &server.routes {
             let label = format!("{} {}", method_name(route.method), route.path);
-            match runner_route(ir, route, &plain) {
+            match runner_route(ir, route, &judged, &plain) {
                 // A page is written in its server's language.
                 Ok(runner) => routes.push(RunnerRoute { page_language: server.page_language.clone(), ..runner }),
                 Err(reason) => refused.push(format!("route `{label}`: {reason}")),
@@ -258,7 +265,7 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
         }
     }
     for action in &ir.actions {
-        match runner_action(ir, action, &plain) {
+        match runner_action(ir, action, &judged, &plain) {
             Ok(runner) => routes.push(runner),
             Err(reason) => refused.push(format!("action `{}`: {reason}", action.name)),
         }
@@ -272,20 +279,26 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
 
 /// The action as the entry the runner serves at `POST /actions/<name>`, or
 /// what about it a built server does not do yet.
-fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
+fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, judged: &IrFile, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
     use corvid_types::action_input::{is_caller, whole_input_type, ACTIONS_PATH};
     let agent = ir
         .agents
         .iter()
         .find(|agent| agent.id == action.agent)
         .ok_or_else(|| "internal compiler error: the action has no lowered body".to_string())?;
+    let judged_agent = judged
+        .agents
+        .iter()
+        .find(|agent| agent.id == action.agent)
+        .ok_or_else(|| "internal compiler error: the action has no lowered body".to_string())?;
+    let encodable = |ty: &Type| crate::lowering::native_edge_answer_type(ty, &judged.types);
     if agent.params.iter().any(|param| is_caller(&param.ty)) && !action.policy.requires_auth() {
         return Err("it reads its caller but requires no sign-in".into());
     }
     // A stream is answered item by item, as a route's is.
-    let stream = match &agent.return_ty {
-        Type::Stream(item) => {
-            if !crate::native_json_encodable_type(item, &ir.types) {
+    let stream = match (&agent.return_ty, &judged_agent.return_ty) {
+        (Type::Stream(item), Type::Stream(judged_item)) => {
+            if !encodable(judged_item) {
                 return Err(format!("its stream's items, `{}`, have no native JSON form", corvid_ir::type_name_among(&ir.types, item)));
             }
             if action.approval.is_some() {
@@ -295,11 +308,11 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, plain: &dyn Fn(&Type
         }
         _ => false,
     };
-    if !stream && !crate::native_json_encodable_type(&agent.return_ty, &ir.types) {
+    if !stream && !encodable(&judged_agent.return_ty) {
         return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &agent.return_ty)));
     }
     let inputs: Vec<_> = agent.params.iter().filter(|param| !is_caller(&param.ty)).collect();
-    if let Some(param) = inputs.iter().find(|param| !crate::native_json_encodable_type(&param.ty, &ir.types)) {
+    if let Some(param) = agent.params.iter().zip(&judged_agent.params).filter(|(param, _)| !is_caller(&param.ty)).find(|(_, judged)| !encodable(&judged.ty)).map(|(param, _)| param) {
         return Err(format!("its input `{}`, `{}`, has no native JSON form", param.name, corvid_ir::type_name_among(&ir.types, &param.ty)));
     }
     let whole = whole_input_type(inputs.iter().map(|param| &param.ty));
@@ -378,7 +391,12 @@ fn form_plan(ir: &IrFile, root: &Type) -> Result<String, String> {
         .map_err(|reason| format!("internal compiler error: the form has no plan: {reason}"))
 }
 
-fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
+/// `judged` is the program as native code lowers it. Lowering reads a
+/// route's request and writes its answer through the handler agent (its
+/// `body` parameter and what it returns, `lowering::route_main`), so that
+/// agent's types are the ones judged; the words name the route's, as the
+/// author wrote them.
+fn runner_route(ir: &IrFile, route: &IrRoute, judged: &IrFile, plain: &dyn Fn(&Type) -> bool) -> Result<RunnerRoute, String> {
     let page = match route.response_kind {
         RouteResponseKind::Json | RouteResponseKind::Live => false,
         RouteResponseKind::Html => true,
@@ -400,10 +418,14 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
     };
     let handler_arguments = handler.params.len();
+    let Some(judged_handler) = judged.agents.iter().find(|agent| agent.id == handler.id) else {
+        return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
+    };
+    let encodable = |ty: &Type| crate::lowering::native_edge_answer_type(ty, &judged.types);
     let returned_error = matches!(route.response_kind, RouteResponseKind::Json).then(|| returned_error(ir, &handler.return_ty)).flatten();
-    let stream = match &route.response_ty {
-        Type::Stream(item) => {
-            if !crate::native_json_encodable_type(item, &ir.types) {
+    let stream = match (&route.response_ty, &judged_handler.return_ty) {
+        (Type::Stream(item), Type::Stream(judged_item)) => {
+            if !encodable(judged_item) {
                 return Err(format!("its stream's items, `{}`, have no native JSON form", corvid_ir::type_name_among(&ir.types, item)));
             }
             true
@@ -413,7 +435,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
     if stream && route.approval_policy.is_some() {
         return Err("a route behind `@approval` that answers a stream runs under `corvid serve` only for now".into());
     }
-    if !page && !stream && !crate::native_json_encodable_type(&route.response_ty, &ir.types) {
+    if !page && !stream && !encodable(&judged_handler.return_ty) {
         return Err(format!("its answer, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, &route.response_ty)));
     }
     let path_fields = route
@@ -436,7 +458,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, plain: &dyn Fn(&Type) -> bool) -> 
         Some(Type::Bytes) => Some(RunnerBody::Bytes),
         Some(body_ty) if route.form_encoded => Some(RunnerBody::Form(record_fields(ir, body_ty, plain, "form", "a form")?, form_plan(ir, body_ty)?)),
         Some(body_ty) => {
-            if !crate::native_json_encodable_type(body_ty, &ir.types) {
+            if !judged_handler.params.iter().find(|param| param.name == "body").is_some_and(|body| encodable(&body.ty)) {
                 return Err(format!("its body, `{}`, has no native JSON form", corvid_ir::type_name_among(&ir.types, body_ty)));
             }
             Some(RunnerBody::Json)

@@ -59,10 +59,21 @@ impl Refusals {
 }
 
 /// The refusal for field `name` of type `ty` read from `given`, refused
-/// for `why`. `label` is the field's `shown as`, when it has one.
-pub(crate) fn field_refused(given: &HashMap<String, Vec<String>>, sent: Sent, name: &str, ty: &Type, why: Why, label: Option<&str>) -> Refused {
+/// for `why`. `label` is the field's `shown as`, when it has one. The type
+/// is named as the JSON decoder names it when it refuses a value there
+/// (`corvid_public_json::text_type_name`), so a choice is its declared
+/// name and never `struct`.
+pub(crate) fn field_refused(
+    given: &HashMap<String, Vec<String>>,
+    sent: Sent,
+    name: &str,
+    ty: &Type,
+    types_by_id: &HashMap<DefId, &IrType>,
+    why: Why,
+    label: Option<&str>,
+) -> Refused {
     let raw = given.get(name).and_then(|texts| texts.first()).map(String::as_str);
-    Refused::text_refused(sent, name, why, raw, &ty.display_name(), label)
+    Refused::text_refused(sent, name, why, raw, &corvid_public_json::text_type_name(ty, types_by_id), label)
 }
 
 /// The refusal of `value`, read from the text `given` under `name` as a
@@ -121,7 +132,7 @@ pub(crate) fn record_from_values(
         let value = match urlencoded_value(given, &field.name, &field.ty, types_by_id) {
             Ok(value) => value,
             Err(why) => {
-                refusals.add(field_refused(given, sent, &field.name, &field.ty, why, field.label.as_deref()));
+                refusals.add(field_refused(given, sent, &field.name, &field.ty, types_by_id, why.in_a_place_held_to(field.refinement.as_ref()), field.label.as_deref()));
                 continue;
             }
         };

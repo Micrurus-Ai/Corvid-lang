@@ -868,7 +868,7 @@ mod tests {
             .llm(Arc::new(crate::llm::openai::OpenAiAdapter::new("not-a-key")))
             .llm(Arc::new(crate::llm::mock::MockAdapter::new("mock-model")))
             .build();
-        match runtime.require_billed_price("gpt-4o-mini") {
+        match runtime.require_billed_price("gpt-4o-mini", true) {
             Err(RuntimeError::UnpricedModelUnderBudget { model, provider, price_fields }) => {
                 assert_eq!(model, "gpt-4o-mini");
                 assert_eq!(provider, "OpenAI");
@@ -876,10 +876,10 @@ mod tests {
             }
             other => panic!("expected the unpriced call refused, got {other:?}"),
         }
-        assert!(runtime.require_billed_price("mock-model").is_ok());
+        assert!(runtime.require_billed_price("mock-model", true).is_ok());
 
         runtime.register_model_declaration(&priced_declaration("gpt-4o-mini", 0.15, 0.60));
-        assert!(runtime.require_billed_price("gpt-4o-mini").is_ok());
+        assert!(runtime.require_billed_price("gpt-4o-mini", true).is_ok());
 
         // A declared model reaches its provider through its own adapter, so
         // the provider it forwards to is the one that bills.
@@ -899,7 +899,7 @@ mod tests {
             price: None,
         };
         runtime.register_model_declaration(&declared);
-        assert!(matches!(runtime.require_billed_price("fast"), Err(RuntimeError::UnpricedModelUnderBudget { .. })));
+        assert!(matches!(runtime.require_billed_price("fast", true), Err(RuntimeError::UnpricedModelUnderBudget { .. })));
         let local = crate::model_declarations::ModelDeclaration {
             name: "nearby".into(),
             provider: Some("ollama".into()),
@@ -916,7 +916,23 @@ mod tests {
             price: None,
         };
         runtime.register_model_declaration(&local);
-        assert!(runtime.require_billed_price("nearby").is_ok());
+        assert!(runtime.require_billed_price("nearby", true).is_ok());
+    }
+
+    /// A call under a budget can be charged at any model it moves to, so
+    /// each needs a price; a call that never moves needs only its own.
+    #[test]
+    fn an_unpriced_fallback_is_refused_under_a_budget_where_a_call_can_move() {
+        let runtime = Runtime::builder()
+            .llm(Arc::new(crate::llm::openai::OpenAiAdapter::new("not-a-key")))
+            .model(RegisteredModel::new("gpt-4o-mini").cost_per_token_in(0.000001).cost_per_token_out(0.000002).fall_back_to(["gpt-4o"]))
+            .model(RegisteredModel::new("gpt-4o"))
+            .build();
+        match runtime.require_billed_price("gpt-4o-mini", true) {
+            Err(RuntimeError::UnpricedModelUnderBudget { model, .. }) => assert_eq!(model, "gpt-4o"),
+            other => panic!("expected the unpriced fallback refused, got {other:?}"),
+        }
+        assert!(runtime.require_billed_price("gpt-4o-mini", false).is_ok(), "a stream or a batch never moves");
     }
 
     #[test]

@@ -15,7 +15,7 @@ use corvid_ir::{IrFile, IrStmt};
 /// Exotic expression forms (stream combinators, replay) fall through
 /// to `false`: a conservative under-count with no false positives,
 /// matching the label's original contract.
-pub(super) fn agent_body_contains_approve(ir: &IrFile, agent_name: &str) -> bool {
+pub fn agent_body_contains_approve(ir: &IrFile, agent_name: &str) -> bool {
     let mut visited = std::collections::HashSet::new();
     agent_reaches_approve(ir, agent_name, &mut visited)
 }
@@ -168,7 +168,7 @@ fn expr_reaches_approve(
 }
 
 /// Whether any route or action of `ir` can hold a request for approval.
-pub(super) fn approval_gated(ir: &IrFile) -> bool {
+pub fn approval_gated(ir: &IrFile) -> bool {
     ir.actions.iter().any(|action| action.approval.is_some())
         || ir.servers.iter().flat_map(|server| server.routes.iter()).any(|route| route.approval_policy.is_some())
 }

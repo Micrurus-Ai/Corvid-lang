@@ -20,6 +20,7 @@ pub mod media_formats;
 pub mod replay_expr;
 pub mod span;
 pub mod spelling;
+pub mod token_limit;
 pub mod stmt;
 pub mod ty;
 pub mod visit;
@@ -33,11 +34,12 @@ pub use int_arith::{checked_int_arith, IntArithFault};
 /// apart; defined beside the trace that records them.
 pub use corvid_trace_schema::FailureKind;
 pub use model_capability::*;
-pub use image_ceiling::{image_token_ceiling, largest_image_token_ceiling};
+pub use image_ceiling::{declared_image_token_ceiling, image_token_ceiling, largest_image_token_ceiling};
 pub use model_price::*;
 pub use media_formats::*;
 pub use replay_expr::*;
 pub use span::*;
+pub use token_limit::{call_token_limit, declared_max_tokens};
 pub use stmt::*;
 pub use ty::*;
 

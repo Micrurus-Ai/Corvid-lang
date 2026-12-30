@@ -61,6 +61,8 @@ mod loop_carried;
 pub(crate) use loop_carried::loop_carried_locals;
 mod liveness;
 mod ownership_plan;
+mod unwritten_reads;
+pub use unwritten_reads::{unwritten_read, UnwrittenRead};
 
 use cfg::build_cfg;
 pub(crate) use cfg::collect_reads;
@@ -463,5 +465,59 @@ mod tests {
             p1.drops_after.keys().collect::<Vec<_>>(),
             p2.drops_after.keys().collect::<Vec<_>>()
         );
+    }
+
+    fn int_let(id: u32) -> IrStmt {
+        IrStmt::Let {
+            local_id: LocalId(id),
+            name: format!("l{id}"),
+            ty: Type::Int,
+            value: IrExpr { kind: IrExprKind::Literal(corvid_ir::IrLiteral::Int(1)), ty: Type::Int, span: span() },
+            span: span(),
+        }
+    }
+
+    /// `if flag: n = 1` then `return n`: one path reaches the read with
+    /// nothing written. Cranelift would read zero there, so native code
+    /// refuses the agent and names the local.
+    fn read_after_if(else_writes: bool) -> IrAgent {
+        let block = |stmts| IrBlock { stmts, span: span() };
+        make_agent(
+            vec![(0, Type::Bool)],
+            vec![
+                IrStmt::If {
+                    cond: local_expr(0, Type::Bool),
+                    then_block: block(vec![int_let(1)]),
+                    else_block: else_writes.then(|| block(vec![int_let(1)])),
+                    span: span(),
+                },
+                IrStmt::Return { value: Some(local_expr(1, Type::Int)), span: span(), status: None },
+            ],
+            Type::Int,
+        )
+    }
+
+    #[test]
+    fn a_read_one_branch_leaves_unwritten_is_found() {
+        let read = unwritten_read(&read_after_if(false)).expect("the read is found");
+        assert_eq!(read.local_id, LocalId(1));
+        assert_eq!(read.name, "l1");
+    }
+
+    #[test]
+    fn a_read_every_branch_writes_first_is_not_found() {
+        assert_eq!(unwritten_read(&read_after_if(true)), None);
+    }
+
+    /// Parameters are written before the body, so reading one is never
+    /// an unwritten read, whatever its type.
+    #[test]
+    fn a_parameter_read_is_not_found() {
+        let agent = make_agent(
+            vec![(0, Type::Int)],
+            vec![IrStmt::Return { value: Some(local_expr(0, Type::Int)), span: span(), status: None }],
+            Type::Int,
+        );
+        assert_eq!(unwritten_read(&agent), None);
     }
 }

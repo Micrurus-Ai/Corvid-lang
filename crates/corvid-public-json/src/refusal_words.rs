@@ -71,6 +71,12 @@ pub enum Kind {
     Amount,
     /// A `Decimal`, sent as a JSON number where its text is read.
     AmountAsText,
+    /// A `Decimal` in a place held to a rule that the usual example
+    /// (`12.50`) breaks: `such_as` is an amount the rule accepts
+    /// ([`amount_such_as`]), or `None` when none can be shown, and
+    /// `as_text` says the value was sent as a JSON number
+    /// ([`Kind::AmountAsText`]). Made by [`Why::in_a_place_held_to`].
+    AmountHeldTo { such_as: Option<String>, as_text: bool },
     Duration,
     Instant,
     TimeZone,
@@ -137,6 +143,28 @@ impl Why {
         })
     }
 
+    /// This refusal, of a value sent for a place held to `rule`: a
+    /// record's field, an action's parameter. Text that is no amount is
+    /// told to write one "such as" an amount, and that example must be
+    /// one the place accepts: a field held to `at_most_places(1)` is
+    /// never shown `12.50` ([`amount_such_as`]). Any other refusal, and
+    /// one in a place with no rule, is itself.
+    ///
+    /// Whoever reads a value for a place and holds its rule calls this:
+    /// the JSON decoder, each server's reader of a form, and the form
+    /// that says the sentence before anything is sent.
+    pub fn in_a_place_held_to(self, rule: Option<&Refinement>) -> Self {
+        let as_text = match &self {
+            Why::NotA(Kind::Amount) => false,
+            Why::NotA(Kind::AmountAsText) => true,
+            _ => return self,
+        };
+        match amount_such_as(rule) {
+            Some(usual) if usual == USUAL_AMOUNT => self,
+            such_as => Why::NotA(Kind::AmountHeldTo { such_as, as_text }),
+        }
+    }
+
     /// What a person is told about a value a built-in rule refuses,
     /// without a full stop: the author's words, or else the rule's plain
     /// sentence, as [`corvid_ast::Refinement::told`] says it. `None` for
@@ -146,6 +174,26 @@ impl Why {
             Why::Rule { words: Some(words), .. } => Some(words.clone()),
             Why::Rule { allowed, measured, words: None } => Some(corvid_ast::rule_sentence(allowed, *measured)),
             _ => None,
+        }
+    }
+
+    /// What was expected of request text refused for this reason, in the
+    /// words the JSON decoder's `expected` has for the same refusal, so a
+    /// caller reads one `expected` however the value arrived. `held` is
+    /// what the place holds, as its reader names it: the type.
+    ///
+    /// A built-in rule expects what it allows (`a number between 1 and
+    /// 6`, the decoder's words by construction: both are
+    /// [`Refinement::in_words`]); a choice expects one of its options
+    /// ([`one_of`], which the decoder calls too); anything else expects
+    /// the type. `None` for a rule of the program's own, which says no
+    /// `expected` in JSON either.
+    pub fn expected_of_text(&self, held: &str) -> Option<String> {
+        match self {
+            Why::OwnRule { .. } => None,
+            Why::Rule { allowed, .. } => Some(allowed.clone()),
+            Why::NotA(Kind::Choice(names) | Kind::ChoiceWithData(names)) => Some(one_of(names)),
+            Why::Missing | Why::NotA(_) | Why::NotAField | Why::GivenMoreThanOnce | Why::NotAccepted => Some(held.to_string()),
         }
     }
 
@@ -164,6 +212,71 @@ impl Why {
             Why::GivenMoreThanOnce => "Give one value here.".to_string(),
         }
     }
+}
+
+/// A choice's options as a refusal's `expected` names them: `one of
+/// Small, Large`. The one copy: the decoder says it of a JSON value, and
+/// [`Why::expected_of_text`] of a form's or a query's text.
+pub fn one_of<S: AsRef<str>>(names: impl IntoIterator<Item = S>) -> String {
+    let names: Vec<String> = names.into_iter().map(|name| name.as_ref().to_string()).collect();
+    format!("one of {}", names.join(", "))
+}
+
+/// The amount a refusal shows where no rule says otherwise.
+const USUAL_AMOUNT: &str = "12.50";
+
+/// The sentence for text that is no amount: with `such_as`, an amount the
+/// place accepts, or with none, how an amount is written. `as_text` is
+/// for a JSON number sent where an amount's text is read.
+fn write_an_amount(such_as: Option<&str>, as_text: bool) -> String {
+    match (such_as, as_text) {
+        (Some(amount), false) => format!("Write an amount such as {amount}."),
+        (Some(amount), true) => format!("Write an amount as text, such as \"{amount}\"."),
+        (None, false) => "Write an amount in digits, with a point before any decimals.".to_string(),
+        (None, true) => "Write an amount as text, in digits, with a point before any decimals.".to_string(),
+    }
+}
+
+/// An amount to show a person as an example of what a `Decimal` place
+/// held to `rule` accepts: one the rule itself admits
+/// ([`Refinement::admits_decimal`], the check a sent value is held to), so
+/// a sentence never shows an amount that would be refused in turn.
+///
+/// With no rule it is `12.50`. Under a rule, the first of these the rule
+/// admits: `12.50`, `1.50` and `0.50`, each written with no more places
+/// than the rule allows (`12.5`, or `12`); then the range's own bounds,
+/// as written and then brought to the places allowed. `None` when none of
+/// them is admitted, and for a rule of the program's own, which has to be
+/// run to know what it accepts: the sentence then shows no example.
+pub fn amount_such_as(rule: Option<&Refinement>) -> Option<String> {
+    use corvid_decimal::{Decimal, RoundingMode};
+    let Some(rule) = rule else {
+        return Some(USUAL_AMOUNT.to_string());
+    };
+    let rule = rule.on_a_decimal();
+    if rule.calc().is_some() {
+        return None;
+    }
+    let places = rule.decimal_places();
+    // `amount` with no more places than the rule allows, rounded by `mode`.
+    let within_places = |amount: Decimal, mode: RoundingMode| match places {
+        Some(places) if amount.scale() > places => amount.round(i64::from(places), mode).ok(),
+        _ => Some(amount),
+    };
+    let usual = [USUAL_AMOUNT, "1.50", "0.50"]
+        .into_iter()
+        .filter_map(|text| Decimal::parse(text).ok())
+        .filter_map(|amount| within_places(amount, RoundingMode::TowardZero))
+        // `0.50` cut to no places is `0`, which is no example of an amount.
+        .filter(|amount| !amount.is_zero());
+    let bounds = rule.decimal_bounds().into_iter().flat_map(|(min, max)| {
+        // A bound of zero says less than the other bound does.
+        let (first, second) = if min.is_zero() { (max, min) } else { (min, max) };
+        [Some(first), Some(second), within_places(min, RoundingMode::Ceiling), within_places(max, RoundingMode::Floor)]
+            .into_iter()
+            .flatten()
+    });
+    usual.chain(bounds).find(|amount| rule.admits_decimal(amount)).map(|amount| amount.to_string())
 }
 
 impl Kind {
@@ -222,8 +335,9 @@ impl Kind {
             Kind::NumberNotNearZero => "Write 0, or a number no nearer to zero than 5e-324.".to_string(),
             Kind::Text => "Write text.".to_string(),
             Kind::TrueOrFalse => "Write true or false.".to_string(),
-            Kind::Amount => "Write an amount such as 12.50.".to_string(),
-            Kind::AmountAsText => "Write an amount as text, such as \"12.50\".".to_string(),
+            Kind::Amount => write_an_amount(Some(USUAL_AMOUNT), false),
+            Kind::AmountAsText => write_an_amount(Some(USUAL_AMOUNT), true),
+            Kind::AmountHeldTo { such_as, as_text } => write_an_amount(such_as.as_deref(), *as_text),
             Kind::Duration => "Write a length of time such as PT1H30M.".to_string(),
             Kind::Instant => "Write a date and time such as 2026-07-11T08:30:00Z.".to_string(),
             Kind::TimeZone => "Write a time zone such as Europe/Berlin.".to_string(),
@@ -276,6 +390,88 @@ mod tests {
         assert_eq!(crate::number_text::float("5e-324"), crate::number_text::FloatText::Holds(f64::from_bits(1)));
     }
 
+    fn amount(text: &str) -> corvid_decimal::Decimal {
+        corvid_decimal::Decimal::parse(text).unwrap()
+    }
+
+    fn places(places: u8, range: Option<(&str, &str)>) -> Refinement {
+        let range = range.map(|(min, max)| corvid_ast::DecimalRange { min: amount(min), max: amount(max) });
+        Refinement::AtMostPlaces { places, range, message: None }
+    }
+
+    fn amounts(min: &str, max: &str) -> Refinement {
+        Refinement::DecimalBetween { min: amount(min), max: amount(max), message: None }
+    }
+
+    /// Readiness item 867: a field held to `at_most_places(1)` was told
+    /// "Write an amount such as 12.50.", an amount it refuses. The amount
+    /// a sentence shows is one the place's own rule accepts.
+    #[test]
+    fn the_amount_a_sentence_shows_is_one_the_places_rule_accepts() {
+        let told = |rule: &Refinement| Why::NotA(Kind::Amount).in_a_place_held_to(Some(rule)).message();
+        for (rule, sentence) in [
+            (places(1, None), "Write an amount such as 12.5."),
+            (places(0, None), "Write an amount such as 12."),
+            (places(2, None), "Write an amount such as 12.50."),
+            (places(3, None), "Write an amount such as 12.50."),
+            (amounts("100", "200"), "Write an amount such as 100."),
+            (amounts("0.01", "100000"), "Write an amount such as 12.50."),
+            (amounts("0", "5"), "Write an amount such as 1.50."),
+            (amounts("0", "1"), "Write an amount such as 0.50."),
+            (amounts("0", "0.25"), "Write an amount such as 0.25."),
+            (amounts("-5", "-1"), "Write an amount such as -5."),
+            // A range written with whole bounds on a `Decimal`.
+            (Refinement::Between { min: 100, max: 200, message: None }, "Write an amount such as 100."),
+            (places(1, Some(("0.01", "100000"))), "Write an amount such as 12.5."),
+            (places(0, Some(("0", "1"))), "Write an amount such as 1."),
+            // A bound with more places than are allowed is brought to them.
+            (places(1, Some(("0.25", "0.49"))), "Write an amount such as 0.3."),
+            // The author's words are for a value the rule refuses; text
+            // that is no amount is still told how to write one.
+            (Refinement::AtMostPlaces { places: 1, range: None, message: Some("One place".into()) }, "Write an amount such as 12.5."),
+        ] {
+            assert_eq!(told(&rule), sentence, "{}", rule.describe());
+        }
+        // No amount fits both the range and the places, and a rule of the
+        // program's own cannot be asked here: no amount is shown.
+        let own = Refinement::Calc(corvid_ast::CalcRule { name: "to_the_cent".into(), span: corvid_ast::Span::new(0, 0), message: None, def_id: None, refuses_empty_text: false });
+        for rule in [places(1, Some(("0.01", "0.02"))), own] {
+            assert_eq!(told(&rule), "Write an amount in digits, with a point before any decimals.", "{}", rule.describe());
+            assert_eq!(
+                Why::NotA(Kind::AmountAsText).in_a_place_held_to(Some(&rule)).message(),
+                "Write an amount as text, in digits, with a point before any decimals."
+            );
+        }
+        // A JSON number sent where an amount's text is read.
+        assert_eq!(Why::NotA(Kind::AmountAsText).in_a_place_held_to(Some(&places(1, None))).message(), "Write an amount as text, such as \"12.5\".");
+        // No rule, or a rule the usual amount passes, changes nothing; nor
+        // is any other refusal changed.
+        assert_eq!(Why::NotA(Kind::Amount).in_a_place_held_to(None), Why::NotA(Kind::Amount));
+        assert_eq!(Why::NotA(Kind::Amount).in_a_place_held_to(Some(&places(2, None))), Why::NotA(Kind::Amount));
+        assert_eq!(Why::Missing.in_a_place_held_to(Some(&places(1, None))), Why::Missing);
+        assert_eq!(Why::NotA(Kind::WholeNumber).in_a_place_held_to(Some(&places(1, None))), Why::NotA(Kind::WholeNumber));
+    }
+
+    /// Every amount [`amount_such_as`] gives is admitted by the rule it
+    /// was asked for, over every pairing of places and range tried.
+    #[test]
+    fn an_amount_shown_is_always_admitted_by_its_rule() {
+        let ranges = [None, Some(("0", "0")), Some(("0", "1")), Some(("0.005", "0.006")), Some(("-3.5", "-0.25")), Some(("100", "200")), Some(("12.50", "12.50")), Some(("0.01", "100000"))];
+        for places_allowed in [0, 1, 2, 3, 28] {
+            for range in ranges {
+                let rule = places(places_allowed, range);
+                if let Some(shown) = amount_such_as(Some(&rule)) {
+                    assert!(rule.admits_decimal(&amount(&shown)), "{}: {shown}", rule.describe());
+                }
+            }
+        }
+        for (min, max) in ranges.into_iter().flatten() {
+            let rule = amounts(min, max);
+            let shown = amount_such_as(Some(&rule)).expect("a range holds its own bounds");
+            assert!(rule.admits_decimal(&amount(&shown)), "{}: {shown}", rule.describe());
+        }
+    }
+
     /// No sentence carries a mark for code, and each is a whole sentence.
     #[test]
     fn every_sentence_stands_on_its_own_with_no_code_marks() {
@@ -291,6 +487,10 @@ mod tests {
             Kind::TrueOrFalse,
             Kind::Amount,
             Kind::AmountAsText,
+            Kind::AmountHeldTo { such_as: Some("12.5".into()), as_text: false },
+            Kind::AmountHeldTo { such_as: Some("12.5".into()), as_text: true },
+            Kind::AmountHeldTo { such_as: None, as_text: false },
+            Kind::AmountHeldTo { such_as: None, as_text: true },
             Kind::Duration,
             Kind::Instant,
             Kind::TimeZone,
