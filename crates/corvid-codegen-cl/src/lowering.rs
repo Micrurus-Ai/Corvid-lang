@@ -66,8 +66,8 @@ pub(crate) mod job_runner;
 mod route_main;
 mod streaming;
 pub(crate) use public_json::{native_edge_answer_type, native_edge_input_type};
-pub use public_json::{native_declared_call_types, native_json_encodable_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
-use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode};
+pub use public_json::{native_declared_call_types, native_json_encodable_type, native_to_json_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
+use public_json::{lower_json_decode, lower_json_decode_or_trap, lower_json_encode, lower_to_json};
 
 pub(crate) fn lower_file(
     ir: &IrFile,
