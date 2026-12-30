@@ -813,6 +813,15 @@ impl<'ir> Interpreter<'ir> {
         }
     }
 
+    /// A `match` arm is done, or its guard failed: the names its pattern
+    /// bound end with it.
+    fn end_arm_names(&mut self, names: &[corvid_resolve::LocalId]) {
+        for name in names {
+            self.env.unbind(*name);
+            self.local_names.remove(name);
+        }
+    }
+
     fn env_snapshot(&self) -> step::EnvSnapshot {
         step::snapshot_env(&self.env, &self.local_names)
     }
@@ -1435,12 +1444,13 @@ impl<'ir> Interpreter<'ir> {
                 Ok(ExprFlow::Value(eval_unop(*op, v, expr.span, true)?))
             },
 
-            // `match` (45i): evaluate the scrutinee once, then try
-            // each arm in order. Pattern bindings write into the flat
-            // function scope (Python-style); a failed guard leaves
-            // its bindings set, matching the flat-scope model. The
-            // checker's exhaustiveness pass makes the no-arm trap
-            // unreachable except through guards.
+            // `match`: evaluate the scrutinee once, then try each arm in
+            // order. The names a pattern binds are its arm's own (the
+            // resolver gives each arm locals nothing else reads), so they
+            // are bound for the guard and the result and gone after:
+            // a later lambda does not capture them, and the values they
+            // held are not kept alive. The checker's exhaustiveness pass
+            // makes the no-arm trap unreachable except through guards.
             IrExprKind::Match { scrutinee, arms } => {
                 let value = match self.eval_expr(scrutinee).await?.into_value() {
                     Ok(v) => v,
@@ -1451,6 +1461,7 @@ impl<'ir> Interpreter<'ir> {
                     if !pattern_matches(&arm.pattern, &value, &mut bindings) {
                         continue;
                     }
+                    let arm_names: Vec<corvid_resolve::LocalId> = bindings.iter().map(|(local_id, ..)| *local_id).collect();
                     for (local_id, name, v) in bindings {
                         self.env.bind(local_id, v);
                         self.local_names.insert(local_id, name);
@@ -1462,7 +1473,10 @@ impl<'ir> Interpreter<'ir> {
                         };
                         match g {
                             Value::Bool(true) => {}
-                            Value::Bool(false) => continue,
+                            Value::Bool(false) => {
+                                self.end_arm_names(&arm_names);
+                                continue;
+                            }
                             other => {
                                 return Err(InterpError::new(
                                     InterpErrorKind::TypeMismatch {
@@ -1474,7 +1488,9 @@ impl<'ir> Interpreter<'ir> {
                             }
                         }
                     }
-                    return self.eval_expr(&arm.body).await;
+                    let result = self.eval_expr(&arm.body).await;
+                    self.end_arm_names(&arm_names);
+                    return result;
                 }
                 Err(InterpError::new(
                     InterpErrorKind::DispatchFailed(

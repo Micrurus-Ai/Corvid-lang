@@ -6,6 +6,8 @@
 //! Pass 2: walk the AST and record a `Binding` for every identifier use.
 //! Undefined names are reported; resolution continues.
 
+mod arm_names;
+
 use crate::errors::{ResolveError, ResolveErrorKind};
 use crate::scope::{Binding, DefId, DeclKind, LocalId, LocalScope, SymbolTable};
 use corvid_ast::{
@@ -243,6 +245,14 @@ struct Resolver {
     /// request, each with what it is. Empty outside a route's body.
     route_values: Vec<(&'static str, String)>,
     aliases_declared_nowhere: Vec<(String, Span)>,
+    /// Whether the pattern being resolved is a `match` arm's, whose names
+    /// are the arm's own (`arm_names.rs`), and not a destructuring
+    /// statement's, whose names are the body's.
+    in_arm_pattern: bool,
+    /// The names the arm pattern being resolved has bound so far.
+    arm_pattern_names: Vec<(String, Span)>,
+    /// The names of arms that have ended, for a read that comes too late.
+    ended_arm_names: Vec<arm_names::EndedArmName>,
 }
 
 impl Resolver {
@@ -262,6 +272,9 @@ impl Resolver {
             in_route: false,
             route_values: Vec::new(),
             aliases_declared_nowhere: Vec::new(),
+            in_arm_pattern: false,
+            arm_pattern_names: Vec::new(),
+            ended_arm_names: Vec::new(),
         }
     }
 
@@ -1204,8 +1217,10 @@ impl Resolver {
     /// The subtle case is `Pattern::Name`: a bare name that resolves
     /// to a sum-type VARIANT (or the builtin `None`) is a variant
     /// pattern — record the decl binding so the checker/lowerer see
-    /// it. Any other bare name BINDS the scrutinee: allocate a local
-    /// (reusing an existing same-name local, Python-style).
+    /// it. Any other bare name BINDS the scrutinee: in a `match` arm as a
+    /// new local of the arm (`arm_names.rs`), in a destructuring statement
+    /// as a name of the body (reusing an existing same-name local, as
+    /// `name = ...` does).
     fn resolve_pattern(&mut self, pattern: &corvid_ast::Pattern) {
         use corvid_ast::Pattern;
         match pattern {
@@ -1304,6 +1319,9 @@ impl Resolver {
     }
 
     fn bind_pattern_local(&mut self, name: &Ident) {
+        if self.in_arm_pattern {
+            return self.bind_arm_pattern_name(name);
+        }
         let id = match self.scopes.last().and_then(|s| s.lookup(&name.name)) {
             Some(existing) => existing,
             None => {
@@ -1389,18 +1407,14 @@ impl Resolver {
                     self.resolve_expr(v);
                 }
             }
-            // `match` (45i): resolve the scrutinee, then each arm's
-            // pattern (introducing bindings), guard, and body.
+            // `match`: the scrutinee, then each arm in a scope of its own
+            // (`arm_names.rs`).
             Expr::Match {
                 scrutinee, arms, ..
             } => {
                 self.resolve_expr(scrutinee);
                 for arm in arms {
-                    self.resolve_pattern(&arm.pattern);
-                    if let Some(g) = &arm.guard {
-                        self.resolve_expr(g);
-                    }
-                    self.resolve_expr(&arm.body);
+                    self.resolve_match_arm(arm);
                 }
             }
             Expr::StructLiteral {
@@ -1697,6 +1711,10 @@ impl Resolver {
         // `actor` is a name Corvid gives a route that `requires` a
         // signed-in person. Used anywhere else it is not a misspelling,
         // and the message says where the person is.
+        if let Some(error) = self.read_outside_its_arm(id) {
+            self.errors.push(error);
+            return;
+        }
         let kind = if id.name == "actor" {
             ResolveErrorKind::NoSignedInPerson { in_route: self.in_route }
         } else {
@@ -1713,6 +1731,7 @@ impl Resolver {
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
+        self.forget_arm_names_of_ended_scopes();
     }
 
     fn current_scope_mut(&mut self) -> &mut LocalScope {

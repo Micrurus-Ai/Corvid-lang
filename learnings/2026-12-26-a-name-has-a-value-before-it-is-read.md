@@ -1,5 +1,7 @@
 # A name has a value before it is read
 
+**Changed on 2026-12-28.** What this entry says about a name a `match` pattern binds is no longer so: such a name belongs to its arm and is not read after the `match`. See [a pattern's name belongs to its arm](2026-12-28-a-patterns-name-belongs-to-its-arm.md). The rest stands.
+
 A name lives for the whole body, so `x = 7` inside an `if` binds the same `x` a later line reads. A read is accepted only where every path that reaches it gave the name a value. Otherwise it is refused with `E0275`, which names the variable, points at the read and says which path leaves it empty:
 
 ```corvid
