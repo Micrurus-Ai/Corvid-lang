@@ -264,3 +264,66 @@ fn retries_sent_at_once_to_a_built_server_run_the_action_once() {
         }
     }
 }
+
+/// A built server keeps an answer when the store is busy for longer than
+/// one wait. Keeping runs once the action has run, so giving up would
+/// leave the key held as running and let the action run again once it
+/// counts as unfinished: opening the store shares the patience saving the
+/// answer has, as `corvid serve`'s saving does. The keeping run is started
+/// as the server starts it, while another writer holds the store for more
+/// than one wait.
+#[test]
+fn a_built_server_keeps_an_answer_past_a_busy_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+    let data = dir.path().join("state");
+    let (ana, _) = people(&data);
+    let server = built(dir.path(), &data);
+    // A first call makes the store; its row is then marked as running.
+    assert_eq!(call(server.1, "move_card", json!({"card": 5, "to": "Done"}), &keyed(&ana, "kept-late")).status, 200);
+    drop(server);
+    let store = data.join("answered_calls.sqlite");
+    rusqlite::Connection::open(&store)
+        .unwrap()
+        .execute_batch("update answered_calls set status = null, headers = null, body = null where key = 'kept-late'")
+        .unwrap();
+    let (actor, action): (String, String) = rusqlite::Connection::open(&store)
+        .unwrap()
+        .query_row("select actor_id, action from answered_calls where key = 'kept-late'", [], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap();
+
+    // Another writer holds the store for longer than one wait.
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let holder = {
+        let store = store.clone();
+        std::thread::spawn(move || {
+            let other = rusqlite::Connection::open(&store).unwrap();
+            other.execute_batch("begin immediate").unwrap();
+            held_tx.send(()).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(6500));
+            other.execute_batch("commit").unwrap();
+        })
+    };
+    held_rx.recv().unwrap();
+    let runner = dir.path().join("target").join("bin").join(if cfg!(windows) { "main-routes.exe" } else { "main-routes" });
+    let given = json!({ "call": { "actor": actor, "action": action, "key": "kept-late" }, "status": 200, "headers": [], "body": "Im1vdmVkIg" });
+    let mut keeping = settings(&mut Command::new(&runner), &data)
+        .env("CORVID_KEEP_ANSWER", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .expect("the runner starts");
+    {
+        use std::io::Write;
+        keeping.stdin.take().unwrap().write_all(given.to_string().as_bytes()).unwrap();
+    }
+    let out = keeping.wait_with_output().unwrap();
+    holder.join().unwrap();
+    assert!(out.status.success(), "the answer is kept once the store is free: {}", String::from_utf8_lossy(&out.stderr));
+    let status: Option<i64> = rusqlite::Connection::open(&store)
+        .unwrap()
+        .query_row("select status from answered_calls where key = 'kept-late'", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(status, Some(200), "the answer is kept");
+}
