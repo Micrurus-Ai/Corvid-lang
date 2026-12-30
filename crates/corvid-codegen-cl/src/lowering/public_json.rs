@@ -35,6 +35,15 @@ pub fn native_json_encodable_type(target: &Type, types: &[corvid_ir::IrType]) ->
     Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: false, json_values: false }.check(target, &mut HashSet::new())
 }
 
+/// Whether native code can run `value.to_json()` on `target`: what
+/// [`native_json_encodable_type`] writes, and a `JsonValue`, alone or
+/// inside a record, a list or an option, written as the JSON it holds,
+/// as the interpreter writes one (`corvid-vm`'s `value_to_json`).
+pub fn native_to_json_type(target: &Type, types: &[corvid_ir::IrType]) -> bool {
+    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
+    Decodable { types: &by_id, secrets: false, grounded: true, embeddings: false, handles: false, json_values: true }.check(target, &mut HashSet::new())
+}
+
 /// Whether a prompt's answer of type `target` can be read by native code:
 /// what [`native_public_json_type`] decodes, and a `JsonValue`, whose form
 /// is the JSON itself, as the interpreter reads a model's answer into one.
@@ -88,7 +97,7 @@ pub fn native_printed_result_type(target: &Type, types: &[corvid_ir::IrType]) ->
 /// (`tables::row_bridge`).
 pub fn native_table_row_form(target: &Type, types: &[corvid_ir::IrType]) -> bool {
     let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|ty| (ty.id, ty)).collect();
-    Decodable { types: &by_id, secrets: true, grounded: false, embeddings: true, handles: false, json_values: false }.check(target, &mut HashSet::new())
+    Decodable { types: &by_id, secrets: true, grounded: false, embeddings: true, handles: false, json_values: true }.check(target, &mut HashSet::new())
 }
 
 /// Whether `target` has a native JSON form once `Secret` positions are
@@ -343,6 +352,31 @@ pub(super) fn lower_json_decode_or_trap(
 }
 
 /// Lower `value.to_json()`; `value` is the receiver, lowered as a slot.
+/// A `JsonValue` in it is written as the JSON it holds
+/// ([`native_to_json_type`]).
+pub(super) fn lower_to_json(
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    runtime: &RuntimeFuncs,
+    receiver_ty: &Type,
+    value: ClValue,
+    span: Span,
+) -> Result<ClValue, CodegenError> {
+    let types: Vec<corvid_ir::IrType> = runtime.ir_types.values().cloned().collect();
+    if !native_to_json_type(receiver_ty, &types) {
+        return Err(CodegenError::not_supported(
+            format!(
+                "encoding `{}` as JSON - a type in it has no native form; use the interpreter tier (`corvid run --target interpreter`)",
+                runtime.type_name(&receiver_ty)
+            ),
+            span,
+        ));
+    }
+    lower_encode_by_plan(builder, module, runtime, receiver_ty, value, span)
+}
+
+/// Encode `value` of type `receiver_ty` as its public JSON, refusing a
+/// type with no native form ([`native_json_encodable_type`]).
 pub(super) fn lower_json_encode(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,

@@ -67,7 +67,7 @@ pub use time_methods::is_native_time_method;
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_list_slice, native_list_sort, native_local_compound, native_record_assignment};
 
-pub use lowering::{native_form_call, native_declared_call_types, native_json_encodable_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
+pub use lowering::{native_form_call, native_declared_call_types, native_json_encodable_type, native_to_json_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod conflict_record;
 mod ranked_record;

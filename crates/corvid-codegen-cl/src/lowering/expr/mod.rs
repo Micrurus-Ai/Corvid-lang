@@ -1242,14 +1242,14 @@ pub(super) fn lower_expr(
                 let (value, borrowed) = lower_container_maybe_borrowed(
                     builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime,
                 )?;
-                let text = lower_json_encode(builder, module, runtime, &receiver.ty, value, expr.span)?;
+                let text = lower_to_json(builder, module, runtime, &receiver.ty, value, expr.span)?;
                 if !borrowed {
                     emit_release(builder, module, runtime, value);
                 }
                 Ok(text)
             } else {
                 let value = lower_expr(builder, receiver, current_return_ty, env, func_ids_by_def, module, runtime)?;
-                lower_json_encode(builder, module, runtime, &receiver.ty, value, expr.span)
+                lower_to_json(builder, module, runtime, &receiver.ty, value, expr.span)
             }
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::RuleCheck, receiver, args } => rule_check::lower_rule_check(
