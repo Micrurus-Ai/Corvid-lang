@@ -215,6 +215,7 @@ pub(super) fn render_axum_server_source(
     // Python starts no host.
     let python_host_module = super::python_host_render::render_module();
     let server_start_module = super::server_start_render::render_module();
+    let start_progress_module = include_str!("start_progress_template.rs");
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
     // What a server that calls Python says before preparing it.
@@ -879,22 +880,29 @@ fn main() {{
             std::process::exit(1);
         }}
     }}
+    // A slow start says which step it is on (`start_progress`).
+    start_progress::begin("checking that its handlers are the ones it was built with");
     // The handlers are checked before anything starts one: a missing file
     // is named, and one another build replaced is never run.
     if let Err(error) = check_handlers() {{
+        start_progress::done();
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
+    start_progress::step("settling what it keeps");
     // A refusal at start is said in plain words, never as a debug value.
     // What is kept is settled before any thread starts, so every runner
     // inherits it.
     if let Err(error) = keep_state() {{
+        start_progress::done();
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
     // This server's start, held by this process, so every runner inherits
     // its ID and a call cut off is recorded as stopped (`server_start`).
+    start_progress::step("ending the calls of servers that stopped");
     if let Err(error) = server_start::begin() {{
+        start_progress::done();
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
@@ -905,11 +913,15 @@ fn main() {{
     if CHECKS_PYTHON {{
         say!("{{}}", {preparing_python});
     }}
+    start_progress::step("checking Python");
     if let Err(error) = check_python() {{
+        start_progress::done();
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
+    start_progress::step("starting the runner that holds Python");
     if let Err(error) = python_host::start() {{
+        start_progress::done();
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
@@ -920,6 +932,7 @@ fn main() {{
     server_start::end();
     remove_kept_nothing();
     if let Err(error) = served {{
+        start_progress::done();
         say!("corvid: {{error}}");
         std::process::exit(1);
     }}
@@ -1076,6 +1089,7 @@ fn print_start_lines() {{
 }}
 
 async fn serve() -> std::io::Result<()> {{
+    start_progress::step("checking its settings and tables");
     validate_runtime_config()?;
     // A setting still read for now, which a declaration in the program
     // replaces, is named once as the server starts.
@@ -1089,6 +1103,7 @@ async fn serve() -> std::io::Result<()> {{
     check_held_uploads()?;
     check_kept_uploads()?;
     price_contract()?;{live_start}
+    start_progress::step("opening its port");
     // A port already taken names the address, in `corvid serve`'s words.
     let address = listen_address();
     let listener = TcpListener::bind(&address)
@@ -1129,6 +1144,7 @@ async fn serve() -> std::io::Result<()> {{
     // Listened for before the server says it is listening, so a stop sent
     // the moment it is ready is heard.
     let stop_signals = stop_signals();
+    start_progress::done();
     println!("listening: http://{{addr}}");
     print_start_lines();
     for line in START_ROUTE_LINES {{
@@ -2947,6 +2963,7 @@ fn check_python() -> std::io::Result<()> {{
         pass_on(&String::from_utf8_lossy(&out.stderr));
         return Ok(());
     }}
+    start_progress::done();
     say!("{{}}", String::from_utf8_lossy(&out.stderr).trim_end());
     std::process::exit(1);
 }}
@@ -4102,7 +4119,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-{live_module}{runs_module}{python_host_module}{server_start_module}"#
+{live_module}{runs_module}{python_host_module}{server_start_module}{start_progress_module}"#
     )
 }
 
