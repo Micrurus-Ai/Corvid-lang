@@ -34,6 +34,20 @@ impl TraceDirectory {
         Ok(Self { dir, keep })
     }
 
+    /// The directory `location` names when it is there already, for a run
+    /// that records nothing in it: a program told to record nowhere, or in
+    /// a file of the operator's, still keeps its word on the traces it
+    /// wrote before. `None`, and nothing made, when there is no directory
+    /// or its variable is not set. It must be as private as one to record
+    /// in, so files are never deleted from a directory that is someone
+    /// else's.
+    pub fn already_there(location: &corvid_ast::DatabaseLocation, keep: Duration) -> Result<Option<Self>, String> {
+        match crate::tables::resolve_location(location) {
+            Ok(dir) if std::fs::symlink_metadata(&dir).is_ok() => Self::open(location, keep).map(Some),
+            _ => Ok(None),
+        }
+    }
+
     /// The directory each run's trace is written in.
     pub fn dir(&self) -> &Path {
         &self.dir
@@ -319,6 +333,16 @@ pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, S
     }
 }
 
+/// Delete the traces past `keep:` from the directory a compiled program
+/// declares, for a run that records elsewhere or nowhere.
+pub fn clear_declared(declared: Option<&TracesDeclaration>) -> Result<(), String> {
+    let Some(TracesDeclaration::Record { location, keep_seconds, .. }) = declared else { return Ok(()) };
+    if let Some(directory) = TraceDirectory::already_there(location, Duration::from_secs(*keep_seconds))? {
+        directory.sweep_when_due();
+    }
+    Ok(())
+}
+
 /// How each run a compiled program records under its declared directory
 /// names the program: the way from that directory to its root file, as
 /// `corvid serve` and `corvid run` name it ([`source_for_trace`]). `None`
@@ -374,6 +398,29 @@ mod declaration_tests {
         let marker = dir.path().join(SWEEP_MARKER);
         std::fs::File::options().write(true).open(&marker).unwrap().set_modified(SystemTime::now() - SWEEP_EVERY).unwrap();
         assert_eq!(directory.sweep_when_due(), 1, "an hour later a run sweeps again");
+    }
+
+    /// Recording nothing does not keep old traces for ever, and does not
+    /// make a directory to look in.
+    #[test]
+    fn a_run_that_records_elsewhere_still_clears_what_is_past_keep() {
+        let dir = tempfile::tempdir().unwrap();
+        let traces = dir.path().join("traces");
+        let declared = |location| TracesDeclaration::Record { location, keep_seconds: 60, export: None, export_auth: None, source: None };
+        let there = declared(corvid_ast::DatabaseLocation::Path(traces.display().to_string()));
+        clear_declared(Some(&there)).unwrap();
+        assert!(!traces.exists(), "no directory is made to clear");
+
+        crate::private_dir::make(&traces, "traces").unwrap();
+        let (old, recent) = (traces.join("run-old.jsonl"), traces.join("run-recent.jsonl"));
+        std::fs::File::create(&old).unwrap().set_modified(SystemTime::now() - Duration::from_secs(3600)).unwrap();
+        std::fs::write(&recent, "").unwrap();
+        clear_declared(Some(&there)).unwrap();
+        assert!(!old.exists() && recent.exists(), "only the trace past `keep:` goes");
+
+        clear_declared(Some(&declared(corvid_ast::DatabaseLocation::Env("CORVID_TEST_UNSET_TRACE_DIR_KEEP".into())))).unwrap();
+        clear_declared(Some(&TracesDeclaration::Off)).unwrap();
+        clear_declared(None).unwrap();
     }
 
     #[test]
