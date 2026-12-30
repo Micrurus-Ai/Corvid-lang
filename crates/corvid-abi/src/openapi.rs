@@ -385,8 +385,9 @@ fn sample_input_refusals() -> Vec<Value> {
 
 /// A request's declared limit (`timeout:`): `x-corvid-timeout-seconds` on
 /// the operation, so a client can wait at least that long, and the `504`
-/// it is answered past it, with the `error` sentence both servers write
-/// (`corvid_runtime::request_limit::late_sentence`).
+/// it is answered past it, in the shape of every failure: `error` is
+/// `request_timeout` and `detail` the sentence both servers write
+/// (`corvid_runtime::request_limit`).
 fn add_time_limit(operation: &mut Map<String, Value>, responses: &mut Map<String, Value>, timeout_secs: Option<u64>) {
     let Some(seconds) = timeout_secs else { return };
     operation.insert("x-corvid-timeout-seconds".into(), json!(seconds));
@@ -394,8 +395,8 @@ fn add_time_limit(operation: &mut Map<String, Value>, responses: &mut Map<String
         "description": format!("The request did not finish within its {seconds}-second limit"),
         "content": { "application/json": { "schema": {
             "type": "object",
-            "required": ["error"],
-            "properties": { "error": { "type": "string" } }
+            "required": ["error", "detail"],
+            "properties": { "error": { "type": "string", "const": "request_timeout" }, "detail": { "type": "string" } }
         } } }
     }));
 }

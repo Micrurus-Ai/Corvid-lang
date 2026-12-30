@@ -66,7 +66,9 @@ fn each_route_and_action_publishes_the_limit_it_runs_under() {
     let stock = &openapi["paths"]["/stock"]["get"];
     assert_eq!(stock["x-corvid-timeout-seconds"], 30, "{stock}");
     assert_eq!(stock["responses"]["504"]["description"], "The request did not finish within its 30-second limit", "{stock}");
-    assert_eq!(stock["responses"]["504"]["content"]["application/json"]["schema"]["required"][0], "error", "{stock}");
+    let late = &stock["responses"]["504"]["content"]["application/json"]["schema"];
+    assert_eq!(late["required"], serde_json::json!(["error", "detail"]), "{stock}");
+    assert_eq!(late["properties"]["error"]["const"], "request_timeout", "{stock}");
     let summarize = &openapi["paths"]["/actions/summarize"]["post"];
     assert_eq!(summarize["x-corvid-timeout-seconds"], 120, "{summarize}");
     assert!(summarize["responses"].get("504").is_some(), "{summarize}");

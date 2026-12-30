@@ -29,9 +29,17 @@ pub fn late_sentence(seconds: u64) -> String {
     format!("this request did not finish within its {unit} limit")
 }
 
-/// The JSON body of a request past its limit: `{"error": "<sentence>"}`.
+/// The public code of a request past its limit, in the one shape every
+/// failure is answered in (`{"error": code, "detail": sentence}`). It is
+/// its own code, apart from `handler_timeout`, which names a `try ...
+/// timeout` that ran out and the limit an operator set before a server
+/// declared one.
+pub const LATE_CODE: &str = "request_timeout";
+
+/// The JSON body of a request past its limit:
+/// `{"error": "request_timeout", "detail": "<sentence>"}`.
 pub fn late_answer_body(seconds: u64) -> String {
-    serde_json::json!({ "error": late_sentence(seconds) }).to_string()
+    serde_json::json!({ "error": LATE_CODE, "detail": late_sentence(seconds) }).to_string()
 }
 
 /// The clock of one request's limit. It starts once the request is read
@@ -113,7 +121,7 @@ mod tests {
     fn a_late_request_is_told_its_limit_in_words() {
         assert_eq!(late_sentence(30), "this request did not finish within its 30-second limit");
         assert_eq!(late_sentence(1), "this request did not finish within its 1-second limit");
-        assert_eq!(late_answer_body(2), r#"{"error":"this request did not finish within its 2-second limit"}"#);
+        assert_eq!(late_answer_body(2), r#"{"detail":"this request did not finish within its 2-second limit","error":"request_timeout"}"#);
         assert_eq!(LATE_STATUS, 504);
     }
 

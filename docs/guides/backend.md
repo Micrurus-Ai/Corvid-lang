@@ -213,7 +213,7 @@ server shop:
   starts. A streamed answer is held to the limit for its first item, then
   for each wait between items.
 - A request past its limit is answered `504` with
-  `{"error": "this request did not finish within its 30-second limit"}`,
+  `{"error": "request_timeout", "detail": "this request did not finish within its 30-second limit"}`,
   and its run is recorded as failed with that sentence. The program is
   stopped between two steps: an open `atomic` block rolls back, and an
   effect already sent stays sent.

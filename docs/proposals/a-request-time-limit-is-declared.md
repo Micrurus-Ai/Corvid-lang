@@ -32,7 +32,7 @@ server shop:
 2. **`timeout:` as a route's or action's first line** replaces the server's for that one, as an operation's `timeout:` replaces its connector's.
 3. **`timeout: none`** says there is no limit, written where a reader sees it.
 4. **The values** are 1 to 3600 seconds, as for a connector, or `none`.
-5. **A request past its limit** is answered `504` with `{"error": "this request did not finish within its 30-second limit"}` on both servers. Its run is recorded as failed, with that sentence. The words come from one function in `corvid_runtime`, which both servers call.
+5. **A request past its limit** is answered `504` with `{"error": "request_timeout", "detail": "this request did not finish within its 30-second limit"}` on both servers, the one shape every failure is answered in. Its code is its own, apart from `handler_timeout`, which names a `try ... timeout` and the limit an operator set before a server declared one. (Settled while building slice 1: the first draft had the sentence as `error`, the only failure that would have had no code.) Its run is recorded as failed, with that sentence. The words come from one function in `corvid_runtime`, which both servers call.
 6. **What a stop leaves behind.** The limit is a hard stop. The program is stopped between two steps, wherever it is, and nothing in it runs afterwards: no `try ... timeout` around the call it was in, and no clean-up of its own. A program can rely on three things:
    - an `atomic` block still open rolls back, so its writes are all made or none are;
    - an effect already sent stays sent (a payment that left is not called back), as with any failure;

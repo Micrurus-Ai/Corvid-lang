@@ -6,7 +6,7 @@ This page is the record the next release's notes copy under "What is new". It is
 
 ### A request's time limit is declared in the program
 
-A server writes `timeout: 30s`, or `timeout: none` for no limit, and a route or an action may write its own as its first line. A request past its limit is answered `504` with `{"error": "this request did not finish within its 30-second limit"}` on both servers. The Application Contract and the OpenAPI description carry each limit.
+A server writes `timeout: 30s`, or `timeout: none` for no limit, and a route or an action may write its own as its first line. A request past its limit is answered `504` with `{"error": "request_timeout", "detail": "this request did not finish within its 30-second limit"}` on both servers. The Application Contract and the OpenAPI description carry each limit.
 
 ## What changes in a correct program
 
