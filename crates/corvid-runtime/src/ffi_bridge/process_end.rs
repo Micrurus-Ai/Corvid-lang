@@ -21,12 +21,31 @@
 //! once one thread ends the process, every other thread that would end
 //! it, or whose wait fails as the runtime goes, holds and lets that end
 //! finish ([`hold_if_ended_elsewhere`]), and says nothing while it holds.
+//! A held thread may hold something the shutdown needs, so the hold is
+//! bounded: past [`HOLD_BOUND`] the held thread ends the process at once,
+//! with the status the ending thread chose, and the exit never waits for
+//! ever on a thread it held.
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::{Duration, Instant};
 
 /// Set by the thread that ends the process.
 static ENDING: AtomicBool = AtomicBool::new(false);
+/// The status the thread that ends the process chose.
+static ENDING_STATUS: AtomicI32 = AtomicI32::new(1);
+
+/// How long a held thread lets the end take before it ends the process at
+/// once. The shutdown closes the trace and may send the run to a
+/// collector, which takes well under this; a shutdown still running after
+/// it is waiting on the held thread.
+const HOLD_BOUND: Duration = Duration::from_secs(10);
+
+extern "C" {
+    /// Ends the process at once, running nothing registered with `atexit`.
+    #[link_name = "_exit"]
+    fn c_library_exit_at_once(status: std::os::raw::c_int) -> !;
+}
 
 thread_local! {
     /// Whether this thread is the one ending the process.
@@ -54,8 +73,13 @@ pub(super) fn hold_if_ended_elsewhere() {
 }
 
 fn hold() -> ! {
+    let held = Instant::now();
     loop {
-        std::thread::park();
+        std::thread::park_timeout(Duration::from_millis(100));
+        if ENDING.load(Ordering::Acquire) && held.elapsed() >= HOLD_BOUND {
+            // SAFETY: `_exit` takes any status and does not return.
+            unsafe { c_library_exit_at_once(ENDING_STATUS.load(Ordering::Acquire)) }
+        }
     }
 }
 
@@ -80,6 +104,7 @@ pub fn end_process(status: i32) -> ! {
     if ENDING.swap(true, Ordering::AcqRel) && !ENDS_HERE.with(Cell::get) {
         hold()
     }
+    ENDING_STATUS.store(status, Ordering::Release);
     ENDS_HERE.with(|here| here.set(true));
     // A thread that panics as the runtime goes says nothing: the end's own
     // line says what happened.
