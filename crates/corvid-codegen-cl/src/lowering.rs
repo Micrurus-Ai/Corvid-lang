@@ -91,8 +91,16 @@ pub(crate) fn lower_file(
     // What the build was made for: a build for tests marks what it makes.
     built_for: crate::BuiltFor,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
+    // The tables a built program checks before it starts, as the JSON its
+    // start reads (`corvid_entry_check_tables`); none when it has none.
+    let start_tables = match entry {
+        crate::ObjectEntry::Agent(_, Some(start)) if !start.checked.is_empty() => Some(
+            serde_json::json!({ "checked_tables": start.checked, "declared_schemas": start.declared }).to_string(),
+        ),
+        _ => None,
+    };
     let entry_agent_name = match entry {
-        crate::ObjectEntry::Agent(name) => Some(name),
+        crate::ObjectEntry::Agent(name, _) => Some(name),
         crate::ObjectEntry::Library | crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_) => None,
     };
 
@@ -197,7 +205,7 @@ pub(crate) fn lower_file(
     // which only a library that dispatches its tools through the registry
     // has (below). Any other build refuses a table operation by name.
     runtime.tables_run_here = match entry {
-        crate::ObjectEntry::Agent(_) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(..) => !tools_via_registry,
+        crate::ObjectEntry::Agent(..) | crate::ObjectEntry::RouteRunner(_) | crate::ObjectEntry::JobRunner(..) => !tools_via_registry,
         crate::ObjectEntry::Library => tools_via_registry,
     };
     runtime.tables = tables;
@@ -475,8 +483,10 @@ pub(crate) fn lower_file(
             entry_agent,
             entry_func_id,
             &runtime,
-            uses_runtime || connector_specs.is_some(),
+            // Checking the tables reads the database, through the runtime.
+            uses_runtime || connector_specs.is_some() || start_tables.is_some(),
             connector_specs,
+            start_tables.as_deref(),
         )?;
     }
 

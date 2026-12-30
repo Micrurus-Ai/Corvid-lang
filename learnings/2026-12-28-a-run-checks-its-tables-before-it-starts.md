@@ -10,4 +10,4 @@ They stop for a missing table, a missing column, a column whose declared type ch
 
 The check covers every declared table, so a program that declares a table must be migrated before it runs, even when the run never uses the table. `corvid test` needs no migration, as before.
 
-Not yet: a program built with `corvid build` and started on its own does not make the check; it stops at its first operation on a missing table or column. See [the tables reference](../docs/reference/tables.md#what-is-checked-before-a-program-starts).
+A program built with `corvid build` makes the same check when it starts (see [the next entry](2026-12-30-a-built-program-checks-its-tables-before-it-starts.md)). See [the tables reference](../docs/reference/tables.md#what-is-checked-before-a-program-starts).
