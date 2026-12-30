@@ -64,7 +64,15 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 /// another module's, or names something that makes one.
 fn makes_names_while_it_runs(text: &str) -> bool {
     const MAKERS: &[&str] = &["__getattr__", "__dict__", "globals", "locals", "vars", "setattr", "exec", "eval", "modules"];
-    words(text).any(|word| MAKERS.contains(&word)) || text.lines().any(|line| line.trim_start().starts_with("from ") && line.contains('*'))
+    words(text).any(|word| MAKERS.contains(&word)) || takes_all_of_a_module(text)
+}
+
+/// Whether an `import` in `text` takes everything, `from shapes import *`,
+/// however Python lets it be laid out: with tabs, or with the star on a
+/// line of its own after a `\`. The word followed by a star in a comment
+/// counts too, and then the file is not judged.
+fn takes_all_of_a_module(text: &str) -> bool {
+    text.split("import").skip(1).any(|after| after.trim_start_matches(|c: char| c.is_whitespace() || c == '\\').starts_with('*'))
 }
 
 /// The functions `text` defines at its top level.
@@ -78,7 +86,7 @@ mod tests {
 
     #[test]
     fn a_file_that_makes_names_while_it_runs_is_not_judged() {
-        for made in ["from shapes import *", "globals()[name] = f", "def __getattr__(name):\n    return f", "setattr(module, name, f)"] {
+        for made in ["from shapes import *", "from shapes import \\\n    *", "from\tshapes\timport\t*", "from shapes import*", "globals()[name] = f", "def __getattr__(name):\n    return f", "setattr(module, name, f)"] {
             assert!(makes_names_while_it_runs(made), "{made}");
         }
         assert!(!makes_names_while_it_runs("from shapes import area\n\n\ndef twice(n):\n    return n * 2\n"));
