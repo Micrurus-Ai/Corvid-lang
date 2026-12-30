@@ -5,6 +5,7 @@ import "std:ui" as ui
 traces: none
 
 server workspace:
+    timeout: 30s
     page language: "en"
     route GET "/" -> html:
         sketch = ui.assistant_drag(Sketch(), "add_stroke", "Draw a line between two canvas points.")

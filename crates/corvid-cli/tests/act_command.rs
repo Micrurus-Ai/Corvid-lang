@@ -117,6 +117,11 @@ fn a_ruled_parameter_refuses_a_flag_and_json_in_words() {
     assert!(out.is_empty(), "{out}");
     assert_eq!(err.trim(), "error: `--copies`: Write a number between 1 and 9.", "{err}");
 
+    // Two values under one key: refused by the key, as a server refuses it.
+    let (code, out, err) = act(TIPS, &["--json", r#"{"copies": 30, "copies": 3, "note": "x"}"#, "tip"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert_eq!(err.trim(), "error: `copies`: Give one value here.", "{err}");
+
     let (code, out, err) = act(TIPS, &["--json", r#"{"copies": 30, "note": "x"}"#, "tip"]);
     assert_eq!(code, 1, "{err}");
     assert!(out.is_empty(), "{out}");

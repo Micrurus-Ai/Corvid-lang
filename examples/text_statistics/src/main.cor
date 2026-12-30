@@ -48,6 +48,7 @@ schedule "* * * * *" zone "UTC" -> rollup():
 traces: none
 
 server textstats:
+    timeout: 30s
     route POST "/texts" body NewText -> json Text:
         return Text.add(body.body, body.body.split(" ").length())
 

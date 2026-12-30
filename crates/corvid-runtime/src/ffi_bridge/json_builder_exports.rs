@@ -83,7 +83,8 @@ pub unsafe extern "C" fn corvid_json_builder_call(
         }
         Ok(crate::json::Built::Text(text)) => {
             let runtime = super::bridge().corvid_runtime();
-            unsafe { super::typed_json::write_answer(&runtime, &name, J::String(text), plan, plan_len, typeinfos, payload) }
+            let place = unsafe { super::outage::static_place(place, place_len) };
+            unsafe { super::typed_json::write_answer(&runtime, &name, J::String(text), plan, plan_len, typeinfos, payload, place) }
         }
         // The builder's lock poisoned, which the interpreter reports as a
         // runtime error, and so does a built program.

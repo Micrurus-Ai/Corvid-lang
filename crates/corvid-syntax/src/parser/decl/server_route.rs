@@ -31,6 +31,7 @@ impl<'a> Parser<'a> {
         let mut runs_at_once: Option<corvid_ast::RunsAtOnce> = None;
         let mut retries_answered: Option<corvid_ast::RunRetention> = None;
         let mut page_language: Option<corvid_ast::PageLanguage> = None;
+        let mut timeout: Option<corvid_ast::RequestTimeout> = None;
         while !matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
             self.skip_newlines();
             if matches!(self.peek(), TokKind::Dedent | TokKind::Eof) {
@@ -113,6 +114,26 @@ impl<'a> Parser<'a> {
                         span: declared.span,
                     }),
                     Ok(declared) => page_language = Some(declared),
+                    Err(error) => {
+                        self.errors.push(error);
+                        self.sync_to_statement_boundary();
+                    }
+                }
+                continue;
+            }
+            // `timeout: 30s` or `timeout: none`: how long each request may
+            // run. A server's block holds no bindings, so any `timeout:`
+            // here is the limit, and a missing unit is named as such.
+            if self.peek_ident_is("timeout") && matches!(self.peek_ahead(1), TokKind::Colon) {
+                match self.parse_request_timeout() {
+                    Ok(declared) if timeout.is_some() => self.errors.push(ParseError {
+                        kind: ParseErrorKind::UnexpectedToken {
+                            got: "a second `timeout:`".into(),
+                            expected: "at most one `timeout:` in a server".into(),
+                        },
+                        span: declared.span,
+                    }),
+                    Ok(declared) => timeout = Some(declared),
                     Err(error) => {
                         self.errors.push(error);
                         self.sync_to_statement_boundary();
@@ -204,8 +225,59 @@ impl<'a> Parser<'a> {
             runs_at_once,
             retries_answered,
             page_language,
+            timeout,
             span: start.merge(end),
         })
+    }
+
+    /// Whether the line `offset` tokens ahead is a request's `timeout:`:
+    /// `timeout`, `:`, then a number of seconds or `none`. A binding such
+    /// as `timeout: Int = 5` is not one, so the word stays an ordinary name.
+    pub(super) fn request_timeout_line(&self, offset: usize) -> bool {
+        matches!(self.peek_ahead(offset), TokKind::Ident(word) if word == "timeout")
+            && matches!(self.peek_ahead(offset + 1), TokKind::Colon)
+            && match self.peek_ahead(offset + 2) {
+                TokKind::Int(_) => matches!(self.peek_ahead(offset + 3), TokKind::Ident(unit) if unit == "s"),
+                TokKind::Ident(word) => word == "none",
+                _ => false,
+            }
+    }
+
+    /// `timeout: 30s` or `timeout: none`, ending its line. The seconds are
+    /// held to their range by the checker, as a connector's are.
+    pub(super) fn parse_request_timeout(&mut self) -> Result<corvid_ast::RequestTimeout, ParseError> {
+        let start = self.peek_span();
+        self.bump(); // timeout
+        self.expect(TokKind::Colon, "`:` after `timeout`")?;
+        let seconds = if self.peek_ident_is("none") {
+            self.bump(); // none
+            None
+        } else {
+            Some(self.parse_timeout_secs()?)
+        };
+        let span = start.merge(self.prev_span());
+        self.expect_newline()?;
+        Ok(corvid_ast::RequestTimeout { seconds, span })
+    }
+
+    /// A route's body, with its `timeout:` first line if it has one.
+    fn parse_route_body(&mut self) -> Result<(Option<corvid_ast::RequestTimeout>, corvid_ast::Block), ParseError> {
+        if matches!(self.peek(), TokKind::Indent) && self.request_timeout_line(1) {
+            let block_start = self.peek_span();
+            self.bump(); // Indent
+            let timeout = self.parse_request_timeout()?;
+            if self.request_timeout_line(0) {
+                return Err(ParseError {
+                    kind: ParseErrorKind::UnexpectedToken {
+                        got: "a second `timeout:` line".into(),
+                        expected: "one `timeout:` line for the route".into(),
+                    },
+                    span: self.peek_span(),
+                });
+            }
+            return Ok((Some(timeout), self.parse_block_after_indent(block_start)?));
+        }
+        Ok((None, self.parse_indented_block()?))
     }
 
     /// `page language: "fr"`: a string literal, which the checker reads as
@@ -354,6 +426,7 @@ impl<'a> Parser<'a> {
             effect_row: Default::default(),
             policy,
             verified: None,
+            timeout: None,
             body,
             span: start.merge(end),
         })
@@ -483,7 +556,7 @@ impl<'a> Parser<'a> {
         let policy = self.parse_route_policy()?;
         self.expect(TokKind::Colon, "`:` after route signature")?;
         self.expect_newline()?;
-        let body = self.parse_indented_block()?;
+        let (timeout, body) = self.parse_route_body()?;
         let end = body.span;
 
         Ok(HttpRouteDecl {
@@ -499,6 +572,7 @@ impl<'a> Parser<'a> {
             effect_row,
             policy,
             verified,
+            timeout,
             body,
             span: start.merge(end),
         })

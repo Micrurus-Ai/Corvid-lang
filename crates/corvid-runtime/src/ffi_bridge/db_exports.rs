@@ -114,10 +114,10 @@ pub unsafe extern "C" fn corvid_db_call(
             super::typed_json::write_ok_object(plan, plan_len, typeinfos, super::db_handle_object::new_db_handle_object(opened), payload)
         },
         Ok(Answered::Reply(json)) => unsafe {
-            super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "ok": json }), plan, plan_len, typeinfos, payload)
+            super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "ok": json }), plan, plan_len, typeinfos, payload, super::outage::static_place(place, place_len))
         },
         Ok(Answered::Failed(message)) => unsafe {
-            super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": message }), plan, plan_len, typeinfos, payload)
+            super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": message }), plan, plan_len, typeinfos, payload, super::outage::static_place(place, place_len))
         },
         Err(err) => {
             super::stop_if_replay_failed(&format!("corvid: `{name}`"), &err);

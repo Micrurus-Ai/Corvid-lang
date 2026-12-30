@@ -1452,6 +1452,7 @@ impl<'a> Checker<'a> {
                 _ => {}
             }
         }
+        self.check_action_request_limits(&file.decls);
         for decl in &file.decls {
             match decl {
                 Decl::Agent(a) => {
@@ -1766,6 +1767,8 @@ mod ranked_boundaries;
 mod response_boundaries;
 mod currency;
 mod page_language;
+mod request_timeout;
+pub use request_timeout::MAX_REQUEST_TIMEOUT_SECS;
 pub(crate) mod variant_status;
 mod time;
 mod form;

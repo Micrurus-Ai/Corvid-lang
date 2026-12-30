@@ -9,20 +9,24 @@ use std::collections::HashMap;
 
 use corvid_driver::Value;
 use corvid_ir::IrType;
+use corvid_public_json::UnknownFields;
 use corvid_public_json::refused_input::{error_code, Refused, RefusedInput, Sent, WhichRules, Why};
 use corvid_resolve::DefId;
 use corvid_types::Type;
 
-/// Parse a URL query string (`a=1&b=x`) into the declared query struct
-/// value, coercing each field from its string form (slice 52a).
+/// Parse a URL query string (`a=1&b=x`) or a form's body into the declared
+/// struct value, coercing each field from its string form (slice 52a).
+/// `unknown` is what a name the struct does not declare is: refused in a
+/// form a page posts, ignored in a query and in a verified delivery.
 pub(crate) fn urlencoded_record(
     encoded: &str,
     ty: &Type,
     types_by_id: &HashMap<DefId, &IrType>,
     sent: Sent,
+    unknown: UnknownFields,
 ) -> Result<Value, RefusedInput> {
     let given = urlencoded_values(encoded).map_err(|detail| text_refused_alone(sent, detail))?;
-    record_from_values(&given, ty, types_by_id, sent)
+    record_from_values(&given, ty, types_by_id, sent, unknown)
 }
 
 /// A refusal of the text that was `sent` as a whole, naming no field. A
@@ -112,6 +116,7 @@ pub(crate) fn record_from_values(
     ty: &Type,
     types_by_id: &HashMap<DefId, &IrType>,
     sent: Sent,
+    unknown: UnknownFields,
 ) -> Result<Value, RefusedInput> {
     let source = sent.word();
     let def_id = match ty {
@@ -155,6 +160,10 @@ pub(crate) fn record_from_values(
             continue;
         }
         fields.push((field.name.clone(), value));
+    }
+    let declares = |name: &str| ir_type.fields.iter().any(|field| corvid_public_json::request_names::name_in_request_text(field, sent) == name);
+    for refused in corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &ir_type.name, declares) {
+        refusals.add(refused);
     }
     // `detail` names the first refused field as it is sent, whether or not
     // it has a `shown as`: the label is in its entry.

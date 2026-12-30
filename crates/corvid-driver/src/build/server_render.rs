@@ -120,7 +120,7 @@ ed25519-dalek = {{ version = "2", features = ["std"] }}
 getrandom = "0.3"
 base64 = "0.22"
 serde = {{ version = "1", features = ["derive"] }}
-serde_json = "1"
+serde_json = {{ version = "1", features = ["raw_value"] }}
 tokio-stream = "0.1"
 {futures}"#
     )
@@ -233,6 +233,7 @@ pub(super) fn render_axum_server_source(
     // The settings a server refuses to start with, in the runtime's words.
     let retired_settings = format!("{:?}", corvid_runtime::retired_settings::RETIRED);
     let cannot_start = format!("{:?}", corvid_runtime::retired_settings::CANNOT_START);
+    let retiring_settings = format!("{:?}", corvid_runtime::retired_settings::RETIRING);
     let built_for_tests = handler_file.built_for_tests;
     let test_switches_source = corvid_runtime::TEST_SWITCHES_SOURCE;
     // Which route a path reaches, decided by the code `corvid serve` runs.
@@ -293,6 +294,21 @@ pub(super) fn render_axum_server_source(
     let page_fetch_headers = format!("{:?}", corvid_runtime::page_part::FETCH_HEADERS);
     let page_fetch_headers_env = format!("{:?}", corvid_runtime::page_part::FETCH_HEADERS_ENV);
     let page_vary = format!("{:?}", corvid_runtime::page_part::VARY);
+    // How long each route's request may run, by its position in `ROUTES`,
+    // and the sentence a request past it is answered with, in the
+    // runtime's words (`corvid_runtime::request_limit`). A request that
+    // belongs to no one route (a sign-in, a person's approval, which
+    // resumes whichever request it decides) runs under the longest limit
+    // the program declares, so it is never cut shorter than a route.
+    let rendered_limit = |limit: corvid_ast::RequestLimit| match limit {
+        corvid_ast::RequestLimit::Undeclared => "RequestLimit::Undeclared".to_string(),
+        corvid_ast::RequestLimit::NoLimit => "RequestLimit::NoLimit".to_string(),
+        corvid_ast::RequestLimit::Seconds(seconds) => format!("RequestLimit::Seconds({seconds}, {:?})", corvid_runtime::request_limit::late_sentence(seconds)),
+    };
+    let route_limits = routes.iter().map(|route| rendered_limit(route.limit)).collect::<Vec<_>>().join(", ");
+    let widest_limit = rendered_limit(corvid_ast::RequestLimit::longest(routes.iter().map(|route| route.limit)));
+    let late_code = format!("{:?}", corvid_runtime::request_limit::LATE_CODE);
+    let late_status = corvid_runtime::request_limit::LATE_STATUS;
     let routes = routes
         .iter()
         .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
@@ -603,6 +619,15 @@ fn handler_command() -> std::io::Result<Command> {{
 // whether it answers a stream, and whether it `requires` a signed-in caller.
 // The program's actions follow its routes, each at `POST /actions/<name>`.
 const ROUTES: &[(&str, &str, bool, &str, bool, bool)] = &[{routes}];
+/// How long each route's request may run, by its position in `ROUTES`.
+const ROUTE_LIMITS: &[RequestLimit] = &[{route_limits}];
+/// How long a request that belongs to no one route may run: the longest
+/// limit the program declares.
+const WIDEST_LIMIT: RequestLimit = {widest_limit};
+/// What a request past its declared limit is answered with
+/// (`corvid_runtime::request_limit`).
+const LATE_CODE: &str = {late_code};
+const LATE_STATUS: u16 = {late_status};
 // The headers each route's provider signs with, by the same position: the
 // runner of a `verified` route checks the delivery's signature over its body
 // with them, and receives no other header. Empty for any other route.
@@ -801,6 +826,9 @@ const STATE_NOT_DECLARED: &str = {state_not_declared};
 const RETIRED_SETTINGS: &[(&str, &str)] = &{retired_settings};
 /// What is said above every setting this server cannot start with.
 const CANNOT_START: &str = {cannot_start};
+/// The settings still read, with a warning as the server starts, that a
+/// declaration in the program replaces (`corvid_runtime::retired_settings`).
+const RETIRING_SETTINGS: &[(&str, &str)] = &{retiring_settings};
 /// Whether this server was built with `corvid build --for-tests`, the only
 /// kind that honours a test switch. Its runners carry the same mark.
 const BUILT_FOR_TESTS: bool = {built_for_tests};
@@ -1049,6 +1077,13 @@ fn print_start_lines() {{
 
 async fn serve() -> std::io::Result<()> {{
     validate_runtime_config()?;
+    // A setting still read for now, which a declaration in the program
+    // replaces, is named once as the server starts.
+    for (name, line) in RETIRING_SETTINGS {{
+        if std::env::var(name).is_ok_and(|value| !value.trim().is_empty()) {{
+            say!("warning: {{line}}");
+        }}
+    }}
     check_tables()?;
     check_webhooks()?;
     check_held_uploads()?;
@@ -1346,7 +1381,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         "form_route": form_route,
     }});
     let payload = format!("{{asked}}\n").into_bytes();
-    let output = match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), Run::Browser(payload))).await {{
+    let output = match tokio::task::spawn_blocking(move || run_handler(WIDEST_LIMIT, Run::Browser(payload))).await {{
         Ok(output) => output,
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
     }};
@@ -2009,6 +2044,8 @@ async fn handle_app(
     // The handler runs as its own process; waiting for it holds a thread
     // set aside for blocking work, never one of the server's own.
     let route = matched.as_ref().map(|(index, segments)| (*index, segments.clone(), query.clone(), body, delivery_headers, page_fetch));
+    // How long it may run: its route's declared limit.
+    let limit = matched.as_ref().map_or(WIDEST_LIMIT, |(index, _)| ROUTE_LIMITS[*index]);
     let run = route.map(Run::Route).unwrap_or(Run::Entry);
     // A call to an action that asked for a run receipt is answered with one
     // when its runner admits the run; a call it refuses first is answered
@@ -2024,7 +2061,7 @@ async fn handle_app(
         // come, for the run's result.
         let heard = ROUTES[index].4.then(runs::StreamHeard::new);
         let hears = heard.clone();
-        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, Some((admitted_tx, reported, held, hears)), None));
+        let mut finished = tokio::task::spawn_blocking(move || run_handler_admitting(ROUTE_LIMITS[index], run, Some((admitted_tx, reported, held, hears)), None));
         let first = tokio::select! {{
             biased;
             admitted = admitted_rx => Ok(admitted.ok()),
@@ -2056,7 +2093,7 @@ async fn handle_app(
         // drops the call's work (`CallerWatch`).
         let watch = CallerWatch::new();
         let left = (watch.left(), format!("{{method_text}} {{path}}"));
-        let output = match tokio::task::spawn_blocking(move || run_handler_admitting(handler_timeout(), run, None, Some(left))).await {{
+        let output = match tokio::task::spawn_blocking(move || run_handler_admitting(limit, run, None, Some(left))).await {{
             Ok(output) => output,
             Err(err) => Err(HandlerError::Spawn(err.to_string())),
         }};
@@ -2131,14 +2168,11 @@ async fn handle_app(
                 started,
             )
         }}
+        // Past its limit: answered in the one shape of a failure, with
+        // the sentence its run was ended with.
         Err(HandlerError::TimedOut(_)) => {{
-            let detail = format!(
-                "{{}}{{}}{{}}",
-                HANDLER_TIMEOUT_DETAIL[0],
-                handler_timeout().as_millis(),
-                HANDLER_TIMEOUT_DETAIL[1]
-            );
-            error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started)
+            let (code, detail) = limit.late();
+            error_response(state, LATE_STATUS, &method_text, &path, code, &detail, request_id, started)
         }}
         // Nobody is waiting for this answer: the caller went away, and this
         // request was dropped before it got here.
@@ -2263,6 +2297,30 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
     let reader_runner = runner.clone();
     let reader_finished = finished.clone();
     let reader_activity = activity.clone();
+    // Its declared limit covers reaching the first item, and then each
+    // wait between items: a stream that stalls after it opened is stopped
+    // too, never left open for ever. `moved` is when it last sent an item,
+    // unset until it opens and while the caller is not ready for the next:
+    // time the caller takes to read does not count.
+    let limit = ROUTE_LIMITS[index];
+    let moved = Arc::new(Mutex::new(None::<Instant>));
+    let late = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    if let Some(wait) = limit.wait() {{
+        let (runner, finished, moved, late) = (runner.clone(), finished.clone(), moved.clone(), late.clone());
+        std::thread::spawn(move || loop {{
+            if finished.load(Ordering::Acquire) {{
+                break;
+            }}
+            if moved.lock().unwrap().is_some_and(|moved| moved.elapsed() >= wait) {{
+                late.store(true, Ordering::Release);
+                say!("corvid server: a stream's runner did not stop itself at its request's limit, so the server stopped it");
+                let _ = runner.lock().unwrap().kill();
+                break;
+            }}
+            std::thread::sleep(Duration::from_millis(20));
+        }});
+    }}
+    let (reader_moved, reader_late) = (moved.clone(), late.clone());
     let (log_id, log_method, log_path) = (request_id.clone(), method_text.clone(), path.clone());
     std::thread::spawn(move || {{
         let mut opened = Some(opened_tx);
@@ -2318,12 +2376,15 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             if let Some(opened) = opened.take() {{
                 let _ = opened.send(None);
             }}
+            // Waiting for the caller to take it is the caller's time.
+            *reader_moved.lock().unwrap() = None;
             if frames_tx.blocking_send(Ok(chunk[..read].to_vec())).is_err() {{
                 // The client left: stop the work nobody reads.
                 client_left = true;
                 let _ = reader_runner.lock().unwrap().kill();
                 break;
             }}
+            *reader_moved.lock().unwrap() = Some(Instant::now());
             relayed += items;
         }}
         // A caller who left while the runner was quiet: its stream was
@@ -2349,6 +2410,18 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
                 end_stream_activity(&id, StreamEnd::CallerLeft, relayed);
             }}
             pass_on(&log);
+        }} else if reader_late.load(Ordering::Acquire) && last_event != STREAM_COMPLETED && last_event != STREAM_FAILED {{
+            // Stopped at its limit while waiting for its next item: its
+            // caller is sent the limit's sentence as the stream's last
+            // event, and an action's call is ended with it.
+            let (code, detail) = limit.late();
+            if let Some(id) = reader_activity.lock().unwrap().take() {{
+                end_stream_activity(&id, StreamEnd::Late(&detail), relayed);
+            }}
+            log_failure(&log_id, &log_method, &log_path, code, &detail);
+            pass_on(&log);
+            let failed = format!("event: {{}}\ndata: {{}}\n\n", STREAM_FAILED, failure_body(code, &detail));
+            let _ = frames_tx.blocking_send(Ok(failed.into_bytes()));
         }} else if last_event != STREAM_COMPLETED && last_event != STREAM_FAILED {{
             // An action's call whose run stopped is ended with the sentence
             // its caller is sent: as a stream's, once its stream opened, or
@@ -2370,14 +2443,18 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             let _ = opened.send(None);
         }}
     }});
-    match tokio::time::timeout(handler_timeout(), opened_rx).await {{
+    let opened = match limit.wait() {{
+        Some(wait) => tokio::time::timeout(wait, opened_rx).await,
+        None => Ok(opened_rx.await),
+    }};
+    match opened {{
         Err(_) => {{
             let _ = runner.lock().unwrap().kill();
-            let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
+            let (code, detail) = limit.late();
             if let Some(id) = activity.lock().unwrap().take() {{
                 end_activity(&id, &detail);
             }}
-            return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
+            return error_response(state, LATE_STATUS, &method_text, &path, code, &detail, request_id, started);
         }}
         Ok(Ok(Some((code, refusal)))) => {{
             let mut response = match refusal_status(code) {{
@@ -2621,7 +2698,7 @@ async fn runner_answer(state: AppState, method_text: String, path: String, reque
 /// What the runner said for `run`, waited for on a thread set aside for
 /// blocking work.
 async fn runner_output(run: Run) -> Result<HandlerOutput, HandlerError> {{
-    match tokio::task::spawn_blocking(move || run_handler(handler_timeout(), run)).await {{
+    match tokio::task::spawn_blocking(move || run_handler(WIDEST_LIMIT, run)).await {{
         Ok(output) => output,
         Err(err) => Err(HandlerError::Spawn(err.to_string())),
     }}
@@ -2717,8 +2794,8 @@ fn runner_response(state: AppState, method_text: String, path: String, request_i
         }}
         Ok(out) => Err(out.failure()),
         Err(HandlerError::TimedOut(_)) => {{
-            let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
-            return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
+            let (code, detail) = WIDEST_LIMIT.late();
+            return error_response(state, LATE_STATUS, &method_text, &path, code, &detail, request_id, started);
         }}
         Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
@@ -3345,12 +3422,15 @@ fn end_activity(id: &str, detail: &str) {{
 }}
 
 /// How a stream this server relayed ended without its runner saying so.
-enum StreamEnd {{
+enum StreamEnd<'a> {{
     /// Its caller went away.
     CallerLeft,
     /// Its runner stopped without a last event; its caller was sent the
     /// general failure.
     Failed,
+    /// It was stopped at its declared limit, waiting for its next item;
+    /// its caller was sent this sentence.
+    Late(&'a str),
 }}
 
 /// End the activity entry `id` of an action call whose stream had opened
@@ -3361,9 +3441,13 @@ fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
         say!("corvid server: the activity entry {{id}} could not be ended");
         return;
     }};
+    let detail = match end {{
+        StreamEnd::Late(sentence) => sentence,
+        StreamEnd::CallerLeft | StreamEnd::Failed => HANDLER_FAILED_DETAIL,
+    }};
     command
         .env("CORVID_ACTIVITY_END", id)
-        .env("CORVID_ACTIVITY_END_DETAIL", HANDLER_FAILED_DETAIL)
+        .env("CORVID_ACTIVITY_END_DETAIL", detail)
         .env(ACTIVITY_END_ITEMS_ENV, items_sent.to_string());
     if let StreamEnd::CallerLeft = end {{
         command.env(ACTIVITY_END_CALLER_LEFT_ENV, "1");
@@ -3374,8 +3458,8 @@ fn end_stream_activity(id: &str, end: StreamEnd, items_sent: u64) {{
     }}
 }}
 
-fn run_handler(timeout: Duration, run: Run) -> Result<HandlerOutput, HandlerError> {{
-    run_handler_admitting(timeout, run, None, None)
+fn run_handler(limit: RequestLimit, run: Run) -> Result<HandlerOutput, HandlerError> {{
+    run_handler_admitting(limit, run, None, None)
 }}
 
 /// Whether the caller of a plain call has gone away: set when the request
@@ -3428,12 +3512,13 @@ fn end_caller_left(id: &str) -> bool {{
 /// runner says it admitted the run, `admitted` is sent what it said and the
 /// run it announced, and the run then goes on past the handler's time, as
 /// a run with a receipt does under `corvid serve`.
-fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>, left: Option<(Arc<std::sync::atomic::AtomicBool>, String)>) -> Result<HandlerOutput, HandlerError> {{
+fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio::sync::oneshot::Sender<(String, Option<String>, Option<String>)>, runs::Progress, Arc<runs::Canceller>, Option<runs::Heard>)>, left: Option<(Arc<std::sync::atomic::AtomicBool>, String)>) -> Result<HandlerOutput, HandlerError> {{
     let (admitted, progress, canceller, heard) = match admission {{
         Some((admitted, progress, canceller, heard)) => (Some(admitted), Some(progress), Some(canceller), heard),
         None => (None, None, None, None),
     }};
-    if timeout.is_zero() {{
+    let timeout = limit.wait();
+    if timeout.is_some_and(|timeout| timeout.is_zero()) {{
         return Err(HandlerError::TimedOut(None));
     }}
     let mut command = handler_command().map_err(|err| HandlerError::Spawn(err.to_string()))?;
@@ -3662,14 +3747,20 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
                     }}
                     return Err(HandlerError::CallerLeft(run));
                 }}
-                if started.elapsed() >= timeout && !admitted_seen.load(Ordering::Acquire) {{
+                // Past its limit, before a run with a receipt was admitted
+                // (the limit covers reaching the receipt, not the run that
+                // goes on after it): stopped, and its call's record ended
+                // with the sentence its caller is answered with.
+                if timeout.is_some_and(|timeout| started.elapsed() >= timeout) && !admitted_seen.load(Ordering::Acquire) {{
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = stderr_reader.join();
                     let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+                    if limit.runner_stops_itself() {{
+                        say!("corvid server: a runner did not stop itself at its request's limit, so the server stopped it");
+                    }}
                     if let Some(id) = activity.lock().unwrap().take() {{
-                        let detail = format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], timeout.as_millis(), HANDLER_TIMEOUT_DETAIL[1]);
-                        end_activity(&id, &detail);
+                        end_activity(&id, &limit.late().1);
                     }}
                     return Err(HandlerError::TimedOut(run));
                 }}
@@ -3724,6 +3815,52 @@ fn finish_after_answer((mut child, stderr_reader, stderr_seen, logged): (std::pr
     let after = stderr_seen.lock().unwrap();
     pass_on(after.get(logged..).unwrap_or(""));
 }}
+
+/// How long one request may run, as the program declares it
+/// (`corvid_ast::RequestLimit`), with the sentence a request past a
+/// declared limit is answered with.
+#[derive(Clone, Copy)]
+enum RequestLimit {{
+    /// The server declares none: the operator's `CORVID_HANDLER_TIMEOUT_MS`,
+    /// as before the limit was declared, for the warning's period.
+    Undeclared,
+    /// `timeout: none`.
+    NoLimit,
+    /// `timeout: 30s`, and its sentence.
+    Seconds(u64, &'static str),
+}}
+
+impl RequestLimit {{
+    /// How long a request under this limit may run; `None` for no limit.
+    fn wait(self) -> Option<Duration> {{
+        match self {{
+            Self::Undeclared => Some(handler_timeout()),
+            Self::NoLimit => None,
+            // The runner stops itself at a declared limit, ending its
+            // run's trace and its call's record; this server stops a
+            // runner that outlives it by a moment, as the last guard.
+            Self::Seconds(seconds, _) => Some(Duration::from_secs(seconds) + RUNNER_STOP_GRACE),
+        }}
+    }}
+
+    /// Whether a runner under this limit stops itself at it.
+    fn runner_stops_itself(self) -> bool {{
+        matches!(self, Self::Seconds(..))
+    }}
+
+    /// The code and sentence a request past this limit is answered with,
+    /// and its run is ended with.
+    fn late(self) -> (&'static str, String) {{
+        match self {{
+            Self::Seconds(_, sentence) => (LATE_CODE, sentence.to_string()),
+            Self::Undeclared | Self::NoLimit => ("handler_timeout", format!("{{}}{{}}{{}}", HANDLER_TIMEOUT_DETAIL[0], handler_timeout().as_millis(), HANDLER_TIMEOUT_DETAIL[1])),
+        }}
+    }}
+}}
+
+/// How long past a declared limit this server waits for a runner to stop
+/// itself before it stops the runner.
+const RUNNER_STOP_GRACE: Duration = Duration::from_secs(1);
 
 fn handler_timeout() -> Duration {{
     let millis = std::env::var("CORVID_HANDLER_TIMEOUT_MS")
