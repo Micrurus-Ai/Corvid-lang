@@ -1,7 +1,9 @@
 //! A provider's redirect is handled by a connector's declared `redirects:`
 //! policy alike on the interpreter and in a built program: under
 //! `redirects: allowed_hosts` a redirect to a host `[http] allow` names is
-//! followed and one to a host it does not name is refused, and under
+//! followed and one to a host it does not name is refused; under
+//! `redirects: same_host` a redirect within the host is followed and one
+//! to another host is refused, even one `[http] allow` names; and under
 //! `redirects: never` the redirect is not followed: the call fails as the
 //! provider's 302, a status the operation does not take. Each
 //! case gives the same value or refusal, in the same words, and sends the
@@ -37,10 +39,12 @@ agent main(url: String) -> String uses http_read:
 const ALLOW: &str = "[http]\nallow = [\"api.example.com\", \"files.example.com\"]\n";
 
 /// `/to-allowed` moves to an allowed host, `/to-elsewhere` to a host the
-/// allow list does not name; the moved page answers either.
+/// allow list does not name, `/to-same` within its own host; the moved
+/// page answers each.
 fn answer(request: &Received) -> Answer {
     match request.line.split(' ').nth(1).unwrap_or_default() {
         "http://api.example.com/to-allowed" => reply("302 Found", &[("location", "http://files.example.com/moved")], ""),
+        "http://api.example.com/to-same" => reply("301 Moved Permanently", &[("location", "/moved")], ""),
         "http://api.example.com/to-elsewhere" => {
             reply("302 Found", &[("location", "http://elsewhere.example.net/moved")], "")
         }
@@ -53,7 +57,7 @@ fn answer(request: &Received) -> Answer {
 #[test]
 fn a_redirect_is_followed_alike_on_both_engines() {
     let provider = Provider::start(answer);
-    let cases: [(&str, &str, Result<&str, &str>, &[&str]); 3] = [
+    let cases: [(&str, &str, Result<&str, &str>, &[&str]); 5] = [
         (
             "allowed_hosts",
             "http://api.example.com/to-allowed",
@@ -65,6 +69,18 @@ fn a_redirect_is_followed_alike_on_both_engines() {
             "http://api.example.com/to-elsewhere",
             Err("elsewhere.example.net"),
             &["GET http://api.example.com/to-elsewhere HTTP/1.1"],
+        ),
+        (
+            "same_host",
+            "http://api.example.com/to-same",
+            Ok("200 moved here"),
+            &["GET http://api.example.com/to-same HTTP/1.1", "GET http://api.example.com/moved HTTP/1.1"],
+        ),
+        (
+            "same_host",
+            "http://api.example.com/to-allowed",
+            Err("another host, and the connector declares `redirects: same_host`"),
+            &["GET http://api.example.com/to-allowed HTTP/1.1"],
         ),
         (
             "never",
