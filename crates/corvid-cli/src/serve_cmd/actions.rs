@@ -641,7 +641,7 @@ fn decode_input(
             } else {
                 corvid_public_json::sent_json::SentJson::read(body).map_err(|e| bad_request("invalid_json", &e.to_string()))?
             };
-            sent.reading(|json| crate::action_calls::json_input_or_refusal(endpoint, json, types_by_id, rules))
+            crate::action_calls::sent_json_input_or_refusal(endpoint, &sent, types_by_id, rules)
                 .map_err(|refused| super::plain_answers::json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text()))
         }
         "application/x-www-form-urlencoded" => {

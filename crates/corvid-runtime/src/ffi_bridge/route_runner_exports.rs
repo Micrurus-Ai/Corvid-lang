@@ -32,6 +32,7 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
+use corvid_public_json::UnknownFields;
 use corvid_public_json::refused_input::{error_code, one_line_because, Refused, RefusedInput, Sent, WhichRules, Why};
 use corvid_public_json::request_text::{field_texts, request_text_json, FieldTexts};
 use corvid_types::text_parameters::{QueryFieldShape, TextShape};
@@ -1185,8 +1186,8 @@ pub(super) fn field_json(field: &QueryField, given: &HashMap<String, Vec<String>
 
 /// The refusal of `field` of request text `sent`, refused for `why`, as
 /// `corvid serve` writes it: the first text sent under its name, and the
-/// type it holds. `shown_as` is the field's `shown as`, which its entry's
-/// label says; `None` names it from its name.
+/// type it holds. `shown_as` is what a page calls the field, which its
+/// entry's label says; `None` makes it from `field`.
 pub(super) fn text_refused(field: &str, given: &HashMap<String, Vec<String>>, sent: Sent, why: Why, rule: &str, shown_as: Option<&str>) -> Refused {
     let raw = given.get(field).and_then(|texts| texts.first()).map(String::as_str);
     Refused::text_refused(sent, field, why, raw, rule, shown_as)
@@ -1221,6 +1222,7 @@ pub(super) unsafe fn text_record(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
@@ -1232,13 +1234,19 @@ pub(super) unsafe fn text_record(
     let record_name = unsafe { super::typed_json::plan_record_name(plan, plan_len) }.unwrap_or(record_name);
     let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
     let types_by_id = read_plan.types_by_id();
+    // A form and a query are read by each field's JSON key, by the rule
+    // `corvid serve` reads them by. The plan holds the keys and reads the
+    // record by them.
+    let given = &*corvid_public_json::request_names::under_their_keys(given, &declared);
+    let called = |name: &str| declared.iter().find(|field| field.name == name).map_or(name, |field| field.key()).to_string();
+    let fields: Vec<QueryField> = fields.iter().map(|field| QueryField { name: called(&field.name), shape: field.shape }).collect();
     let mut record = serde_json::Map::new();
     let mut refused: Vec<Refused> = Vec::new();
-    for field in fields {
+    for field in &fields {
         if refused.len() >= corvid_public_json::MOST_REFUSED {
             break;
         }
-        let declared = declared.iter().find(|declared| declared.name == field.name);
+        let declared = declared.iter().find(|declared| declared.key() == field.name);
         // Named as the JSON decoder names it, as `corvid serve` does: a
         // choice by its declared name, an `Option<Int>` as the `Int` read.
         let type_name = declared.map(|declared| corvid_public_json::text_type_name(&declared.ty, &types_by_id)).unwrap_or_default();
@@ -1257,7 +1265,7 @@ pub(super) unsafe fn text_record(
             Ok(value) => value,
             Err(why) => {
                 let why = why.in_a_place_held_to(declared.and_then(|declared| declared.refinement.as_ref()));
-                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.and_then(|declared| declared.label.as_deref())));
+                refused.push(text_refused(&field.name, given, sent, why, &type_name, declared.map(|declared| declared.shown_label()).as_deref()));
                 // What places a value left to a calc rule among these.
                 corvid_public_json::note_refused_so_far(refused.len());
                 continue;
@@ -1267,7 +1275,7 @@ pub(super) unsafe fn text_record(
         // reading calls, so the next field is read too. A value left to a
         // calc rule is listed, in its public JSON form, for when another
         // field is refused.
-        if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &field.name, declared, &value)) {
+        if let Some(error) = declared.and_then(|declared| corvid_public_json::refinement_violation_in(&record_name, &corvid_public_json::request_names::path_in_request_text(&field.name), declared, &value)) {
             // The one text sent, or none for a list, which the rule
             // measures as a whole.
             let raw = if value.is_array() { None } else { given.get(&field.name).and_then(|texts| texts.first()).map(String::as_str) };
@@ -1277,8 +1285,13 @@ pub(super) unsafe fn text_record(
         }
         record.insert(field.name.clone(), value);
     }
+    // A form's fields nobody declared come last, as `corvid serve` lists
+    // them; a query has none refused.
+    let declares = |name: &str| fields.iter().any(|field| field.name == name);
+    refused.extend(corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &record_name, declares));
+    refused.truncate(corvid_public_json::MOST_REFUSED);
     // `detail` is made from the list, and names the first refused field
-    // by its name whether or not it has a `shown as`.
+    // as it is sent, whether or not it has a `shown as`.
     if let Some(input) = RefusedInput::new(kind, refused) {
         return Err(input);
     }
@@ -1295,12 +1308,13 @@ pub(super) unsafe fn text_record_leaving_rules(
     fields: &[QueryField],
     given: &HashMap<String, Vec<String>>,
     sent: Sent,
+    unknown: UnknownFields,
     plan: *const u8,
     plan_len: i64,
     typeinfos: *const *const c_void,
     not_checked: fn(&str) -> !,
 ) -> i64 {
-    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, plan, plan_len, typeinfos) });
+    let (read, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| unsafe { text_record(fields, given, sent, unknown, plan, plan_len, typeinfos) });
     match read {
         Ok(bits) => bits,
         Err(refused) => unsafe {
@@ -1324,7 +1338,7 @@ pub unsafe extern "C" fn corvid_route_query(plan: *const u8, plan_len: i64, type
         stop(format!("internal compiler error: the route `{}` reads a query it does not declare", entry.route))
     };
     // Decoded with its calc rules left to the runner, which runs them next.
-    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+    let query = unsafe { text_record_leaving_rules(fields, &request.query, Sent::Query, UnknownFields::Ignore, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
     unsafe { super::decoded_rules::hold_route_value(query, plan, plan_len, typeinfos, Sent::Query) };
     query
 }
@@ -1374,18 +1388,29 @@ pub unsafe extern "C" fn corvid_route_body(plan: *const u8, plan_len: i64, typei
     if let Some(fields) = &entry.form {
         let text = std::str::from_utf8(&bytes).unwrap_or_else(|_| bad_request("invalid_form", "form body must be UTF-8"));
         let given = form_pairs(text, "invalid_form");
-        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
+        // A field nobody declared is refused, except in a verified
+        // delivery, whose provider adds fields without notice.
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+        let form = unsafe { text_record_leaving_rules(fields, &given, Sent::Form, unknown, plan, plan_len, typeinfos, super::decoded_rules::route_rule_not_checked) };
         unsafe { super::decoded_rules::hold_route_value(form, plan, plan_len, typeinfos, Sent::Form) };
         return form;
     }
     // Read keeping each number's text, so a refused number is answered as
     // it was sent, as `corvid serve` answers it.
     let sent = corvid_public_json::sent_json::SentJson::read(&bytes).unwrap_or_else(|error| bad_request("invalid_json", &error.to_string()));
+    // A body that gives a key two values is refused before it is read, as
+    // `corvid serve` refuses it. Not a verified delivery's: its provider
+    // writes it, and signed every byte.
+    if entry.verified.is_none() {
+        if let Some(refused) = corvid_public_json::action_input_refusals::keys_given_twice(sent.repeated_keys(), Sent::Body) {
+            answer_refused_input(&refused);
+        }
+    }
     let (decoded, passed) = corvid_public_json::leaving_calc_rules_and_listing_them(|| {
         // A provider defines a webhook's body and adds fields to it without
         // notice: its declared fields are read and the rest skipped, as
         // `corvid serve` reads it. Any other body refuses an undeclared one.
-        let unknown = if entry.verified.is_some() { corvid_public_json::UnknownFields::Ignore } else { corvid_public_json::UnknownFields::Reject };
+        let unknown = if entry.verified.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
         sent.reading(|json| unsafe { super::typed_json::native_value_from_json_every_refusal_reading(json, plan, plan_len, typeinfos, unknown) })
     });
     let body = match decoded {

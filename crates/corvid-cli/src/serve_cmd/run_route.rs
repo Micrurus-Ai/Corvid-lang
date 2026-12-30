@@ -169,7 +169,7 @@ async fn answer_in_run(
 
     // Query string → the declared query struct value.
     let query_value = match &meta.query_ty {
-        Some(ty) => match holding_rules(&state, Sent::Query, || urlencoded_record(&raw_query, ty, &types_by_id, Sent::Query)) {
+        Some(ty) => match holding_rules(&state, Sent::Query, || urlencoded_record(&raw_query, ty, &types_by_id, Sent::Query, UnknownFields::Ignore)) {
             Ok(Ok(v)) => Some(v),
             Ok(Err(e)) => return refused_values(e.error, Sent::Query, &e.by_rules),
             Err(refused) => return refused,
@@ -208,7 +208,11 @@ async fn answer_in_run(
                 answer.extensions_mut().insert(posted);
                 answer
             };
-            match holding_rules(&state, Sent::Form, || urlencoded_record(text, ty, &types_by_id, Sent::Form)) {
+            // A field nobody declared is refused, as a JSON body's is,
+            // except in a verified delivery, for the reason a JSON one's is
+            // skipped below.
+            let unknown = if meta.webhook.is_some() { UnknownFields::Ignore } else { UnknownFields::Reject };
+            match holding_rules(&state, Sent::Form, || urlencoded_record(text, ty, &types_by_id, Sent::Form, unknown)) {
                 Ok(Ok(value)) => Some(value),
                 Ok(Err(err)) => return refused_form(refused_values(err.error, Sent::Form, &err.by_rules)),
                 Err(refused) => return refused_form(refused),
@@ -264,6 +268,14 @@ async fn answer_in_run(
                 Ok(sent) => sent,
                 Err(e) => return bad_request("invalid_json", &e.to_string()),
             };
+            // A body that gives a key two values is refused before it is
+            // read. Not a verified delivery's: its provider writes it, and
+            // signed every byte, so no one between read another value.
+            if meta.webhook.is_none() {
+                if let Some(refused) = corvid_public_json::action_input_refusals::keys_given_twice(sent.repeated_keys(), Sent::Body) {
+                    return super::plain_answers::json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text());
+                }
+            }
             // Route bodies follow the published contract, which declares
             // `additionalProperties: false`, so undeclared keys are refused.
             // A verified route's body is the provider's payload, which the

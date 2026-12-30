@@ -1,5 +1,6 @@
 //! JSON that was sent, read keeping what a [`serde_json::Value`] cannot
-//! hold: the text of each number as it was written.
+//! hold: the text of each number as it was written, and which keys an
+//! object was given more than once ([`SentJson::repeated_keys`]).
 //!
 //! A `Value` holds a number as a 64-bit integer or float, so
 //! `1.00000000000000001` reads as `1.0`, `1e-500` as `0.0` and
@@ -25,6 +26,8 @@ use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Serialize, Serializer};
 use serde_json::value::RawValue;
 use serde_json::Value as J;
+
+use crate::repeated_keys::{read_noting_repeats, RepeatedKey};
 
 /// Why what was sent is not JSON, in words for the person who sent it.
 ///
@@ -111,6 +114,8 @@ pub struct SentJson {
     /// Whether a number was too large for a `Value` to hold, and is held
     /// as a stand-in until the decoder refuses it ([`SentJson::read`]).
     holds_too_large: bool,
+    /// Each key an object in it holds more than once.
+    repeated: Vec<RepeatedKey>,
 }
 
 impl SentJson {
@@ -124,24 +129,33 @@ impl SentJson {
     /// value that holds any JSON refuses it too ([`number_too_large_in`]).
     /// A body with no such number is read once, as before.
     pub fn read(bytes: &[u8]) -> Result<Self, NotJson> {
-        let (json, holds_too_large) = match serde_json::from_slice(bytes) {
-            Ok(json) => (json, false),
+        let ((json, repeated), holds_too_large) = match read_noting_repeats(bytes) {
+            Ok(read) => (read, false),
             Err(error) => match holding_numbers_too_large(bytes) {
                 // Text that is not JSON for another reason is still not
                 // JSON, and is told where, as every place keeps its column.
-                Some(held) => (serde_json::from_slice(&held).map_err(|error| NotJson::of(&error, bytes))?, true),
+                Some(held) => (read_noting_repeats(&held).map_err(|error| NotJson::of(&error, bytes))?, true),
                 None => return Err(NotJson::of(&error, bytes)),
             },
         };
         // JSON that reads is UTF-8 throughout.
         let text = String::from_utf8(bytes.to_vec()).unwrap_or_default();
-        Ok(Self { json: Box::new(json), text, numbers: OnceLock::new(), holds_too_large })
+        Ok(Self { json: Box::new(json), text, numbers: OnceLock::new(), holds_too_large, repeated })
     }
 
     /// JSON that was not sent as text, such as the `{}` an action with no
     /// input reads when nothing was sent: its numbers are as it holds them.
     pub fn from_value(json: J) -> Self {
-        Self { json: Box::new(json), text: String::new(), numbers: OnceLock::new(), holds_too_large: false }
+        Self { json: Box::new(json), text: String::new(), numbers: OnceLock::new(), holds_too_large: false, repeated: Vec::new() }
+    }
+
+    /// Each key an object in what was sent holds more than once
+    /// ([`crate::repeated_keys`]). [`SentJson::json`] holds the last value
+    /// such a key was given; whoever answers a caller outside the program
+    /// refuses it first
+    /// ([`crate::action_input_refusals::keys_given_twice`]).
+    pub fn repeated_keys(&self) -> &[RepeatedKey] {
+        &self.repeated
     }
 
     /// The JSON as a `Value`.

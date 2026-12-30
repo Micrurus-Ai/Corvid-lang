@@ -24,6 +24,7 @@
 use serde_json::{json, Value};
 
 pub use crate::refusal_words::{Kind, Why};
+use crate::request_names::path_in_request_text;
 use crate::JsonDecodeError;
 
 /// Where a refused value was sent.
@@ -258,17 +259,17 @@ impl Refused {
 
     /// Request text with nothing sent under the required `name`, whose
     /// type is `rule`.
-    pub fn missing_text(sent: Sent, name: impl Into<String>, rule: impl Into<String>) -> Self {
-        Self { path: name.into(), under: None, sent, by: RefusedBy::MissingText { rule: rule.into() }, value: None, value_as_sent: None, label: None }
+    pub fn missing_text(sent: Sent, name: impl AsRef<str>, rule: impl Into<String>) -> Self {
+        Self { path: path_in_request_text(name.as_ref()), under: None, sent, by: RefusedBy::MissingText { rule: rule.into() }, value: None, value_as_sent: None, label: None }
     }
 
     /// Request text under `name` that is not a value of its type or rule:
     /// `why` it was refused, the `text` that was sent or measured, and
     /// `rule`. It carries no value, since `text` may be a measure;
     /// [`Refused::of_value`] says what was sent.
-    pub fn text(sent: Sent, name: impl Into<String>, why: Why, text: Option<&str>, rule: impl Into<String>) -> Self {
+    pub fn text(sent: Sent, name: impl AsRef<str>, why: Why, text: Option<&str>, rule: impl Into<String>) -> Self {
         let by = RefusedBy::Text { why, text: text.map(str::to_string), rule: rule.into() };
-        Self { path: name.into(), under: None, sent, by, value: None, value_as_sent: None, label: None }
+        Self { path: path_in_request_text(name.as_ref()), under: None, sent, by, value: None, value_as_sent: None, label: None }
     }
 
     /// A value the program asked a field's rule about and returned refused
@@ -299,7 +300,7 @@ impl Refused {
     /// `label` is the field's `shown as`, from a caller that holds the
     /// field. When it gives none, the label is the one the rule's check
     /// gave `error`, which held the field too.
-    pub fn text_by_rule(sent: Sent, name: impl Into<String>, raw: Option<&str>, error: &JsonDecodeError, label: Option<&str>) -> Self {
+    pub fn text_by_rule(sent: Sent, name: impl AsRef<str>, raw: Option<&str>, error: &JsonDecodeError, label: Option<&str>) -> Self {
         let rule = error.rule.as_deref().unwrap_or(&error.expected);
         let mut refused = Self::text(sent, name, error.why.clone(), Some(raw.unwrap_or(&error.found)), rule);
         refused.value = match raw {

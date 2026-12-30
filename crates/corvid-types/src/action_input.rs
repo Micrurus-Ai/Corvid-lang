@@ -48,7 +48,10 @@ pub const FORM_BACK_FIELD: &str = "corvid_back";
 /// Every field a form carries for the server and not for the program,
 /// each with what it carries, as an error says it. No input of a form may
 /// take one of these names, and every reader of a posted form leaves them
-/// out of the input: this list is the one place both rules read.
+/// out of the input. They are also the only fields a form may carry that
+/// the program did not declare: any other is refused by its name
+/// (`corvid_public_json::request_text::undeclared_fields`). This list is
+/// the one place all three rules read.
 pub const FORM_OWN_FIELDS: [(&str, &str); 3] = [(CSRF_FORM_FIELD, "its CSRF token"), (FORM_NUMBER_FIELD, "its own number"), (FORM_BACK_FIELD, "the page it came from")];
 
 /// What a form carries under `name`, when the name is one of the form's

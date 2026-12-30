@@ -22,8 +22,19 @@ let sentences = 0;
 // The control of `form` a refused value's `path` names: a field a person
 // can see and reach. A value deeper in a record, or one sent in a hidden
 // field, has no control of its own and is told in the status line alone.
+// A path spells a key that is no plain name as JSON does,
+// `["cf-turnstile-response"]`, and the control has the key itself.
 function controlNamed(form, path) {
-    const named = form.elements.namedItem(path);
+    let name = path;
+    if (path.startsWith("[")) {
+        try {
+            const keys = JSON.parse(path);
+            if (typeof keys[0] === "string") name = keys[0];
+        } catch {
+            // A value deeper in what was sent, such as `["a-b"].c`.
+        }
+    }
+    const named = form.elements.namedItem(name);
     const control = named instanceof RadioNodeList ? named[0] : named;
     return control instanceof HTMLElement && control.type !== "hidden" ? control : null;
 }

@@ -106,7 +106,7 @@ The check and the code generator are two parts of the compiler, and they can dis
 
 - each request is matched to the route that declares its path and method, and the route runner runs that route's handler as native code, one process per request;
 - path and query parameters are read from request text by the same rules as `corvid serve`: an `Option` query field may be left out and a `List` field is repeated (`?tag=a&tag=b`);
-- a `body` is read as public JSON and a `form` as `application/x-www-form-urlencoded`, through the body type's plan; undeclared JSON fields are refused, and a form route answers another media type with `415`;
+- a `body` is read as public JSON and a `form` as `application/x-www-form-urlencoded`, through the body type's plan; a field the type does not declare is refused in either, and a JSON key given two values, and a form route answers another media type with `415`;
 - a `json` route answers its result's public JSON with `200`, and an `html` route its text as `text/html`;
 - a parameter or body that is not of its type, or breaks its `where` refinement, is `400` with `{"error", "detail"}` naming it, in `corvid serve`'s words;
 - a path no route declares is `404 not_found`, and a method its routes do not declare is `405 method_not_allowed`, on both servers;

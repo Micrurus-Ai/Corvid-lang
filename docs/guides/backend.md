@@ -293,7 +293,7 @@ on them.
 
 | Key of an entry | What it is |
 | --- | --- |
-| `path` | Where the value sits in what was sent: `minutes`, `lines[0].quantity`. A form's field is its name. |
+| `path` | Where the value sits in what was sent: `minutes`, `lines[0].quantity`. A field that has a [JSON key](../reference/field-rules.md#what-a-request-calls-a-field) is called by it, in JSON, a form and a query alike: `replyTo`, and `["reply-to"]` for a key that is not a plain name. |
 | `in` | Which part of the request the value was sent in: `query` or `body`. A form is a body, and so is an action's input. A route can read a query and a body at once, and this says which one a `path` is in. A value in the route's own path is refused without a list today (`invalid_path_param`); when it has one, its entry will say `path`. |
 | `label` | What a page calls the field: its `shown as`, or else the label a form draws from its name (`due_date` is `Due date`). For a value inside a list or a record, the label of the field at the end of the path: `lines[0].quantity` is `Quantity`, and an item of a list, `days[1]`, has the list's label. Empty when the whole body or query is refused, which names no field. A page of your own shows it beside `message`. |
 | `message` | One whole sentence for a person that says what to write there: `Write a number between 1 and 6.`, `Fill this in.`, or your own words where the rule has `else "..."`. It is the same sentence for a JSON body, a form, a query and a flag of `corvid act`. It never names the field, shows the value, or names a type or a `calc`, so a page can put it under the field as it is. A rule of your own with no `else` says `This value is not accepted.` |
@@ -311,8 +311,8 @@ absence to mean that nothing was sent (`missing` says that):
   whole is not sent back, and neither is a list of such records. A field
   beside the `Secret` that is refused on its own is.
 - It is longer than 200 characters of JSON.
-- The key is one the type does not declare. No type says what it holds,
-  so it is not sent back.
+- The key is one the type does not declare, or was given two values. No
+  type has read what it holds, so it is not sent back.
 
 Two more things to know about it:
 
@@ -390,6 +390,33 @@ and nothing else.
 | JSON to an action that takes several inputs, or one input that is not a record | `invalid_input` |
 | JSON to an action that takes one record, when its type or a built-in rule refuses any value | `invalid_body` |
 | JSON to an action that takes one record, when only `calc` rules of your own refuse | `invalid_input` |
+
+**A form carries the fields it declares.** A posted form with a field
+nobody declared is refused by the field's name, as a JSON body with an
+undeclared key is: `extra=1` answers `"detail": "`extra`: This is not a
+field of what is expected here."`. So a misspelt field, or a page still
+sending one you renamed, is told and not dropped in silence. What was
+typed into it is not sent back, and its entry comes after the ones for
+fields the form does have. The fields Corvid's own forms add
+(`corvid_csrf`, `corvid_form`, `corvid_back`) go through. In a form you
+write by hand, a button with a `name` is a field too: leave the name out,
+or declare it. A query is not held to this: a link gathers parameters as
+it is shared (`utm_source`, `fbclid`), and the person who follows it
+cannot take them out, so a parameter your route does not declare is
+ignored. Nor is a `verified` route, whose provider adds fields without
+notice.
+
+**JSON says one thing under each key.** `{"title": "", "title": "Dune"}`
+gives `title` two values, and is refused by that key wherever in the body
+it is: `"detail": "`title`: Give one value here."`, the sentence a form
+with `title` twice is told. A proxy or a log that reads the first value
+would otherwise see one thing and your program another. Its entry says
+`"rule": "one value"` and `"found": "2 values"`, never the values, and
+nothing else in the body is read. The same holds for an action's JSON, an
+assistant's call, a person's grant to an assistant, `corvid act --json`
+and the payload of `corvid jobs enqueue`. It does not hold for a
+`verified` route, whose provider signs every byte, nor for text your
+program reads itself with `T.from_json`: both take the last value.
 
 Route types do not need to be `public` to appear in the published
 schema. The [JSON reference](../reference/stdlib/json.md#public-json-mapping)
