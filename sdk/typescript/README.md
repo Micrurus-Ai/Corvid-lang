@@ -42,6 +42,15 @@ npm install --install-links /path/to/Corvid-lang/sdk/typescript/client
 
 `python scripts/verify_client_package.py --cli target/debug/corvid` packs it as npm would, and installs the packed file into a new project.
 
+`@corvid-lang/react` is installed the same way. It is built with the client beside it, so build the client first:
+
+```bash
+(cd /path/to/Corvid-lang/sdk/typescript/react && npm ci && npm run build)
+npm install --install-links /path/to/Corvid-lang/sdk/typescript/client /path/to/Corvid-lang/sdk/typescript/react
+```
+
+`python scripts/verify_react_package.py --cli target/debug/corvid` checks it, and builds the starter on it.
+
 ## Usage
 
 ```bash

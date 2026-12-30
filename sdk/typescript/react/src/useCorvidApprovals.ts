@@ -1,10 +1,9 @@
-// React hook for mid-invocation approvals (slice 51n).
+// React hook for mid-invocation approvals.
 //
 // A Corvid agent that reaches an approval-requiring action emits an
-// `approval_required` event mid-stream (slice 51h / the corvid-ai event
-// protocol). This hook collects those from a live stream handle and
-// exposes approve/deny actions that POST to the backend's approval
-// endpoints via the shared client.
+// `approval_required` event mid-stream. This hook collects
+// those from a live stream handle and exposes approve/deny actions
+// that POST to the backend's approval endpoints via the shared client.
 
 import { useCallback, useEffect, useState } from "react";
 import { CorvidClient, type AgentEvent, type ApprovalRequest } from "@corvid-lang/client";

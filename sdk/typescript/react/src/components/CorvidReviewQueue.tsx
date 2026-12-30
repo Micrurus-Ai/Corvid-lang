@@ -1,4 +1,4 @@
-// Human-review queue (slice 51p). A generic list of items awaiting a
+// Human-review queue. A generic list of items awaiting a
 // human decision (accept / reject) — the frontend face of a
 // confidence-gated or approval-gated workflow. Paginate the source with
 // `useCorvidPaginated` and feed its items here.
