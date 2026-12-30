@@ -580,7 +580,8 @@ pub unsafe extern "C" fn corvid_runtime_call(
     // interpreter records nothing for them (`crate::json::dispatch_read`).
     if let Some(answer) = crate::json::dispatch_read(&name, &values) {
         let answer = answer.unwrap_or_else(|fault| panic!("internal compiler error: native code called `{name}` wrongly: {fault}"));
-        return unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload) };
+        let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
+        return unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload, place) };
     }
     // A tool that takes a secret gets the revealed form; every record of
     // the call holds `values`, as on the interpreter.
@@ -618,7 +619,8 @@ pub unsafe extern "C" fn corvid_runtime_call(
             return RESULT_TAG_OK;
         }
     };
-    unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload) }
+    let place = unsafe { crate::ffi_bridge::outage::static_place(place, place_len) };
+    unsafe { write_answer(&runtime, &name, answer, plan, plan_len, typeinfos, payload, place) }
 }
 
 /// Writes `Ok(object)` of the plan's root type, a `Result` whose `Ok`
@@ -647,7 +649,8 @@ pub(super) unsafe fn write_ok_object(
 /// the plan's root, and writes the native value to `payload`: the end of
 /// [`corvid_runtime_call`], shared with `std:db`'s native calls. An answer
 /// that does not fit is a connector's failure value where it declares one,
-/// and otherwise an unusable reply, worded as the interpreter words it.
+/// and otherwise an unusable reply, worded as the interpreter words it and
+/// shown at `place`, where the call is written, as a failed call is.
 ///
 /// # Safety
 /// As for [`corvid_runtime_call`]'s `plan`, `plan_len`, `typeinfos` and
@@ -660,6 +663,7 @@ pub(super) unsafe fn write_answer(
     plan_len: i64,
     typeinfos: *const *const c_void,
     payload: *mut i64,
+    place: Option<&str>,
 ) -> i64 {
     let name = name.to_string();
     let plan = unsafe { cached_plan(plan, plan_len) };
@@ -688,7 +692,7 @@ pub(super) unsafe fn write_answer(
                 };
                 let unusable = format!("unusable reply: {}", corvid_public_json::unusable_answer(kind, &name, &problem));
                 crate::ffi_bridge::outage::fail(
-                    format!("corvid: {unusable}"),
+                    crate::ffi_bridge::outage::shown_at(format!("corvid: {unusable}"), &name, place),
                     Some(crate::ffi_bridge::outage::Caught::new(corvid_ast::FailureKind::Unusable, name.as_str(), &unusable)),
                 );
                 unsafe { payload.write(0) };
