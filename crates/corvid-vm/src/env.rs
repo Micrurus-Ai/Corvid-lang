@@ -57,6 +57,12 @@ impl Env {
         self.locals.insert(id, value);
     }
 
+    /// End the binding at `id`: a name whose scope has ended, such as one
+    /// a `match` arm's pattern bound, once the arm is done.
+    pub fn unbind(&mut self, id: LocalId) {
+        self.locals.remove(&id);
+    }
+
     /// Return a clone of the value bound at `id`, or `None` if unbound.
     pub fn lookup(&self, id: LocalId) -> Option<Value> {
         self.locals.get(&id).cloned()

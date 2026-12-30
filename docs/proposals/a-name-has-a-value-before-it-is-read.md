@@ -1,5 +1,7 @@
 # A name has a value before it is read
 
+**Changed on 2026-12-28.** What this page says about a name a `match` pattern binds (read after the `match`, read in a later arm, bound again from before the `match`; `E0272` and `E0274`) was replaced by [a pattern's name belongs to its arm](a-patterns-name-belongs-to-its-arm.md). The rest stands.
+
 Found on 2026-12-26 while building #1394 (a later match arm reading a name an earlier arm's pattern may not have bound). It gives wrong behaviour at run time and a compiler bug in a build, so it goes ahead of the list's order.
 
 ## The bug
