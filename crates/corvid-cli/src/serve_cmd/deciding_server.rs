@@ -110,7 +110,7 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
         let bypass_runtime = time_limit::limited(&bypass_runtime, time_limit::of_handler(&self.0.ir, &held.agent));
         let (ir, agent, runtime) = (self.0.ir.clone(), held.agent.clone(), bypass_runtime.clone());
         let run = async move { run_ir_answering_page(&ir, Some(&agent), args, &runtime).await };
-        let ended = time_limit::in_time(&bypass_runtime, run).await.unwrap_or_else(|| Err(time_limit::late(&bypass_runtime)));
+        let ended = time_limit::in_time("approved execution", &bypass_runtime, run).await.unwrap_or_else(|| Err(time_limit::late(&bypass_runtime)));
         let reply = reply_encoding(self.0, &held.agent);
         match ended {
             Ok((value, page_status)) => Ran::Answered {

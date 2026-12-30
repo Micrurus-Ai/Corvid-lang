@@ -334,6 +334,7 @@ async fn execute_in_run(
     // The input is read, so the call's clock starts.
     let opened = super::time_limit::limited(&opened, super::time_limit::of_handler(&state.ir, &endpoint.agent));
     let endpoint = state.action_catalog.iter().find(|declared| declared.name == endpoint.name).cloned().expect("every call is to a declared action");
+    let label = action_label(&endpoint);
     let (serving, enforced, runtime) = (state.clone(), enforced.cloned(), opened.clone());
     let answering = async move {
         // The caller reads the reply as it comes, a stream item by item.
@@ -342,7 +343,7 @@ async fn execute_in_run(
             Ran::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
         }
     };
-    super::time_limit::answer_in_time(state, &opened, answering).await
+    super::time_limit::answer_in_time(state, &label, &opened, answering).await
 }
 
 /// [`execute`], in the call's run `opened`, with the run's fan-out

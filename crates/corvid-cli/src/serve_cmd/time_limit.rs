@@ -25,9 +25,10 @@ use corvid_runtime::request_stop::RequestStop;
 use super::ServeState;
 
 /// How long past its limit a request's run is given to end itself before
-/// its caller is answered without it. A run stops within a step, so its
-/// record is almost always written before its caller reads the answer.
-const TO_END_ITSELF: Duration = Duration::from_millis(100);
+/// its caller is answered without it: the second a built server gives its
+/// runner. A run stops within a step, so its caller is almost always
+/// answered at the limit, with the run's record already written.
+const TO_END_ITSELF: Duration = Duration::from_secs(1);
 
 /// The limit the route or action whose handler is `handler` runs under.
 pub(super) fn of_handler(ir: &IrFile, handler: &str) -> RequestLimit {
@@ -75,8 +76,9 @@ impl<T> Drop for EndsWithItsCaller<T> {
 /// What `work`, a run on `runtime`, gives, or `None` at the limit of
 /// `runtime`'s request when the run is still in a step that cannot be cut
 /// short: it is left to end after that step. With no limit, `work` runs
-/// here, as part of its caller's request.
-pub(super) async fn in_time<T: Send + 'static>(runtime: &Runtime, work: impl Future<Output = T> + Send + 'static) -> Option<T> {
+/// here, as part of its caller's request. `route` is what the server's log
+/// calls the request.
+pub(super) async fn in_time<T: Send + 'static>(route: &str, runtime: &Runtime, work: impl Future<Output = T> + Send + 'static) -> Option<T> {
     let Some(stop) = runtime.request_stop().cloned() else { return Some(work.await) };
     let mut running = EndsWithItsCaller(Some(tokio::spawn(work)));
     let task = running.0.as_mut().expect("the task was just started");
@@ -95,7 +97,13 @@ pub(super) async fn in_time<T: Send + 'static>(runtime: &Runtime, work: impl Fut
             Ok(panic) => std::panic::resume_unwind(panic),
             Err(_) => unreachable!("only a request dropped with its caller stops its task"),
         },
-        None => None,
+        None => {
+            eprintln!(
+                "corvid serve: {route}: still in one step a second past its {}-second limit; its caller is answered without it, and the program ends when that step does",
+                stop.seconds()
+            );
+            None
+        }
     }
 }
 
@@ -103,8 +111,8 @@ pub(super) async fn in_time<T: Send + 'static>(runtime: &Runtime, work: impl Fut
 /// in time, or else the late request's answer, naming the same run. The
 /// run's trace is sent on by the task that ends it
 /// (`run_route::with_run_header`).
-pub(super) async fn answer_in_time(state: &ServeState, runtime: &Runtime, answering: impl Future<Output = Response> + Send + 'static) -> Response {
-    match in_time(runtime, answering).await {
+pub(super) async fn answer_in_time(state: &ServeState, route: &str, runtime: &Runtime, answering: impl Future<Output = Response> + Send + 'static) -> Response {
+    match in_time(route, runtime, answering).await {
         Some(answer) => answer,
         None => super::run_route::naming_its_run(state, runtime, late_answer(seconds(runtime))),
     }
@@ -149,21 +157,21 @@ mod tests {
     }
 
     /// One long step holds its thread past the limit: the caller is
-    /// answered at the limit, and the step's task ends by itself after it.
+    /// answered without it, and the step's task ends by itself after it.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_caller_is_answered_at_the_limit_while_one_step_goes_on() {
+    async fn a_caller_is_answered_while_one_long_step_goes_on() {
         let ended = Arc::new(AtomicBool::new(false));
         let ends = ended.clone();
         let asked = Instant::now();
-        let given = in_time(&a_runtime(1), async move {
-            std::thread::sleep(Duration::from_secs(2));
+        let given = in_time("GET /slow", &a_runtime(1), async move {
+            std::thread::sleep(Duration::from_secs(4));
             ends.store(true, Ordering::SeqCst);
         })
         .await;
         assert_eq!(given, None);
-        assert!(asked.elapsed() < Duration::from_millis(1_600), "answered after {:?}", asked.elapsed());
+        assert!(asked.elapsed() < Duration::from_millis(2_800), "answered after {:?}", asked.elapsed());
         assert!(!ended.load(Ordering::SeqCst));
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
+        tokio::time::sleep(Duration::from_millis(2_500)).await;
         assert!(ended.load(Ordering::SeqCst), "the task was left to end and record its end");
     }
 
@@ -179,7 +187,7 @@ mod tests {
         let dropped = Arc::new(AtomicBool::new(false));
         let held = Dropped(dropped.clone());
         let runtime = a_runtime(60);
-        let call = in_time(&runtime, async move {
+        let call = in_time("GET /slow", &runtime, async move {
             let _held = held;
             std::future::pending::<()>().await
         });
@@ -192,6 +200,6 @@ mod tests {
     async fn work_with_no_limit_runs_as_part_of_its_request() {
         let runtime = limited(&Runtime::builder().build(), RequestLimit::NoLimit);
         assert!(runtime.request_stop().is_none());
-        assert_eq!(in_time(&runtime, async { 7 }).await, Some(7));
+        assert_eq!(in_time("GET /slow", &runtime, async { 7 }).await, Some(7));
     }
 }

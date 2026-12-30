@@ -459,11 +459,7 @@ fn a_caller_slow_to_read_does_not_make_the_request_late() {
         let desk = Desk::open(server);
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", desk.port)).unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-        write!(stream, "GET /long-answer HTTP/1.1
-Host: localhost
-Connection: close
-
-").unwrap();
+        write!(stream, "GET /long-answer HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").unwrap();
         std::thread::sleep(Duration::from_secs(4));
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();

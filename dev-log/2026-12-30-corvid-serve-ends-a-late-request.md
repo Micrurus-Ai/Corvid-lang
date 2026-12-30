@@ -10,7 +10,7 @@ Readiness 412, `corvid serve`'s half of slice 2 of [a request's time limit is de
 2. *In the place of a call to the world outside.* A model or tool call that has not answered is dropped and the stop takes its place, so it passes up through the program, and an open `atomic` rolls back and says so in the trace.
 3. *Around the whole run,* for a wait anywhere else (a lock, a pool, a slow rollback). What it waited for is dropped.
 
-The caller's side is `serve_cmd/time_limit.rs`. A limited request runs on its own task, and the connection waits for it until the limit and 100 ms more. A run ends itself within a step, so its record is almost always written before the caller reads the answer. When it is in one long step that cannot be cut short (one huge sort), the caller is answered without it, and the task ends after that step and writes the same record then. A caller who leaves still ends the work, as before.
+The caller's side is `serve_cmd/time_limit.rs`. A limited request runs on its own task, and the connection waits for it until the limit and one second more, the second a built server gives its runner. A run ends itself within a step, so its caller is almost always answered at the limit, with the record already written. When it is in one long step that cannot be cut short (one huge sort), the caller is answered after that second without it, the server's log says so, and the task ends after that step and writes the same record then. A caller who leaves still ends the work, as before.
 
 **The questions this had to answer.**
 

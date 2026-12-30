@@ -313,8 +313,9 @@ async fn answer_in_run(
     };
     // The request is read, so its clock starts.
     let opened = time_limit::limited(opened, time_limit::of_handler(&state.ir, &meta.handler_agent));
+    let label = format!("{} {}", meta.method.as_str(), meta.route_path);
     let handled = run_handler(state.clone(), meta, opened.clone(), args, enforced_actor, sent, fetched_by_a_script);
-    let mut response = time_limit::answer_in_time(state, &opened, handled).await;
+    let mut response = time_limit::answer_in_time(state, &label, &opened, handled).await;
     if let Some(posted) = posted_form {
         response.extensions_mut().insert(posted);
     }

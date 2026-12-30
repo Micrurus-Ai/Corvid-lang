@@ -236,7 +236,10 @@ server shop:
 - A server that says nothing is warned about (W0704) and keeps what it
   did before: `corvid serve` sets no limit, and a built server ends a
   handler after `CORVID_HANDLER_TIMEOUT_MS`, 30 seconds unless set. That
-  becomes an error in a release on or after 2027-06-30.
+  becomes an error in a release on or after 2027-06-30. A built server
+  reads that setting only for a server that declares no limit, and not
+  after 2027-06-30; when it is set, the server warns by name as it
+  starts, and `corvid doctor` says the same.
   `corvid upgrade apply .` writes `timeout: 30s` into each such server.
 - The Application Contract gives each route's and action's limit as
   `timeout_secs`, and the OpenAPI description as
