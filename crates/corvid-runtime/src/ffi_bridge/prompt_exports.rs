@@ -73,6 +73,16 @@ struct EnsembleCall<'a> {
     image_count: u64,
 }
 
+/// An ensemble's answer with its confidence and tokens, computed as the
+/// interpreter computes them (`interp/prompt/voting.rs`): the lowest
+/// member's confidence times the share that agreed, or the escalated
+/// model's own, and every answer's tokens together.
+struct VotedAnswer {
+    answer: crate::ffi_bridge::typed_json::NativeAnswer,
+    confidence: f64,
+    tokens: u64,
+}
+
 /// Why an ensemble gave no answer.
 enum EnsembleFailure {
     /// The call cannot be made as configured; it stops the program.
@@ -96,7 +106,8 @@ fn ensemble_answer(
     call: &EnsembleCall<'_>,
     decode: &dyn Fn(serde_json::Value) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, String>,
     shown: &dyn Fn(&crate::ffi_bridge::typed_json::NativeAnswer) -> Result<String, String>,
-) -> Result<crate::ffi_bridge::typed_json::NativeAnswer, EnsembleFailure> {
+    answer_tokens: &dyn Fn(crate::llm::TokenUsage, &crate::ffi_bridge::typed_json::NativeAnswer) -> u64,
+) -> Result<VotedAnswer, EnsembleFailure> {
     use crate::ffi_bridge::typed_json::NativeAnswer;
     let runtime = state.corvid_runtime();
     let select = |member: &EnsembleMember| {
@@ -153,19 +164,22 @@ fn ensemble_answer(
 
     let discard = |answers: Vec<NativeAnswer>| answers.into_iter().for_each(NativeAnswer::discard);
     // One member's response: charged, decoded, and its correctness
-    // recorded; answers the decoded value and its text for the vote.
-    let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String), EnsembleFailure> {
+    // recorded; answers the decoded value, its text for the vote, its
+    // confidence (the model's, never above the prompt's) and its tokens.
+    let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String, f64, u64), EnsembleFailure> {
         if let Some(declared) = call.declared {
             charge_declared_when_unpriced(state, response.charged_model(model), declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
         let recorded_from = response.recorded_from.clone();
+        let usage = response.usage;
+        let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
         let answer = decode(response.value).map_err(|reason| EnsembleFailure::Unusable(reason, recorded_from))?;
         if let (true, Some(observed)) = (call.calibrated, response.calibration) {
-            let confidence = call.effect_confidence.min(response.confidence.unwrap_or(1.0));
             runtime.record_calibration(call.prompt, model, confidence, observed.actual_correct);
         }
+        let tokens = answer_tokens(usage, &answer);
         match shown(&answer) {
-            Ok(text) => Ok((answer, text)),
+            Ok(text) => Ok((answer, text, confidence, tokens)),
             Err(reason) => {
                 answer.discard();
                 Err(EnsembleFailure::Stop(reason))
@@ -174,12 +188,16 @@ fn ensemble_answer(
     };
     let mut answers: Vec<NativeAnswer> = Vec::with_capacity(plan.members.len());
     let mut results: Vec<String> = Vec::with_capacity(plan.members.len());
+    let mut lowest_confidence = 1.0_f64;
+    let mut tokens: u64 = 0;
     for (member, response) in plan.members.iter().zip(asked) {
         let taken = response.map_err(EnsembleFailure::Call).and_then(|response| take(&member.model, response));
         match taken {
-            Ok((answer, text)) => {
+            Ok((answer, text, confidence, used)) => {
                 answers.push(answer);
                 results.push(text);
+                lowest_confidence = lowest_confidence.min(confidence);
+                tokens += used;
             }
             Err(failure) => {
                 discard(answers);
@@ -191,6 +209,7 @@ fn ensemble_answer(
     let (vote, weights) = runtime.ensemble_vote(call.prompt, &members, &results, plan.weighted);
     let disagreed = vote.agreement_rate < 1.0 - f64::EPSILON;
     let mut escalated_to = None;
+    let mut confidence = lowest_confidence * vote.agreement_rate;
     let winner = match (&plan.escalation, disagreed) {
         (Some(escalation), true) => {
             // The members disagreed: the configured model decides.
@@ -200,12 +219,14 @@ fn ensemble_answer(
                 super::outage::within_deadline(&state.tokio_handle(), async move { runtime.call_llm_cacheable(request, cacheable).await })
                     .map_err(EnsembleFailure::Call)
                     .and_then(|response| take(&model, response))
-                    .map(|(answer, _)| (answer, model))
+                    .map(|(answer, _, decided_confidence, used)| (answer, model, decided_confidence, used))
             });
             match decided {
-                Ok((answer, model)) => {
+                Ok((answer, model, decided_confidence, used)) => {
                     discard(answers);
                     escalated_to = Some(model);
+                    confidence = decided_confidence;
+                    tokens += used;
                     answer
                 }
                 Err(failure) => {
@@ -222,7 +243,7 @@ fn ensemble_answer(
         }
     };
     runtime.record_ensemble_vote(call.prompt, members, results, &vote, weights, escalated_to);
-    Ok(winner)
+    Ok(VotedAnswer { answer: winner, confidence, tokens })
 }
 
 /// One stage of a `progressive:` prompt, as the compiler writes it: the
@@ -514,6 +535,21 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         -2 => Some(crate::llm::CachePoint::AfterSystem),
         bytes => usize::try_from(bytes).ok().map(|bytes| crate::llm::CachePoint::AfterPrefix { bytes }),
     };
+    // An answer's tokens, as the interpreter counts them: the provider's
+    // count, or an estimate from the answer's text. One rule for a single
+    // answer and for each of an ensemble's.
+    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
+        if usage.completion_tokens > 0 {
+            u64::from(usage.completion_tokens)
+        } else if usage.total_tokens > 0 {
+            u64::from(usage.total_tokens)
+        } else {
+            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
+                .map(|json| json.to_string())
+                .unwrap_or_default();
+            crate::estimate_tokens(&text)
+        }
+    };
     // An `ensemble` asks every member at once and votes, as the
     // interpreter does; it is the whole call.
     let ensemble_text = unsafe { borrow_corvid_string(&ensemble) };
@@ -540,11 +576,19 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
         let shown = |answer: &crate::ffi_bridge::typed_json::NativeAnswer| unsafe {
             crate::ffi_bridge::typed_json::judged_text(answer, plan, plan_len, typeinfos)
         };
-        let outcome = ensemble_answer(state, &members, &call, &decode, &shown);
+        let outcome = ensemble_answer(state, &members, &call, &decode, &shown, &answer_tokens);
         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
         return match outcome {
-            Ok(answer) => {
-                unsafe { payload.write(answer.bits) };
+            Ok(voted) => {
+                // The ensemble's confidence and tokens, which a stream's
+                // `min_confidence` and `max_tokens` are held to.
+                if !answer_facts.is_null() {
+                    unsafe {
+                        answer_facts.write(voted.confidence);
+                        answer_facts.add(1).write(voted.tokens as f64);
+                    }
+                }
+                unsafe { payload.write(voted.answer.bits) };
                 0
             }
             Err(EnsembleFailure::Stop(message)) => fail(prompt_failure(&prompt_name, &message), None, payload),
@@ -841,18 +885,6 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // confidence, never above what the prompt declares,
                     // and the provider's count of the answer's tokens, or
                     // an estimate from the answer's text.
-                    let answer_tokens = |usage: crate::llm::TokenUsage, answer: &crate::ffi_bridge::typed_json::NativeAnswer| {
-                        if usage.completion_tokens > 0 {
-                            u64::from(usage.completion_tokens)
-                        } else if usage.total_tokens > 0 {
-                            u64::from(usage.total_tokens)
-                        } else {
-                            let text = unsafe { crate::ffi_bridge::typed_json::answer_json(answer, plan, plan_len, typeinfos) }
-                                .map(|json| json.to_string())
-                                .unwrap_or_default();
-                            crate::estimate_tokens(&text)
-                        }
-                    };
                     let mut confidence = effect_confidence.min(reply_confidence);
                     let mut tokens = answer_tokens(reply_usage, &answer);
                     // `escalate_to`: an answer below the prompt's floor is
