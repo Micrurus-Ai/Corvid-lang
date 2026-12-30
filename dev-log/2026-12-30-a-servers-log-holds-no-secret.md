@@ -7,15 +7,32 @@ Readiness 833. A log is read and shared, and an error quotes what it was given: 
 - The writer the native bridge used, `say!`, is now the runtime's (`corvid_runtime::log_line`), and `corvid serve` writes with it too. It replaces every secret the process knows and the password of any address, by the rule traces use.
 - One test in each crate reads the sources and fails when a line is written past it. What is written past it on purpose is data another process reads, each marked by its constant.
 
+## Python's error stream (738)
+
+Python runs inside `corvid serve`'s process, so what it wrote to `sys.stderr` went round the log's writer. The runtime now hands the Python plugin its writer, and `sys.stderr` becomes a standard text stream whose bytes go there. A built server's Python host does the same. Its parent already replaced secrets in each line it relayed, but a key of several lines, such as a signing key, is recognised only whole, and it reached a built server's log line by line.
+
+What Python writes is held until it ends a line, so a key written by one `print` arrives in one piece.
+
+Two other ways were considered:
+
+- **Replace the process's error stream itself with a pipe the server reads.** It would also see a C extension's writes. It loses the last lines when the process crashes, which are the lines a crash is explained by.
+- **Do it for every command.** `corvid run` in a terminal leaves Python its terminal, so a progress bar still draws.
+
+The plugin's version goes from 4 to 5. `corvid` and its plugin are installed together, and a plugin of another version is refused by name.
+
+`say!` also no longer panics when nobody reads the log any more. The line is lost, and the request that wrote it goes on.
+
 ## Left as it is
 
 - The checker's findings printed before a server starts show the program's own source, as `corvid check` does.
-- What an imported Python function prints to its error stream still reaches `corvid serve`'s log unread (item 738).
+- What Python prints to its standard output reaches either server's output as it is, and so does what a C extension, or a program Python starts, writes to the error stream itself (filed).
 - A secret the process has not been told of, and whose variable is not named like one, cannot be recognised (item 835).
 
 ## Tested
 
 On Linux. A server whose folder for traces cannot be made quotes the path in its error. With a variable named like a secret inside that path, the old code printed it, and the line now says `<redacted>`. The runtime's library tests, the command line's unit tests, the smoke tests, the failure pages and served traces pass.
+
+For Python: one program writes keys in six ways (`print`, `logging`, the stream's bytes, a traceback, a thread, and a key of several lines), and neither server's log holds one. With `corvid serve`'s connection taken out, its log held all of them. With the built server's taken out, its log held the key of several lines. The other tests of Python under both servers pass.
 
 ## Not tested
 

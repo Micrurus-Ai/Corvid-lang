@@ -20,6 +20,7 @@
 
 use std::ffi::{c_char, CStr, CString};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -27,11 +28,14 @@ use serde_json::Value;
 use crate::errors::RuntimeError;
 
 /// The boundary version this runtime speaks (the plugin's `ABI_VERSION`).
-/// Version 4 added the `check` request the start check sends.
-const ABI_VERSION: u32 = 4;
+/// Version 4 added the `check` request the start check sends, and version
+/// 5 the error stream a server's log takes ([`error_stream_to_log`]).
+const ABI_VERSION: u32 = 5;
 
 type RequestFn = unsafe extern "C" fn(*const c_char) -> *mut c_char;
 type FreeFn = unsafe extern "C" fn(*mut c_char);
+type ErrorWriter = unsafe extern "C" fn(*const u8, usize);
+type WriteErrorsToFn = unsafe extern "C" fn(ErrorWriter) -> bool;
 
 struct Plugin {
     // Leaked when opened, so never closed: the plugin and Python stay
@@ -42,6 +46,7 @@ struct Plugin {
     _plugin: &'static libloading::Library,
     request: RequestFn,
     free: FreeFn,
+    write_errors_to: WriteErrorsToFn,
 }
 
 /// The plugin file's name on this platform.
@@ -432,7 +437,13 @@ fn load() -> Result<Plugin, RuntimeError> {
         }
         let request: RequestFn = *plugin.get::<RequestFn>(b"corvid_python_request\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
         let free: FreeFn = *plugin.get::<FreeFn>(b"corvid_python_free\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
-        Ok(Plugin { _python: python, python_library, _plugin: plugin, request, free })
+        let write_errors_to: WriteErrorsToFn =
+            *plugin.get::<WriteErrorsToFn>(b"corvid_python_write_errors_to\0").map_err(|e| RuntimeError::PythonUnavailable { reason: e.to_string() })?;
+        let opened = Plugin { _python: python, python_library, _plugin: plugin, request, free, write_errors_to };
+        if ERRORS_TO_LOG.load(Ordering::SeqCst) {
+            opened.write_errors_to_log()?;
+        }
+        Ok(opened)
     }
 }
 
@@ -455,6 +466,49 @@ fn how_to_match_the_plugin(path: &std::path::Path) -> String {
     format!("Install Corvid again, which brings both: `{install}`")
 }
 
+/// Whether what Python writes to its error stream goes to the log.
+static ERRORS_TO_LOG: AtomicBool = AtomicBool::new(false);
+
+static PLUGIN: OnceLock<Result<Plugin, RuntimeError>> = OnceLock::new();
+
+/// From now on, write what Python writes to `sys.stderr` to this process's
+/// log, through the one writer that replaces secrets
+/// ([`crate::log_line::say`]). A server calls it before any Python runs. A
+/// command run in a terminal does not: there Python keeps the terminal, so
+/// a progress bar draws as it does under `python3`.
+pub fn error_stream_to_log() -> Result<(), RuntimeError> {
+    ERRORS_TO_LOG.store(true, Ordering::SeqCst);
+    // Python that is open already is told now; otherwise `load` tells it.
+    match PLUGIN.get() {
+        Some(Ok(opened)) => on_python_thread(|| opened.write_errors_to_log()),
+        _ => Ok(()),
+    }
+}
+
+impl Plugin {
+    /// Ask the plugin to write Python's error stream to the log. Called on
+    /// the thread Python calls run on.
+    fn write_errors_to_log(&self) -> Result<(), RuntimeError> {
+        if unsafe { (self.write_errors_to)(say_for_python) } {
+            return Ok(());
+        }
+        Err(RuntimeError::PythonUnavailable {
+            reason: "this program calls Python, and what Python writes to its error stream could not be sent to the server's log, \
+                     where secrets are replaced"
+                .into(),
+        })
+    }
+}
+
+/// The writer Python's error stream is given.
+unsafe extern "C" fn say_for_python(text: *const u8, length: usize) {
+    // Nothing may unwind into Python.
+    let _ = std::panic::catch_unwind(|| {
+        let text = unsafe { std::slice::from_raw_parts(text, length) };
+        crate::log_line::say(&String::from_utf8_lossy(text));
+    });
+}
+
 fn plugin() -> Result<&'static Plugin, RuntimeError> {
     // Never unloaded, on purpose. A static is never dropped, so the plugin
     // and Python's library stay open until the process is gone, and
@@ -462,7 +516,6 @@ fn plugin() -> Result<&'static Plugin, RuntimeError> {
     // C's `exit`, whose `atexit` handlers (`corvid_runtime_shutdown`) run
     // while the thread Python calls run on still exists: closing either
     // library then could crash or hang the process after it has answered.
-    static PLUGIN: OnceLock<Result<Plugin, RuntimeError>> = OnceLock::new();
     PLUGIN.get_or_init(load).as_ref().map_err(Clone::clone)
 }
 

@@ -24,6 +24,8 @@
 //! "traceback"}}`. The plugin uses only Python's stable ABI, so any Python
 //! 3.8 or newer serves it.
 
+mod error_stream;
+
 use std::collections::HashMap;
 use std::ffi::{c_char, CStr, CString};
 use std::sync::{Mutex, OnceLock};
@@ -35,12 +37,21 @@ use serde_json::{json, Map, Number, Value};
 
 /// The boundary's version. The runtime refuses a plugin whose version it
 /// does not speak, by name, instead of misreading its replies. Version 4
-/// added the `check` request.
-pub const ABI_VERSION: u32 = 4;
+/// added the `check` request, and version 5 [`corvid_python_write_errors_to`].
+pub const ABI_VERSION: u32 = 5;
 
 #[no_mangle]
 pub extern "C" fn corvid_python_abi() -> u32 {
     ABI_VERSION
+}
+
+/// Sends what Python writes to `sys.stderr` to `writer` from now on, and
+/// says whether it does. The writer gets UTF-8 text and its length, may be
+/// called from any thread Python code runs on, and must not call Python.
+#[no_mangle]
+pub extern "C" fn corvid_python_write_errors_to(writer: error_stream::ErrorWriter) -> bool {
+    initialize();
+    error_stream::write_through(writer).is_ok()
 }
 
 /// Handles one JSON request; the reply must be released with
@@ -70,9 +81,14 @@ pub unsafe extern "C" fn corvid_python_free(reply: *mut c_char) {
     }
 }
 
-fn handle(request: &Value) -> Value {
+/// Start Python, once.
+fn initialize() {
     static INITIALIZED: OnceLock<()> = OnceLock::new();
     INITIALIZED.get_or_init(|| Python::initialize());
+}
+
+fn handle(request: &Value) -> Value {
+    initialize();
     let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     let args: Vec<Value> = request.get("args").and_then(Value::as_array).cloned().unwrap_or_default();
     match request.get("op").and_then(Value::as_str) {

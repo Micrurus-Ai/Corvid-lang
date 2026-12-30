@@ -10,9 +10,13 @@
 //! it through its own log.
 
 /// Write `line` to the process's error stream, with every secret in it
-/// replaced.
+/// replaced. A log nobody reads any more, such as a closed pipe, loses the
+/// line and nothing else: `eprintln!` would panic, and end the request that
+/// was only reporting.
 pub fn say(line: &str) {
-    eprintln!("{}", crate::redact::of_the_process().redact_within(line));
+    use std::io::Write;
+    let line = crate::redact::of_the_process().redact_within(line);
+    let _ = writeln!(std::io::stderr(), "{line}");
 }
 
 /// [`say`] a line made as `format!` makes one.

@@ -338,6 +338,10 @@ pub(crate) fn cmd_serve(
     // interpreter's existing `UnknownTool` error surfaces the gap
     // at call time — the same behaviour the trial documented as
     // P1.1, now an honest signal rather than a silent regression.
+    //
+    // `tools.py` is the first Python that runs, so what Python writes to
+    // its error stream goes through the log's writer from here on.
+    corvid_runtime::python_plugin::error_stream_to_log()?;
     let host_tools = crate::host_tools::host_tools(file, &ir, tools_cdylib, "corvid serve")?;
 
     // What the project's `corvid.toml` says the program may reach (the

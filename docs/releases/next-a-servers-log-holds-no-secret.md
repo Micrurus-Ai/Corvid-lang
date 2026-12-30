@@ -10,4 +10,6 @@ This page is the record the next release's notes copy. It is not a release's not
 
 **What to do:** if such a log was shared, look in it for your secrets, and change any you find.
 
-**Still not replaced:** what an imported Python function prints itself, and a secret in a variable whose name does not say it is one.
+**What a Python function writes to `sys.stderr` is included**, on both servers: a `print`, a `logging` line or a traceback. A line is written to the log once Python ends it.
+
+**Still not replaced:** what Python prints to its standard output, what a C extension or a program Python starts writes to the error stream itself, and a secret in a variable whose name does not say it is one.
