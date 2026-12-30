@@ -73,10 +73,8 @@ struct EnsembleCall<'a> {
     image_count: u64,
 }
 
-/// An ensemble's answer with its confidence and tokens, computed as the
-/// interpreter computes them (`interp/prompt/voting.rs`): the lowest
-/// member's confidence times the share that agreed, or the escalated
-/// model's own, and every answer's tokens together.
+/// An ensemble's answer with its confidence and tokens, by the rule both
+/// tiers use ([`crate::ensemble::ensemble_measure`]).
 struct VotedAnswer {
     answer: crate::ffi_bridge::typed_json::NativeAnswer,
     confidence: f64,
@@ -188,16 +186,14 @@ fn ensemble_answer(
     };
     let mut answers: Vec<NativeAnswer> = Vec::with_capacity(plan.members.len());
     let mut results: Vec<String> = Vec::with_capacity(plan.members.len());
-    let mut lowest_confidence = 1.0_f64;
-    let mut tokens: u64 = 0;
+    let mut measures: Vec<(f64, u64)> = Vec::with_capacity(plan.members.len());
     for (member, response) in plan.members.iter().zip(asked) {
         let taken = response.map_err(EnsembleFailure::Call).and_then(|response| take(&member.model, response));
         match taken {
             Ok((answer, text, confidence, used)) => {
                 answers.push(answer);
                 results.push(text);
-                lowest_confidence = lowest_confidence.min(confidence);
-                tokens += used;
+                measures.push((confidence, used));
             }
             Err(failure) => {
                 discard(answers);
@@ -209,7 +205,7 @@ fn ensemble_answer(
     let (vote, weights) = runtime.ensemble_vote(call.prompt, &members, &results, plan.weighted);
     let disagreed = vote.agreement_rate < 1.0 - f64::EPSILON;
     let mut escalated_to = None;
-    let mut confidence = lowest_confidence * vote.agreement_rate;
+    let mut escalated = None;
     let winner = match (&plan.escalation, disagreed) {
         (Some(escalation), true) => {
             // The members disagreed: the configured model decides.
@@ -225,8 +221,7 @@ fn ensemble_answer(
                 Ok((answer, model, decided_confidence, used)) => {
                     discard(answers);
                     escalated_to = Some(model);
-                    confidence = decided_confidence;
-                    tokens += used;
+                    escalated = Some((decided_confidence, used));
                     answer
                 }
                 Err(failure) => {
@@ -243,7 +238,8 @@ fn ensemble_answer(
         }
     };
     runtime.record_ensemble_vote(call.prompt, members, results, &vote, weights, escalated_to);
-    Ok(VotedAnswer { answer: winner, confidence, tokens })
+    let measure = crate::ensemble::ensemble_measure(&measures, vote.agreement_rate, escalated);
+    Ok(VotedAnswer { answer: winner, confidence: measure.confidence, tokens: measure.tokens })
 }
 
 /// One stage of a `progressive:` prompt, as the compiler writes it: the

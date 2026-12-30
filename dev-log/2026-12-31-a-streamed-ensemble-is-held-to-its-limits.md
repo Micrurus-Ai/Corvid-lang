@@ -11,6 +11,10 @@ A test runs a three-member ensemble where two agree, as a stream of text and as 
 - The native ensemble computes its confidence and tokens as the interpreter does and writes them where the stream reads them.
 - How an answer's tokens are counted (the provider's count, or an estimate from its text) was a closure in the single-prompt path; it is now one closure both paths call.
 
+## After review
+
+The automated review found the rule written twice: the interpreter computed the ensemble's confidence and tokens in `interp/prompt/voting.rs`, and this change computed them again in native code. The rule is now one function, `corvid_runtime::ensemble::ensemble_measure`, which both call, with a unit test that covers the escalated case. The interpreter's answers are unchanged.
+
 ## Tested
 
 On macOS:
