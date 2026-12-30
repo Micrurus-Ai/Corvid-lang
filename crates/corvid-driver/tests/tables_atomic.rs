@@ -112,6 +112,37 @@ async fn a_recorded_atomic_run_replays_without_the_database() {
     }
 }
 
+/// A request whose caller leaves is dropped where it waits. When that is
+/// inside an `atomic:` block, the block's writes are undone, and nothing
+/// that runs next runs inside its transaction. On Postgres its connection
+/// once went back to the pool with the transaction open: the next caller's
+/// writes joined it, and were lost with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_dropped_where_it_waits_is_undone_and_holds_nobody_else() {
+    for database in TestDatabase::every_engine().await {
+        let source = format!(
+            "{}\nagent fill(start: Int) -> Int:\n    atomic:\n        for i in range(start, start + 1000000):\n            entry = Ledger.insert(Ledger(i, \"abandoned\"))\n    return 1\n\nagent add(entry: Int) -> Int:\n    kept = Ledger.insert(Ledger(entry, \"kept\"))\n    return 1\n\nagent notes() -> String:\n    out = \"\"\n    for row in Ledger.all():\n        out = out + row.note + \",\"\n    return out\n",
+            program(&database.settings())
+        );
+        database.create_tables(&source).await;
+        let ir = compile_to_ir(&source).unwrap_or_else(|errors| panic!("must compile: {errors:#?}"));
+        let server = Runtime::builder().build();
+        for abandoned in 0..3 {
+            // The caller leaves while the block is still writing.
+            let left = tokio::time::timeout(std::time::Duration::from_millis(300), run_ir_with_runtime(&ir, Some("fill"), vec![Value::Int(1000)], &server)).await;
+            assert!(left.is_err(), "the block was still running on {}", database.label());
+            let added = run_ir_with_runtime(&ir, Some("add"), vec![Value::Int(abandoned)], &server).await.expect("the next request writes");
+            assert_eq!(added, Value::Int(1));
+        }
+        // Another program sees what was really committed: the server's own
+        // connection would show it the open transaction's rows too.
+        let outside = Runtime::builder().build();
+        let seen = run_ir_with_runtime(&ir, Some("notes"), vec![], &outside).await.expect("notes");
+        assert_eq!(seen, Value::String("kept,kept,kept,".into()), "what each later caller wrote was kept, and nothing the dropped blocks wrote, on {}", database.label());
+        database.finish().await;
+    }
+}
+
 /// Two runtimes write to one SQLite file at once, each in its own
 /// `atomic:` blocks. A transaction holds the file's writer turn, so the
 /// other waits in the queue instead of deadlocking on SQLite's lock,
