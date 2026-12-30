@@ -90,6 +90,10 @@ pub fn run_test_from_traces(args: TestFromTracesArgs<'_>) -> Result<u8> {
              is a bug"
         );
     }
+    if args.promote {
+        // Promoting runs the program again and keeps the new trace.
+        corvid_runtime::trace_switch::refuse_when_off("`corvid test --from-traces --promote`").map_err(corvid_driver::refused::refused)?;
+    }
     if let Some(n) = args.flake_detect {
         if n == 0 {
             anyhow::bail!("`--flake-detect` requires N >= 1 (got 0)");
