@@ -185,6 +185,14 @@ fn a_library_without_its_declaring_function_refuses_its_first_call_by_name() {
 /// the runtime looks nothing up and the call answers, even where the
 /// function's name cannot be found. A later call through the catalog then
 /// answers too.
+///
+/// Not on Linux: there the agent's own function reaches
+/// `corvid_library_declare` through the library's own dynamic symbol table,
+/// so renaming the name in the file breaks that call too ("undefined
+/// symbol"), which a library missing only the export would not do. On
+/// macOS and Windows the call is direct, and renaming hides only the
+/// export. The refusal above runs on every platform.
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn a_host_that_calls_the_agent_itself_needs_no_lookup() {
     let dir = tempfile::tempdir().unwrap();

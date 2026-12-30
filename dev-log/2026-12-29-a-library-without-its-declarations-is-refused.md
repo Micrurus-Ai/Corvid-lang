@@ -20,4 +20,4 @@ Readiness 995, asked for by Desktop before launch, after pc found it. A library'
 - `cargo check --workspace --all-targets` is clean, and `scripts/launch_check.py --on-a-pull-request` passes every gate.
 - `library_local_models` ran nothing: it needs the `local-models` feature, which was not built.
 
-**Not tested.** Linux and Windows locally; CI runs the test on both, and Windows is where the export went missing. A host that links the library statically is not in a test; the direct-call test holds the same path in a shared library.
+**Not tested.** Linux and Windows locally; CI runs the test on both, and Windows is where the export went missing. A host that links the library statically is not in a test; the direct-call test holds the same path in a shared library. That direct-call test does not run on Linux: there the agent's own function reaches `corvid_library_declare` through the library's dynamic symbol table, so renaming the name breaks that call too, which a library missing only the export would not do (CI showed "undefined symbol: corvid_library_declarX"). It runs on macOS and Windows, where the call is direct.
