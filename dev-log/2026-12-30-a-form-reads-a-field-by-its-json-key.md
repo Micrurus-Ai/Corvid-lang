@@ -17,8 +17,8 @@ Issue 1616, readiness 1121. A captcha names its own field (`cf-turnstile-respons
 **Tested.**
 
 - New: `a_form_reads_a_field_by_its_json_key_on_both_servers`, one program on `corvid serve` and on a built server, each answer compared whole. With the source before the change it fails at the first form sent by the key. `no_field_of_a_form_can_be_sent_under_a_name_the_form_keeps` fails before too. Unit tests of the shared rule.
-- Also passed: `cargo check --workspace --tests`; corvid-public-json lib (122); corvid-runtime lib tests on forms (42); grammar drift; the driver's `action_forms`, `blank_forms`, `native_forms`, `an_address_the_compiler_checks` and `book_snippets_compile`; the CLI's `native_routes` (29), `serve_actions` (25), `serve_calc_rules`, `native_route_calc_rules`, `serve_failure_pages`, `act_command`, `act_remote`, `declared_field_labels`, `a_rule_asked_before_storing_answers_the_caller` and five more that ask both servers for a refusal or a form; and the launch check's pull request gates.
+- Also passed: `cargo check --workspace --tests`; corvid-public-json lib (122); corvid-runtime lib tests on forms (42); corvid-vm lib; grammar drift; the driver's `action_forms`, `blank_forms`, `native_forms`, `an_address_the_compiler_checks` and `book_snippets_compile`; the CLI's `native_routes` (29), `serve_actions` (25), `serve_calc_rules`, `native_route_calc_rules`, `serve_failure_pages`, `act_command`, `act_remote`, `declared_field_labels`, `a_rule_asked_before_storing_answers_the_caller` and five more that ask both servers for a refusal or a form; and the launch check's pull request gates.
 
-**Not tested.** The page script's reading of a path such as `["cf-turnstile-response"]` was not run in a browser. No real captcha service was called. Windows and macOS are left to CI, as is the full suite.
+**Not tested.** The page script's reading of a path such as `["cf-turnstile-response"]` was not run in a browser, only its reading of the path in Node. No real captcha service was called. Windows and macOS are left to CI, as is the full suite.
 
-**Found and not filed.** They are in the pull request.
+**Found.** The pull request lists what else was met on the way.
