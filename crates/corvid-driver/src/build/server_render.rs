@@ -2312,6 +2312,7 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             }}
             if moved.lock().unwrap().is_some_and(|moved| moved.elapsed() >= wait) {{
                 late.store(true, Ordering::Release);
+                say!("corvid server: a stream's runner did not stop itself at its request's limit, so the server stopped it");
                 let _ = runner.lock().unwrap().kill();
                 break;
             }}
@@ -3752,6 +3753,9 @@ fn run_handler_admitting(limit: RequestLimit, run: Run, admission: Option<(tokio
                     let _ = child.wait();
                     let _ = stderr_reader.join();
                     let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+                    if limit.runner_stops_itself() {{
+                        say!("corvid server: a runner did not stop itself at its request's limit, so the server stopped it");
+                    }}
                     if let Some(id) = activity.lock().unwrap().take() {{
                         end_activity(&id, &limit.late().1);
                     }}
@@ -3829,8 +3833,16 @@ impl RequestLimit {{
         match self {{
             Self::Undeclared => Some(handler_timeout()),
             Self::NoLimit => None,
-            Self::Seconds(seconds, _) => Some(Duration::from_secs(seconds)),
+            // The runner stops itself at a declared limit, ending its
+            // run's trace and its call's record; this server stops a
+            // runner that outlives it by a moment, as the last guard.
+            Self::Seconds(seconds, _) => Some(Duration::from_secs(seconds) + RUNNER_STOP_GRACE),
         }}
+    }}
+
+    /// Whether a runner under this limit stops itself at it.
+    fn runner_stops_itself(self) -> bool {{
+        matches!(self, Self::Seconds(..))
     }}
 
     /// The code and sentence a request past this limit is answered with,
@@ -3842,6 +3854,10 @@ impl RequestLimit {{
         }}
     }}
 }}
+
+/// How long past a declared limit this server waits for a runner to stop
+/// itself before it stops the runner.
+const RUNNER_STOP_GRACE: Duration = Duration::from_secs(1);
 
 fn handler_timeout() -> Duration {{
     let millis = std::env::var("CORVID_HANDLER_TIMEOUT_MS")

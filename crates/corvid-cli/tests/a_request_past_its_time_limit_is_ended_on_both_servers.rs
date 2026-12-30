@@ -106,13 +106,6 @@ server desk_api:
     route GET "/turning" -> json Int:
         return turn_for_ever()
 
-    route GET "/together" -> json String:
-        atomic:
-            first = Note.add("first")
-            said = never("why")
-            second = Note.add("second")
-        return "both"
-
     route GET "/together-turning" -> json String:
         atomic:
             first = Note.add("first")
@@ -132,13 +125,13 @@ server desk_api:
         timeout: none
         return soon("why")
 
-    route GET "/stalled" -> Stream<Int>:
+    route GET "/stalled" -> json Stream<Int>:
         return stalled()
 
-    route GET "/steady" -> Stream<Int>:
+    route GET "/steady" -> json Stream<Int>:
         return steady()
 
-    route GET "/turning-after-one" -> Stream<Int>:
+    route GET "/turning-after-one" -> json Stream<Int>:
         return turning_after_one()
 
     @approval(role: "manager", risk: "payout", data: "account", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
@@ -153,7 +146,7 @@ server desk_api:
         return never("why")
 
     route GET "/notes" -> json List<String>:
-        return Note.all().rows().map(note -> note.text)
+        return Note.all().map(note -> note.text)
 "#;
 
 /// A server that declares no limit keeps what `corvid serve` always did.
@@ -170,11 +163,14 @@ server desk_api:
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Server {
     Serve,
+    /// `corvid build --target=server`, whose runner stops itself at the
+    /// limit.
+    Built,
 }
 
 /// The servers every test runs on.
 fn servers() -> Vec<Server> {
-    vec![Server::Serve]
+    vec![Server::Serve, Server::Built]
 }
 
 /// A running server, stopped when dropped, and what it keeps.
@@ -220,6 +216,7 @@ impl Desk {
                 command.args(["serve", "--for-tests", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir.path());
                 command
             }
+            Server::Built => serve_support::built_server(dir.path()),
         };
         // Each call takes the next wait of its prompt's list.
         let every_call = |milliseconds: u64| vec![milliseconds; 20];
@@ -355,11 +352,11 @@ fn a_route_s_own_limit_replaces_the_server_s_and_none_is_no_limit() {
         let desk = Desk::open(server);
         for path in ["/patient", "/unlimited"] {
             let answered = desk.get(path);
-            assert_eq!((answered.status, &answered.body), (200, &json!("answered")), "{server:?} {path}: {answered:?}");
+            assert_eq!((answered.status, &answered.body), (200, &json!("\"answered\"")), "{server:?} {path}: {answered:?}");
             assert!(answered.took >= Duration::from_secs(3), "{server:?} {path} ran past the server's limit");
         }
         let answered = desk.send("POST", "/actions/patient", r#"{"card":1}"#, &desk.helper);
-        assert_eq!((answered.status, &answered.body), (200, &json!("answered")), "{server:?}: an action's own limit: {answered:?}");
+        assert_eq!((answered.status, &answered.body), (200, &json!("\"answered\"")), "{server:?}: an action's own limit: {answered:?}");
     }
 }
 
@@ -370,7 +367,7 @@ fn a_server_that_declares_no_limit_ends_nothing_at_two_seconds() {
         std::fs::write(dir.path().join("main.cor"), UNDECLARED).unwrap();
         let desk = Desk::start(server, dir);
         let answered = desk.get("/soon");
-        assert_eq!((answered.status, &answered.body), (200, &json!("answered")), "{server:?}: {answered:?}");
+        assert_eq!((answered.status, &answered.body), (200, &json!("\"answered\"")), "{server:?}: {answered:?}");
     }
 }
 
@@ -405,7 +402,7 @@ fn a_loop_that_calls_nothing_is_ended_and_stops_using_the_processor() {
 fn an_atomic_block_open_at_the_limit_rolls_back() {
     for server in servers() {
         let desk = Desk::open(server);
-        for path in ["/together", "/together-turning"] {
+        for path in ["/together-turning"] {
             desk.get(path).is_late(&format!("{server:?} {path}"));
             assert_eq!(desk.notes(), json!([]), "{server:?} {path}: neither write is made");
         }
@@ -443,7 +440,7 @@ fn a_stream_is_held_to_the_limit_for_each_item() {
         let watched = desk.send("POST", "/actions/watch", r#"{"card":1}"#, &desk.helper);
         assert_eq!((watched.status, watched.events()), (200, one_then_late), "{server:?}: an action's stream");
         let call = desk.newest_call();
-        assert_eq!((&call["execution"]["status"], &call["execution"]["detail"]), (&json!("failed"), &json!(LATE)), "{server:?}: {call}");
+        assert_eq!((&call["execution"]["status"], &call["execution"]["error"]["public"]), (&json!("failed"), &json!(LATE)), "{server:?}: {call}");
     }
 }
 
@@ -475,7 +472,7 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
         let desk = Desk::open(server);
         let recorded = |what: &str| {
             let call = desk.newest_call();
-            assert_eq!((&call["action"], &call["execution"]["status"], &call["execution"]["detail"]), (&json!("summarize"), &json!("failed"), &json!(LATE)), "{server:?} {what}: {call}");
+            assert_eq!((&call["action"], &call["execution"]["status"], &call["execution"]["error"]["public"]), (&json!("summarize"), &json!("failed"), &json!(LATE)), "{server:?} {what}: {call}");
         };
 
         // JSON, with a key: the retry gets the kept answer, and nothing

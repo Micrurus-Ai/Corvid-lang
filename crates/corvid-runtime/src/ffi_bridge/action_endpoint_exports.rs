@@ -628,6 +628,9 @@ pub extern "C" fn corvid_action_begin() -> i64 {
             refuse_privately(400, json!({ "error": crate::run_receipts::NEEDS_SIGN_IN, "detail": crate::run_receipts::needs_sign_in_detail(&entry.name) }))
         };
         let run = crate::run_receipts::new_run_id();
+        // Its receipt is its answer: the request's limit covers reaching
+        // it, not the run that goes on after it (`request_deadline`).
+        super::request_deadline::answer_or_wait();
         eprintln!("{ADMITTED_LINE}{}", json!({ "run": run, "actor": caller.actor.id, "tenant": caller.actor.tenant_id }));
         super::run_progress_exports::follow(&run, call.head.body_length.is_some());
     }

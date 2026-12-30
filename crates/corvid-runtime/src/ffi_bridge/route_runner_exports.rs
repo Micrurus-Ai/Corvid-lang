@@ -299,11 +299,19 @@ pub(super) struct RouteEntry {
     /// written on a page that does not say its own.
     #[serde(default)]
     page_language: Option<String>,
+    /// How long its request may run, as its server, route or action
+    /// declares it.
+    #[serde(default = "undeclared_limit")]
+    pub(super) limit: corvid_ast::RequestLimit,
     /// The route's `verified` clause, when it is a provider's signed call.
     #[serde(default)]
     verified: Option<super::webhook_delivery_exports::VerifiedEntry>,    /// The route's upload policy, when it takes `body Upload<Format>`.
     #[serde(default)]
     upload: Option<super::upload_route_exports::UploadEntry>,
+}
+
+fn undeclared_limit() -> corvid_ast::RequestLimit {
+    corvid_ast::RequestLimit::Undeclared
 }
 
 impl RouteEntry {
@@ -590,6 +598,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     // A held request run again once approved, with its held arguments.
     if let Some(route) = super::held_run_exports::select(&table) {
         ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
+        // The approved request runs again with its whole limit.
+        super::request_deadline::start(table.routes[route].limit);
         if REQUEST.set(Request { route, path: HashMap::new(), query: HashMap::new(), table, caller: None, action: None }).is_err() {
             stop("internal compiler error: a route runner selected its route twice".into());
         }
@@ -608,6 +618,8 @@ pub unsafe extern "C" fn corvid_route_select(table: CorvidString) -> i64 {
     };
     let query = form_pairs(&var("CORVID_ROUTE_QUERY").unwrap_or_default(), "invalid_query");
     ROUTE_RUNNER.store(true, std::sync::atomic::Ordering::Release);
+    // Its clock starts as its runner selects it (`request_deadline`).
+    super::request_deadline::start(table.routes[route].limit);
     let label = table.routes[route].route.clone();
     // A live entry's authorization is answered here and ends the run; a
     // live evaluation runs as the caller its question carries.
@@ -1019,6 +1031,7 @@ pub(super) fn answer_envelope_at(status: u16, location: Option<String>, body: Va
 }
 
 fn write_envelope(status: u16, location: Option<String>, body: Value) {
+    super::request_deadline::answer_or_wait();
     let answer = crate::sign_in::answers::SignInAnswer { status, location, set_cookies: Vec::new(), body: crate::sign_in::answers::SignInBody::Json(body) };
     use std::io::Write;
     let mut out = std::io::stdout().lock();
@@ -1506,6 +1519,7 @@ fn answer_text(status: u16, text: String) -> ! {
 /// Print an answer envelope, and end the run with [`ANSWER_EXIT`].
 pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
     use std::io::Write;
+    super::request_deadline::answer_or_wait();
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(serde_json::to_string(&answer).unwrap_or_default().as_bytes());
     let _ = out.flush();
@@ -1514,6 +1528,7 @@ pub(super) fn send_answer(answer: crate::sign_in::answers::SignInAnswer) -> ! {
 
 /// Print a handled request's answer and tell the server it is complete.
 pub(super) fn print_answer(text: &str) {
+    super::request_deadline::answer_or_wait();
     // The compiled `main` is not Rust's, so nothing flushes standard output
     // at exit: an answer without a final newline would be lost.
     use std::io::Write;
@@ -1596,6 +1611,9 @@ fn end_stream(event: &str, data: &str) {
     use crate::activity::StreamEnded;
     use std::io::Write;
     use std::sync::atomic::Ordering;
+    // Decided before the stream's end is claimed: a stream past its limit
+    // ends with the stop's event, not its own.
+    super::request_deadline::answer_or_wait();
     if ENDED.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -1637,6 +1655,7 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
     // waits for the stream's end.
     super::action_endpoint_exports::answers_a_stream();
     let send_chunk = |data: &str| {
+        super::request_deadline::item_or_wait();
         let mut out = std::io::stdout().lock();
         let _ = out.write_all(frame(CHUNK, data).as_bytes());
         let _ = out.flush();
