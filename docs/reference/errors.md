@@ -289,6 +289,8 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0747` | `TypeErrorKind::PersonQuestionWithNoOneToAnswer` | An action, a route or a scheduled job that can reach `ask` or `choose`, which ask the person at a terminal: where it runs, no one is at one. | Yes |
 | `E0748` | `TypeErrorKind::FunctionValueHasEffects` | A function value that does something outside itself (calls a tool, prompt or agent, asks a person, uses the database) where a function type, which promises it does not, is required: passed to an agent or `calc`, kept in a field, or returned. | Yes |
 | `E0749` | `TypeErrorKind::VariantStatusNotAllowed` | A case of an error type written with `@status(code)` naming a status a returned error cannot be answered with: one below `400`, above `599`, or `401` or `407`. | Yes |
+| `E0750` | `TypeErrorKind::RequestTimeoutInvalid` | A request's `timeout:` on a server, a route or an action is not from 1 to 3600 seconds. `owner` is "server `shop`", "route `GET /stock`" or "action `summarize`". | Yes |
+| `E0751` | `TypeErrorKind::ActionTimeLimitDiffersByServer` | An action with no `timeout:` of its own, in a program whose servers declare different ones: which applies would depend on the server a caller reached. | Yes |
 
 ## E08xx: Connectors
 
@@ -374,6 +376,7 @@ This page is generated from the compiler's diagnostic kinds by
 | --- | --- | --- | --- |
 | `W0701` | `TypeWarningKind::IdentityInsecureSession` | An `identity` block explicitly weakened a session safe-default via `insecure_opt_out: true`. Allowed, but never silent: the weakened posture surfaces in review and audit. | Yes |
 | `W0702` | `TypeWarningKind::PagesSayNoLanguage` | A server whose routes answer `html` and that does not say what language its pages are written in, so a page with no `lang` of its own leaves a screen reader to guess the voice. A warning, not an error, for the period `docs/stability.md` gives. | Yes |
+| `W0704` | `TypeWarningKind::ServerSetsNoTimeLimit` | A server that does not say how long a request may run. Until it does, `corvid serve` sets no limit and a built server keeps `CORVID_HANDLER_TIMEOUT_MS`, as before. A warning for the period `docs/stability.md` gives, then an error: a time limit is a consequential policy, so it is declared, never assumed. | Yes |
 
 ## W09xx: Warnings: streams and schedules
 

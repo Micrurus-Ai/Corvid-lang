@@ -105,6 +105,68 @@ fn schedules_without_policy(tokens: &[corvid_syntax::Token]) -> Vec<usize> {
     ends
 }
 
+/// A `server` written before it declared how long a request may run gets
+/// the limit a built server already kept, so upgrading changes no deployed
+/// program's answers (docs/proposals/a-request-time-limit-is-declared.md).
+const SERVER_TIMEOUT: RewriteRule = RewriteRule {
+    id: "syntax.server_timeout",
+    kind: "syntax",
+    from: "server",
+    to: Some("timeout: 30s"),
+    message: "A server declares how long a request may run; this writes the 30 seconds a built server already allowed. `corvid serve` had no limit, so review it, or write `timeout: none` for no limit.",
+};
+
+/// The warning [`SERVER_TIMEOUT`] answers.
+const SERVER_TIMEOUT_WARNING: &str = "W0704";
+
+/// Where each `server` that declares no `timeout:` gets one, and the line
+/// to insert there: just after the `:` that ends its first line, a new
+/// line indented as the server's first entry.
+fn servers_without_timeout(source: &str, tokens: &[corvid_syntax::Token]) -> Vec<(usize, String)> {
+    use corvid_syntax::TokKind;
+    let mut sites = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let at_line_start = index == 0 || matches!(tokens[index - 1].kind, TokKind::Newline | TokKind::Indent | TokKind::Dedent);
+        if token.kind != TokKind::KwServer || !at_line_start {
+            continue;
+        }
+        let Some(newline) = tokens[index..].iter().position(|t| matches!(t.kind, TokKind::Newline | TokKind::Eof)) else { continue };
+        let colon = &tokens[index + newline - 1];
+        let mut body = index + newline + 1;
+        if colon.kind != TokKind::Colon || tokens.get(body).map(|t| &t.kind) != Some(&TokKind::Indent) {
+            continue;
+        }
+        body += 1;
+        let Some(first) = tokens.get(body) else { continue };
+        // The server's own lines are those at depth one of its block.
+        let mut depth = 0usize;
+        let mut declared = false;
+        for (offset, token) in tokens[body..].iter().enumerate() {
+            match token.kind {
+                TokKind::Indent => depth += 1,
+                TokKind::Dedent if depth == 0 => break,
+                TokKind::Dedent => depth -= 1,
+                TokKind::Ident(ref word) if depth == 0 && word == "timeout" => {
+                    let starts_line = offset == 0 || matches!(tokens[body + offset - 1].kind, TokKind::Newline | TokKind::Dedent);
+                    if starts_line && tokens.get(body + offset + 1).map(|t| &t.kind) == Some(&TokKind::Colon) {
+                        declared = true;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if declared {
+            continue;
+        }
+        let line_start = source[..first.span.start].rfind('\n').map_or(0, |at| at + 1);
+        let indent = &source[line_start..first.span.start];
+        let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
+        sites.push((colon.span.end, format!("{newline}{indent}{}", SERVER_TIMEOUT.to.expect("a replacement"))));
+    }
+    sites
+}
+
 pub fn run_check(
     root: &Path,
     json: bool,
@@ -344,9 +406,9 @@ fn migrate_files(root: &Path, apply: bool) -> Result<Vec<UpgradeFinding>> {
         }
         let original =
             fs::read_to_string(&path).with_context(|| format!("read `{}`", path.display()))?;
-        let mut edits = Vec::new();
+        let mut edits: Vec<(std::ops::Range<usize>, std::borrow::Cow<'static, str>)> = Vec::new();
         let mut starts = Vec::new();
-        if is_source && (original.contains("pub extern") || original.contains("std.") || original.contains("schedule")) {
+        if is_source && (original.contains("pub extern") || original.contains("std.") || original.contains("schedule") || original.contains("server")) {
             let tokens = corvid_syntax::lex(&original).map_err(|_| {
                 anyhow::anyhow!(
                     "cannot identify migration sites in `{}`; fix lexical errors first",
@@ -357,9 +419,16 @@ fn migrate_files(root: &Path, apply: bool) -> Result<Vec<UpgradeFinding>> {
             if !schedules.is_empty() {
                 let policy = if original.contains("\r\n") { SCHEDULE_POLICY_CRLF } else { SCHEDULE_POLICY.to.expect("a replacement") };
                 for end in &schedules {
-                    edits.push((*end..*end, policy));
+                    edits.push((*end..*end, policy.into()));
                 }
                 findings.push(finding_for(&path, &SCHEDULE_POLICY, schedules.len()));
+            }
+            let servers = servers_without_timeout(&original, &tokens);
+            if !servers.is_empty() {
+                findings.push(finding_for(&path, &SERVER_TIMEOUT, servers.len()));
+                for (end, line) in servers {
+                    edits.push((end..end, line.into()));
+                }
             }
             for (index, token) in tokens.iter().enumerate() {
                 let declaration = token.kind == TokKind::KwPub;
@@ -397,7 +466,7 @@ fn migrate_files(root: &Path, apply: bool) -> Result<Vec<UpgradeFinding>> {
                 if value == from.trim_matches('"') {
                     let (_, to) = rule.to.expect("JSON version replacement").split_once(':').expect("JSON field");
                     let start = raw.get().as_ptr() as usize - original.as_ptr() as usize;
-                    edits.push((start..start + raw.get().len(), to));
+                    edits.push((start..start + raw.get().len(), to.into()));
                     findings.push(finding_for(&path, rule, 1));
                 }
                 continue;
@@ -416,7 +485,7 @@ fn migrate_files(root: &Path, apply: bool) -> Result<Vec<UpgradeFinding>> {
                     }
                     occurrences += 1;
                     if let Some(replacement) = rule.to {
-                        edits.push((offset..offset + spelling.len(), replacement));
+                        edits.push((offset..offset + spelling.len(), replacement.into()));
                     }
                 }
             }
@@ -428,7 +497,7 @@ fn migrate_files(root: &Path, apply: bool) -> Result<Vec<UpgradeFinding>> {
             let mut rewritten = original;
             edits.sort_by_key(|(range, _)| range.start);
             for (range, replacement) in edits.into_iter().rev() {
-                rewritten.replace_range(range, replacement);
+                rewritten.replace_range(range, &replacement);
             }
             let parent = path
                 .parent()
@@ -513,7 +582,10 @@ fn deprecations(root: &Path) -> Result<Vec<UpgradeFinding>> {
             if warning.origin.is_some() || !corvid_types::STOPS_COMPILING.contains(&warning.code) {
                 continue;
             }
-            let rewritten = crate::fmt_cmd::respelled(&source).is_ok_and(|text| text.is_some());
+            // A server with no `timeout:` is given one by `apply`'s own
+            // rewrite ([`servers_without_timeout`]); the rest by `corvid fmt`'s.
+            let rewritten = warning.code == SERVER_TIMEOUT_WARNING
+                || crate::fmt_cmd::respelled(&source).is_ok_and(|text| text.is_some());
             findings.push(UpgradeFinding {
                 path: path.display().to_string(),
                 rule_id: warning.code,

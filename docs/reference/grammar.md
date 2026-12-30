@@ -391,12 +391,12 @@ action_policy     ::= route_policy
 # grant that names it with `allow`; an `approve` inside still applies.
 assistants_line   ::= 'assistants' ':' ('confirm' | 'allow') STRING_LITERAL NEWLINE
 
-# An action's first lines, in either order, each at most once.
+# An action's first lines, in any order, each at most once.
 # `runs at once:` on an action: at most that many of a
 # durable action's runs are busy at once, within the server's own
 # `runs at once:`; `corvid serve` refuses it on an action that does not
 # run as a durable job. `runs`, `at` and `once` stay ordinary names elsewhere.
-action_header_line ::= assistants_line | runs_at_once
+action_header_line ::= assistants_line | runs_at_once | request_timeout
 
 # A calc: a function that only computes. The body is statically
 # EFFECT-FREE: it may call other calcs and pure builtins, but no
@@ -451,7 +451,7 @@ The `zone` clause
 on schedules is mandatory.
 
 ```ebnf
-server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered | page_language)+ DEDENT
+server_decl       ::= 'server' IDENT ':' INDENT (route_decl | live_decl | runs_kept | runs_at_once | retries_answered | page_language | request_timeout)+ DEDENT
 
 # Durable action runs: how long a finished durable run's result stays
 # readable, at most once per server. A program with an action that can reach
@@ -481,11 +481,22 @@ retries_answered  ::= 'retries' 'answered' 'for' ':' INT duration_unit
 # `page` and `language` are contextual.
 page_language     ::= 'page' 'language' ':' STRING
 
+# How long a request may run, from once it is read until its answer
+# starts: a whole number of seconds from 1 to 3600 (E0750), or `none` for
+# no limit, at most once per server. A request past it is answered `504`.
+# As a route's first line, or among an action's first lines, it replaces
+# the server's for that one. An action with none of its own runs under
+# the one every server declares (E0751 when they differ). A server that
+# declares none is warned about (W0704), then refused in a later release;
+# `corvid upgrade` writes `timeout: 30s`. `timeout` is contextual: a line
+# such as `timeout: Int = 5` is an ordinary binding.
+request_timeout   ::= 'timeout' ':' (INT 's' | 'none') NEWLINE
+
 route_decl        ::= (upload_annotation NEWLINE (approval_annotation NEWLINE)?
                       | approval_annotation NEWLINE (upload_annotation NEWLINE)?)?
                       'route' http_method route_path
                       (route_query route_payload? | route_payload route_query?)? route_verified?
-                      '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT block DEDENT
+                      '->' ('json' type_ref | 'html' | media_response) uses_clause? route_policy? ':' INDENT request_timeout? block DEDENT
 
 # Routes with media: the body returns `Bytes`, answered raw with the
 # format's media type. The formats are those a model may declare.

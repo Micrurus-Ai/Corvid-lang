@@ -52,6 +52,7 @@ type Shelf:
     name: String where len_between(2, 60)
 
 server feed_app:
+    timeout: 30s
     @approval(role: "reviewer", risk: "external_message", data: "private", expires_ms: 900000, max_cost_usd: $5.0, irreversible: true)
     route POST "/send" body Delta -> json Delta uses send_external requires authenticated:
         return submit_message(body)

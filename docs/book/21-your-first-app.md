@@ -323,6 +323,7 @@ agent shelf_page(can_remove: Bool) -> String:
 traces: none
 
 server lending_shelf:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:

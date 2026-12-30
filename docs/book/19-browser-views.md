@@ -19,6 +19,7 @@ calc shelf() -> List<Book>:
     return [Book("Dune", "Frank Herbert"), Book("Emma", "Jane Austen")]
 
 server library:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -463,6 +464,7 @@ import "std:ui" as ui
 traces: none
 
 server notes:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -490,6 +492,7 @@ import "std:ui" as ui
 traces: none
 
 server shop:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -516,6 +519,7 @@ import "std:ui" as ui
 traces: none
 
 server bibliotheque:
+    timeout: 30s
     page language: "fr"
 
     route GET "/" -> html:
@@ -544,6 +548,7 @@ A route can return only part of a page: a heading, a sentence, a form.
 traces: none
 
 server greetings:
+    timeout: 30s
     page language: "fr"
 
     route GET "/" -> html:
@@ -589,6 +594,7 @@ import "std:ui" as ui
 traces: none
 
 server counter:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -694,6 +700,7 @@ import "std:ui" as ui
 traces: none
 
 server shop:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -730,6 +737,7 @@ calc search_page(request: Search) -> String:
 traces: none
 
 server notes:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -770,6 +778,7 @@ type Booking:
     seats: Int
 
 server tickets:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -921,6 +930,7 @@ prompt answer(topic: String) -> Stream<String>:
 traces: none
 
 server help:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -963,6 +973,7 @@ prompt answer(topic: String) -> Stream<String>:
 traces: none
 
 server notes:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:

@@ -64,6 +64,7 @@ identity users:
 traces: none
 
 server refund_api:
+    timeout: 30s
     route GET "/status" -> json RefundStatus:
         return refund_status()
     @approval(role: "finance_reviewer", risk: "financial_refund", data: "financial", expires_ms: 600000, max_cost_usd: $2500.0, irreversible: true)
@@ -183,6 +184,57 @@ The typechecker enforces:
   `approval.dangerous_call_requires_token`).
 - Body types are `serde`-roundtrippable (otherwise the codegen
   fails).
+
+### How long a request may run
+
+A server says how long each of its requests may run:
+
+```corvid
+type Notes:
+    text: String
+
+agent summarize(text: String) -> String:
+    return text
+
+traces: none
+
+server shop:
+    timeout: 30s
+
+    route GET "/stock" -> json Int:
+        return 12
+
+    route POST "/summaries" body Notes -> json String:
+        timeout: 120s
+        return summarize(body.text)
+```
+
+- The clock starts once the request is read and stops when its answer
+  starts. A streamed answer is held to the limit for its first item, then
+  for each wait between items.
+- A request past its limit is answered `504` with
+  `{"error": "this request did not finish within its 30-second limit"}`,
+  and its run is recorded as failed with that sentence. The program is
+  stopped between two steps: an open `atomic` block rolls back, and an
+  effect already sent stays sent.
+- A request waiting for a person's approval does not count that time: its
+  clock starts again from zero when the person decides.
+- A route's first line, or one of an action's first lines, may write its
+  own `timeout:`, which replaces the server's for that one. `timeout: none`
+  says there is no limit. Seconds run from 1 to 3600; work that takes
+  longer belongs in a durable action (`Prefer: respond-async`) or a job.
+- Every server answers every action, so an action with no `timeout:` of
+  its own runs under the one its servers declare, and must write its own
+  when they differ.
+- A server that says nothing is warned about (W0704) and keeps what it
+  did before: `corvid serve` sets no limit, and a built server ends a
+  handler after `CORVID_HANDLER_TIMEOUT_MS`, 30 seconds unless set. That
+  becomes an error in a release on or after 2027-06-30.
+  `corvid upgrade apply .` writes `timeout: 30s` into each such server.
+- The Application Contract gives each route's and action's limit as
+  `timeout_secs`, and the OpenAPI description as
+  `x-corvid-timeout-seconds` with its `504`, so a page or a client can
+  say how long a request may take and wait at least that long.
 
 ### JSON bodies and replies
 

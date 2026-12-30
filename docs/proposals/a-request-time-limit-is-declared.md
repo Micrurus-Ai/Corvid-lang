@@ -1,6 +1,6 @@
 # A request's time limit is declared in the program
 
-**Status:** proposed, for readiness item 412. Not built. The grammar is shared with the interface side, so this waits one working day for objections before it is built.
+**Status:** slice 1 built 2026-12-30, for readiness item 412: the grammar, the checker's warning and errors, `corvid upgrade`, the contract and the runtime's rule and words. It is held unmerged until both servers enforce the limit (slice 2), so a declared limit is never accepted without being kept. No objection to the grammar came in its day.
 
 ## What is wrong
 

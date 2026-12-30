@@ -679,6 +679,12 @@ pub struct ContractRoute {
     /// such a route out. The secret's name is never published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified: Option<ContractWebhook>,
+    /// How long a request may run before it is answered `504`, in seconds,
+    /// as the source declares it (`timeout:`), so a page can say how long
+    /// it may take and a client can wait at least that long. Absent when
+    /// the request has no limit or its server declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
 }
 
 /// A verified route's scheme, as the contract publishes it.
@@ -775,6 +781,12 @@ pub struct ContractAction {
     /// this is absent is refused, `400`. See [`ContractRetries::key_for`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_key: Option<String>,
+    /// How long a request may run before it is answered `504`, in seconds,
+    /// as the source declares it (`timeout:`), so a page can say how long
+    /// it may take and a client can wait at least that long. Absent when
+    /// the request has no limit or its server declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_secs: Option<u64>,
 }
 
 /// How a caller follows a run of an action:the `Prefer` token that asks
@@ -1003,7 +1015,7 @@ pub fn emit_application_contract_and_plan(
             Decl::Server(server) => Some(server),
             _ => None,
         })
-        .flat_map(|server| server.routes.iter().filter(|route| !route.is_live()).map(|route| contract_route(route, &names)))
+        .flat_map(|server| server.routes.iter().filter(|route| !route.is_live()).map(|route| contract_route(server, route, &names)))
         .collect();
     let tables: std::collections::HashMap<_, _> = file.decls.iter().filter_map(|decl| match decl {
         Decl::Table(table) => Some((table.name().name.as_str(), table)),
@@ -1065,7 +1077,12 @@ pub fn emit_application_contract_and_plan(
         .collect();
 
     // An action is reachable from outside by declaration, whatever its
-    // visibility, so every one is listed.
+    // visibility, so every one is listed. Every server answers it, so it
+    // runs under the limit they declare, unless it declares its own.
+    let servers: Vec<&corvid_ast::ServerDecl> = file.decls.iter().filter_map(|decl| match decl {
+        Decl::Server(server) => Some(server),
+        _ => None,
+    }).collect();
     let mut actions: Vec<ContractAction> = file
         .decls
         .iter()
@@ -1095,6 +1112,8 @@ pub fn emit_application_contract_and_plan(
                     progress: contract_policy(&spec.policy).is_some().then(ContractActionProgress::served),
                     retired: a.retired.as_ref().map(|retired| retired.reason.clone()),
                     retry_key: None,
+                    timeout_secs: corvid_ast::RequestLimit::for_action(servers.iter().map(|server| server.timeout.as_ref()), spec.timeout.as_ref())
+                        .and_then(corvid_ast::RequestLimit::seconds),
                 }
             }),
             _ => None,
@@ -1819,7 +1838,7 @@ pub fn default_mime_for_format(format: &str) -> Vec<String> {
     mimes.iter().map(|m| m.to_string()).collect()
 }
 
-fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> ContractRoute {
+fn contract_route(server: &corvid_ast::ServerDecl, r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> ContractRoute {
     let error_status = matches!(r.response.kind, corvid_ast::RouteResponseKind::Json)
         .then(|| names.returned_error_status(&r.response.ty))
         .flatten();
@@ -1863,6 +1882,7 @@ fn contract_route(r: &corvid_ast::HttpRouteDecl, names: &ContractTypes<'_>) -> C
         pagination: names.pagination(&r.response.ty),
         policy: route_policy(r),
         verified: r.verified.as_ref().and_then(ContractWebhook::of),
+        timeout_secs: corvid_ast::RequestLimit::for_route(server, r).seconds(),
     }
 }
 
