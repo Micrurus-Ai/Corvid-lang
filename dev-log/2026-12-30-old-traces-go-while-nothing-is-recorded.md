@@ -10,7 +10,7 @@ Readiness 1103, found while turning traces off was made to work for every comman
 
 ## Decisions
 
-- **A replay deletes nothing.** The trace being replayed may be an old one in that folder.
+- **A replay deletes nothing.** The trace being replayed may be an old one in that folder. A built program that records in its own folder cleared it while replaying too, and no longer does.
 - **The file the operator names is never deleted for its age by a server that records in it,** because it is written to. If it lies in the declared folder and nobody has written to it for longer than `keep:`, it is past `keep:` like any other trace there, and goes.
 - **A built program clears the folder however it is started,** `corvid run --target native` and a native job runner included, since the program carries its own declaration. The interpreter's `corvid run`, `corvid test` and job workers record under `target/trace` and do not read the block, so they leave the folder alone.
 
@@ -20,4 +20,4 @@ On Linux: one program on `corvid serve` and as a built server, each with recordi
 
 ## Not tested
 
-Windows and macOS here; CI runs them. The replay of an old trace in the declared folder has no test of its own: the check that a replay deletes nothing was read, not run.
+Windows and macOS here; CI runs them.

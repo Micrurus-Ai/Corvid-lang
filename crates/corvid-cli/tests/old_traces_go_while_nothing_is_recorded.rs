@@ -43,6 +43,66 @@ fn ask_once(mut command: Command, dir: &Path, asked: (&str, &str)) {
     assert_eq!((status, body), (200, serde_json::json!("hello")));
 }
 
+/// It asks a model, so a built program of it opens a trace: one that calls
+/// nothing has nothing to record.
+const REPLAYED: &str = r#"traces:
+    location: "kept"
+    keep: 24 hours
+
+prompt words() -> String:
+    "Greet."
+
+@replayable
+agent main() -> String:
+    return words()
+"#;
+
+/// A built program that replays a trace deletes none: the one it replays
+/// may be past `keep:` and in the folder the program declares, whether the
+/// replay records there too, in a file of its own, or nowhere.
+#[test]
+fn a_replay_deletes_no_trace() {
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    std::fs::write(dir.join("main.cor"), REPLAYED).unwrap();
+    let built = corvid_test_paths::corvid_build_for_tests(env!("CARGO_BIN_EXE_corvid")).arg("main.cor").current_dir(dir).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = |settings: &[(&str, &Path)]| {
+        let mut command = Command::new(dir.join("target").join("bin").join(format!("main{}", std::env::consts::EXE_SUFFIX)));
+        command.current_dir(dir).env("CORVID_TEST_MOCK_LLM", "1").env("CORVID_TEST_MOCK_LLM_RESPONSE", "hello").env("CORVID_MODEL", "mock-1");
+        for name in ["CORVID_TRACE_DISABLE", "CORVID_TRACE_PATH", "CORVID_REPLAY_TRACE_PATH"] {
+            command.env_remove(name);
+        }
+        let output = command.envs(settings.iter().copied()).output().unwrap();
+        assert!(output.status.success(), "{settings:?}: {}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "hello", "{settings:?}");
+    };
+    let recorded = dir.join("recorded.jsonl");
+    run(&[("CORVID_TRACE_PATH", &recorded)]);
+
+    let kept = dir.join("kept");
+    corvid_runtime::private_dir::make(&kept, "traces").unwrap();
+    let old = kept.join("run-old.jsonl");
+    let put_an_old_one = || {
+        std::fs::copy(&recorded, &old).unwrap();
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(SystemTime::now() - Duration::from_secs(48 * 60 * 60)).unwrap();
+    };
+    let elsewhere = dir.join("elsewhere.jsonl");
+    for more in [&[][..], &[("CORVID_TRACE_PATH", elsewhere.as_path())], &[("CORVID_TRACE_DISABLE", Path::new("1"))]] {
+        put_an_old_one();
+        let mut settings = vec![("CORVID_REPLAY_TRACE_PATH", old.as_path())];
+        settings.extend(more);
+        run(&settings);
+        assert!(old.exists(), "the trace it replayed is still there: {more:?}");
+        // The same run without a replay clears it, so there was something
+        // to keep: once an hour, by the marker, which is taken away here.
+        let _ = std::fs::remove_file(kept.join(".corvid-swept"));
+        run(more);
+        assert!(!old.exists(), "a run that replays nothing clears it: {more:?}");
+        let _ = std::fs::remove_file(kept.join(".corvid-swept"));
+    }
+}
+
 #[test]
 fn both_servers_delete_old_traces_while_recording_is_off_or_in_a_named_file() {
     let project = tempfile::tempdir().unwrap();

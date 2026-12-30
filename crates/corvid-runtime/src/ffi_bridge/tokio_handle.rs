@@ -125,7 +125,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -371,7 +371,7 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -425,12 +425,9 @@ pub(super) fn build_tracer_from_env_or_default(trust: &crate::http_trust::HttpTr
     });
     if recording != Recording::AsUsual {
         // The declared folder is not recorded in, and what it holds past
-        // `keep:` still goes. Not while a trace is replayed: the trace may
-        // be an old one in that folder.
-        if std::env::var_os("CORVID_REPLAY_TRACE_PATH").is_none() {
-            if let Err(reason) = crate::trace_directory::clear_declared(declared.as_ref()) {
-                say!("corvid: traces past the declared `keep:` could not be deleted: {reason}");
-            }
+        // `keep:` still goes.
+        if let Err(reason) = crate::trace_directory::clear_declared(declared.as_ref()) {
+            say!("corvid: traces past the declared `keep:` could not be deleted: {reason}");
         }
         // The run's id is the one its file is named for, when the caller
         // gave it (`corvid run`); otherwise a fresh one.

@@ -327,7 +327,7 @@ pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, S
         None | Some(TracesDeclaration::Off) => Ok(Tracer::null()),
         Some(TracesDeclaration::Record { location, keep_seconds, .. }) => {
             let directory = TraceDirectory::open(location, Duration::from_secs(*keep_seconds))?;
-            directory.sweep_when_due();
+            clear_unless_replaying(&directory);
             Ok(directory.open_run())
         }
     }
@@ -338,9 +338,20 @@ pub fn declared_tracer(declared: Option<&TracesDeclaration>) -> Result<Tracer, S
 pub fn clear_declared(declared: Option<&TracesDeclaration>) -> Result<(), String> {
     let Some(TracesDeclaration::Record { location, keep_seconds, .. }) = declared else { return Ok(()) };
     if let Some(directory) = TraceDirectory::already_there(location, Duration::from_secs(*keep_seconds))? {
-        directory.sweep_when_due();
+        clear_unless_replaying(&directory);
     }
     Ok(())
+}
+
+/// The variable that has a compiled program replay the trace it names.
+pub const REPLAY_ENV: &str = "CORVID_REPLAY_TRACE_PATH";
+
+/// Clear `directory` when a clearing is due, unless this run replays a
+/// trace: the one it replays may be an old one in that directory.
+fn clear_unless_replaying(directory: &TraceDirectory) {
+    if std::env::var_os(REPLAY_ENV).is_none() {
+        directory.sweep_when_due();
+    }
 }
 
 /// How each run a compiled program records under its declared directory
