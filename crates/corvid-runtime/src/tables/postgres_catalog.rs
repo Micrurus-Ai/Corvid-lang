@@ -86,9 +86,12 @@ pub fn stored_index(row: &Row) -> StoredIndex {
     }
 }
 
-/// Whether the embedding record table exists; one row, one column. Its
+/// Whether the embedding record table exists in the current schema, as
+/// every other query here reads only that schema; one row, one column. A
+/// record table in a later schema on `search_path` is another history's,
+/// and reading it would plan against records these tables never had. Its
 /// one parameter is the record table's name, [`EMBEDDING_RECORD_TABLE`].
-pub const RECORD_TABLE_EXISTS_SQL: &str = "SELECT to_regclass(quote_ident($1)) IS NOT NULL";
+pub const RECORD_TABLE_EXISTS_SQL: &str = "SELECT to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)) IS NOT NULL";
 
 /// Each `(column, model identity)` the record table holds for a table,
 /// asked only once [`RECORD_TABLE_EXISTS_SQL`] says it exists. Its one
@@ -206,5 +209,34 @@ impl MigrationHistory for CatalogSnapshot {
 
     fn stored_indexes(&mut self, table: &str) -> anyhow::Result<Vec<StoredIndex>> {
         Ok(self.table(table)?.indexes.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{EMBEDDING_RECORD_TABLE, RECORD_TABLE_EXISTS_SQL};
+
+    /// A record table in a later schema on `search_path` is another
+    /// history's: only the current schema's is this history's.
+    #[test]
+    fn a_record_table_counts_only_in_the_current_schema() {
+        let Ok(url) = std::env::var("CORVID_TEST_POSTGRES_URL") else {
+            eprintln!("skipping: set CORVID_TEST_POSTGRES_URL to read the catalog on PostgreSQL");
+            return;
+        };
+        let mut client = postgres::Client::connect(&url, postgres::NoTls).expect("connect");
+        let mut tx = client.transaction().expect("transaction");
+        let (current, later) = (format!("corvid_catalog_current_{}", std::process::id()), format!("corvid_catalog_later_{}", std::process::id()));
+        tx.batch_execute(&format!(
+            "CREATE SCHEMA {current}; CREATE SCHEMA {later};
+             CREATE TABLE {later}.\"{EMBEDDING_RECORD_TABLE}\" (table_name text);
+             SET LOCAL search_path = {current}, {later};"
+        ))
+        .unwrap();
+        let exists = |tx: &mut postgres::Transaction<'_>| -> bool { tx.query_one(RECORD_TABLE_EXISTS_SQL, &[&EMBEDDING_RECORD_TABLE]).unwrap().get(0) };
+        assert!(!exists(&mut tx), "the later schema's record table is not this history's");
+        tx.batch_execute(&format!("CREATE TABLE {current}.\"{EMBEDDING_RECORD_TABLE}\" (table_name text)")).unwrap();
+        assert!(exists(&mut tx), "the current schema's record table is");
+        // Never committed: the schemas go with the rollback.
     }
 }
