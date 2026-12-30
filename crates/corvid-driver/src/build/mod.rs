@@ -303,7 +303,9 @@ fn build_native_entry(
             // error that surfaces the missing tool by name.
             // A job runner checks them before it reads its job, as `corvid
             // jobs run` checks them before it takes work.
-            let checks_at_start = matches!(product, NativeProduct::JobRunner) || (matches!(product, NativeProduct::ServerEntry) && serves_routes);
+            // A plain program checks them before its entry agent runs, as
+            // `corvid run` checks them before it runs the program.
+            let checks_at_start = matches!(product, NativeProduct::JobRunner | NativeProduct::Entry) || (matches!(product, NativeProduct::ServerEntry) && serves_routes);
             let checked = if checks_at_start { declared_tables(&ir, &source, source_path) } else { Vec::new() };
             // What the migrations beside the built program must hold, from
             // the same function `corvid serve` asks. The program compiled
@@ -335,7 +337,11 @@ fn build_native_entry(
                     let facts = corvid_codegen_cl::route_runner::RunnerFacts { identity, checked_tables: checked.clone(), declared_schemas: declared_schemas.clone(), asks_a_model: !ir.prompts.is_empty(), forms: ir.forms.clone(), retries_answered_ms: ir.servers.iter().find_map(|server| server.retries_answered_ms), assistant_tools: assistant_tools.clone() };
                     corvid_codegen_cl::build_route_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &facts, built_for)
                 }
-                NativeProduct::Entry | NativeProduct::ServerEntry => {
+                NativeProduct::Entry => {
+                    let start = corvid_codegen_cl::StartTables { checked: &checked, declared: &declared_schemas };
+                    corvid_codegen_cl::build_program_to_disk_with(&ir, &stem, &requested, extra_tool_libs, Some(start), built_for)
+                }
+                NativeProduct::ServerEntry => {
                     corvid_codegen_cl::build_native_to_disk_with(&ir, &stem, &requested, extra_tool_libs, built_for)
                 }
             }
@@ -600,13 +606,15 @@ pub fn build_target_to_disk_with(
             };
             let signed = attestation_bytes.is_some();
             let produced = match target {
-                BuildTarget::Native => corvid_codegen_cl::build_native_to_disk_with(
-                    &frontend.ir,
-                    &stem,
-                    &requested,
-                    extra_tool_libs,
-                    built_for,
-                ),
+                BuildTarget::Native => {
+                    // The program checks its tables before it starts, as a
+                    // program `corvid build` makes does.
+                    let checked = declared_tables(&frontend.ir, &source, source_path);
+                    let declared = crate::declared_schemas(&source, source_path)
+                        .map_err(|diagnostics| anyhow::anyhow!("{}", crate::render_all_pretty(&diagnostics, source_path, &source)))?;
+                    let start = corvid_codegen_cl::StartTables { checked: &checked, declared: &declared };
+                    corvid_codegen_cl::build_program_to_disk_with(&frontend.ir, &stem, &requested, extra_tool_libs, Some(start), built_for)
+                }
                 BuildTarget::Cdylib | BuildTarget::Staticlib => {
                     corvid_codegen_cl::build_library_to_disk_with(
                         &frontend.ir,

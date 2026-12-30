@@ -56,6 +56,7 @@ fn interp_failure(kind: &InterpErrorKind) -> PublicFailure {
     let typed = |stop: TypedStop| PublicFailure::new(stop.status(), stop.code(), stop.detail());
     match kind {
         InterpErrorKind::Timeout { milliseconds } => typed(TypedStop::Timeout { milliseconds: *milliseconds }),
+        InterpErrorKind::RequestTimeLimit { seconds } => typed(TypedStop::RequestLate { seconds: *seconds }),
         InterpErrorKind::BudgetExceeded { budget, .. } => typed(TypedStop::Budget { budget: *budget }),
         InterpErrorKind::TokenLimitExceeded { limit, .. } => typed(TypedStop::TokenLimit { limit: *limit }),
         InterpErrorKind::ConfidenceFloorBreached { floor, .. } => typed(TypedStop::ConfidenceFloor { floor: *floor }),
@@ -208,5 +209,9 @@ mod tests {
             assert!(failure.detail.contains(detail), "{}", failure.detail);
         }
         assert_eq!(public_failure(&RunError::NoAgents).error, "handler_failed");
+        // A request past its limit is answered with the one body both
+        // servers write.
+        let late = public_failure(&interp(InterpErrorKind::RequestTimeLimit { seconds: 30 }));
+        assert_eq!((late.status, late.body().to_string()), (corvid_runtime::request_limit::LATE_STATUS, corvid_runtime::request_limit::late_answer_body(30)));
     }
 }

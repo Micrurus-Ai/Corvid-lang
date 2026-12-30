@@ -7,6 +7,7 @@
 use serde_json::{json, Value};
 
 use crate::refused_input::{error_code, one_line_because, Kind, Refused, RefusedInput, Sent, WhichRules, Why};
+use crate::repeated_keys::RepeatedKey;
 use crate::JsonDecodeError;
 
 /// The refusal of a request body not of its declared type, on every
@@ -22,6 +23,31 @@ pub fn body_refused(error: &JsonDecodeError) -> RefusedInput {
 /// in the input that was sent.
 pub fn parameter_refusals(parameter: &str, error: &JsonDecodeError) -> Vec<Refused> {
     Refused::every_from_decoder(Sent::ActionParameter, error).into_iter().map(|refused| refused.under(parameter)).collect()
+}
+
+/// The refusal of JSON that was `sent` and gives a key more than one
+/// value, naming each key it repeats; `None` when it repeats none. A body
+/// that says two things is not read any further, so nothing else in it is
+/// refused beside them. Each is told what a form's field given twice is
+/// told ([`Why::GivenMoreThanOnce`]), and the values it was given are not
+/// repeated: no type has read them, so one may be a secret.
+///
+/// Both servers answer a route's and an action's JSON from here, as do an
+/// assistant's call and `corvid act --json`.
+pub fn keys_given_twice(repeated: &[RepeatedKey], sent: Sent) -> Option<RefusedInput> {
+    let refused = |path: String, key: &RepeatedKey| {
+        Refused::by_decoder(sent, path, "one value", format!("{} values", key.times()), None).because(Why::GivenMoreThanOnce)
+    };
+    let refused = repeated
+        .iter()
+        .map(|key| match key.under_the_top() {
+            // One of an action's several parameters, as a value refused in
+            // one is named.
+            Some((parameter, inside)) if sent == Sent::ActionParameter => refused(inside, key).under(parameter),
+            _ => refused(key.path(), key),
+        })
+        .collect();
+    RefusedInput::new(error_code(sent, WhichRules::BuiltIn), refused)
 }
 
 /// The media types an action's input arrives in, for the `415` that

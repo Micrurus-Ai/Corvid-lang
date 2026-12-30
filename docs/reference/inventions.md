@@ -679,6 +679,7 @@ identity users:
 traces: none
 
 server secure_api:
+    timeout: 30s
     route GET "/secret" -> json String requires authenticated:
         return "classified"
 ```
@@ -822,6 +823,7 @@ identity staff:
 traces: none
 
 server payments:
+    timeout: 30s
     @approval(role: "finance_reviewer", risk: "financial_transfer", data: "financial", expires_ms: 600000, max_cost_usd: $2500.0, irreversible: true)
     route POST "/payments" body Payment -> json Receipt requires authenticated:
         return submit_payment(body)

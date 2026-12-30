@@ -40,6 +40,7 @@ action request_review(card: Int) -> Int requires permission("board.edit"):
     return card
 
 server board_app:
+    timeout: 30s
     live "/boards/{board: Int}/cards" -> Card requires permission("board.view"):
         return Card.where(c -> c.board == path.board).order_by(c -> c.card)
 

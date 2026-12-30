@@ -115,6 +115,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_job_select`: the compiled job runner's agent, by its position
     /// in the runner's table, after every refusal (native durable jobs ND-2).
     pub job_select: FuncId,
+    /// `corvid_entry_check_tables`: a built program's start check that its
+    /// database's tables match the program, ending the process when not.
+    pub entry_check_tables: FuncId,
     /// `corvid_job_argument`: the selected agent's argument, decoded by its
     /// parameter type's plan.
     pub job_argument: FuncId,

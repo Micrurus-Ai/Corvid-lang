@@ -113,11 +113,11 @@ A value over 64 KiB is written beside its trace, in `<run_id>.values`, so it goe
 
 Two variables change this. Every command that records reads them, and reads them the same way.
 
-**`CORVID_TRACE_DISABLE=1` records nothing.** It wins over everything else: over `CORVID_TRACE_PATH`, and over a program's own `traces:` block, on `corvid serve` and on a built server alike. The block's folder is not made, nothing is sent to its `export:` collector, and an answer has no `Corvid-Run` header. Traces already in the folder stay: with recording off nothing deletes the ones past `keep:`, so delete them yourself if you turn it off for good.
+**`CORVID_TRACE_DISABLE=1` records nothing.** It wins over everything else: over `CORVID_TRACE_PATH`, and over a program's own `traces:` block, on `corvid serve` and on a built server alike. The block's folder is not made, nothing is sent to its `export:` collector, and an answer has no `Corvid-Run` header. A server goes on deleting traces past `keep:` from a folder that is already there, so what it recorded before is kept no longer than the program says. A program that is no longer run deletes nothing.
 
 It takes `1`, or `0` to record as usual. Anything else, such as `true`, stops the command and says which values it takes, so a run you meant to keep off the disk is never recorded because of a spelling.
 
-**`CORVID_TRACE_PATH=run.jsonl` names the one file to record in.** It wins over `target/trace` and over the `traces:` block, `traces: none` included. A run is added after what the file already holds. A server adds every request, and a job worker every job, whether its agent is `@replayable` or not; each line carries its `run_id`. The file is yours: `keep:` never deletes it, and nothing in it is sent to a collector. To replay a run, give it a file of its own.
+**`CORVID_TRACE_PATH=run.jsonl` names the one file to record in.** It wins over `target/trace` and over the `traces:` block, `traces: none` included. A run is added after what the file already holds. A server adds every request, and a job worker every job, whether its agent is `@replayable` or not; each line carries its `run_id`. The file is yours: `keep:` never deletes it, and nothing in it is sent to a collector. Traces past `keep:` in the block's own folder still go. To replay a run, give it a file of its own.
 
 Set them in the environment of the command. `corvid run`, `corvid test` and `corvid eval` also read them from the project's `.env`; `corvid act`, `corvid serve`, the job workers and built programs do not read that file.
 

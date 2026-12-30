@@ -1035,11 +1035,20 @@ error: `corvid run` did not start: table `Book` of database `library` has no col
 `corvid test` is not stopped, because a test has a database of its own,
 made from the declarations.
 
-Not yet: a program built with `corvid build` and started on its own does
-not make the check. It carries no table declarations to compare, so it
-stops at its first operation on a missing table or an absent column, with
-the same commands, and it starts on a column whose type changed. A built
-server and a built job runner do make the check.
+A program built with `corvid build` makes the same check when it starts,
+before its entry agent runs, as a built server and a built job runner do.
+It carries its tables' declarations, reads `migrations/` beside it at each
+start, and refuses in the same words under the name it was started as:
+
+```text
+`main` did not start: table `Book` of database `library` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+It exits 1, as `corvid run` does for this refusal.
+
+Not yet: a library built with `--target=cdylib` makes no check when it is
+loaded. A call that reaches a missing table or an absent column returns
+`RuntimeError` to its host, with the same words and the migrate commands.
 
 For a SQLite program, `migrate status`, `migrate up`, `serve`, `run` and
 `act` also compare the declarations with the result of replaying the migration

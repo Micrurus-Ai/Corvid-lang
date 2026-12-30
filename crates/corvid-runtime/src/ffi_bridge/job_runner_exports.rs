@@ -93,17 +93,9 @@ fn stop_with(message: String) -> ! {
     super::process_end::end_process(1)
 }
 
-/// The runner's own name, as its refusal names it: the file it was started
-/// as, without a directory or an extension.
+/// The runner's own name, as its refusal names it.
 fn runner_name() -> String {
-    std::env::args_os()
-        .next()
-        .as_deref()
-        .map(std::path::Path::new)
-        .and_then(|path| path.file_stem())
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "this job runner".to_string())
+    super::start_tables::started_as().unwrap_or_else(|| "this job runner".to_string())
 }
 
 /// The position in the table's `agents` of the agent the bound job names,
