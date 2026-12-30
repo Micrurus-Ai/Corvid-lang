@@ -69,7 +69,6 @@ mod lineage_cmd;
 mod lineage_input;
 mod migrate_cmd;
 mod migrate_plan_cmd;
-mod missing_tables;
 mod migrate_postgres;
 mod migrate_rekey_cmd;
 mod migrate_sqlite;
