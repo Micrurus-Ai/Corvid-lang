@@ -61,7 +61,12 @@ pub(super) fn admit(kept_ms: Option<u64>, action: &str, actor: Option<&str>, raw
         // A store that failed answers 500, and one busy for the whole wait
         // 503 with the call not run: neither is a refusal, and neither is
         // recorded as one.
-        Err(refusal) => answer_refused_envelope(refusal.status(), refusal.body()),
+        Err(refusal) => {
+            if let Some(cause) = refusal.cause() {
+                say!("corvid server: POST /actions/{action} failed ({}): {cause}", crate::answered_calls::STORE_FAILED.0);
+            }
+            answer_refused_envelope(refusal.status(), refusal.body())
+        }
     }
 }
 

@@ -96,6 +96,7 @@ agent plan_goal(goal: String) -> Int:
 traces: none
 
 server tasks:
+    timeout: 30s
     route GET "/cards" -> json List<Card>:
         return Card.all().take(100)
 
@@ -960,7 +961,7 @@ agent roll() -> Int:
         spec: "docs/reference/stdlib/json.md",
         roadmap: "Phase 33R5b executing JSON surface + B01 typed JSON",
         test: "crates/corvid-driver/tests/executing_json_through_driver.rs + crates/corvid-driver/tests/typed_json_e2e.rs + crates/corvid-runtime/src/json.rs tests + crates/corvid-runtime/tests/replay_quarantine_corpus.rs::replay_does_not_block_executing_json_*",
-        non_scope: "JsonValue, its reads and JsonBuilder build natively, as do T.from_json, T.from_json_strict and value.to_json(), through the same mapping; so do a prompt, a program's own tool, a connector operation, a route, an action and a job that take or answer a JsonValue; a built program still refuses a table column of one. No JSON Path / JSONata / JMESPath query language; nested access via json_get_object chains.",
+        non_scope: "JsonValue, its reads and JsonBuilder build natively, as do T.from_json, T.from_json_strict and value.to_json(), through the same mapping; so do a prompt, a program's own tool, a connector operation, a route, an action and a job that take or answer a JsonValue, and a table column of one. No JSON Path / JSONata / JMESPath query language; nested access via json_get_object chains.",
         source: r#"type User:
     id: Int
     email: String
@@ -1052,6 +1053,7 @@ type Classified:
 traces: none
 
 server secure_api:
+    timeout: 30s
     # This route COMPILES and SERVES: `corvid serve` resolves the
     # caller's session to a verified `actor` and enforces the policy
     # before the handler runs — an unauthenticated request is a 401,
@@ -1118,6 +1120,7 @@ agent worker() -> Bool:
 traces: none
 
 server billing_api:
+    timeout: 30s
     # Enforced before the handler runs: a caller without a session is
     # 401, one lacking `admin` (or `refund:write`) is 403. `actor` is the
     # verified caller — never anything the request supplies.

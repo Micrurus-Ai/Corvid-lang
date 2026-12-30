@@ -323,6 +323,7 @@ agent shelf_page(can_remove: Bool) -> String:
 traces: none
 
 server lending_shelf:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html:
@@ -339,6 +340,8 @@ test a_recorded_item_is_sorted_and_an_unknown_one_is_left_unsorted:
     assert kind_name(kind_of("Cordless drill")) == "Tool"
     assert kind_name(kind_of("something nobody recorded")) == "Not sorted yet"
 ```
+
+`traces: none` is about the program once it is served: `corvid serve` and the server you build keep no record of what people sent. The commands you run on your own machine still save what they ran, values included, under `target/trace`: `corvid run`, `corvid test` and `corvid act`. `corvid new` keeps that folder out of git. Set `CORVID_TRACE_DISABLE=1` in the environment and they save nothing. [What is recorded, and how to turn it off](../guides/observability.md#what-is-recorded-and-how-to-turn-it-off) lists every command.
 
 ## Not yet
 

@@ -41,9 +41,10 @@ name: changed code
 # merge queue when main has one, and on main.
 # Measured over 25 runs before 2026-12-19, a pull request's full run took
 # about 47 minutes and the queue ran it again, so each change waited about
-# 93. The label takes effect on the next push, and on a pull request
-# reopened. A label does not start a run of its own, so labelling a pull
-# request never cancels the run it has.
+# 93. The labels are read when the run decides, not from the event that
+# started it. Adding full-ci after a run decided runs it again
+# (full-ci-label.yml); any other label starts nothing, so it never cancels
+# the run a pull request has.
 #
 # Otherwise it can only ever answer "run everything" by mistake, never "skip":
 #   - a push to main, a manual run and any event that is not a pull
@@ -104,6 +105,24 @@ jobs:
           full_suite=true
           touched=
           draft=false
+          # The labels as they are now, not as the event that started the
+          # run saw them: `gh pr create --label full-ci` opens the pull
+          # request and adds the label a moment later, so the "opened"
+          # event can carry none, and the run would take the short check
+          # while its checks still read green. A list that cannot be read
+          # keeps what the event said.
+          if [ "$EVENT" = "pull_request" ] && [ -n "$PULL_REQUEST" ]; then
+            if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PULL_REQUEST/labels" --jq '.[].name'); then
+              if printf '%s\n' "$labels" | grep -qx 'full-ci'; then
+                FULL_CI_LABEL=true
+              else
+                FULL_CI_LABEL=false
+              fi
+              echo "labels now: $(printf '%s' "$labels" | tr '\n' ' ')"
+            else
+              echo "the pull request's labels could not be read; using the event's"
+            fi
+          fi
           # A pull request labelled full-ci runs the long checks too: with
           # no merge queue to run them before main, the label is what
           # tests a pull request in full before it lands.

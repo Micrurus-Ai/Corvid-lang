@@ -42,7 +42,6 @@
 
 use crate::abi::CorvidString;
 use crate::errors::RuntimeError;
-use std::path::PathBuf;
 
 #[macro_use]
 pub(crate) mod log_line;
@@ -170,6 +169,7 @@ mod prompt_stream_object;
 mod stream_fan_out;
 mod state;
 mod refinement_hold;
+mod request_deadline;
 pub mod rule_budget;
 mod library_float_arguments;
 pub mod call_depth;
@@ -316,8 +316,10 @@ pub(crate) fn stop_if_replay_failed(context: &str, err: &RuntimeError) {
 
 // ------------------------------------------------------------
 
-pub(super) fn trace_path_from_env() -> Option<PathBuf> {
-    std::env::var_os("CORVID_TRACE_PATH").map(PathBuf::from)
+/// Whether this run is recorded in the one file the environment names
+/// (`crate::trace_switch`), which other runs may share.
+pub(super) fn recorded_in_a_named_file() -> bool {
+    crate::trace_switch::Recording::from_environment().is_ok_and(|recording| recording.file().is_some())
 }
 
 // ------------------------------------------------------------

@@ -11,9 +11,32 @@ type Expense:
     paid_by: String
 ```
 
-`form_for` uses the label on a blank form, a filled form and a form sent back for correction. A refusal names the field by that label. An assistant sees it as the field's `title` in the action's input schema; the field's `description` still says its rule in words, as it does for a field without a label, so a field written `amount: Decimal shown as "Amount" where between(0.01, 100000)` is published with `"title": "Amount"` and a description ending `a number between 0.01 and 100000`. A label on a field with no rule is a title alone. The name in code and the JSON key stay the same. A separate `@json(key: "...")` still controls the JSON key.
+`form_for` uses the label on a blank form, a filled form and a form sent back for correction. A refusal names the field by that label. An assistant sees it as the field's `title` in the action's input schema; the field's `description` still says its rule in words, as it does for a field without a label, so a field written `amount: Decimal shown as "Amount" where between(0.01, 100000)` is published with `"title": "Amount"` and a description ending `a number between 0.01 and 100000`. A label on a field with no rule is a title alone. The name in code and the JSON key stay the same. A separate `@json(key: "...")` still controls the JSON key ([below](#what-a-request-calls-a-field)).
 
 The quoted label must contain more than spaces. Without a label, the form turns `paid_by` into “Paid by”.
+
+## What a request calls a field
+
+A field is sent under its name. When the sender uses another name, give it with `@json(key: "...")`:
+
+```corvid
+type NewComment:
+    name: String where not_blank
+    @json(key: "cf-turnstile-response")
+    captcha: String where not_blank
+
+action add_comment(new: NewComment) -> String requires anyone:
+    return new.name
+```
+
+The name in the quotes is the field's key. It is what a JSON body, a form and a query string call the field, on `corvid serve` and on a built server, and what OpenAPI and the TypeScript client publish. `form_for`, `button_for` and `address_for` send it. Your code uses the field's name, `new.captcha`. `@json(case: camel)` before a `type` gives every field of it such a key (`reply_to` is `replyTo`); `pascal` and `kebab` do the same.
+
+This is how a form with a captcha is read: the captcha adds a field with a name of its own to the page's form, such as `cf-turnstile-response` or `g-recaptcha-response`. Write that form by hand, as `form_for` would draw a second control with the same name.
+
+- **A refusal** calls the field its key in `path`, written as for a JSON body: `replyTo`, and `["cf-turnstile-response"]` for a key that is not a plain name. Its `label` is the field's `shown as`, or is made from the field's name: `Captcha`.
+- **The field's name is read too**, in a form and a query, so a page or a link written before the key was read keeps working. A form that sends both is refused with "Give one value here." A JSON body is read by the key alone.
+- **A key cannot be** `corvid_csrf`, `corvid_form` or `corvid_back` on a record that a form sends: a form keeps those names for itself.
+- **A segment of a route's path, a parameter of an action and a flag of `corvid act`** have no key: each is its own name.
 
 ## Which values a field accepts
 

@@ -145,7 +145,17 @@ pub fn wait<'a, T: 'static>(handle: &tokio::runtime::Handle, future: impl Future
         // and not the whole future, which can be larger than a small
         // caller's stack.
         let future = Box::pin(future);
-        return super::work_stack::on_work_stack(move || handle.block_on(future));
+        let waited = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || super::work_stack::on_work_stack(move || handle.block_on(future))));
+        return match waited {
+            Ok(answer) => answer,
+            // The runtime went because another thread is ending the
+            // process: hold, as unwinding into the compiled program's
+            // frames would abort it before that end's status (`process_end`).
+            Err(panic) => {
+                super::process_end::hold_if_ended_elsewhere();
+                std::panic::resume_unwind(panic)
+            }
+        };
     }
     // SAFETY: `CURRENT` holds the yielder of the arm running now, set by
     // `resume` for exactly as long as that arm runs; the arm is running,

@@ -81,11 +81,14 @@ fn built(database: &TestDatabase, main: &str) -> (bool, String, String) {
     let source = program(&database.settings(), main);
     let dir = tempfile::tempdir().unwrap();
     let path = project(dir.path(), &source);
+    // Started beside the migration that made `database`'s tables, as a
+    // built program checks its tables at start.
+    database.write_migration_beside(&source, &path);
     let ir = compile_to_ir_with_config_at_path(&source, &path, None).unwrap_or_else(|d| panic!("{d:#?}"));
     native_ability(&ir).unwrap_or_else(|refused| panic!("must be native: {refused}"));
     let built = corvid_driver::build_native_to_disk(&path, &[]).expect("builds");
     assert!(built.diagnostics.is_empty(), "{:#?}", built.diagnostics);
-    let output = std::process::Command::new(built.output_path.expect("a binary")).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
+    let output = std::process::Command::new(built.output_path.expect("a binary")).current_dir(dir.path()).env("CORVID_DEBUG_ALLOC", "1").output().expect("runs");
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     (output.status.success(), stdout, String::from_utf8_lossy(&output.stderr).to_string())
 }

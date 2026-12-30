@@ -39,7 +39,7 @@ pub enum Why {
     /// A key the type there does not declare.
     NotAField,
     /// A name that holds one value was given more than once, in a query,
-    /// a form or the flags of `corvid act`.
+    /// a form or the flags of `corvid act`, or a key in one JSON object.
     GivenMoreThanOnce,
     /// Refused, with nothing more a person can be told to write: a type
     /// that has no JSON form, a part of a value's own JSON shape.

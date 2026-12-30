@@ -242,8 +242,35 @@ mod live {
     #[derive(Debug, Deserialize)]
     #[serde(rename_all = "lowercase")]
     enum Input {
-        Json(serde_json::Value),
+        Json(Written),
         Form(String),
+    }
+
+    /// A call's JSON input as the page wrote it, filled in from the
+    /// frame's text, as `corvid serve` hands it to the action's reader.
+    #[derive(Debug, Deserialize)]
+    #[serde(from = "serde::de::IgnoredAny")]
+    struct Written(String);
+
+    impl From<serde::de::IgnoredAny> for Written {
+        fn from(_: serde::de::IgnoredAny) -> Self {
+            Self(String::new())
+        }
+    }
+
+    /// The text of `input.json` in a call's frame.
+    fn json_input_of(frame: &str) -> Option<String> {
+        #[derive(Deserialize)]
+        struct Frame<'a> {
+            #[serde(borrow)]
+            input: Input<'a>,
+        }
+        #[derive(Deserialize)]
+        struct Input<'a> {
+            #[serde(borrow)]
+            json: &'a serde_json::value::RawValue,
+        }
+        serde_json::from_str::<Frame>(frame).ok().map(|frame| frame.input.json.get().to_string())
     }
 
     /// What a page sends, as `corvid serve` reads it.
@@ -256,7 +283,10 @@ mod live {
     }
 
     fn parse(text: &str) -> Option<Request> {
-        let request: Request = serde_json::from_str(text).ok()?;
+        let mut request: Request = serde_json::from_str(text).ok()?;
+        if let Request::Call { input: Input::Json(written), .. } = &mut request {
+            written.0 = json_input_of(text)?;
+        }
         let id = match &request {
             Request::Call { call, .. } => return (*call > 0).then_some(request),
             Request::Subscribe { id, path } => {
@@ -511,7 +541,7 @@ mod live {
                 }
                 let form = matches!(input, Input::Form(_));
                 let (mime, bytes) = match input {
-                    Input::Json(value) => ("application/json", value.to_string().into_bytes()),
+                    Input::Json(Written(text)) => ("application/json", text.into_bytes()),
                     Input::Form(body) => ("application/x-www-form-urlencoded", body.into_bytes()),
                 };
                 if bytes.len() > MOST_INPUT_BYTES {

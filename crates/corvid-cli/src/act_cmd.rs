@@ -20,7 +20,7 @@ use corvid_ir::IrType;
 use corvid_resolve::DefId;
 use corvid_types::Type;
 
-use crate::action_calls::{catalog, decode_json_input, decode_text_input, TextInputRefusal};
+use crate::action_calls::{catalog, decode_text_input, sent_json_input_or_refusal, TextInputRefusal};
 
 pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Option<&str>, remote: Option<crate::act_remote::Remote<'_>>, for_tests: bool, flags: &[String]) -> Result<u8> {
     let connector_mode = crate::run_cmd::parse_connector_mode(mode)?;
@@ -86,10 +86,10 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             // says it in, after the name of what was given here.
             let sent = corvid_public_json::sent_json::SentJson::read(text.as_bytes())
                 .map_err(|why| anyhow::anyhow!("`--json` is not JSON: {}", why.what()))?;
-            match sent.reading(|value| decode_json_input(endpoint, value, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None })) {
+            match sent_json_input_or_refusal(endpoint, &sent, &types_by_id, crate::action_calls::Rules { ir: &ir, runtime: None }) {
                 Ok(inputs) => inputs,
                 Err(refused) => {
-                    print_refusal(&refused, Named::AsSent);
+                    print_refusal(&refused.to_json(), Named::AsSent);
                     return Ok(1);
                 }
             }
@@ -146,6 +146,14 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
     let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::developer_command("corvid act", for_tests))
         .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
     switches.say_line_once();
+    // An action run here opens the program's own tables, so it starts only
+    // when each is in its database as declared: the check `corvid run` and
+    // `corvid serve` make, in the same words. Sent to a server, the server
+    // made it when it started.
+    if let Some(refusal) = corvid_driver::tables_at_start::refusal_before_a_run("corvid act", &ir, &source, file) {
+        eprintln!("error: {refusal}");
+        return Ok(1);
+    }
     let Some(runtime) = corvid_driver::interpreter_runtime(file, &ir, connector_mode, &switches)? else {
         return Ok(1);
     };

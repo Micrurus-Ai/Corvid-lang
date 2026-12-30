@@ -166,7 +166,9 @@ fn a_form_the_route_refuses_names_the_field_on_a_page_or_in_json() {
     let post = |body: &str, headers: &[(String, String)]| {
         serve_support::request_as(app.port, "POST", "/split", "application/x-www-form-urlencoded", body, headers).expect("the server answers")
     };
-    for sent in ["people=many", "other=4"] {
+    // `other` is not a field of the form: it is said too, after the one the
+    // person can fill in, which the answer names first.
+    for (sent, things) in [("people=many", "one thing"), ("other=4", "two things")] {
         let (json_status, json_headers, json) = post(sent, &[]);
         assert_eq!(json_status, 400, "{sent}: {json}");
         assert!(content_type(&json_headers).starts_with("application/json"), "{sent}: {json_headers:?}");
@@ -178,7 +180,7 @@ fn a_form_the_route_refuses_names_the_field_on_a_page_or_in_json() {
         assert_eq!(status, 400, "{sent}: {body}");
         assert!(content_type(&headers).starts_with("text/html"), "{sent}: {headers:?}");
         let page = body.as_str().unwrap_or_else(|| panic!("{sent}: a page, not {body}"));
-        assert!(page.contains("<h1>Split: one thing to fix</h1>"), "{sent}: {page}");
+        assert!(page.contains(&format!("<h1>Split: {things} to fix</h1>")), "{sent}: {page}");
         assert!(page.contains("href=\"#corvid-field-people\""), "{sent}: the page points at the field: {page}");
         assert!(page.contains("<form method=\"POST\" action=\"/split\""), "{sent}: the form again: {page}");
         assert!(!page.contains("form param"), "{sent}: no wording of the server's own: {page}");

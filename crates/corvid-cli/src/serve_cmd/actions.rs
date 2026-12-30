@@ -247,7 +247,12 @@ where
         // A store that failed answers 500, and one busy for the whole wait
         // 503 with the call not run: neither is a refusal, and neither is
         // recorded as one.
-        Err(refusal) => return refused_call(state, &opened, refused(refusal)).await,
+        Err(refusal) => {
+            if let Some(cause) = refusal.cause() {
+                super::public_failure::log_internal_failure(&format!("POST /actions/{}", endpoint.name), corvid_runtime::answered_calls::STORE_FAILED.0, cause);
+            }
+            return refused_call(state, &opened, refused(refusal)).await;
+        }
     };
     let answer = run(opened).await;
     let (parts, response_body) = answer.into_parts();
@@ -331,11 +336,19 @@ async fn execute_in_run(
     trace: serde_json::Value,
     opened: corvid_driver::Runtime,
 ) -> Response {
-    // The caller reads the reply as it comes, a stream item by item.
-    match run_with(state, endpoint, enforced, inputs, trace, None, None, opened).await {
-        Ran::Ended { response, .. } => response,
-        Ran::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
-    }
+    // The input is read, so the call's clock starts.
+    let opened = super::time_limit::limited(&opened, super::time_limit::of_handler(&state.ir, &endpoint.agent));
+    let endpoint = state.action_catalog.iter().find(|declared| declared.name == endpoint.name).cloned().expect("every call is to a declared action");
+    let label = action_label(&endpoint);
+    let (serving, enforced, runtime) = (state.clone(), enforced.cloned(), opened.clone());
+    let answering = async move {
+        // The caller reads the reply as it comes, a stream item by item.
+        match run_with(&serving, &endpoint, enforced.as_ref(), inputs, trace, None, None, runtime).await {
+            Ran::Ended { response, .. } => response,
+            Ran::Waiting { .. } => unreachable!("a run outside a durable job never waits"),
+        }
+    };
+    super::time_limit::answer_in_time(state, &label, &opened, answering).await
 }
 
 /// [`execute`], in the call's run `opened`, with the run's fan-out
@@ -492,7 +505,7 @@ async fn run_with(
     let until_answered = super::activity_log::UntilAnswered::watch(state, activity.as_deref().filter(|_| plain_call), &route);
     // Kept until the call is answered: the same request sent meanwhile
     // waits, then joins the approval this run reaches.
-    let (joined, _running) = match start_or_join(state, enforced, endpoint.approval.as_ref(), &route, &args).await {
+    let (joined, _running) = match start_or_join(state, &opened, enforced, endpoint.approval.as_ref(), &route, &args).await {
         Ok(running) => (None, running),
         Err(stopped) => (Some(stopped), None),
     };
@@ -584,14 +597,14 @@ async fn run_with(
                 let keeps = heard.clone();
                 Box::new(move |item: &serde_json::Value| keeps.lock().unwrap().kept.keep(item)) as super::route_stream::OnStreamItem
             });
-            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, on_item, Some(on_end), cancel_asked.clone());
+            let response = super::route_stream::route_stream_response(stream, &stream_ty, reply, route, on_item, Some(on_end), cancel_asked.clone(), runtime.request_stop().cloned());
             (response, RunEnd::WithStream(heard))
         }
         // The action ran and refused: `finish` answers with the status its
         // declared error type gives, as it answers a route's.
         // An action's input is its request's body, however it was sent.
         outcome => (
-            finish(outcome, corvid_public_json::refused_input::Sent::ActionParameter, None, RouteResponseKind::Json, &state.page_scripts, None, false, reply, route),
+            finish(outcome, corvid_public_json::refused_input::Sent::ActionParameter, None, RouteResponseKind::Json, &state.page_scripts, None, false, reply, route, None),
             RunEnd::Returned(ended),
         ),
     };
@@ -628,7 +641,7 @@ fn decode_input(
             } else {
                 corvid_public_json::sent_json::SentJson::read(body).map_err(|e| bad_request("invalid_json", &e.to_string()))?
             };
-            sent.reading(|json| crate::action_calls::json_input_or_refusal(endpoint, json, types_by_id, rules))
+            crate::action_calls::sent_json_input_or_refusal(endpoint, &sent, types_by_id, rules)
                 .map_err(|refused| super::plain_answers::json_text_answer(StatusCode::BAD_REQUEST, refused.to_json_text()))
         }
         "application/x-www-form-urlencoded" => {

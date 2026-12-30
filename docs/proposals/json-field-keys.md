@@ -62,7 +62,7 @@ The key applies wherever the **public JSON mapping** is used, and nowhere else:
 | Corvid source (`user.user_id`) | no; code always uses the field name |
 | Prompt arguments, reply schemas and replies | yes, since prompts exchange the public form (native scalar boundaries B1) |
 | Tool arguments and recorded tool traces | no; tools still use the internal form until B2 moves them onto the public mapping |
-| HTML form posts | no; see question 2 |
+| HTML form posts and query strings | no when this was built; yes since 2026-12-30 ([a form reads a field by its JSON key](a-form-reads-a-field-by-its-json-key.md)) |
 
 Compile-time rules, each with an error that names the fields involved:
 
@@ -91,7 +91,7 @@ Please answer in a "Frontend response" section at the end of this file, or throu
 No frontend response arrived within a working day, so the proposal's own answers stand:
 
 1. **Syntax** as proposed. `@json(case: ...)` may come before or after `public`.
-2. **Form posts** keep the Corvid field names: they are a round trip between Corvid's renderer and parser, not JSON.
+2. **Form posts** keep the Corvid field names: they are a round trip between Corvid's renderer and parser, not JSON. Changed 2026-12-30: a form and a query use the key too ([proposal](a-form-reads-a-field-by-its-json-key.md)).
 3. **Browser decoding** reads the key from the published contract: a `ContractField` carries `json_key` when it differs from `name`, and OpenAPI names the property by its key with the field name as `x-corvid-field`.
 4. **The TypeScript client's** property is the wire key, quoted when it is not an identifier (`"created-at"`). The Swift, Kotlin and Python clients keep the field name as the property and map it to the key in their coders.
 

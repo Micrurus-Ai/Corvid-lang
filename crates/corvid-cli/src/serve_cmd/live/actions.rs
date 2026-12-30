@@ -5,7 +5,7 @@ use axum::body::{to_bytes, Bytes};
 use axum::http::{header, HeaderMap, HeaderValue};
 use futures::{future::BoxFuture, FutureExt};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 use std::sync::Arc;
 
 pub(super) const MAX_IN_FLIGHT: usize = live_socket::MOST_CALLS_IN_FLIGHT;
@@ -14,8 +14,22 @@ const MAX_BODY: usize = live_socket::MOST_INPUT_BYTES;
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Input {
-    Json(Value),
+    Json(Written),
     Form(String),
+}
+
+/// A call's JSON input as the page wrote it, filled in from the frame's
+/// text (`protocol::Request::parse`). The action's reader is handed the
+/// text, as it is handed a request's body: a value held in between would
+/// lose a number's own text and a key given twice.
+#[derive(Debug, Deserialize)]
+#[serde(from = "serde::de::IgnoredAny")]
+pub(super) struct Written(pub(super) String);
+
+impl From<serde::de::IgnoredAny> for Written {
+    fn from(_: serde::de::IgnoredAny) -> Self {
+        Self(String::new())
+    }
 }
 
 pub(super) struct Dispatcher {
@@ -63,7 +77,7 @@ impl Dispatcher {
             }
             let form = matches!(input, Input::Form(_));
             let (mime, bytes) = match input {
-                Input::Json(value) => ("application/json", Bytes::from(value.to_string())),
+                Input::Json(Written(text)) => ("application/json", Bytes::from(text)),
                 Input::Form(body) => ("application/x-www-form-urlencoded", Bytes::from(body)),
             };
             if bytes.len() > MAX_BODY {

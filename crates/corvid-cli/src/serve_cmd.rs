@@ -88,6 +88,7 @@ mod route_table;
 mod route_stream;
 mod run_route;
 mod serve_state;
+mod time_limit;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
@@ -642,15 +643,23 @@ pub(crate) fn cmd_serve(
     };
     // Lineage L3b: a program that records its requests says where and
     // for how long; a location that cannot be made refuses to start.
-    let request_traces = match request_traces::RequestTraces::from_source(&source, file) {
+    // What the environment asks for wins, as it does on a built server.
+    let recording = match corvid_runtime::trace_switch::Recording::from_environment() {
+        Ok(recording) => recording,
+        Err(problem) => {
+            eprintln!("error: {problem}");
+            return Ok(1);
+        }
+    };
+    let request_traces = match request_traces::RequestTraces::from_source(&recording, &source, file) {
         Ok(traces) => traces.map(Arc::new),
         Err(problem) => {
             eprintln!("error: {} records its requests (`traces:`), but {problem}", file.display());
             return Ok(1);
         }
     };
-    if let Some(traces) = &request_traces {
-        traces.clone().spawn_sweeper();
+    if let Err(problem) = request_traces::sweep_while_serving(request_traces.as_deref(), &source) {
+        eprintln!("corvid serve: traces past the declared `keep:` could not be deleted: {problem}");
     }
     // A request held for approval is stored beside the approval queue, so an
     // approval decided after a restart still runs what it approved (durable
@@ -992,7 +1001,7 @@ pub(crate) fn cmd_serve(
     rt.block_on(async move {
         // A table no migration created yet refuses the start, before
         // anything listens: never a failure on the first request.
-        let stores_rows = crate::missing_tables::refuse_missing_tables(
+        let stores_rows = corvid_driver::tables_at_start::refuse_missing_tables(
             "corvid serve", &state_for_banner.ir, &state_for_banner.runtime, &source, file,
         ).await?;
         live::share_commits(&state_for_banner.ir, &state_for_banner.runtime).await?;
@@ -1267,7 +1276,7 @@ mod tests {
         let mut types_by_id: HashMap<DefId, &IrType> = HashMap::new();
         types_by_id.insert(DefId(9), &ty);
         let value =
-            urlencoded_record("limit=10&q=widgets", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query)
+            urlencoded_record("limit=10&q=widgets", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query, corvid_public_json::UnknownFields::Ignore)
                 .expect("coerces");
         let Value::Struct(s) = value else {
             panic!("expected struct")
@@ -1294,6 +1303,6 @@ mod tests {
         };
         let mut types_by_id: HashMap<DefId, &IrType> = HashMap::new();
         types_by_id.insert(DefId(9), &ty);
-        assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query).is_err());
+        assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query, corvid_public_json::UnknownFields::Ignore).is_err());
     }
 }

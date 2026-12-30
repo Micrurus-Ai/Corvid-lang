@@ -430,8 +430,12 @@ pub(super) fn not_a_run_from_now() {
     let tracer = runtime.tracer();
     if tracer.is_enabled() {
         tracer.close();
-        if let Err(e) = crate::trace_directory::remove_run(tracer.path()) {
-            say!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", tracer.path().display());
+        // A file the operator named holds other runs too: it is theirs, and
+        // is never removed.
+        if !super::recorded_in_a_named_file() {
+            if let Err(e) = crate::trace_directory::remove_run(tracer.path()) {
+                say!("corvid: the trace of a check that is not a run could not be removed, {}: {e}", tracer.path().display());
+            }
         }
     }
     TRACE_REMOVED.store(true, Ordering::Release);
@@ -461,8 +465,9 @@ pub extern "C" fn corvid_runtime_shutdown() {
     crate::tools::wait_for_host_tools();
     let not_a_run = NOT_A_RUN.load(Ordering::Acquire);
     // A process that was not a run leaves no trace of one: its trace is
-    // removed once the runtime that writes it is gone.
-    let trace_to_remove = (not_a_run && !TRACE_REMOVED.load(Ordering::Acquire) && bridge.corvid.tracer().is_enabled()).then(|| bridge.corvid.tracer().path().to_path_buf());
+    // removed once the runtime that writes it is gone. A file the operator
+    // named holds other runs too, and is never removed.
+    let trace_to_remove = (not_a_run && !super::recorded_in_a_named_file() && !TRACE_REMOVED.load(Ordering::Acquire) && bridge.corvid.tracer().is_enabled()).then(|| bridge.corvid.tracer().path().to_path_buf());
     // The run is finished: send it to the declared collector (lineage L4).
     if let Some(exporter) = super::tokio_handle::run_exporter().filter(|_| !not_a_run) {
         let tracer = bridge.corvid.tracer().clone();

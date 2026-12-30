@@ -24,6 +24,19 @@ use crate::format::{
     print_schedule_summary, print_stall_check, print_stall_policy,
 };
 
+/// A job's `payload` as it was typed. One that gives a key two values is
+/// refused, as a request's body is: the job would run with the last, and
+/// its first may be what was meant.
+fn payload_json(payload: &str, named: &str) -> Result<serde_json::Value> {
+    use corvid_public_json::{action_input_refusals::keys_given_twice, refused_input::Sent, repeated_keys::read_noting_repeats};
+    let (json, repeated) = read_noting_repeats(payload.as_bytes()).with_context(|| format!("{named} must be valid JSON"))?;
+    match keys_given_twice(&repeated, Sent::ActionJson) {
+        // Exits as a payload that is not the action's input does.
+        Some(twice) => Err(corvid_driver::refused::refused(format!("the {named} gives a key more than one value: {}", twice.detail()))),
+        None => Ok(json),
+    }
+}
+
 pub(crate) fn cmd_jobs_enqueue(
     state: &Path,
     task: &str,
@@ -39,7 +52,7 @@ pub(crate) fn cmd_jobs_enqueue(
 ) -> Result<u8> {
     // The flag, else the agent's declared `@retry`, else no retries.
     let mut declared_retries = None;
-    let payload_json: serde_json::Value = serde_json::from_str(payload).context("jobs payload must be valid JSON")?;
+    let payload_json = payload_json(payload, "jobs payload")?;
     // With the program, a task that names an action is checked against
     // the action's input now, so a bad job is refused before it is stored
     // rather than failing on a worker later (B10-4b).
@@ -175,6 +188,9 @@ pub(crate) async fn job_worker(
     let switches = corvid_runtime::test_switches::decide(&corvid_runtime::test_switches::MadeFor::worker(command, for_tests))
         .map_err(|refusal| corvid_driver::refused::refused(refusal.to_string()))?;
     switches.say_line_once();
+    // Whether jobs are recorded, and where: a value the environment gives
+    // that asks for nothing known stops the worker before it runs a job.
+    let recording = corvid_runtime::trace_switch::Recording::from_environment().map_err(corvid_driver::refused::refused)?;
     // The program's host tools, as `corvid serve` loads them (worker tools
     // WT-1); a declared tool nothing implements fails by name when called.
     let tools = crate::host_tools::worker_tools(source_path, &ir, tools_cdylib, command)?;
@@ -202,7 +218,7 @@ pub(crate) async fn job_worker(
         anyhow::bail!("{error}");
     }
     let runtime_handle = Arc::new(runtime);
-    crate::missing_tables::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
+    corvid_driver::tables_at_start::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
     let ir = Arc::new(ir);
     // Where the project runs its jobs (native durable jobs ND-3): with
     // `[jobs] run = "native"`, every job that names no action runs in its
@@ -215,7 +231,7 @@ pub(crate) async fn job_worker(
     // finds the program without being told.
     let interpreted = DefaultJobRuntimeExecutor::new(ir.clone()).with_durable_queue(queue.clone());
     let trace_dir = std::path::absolute(interpreted.trace_dir()).unwrap_or_else(|_| interpreted.trace_dir().to_path_buf());
-    let trace_source = corvid_driver::source_for_trace(source_path, &trace_dir);
+    let trace_source = corvid_driver::source_for_trace(source_path, &recording.folder(&trace_dir));
     let interpreted = interpreted.with_trace_source(Some(trace_source.clone()));
     let mut executor = crate::jobs_actions::ActionJobExecutor::new(ir.clone(), interpreted)?;
     match tier {
@@ -237,6 +253,7 @@ pub(crate) async fn job_worker(
             let runner = build_job_runner(source_path, for_tests)?;
             println!("jobs run: native ({})", runner.display());
             let traces = crate::native_jobs::JobTraces {
+                recording,
                 dir: trace_dir,
                 source: trace_source,
                 agents: ir.agents.iter().filter(|agent| agent.is_replayable).map(|agent| agent.name.clone()).collect(),
@@ -824,7 +841,7 @@ pub(crate) fn cmd_jobs_schedule_add(
             .with_context(|| format!("failed to create jobs state dir `{}`", parent.display()))?;
     }
     let queue = DurableQueueRuntime::open(state)?;
-    let payload = serde_json::from_str(payload).context("schedule payload must be valid JSON")?;
+    let payload = payload_json(payload, "schedule payload")?;
     let now = corvid_runtime::tracing::now_ms();
     let schedule = queue.upsert_schedule(QueueScheduleManifest {
         id: id.to_string(),

@@ -19,7 +19,7 @@ use crate::tracing::{fresh_run_id, Tracer};
 use corvid_trace_schema::WRITER_NATIVE;
 
 use super::state::bridge;
-use super::trace_path_from_env;
+use crate::trace_switch::Recording;
 
 /// Tokio handle the `#[tool]` wrappers block_on. Panics if
 /// `corvid_runtime_init` hasn't run — matches the eager-init contract.
@@ -125,7 +125,7 @@ pub(super) fn build_corvid_runtime() -> Result<Runtime, String> {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -371,7 +371,7 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
             b = b.rollout_seed(parsed);
         }
     }
-    if let Some(path) = std::env::var_os("CORVID_REPLAY_TRACE_PATH") {
+    if let Some(path) = std::env::var_os(crate::trace_directory::REPLAY_ENV) {
         if let (Some(step), Some(replacement)) = (
             std::env::var_os("CORVID_REPLAY_MUTATE_STEP"),
             std::env::var_os("CORVID_REPLAY_MUTATE_JSON"),
@@ -408,29 +408,33 @@ pub(super) fn build_embedded_corvid_runtime() -> Result<Runtime, String> {
     Ok(runtime)
 }
 
-/// Where a compiled run is recorded (lineage L5). An operator's override
-/// comes first: `CORVID_TRACE_DISABLE=1` records nothing, and
-/// `CORVID_TRACE_PATH` names the one file to write, as the replay and
-/// differential tools set it. Otherwise the run follows the program's
+/// Where a compiled run is recorded (lineage L5). What the environment asks
+/// for comes first, by the rule every command follows
+/// ([`crate::trace_switch::Recording`]): nothing, or the one file it names,
+/// as the replay and differential tools name one. Otherwise the run follows the program's
 /// `traces:` declaration, as `corvid serve` does: `traces: none` or no
 /// declaration records nothing, and a block records under its location.
 /// A location that cannot be opened is refused by name, as the server
 /// refuses it: a binary stops, and a library refuses each call (LF-2b).
 /// The collector, when the block exports, is reached trusting `trust`.
 pub(super) fn build_tracer_from_env_or_default(trust: &crate::http_trust::HttpTrust) -> Result<Tracer, String> {
-    if std::env::var("CORVID_TRACE_DISABLE").ok().as_deref() == Some("1") {
-        return Ok(Tracer::null());
-    }
-    if let Some(trace_path) = trace_path_from_env() {
-        // The run's id is the one its file is named for, when the caller
-        // gave it (`corvid run`); otherwise a fresh one.
-        let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
-        return Ok(Tracer::open_path(trace_path, run_id));
-    }
+    let recording = Recording::from_environment().map_err(|reason| format!("corvid: {reason}"))?;
     let declared = REGISTERED_TRACES.get().map(|text| {
         serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text)
             .unwrap_or_else(|reason| panic!("internal compiler error: the embedded `traces:` declaration does not read: {reason}"))
     });
+    if recording != Recording::AsUsual {
+        // The declared folder is not recorded in, and what it holds past
+        // `keep:` still goes.
+        if let Err(reason) = crate::trace_directory::clear_declared(declared.as_ref()) {
+            say!("corvid: traces past the declared `keep:` could not be deleted: {reason}");
+        }
+        // The run's id is the one its file is named for, when the caller
+        // gave it (`corvid run`); otherwise a fresh one.
+        let run_id = std::env::var(crate::TRACE_RUN_ID_ENV).ok().filter(|id| !id.trim().is_empty()).unwrap_or_else(fresh_run_id);
+        // Off or in the named file, so nothing is written in a folder.
+        return Ok(recording.tracer(std::path::Path::new(""), run_id));
+    }
     // A block that exports names its collector; one that is not set stops
     // the program now, as it stops `corvid serve` (lineage L4).
     if let Some(crate::trace_directory::TracesDeclaration::Record { export: Some(endpoint_env), export_auth, .. }) = &declared {
@@ -453,7 +457,9 @@ fn trace_source() -> Option<String> {
     if let Some(named) = std::env::var(crate::TRACE_SOURCE_ENV).ok().filter(|source| !source.is_empty()) {
         return Some(named);
     }
-    if trace_path_from_env().is_some() {
+    // With recording off, or in a named file, the declared folder is not
+    // read: reading it would make it.
+    if Recording::from_environment() != Ok(Recording::AsUsual) {
         return None;
     }
     let declared = REGISTERED_TRACES.get().and_then(|text| serde_json::from_str::<crate::trace_directory::TracesDeclaration>(text).ok());

@@ -146,6 +146,9 @@ pub struct IrAction {
     /// `runs at once: N` on the action (DC-2): at most N of its durable runs
     /// busy at once, within the server's count.
     pub runs_at_once: Option<u32>,
+    /// `timeout:` among the action's first lines: replaces the server's
+    /// limit for this action.
+    pub timeout: Option<corvid_ast::RequestTimeout>,
     pub span: Span,
 }
 
@@ -308,6 +311,10 @@ pub struct IrServer {
     /// `page language: "fr"`, checked as a `Locale` is: the language both
     /// servers write on a page that does not say its own.
     pub page_language: Option<String>,
+    /// `timeout: 30s` or `timeout: none`: how long each request may run,
+    /// checked to 1..=3600 seconds. `None` when the server does not say,
+    /// which the checker warns about.
+    pub timeout: Option<corvid_ast::RequestTimeout>,
     pub span: Span,
 }
 
@@ -357,6 +364,8 @@ pub struct IrRoute {
     /// B16): `corvid serve` checks the provider's signature over the raw
     /// body before decoding it or running the handler.
     pub verified: Option<IrWebhookVerification>,
+    /// `timeout:` as the route's first line: replaces the server's limit.
+    pub timeout: Option<corvid_ast::RequestTimeout>,
     pub span: Span,
 }
 

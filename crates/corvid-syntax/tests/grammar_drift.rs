@@ -560,7 +560,9 @@ server api:
     runs kept: 168 hours
     retries answered for: 24 hours
     page language: "en"
+    timeout: 30s
     route GET "/health" -> json HealthStatus:
+        timeout: none
         return HealthStatus(true)
     @approval(role: "reviewer", risk: "status_update", data: "internal", expires_ms: 600000, max_cost_usd: $0, irreversible: false, reviewers: different)
     route POST "/review" body HealthStatus query HealthStatus -> json HealthStatus requires authenticated and role("reviewer") and permission("status.read"):
@@ -946,6 +948,7 @@ const EVIDENCE: &[(&str, &str)] = &[
     ("runs_at_once", "server_and_schedule"),
     ("retries_answered", "server_and_schedule"),
     ("page_language", "server_and_schedule"),
+    ("request_timeout", "server_and_schedule"),
     ("route_query", "server_and_schedule"),
     ("live_decl", "server_and_schedule"),
     ("approval_arg", "server_and_schedule"),

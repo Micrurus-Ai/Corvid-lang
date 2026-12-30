@@ -189,10 +189,17 @@ Change the declaration, then run `corvid migrate plan` again. It compares the de
 
 Because rows are typed records, renaming a field reports every read of it at compile time, in every agent, route and view.
 
-If you forget to migrate:
+If you forget to migrate, the program does not start. `corvid run`, `corvid serve` and `corvid act` check each declared table against its database first, and say what is missing and the commands that add it:
 
-- `corvid serve` refuses to start and names each missing table and the commands that create it.
-- `corvid run` stops at the first operation on a missing table, with the same commands.
+```text
+error: `corvid run` did not start: table `Shelf` of database `library` has no column `shelved_on` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
+```
+
+They stop for three things: a table that is not there, a column that is not there, and a column stored as another type than the one declared. Nothing of the program has run when they stop. The check covers every table the program declares, whether or not this run would use it.
+
+A test is not stopped: `corvid test` gives each test its own database, made from the declarations.
+
+A program built with `corvid build` makes the same check when it starts, before its entry agent runs, and refuses in the same words under its own name, as in `` `main` did not start: … ``. It reads `migrations/` beside it at each start, so a migration applied after the build counts.
 
 ## Several writes that must happen together
 

@@ -67,7 +67,7 @@ pub use time_methods::is_native_time_method;
 mod assignment;
 pub use assignment::{native_indexed_assignment, native_list_append, native_list_slice, native_list_sort, native_local_compound, native_record_assignment};
 
-pub use lowering::{native_form_call, native_declared_call_types, native_json_encodable_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
+pub use lowering::{native_form_call, native_declared_call_types, native_json_encodable_type, native_to_json_type, native_prompt_argument_type, native_prompt_reply_type, native_public_json_type, native_runtime_call_types};
 pub use lowering::{is_native_option_type_for, is_native_value_type_for, is_refcounted_type_for, NativeTypeQuestion};
 mod conflict_record;
 mod ranked_record;
@@ -125,13 +125,23 @@ impl BuiltFor {
     }
 }
 
+/// The tables a built program checks before it starts, every one the
+/// program declares, and what the migrations beside it must hold: the same
+/// facts a built server and a job runner check (`corvid_runtime::tables`).
+#[derive(Clone, Copy, Debug)]
+pub struct StartTables<'a> {
+    pub checked: &'a [corvid_runtime::tables::DeclaredTable],
+    pub declared: &'a corvid_runtime::tables::DeclaredSchemas,
+}
+
 /// What a compiled object's `main` runs, if it has one.
 #[derive(Clone, Copy, Debug)]
 pub enum ObjectEntry<'a> {
     /// No `main`: a library, called through its exported agents.
     Library,
-    /// A `main` that runs this agent with its command-line arguments.
-    Agent(&'a str),
+    /// A `main` that runs this agent with its command-line arguments,
+    /// after checking these tables, as `corvid run` does, when it has any.
+    Agent(&'a str, Option<StartTables<'a>>),
     /// A `main` that runs whichever agent its durable job names, with the
     /// job's arguments (native durable jobs ND-2), after checking these
     /// tables, every one the program declares, as `corvid jobs run` does.
@@ -159,7 +169,7 @@ pub fn compile_to_object(
     tools_via_registry: bool,
 ) -> Result<(), CodegenError> {
     let entry = match entry_agent_name {
-        Some(name) => ObjectEntry::Agent(name),
+        Some(name) => ObjectEntry::Agent(name, None),
         None => ObjectEntry::Library,
     };
     compile_object(ir, module_name, object_path, entry, embedded_descriptor, embedded_attestation, tools_via_registry, BuiltFor::default())
@@ -290,6 +300,19 @@ pub fn build_native_to_disk_with(
     extra_tool_libs: &[&Path],
     built_for: BuiltFor,
 ) -> Result<PathBuf, CodegenError> {
+    build_program_to_disk_with(ir, module_name, bin_path, extra_tool_libs, None, built_for)
+}
+
+/// [`build_native_to_disk_with`], for a program that checks `start` before
+/// it runs its entry agent, as `corvid run` checks them.
+pub fn build_program_to_disk_with(
+    ir: &IrFile,
+    module_name: &str,
+    bin_path: &Path,
+    extra_tool_libs: &[&Path],
+    start: Option<StartTables<'_>>,
+    built_for: BuiltFor,
+) -> Result<PathBuf, CodegenError> {
     let entry = pick_entry_agent(ir)?;
     lowering::check_entry_boundary(entry, &ir.types)?;
     let out_bin = link::binary_path_for(
@@ -306,7 +329,7 @@ pub fn build_native_to_disk_with(
     let object_path = obj_dir.path().join(format!("{module_name}.o"));
     // Native binary: tools are linked in via `extra_tool_libs`, so
     // dispatch calls the typed `__corvid_tool_<name>` wrapper directly.
-    compile_object(ir, module_name, &object_path, ObjectEntry::Agent(&entry.name), None, None, false, built_for)?;
+    compile_object(ir, module_name, &object_path, ObjectEntry::Agent(&entry.name, start), None, None, false, built_for)?;
     link::link_binary(&object_path, &entry.name, &out_bin, extra_tool_libs)?;
     Ok(out_bin)
 }

@@ -22,9 +22,9 @@ pub struct RefusedByRule {
     pub message: Option<String>,
     /// The value as public JSON text, a `Secret` redacted.
     pub found: String,
-    /// The field's `shown as`, when it has one: each engine holds the
-    /// field where its rule runs. `None` when it has none, and the entry's
-    /// label is then made from the field's name.
+    /// What a page calls the field, as each engine says it where the rule
+    /// runs, holding the field ([`corvid_ir::IrField::shown_label`]). `None`
+    /// makes the entry's label from the path.
     pub label: Option<String>,
 }
 

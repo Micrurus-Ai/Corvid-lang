@@ -46,16 +46,16 @@ pub enum TypeErrorKind {
     ConditionalSides { then_type: String, else_type: String },
 
     /// A name is read where some path to the read gave it no value: it is
-    /// bound in only one side of an `if`, in only some arms of a `match`,
-    /// only in a loop body (which may run zero times), or in a `while true`
+    /// bound in only one side of an `if`, only in a loop body (which may
+    /// run zero times), or in a `while true`
     /// loop only on some paths to a `break`. `path` says which path leaves it
     /// without one, and `before` what to give it a value before. A branch
     /// that ends with `return`, `break` or `continue` does not count, since
     /// nothing after it runs on that path.
     LocalMayHaveNoValue { name: String, path: String, before: String },
 
-    /// A name that held a value before an `if`, an `else`, a loop or a
-    /// match arm is given a value of another type inside it. When that
+    /// A name that held a value before an `if`, an `else` or a loop is
+    /// given a value of another type inside it. When that
     /// block does not run, or stops part way, or on the loop's next pass,
     /// the name still holds the first value, so code reading it as the new
     /// type would get the old one. Inside such a block such a name keeps
@@ -65,27 +65,11 @@ pub enum TypeErrorKind {
     /// allowed, since nothing can skip the first binding.
     LocalChangesTypeInBlock { name: String, held: String, given: String, block: String },
 
-    /// A name that the arms of a `match` bind with different types
-    /// (`Ok(v)` and `Err(v)`) is used outside the arms that bind it: after
-    /// the `match`, or in a later arm when the earlier arms whose guard can
-    /// fail (`Ok(v) if v > 0`) bound it with different types. There it
-    /// could hold either value. Inside each arm that binds it, the name is
-    /// that arm's own and has that arm's type.
-    LocalTypeDependsOnArm { name: String, types: String },
-
     /// A name first bound in a loop body is read after the loop, and a
     /// `break` or `continue` in the body left it holding a value of
     /// another type than the body's end gives it. After the loop it could
     /// hold either. Bound again after the loop, it holds one type.
     LocalTypeDependsOnLoopExit { name: String, types: String },
-
-    /// A `match` arm reads a name that only an earlier arm's pattern gives
-    /// a value (`Ok(v) if v > 10 -> 1`, then `_ -> v`), and this arm can
-    /// run when that pattern did not match (with `Err(...)`), so the name
-    /// would have no value. It is allowed where every value this arm takes
-    /// passed through an earlier arm whose pattern binds the name and whose
-    /// guard failed (`Ok(_) -> v` after `Ok(v) if v > 10`).
-    LocalMayHaveNoValueInArm { name: String },
 
     /// A value has a different type from the one required, or the two sides of an `if ... else` expression have incompatible types.
     TypeMismatch {
@@ -856,6 +840,16 @@ pub enum TypeErrorKind {
     /// whole number from 1 to 256.
     /// `owner` is "server `api`" or "action `summarize_archive`".
     RunsAtOnceInvalid { owner: String, count: i64 },
+    /// A request's `timeout:` on a server, a route or an action is not
+    /// from 1 to 3600 seconds. `owner` is "server `shop`", "route `GET
+    /// /stock`" or "action `summarize`".
+    RequestTimeoutInvalid { owner: String, seconds: u64 },
+    /// An action with no `timeout:` of its own, in a program whose servers
+    /// declare different ones: which applies would depend on the server a
+    /// caller reached.
+    /// `undeclared` names the servers that declare no `timeout:` at all,
+    /// when some do and some do not.
+    ActionTimeLimitDiffersByServer { action: String, servers: Vec<String>, undeclared: Vec<String> },
     /// `retries answered for:` outside 1 minute to 720 hours.
     RetriesAnsweredInvalid { server: String, message: String },
     /// A server's `page language:` that is not a language tag Corvid
@@ -1046,9 +1040,7 @@ impl TypeErrorKind {
             Self::TypeMismatch { .. } | Self::ConditionalSides { .. } | Self::TypeOfTheSameName { .. } => "E0208",
             Self::LocalMayHaveNoValue { .. } => "E0275",
             Self::LocalChangesTypeInBlock { .. } => "E0271",
-            Self::LocalTypeDependsOnArm { .. } => "E0272",
             Self::LocalTypeDependsOnLoopExit { .. } => "E0273",
-            Self::LocalMayHaveNoValueInArm { .. } => "E0274",
             Self::UnknownField { .. } => "E0202",
             Self::NotCallable { .. } => "E0203",
             Self::InvalidQualifiedApproval { .. } => "E0102",
@@ -1219,6 +1211,8 @@ impl TypeErrorKind {
             Self::RouteMethodAnsweredByServer { .. } => "E0722",
             Self::RunRetentionInvalid { .. } => "E0730",
             Self::RunsAtOnceInvalid { .. } => "E0731",
+            Self::RequestTimeoutInvalid { .. } => "E0750",
+            Self::ActionTimeLimitDiffersByServer { .. } => "E0751",
             Self::RetriesAnsweredInvalid { .. } => "E0733",
             Self::PageLanguageNotATag { .. } => "E0743",
             Self::WebhookVerificationInvalid { .. } => "E0718",
@@ -1298,12 +1292,6 @@ impl TypeErrorKind {
             }
             Self::LocalChangesTypeInBlock { name, held, given, block } => {
                 format!("`{name}` holds `{held}`, and inside this {block} it would hold `{given}`")
-            }
-            Self::LocalTypeDependsOnArm { name, types } => {
-                format!("the arms of a `match` above give `{name}` the types {types}, so here it could hold either")
-            }
-            Self::LocalMayHaveNoValueInArm { name } => {
-                format!("`{name}` may have no value here: only an earlier arm's pattern gives it one, and this arm can run when that pattern did not match")
             }
             Self::LocalTypeDependsOnLoopExit { name, types } => {
                 format!("a `break` or `continue` in the loop above leaves `{name}` with the types {types}, so here it could hold either")
@@ -1472,6 +1460,22 @@ impl TypeErrorKind {
             }
             Self::RunsAtOnceInvalid { owner, count } => {
                 format!("{owner}'s `runs at once: {count}` is not from 1 to 256")
+            }
+            Self::RequestTimeoutInvalid { owner, seconds } => {
+                format!("{owner}'s `timeout: {seconds}s` is not from 1 to 3600 seconds")
+            }
+            Self::ActionTimeLimitDiffersByServer { action, servers, undeclared } => {
+                let named = |names: &[String]| names.iter().map(|server| format!("`{server}`")).collect::<Vec<_>>().join(", ");
+                if undeclared.is_empty() {
+                    format!("action `{action}` is answered by servers {}, which declare different `timeout:`s, and declares none of its own", named(servers))
+                } else {
+                    let (them, verb) = if undeclared.len() == 1 { ("server", "declares") } else { ("servers", "declare") };
+                    format!(
+                        "action `{action}` is answered by servers {}; {them} {} {verb} no `timeout:` while another does, so its limit would depend on the server, and the action declares none of its own",
+                        named(servers),
+                        named(undeclared)
+                    )
+                }
             }
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
@@ -2106,12 +2110,6 @@ impl TypeErrorKind {
             Self::LocalChangesTypeInBlock { name, held, given, block } => Some(format!(
                 "give the `{given}` a new name: when this {block} is skipped, left part way or run again, `{name}` still holds the `{held}`, and code reading it as `{given}` would get the `{held}`"
             )),
-            Self::LocalTypeDependsOnArm { name, .. } => Some(format!(
-                "use `{name}` only inside the arms that bind it, or give each arm's value its own name, such as `Ok(count)` and `Err(reason)`"
-            )),
-            Self::LocalMayHaveNoValueInArm { name } => Some(format!(
-                "bind `{name}` in this arm's own pattern, such as `Ok({name})`, or give it a value before the `match`"
-            )),
             Self::LocalTypeDependsOnLoopExit { name, .. } => Some(format!(
                 "give the value bound after the `break` or `continue` its own name, or bind `{name}` again after the loop before reading it"
             )),
@@ -2248,6 +2246,16 @@ impl TypeErrorKind {
             ),
             Self::PageLanguageNotATag { .. } => Some(
                 "write the language the pages are written in as a BCP 47 tag, such as `page language: \"en\"`, `\"fr\"`, `\"pt-BR\"` or `\"sw\"`".into(),
+            ),
+            Self::ActionTimeLimitDiffersByServer { undeclared, .. } if !undeclared.is_empty() => Some(format!(
+                "add the `timeout:` line to {}, the same as the other server's, or write the action's own limit among its first lines, such as `timeout: 30s`",
+                undeclared.iter().map(|server| format!("server `{server}`")).collect::<Vec<_>>().join(" and ")
+            )),
+            Self::ActionTimeLimitDiffersByServer { .. } => Some(
+                "write the action's own limit among its first lines, such as `timeout: 30s`, or declare the same `timeout:` in every server".into(),
+            ),
+            Self::RequestTimeoutInvalid { .. } => Some(
+                "write how long a request may run, from 1 to 3600 seconds, such as `timeout: 30s`, or `timeout: none` for no limit; work that takes longer belongs in a durable action (`Prefer: respond-async`) or a job".into(),
             ),
             Self::RunsAtOnceInvalid { .. } => Some(
                 "write how many durable runs may be busy at once, from 1 to 256, such as `runs at once: 4`; it is a load and cost choice, so there is no default".into(),

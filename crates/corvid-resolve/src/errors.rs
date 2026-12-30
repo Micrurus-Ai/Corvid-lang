@@ -64,6 +64,27 @@ pub enum ResolveErrorKind {
     /// `nearest` is a variant in scope with a similar name.
     NotAVariant { name: String, nearest: Option<String> },
 
+    /// A name that a `match` arm's pattern binds is read outside that arm:
+    /// after the `match`, or in another arm. Such a name belongs to its
+    /// arm: the pattern gives it a value only when that arm is the one
+    /// that runs, and two arms may bind one name with two types (`Ok(v)`
+    /// and `Err(v)`). Its guard and its result read it; nothing else does.
+    /// `bound` is where the pattern binds it. The value wanted after the
+    /// `match` is the `match`'s own: `result = match r:` with each arm
+    /// ending in what it gives.
+    PatternNameOutsideItsArm { name: String, bound: Span },
+
+    /// A `match` arm's pattern binds a name that already has a value
+    /// where the `match` is written: a name of the body, a parameter, a
+    /// loop variable, a lambda's parameter or a name an enclosing arm's
+    /// pattern binds. A pattern's name is new and belongs to its arm, and
+    /// Corvid has no `let` to say that a name is new, so reusing one
+    /// would leave `count = count + 1` unable to say which `count` it
+    /// writes. `first` is where the name was bound before, and
+    /// `twice_in_pattern` says that was earlier in this same pattern
+    /// (`Pair(n, n)`). The pattern takes another name.
+    PatternNameAlreadyBound { name: String, first: Option<Span>, twice_in_pattern: bool },
+
     /// A sum type imported with `use` brings a variant whose name this
     /// file already has. `other` says what else has the name.
     ImportedVariantClash { variant: String, type_name: String, module: String, other: String },
@@ -147,6 +168,8 @@ impl ResolveErrorKind {
             Self::UndefinedName { .. } => "E0301",
             Self::DuplicateDecl { .. } => "E0302",
             Self::NotAVariant { .. } => "E0328",
+            Self::PatternNameOutsideItsArm { .. } => "E0346",
+            Self::PatternNameAlreadyBound { .. } => "E0347",
             Self::ImportedVariantClash { .. } => "E0329",
             Self::ExtendTargetNotAType { .. } => "E0320",
             Self::DuplicateMethod { .. } => "E0321",
@@ -203,6 +226,25 @@ impl ResolveErrorKind {
                     f,
                     " A capitalized name in a pattern tests for a variant and never binds the value; a name that binds it starts with a lowercase letter, and `_` matches anything"
                 )
+            }
+            Self::PatternNameOutsideItsArm { name, bound } => write!(
+                f,
+                "`{name}` is read outside the match arm that binds it: the pattern {} gives `{name}` a value for its own arm only, so here it holds nothing",
+                place(*bound)
+            ),
+            Self::PatternNameAlreadyBound { name, first, twice_in_pattern: true } => {
+                write!(f, "this pattern binds `{name}` twice")?;
+                if let Some(first) = first {
+                    write!(f, ": it is already bound {} in the same pattern", place(*first))?;
+                }
+                write!(f, ". Each name in a pattern holds one part of the value")
+            }
+            Self::PatternNameAlreadyBound { name, first, twice_in_pattern: false } => {
+                write!(f, "this pattern binds `{name}`, and `{name}` already has a value here")?;
+                if let Some(first) = first {
+                    write!(f, ", given {}", place(*first))?;
+                }
+                write!(f, ". A name a pattern binds is new and belongs to its match arm; it cannot take a name that is already in use")
             }
             Self::DuplicateDecl { name, first_span, first_kind, kind } if first_kind == kind => write!(
                 f,
