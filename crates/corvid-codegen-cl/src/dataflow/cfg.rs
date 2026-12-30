@@ -601,19 +601,15 @@ fn walk_expr(expr: &IrExpr, consumed: bool, scope: ReadScope, out: &mut Vec<Loca
         }
         IrExprKind::Match { scrutinee, arms } => {
             out.extend(collect_reads_in(scrutinee, false, scope));
-            for (index, arm) in arms.iter().enumerate() {
+            for arm in arms {
                 for operand in arm.guard.iter().chain(std::iter::once(&arm.body)) {
                     let mut reads = collect_reads_in(operand, false, scope);
-                    // A name this arm's pattern binds, or an earlier arm's
-                    // that a failed guard handed on, is a view into the
+                    // A name this arm's pattern binds is a view into the
                     // subject, which the `match` keeps alive: no local of
                     // the agent to release (`lowering/expr/match_value.rs`).
-                    reads.retain(|read| {
-                        !crate::result_match::pattern_binds(&arm.pattern, read.local_id)
-                            && !arms[..index]
-                                .iter()
-                                .any(|earlier| earlier.guard.is_some() && crate::result_match::pattern_binds(&earlier.pattern, read.local_id))
-                    });
+                    // No arm reads another's: a name a pattern binds
+                    // belongs to its arm (`E0346`).
+                    reads.retain(|read| !crate::result_match::pattern_binds(&arm.pattern, read.local_id));
                     // Each executed arm retains its own consuming reads. Outer locals
                     // stay live across the choice, and untaken arms consume nothing.
                     for read in &mut reads {

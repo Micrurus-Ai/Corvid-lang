@@ -106,19 +106,29 @@ pub fn end_process(status: i32) -> ! {
     }
     ENDING_STATUS.store(status, Ordering::Release);
     ENDS_HERE.with(|here| here.set(true));
-    // A thread that panics as the runtime goes says nothing: the end's own
-    // line says what happened.
+    quiet_other_threads_panics();
+    // What Rust buffers is written before the C library ends the process.
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    // SAFETY: the C library's `exit` takes any status and does not return.
+    unsafe { c_library_exit(status) }
+}
+
+/// A thread that panics as the runtime goes says nothing: the end's own
+/// line says what happened. The panic hook cannot be changed on a thread
+/// that is panicking, where trying is a second panic and the process
+/// aborts before its status: an end reached while this thread unwinds
+/// keeps the hook it has.
+fn quiet_other_threads_panics() {
+    if std::thread::panicking() {
+        return;
+    }
     let said = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         if !ended_elsewhere() {
             said(info)
         }
     }));
-    // What Rust buffers is written before the C library ends the process.
-    let _ = std::io::stdout().flush();
-    let _ = std::io::stderr().flush();
-    // SAFETY: the C library's `exit` takes any status and does not return.
-    unsafe { c_library_exit(status) }
 }
 
 #[cfg(test)]
@@ -178,6 +188,34 @@ mod tests {
         })
         .join();
         assert!(waited.is_err(), "the wait's panic came back to its caller");
+    }
+
+    /// An end reached while its thread unwinds, from a value dropped by a
+    /// panic, ends the process as asked and does not abort it. It runs in a
+    /// copy of this test binary, since an abort cannot be caught here.
+    #[test]
+    fn an_end_reached_while_its_thread_panics_does_not_abort() {
+        const CHILD: &str = "CORVID_TEST_END_WHILE_PANICKING";
+        if std::env::var_os(CHILD).is_some() {
+            struct EndsOnDrop;
+            impl Drop for EndsOnDrop {
+                fn drop(&mut self) {
+                    super::quiet_other_threads_panics();
+                    let _ = std::io::Write::flush(&mut std::io::stdout());
+                    // SAFETY: `_exit` takes any status and does not return.
+                    unsafe { super::c_library_exit_at_once(7) }
+                }
+            }
+            let _ends = EndsOnDrop;
+            panic!("the thread panics, and its end runs as it unwinds");
+        }
+        let exe = std::env::current_exe().unwrap();
+        let out = std::process::Command::new(exe)
+            .args(["--exact", "ffi_bridge::process_end::tests::an_end_reached_while_its_thread_panics_does_not_abort", "--test-threads=1"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(7), "the end's own status, not an abort: {}", String::from_utf8_lossy(&out.stderr));
     }
 
 }
