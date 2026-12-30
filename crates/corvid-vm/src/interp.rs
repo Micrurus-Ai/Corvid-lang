@@ -40,8 +40,8 @@ mod prompt;
 #[path = "interp/replay.rs"]
 mod replay;
 #[path = "interp/run_validate.rs"]
-mod out_of_time;
 mod run_validate;
+mod out_of_time;
 mod constant_eval;
 mod calc_rules;
 #[path = "interp/rule_check.rs"]
