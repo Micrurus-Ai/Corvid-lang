@@ -240,6 +240,21 @@ impl Default for HttpClient {
     }
 }
 
+/// A request that failed, and whether sending it again could help
+/// ([`HttpClient::send_telling`]).
+#[derive(Debug)]
+pub struct HttpFailure {
+    pub error: RuntimeError,
+    pub retryable: bool,
+}
+
+impl HttpFailure {
+    /// A failure no retry can help.
+    fn last(error: RuntimeError) -> Self {
+        Self { error, retryable: false }
+    }
+}
+
 /// Why one attempt failed, and whether trying again could help. A
 /// refusal (a redirect the policy forbids) is final; a transport error
 /// or a timeout may be retried.
@@ -332,8 +347,22 @@ impl HttpClient {
         request: &HttpRequest,
         observe: HttpExchangeObserver<'_>,
     ) -> Result<HttpResponse, RuntimeError> {
+        self.send_telling(request, observe).await.map_err(|failure| failure.error)
+    }
+
+    /// [`Self::send_observed`], saying with a failure whether sending the
+    /// request again could help: not after a refusal, such as a redirect
+    /// the declared policy forbids, and not in a replay's quarantine. A
+    /// caller that drives its own retries (a connector, whose rate limit
+    /// admits each attempt) asks this, so the client's rule is the only
+    /// one.
+    pub async fn send_telling(
+        &self,
+        request: &HttpRequest,
+        observe: HttpExchangeObserver<'_>,
+    ) -> Result<HttpResponse, HttpFailure> {
         if self.quarantined {
-            return Err(RuntimeError::QuarantineViolation {
+            return Err(HttpFailure::last(RuntimeError::QuarantineViolation {
                 surface: "http".to_string(),
                 detail: format!(
                     "blocked an unrecorded {} call to `{}` during replay-mode quarantine. \
@@ -341,7 +370,7 @@ impl HttpClient {
                      this request, the trace did not record an equivalent exchange.",
                     request.method, request.url
                 ),
-            });
+            }));
         }
         let started = Instant::now();
         let attempts_allowed = request.retry.max_retries.saturating_add(1);
@@ -368,12 +397,18 @@ impl HttpClient {
                 Err(failure) if failure.retryable && attempt < attempts_allowed => {
                     last_error = Some(failure.message);
                 }
-                Err(failure) => return Err(failure.into_error()),
+                Err(failure) => {
+                    let retryable = failure.retryable;
+                    return Err(HttpFailure { error: failure.into_error(), retryable });
+                }
             }
         }
-        Err(RuntimeError::ToolFailed {
-            tool: "std.http".to_string(),
-            message: last_error.unwrap_or_else(|| "HTTP request failed".to_string()),
+        Err(HttpFailure {
+            error: RuntimeError::ToolFailed {
+                tool: "std.http".to_string(),
+                message: last_error.unwrap_or_else(|| "HTTP request failed".to_string()),
+            },
+            retryable: true,
         })
     }
 

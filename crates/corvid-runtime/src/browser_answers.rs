@@ -315,12 +315,46 @@ pub fn return_after_sign_in(asked: &Asked<'_>, public_base: Option<&str>) -> Opt
 }
 
 /// Public text for a declared error an action returned, as a form's
-/// answer shows it.
+/// answer shows it, in words and never as the JSON a program reads.
+///
+/// Text is said as it is. A case of an error type is said by its name and
+/// the text it holds (`BadPhone("too short")` is "Bad phone: too short"),
+/// and a conflict by what happened to the row. A case's other values have
+/// no names in the answer, so a number is not shown without one.
 pub fn returned_error_detail(json: &serde_json::Value) -> String {
-    match json.get("err") {
-        Some(serde_json::Value::String(message)) => message.clone(),
-        Some(value) => value.to_string(),
-        None => "Return to the page to see its current state.".to_string(),
+    let said = json.get("err").map(in_words).unwrap_or_default();
+    if said.is_empty() {
+        return "Return to the page to see its current state.".to_string();
+    }
+    said
+}
+
+fn in_words(error: &serde_json::Value) -> String {
+    use serde_json::Value;
+    let label = crate::readable_label::readable_label;
+    match error {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Bool(_) | Value::Number(_) => error.to_string(),
+        Value::Array(several) => several.iter().map(in_words).filter(|said| !said.is_empty()).collect::<Vec<_>>().join("; "),
+        Value::Object(fields) if error["tag"] == "variant" => {
+            let case = error["variant"].as_str().unwrap_or_default();
+            match (error["type"].as_str(), case) {
+                (Some("Conflict"), "Changed") => return "Someone changed it first. Go back to see how it is now.".to_string(),
+                (Some("Conflict"), "Deleted") => return "It is no longer there.".to_string(),
+                (Some("Conflict"), "Taken") => return "That is already taken.".to_string(),
+                _ => {}
+            }
+            let texts: Vec<&str> = fields.get("fields").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).filter(|text| !text.is_empty()).collect();
+            if texts.is_empty() { format!("{}.", label(case)) } else { format!("{}: {}", label(case), texts.join("; ")) }
+        }
+        Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| (key, in_words(value)))
+            .filter(|(_, said)| !said.is_empty())
+            .map(|(key, said)| format!("{}: {said}", label(key)))
+            .collect::<Vec<_>>()
+            .join("; "),
     }
 }
 
@@ -863,6 +897,25 @@ mod tests {
         let plain = for_browser(&loading, &refused, &[], None).expect("a page");
         assert_eq!(plain.status, 401);
         assert!(plain.page.is_some_and(|page| page.contains("<h1>Unauthorized</h1>")));
+    }
+
+    /// A person is told a returned error in words, whatever its type: the
+    /// JSON a program reads was once shown to them.
+    #[test]
+    fn a_returned_error_is_said_in_words() {
+        let said = |error: serde_json::Value| returned_error_detail(&serde_json::json!({ "tag": "err", "err": error }));
+        let case = |of: &str, name: &str, fields: serde_json::Value| serde_json::json!({ "tag": "variant", "type": of, "variant": name, "fields": fields });
+        assert_eq!(said("Too late".into()), "Too late");
+        assert_eq!(said(case("SignupError", "NoSuchShift", serde_json::json!([]))), "No such shift.");
+        assert_eq!(said(case("SignupError", "ShiftFull", serde_json::json!([2]))), "Shift full.");
+        assert_eq!(said(case("SignupError", "BadPhone", serde_json::json!(["too short"]))), "Bad phone: too short");
+        assert_eq!(said(case("Conflict", "Changed", serde_json::json!([{ "id": 7, "revision": 4 }]))), "Someone changed it first. Go back to see how it is now.");
+        assert_eq!(said(case("Conflict", "Taken", serde_json::json!([{ "id": 7 }]))), "That is already taken.");
+        assert_eq!(said(serde_json::json!({ "reason": "closed", "opens_at": 9 })), "Opens at: 9; Reason: closed");
+        assert_eq!(said(serde_json::json!(["a", "b"])), "a; b");
+        assert_eq!(said(serde_json::json!([])), "Return to the page to see its current state.");
+        // A case named like a conflict's, of the program's own type, is its own.
+        assert_eq!(said(case("Trade", "Taken", serde_json::json!([]))), "Taken.");
     }
 
     #[test]

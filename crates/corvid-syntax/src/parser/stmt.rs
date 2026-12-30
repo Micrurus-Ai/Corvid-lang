@@ -290,6 +290,18 @@ impl<'a> Parser<'a> {
                 stmts: vec![nested],
                 span,
             })
+        } else if matches!(self.peek(), TokKind::KwElse) && matches!(self.peek_ahead(1), TokKind::KwIf) {
+            // `else if`, as many languages write it: told once, and read
+            // as the `elif` it means, so nothing after it is reported.
+            let start = self.peek_span();
+            self.bump(); // `else`
+            self.errors.push(ParseError {
+                kind: ParseErrorKind::UnexpectedToken { got: "`else if`".into(), expected: "`elif`, which is how Corvid writes it".into() },
+                span: start.merge(self.peek_span()),
+            });
+            let nested = self.parse_if_stmt()?;
+            let span = nested.span();
+            Some(corvid_ast::Block { stmts: vec![nested], span })
         } else if matches!(self.peek(), TokKind::KwElse) {
             self.bump();
             self.expect(TokKind::Colon, "`:` after `else`")?;

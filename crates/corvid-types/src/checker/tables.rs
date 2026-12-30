@@ -868,6 +868,11 @@ impl<'a> Checker<'a> {
         }
         let why = crate::table_columns::column_kind(ty).0.not_comparable()?;
         let carries_values = self.declared_type(ty).is_some_and(|(decl, _)| !decl.variants.is_empty());
+        if let Type::Option(inner) = ty {
+            if self.has_plain_variants(inner) {
+                return Some("is an `Option` of a choice, which a query does not compare yet (read the rows and filter the list)");
+            }
+        }
         match self.has_plain_variants(ty) {
             true => None,
             false if carries_values => Some("is stored as JSON, and its type has an option that carries values"),

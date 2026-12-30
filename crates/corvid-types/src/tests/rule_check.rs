@@ -202,3 +202,13 @@ fn only_a_field_named_through_its_type_is_asked() {
     let checked = check(&format!("{PERSON}\nagent tidy(person: Person) -> Result<String, Refused>:\n    return person.name.check(person.name)\n"));
     assert!(!checked.errors.is_empty() && checked.rule_checks.is_empty(), "{:?}", messages(&checked));
 }
+
+/// A `Refused` a program builds itself is refused with how to get one.
+#[test]
+fn a_refused_built_by_hand_is_told_what_makes_one() {
+    let checked = super::check("action a(name: String) -> Result<String, Refused> requires anyone:
+    return Err(Refused(\"name\", \"r\", \"m\", \"f\"))
+");
+    let hints: Vec<String> = checked.errors.iter().filter_map(|error| error.kind.hint()).collect();
+    assert!(hints.iter().any(|hint| hint.starts_with("only `check` makes a `Refused`: ask a field's rule with `Type.field.check(value)?`")), "{:?}", checked.errors);
+}

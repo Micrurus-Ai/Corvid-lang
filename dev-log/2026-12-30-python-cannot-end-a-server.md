@@ -15,4 +15,4 @@ Readiness 1179, from the third round of testers. A Python function that called `
 
 ## Tested
 
-On Linux, on `corvid serve` and as a built server: a function that calls `os._exit` fails its own request and the next request finds the module's state; a forked process still ends itself; a crash is named in the log; and a built server's Python answers again after each of three crashes in a row. The older tests of Python kept warm, of its output, of its exceptions and of secrets in the log pass. Not tested: Windows and macOS.
+On Linux, on `corvid serve` and as a built server: a function that calls `os._exit` fails its own request and the next request finds the module's state; a forked process still ends itself; a crash is named in the log; and a built server's Python answers again after each of three crashes in a row. The older tests of Python kept warm, of its output, of its exceptions and of secrets in the log pass. Both new tests fail on the code before the change: the server is gone without an answer, and the log says nothing of the crash. Not tested: Windows and macOS.
