@@ -412,11 +412,6 @@ fn input(entry: &ActionEntry, call: &ActionCall) -> Input {
                 if let Some(param) = entry.params.iter().find(|param| param.shape.is_none()) {
                     answer_refused_envelope(415, refusals::unsupported_media_type(&refusals::parameter_needs_json(&entry.name, &param.name, "form")));
                 }
-                // Held with every refused parameter, ahead of them, as
-                // `corvid serve` lists them. A whole record's are found
-                // when it is read (`text_record`).
-                let declares = |name: &str| entry.params.iter().any(|param| param.name == name);
-                REFUSED.lock().unwrap().extend(corvid_public_json::request_text::undeclared_fields(&given, Sent::ActionForm, UnknownFields::Reject, &entry.name, declares));
             }
             Input::Form(given)
         }
@@ -597,7 +592,7 @@ pub extern "C" fn corvid_action_begin() -> i64 {
     };
     // An action with no input parameters still reads its body, so a body it
     // cannot read is refused.
-    INPUT.get_or_init(|| input(entry, call));
+    let input = INPUT.get_or_init(|| input(entry, call));
     // How the input was sent, which names the code it is refused under.
     let sent = match call.media {
         Media::Form => Sent::ActionForm,
@@ -605,6 +600,13 @@ pub extern "C" fn corvid_action_begin() -> i64 {
         _ => Sent::ActionParameter,
     };
     let mut every = std::mem::take(&mut *REFUSED.lock().unwrap());
+    // A form's fields that are no parameter, after every refused one, as
+    // `corvid serve` lists them. A whole record's are found when it is
+    // read (`text_record`).
+    if let (Input::Form(given), false) = (input, entry.whole) {
+        let declares = |name: &str| entry.params.iter().any(|param| param.name == name);
+        every.extend(corvid_public_json::request_text::undeclared_fields(given, Sent::ActionForm, UnknownFields::Reject, &entry.name, declares));
+    }
     every.truncate(corvid_public_json::MOST_REFUSED);
     if let Some(refused) = RefusedInput::new(error_code(sent, WhichRules::BuiltIn), every) {
         let passed = std::mem::take(&mut *PASSED.lock().unwrap());

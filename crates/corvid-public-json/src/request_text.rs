@@ -204,8 +204,9 @@ pub fn field_texts<'a>(given: &'a [String], shape: corvid_types::text_parameters
 /// follows it cannot take them out; and a verified delivery's, whose
 /// provider adds fields without notice, as its JSON body's are not.
 ///
-/// Both servers read this before the form's declared fields, which is the
-/// order a JSON body's refusals are listed in.
+/// Both servers list these after every refused field the form declares:
+/// the first refusal is what `detail` says and what a page starts at, and
+/// a person can act on a field the form shows them, not on this one.
 pub fn undeclared_fields(given: &HashMap<String, Vec<String>>, sent: Sent, unknown: UnknownFields, owner: &str, declares: impl Fn(&str) -> bool) -> Vec<Refused> {
     if unknown == UnknownFields::Ignore {
         return Vec::new();

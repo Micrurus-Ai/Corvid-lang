@@ -112,7 +112,7 @@ One reader finds a repeated key: `corvid_public_json::repeated_keys::read_noting
 
 ### Order and the rest of the body
 
-A form's undeclared fields are listed first, by name, and then every other refused value, which is the order JSON has. A body with a repeated key is refused for its repeated keys and is not read further: which of the two values a rule would be asked about is the thing that is not known.
+A form's undeclared fields are listed last, by name, after every refused field the form declares. The first entry is what `detail` says and what a page starts at, and it should be something the reader can act on: a person can fill in a field the form shows them, and can do nothing about one it does not show, which is gone when the form comes back. A JSON body keeps its order, the undeclared keys first: its reader is a program, whose misspelt key explains the missing field after it, and moving them would change `detail` for callers of today. A body with a repeated key is refused for its repeated keys and is not read further: which of the two values a rule would be asked about is the thing that is not known.
 
 ## Stability
 
@@ -135,7 +135,7 @@ The other path is one release that accepts as before and writes a line naming th
 
 Every `route POST ... form` in `examples/` and the book was read against the fields its pages send: `booking`, `book_suggestions`, `expense_tracker`, `notes_with_answers`, `palette`, `reading_list` (with its hand-written forms and its named `command` button), `reading_summaries`, `rgb_picker`, `room_bookings`, `storefront`. None sends a field it does not declare, and no script posts a key twice. What ran is in the dev-log.
 
-One script needed a change: `scripts/verify_reading_list.py` posts an old page's form to a release that renamed its field, and looked for the new name in `detail`. The answer now names the old field first, which nobody declares any more, and then the new one, which was not sent. It reads the `refused` list.
+One test sent a field its form does not declare beside a required one left out (`serve_failure_pages`), and its page now counts two things to fix. `scripts/verify_reading_list.py` posts an old page's form to a release that renamed its field; it was refused before, naming the new field, and still is.
 
 ## What it costs
 

@@ -14,7 +14,7 @@ This page is the record the next release's notes copy. It is not a release's not
 
 **Why.** One input was checked two ways by how it arrived. A form with a misspelt field, or a page still sending a field you renamed, looked as if it had worked.
 
-A person's browser gets the form back holding what was typed, without that field, so sending it again goes through. What was typed into the undeclared field is not in the answer, the log or a trace.
+It is listed after any other refused field, so the first thing said is one the form shows. A person's browser gets the form back holding what was typed, without that field, so sending it again goes through. What was typed into the undeclared field is not in the answer, the log or a trace.
 
 **What still goes through:** the three fields Corvid's own forms add (`corvid_csrf`, `corvid_form`, `corvid_back`); a query's undeclared parameters, which links gather; and a form posted to a `verified` route, whose provider adds fields without notice.
 

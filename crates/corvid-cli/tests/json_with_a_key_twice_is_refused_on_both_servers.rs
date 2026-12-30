@@ -19,7 +19,7 @@ type Order:
     customer: String where not_blank
     lines: List<Line>
     counts: Map<String, Int>
-    password: Option<Secret>
+    password: Option<String>
 
 action place(order: Order) -> String requires anyone:
     return order.customer

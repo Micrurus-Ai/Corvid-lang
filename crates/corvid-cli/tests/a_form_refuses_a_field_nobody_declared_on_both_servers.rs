@@ -26,6 +26,10 @@ type NewBook:
     title: String where not_blank
     pages: Int where between(1, 5000)
 
+type Loan:
+    who: String where not_blank
+    day: String where is_a_day
+
 type Delivery:
     text: String
 
@@ -35,11 +39,17 @@ action add_book(new: NewBook) -> String requires anyone:
 action pick(new: NewPick) -> String requires anyone:
     return new.name
 
-action move_book(book: Int, day: String where is_a_day) -> Int requires anyone:
+action move_book(book: Int, day: String where len_between(10, 10)) -> Int requires anyone:
     return book
 
-action close_shelf() -> String requires anyone:
-    return "closed"
+action lend(new: Loan) -> String requires anyone:
+    return new.who
+
+action close_shelf(shelf: Int) -> Int requires anyone:
+    return shelf
+
+action count_books() -> Int requires anyone:
+    return 3
 
 traces:
     location: env("CORVID_TEST_TRACE_DIR")
@@ -49,7 +59,7 @@ server shelf:
     page language: "en"
 
     route GET "/" -> html:
-        return form_for("POST /books", "Add book") + form_for(add_book, "Add it") + button_for(close_shelf, "Close")
+        return form_for("POST /books", "Add book") + form_for(add_book, "Add it") + button_for(close_shelf, 7, "Close")
 
     route POST "/books" form NewBook -> html:
         return body.title
@@ -181,16 +191,18 @@ fn a_form_with_a_field_nobody_declared_is_refused_by_name_on_both_servers() {
         both("an action's several parameters", "POST", "/actions/move_book", FORM, "book=1&day=2027-01-01&extra=1", &[]),
         (400, refusal("invalid_form", "move_book", "extra", "Extra"))
     );
-    assert_eq!(both("an action that takes no input", "POST", "/actions/close_shelf", FORM, "extra=1", &[]), (400, refusal("invalid_form", "close_shelf", "extra", "Extra")));
+    assert_eq!(both("an action that takes no input", "POST", "/actions/count_books", FORM, "extra=1", &[]), (400, refusal("invalid_form", "count_books", "extra", "Extra")));
 
-    // Beside other refused values: the undeclared ones first, by name,
-    // then the declared in their order, whichever kind of rule refused.
+    // Beside other refused values: the form's own fields first, in their
+    // order and whichever kind of rule refused, since they are what a
+    // person can put right; then the undeclared ones, by name.
     let paths = |answer: &Value| -> Vec<String> { answer["refused"].as_array().unwrap().iter().map(|entry| entry["path"].as_str().unwrap().to_string()).collect() };
     for (what, path, body, expected) in [
-        ("a route's form", "/books", "ttle=Dune&pages=0&button=save", vec!["button", "ttle", "title", "pages"]),
-        ("an action's one record", "/actions/add_book", "ttle=Dune&pages=0&button=save", vec!["button", "ttle", "title", "pages"]),
-        ("an action's parameters", "/actions/move_book", "book=one&day=today&by=ana", vec!["by", "book", "day"]),
-        ("an action's parameters, one refused by a calc rule", "/actions/move_book", "book=1&day=today&by=ana", vec!["by", "day"]),
+        ("a route's form", "/books", "ttle=Dune&pages=0&button=save", vec!["title", "pages", "button", "ttle"]),
+        ("an action's one record", "/actions/add_book", "ttle=Dune&pages=0&button=save", vec!["title", "pages", "button", "ttle"]),
+        ("an action's parameters", "/actions/move_book", "book=one&day=today&by=ana", vec!["book", "day", "by"]),
+        ("a value a calc rule refuses", "/actions/lend", "who=&day=today&by=ana", vec!["who", "day", "by"]),
+        ("a value a calc rule refuses and nothing else", "/actions/lend", "who=Bo&day=today&by=ana", vec!["day", "by"]),
     ] {
         let (status, answer) = both(what, "POST", path, FORM, body, &[]);
         assert_eq!((status, paths(&answer)), (400, expected.iter().map(|path| path.to_string()).collect()), "{what}: {answer}");
@@ -202,7 +214,7 @@ fn a_form_with_a_field_nobody_declared_is_refused_by_name_on_both_servers() {
     let own = "title=Dune&pages=500&corvid_csrf=&corvid_form=1&corvid_back=%2F";
     assert_eq!(both("a route's form with its own fields", "POST", "/books", FORM, own, &[]).0, 200);
     assert_eq!(both("an action's form with its own fields", "POST", "/actions/add_book", FORM, own, &[]), (200, json!("Dune")));
-    assert_eq!(both("a button's form with its own field", "POST", "/actions/close_shelf", FORM, "corvid_csrf=", &[]), (200, json!("closed")));
+    assert_eq!(both("a button's form with its own field", "POST", "/actions/close_shelf", FORM, "corvid_csrf=&shelf=7", &[]), (200, json!(7)));
     assert_eq!(
         both("a name like one", "POST", "/books", FORM, "title=Dune&pages=500&corvid_page=1", &[]),
         (400, refusal("invalid_form", "NewBook", "corvid_page", "Corvid page"))
@@ -212,7 +224,7 @@ fn a_form_with_a_field_nobody_declared_is_refused_by_name_on_both_servers() {
     let (_, page) = both("the page", "GET", "/", JSON, "", &[]);
     let page = page.as_str().expect("a page");
     let names: Vec<&str> = page.split(" name=\"").skip(1).filter_map(|rest| rest.split('"').next()).filter(|name| *name != "viewport").collect();
-    assert_eq!(names, ["corvid_csrf", "corvid_form", "title", "pages", "corvid_csrf", "corvid_form", "title", "pages", "corvid_csrf"], "{page}");
+    assert_eq!(names, ["corvid_csrf", "corvid_form", "title", "pages", "corvid_csrf", "corvid_form", "title", "pages", "corvid_csrf", "shelf"], "{page}");
 
     // A link gathers parameters: a query ignores them, on a route that
     // reads a query and on the address a form is posted to.

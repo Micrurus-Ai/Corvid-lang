@@ -333,7 +333,8 @@ nobody declared is refused by the field's name, as a JSON body with an
 undeclared key is: `extra=1` answers `"detail": "`extra`: This is not a
 field of what is expected here."`. So a misspelt field, or a page still
 sending one you renamed, is told and not dropped in silence. What was
-typed into it is not sent back. The fields Corvid's own forms add
+typed into it is not sent back, and its entry comes after the ones for
+fields the form does have. The fields Corvid's own forms add
 (`corvid_csrf`, `corvid_form`, `corvid_back`) go through. In a form you
 write by hand, a button with a `name` is a field too: leave the name out,
 or declare it. A query is not held to this: a link gathers parameters as

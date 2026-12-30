@@ -1212,13 +1212,7 @@ pub(super) unsafe fn text_record(
     let read_plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
     let types_by_id = read_plan.types_by_id();
     let mut record = serde_json::Map::new();
-    // A form's fields nobody declared come first, as `corvid serve` lists
-    // them; a query has none refused.
-    let declares = |name: &str| fields.iter().any(|field| field.name == name);
-    let mut refused = corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &record_name, declares);
-    if !refused.is_empty() {
-        corvid_public_json::note_refused_so_far(refused.len());
-    }
+    let mut refused: Vec<Refused> = Vec::new();
     for field in fields {
         if refused.len() >= corvid_public_json::MOST_REFUSED {
             break;
@@ -1262,6 +1256,11 @@ pub(super) unsafe fn text_record(
         }
         record.insert(field.name.clone(), value);
     }
+    // A form's fields nobody declared come last, as `corvid serve` lists
+    // them; a query has none refused.
+    let declares = |name: &str| fields.iter().any(|field| field.name == name);
+    refused.extend(corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &record_name, declares));
+    refused.truncate(corvid_public_json::MOST_REFUSED);
     // `detail` is made from the list, and names the first refused field
     // by its name whether or not it has a `shown as`.
     if let Some(input) = RefusedInput::new(kind, refused) {

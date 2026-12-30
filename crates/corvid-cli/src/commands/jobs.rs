@@ -31,7 +31,8 @@ fn payload_json(payload: &str, named: &str) -> Result<serde_json::Value> {
     use corvid_public_json::{action_input_refusals::keys_given_twice, refused_input::Sent, repeated_keys::read_noting_repeats};
     let (json, repeated) = read_noting_repeats(payload.as_bytes()).with_context(|| format!("{named} must be valid JSON"))?;
     match keys_given_twice(&repeated, Sent::ActionJson) {
-        Some(twice) => anyhow::bail!("the {named} gives a key more than one value: {}", twice.detail()),
+        // Exits as a payload that is not the action's input does.
+        Some(twice) => Err(corvid_driver::refused::refused(format!("the {named} gives a key more than one value: {}", twice.detail()))),
         None => Ok(json),
     }
 }

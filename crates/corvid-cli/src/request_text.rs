@@ -130,10 +130,6 @@ pub(crate) fn record_from_values(
     // Every field is read, so every refused one is reported.
     let mut fields: Vec<(String, Value)> = Vec::new();
     let mut refusals = Refusals::default();
-    let declares = |name: &str| ir_type.fields.iter().any(|field| field.name == name);
-    for refused in corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &ir_type.name, declares) {
-        refusals.add(refused);
-    }
     for field in &ir_type.fields {
         if refusals.full() {
             break;
@@ -155,6 +151,10 @@ pub(crate) fn record_from_values(
             continue;
         }
         fields.push((field.name.clone(), value));
+    }
+    let declares = |name: &str| ir_type.fields.iter().any(|field| field.name == name);
+    for refused in corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &ir_type.name, declares) {
+        refusals.add(refused);
     }
     // `detail` names the first refused field as a program does, by its
     // name, whether or not it has a `shown as`: the label is in its entry.
