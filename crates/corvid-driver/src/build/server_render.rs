@@ -122,6 +122,10 @@ base64 = "0.22"
 serde = {{ version = "1", features = ["derive"] }}
 serde_json = "1"
 tokio-stream = "0.1"
+hyper = {{ version = "1", features = ["server", "http1", "http2"] }}
+hyper-util = {{ version = "0.1", features = ["server-auto", "server-graceful", "tokio", "service"] }}
+http-body = "1"
+tower-service = "0.3"
 {futures}"#
     )
 }
@@ -215,6 +219,7 @@ pub(super) fn render_axum_server_source(
     // Python starts no host.
     let python_host_module = super::python_host_render::render_module();
     let server_start_module = super::server_start_render::render_module();
+    let read_bounds_module = super::read_bounds_render::render_module();
     let live_start = if live.is_some() { "\n    live::start()?;" } else { "" };
     let live_shutdown = if live.is_some() { "\n            live::shut_down();" } else { "" };
     // What a server that calls Python says before preparing it.
@@ -1090,6 +1095,9 @@ async fn serve() -> std::io::Result<()> {{
         .layer(middleware::from_fn(decide_answer_headers))
         .layer(CompressionLayer::new().compress_when(SizeAbove::new(answer_headers::SMALLEST_COMPRESSED).and(compresses_answer)))
         .layer(TraceLayer::new_for_http())
+        // How long a client may take to send a body: the outermost layer,
+        // so a body cut short is answered `408` whatever read it.
+        .layer(middleware::from_fn(read_bounds::bound_body))
         .with_state(state);
     // Listened for before the server says it is listening, so a stop sent
     // the moment it is ready is heard.
@@ -1105,15 +1113,15 @@ async fn serve() -> std::io::Result<()> {{
     if let Some(line) = dev_sign_in {{
         println!("{{line}}");
     }}
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {{
-            tokio::select! {{
-                _ = shutdown_rx => {{}}
-                _ = stop_asked(stop_signals) => {{}}
-            }}{live_shutdown}
-        }})
-        .await
-        .map_err(|err| std::io::Error::new(std::io::ErrorKind::Other, err.to_string()))?;
+    // Each connection is held to how long a client may take to send its
+    // request (`read_bounds`).
+    read_bounds::serve(listener, app, async {{
+        tokio::select! {{
+            _ = shutdown_rx => {{}}
+            _ = stop_asked(stop_signals) => {{}}
+        }}{live_shutdown}
+    }})
+    .await?;
     Ok(())
 }}
 
@@ -1706,7 +1714,7 @@ async fn handle_app(
             if route == "dev" && method == Method::POST {{
                 match read_body(request.into_body()).await {{
                     Ok(bytes) => sign_in["body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
-                    Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
+                    Err(refused) => return refused.answer(state, &method_text, &path, request_id, started),
                 }}
             }}
             let payload = format!("{{sign_in}}\n").into_bytes();
@@ -1740,7 +1748,7 @@ async fn handle_app(
             if form {{
                 match read_body(request.into_body()).await {{
                     Ok(bytes) => asked["form_body"] = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned()),
-                    Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
+                    Err(refused) => return refused.answer(state, &method_text, &path, request_id, started),
                 }}
             }}
             let payload = format!("{{asked}}\n").into_bytes();
@@ -1772,7 +1780,7 @@ async fn handle_app(
             let mut payload = format!("{{asked}}\n").into_bytes();
             match read_body(request.into_body()).await {{
                 Ok(bytes) => payload.extend_from_slice(&bytes),
-                Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
+                Err(refused) => return refused.answer(state, &method_text, &path, request_id, started),
             }}
             return runner_answer(state, method_text, path, request_id, started, Run::Delegations(payload), true).await;
         }}
@@ -1803,7 +1811,7 @@ async fn handle_app(
         let mut payload = format!("{{asked}}\n").into_bytes();
         match read_body(request.into_body()).await {{
             Ok(bytes) => payload.extend_from_slice(&bytes),
-            Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
+            Err(refused) => return refused.answer(state, &method_text, &path, request_id, started),
         }}
         return assistant_answer(state, method_text, path, request_id, started, payload, credentials).await;
     }}
@@ -1946,7 +1954,7 @@ async fn handle_app(
         }});
         match read_body(request.into_body()).await {{
             Ok(bytes) => Some(Given::Whole(media_line.map(String::into_bytes).unwrap_or_default().into_iter().chain(bytes.iter().copied()).collect())),
-            Err(_) => return error_response(state, 413, &method_text, &path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
+            Err(refused) => return refused.answer(state, &method_text, &path, request_id, started),
         }}
     }};
     // A route that reads who is signed in has its credentials go to the
@@ -2543,19 +2551,36 @@ fn approvals_route(path: &str) -> Option<(&'static str, Option<String>, Method)>
 /// A request's whole body, when it is no larger than this server reads.
 /// Past that, what is still arriving is taken and dropped, up to a bound
 /// (`drain`), so the `413` that answers it reaches the client.
-async fn read_body(body: axum::body::Body) -> Result<axum::body::Bytes, ()> {{
+async fn read_body(body: axum::body::Body) -> Result<axum::body::Bytes, BodyRefused> {{
     use tokio_stream::StreamExt;
     let mut stream = body.into_data_stream();
     let mut kept: Vec<u8> = Vec::new();
     while let Some(chunk) = stream.next().await {{
-        let chunk = chunk.map_err(|_| ())?;
+        let chunk = chunk.map_err(|error| if read_bounds::too_slow(&error) {{ BodyRefused::TooSlow }} else {{ BodyRefused::TooLarge }})?;
         if kept.len() + chunk.len() > MAX_REQUEST_BYTES {{
             drain(stream, kept.len() + chunk.len()).await;
-            return Err(());
+            return Err(BodyRefused::TooLarge);
         }}
         kept.extend_from_slice(&chunk);
     }}
     Ok(kept.into())
+}}
+
+/// Why a body was not read: larger than this server reads, or arriving
+/// too slowly (`read_bounds`).
+enum BodyRefused {{
+    TooLarge,
+    TooSlow,
+}}
+
+impl BodyRefused {{
+    /// The answer, in the one shape of a failure.
+    fn answer(self, state: AppState, method: &str, path: &str, request_id: String, started: Instant) -> Response {{
+        match self {{
+            Self::TooLarge => error_response(state, 413, method, path, BODY_TOO_LARGE[0], BODY_TOO_LARGE[1], request_id, started),
+            Self::TooSlow => error_response(state, 408, method, path, read_bounds::BODY_TOO_SLOW_ERROR, read_bounds::BODY_TOO_SLOW_DETAIL, request_id, started),
+        }}
+    }}
 }}
 
 /// Take and drop what is still arriving of a body this server refuses, up
@@ -3905,6 +3930,11 @@ fn runtime_config_problems() -> Vec<String> {{
             problems.push(not_valid("CORVID_MAX_REQUESTS", "a whole number above 0"));
         }}
     }}
+    // The switch that shortens how long a client may take to send a request
+    // is for tests alone.
+    if read_bounds::switch_set_outside_tests() {{
+        problems.push((read_bounds::TEST_READ_LIMIT_ENV.to_string(), format!("`{{}}` is set, and only a server built for tests reads it: it shortens how long a client may take to send its request. Remove the setting", read_bounds::TEST_READ_LIMIT_ENV)));
+    }}
     // A setting that promised a protection it never gave is refused by
     // name, in the words `corvid serve` refuses it with.
     for (name, line) in RETIRED_SETTINGS {{
@@ -3965,7 +3995,7 @@ fn request_id() -> String {{
 fn json_string(value: &str) -> String {{
     format!("{{value:?}}")
 }}
-{live_module}{runs_module}{python_host_module}{server_start_module}"#
+{live_module}{runs_module}{python_host_module}{server_start_module}{read_bounds_module}"#
     )
 }
 
