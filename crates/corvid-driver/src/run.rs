@@ -956,7 +956,9 @@ fn cached_native(
         &target_bin,
         &extra_libs_owned,
         // `corvid run` said the line itself before it chose a tier.
-        corvid_codegen_cl::BuiltFor { tests: for_tests, started_by_one_that_says_the_line: true },
+        // It is built and run at once, from its project, so it is not held to
+        // a file beside it (`CarriedSettings::Unchecked`).
+        corvid_codegen_cl::BuiltFor { tests: for_tests, started_by_one_that_says_the_line: true, ..Default::default() },
     )
     // The error is kept under the words, so a caller can tell a program
     // code generation refuses from a link that failed (`run_engine`).

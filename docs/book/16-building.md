@@ -72,7 +72,7 @@ A test runs these two lines on the [reading club](../../examples/reading_club/RE
 | --- | --- |
 | `target/server/main_server` | The server. This is the file you start. |
 | `target/bin/main-routes` | Your program's handlers as native code. The server starts it for each request. |
-| `target/bin/corvid.toml` | The project's `corvid.toml`, which the built program reads in place of the project's. |
+| `target/bin/corvid.toml` | The project's `corvid.toml`, which the built program reads in place of the project's. The program starts only with the file it was built with, so a later build, or an edit, does not change its prices. To change a setting, build again, or name a file with `CORVID_CONFIG`. |
 | `target/bin/answers/` | A copy of the project's `answers/` folder, when `corvid.toml` says `answers = "recorded"`. The server answers prompts from this copy, so an answer added to the project's folder later is used after the next build. See [recorded answers](../reference/recorded-answers.md#a-built-program-or-server). |
 | `target/server/Cargo.toml`, `target/server/Cargo.lock`, `target/server/src/main.rs` | The Rust program the build wrote, to read if you want to see what the server is made of. |
 

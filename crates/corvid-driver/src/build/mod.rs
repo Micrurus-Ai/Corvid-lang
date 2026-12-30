@@ -321,7 +321,10 @@ fn build_native_entry(
             };
             // A build for tests marks what it makes; only that honours a
             // test switch (`corvid_runtime::test_switches`).
-            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, ..Default::default() };
+            // The settings it carries, read once: what is recorded in the
+            // program is what is put beside it.
+            let settings = settings_to_carry(source_path)?;
+            let built_for = corvid_codegen_cl::BuiltFor { tests: options.for_tests, settings: settings.recorded(), ..Default::default() };
             let produced = match product {
                 NativeProduct::JobRunner => corvid_codegen_cl::build_job_runner_to_disk_with(&ir, &stem, &requested, extra_tool_libs, &checked, &declared_schemas, built_for),
                 NativeProduct::ServerEntry if serves_routes => {
@@ -346,7 +349,7 @@ fn build_native_entry(
                 }
             }
             .map_err(native_build_failure)?;
-            carry_config_beside(source_path, &produced)?;
+            settings.put_beside(&produced)?;
             // And the certificate authorities that `corvid.toml` trusts.
             for placed in trust_beside::place_trust_beside(source_path, &produced)? {
                 eprintln!("placed certificate authority `{}` beside the binary", placed.display());
@@ -1188,24 +1191,48 @@ pub fn wasm_output_dir_for(source_path: &Path) -> PathBuf {
 /// project without one leaves no file there, so an earlier build's copy is
 /// never read after the project dropped it.
 fn carry_config_beside(source_path: &Path, binary: &Path) -> anyhow::Result<()> {
-    let Some(dir) = binary.parent() else { return Ok(()) };
-    let beside = dir.join("corvid.toml");
-    // A project file that does not parse is refused, never taken for no
-    // file, which would remove the copy beside the binary.
+    settings_to_carry(source_path)?.put_beside(binary)
+}
+
+/// The project's `corvid.toml`, read once, as a build carries it: the
+/// program records its SHA-256 and holds the file beside it to that when
+/// it starts (`corvid_runtime::ffi_bridge::build_mark`), and these bytes
+/// are what is put there. A project file that does not parse is refused,
+/// never taken for no file, which would remove the copy beside the binary.
+struct SettingsToCarry(Option<(PathBuf, Vec<u8>)>);
+
+fn settings_to_carry(source_path: &Path) -> anyhow::Result<SettingsToCarry> {
     match crate::config_loader::project_config_for(source_path)? {
         Some((project_file, _)) => {
-            std::fs::copy(&project_file, &beside).map_err(|error| {
-                anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())
-            })?;
+            let bytes = std::fs::read(&project_file).map_err(|error| anyhow::anyhow!("read `{}`: {error}", project_file.display()))?;
+            Ok(SettingsToCarry(Some((project_file, bytes))))
         }
-        None if beside.exists() => {
-            std::fs::remove_file(&beside).map_err(|error| {
-                anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())
-            })?;
-        }
-        None => {}
+        None => Ok(SettingsToCarry(None)),
     }
-    Ok(())
+}
+
+impl SettingsToCarry {
+    /// What the program records of them.
+    fn recorded(&self) -> corvid_codegen_cl::CarriedSettings {
+        match &self.0 {
+            Some((_, bytes)) => corvid_codegen_cl::CarriedSettings::file(&corvid_runtime::python_calls::sha256_hex(bytes)),
+            None => corvid_codegen_cl::CarriedSettings::NoFile,
+        }
+    }
+
+    /// Put them beside `binary`, or remove a file an earlier build left
+    /// there when the project has none.
+    fn put_beside(&self, binary: &Path) -> anyhow::Result<()> {
+        let Some(dir) = binary.parent() else { return Ok(()) };
+        let beside = dir.join("corvid.toml");
+        match &self.0 {
+            Some((project_file, bytes)) => std::fs::write(&beside, bytes)
+                .map_err(|error| anyhow::anyhow!("copy `{}` beside the binary: {error}", project_file.display())),
+            None if beside.exists() => std::fs::remove_file(&beside)
+                .map_err(|error| anyhow::anyhow!("remove the stale `{}`: {error}", beside.display())),
+            None => Ok(()),
+        }
+    }
 }
 
 #[cfg(test)]

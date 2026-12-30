@@ -142,8 +142,11 @@ pub(super) fn open_library_models() -> Result<(), String> {
 fn open_registered_models_beside(beside: &Path) -> Result<(), String> {
     let Some(imports) = REGISTERED.get() else { return Ok(()) };
     // The `corvid.toml` the build placed beside the program says which
-    // backend each model runs on, as it said when the program was checked.
-    let config = corvid_types::CorvidConfig::load_from_path(&beside.join("corvid.toml")).map_err(|error| error.to_string())?;
+    // backend each model runs on, as it said when the program was checked,
+    // unless the operator names another with `CORVID_CONFIG`, as every
+    // other setting is read.
+    let settings = crate::llm::answer_source::named_config().unwrap_or_else(|| beside.join("corvid.toml"));
+    let config = corvid_types::CorvidConfig::load_from_path(&settings).map_err(|error| error.to_string())?;
     let opened = open_models(imports, beside, config.as_ref())?;
     let _ = OPENED.set(opened);
     Ok(())
