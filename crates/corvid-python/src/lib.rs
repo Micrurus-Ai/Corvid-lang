@@ -120,6 +120,7 @@ fn error_reply(module: &str, function: &str, traceback: String, kind: &str) -> V
 fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], exact: &std::collections::HashSet<String>, typed: bool) -> Value {
     Python::attach(|py| {
         let mut raised = None;
+        let mut returned = false;
         let result = (|| -> PyResult<Value> {
             let module_obj = match file {
                 Some(file) => project_file(py, file)?,
@@ -129,13 +130,19 @@ fn call(module: &str, file: Option<&str>, function: &str, args: &[Value], exact:
             let amounts = Amounts { exact, decimal: if exact.is_empty() { None } else { Some(py.import("decimal")?.getattr("Decimal")?) } };
             let py_args = args.iter().enumerate().map(|(index, arg)| json_to_py_with(py, arg, &amounts, &format!("/{index}"))).collect::<PyResult<Vec<_>>>()?;
             let result = function_obj.call1(PyTuple::new(py, py_args)?).inspect_err(|err| raised = exception_line(py, err))?;
+            returned = true;
             if typed { typed_python_result(&result) } else { py_to_json(&result) }
         })();
         match result {
             Ok(value) => json!({ "ok": value }),
             Err(err) => {
                 let traceback = format_python_error(py, &err).unwrap_or_else(|| err.to_string());
-                let traceback = if traceback.contains("Traceback") {
+                let traceback = if returned {
+                    // The function ran to its end: what is wrong is what
+                    // it returned, and Python's lines about writing it say
+                    // nothing of the function.
+                    exception_line(py, &err).map(|line| line.split_once(": ").map_or(line.clone(), |(_, said)| said.to_string())).unwrap_or(traceback)
+                } else if traceback.contains("Traceback") {
                     traceback
                 } else {
                     format!("Traceback (most recent call last):\n{traceback}")

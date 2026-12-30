@@ -180,11 +180,24 @@ The PyO3 bridge converts these types in both directions:
 | `Int` | `int` |
 | `Float` | `float` |
 | `Bool` | `bool` |
+| `Decimal` | `decimal.Decimal` |
 | `String` | `str` |
 | `List<T>` | `list` |
 | `Nothing` | `None` |
 | `Option<T>` | `Optional[T]` (None ↔ None) |
 | `type` (struct) | `dict` (or typed `dataclass` when the Python side declares one) |
+
+A `Decimal` is Python's own exact number, both ways, wherever it is: the
+value itself, a list's item, a map's value or a record's field.
+`cost * 2` is exact, and a function may return a `decimal.Decimal` or its
+text. Two things to know:
+
+- Compare it with a number, not with text: `cost == "12"` is false in
+  Python, with no error. Write `cost == 12`.
+- Do not mix it with a `float`: Python stops `cost * 1.05` with a
+  `TypeError`. Write `cost * Decimal("1.05")`.
+
+A function in `tools.py` receives a `Decimal` as its text.
 
 A value of the wrong type stops the run with an error that names the
 function. An exception stops it too, with Python's traceback, unless you
