@@ -1,0 +1,536 @@
+//! A request past its declared time limit is ended
+//! (docs/proposals/a-request-time-limit-is-declared.md). A server declares
+//! `timeout: 2s`; a request that runs longer is answered `504` with one
+//! body, its program is stopped between two steps, and its run is recorded
+//! as failed with the same sentence. Nothing in the program sees the stop:
+//! no `try ... timeout` takes it, and an open `atomic` rolls back.
+//!
+//! One program and one set of expected answers, held to each server in
+//! [`servers`]: every test takes the server as a value, so a server that
+//! enforces the limit is added there and nowhere else.
+//!
+//! A slow step is a prompt whose test answer waits
+//! (`CORVID_TEST_MOCK_LLM_LATENCY_MS`): `never` waits ten minutes, `soon`
+//! three seconds, longer than the limit, and `item` a second and a half,
+//! inside it.
+
+mod serve_support;
+
+use corvid_trace_schema::{read_events_from_path, TraceEvent};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
+
+const LATE: &str = "this request did not finish within its 2-second limit";
+
+const PROGRAM: &str = r#"database desk:
+    engine: sqlite
+    location: "desk.sqlite"
+
+table Note:
+    key id: Int numbered
+    text: String
+
+identity staff:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+    roles:
+        helper: "notes.write"
+        manager: "approvals.decide"
+
+prompt never(question: String) -> String:
+    "Answer {question}."
+
+prompt soon(question: String) -> String:
+    "Answer {question}."
+
+prompt item(question: String) -> String:
+    "Answer {question}."
+
+type Ask:
+    id: Int
+
+agent turn_for_ever() -> Int:
+    turns = 0
+    while turns >= 0:
+        turns = turns + 1
+    return turns
+
+agent stalled() -> Stream<Int>:
+    yield 1
+    said = never("the second item")
+    yield 2
+
+agent steady() -> Stream<Int>:
+    first = item("one")
+    yield 1
+    second = item("two")
+    yield 2
+    third = item("three")
+    yield 3
+
+agent turning_after_one() -> Stream<Int>:
+    yield 1
+    turns = turn_for_ever()
+    yield turns
+
+action summarize(card: Int) -> String requires authenticated:
+    assistants: allow "Summarize a card."
+    return never(card.to_string())
+
+action patient(card: Int) -> String requires authenticated:
+    timeout: 60s
+    return soon(card.to_string())
+
+action follow(card: Int) -> String requires authenticated:
+    return soon(card.to_string())
+
+action watch(card: Int) -> Stream<Int> requires authenticated:
+    return stalled()
+
+traces:
+    location: env("CORVID_TEST_TRACE_DIR")
+    keep: 720 hours
+
+server desk_api:
+    timeout: 2s
+    retries answered for: 1 hours
+
+    route GET "/slow" -> json String:
+        noted = Note.add("asked")
+        return never("why")
+
+    route GET "/turning" -> json Int:
+        return turn_for_ever()
+
+    route GET "/together" -> json String:
+        atomic:
+            first = Note.add("first")
+            said = never("why")
+            second = Note.add("second")
+        return "both"
+
+    route GET "/together-turning" -> json String:
+        atomic:
+            first = Note.add("first")
+            turns = turn_for_ever()
+        return "both"
+
+    route GET "/caught" -> json String:
+        said = try never("why") timeout 60000 on error retry 2 times backoff linear 0 else "caught"
+        noted = Note.add("after " + said)
+        return said
+
+    route GET "/patient" -> json String:
+        timeout: 60s
+        return soon("why")
+
+    route GET "/unlimited" -> json String:
+        timeout: none
+        return soon("why")
+
+    route GET "/stalled" -> Stream<Int>:
+        return stalled()
+
+    route GET "/steady" -> Stream<Int>:
+        return steady()
+
+    route GET "/turning-after-one" -> Stream<Int>:
+        return turning_after_one()
+
+    @approval(role: "manager", risk: "payout", data: "account", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+    route POST "/held" body Ask -> json String requires authenticated:
+        approve SendMoney(body.id)
+        paid = Note.add("paid " + body.id.to_string())
+        return "paid " + body.id.to_string()
+
+    @approval(role: "manager", risk: "payout", data: "account", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
+    route POST "/held-then-slow" body Ask -> json String requires authenticated:
+        approve SendMoney(body.id)
+        return never("why")
+
+    route GET "/notes" -> json List<String>:
+        return Note.all().rows().map(note -> note.text)
+"#;
+
+/// A server that declares no limit keeps what `corvid serve` always did.
+const UNDECLARED: &str = r#"prompt soon(question: String) -> String:
+    "Answer {question}."
+
+traces: none
+
+server desk_api:
+    route GET "/soon" -> json String:
+        return soon("why")
+"#;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Server {
+    Serve,
+}
+
+/// The servers every test runs on.
+fn servers() -> Vec<Server> {
+    vec![Server::Serve]
+}
+
+/// A running server, stopped when dropped, and what it keeps.
+struct Desk {
+    child: Child,
+    port: u16,
+    dir: tempfile::TempDir,
+    helper: Vec<(String, String)>,
+    manager: Vec<(String, String)>,
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn corvid(dir: &Path, args: &[&str]) {
+    let out = Command::new(env!("CARGO_BIN_EXE_corvid")).args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "corvid {args:?}: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+}
+
+impl Desk {
+    /// The program with its database made, a helper who asks and a manager
+    /// who decides, on `server`.
+    fn open(server: Server) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
+        corvid(dir.path(), &["migrate", "plan", "main.cor"]);
+        corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
+        Self::start(server, dir)
+    }
+
+    fn start(server: Server, dir: tempfile::TempDir) -> Self {
+        let data = dir.path().join("state");
+        std::fs::create_dir_all(&data).unwrap();
+        let helper = serve_support::seed_actor(&data, "hana", "helper");
+        let manager = serve_support::seed_actor(&data, "mo", "manager");
+        let mut command = match server {
+            Server::Serve => {
+                let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
+                command.args(["serve", "--for-tests", "main.cor", "--listen", "127.0.0.1:0"]).current_dir(dir.path());
+                command
+            }
+        };
+        // Each call takes the next wait of its prompt's list.
+        let every_call = |milliseconds: u64| vec![milliseconds; 20];
+        let waits = json!({ "never": every_call(600_000), "soon": every_call(3_000), "item": every_call(1_500) });
+        command
+            .env("CORVID_SERVE_DATA_DIR", &data)
+            .env("CORVID_TEST_TRACE_DIR", dir.path().join("traces"))
+            .env("CORVID_CSRF_SECRET", serve_support::CSRF_SECRET)
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_ID", "test-client-id")
+            .env("CORVID_PUBLIC_URL", "http://127.0.0.1")
+            .env("CORVID_OAUTH_GOOGLE_CLIENT_SECRET", "test-client-secret")
+            .env("CORVID_MODEL", "test-model")
+            .env("CORVID_TEST_MOCK_LLM", "1")
+            .env("CORVID_TEST_MOCK_LLM_RESPONSE", "\"answered\"")
+            .env("CORVID_TEST_MOCK_LLM_LATENCY_MS", waits.to_string());
+        let (child, port) = serve_support::serve_on_its_own_port(&mut command);
+        Desk { child, port, dir, helper, manager }
+    }
+
+    fn send(&self, method: &str, path: &str, body: &str, headers: &[(String, String)]) -> Answered {
+        self.send_as(method, path, "application/json", body, headers)
+    }
+
+    fn send_as(&self, method: &str, path: &str, content_type: &str, body: &str, headers: &[(String, String)]) -> Answered {
+        let asked = Instant::now();
+        let (status, headers, body) =
+            serve_support::request_as(self.port, method, path, content_type, body, headers).unwrap_or_else(|| panic!("{method} {path} was not answered"));
+        Answered { status, headers, body, took: asked.elapsed() }
+    }
+
+    fn get(&self, path: &str) -> Answered {
+        self.send("GET", path, "", &[])
+    }
+
+    fn notes(&self) -> Value {
+        self.get("/notes").body
+    }
+
+    /// The events of the run `answered` names, once the run has ended.
+    fn run_of(&self, answered: &Answered) -> Vec<TraceEvent> {
+        let run = answered.header("corvid-run").expect("the answer names its run");
+        let traces = self.dir.path().join("traces");
+        for _ in 0..50 {
+            let files: Vec<PathBuf> = std::fs::read_dir(&traces).unwrap().flatten().map(|entry| entry.path()).collect();
+            for file in files {
+                let Ok(events) = read_events_from_path(&file) else { continue };
+                if events.iter().any(|event| matches!(event, TraceEvent::RunCompleted { run_id, .. } if run_id == run)) {
+                    return events;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        panic!("the run `{run}` never ended");
+    }
+
+    /// The person's newest call, as their activity shows it.
+    fn newest_call(&self) -> Value {
+        let history = self.send("GET", "/__activity", "", &self.helper).body;
+        history["activity"][0].clone()
+    }
+
+    /// The processor time the server has used, in clock ticks: a program
+    /// that goes on after its answer keeps using it.
+    #[cfg(target_os = "linux")]
+    fn processor_ticks(&self) -> u64 {
+        let stat = std::fs::read_to_string(format!("/proc/{}/stat", self.child.id())).unwrap();
+        let after_name = stat.rsplit(')').next().unwrap();
+        let fields: Vec<&str> = after_name.split_whitespace().collect();
+        fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Answered {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Value,
+    took: Duration,
+}
+
+impl Answered {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(header, _)| header == name).map(|(_, value)| value.as_str())
+    }
+
+    /// The events of a streamed answer, without the chunk sizes.
+    fn events(&self) -> Vec<String> {
+        let raw = self.body.as_str().unwrap_or_else(|| panic!("a stream was answered {self:?}"));
+        raw.lines().filter(|line| line.starts_with("event: ") || line.starts_with("data: ")).map(str::to_string).collect()
+    }
+
+    /// Answered `504` with the one body, at the limit and not later.
+    #[track_caller]
+    fn is_late(&self, what: &str) {
+        assert_eq!((self.status, &self.body), (504, &json!({ "error": "request_timeout", "detail": LATE })), "{what}: {self:?}");
+        assert!(self.took >= Duration::from_millis(1_900) && self.took < Duration::from_secs(4), "{what} was answered after {:?}", self.took);
+    }
+}
+
+/// How the run in `events` ended: whether it succeeded, and its error.
+fn end_of(events: &[TraceEvent]) -> (bool, Option<String>) {
+    match events.last() {
+        Some(TraceEvent::RunCompleted { ok, error, .. }) => (*ok, error.clone()),
+        other => panic!("the run's last event is {other:?}"),
+    }
+}
+
+fn failed() -> Value {
+    json!({ "error": "request_timeout", "detail": LATE })
+}
+
+#[test]
+fn a_request_that_outlasts_its_limit_is_answered_504_and_its_run_says_so() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let late = desk.get("/slow");
+        late.is_late(&format!("{server:?}: a model call that outlasts the limit"));
+        let run = desk.run_of(&late);
+        assert_eq!(end_of(&run), (false, Some(LATE.to_string())), "{server:?}: the run failed with the sentence");
+        let finished = run.iter().filter_map(|event| match event {
+            TraceEvent::ToolResult { tool, .. } => Some(tool.as_str()),
+            _ => None,
+        });
+        assert!(finished.last().is_some_and(|step| step.contains("Note")), "{server:?}: the last step that finished is in the run: {run:?}");
+        assert!(!run.iter().any(|event| matches!(event, TraceEvent::LlmResult { .. })), "{server:?}: the call the stop ended has no result");
+        assert_eq!(desk.notes(), json!(["asked"]), "{server:?}: a write made before the stop stays");
+    }
+}
+
+#[test]
+fn a_route_s_own_limit_replaces_the_server_s_and_none_is_no_limit() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        for path in ["/patient", "/unlimited"] {
+            let answered = desk.get(path);
+            assert_eq!((answered.status, &answered.body), (200, &json!("answered")), "{server:?} {path}: {answered:?}");
+            assert!(answered.took >= Duration::from_secs(3), "{server:?} {path} ran past the server's limit");
+        }
+        let answered = desk.send("POST", "/actions/patient", r#"{"card":1}"#, &desk.helper);
+        assert_eq!((answered.status, &answered.body), (200, &json!("answered")), "{server:?}: an action's own limit: {answered:?}");
+    }
+}
+
+#[test]
+fn a_server_that_declares_no_limit_ends_nothing_at_two_seconds() {
+    for server in servers() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("main.cor"), UNDECLARED).unwrap();
+        let desk = Desk::start(server, dir);
+        let answered = desk.get("/soon");
+        assert_eq!((answered.status, &answered.body), (200, &json!("answered")), "{server:?}: {answered:?}");
+    }
+}
+
+/// A calculation that calls nothing never waits for anything, so ending it
+/// takes more than no longer listening to it: once its caller is answered,
+/// the server uses no processor time, and still answers.
+#[test]
+fn a_loop_that_calls_nothing_is_ended_and_stops_using_the_processor() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let late = std::thread::scope(|scope| {
+            let calls: Vec<_> = (0..4).map(|_| scope.spawn(|| desk.get("/turning"))).collect();
+            calls.into_iter().map(|call| call.join().unwrap()).collect::<Vec<_>>()
+        });
+        for answered in &late {
+            answered.is_late(&format!("{server:?}: a loop that never ends"));
+            assert_eq!(end_of(&desk.run_of(answered)), (false, Some(LATE.to_string())), "{server:?}");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let before = desk.processor_ticks();
+            std::thread::sleep(Duration::from_secs(2));
+            let used = desk.processor_ticks() - before;
+            // Two seconds of one processor is 200 ticks.
+            assert!(used < 50, "{server:?}: a loop goes on after its answer: {used} ticks in two seconds");
+        }
+        assert_eq!(desk.notes(), json!([]), "{server:?} still answers");
+    }
+}
+
+#[test]
+fn an_atomic_block_open_at_the_limit_rolls_back() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        for path in ["/together", "/together-turning"] {
+            desk.get(path).is_late(&format!("{server:?} {path}"));
+            assert_eq!(desk.notes(), json!([]), "{server:?} {path}: neither write is made");
+        }
+        // The database takes writes again: the block no longer holds it.
+        desk.get("/slow").is_late("a write after a rolled back block");
+        assert_eq!(desk.notes(), json!(["asked"]), "{server:?}");
+    }
+}
+
+#[test]
+fn a_try_around_the_call_does_not_take_the_stop() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        desk.get("/caught").is_late(&format!("{server:?}: `try ... timeout ... else`"));
+        assert_eq!(desk.notes(), json!([]), "{server:?}: nothing after the `try` ran");
+    }
+}
+
+#[test]
+fn a_stream_is_held_to_the_limit_for_each_item() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let one_then_late = vec!["event: chunk".to_string(), "data: 1".into(), "event: failed".into(), format!("data: {}", failed())];
+        for path in ["/stalled", "/turning-after-one"] {
+            let stalled = desk.get(path);
+            assert_eq!((stalled.status, stalled.events()), (200, one_then_late.clone()), "{server:?} {path}");
+            assert!(stalled.took < Duration::from_secs(5), "{server:?} {path} ended after {:?}", stalled.took);
+            assert_eq!(end_of(&desk.run_of(&stalled)), (false, Some(LATE.to_string())), "{server:?} {path}: the run failed");
+        }
+        // Three waits of a second and a half, each inside the limit.
+        let steady = desk.get("/steady");
+        assert_eq!(steady.events().last().map(String::as_str), Some("data: null"), "{server:?}: {steady:?}");
+        assert!(steady.took > Duration::from_secs(4), "{server:?}: the stream ran past the limit in all");
+
+        let watched = desk.send("POST", "/actions/watch", r#"{"card":1}"#, &desk.helper);
+        assert_eq!((watched.status, watched.events()), (200, one_then_late), "{server:?}: an action's stream");
+        let call = desk.newest_call();
+        assert_eq!((&call["execution"]["status"], &call["execution"]["detail"]), (&json!("failed"), &json!(LATE)), "{server:?}: {call}");
+    }
+}
+
+#[test]
+fn time_spent_waiting_for_a_person_does_not_count() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let ask = |path: &str| {
+            let held = desk.send("POST", path, r#"{"id":1}"#, &desk.helper);
+            assert_eq!(held.status, 202, "{server:?} {path}: {held:?}");
+            held.body["approval_id"].as_str().unwrap().to_string()
+        };
+        let (paid, slow) = (ask("/held"), ask("/held-then-slow"));
+        std::thread::sleep(Duration::from_secs(3));
+        let approve = |id: &str| desk.send("POST", &format!("/__approvals/{id}/approve"), "", &desk.manager);
+        let approved = approve(&paid);
+        assert_eq!((approved.status, &approved.body["result"]), (200, &json!("paid 1")), "{server:?}: {approved:?}");
+        assert_eq!(desk.notes(), json!(["paid 1"]), "{server:?}");
+        // The run it resumes in has the whole limit again, and no more.
+        let ended = approve(&slow);
+        assert!(ended.took >= Duration::from_millis(1_900) && ended.took < Duration::from_secs(4), "{server:?}: {ended:?}");
+        assert!(ended.body.to_string().contains(LATE), "{server:?}: {ended:?}");
+    }
+}
+
+#[test]
+fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let recorded = |what: &str| {
+            let call = desk.newest_call();
+            assert_eq!((&call["action"], &call["execution"]["status"], &call["execution"]["detail"]), (&json!("summarize"), &json!("failed"), &json!(LATE)), "{server:?} {what}: {call}");
+        };
+
+        // JSON, with a key: the retry gets the kept answer, and nothing
+        // runs again, as for any other failed call.
+        let keyed = serve_support::with(&desk.helper, ("Idempotency-Key", "summarize-1"));
+        let answered = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
+        answered.is_late(&format!("{server:?}: an action"));
+        assert_eq!(end_of(&desk.run_of(&answered)), (false, Some(LATE.to_string())), "{server:?}");
+        recorded("JSON");
+        let again = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
+        assert_eq!((again.status, &again.body, again.header("idempotent-replayed")), (504, &failed(), Some("true")), "{server:?}: {again:?}");
+
+        // A person's browser gets the sentence in a page.
+        let browser = serve_support::with(&desk.helper, ("Accept", "text/html"));
+        let page = desk.send_as("POST", "/actions/summarize", "application/x-www-form-urlencoded", "card=2", &browser);
+        let shown = page.body.as_str().unwrap_or_else(|| panic!("{server:?}: a browser was answered {page:?}"));
+        assert!(page.status == 504 && shown.contains("<!doctype html>") && shown.contains(LATE), "{server:?}: {page:?}");
+        recorded("a form");
+
+        // An assistant reads a tool error with the same words and code.
+        let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "summarize", "arguments": { "card": 3 } } });
+        let told = desk.send("POST", "/mcp", &call.to_string(), &desk.helper);
+        let result = &told.body["result"];
+        assert_eq!((told.status, &result["isError"], &result["content"][0]["text"], &result["structuredContent"]), (200, &json!(true), &json!(LATE), &failed()), "{server:?}: {told:?}");
+        recorded("an assistant");
+    }
+}
+
+#[test]
+fn a_browser_that_opens_a_slow_page_reads_the_sentence() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let page = desk.send("GET", "/slow", "", &[("Accept".to_string(), "text/html".to_string())]);
+        let shown = page.body.as_str().unwrap_or_else(|| panic!("{server:?}: a browser was answered {page:?}"));
+        assert!(page.status == 504 && shown.contains("<!doctype html>") && shown.contains(LATE), "{server:?}: {page:?}");
+    }
+}
+
+/// A call answered with a run receipt has been answered: the limit covers
+/// reaching the `202`, not the run that goes on.
+#[test]
+fn a_run_with_a_receipt_goes_on_past_the_limit() {
+    for server in servers() {
+        let desk = Desk::open(server);
+        let started = desk.send("POST", "/actions/follow", r#"{"card":1}"#, &serve_support::with(&desk.helper, ("Prefer", "respond-async")));
+        assert_eq!(started.status, 202, "{server:?}: {started:?}");
+        let run = format!("/runs/{}", started.body["run"].as_str().unwrap());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let ended = loop {
+            let status = desk.send("GET", &run, "", &desk.helper).body;
+            if status["state"] != "running" || Instant::now() > deadline {
+                break status;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        };
+        assert_eq!(ended["state"], "succeeded", "{server:?}: {ended}");
+    }
+}
