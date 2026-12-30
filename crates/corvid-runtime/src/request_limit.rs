@@ -102,6 +102,19 @@ mod tests {
         corvid_ast::RequestTimeout { seconds, span: corvid_ast::Span::new(0, 0) }
     }
 
+    /// A route's own line replaces its server's, `timeout: none` included;
+    /// with neither, nothing is declared.
+    #[test]
+    fn a_routes_own_limit_replaces_its_servers() {
+        let thirty = line(Some(30));
+        let none = line(None);
+        assert_eq!(RequestLimit::for_route(Some(&thirty), None), RequestLimit::Seconds(30));
+        assert_eq!(RequestLimit::for_route(Some(&thirty), Some(&line(Some(5)))), RequestLimit::Seconds(5));
+        assert_eq!(RequestLimit::for_route(Some(&thirty), Some(&none)), RequestLimit::NoLimit);
+        assert_eq!(RequestLimit::for_route(None, Some(&thirty)), RequestLimit::Seconds(30));
+        assert_eq!(RequestLimit::for_route(None, None), RequestLimit::Undeclared);
+    }
+
     #[test]
     fn an_actions_own_limit_replaces_what_its_servers_agree_on() {
         let thirty = line(Some(30));

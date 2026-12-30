@@ -266,7 +266,7 @@ pub fn runner_routes(ir: &IrFile) -> Result<Vec<RunnerRoute>, Vec<String>> {
                 // request runs under its own limit or its server's.
                 Ok(runner) => routes.push(RunnerRoute {
                     page_language: server.page_language.clone(),
-                    limit: corvid_ast::RequestLimit::declared(route.timeout.as_ref().or(server.timeout.as_ref())),
+                    limit: corvid_ast::RequestLimit::for_route(server.timeout.as_ref(), route.timeout.as_ref()),
                     ..runner
                 }),
                 Err(reason) => refused.push(format!("route `{label}`: {reason}")),

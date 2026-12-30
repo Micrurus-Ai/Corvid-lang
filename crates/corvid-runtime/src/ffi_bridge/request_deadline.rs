@@ -14,8 +14,10 @@
 //!
 //! The answer and the stop are decided once, under one lock: a run that
 //! answers first is never stopped, and a run stopped first never answers.
-//! A stream is held to the limit for each wait between items, and a commit
-//! that has begun ends whole, committed or not, before any stop.
+//! A stream is held to the limit for each wait between items, and the time
+//! its caller takes to read an item does not count: the clock is off from
+//! when an item is written until the caller has taken it. A commit that has
+//! begun ends whole, committed or not, before any stop.
 //!
 //! A request held for a person is answered `202` and its runner ends; the
 //! approved request runs again in a runner of its own, with its whole limit.
@@ -38,6 +40,8 @@ struct Clock {
     seconds: u64,
     deadline: Instant,
     committing: bool,
+    /// An item is being written, and the caller has not taken it yet.
+    writing: bool,
 }
 
 static CLOCK: Mutex<Option<Clock>> = Mutex::new(None);
@@ -57,7 +61,7 @@ pub(super) fn start(limit: RequestLimit) {
     if clock.is_some() {
         return;
     }
-    *clock = Some(Clock { phase: Phase::Running, seconds, deadline: Instant::now() + Duration::from_secs(seconds), committing: false });
+    *clock = Some(Clock { phase: Phase::Running, seconds, deadline: Instant::now() + Duration::from_secs(seconds), committing: false, writing: false });
     drop(clock);
     let _ = std::thread::Builder::new().name("corvid-request-limit".into()).spawn(watch);
 }
@@ -71,7 +75,7 @@ fn watch() {
             return;
         }
         let now = Instant::now();
-        if running.committing {
+        if running.committing || running.writing {
             clock = WAKE.wait(clock).unwrap_or_else(|poisoned| poisoned.into_inner());
         } else if now >= running.deadline {
             running.phase = Phase::Late;
@@ -125,23 +129,31 @@ pub(super) fn answer_or_wait() {
     }
 }
 
-/// A stream is about to send an item: it may, unless the stop came first,
-/// and its clock starts again for the wait for the next one.
-pub(super) fn item_or_wait() {
+/// A stream sends an item with `write`: it may, unless the stop came
+/// first. The clock is off while `write` waits for the caller to take the
+/// item, and starts again for the wait for the next one once it has.
+pub(super) fn item_or_wait(write: impl FnOnce()) {
     if STOPPING.with(Cell::get) {
+        write();
         return;
     }
+    {
+        let mut clock = CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match clock.as_mut() {
+            Some(running) if running.phase == Phase::Late => {
+                drop(clock);
+                wait_for_the_stop();
+            }
+            Some(running) => running.writing = true,
+            None => {}
+        }
+    }
+    write();
     let mut clock = CLOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    match clock.as_mut() {
-        Some(running) if running.phase == Phase::Late => {
-            drop(clock);
-            wait_for_the_stop();
-        }
-        Some(running) => {
-            running.deadline = Instant::now() + Duration::from_secs(running.seconds);
-            WAKE.notify_all();
-        }
-        None => {}
+    if let Some(running) = clock.as_mut() {
+        running.writing = false;
+        running.deadline = Instant::now() + Duration::from_secs(running.seconds);
+        WAKE.notify_all();
     }
 }
 

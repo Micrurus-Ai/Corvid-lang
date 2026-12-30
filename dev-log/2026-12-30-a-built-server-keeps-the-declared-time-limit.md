@@ -29,3 +29,11 @@ The built server's half of the declared request time limit (docs/proposals/a-req
 ## Not tested
 
 - On Windows and Linux: only macOS here. The test that a loop stops using the processor checks it on Linux alone.
+
+## The fold with `corvid serve`'s half
+
+- **A caller slow to read does not make a stream late.** The runner's clock pauses from when an item is written until the caller has taken it (`request_deadline::item_or_wait`, which now does the write). The server's own per-item watchdog clears its clock while it waits for the caller. Before, a caller who stopped reading for longer than the limit had its stream ended at item 2,711 of 60,000. That is held by Desktop's `a_caller_slow_to_read_does_not_make_the_request_late`, which now runs on both servers.
+- **One rule for a route's limit.** `RequestLimit::for_route` takes the server's `timeout` line and the route's, so `corvid serve` (which holds the lowered program) and the built server's runner table (which holds the parsed one) both call it. A unit test holds the five cases.
+- **A stopped runner leaves no open transaction.** A runner is a process of its own for each request, and the stop ends it. Its connections close with it, and Postgres rolls back what a closed connection left open.
+
+The shared test, 12 cases, passes on both servers.

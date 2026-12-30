@@ -1655,10 +1655,11 @@ pub unsafe extern "C" fn corvid_route_streamed(stream: i64, plan: *const u8, pla
     // waits for the stream's end.
     super::action_endpoint_exports::answers_a_stream();
     let send_chunk = |data: &str| {
-        super::request_deadline::item_or_wait();
-        let mut out = std::io::stdout().lock();
-        let _ = out.write_all(frame(CHUNK, data).as_bytes());
-        let _ = out.flush();
+        super::request_deadline::item_or_wait(|| {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(frame(CHUNK, data).as_bytes());
+            let _ = out.flush();
+        });
     };
     loop {
         let mut item = 0i64;

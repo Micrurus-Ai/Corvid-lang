@@ -37,15 +37,14 @@ pub(super) fn of_handler(ir: &IrFile, handler: &str) -> RequestLimit {
         .iter()
         .find_map(|server| server.routes.iter().find(|route| route.handler_agent == handler).map(|route| (server, route)));
     if let Some((server, route)) = route {
-        return of_entry([server], route.timeout.as_ref());
+        return RequestLimit::for_route(server.timeout.as_ref(), route.timeout.as_ref());
     }
     let action = ir.actions.iter().find(|action| ir.agents.iter().any(|agent| agent.id == action.agent && agent.name == handler));
     of_entry(&ir.servers, action.and_then(|action| action.timeout.as_ref()))
 }
 
-/// The limit of an entry point `servers` answer, whose own line is `own`,
-/// by the one rule (`RequestLimit::for_action`): a route is answered by one
-/// server, an action by every one.
+/// The limit of an action, whose own line is `own`, answered by every one
+/// of `servers`, by the one rule (`RequestLimit::for_action`).
 fn of_entry<'a>(servers: impl IntoIterator<Item = &'a corvid_ir::IrServer>, own: Option<&corvid_ast::RequestTimeout>) -> RequestLimit {
     // The checker refuses an action whose servers disagree, so a program
     // that runs always has one answer.

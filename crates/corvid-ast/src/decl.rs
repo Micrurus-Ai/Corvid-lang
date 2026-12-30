@@ -588,10 +588,12 @@ impl RequestLimit {
         }
     }
 
-    /// The limit a route runs under: its own `timeout:` when it declares
-    /// one, otherwise its server's.
-    pub fn for_route(server: &ServerDecl, route: &HttpRouteDecl) -> Self {
-        Self::declared(route.timeout.as_ref().or(server.timeout.as_ref()))
+    /// The limit a route runs under: its own `timeout:` line when it
+    /// declares one, otherwise its server's. It takes the two lines, not
+    /// the declarations, so a server holding the parsed program and one
+    /// holding the lowered one ask the same rule.
+    pub fn for_route(server: Option<&RequestTimeout>, own: Option<&RequestTimeout>) -> Self {
+        Self::declared(own.or(server))
     }
 
     /// The limit an action runs under: its own `timeout:` when it declares

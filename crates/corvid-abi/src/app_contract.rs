@@ -1882,7 +1882,7 @@ fn contract_route(server: &corvid_ast::ServerDecl, r: &corvid_ast::HttpRouteDecl
         pagination: names.pagination(&r.response.ty),
         policy: route_policy(r),
         verified: r.verified.as_ref().and_then(ContractWebhook::of),
-        timeout_secs: corvid_ast::RequestLimit::for_route(server, r).seconds(),
+        timeout_secs: corvid_ast::RequestLimit::for_route(server.timeout.as_ref(), r.timeout.as_ref()).seconds(),
     }
 }
 

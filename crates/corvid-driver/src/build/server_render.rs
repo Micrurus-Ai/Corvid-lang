@@ -2300,7 +2300,8 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
     // Its declared limit covers reaching the first item, and then each
     // wait between items: a stream that stalls after it opened is stopped
     // too, never left open for ever. `moved` is when it last sent an item,
-    // unset until it opens.
+    // unset until it opens and while the caller is not ready for the next:
+    // time the caller takes to read does not count.
     let limit = ROUTE_LIMITS[index];
     let moved = Arc::new(Mutex::new(None::<Instant>));
     let late = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2375,6 +2376,8 @@ async fn stream_answer(state: AppState, method_text: String, path: String, reque
             if let Some(opened) = opened.take() {{
                 let _ = opened.send(None);
             }}
+            // Waiting for the caller to take it is the caller's time.
+            *reader_moved.lock().unwrap() = None;
             if frames_tx.blocking_send(Ok(chunk[..read].to_vec())).is_err() {{
                 // The client left: stop the work nobody reads.
                 client_left = true;
