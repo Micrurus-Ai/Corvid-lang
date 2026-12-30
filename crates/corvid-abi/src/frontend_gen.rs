@@ -130,12 +130,12 @@ const PACKAGE_JSON: &str = r#"{
   "dependencies": {
     "@corvid-lang/client": "0.1.0",
     "@corvid-lang/react": "0.1.0",
-    "react": "18.3.0",
-    "react-dom": "18.3.0"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "18.3.0",
-    "@types/react-dom": "18.3.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "4.3.0",
     "typescript": "5.9.3",
     "vite": "5.4.0"
