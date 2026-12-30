@@ -118,6 +118,14 @@ pub(super) fn initialize(conn: &Connection) -> Result<(), RuntimeError> {
     .map_err(storage_error)
 }
 
+/// What is wrong with a grant that names an action twice, which could hold
+/// it at two modes. The store refuses one, and so does the route that makes
+/// a grant, before it asks the store.
+pub(crate) fn named_twice(actions: &[DelegatedAction]) -> Option<String> {
+    let twice = actions.iter().enumerate().find(|(index, granted)| actions[..*index].iter().any(|earlier| earlier.action == granted.action))?;
+    Some(format!("action `{}` is named twice in one delegation", twice.1.action))
+}
+
 /// `move_card=confirm,tag_card=allow`: action names are identifiers, so
 /// neither separator can occur in one.
 fn encode_actions(actions: &[DelegatedAction]) -> String {
@@ -159,11 +167,11 @@ impl SessionAuthRuntime {
         if input.actions.is_empty() {
             return Err(RuntimeError::Other("a delegation must name at least one action".into()));
         }
-        for (index, granted) in input.actions.iter().enumerate() {
+        for granted in &input.actions {
             validate_non_empty("delegated action", &granted.action)?;
-            if input.actions[..index].iter().any(|earlier| earlier.action == granted.action) {
-                return Err(RuntimeError::Other(format!("action `{}` is named twice in one delegation", granted.action)));
-            }
+        }
+        if let Some(problem) = named_twice(&input.actions) {
+            return Err(RuntimeError::Other(problem));
         }
         if input.expires_ms <= input.issued_ms {
             return Err(RuntimeError::Other("a delegation must expire after it is issued".into()));
