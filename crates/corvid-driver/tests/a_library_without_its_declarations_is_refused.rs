@@ -1,6 +1,6 @@
 //! A library that does not export `corvid_library_declare` is refused by
 //! name on its first call, instead of running without its declared prices,
-//! `traces:`, rules, tables and Python calls. A Windows library built
+//! `traces:`, calc rules, tables and Python calls. A Windows library built
 //! before 0.2.7 lacked the export and ran that way without a word.
 //!
 //! The test builds a library, then takes the function's name out of the

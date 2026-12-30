@@ -364,7 +364,7 @@ pub(crate) fn embedded_start() -> Result<(), String> {
 /// Every library the compiler builds exports it, and a built program has
 /// started its runtime before anything reaches here, so a library without
 /// it is refused by name: run on, it would answer without its declared
-/// prices, `traces:`, rules, tables, model files and Python calls, as a
+/// prices, `traces:`, calc rules, tables, model files and Python calls, as a
 /// Windows library built before 0.2.7 did. When an exported wrapper has
 /// run the function already ([`corvid_library_declared`]), as it does in
 /// a host that links the library statically, nothing is looked up.
@@ -397,7 +397,7 @@ pub extern "C" fn corvid_library_declared() {
 fn declarations_or_refusal(found: Option<*const std::ffi::c_void>) -> Result<*const std::ffi::c_void, String> {
     found.ok_or_else(|| {
         format!(
-            "this library does not export `{}`, the function that installs its declarations, so it would run without its model prices, `traces:`, rules, tables and Python calls. Build it again with this release of corvid.",
+            "this library does not export `{}`, the function that installs its declarations, so it would run without its model prices, `traces:`, calc rules, tables and Python calls. Build it again with this release of corvid.",
             corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL
         )
     })
@@ -527,7 +527,7 @@ mod tests {
     fn a_library_without_its_declaring_function_is_refused_by_name() {
         let refusal = declarations_or_refusal(None).expect_err("a missing function is refused");
         assert!(refusal.contains("`corvid_library_declare`"), "{refusal}");
-        assert!(refusal.contains("model prices, `traces:`, rules, tables and Python calls"), "{refusal}");
+        assert!(refusal.contains("model prices, `traces:`, calc rules, tables and Python calls"), "{refusal}");
         assert!(refusal.contains("Build it again with this release of corvid."), "{refusal}");
         let found = 1usize as *const std::ffi::c_void;
         assert_eq!(declarations_or_refusal(Some(found)), Ok(found));
