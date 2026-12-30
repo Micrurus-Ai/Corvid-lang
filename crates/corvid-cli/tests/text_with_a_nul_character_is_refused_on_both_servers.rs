@@ -42,7 +42,7 @@ server desk_api:
     route GET "/jobs/{problem}" -> json Int:
         return Job.add(path.problem).id
 
-    route POST "/untyped" body Json -> json Int:
+    route POST "/untyped" body JsonValue -> json Int:
         return Job.add("untyped").id
 
     route GET "/stored" -> json List<String>:
@@ -75,7 +75,7 @@ fn start(built: bool) -> Running {
     corvid(dir.path(), &["migrate", "plan", "main.cor"]);
     corvid(dir.path(), &["migrate", "up", "--database", "desk.sqlite"]);
     let database = rusqlite::Connection::open(dir.path().join("desk.sqlite")).unwrap();
-    database.execute("INSERT INTO \"Job\" (problem) VALUES (?1)", ["old\0row"]).unwrap();
+    database.execute("INSERT INTO \"Job\" (problem, revision) VALUES (?1, 1)", ["old\0row"]).unwrap();
     drop(database);
     let mut command = if built {
         serve_support::built_server(dir.path())
@@ -102,10 +102,10 @@ fn text_with_a_nul_character_is_refused_however_it_arrives() {
     // Each way text arrives, and the place its refusal names, where the
     // answer lists one.
     let refused = [
-        ("POST", "/jobs", JSON, new_job(nul, "a", "b"), Some(json!(["problem"]))),
-        ("POST", "/jobs", JSON, new_job("a", nul, "b"), Some(json!(["parts", 0]))),
-        ("POST", "/jobs", JSON, new_job("a", "b", nul), Some(json!(["notes", nul]))),
-        ("POST", "/actions/log_job", JSON, json!({ "problem": nul }).to_string(), Some(json!(["problem"]))),
+        ("POST", "/jobs", JSON, new_job(nul, "a", "b"), Some("problem")),
+        ("POST", "/jobs", JSON, new_job("a", nul, "b"), Some("parts[0]")),
+        ("POST", "/jobs", JSON, new_job("a", "b", nul), Some("notes[\"ab\\u0000cd\"]")),
+        ("POST", "/actions/log_job", JSON, json!({ "problem": nul }).to_string(), Some("problem")),
         ("POST", "/actions/log_job", FORM, "problem=ab%00cd".to_string(), None),
         ("GET", "/jobs?problem=ab%00cd", FORM, String::new(), None),
         ("GET", "/jobs/ab%00cd", FORM, String::new(), None),
