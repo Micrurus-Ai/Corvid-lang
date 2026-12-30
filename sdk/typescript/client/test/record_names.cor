@@ -1,0 +1,57 @@
+# Records named as something the generated TypeScript client uses itself, or
+# as a type of TypeScript's own. The client must compile with all of them,
+# and an app imports each by its own name:
+# `scripts/verify_react_package.py` checks both.
+
+identity users:
+    provider google
+    provisioning:
+        first_login: invited
+        tenant: fixed("public")
+    roles:
+        member: "names.use"
+        reviewer: "approvals.decide"
+
+traces: none
+
+public type Page:
+    title: String
+    tags: Map<String, Int>
+
+public type Promise:
+    pages: List<Page>
+
+public type Array:
+    lines: List<Int>
+
+public type Record:
+    counts: Map<String, Int>
+
+public type Api:
+    cards: Page<Array>
+
+public type string:
+    @status(404)
+    | Missing
+    | Kept(by: Promise)
+
+public type File:
+    @upload(max_bytes: 32, mime: "text/csv")
+    sheet: Upload<Csv>
+
+public type ApprovalPending:
+    id: Int
+
+action keep(page: Page) -> Result<Promise, string> requires anyone:
+    return Ok(Promise([page]))
+
+action count(all: Array, more: Record) -> List<Record> requires anyone:
+    return [more]
+
+@approval(role: "reviewer", risk: "names", data: "internal", expires_ms: 900000, max_cost_usd: $0.0, irreversible: false)
+action settle(waiting: ApprovalPending) -> ApprovalPending requires permission("names.use"):
+    approve Settle(waiting.id)
+    return waiting
+
+action first(api: Api) -> Option<Array> requires anyone:
+    return None

@@ -6,8 +6,13 @@
 //! generated Python client. Only the name a caller writes changes: the
 //! value is still sent under its Corvid name or JSON key, to the same
 //! action.
+//!
+//! A record can also be named as something the generated files use
+//! themselves (`Page`, `Api`, `Promise`). It keeps that name, which is the
+//! one an app imports, and [`TypeNames`] keeps the two apart.
 
 use crate::app_contract::ApplicationContract;
+use std::collections::BTreeSet;
 
 /// The words TypeScript refuses as a parameter's name inside a class of a
 /// module.
@@ -17,6 +22,18 @@ const RESERVED: &[&str] = &[
     "import", "in", "instanceof", "interface", "let", "new", "null", "package", "private", "protected", "public",
     "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
     "yield",
+];
+
+/// The words TypeScript keeps for its own types, beside [`RESERVED`].
+const TYPE_WORDS: &[&str] = &[
+    "any", "bigint", "boolean", "never", "number", "object", "string", "symbol", "undefined", "unknown",
+];
+
+/// The names `api.ts` uses for what is not the program's: what it imports
+/// from the client's package, what it declares, and TypeScript's own.
+const USED_BY_API: &[&str] = &[
+    "Api", "ApprovalPending", "Array", "ArrayBuffer", "Blob", "CorvidClient", "File", "Page", "Promise", "ROUTES",
+    "Record", "RouteShape", "RouteStream", "Routes", "fillPath",
 ];
 
 /// `name` with each character TypeScript has no place for in a name made
@@ -67,6 +84,91 @@ pub(crate) fn login_method(provider: &str) -> String {
     format!("loginWith_{}", identifier(provider))
 }
 
+/// Which generated file a type is written in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WrittenIn {
+    Types,
+    Api,
+}
+
+/// What each type is called in one generated file: the program's records
+/// beside the names the file uses itself.
+///
+/// `types.ts` declares a record under its own name, and reaches the
+/// `Array`, `Record` or `File` it hides through `globalThis`. `api.ts`
+/// imports a record whose name it uses itself under that name with a `$`,
+/// which no Corvid name holds, so nothing an app imports is renamed.
+pub(crate) struct TypeNames<'a> {
+    /// The program's names, a model's outputs under the model's.
+    declared: BTreeSet<&'a str>,
+    file: WrittenIn,
+}
+
+impl<'a> TypeNames<'a> {
+    pub(crate) fn in_types(contract: &'a ApplicationContract) -> Self {
+        Self::of(contract, WrittenIn::Types)
+    }
+
+    pub(crate) fn in_api(contract: &'a ApplicationContract) -> Self {
+        Self::of(contract, WrittenIn::Api)
+    }
+
+    fn of(contract: &'a ApplicationContract, file: WrittenIn) -> Self {
+        Self { declared: contract.types.iter().map(|ty| split(&ty.name).0).collect(), file }
+    }
+
+    /// The name `types.ts` exports the program's type `name` under.
+    pub(crate) fn exported(&self, name: &str) -> String {
+        let (first, rest) = split(name);
+        let word = RESERVED.contains(&first) || TYPE_WORDS.contains(&first);
+        let first = if word { free(format!("{first}_"), |other| self.declared.contains(other)) } else { first.to_string() };
+        format!("{first}{rest}")
+    }
+
+    /// The program's type `name`, as this file refers to it.
+    pub(crate) fn program_type(&self, name: &str) -> String {
+        let (first, rest) = split(name);
+        if self.file == WrittenIn::Api && USED_BY_API.contains(&first) {
+            return format!("{first}${rest}");
+        }
+        self.exported(name)
+    }
+
+    /// One of TypeScript's own types, as this file refers to it.
+    pub(crate) fn built_in(&self, name: &str) -> String {
+        if self.hides(name) { format!("globalThis.{name}") } else { name.to_string() }
+    }
+
+    /// The client package's `Page`, as this file refers to it.
+    pub(crate) fn page(&self) -> &'static str {
+        if self.hides("Page") { "Page$" } else { "Page" }
+    }
+
+    /// Whether a record this file declares takes the name `name`.
+    fn hides(&self, name: &str) -> bool {
+        self.file == WrittenIn::Types && self.declared.contains(name)
+    }
+
+    /// What `api.ts` imports from `types.ts`, in the order `types` has.
+    pub(crate) fn imported(&self, types: impl Iterator<Item = &'a str>) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        types
+            .map(|name| split(name).0)
+            .filter(|name| seen.insert(*name))
+            .map(|name| {
+                let (exported, here) = (self.exported(name), self.program_type(name));
+                if exported == here { exported } else { format!("{exported} as {here}") }
+            })
+            .collect()
+    }
+}
+
+/// A type's name before its first dot, and the rest: a model's outputs are
+/// `detector.Outputs`, declared in a namespace named after the model.
+fn split(name: &str) -> (&str, &str) {
+    name.split_at(name.find('.').unwrap_or(name.len()))
+}
+
 /// A property as an object's or a type's: bare when it is a plain
 /// identifier, quoted otherwise. A reserved word is a plain property.
 pub(crate) fn property(key: &str) -> String {
@@ -110,6 +212,24 @@ mod tests {
         assert_eq!(action_method(&contract, "logout"), "logout", "an app nobody signs in to has no `logout` of its own");
         let identity = "identity users:\n    provider google\n    provisioning:\n        first_login: invited\n        tenant: fixed(\"public\")\n    roles:\n        member: \"names.use\"\n\n";
         assert_eq!(action_method(&contract_for(&format!("{identity}{source}")), "logout"), "logout_");
+    }
+
+    /// A caller imports the record by its own name; only the two files keep
+    /// it apart from what they use themselves.
+    #[test]
+    fn a_record_named_as_the_client_uses_keeps_its_name_for_the_caller() {
+        let contract = contract_for(
+            "public type Page:\n    n: Int\n\npublic type Array:\n    n: Int\n\npublic type string:\n    n: Int\n\npublic type string_:\n    n: Int\n\npublic type Card:\n    n: Int\n",
+        );
+        let (types, api) = (TypeNames::in_types(&contract), TypeNames::in_api(&contract));
+        assert_eq!((types.program_type("Page").as_str(), types.page()), ("Page", "Page$"));
+        assert_eq!((api.program_type("Page").as_str(), api.page()), ("Page$", "Page"));
+        assert_eq!((types.built_in("Array").as_str(), types.built_in("Record").as_str()), ("globalThis.Array", "Record"));
+        assert_eq!((api.program_type("Array").as_str(), api.built_in("Array").as_str()), ("Array$", "Array"));
+        assert_eq!(types.exported("string"), "string__", "`string_` is another record's");
+        let named = contract.types.iter().map(|ty| ty.name.as_str());
+        assert_eq!(api.imported(named), ["Page as Page$", "Array as Array$", "string__", "string_", "Card"]);
+        assert_eq!(api.imported(["pair.Outputs", "pair.Inputs"].into_iter()), ["pair"], "a model's records are in its namespace");
     }
 
     #[test]
