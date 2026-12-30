@@ -118,6 +118,9 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// `corvid_entry_check_tables`: a built program's start check that its
     /// database's tables match the program, ending the process when not.
     pub entry_check_tables: FuncId,
+    /// `corvid_library_start_tables`: a library's tables, kept for the check
+    /// its first call makes.
+    pub library_start_tables: FuncId,
     /// `corvid_job_argument`: the selected agent's argument, decoded by its
     /// parameter type's plan.
     pub job_argument: FuncId,

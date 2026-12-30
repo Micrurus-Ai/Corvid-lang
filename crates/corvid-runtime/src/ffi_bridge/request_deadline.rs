@@ -20,7 +20,9 @@
 //! begun ends whole, committed or not, before any stop.
 //!
 //! A request held for a person is answered `202` and its runner ends; the
-//! approved request runs again in a runner of its own, with its whole limit.
+//! approved request runs again in a runner of its own, with its whole limit,
+//! which the approval's runner that started it holds it to by a moment, as
+//! the server holds a route's runner.
 
 use std::cell::Cell;
 use std::sync::{Condvar, Mutex};

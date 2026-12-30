@@ -22,6 +22,4 @@ A built program started against a database that its migrations did not bring to 
 
 Run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`, beside the program.
 
-## Not yet
-
-A library built with `--target=cdylib` makes no check when it is loaded. A call that reaches a missing table returns `RuntimeError` to its host, with the same words and the migrate commands.
+A library makes the same check at its first call: [a library checks its tables at its first call](next-a-library-checks-its-tables-at-its-first-call.md).

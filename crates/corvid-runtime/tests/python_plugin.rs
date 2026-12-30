@@ -70,6 +70,7 @@ fn spec(module: &str, member: &str, file: Option<&std::path::Path>, returns: cor
         file: file.map(|path| corvid_runtime::python_calls::ProjectFile { path: path.to_path_buf(), sha256: None }),
         effects: vec!["pure".into()],
         returns,
+        exact: Vec::new(),
     }
 }
 

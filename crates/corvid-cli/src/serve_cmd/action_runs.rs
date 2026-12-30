@@ -75,7 +75,7 @@ pub(super) fn stopped_response(route: &str) -> Response {
 /// cancelled, whether it stopped at a call or part-way through its stream:
 /// the person stopped it, and nothing failed.
 pub(super) fn log_stopped(route: &str) {
-    eprintln!("corvid serve: {route}: stopped, because the person who started the run cancelled it");
+    say!("corvid serve: {route}: stopped, because the person who started the run cancelled it");
 }
 
 /// Whether a run's stream that ended `ended` was stopped by the person who

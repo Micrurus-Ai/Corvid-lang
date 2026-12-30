@@ -125,7 +125,7 @@ impl SessionAuthRuntime {
         let line = format!(
             "corvid: the access record could not be written for {route} (the request was {decision}, trace {trace_id}): {error}"
         );
-        eprintln!("{line}");
+        say!("{line}");
         Some(line)
     }
 

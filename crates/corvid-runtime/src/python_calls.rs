@@ -44,9 +44,29 @@ pub struct PythonCallSpec {
     /// The effects the import declares, which the policy check reads.
     pub effects: Vec<String>,
     pub returns: PythonReturns,
+    /// For each parameter whose type can hold a `Decimal`, its type and
+    /// the declarations it reaches, as [`corvid_public_json::DecodePlan`]
+    /// writes them; `None` for any other. Empty when none can. Python is
+    /// given a `decimal.Decimal` at each place one is
+    /// ([`PythonCallSpec::exact_places`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exact: Vec<Option<String>>,
 }
 
 impl PythonCallSpec {
+    /// Where `args`, the call's arguments as public JSON, hold a
+    /// `Decimal`, as JSON pointers into the list of arguments.
+    pub fn exact_places(&self, args: &[serde_json::Value]) -> Result<Vec<String>, String> {
+        let mut places = Vec::new();
+        for (index, (plan, arg)) in self.exact.iter().zip(args).enumerate() {
+            if let Some(plan) = plan {
+                let plan = corvid_public_json::DecodePlan::from_text(plan)?;
+                places.extend(corvid_public_json::decimal_places(arg, &plan.root, &plan.types_by_id(), &format!("/{index}")));
+            }
+        }
+        Ok(places)
+    }
+
     /// The tool name calls reach it by: `python:<module>.<member>`.
     pub fn tool_name(&self) -> String {
         format!("{PYTHON_CALL_PREFIX}{}.{}", self.module, self.member)
@@ -74,6 +94,11 @@ pub type PythonCalls = BTreeMap<String, PythonCallSpec>;
 /// projection from IR to spec: the interpreter installs the result, and
 /// [`python_calls_json`] is its embedded form.
 pub fn python_calls_from_ir(ir: &corvid_ir::IrFile) -> PythonCalls {
+    let types = ir.types.iter().map(|ty| (ty.id, ty)).collect();
+    let exact = |tool: &corvid_ir::IrTool| -> Vec<Option<String>> {
+        let plans: Vec<Option<String>> = tool.params.iter().map(|param| exact_plan(&param.ty, &types)).collect();
+        if plans.iter().all(Option::is_none) { Vec::new() } else { plans }
+    };
     ir.tools
         .iter()
         .filter_map(|tool| {
@@ -84,10 +109,26 @@ pub fn python_calls_from_ir(ir: &corvid_ir::IrFile) -> PythonCalls {
                 file: python.file.as_ref().map(|path| ProjectFile { path: path.clone(), sha256: None }),
                 effects: tool.effect_names.clone(),
                 returns: PythonReturns::for_declared(&tool.return_ty),
+                exact: exact(tool),
             };
             Some((tool.name.clone(), spec))
         })
         .collect()
+}
+
+/// What finds the `Decimal`s in a value of type `ty`, or `None` when it
+/// can hold none.
+fn exact_plan(ty: &corvid_types::Type, types: &std::collections::HashMap<corvid_resolve::DefId, &corvid_ir::IrType>) -> Option<String> {
+    if !corvid_public_json::can_hold_a_decimal(ty, types) {
+        return None;
+    }
+    let plan = corvid_public_json::DecodePlan {
+        root: ty.clone(),
+        types: corvid_public_json::reachable_types(ty, types).into_iter().cloned().collect(),
+        shapes: BTreeMap::new(),
+        owning_maps: Vec::new(),
+    };
+    Some(plan.to_text().unwrap_or_else(|why| panic!("internal compiler error: a Python parameter's type cannot be written: {why}")))
 }
 
 /// The specs [`python_calls_from_ir`] derives, as the JSON a native binary
@@ -192,6 +233,7 @@ mod tests {
             file,
             effects: vec!["pure".into()],
             returns: PythonReturns::ResultWithText,
+            exact: Vec::new(),
         }
     }
 

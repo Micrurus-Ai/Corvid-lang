@@ -166,8 +166,32 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
             .map_err(|err| anyhow::anyhow!("{err}"))?;
         print_result(value, &agent.return_ty, &types_by_id).await
     });
+    // The action ran and said no: it did not do the work asked, so the
+    // command fails, and a script does not go on as if it had.
+    let returned_error = printed.as_ref().ok().and_then(|printed| {
+        use corvid_runtime::action_status::{cases_in, of_returned_error};
+        let answered = of_returned_error(&agent.return_ty, &cases_in(&ir.types))?.of_request_to(&ir, &agent.name);
+        let answer = printed.as_ref()?;
+        answered.for_answer(answer).map(|_| (answered.refused_input(answer, if json.is_some() { corvid_public_json::refused_input::Sent::ActionJson } else { corvid_public_json::refused_input::Sent::Flag }), answer))
+    });
+    if let Some((refused, answer)) = returned_error {
+        match refused {
+            // A field the program refused is said as a refused flag is.
+            Some(refused) => print_refusal(&refused.to_json(), if json.is_some() { Named::AsSent } else { Named::AsFlags }),
+            None => {
+                println!("{}", serde_json::to_string_pretty(answer)?);
+                eprintln!("error: the action returned an error: {}", corvid_runtime::browser_answers::returned_error_detail(answer));
+            }
+        }
+        return Ok(1);
+    }
     match printed {
-        Ok(()) => Ok(0),
+        Ok(answer) => {
+            if let Some(answer) = answer {
+                println!("{}", serde_json::to_string_pretty(&answer)?);
+            }
+            Ok(0)
+        }
         Err(err) => {
             eprintln!("error: {err}");
             Ok(1)
@@ -294,7 +318,9 @@ mod tests {
 
 /// The result as public JSON; a stream prints one JSON value per line as
 /// each item arrives.
-async fn print_result(value: Value, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<(), anyhow::Error> {
+/// The result in its public JSON, for the caller to print; a stream's
+/// items are printed as they come, and leave nothing.
+async fn print_result(value: Value, ty: &Type, types_by_id: &HashMap<DefId, &IrType>) -> Result<Option<serde_json::Value>, anyhow::Error> {
     let encode = |value: &Value, ty: &Type| {
         corvid_vm::encode_public_json(value, ty, types_by_id).map_err(|reason| anyhow::anyhow!("the result has no JSON form: {reason}"))
     };
@@ -304,11 +330,8 @@ async fn print_result(value: Value, ty: &Type, types_by_id: &HashMap<DefId, &IrT
                 let chunk = next.map_err(|err| anyhow::anyhow!("{err:?}"))?;
                 println!("{}", encode(&chunk, item)?);
             }
-            Ok(())
+            Ok(None)
         }
-        (value, ty) => {
-            println!("{}", serde_json::to_string_pretty(&encode(&value, ty)?)?);
-            Ok(())
-        }
+        (value, ty) => Ok(Some(encode(&value, ty)?)),
     }
 }

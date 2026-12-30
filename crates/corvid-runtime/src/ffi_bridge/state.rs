@@ -323,7 +323,20 @@ pub extern "C" fn corvid_runtime_embed_init_default() -> i32 {
 /// without its collector. Nothing is started then, so no call runs on a
 /// half-started runtime; each call returns the refusal to its host, and a
 /// later call starts the runtime once the host has fixed the configuration.
+///
+/// Then, until every table the library declares is in its database as
+/// declared, each call asks, and a refusal is the call's
+/// (`start_tables::library_refusal`): the host migrates and calls again.
 pub(crate) fn embedded_start() -> Result<(), String> {
+    start_runtime_once()?;
+    match super::start_tables::library_refusal() {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
+/// [`embedded_start`]'s runtime, started once.
+fn start_runtime_once() -> Result<(), String> {
     if !BRIDGE.load(Ordering::Acquire).is_null() {
         return Ok(());
     }

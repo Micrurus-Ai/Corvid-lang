@@ -498,7 +498,7 @@ fn a_caller_slow_to_read_does_not_make_the_request_late() {
         std::thread::sleep(Duration::from_secs(4));
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
-        assert_eq!(answer.matches("event: chunk").count(), 60_000, "{server:?}");
+        assert_eq!(answer.matches("event: chunk").count(), 60_000, "{server:?} ended the answer with: {}", &answer[answer.len().saturating_sub(400)..]);
         assert!(answer.contains("event: completed") && !answer.contains("event: failed"), "{server:?}: {}", &answer[answer.len().saturating_sub(400)..]);
     }
 }
@@ -537,6 +537,87 @@ fn time_spent_waiting_for_a_person_does_not_count() {
     for (server, other_status, other_body) in &late_approvals[1..] {
         assert_eq!((other_status, other_body), (status, body), "{server:?} answers the late approval as {reference:?} does");
     }
+}
+
+/// An approved request runs again in a run its approval's runner starts.
+/// A built server holds that runner only to the widest limit any route
+/// declares, which here is none (`/unlimited`), so the approval's runner
+/// holds the run to its own route's limit and a second more. The run is
+/// frozen on the built server, so it cannot stop itself at its limit, as a
+/// run whose end hangs would not, and the approval is still answered at the
+/// route's limit and a second, as `corvid serve` answers it at the limit,
+/// and the frozen run is gone.
+#[cfg(unix)]
+#[test]
+fn an_approved_run_that_does_not_stop_itself_is_stopped_at_its_route_s_limit() {
+    let mut late_approvals = Vec::new();
+    for server in servers() {
+        let desk = Desk::open(server);
+        let held = desk.send("POST", "/held-then-slow", r#"{"id":1}"#, &desk.helper);
+        assert_eq!(held.status, 202, "{server:?}: {held:?}");
+        let id = held.body["approval_id"].as_str().unwrap().to_string();
+        let frozen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u32>::new()));
+        let deciding = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let freezer = (server == Server::Built).then(|| {
+            let (frozen, deciding, server_pid) = (frozen.clone(), deciding.clone(), desk.child.id());
+            std::thread::spawn(move || freeze_held_runs(server_pid, &deciding, &frozen))
+        });
+        let ended = desk.send("POST", &format!("/__approvals/{id}/approve"), "", &desk.manager);
+        deciding.store(false, std::sync::atomic::Ordering::Release);
+        if let Some(freezer) = freezer {
+            freezer.join().unwrap();
+            let frozen = frozen.lock().unwrap().clone();
+            assert!(!frozen.is_empty(), "the approved run was never seen to freeze it");
+            for pid in frozen {
+                assert!(!alive(pid), "the frozen run {pid} was left running");
+            }
+        }
+        assert!(ended.took >= Duration::from_millis(1_900) && ended.took < Duration::from_secs(5), "{server:?}: {ended:?}");
+        assert!(ended.body.to_string().contains(LATE), "{server:?}: {ended:?}");
+        let mut body = ended.body.clone();
+        if let Some(url) = body.pointer_mut("/retry/url") {
+            *url = json!(url.as_str().unwrap_or_default().replace(id.as_str(), "<id>"));
+        }
+        late_approvals.push((server, ended.status, body));
+    }
+    let (reference, status, body) = &late_approvals[0];
+    for (server, other_status, other_body) in &late_approvals[1..] {
+        assert_eq!((other_status, other_body), (status, body), "{server:?} answers the stopped approved run as {reference:?} answers the late one");
+    }
+}
+
+#[cfg(unix)]
+/// While `deciding`, freeze each run the server's runners start that has
+/// lived half a second: an approved run, which waits on its slow prompt,
+/// and never the quick check of the held request that comes before it.
+fn freeze_held_runs(server: u32, deciding: &std::sync::atomic::AtomicBool, frozen: &std::sync::Mutex<Vec<u32>>) {
+    let mut first_seen = std::collections::HashMap::<u32, Instant>::new();
+    while deciding.load(std::sync::atomic::Ordering::Acquire) {
+        for runner in children_of(server) {
+            for run in children_of(runner) {
+                let seen = *first_seen.entry(run).or_insert_with(Instant::now);
+                if seen.elapsed() >= Duration::from_millis(500) && !frozen.lock().unwrap().contains(&run) {
+                    assert!(Command::new("kill").args(["-STOP", &run.to_string()]).status().unwrap().success());
+                    frozen.lock().unwrap().push(run);
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+fn children_of(pid: u32) -> Vec<u32> {
+    let out = Command::new("pgrep").args(["-P", &pid.to_string()]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|line| line.trim().parse().ok()).collect()
+}
+
+#[cfg(unix)]
+/// Whether process `pid` still exists, ended and not yet reaped included.
+fn alive(pid: u32) -> bool {
+    let out = Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output().unwrap();
+    let stat = String::from_utf8_lossy(&out.stdout);
+    !stat.trim().is_empty()
 }
 
 #[test]

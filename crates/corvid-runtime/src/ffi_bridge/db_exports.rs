@@ -76,8 +76,16 @@ pub unsafe extern "C" fn corvid_db_call(
     let call_runtime = runtime.clone();
     let call_name = name.clone();
     let connection = (name != "db_open").then(|| unsafe { super::db_handle_object::db_handle_of(handle) }.clone());
-    let params: Vec<DbValue> =
-        values.get(1).and_then(J::as_array).map(|items| items.iter().map(DbValue::from_param).collect()).unwrap_or_default();
+    // A parameter the database cannot take is the call's `Err`, as on the
+    // interpreter, and nothing is sent to the database.
+    let params = match DbValue::from_params(values.get(1).and_then(J::as_array).map(Vec::as_slice).unwrap_or_default()) {
+        Ok(params) => params,
+        Err(why) => {
+            return unsafe {
+                super::typed_json::write_answer(&runtime, &name, serde_json::json!({ "err": why.to_string() }), plan, plan_len, typeinfos, payload, super::outage::static_place(place, place_len))
+            }
+        }
+    };
     // The database's own failure is an `Answered::Failed`, so only a
     // passed deadline is an `Err` here.
     let answered = super::outage::within_deadline(&state.tokio_handle(), async move {
