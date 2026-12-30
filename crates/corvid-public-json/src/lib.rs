@@ -45,6 +45,7 @@ pub mod refused_input;
 pub mod repeated_keys;
 pub mod request_text;
 pub mod returned_refusal;
+pub mod request_names;
 mod rule_breach;
 pub mod schema;
 pub mod sent_json;

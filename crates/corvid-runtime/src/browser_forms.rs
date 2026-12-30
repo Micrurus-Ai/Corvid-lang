@@ -88,9 +88,9 @@ pub fn route_address(target: &str, given: &[(Type, J)], types: &Types<'_>) -> Re
     if let Some((ty, values)) = given.next() {
         let record = types.get(&record_id(ty).ok_or_else(invalid)?).ok_or_else(invalid)?;
         for (index, field) in record.fields.iter().enumerate() {
-            let text = field_text(&field.ty, values.get(&field.name).ok_or_else(invalid)?, types)?;
+            let text = field_text(&field.ty, values.get(field.key()).ok_or_else(invalid)?, types)?;
             address.push(if index == 0 { '?' } else { '&' });
-            address.push_str(&corvid_text::encode_url_component(&field.name));
+            address.push_str(&corvid_text::encode_url_component(field.key()));
             address.push('=');
             address.push_str(&corvid_text::encode_url_component(&text));
         }
@@ -149,8 +149,8 @@ pub fn action_button(path: &str, ty: &Type, value: &J, label: &str, field: &str,
     if field.is_empty() {
         let record = types.get(&record_id(ty).ok_or_else(invalid)?).ok_or_else(invalid)?;
         for field in &record.fields {
-            let text = field_text(&field.ty, value.get(&field.name).ok_or_else(invalid)?, types)?;
-            write!(html, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", escape(&field.name), escape(&text)).unwrap();
+            let text = field_text(&field.ty, value.get(field.key()).ok_or_else(invalid)?, types)?;
+            write!(html, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", escape(field.key()), escape(&text)).unwrap();
         }
     } else {
         let text = field_text(ty, value, types)?;
@@ -186,25 +186,27 @@ fn edit_fields(html: &mut String, record: DefId, initial: &J, types: &Types<'_>)
     let record = types.get(&record).ok_or_else(invalid)?;
     let initial = initial.as_object().ok_or_else(invalid)?;
     for field in &record.fields {
-        let value = initial.get(&field.name).ok_or_else(invalid)?;
+        let value = initial.get(field.key()).ok_or_else(invalid)?;
         let text = field_text(&field.ty, value, types)?;
         control(html, &FormField::from(field), Some(&text), None, types)?;
     }
     Ok(())
 }
 
-/// One field of a form drawn again after a refusal: its name, its declared
-/// type and the rule declared on it.
+/// One field of a form: its name, what its control sends it as (its JSON
+/// key, which both servers read a form by), its declared type and the rule
+/// declared on it.
 pub struct FormField<'a> {
     pub label: Option<&'a str>,
     pub name: &'a str,
+    pub sent_as: &'a str,
     pub ty: &'a Type,
     pub rule: Option<&'a corvid_ast::Refinement>,
 }
 
 impl<'a> From<&'a corvid_ir::IrField> for FormField<'a> {
     fn from(field: &'a corvid_ir::IrField) -> Self {
-        Self { name: &field.name, label: field.label.as_deref(), ty: &field.ty, rule: field.refinement.as_ref() }
+        Self { name: &field.name, sent_as: field.key(), label: field.label.as_deref(), ty: &field.ty, rule: field.refinement.as_ref() }
     }
 }
 
@@ -214,7 +216,7 @@ impl<'a> FormField<'a> {
     /// as a record's field with the same rule is. A parameter has no
     /// `shown as`, so its label is made from its name.
     pub fn parameter(name: &'a str, ty: &'a Type, rule: Option<&'a corvid_ast::Refinement>) -> Self {
-        Self { name, label: None, ty, rule }
+        Self { name, sent_as: name, label: None, ty, rule }
     }
 }
 
@@ -316,15 +318,15 @@ pub fn refused_form(
     if let (Some(back), false) = (back, reads_only) {
         write!(html, "<input type=\"hidden\" name=\"{}\" value=\"{}\">", corvid_types::action_input::FORM_BACK_FIELD, escape(back)).unwrap();
     }
-    let first = fields.iter().find(|field| refused.iter().any(|(name, _)| name == field.name)).map(|field| field.name);
+    let first = fields.iter().find(|field| refused.iter().any(|(name, _)| name == field.sent_as)).map(|field| field.sent_as);
     for field in fields {
         // The text a person sent is held exactly as typed: a refused
         // `four` in a number field has no value, and comes back as `four`.
-        let held = given.get(field.name).and_then(|texts| texts.first()).map(String::as_str);
+        let held = given.get(field.sent_as).and_then(|texts| texts.first()).map(String::as_str);
         let note = refused
             .iter()
-            .find(|(name, _)| name == field.name)
-            .map(|(_, sentence)| Refused { sentence, first: first == Some(field.name) });
+            .find(|(name, _)| name == field.sent_as)
+            .map(|(_, sentence)| Refused { sentence, first: first == Some(field.sent_as) });
         control(&mut html, field, held, note, types).ok()?;
     }
     write!(html, "<button type=\"submit\">{}</button></form>", escape(label)).unwrap();
@@ -434,11 +436,11 @@ fn control(
     refused: Option<Refused<'_>>,
     types: &Types<'_>,
 ) -> Result<(), String> {
-    let FormField { name: field, label, ty, rule } = *declared;
+    let FormField { name: field, sent_as, label, ty, rule } = *declared;
     let optional = matches!(ty, Type::Option(_));
     let required = if optional { "" } else { " required" };
     let kind = kind(ty.ruled(), types)?;
-    let name = escape(field);
+    let name = escape(sent_as);
     write!(html, "<label>{}", escape(&label.map(str::to_owned).unwrap_or_else(|| readable_label(field)))).unwrap();
     // Text that must not be empty is `required`, with its least length.
     let text_rule = match rule {

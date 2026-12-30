@@ -63,7 +63,8 @@ impl Refusals {
 }
 
 /// The refusal for field `name` of type `ty` read from `given`, refused
-/// for `why`. `label` is the field's `shown as`, when it has one. The type
+/// for `why`. `label` is what a page calls the field, when the caller holds
+/// it; without one it is made from `name`. The type
 /// is named as the JSON decoder names it when it refuses a value there
 /// (`corvid_public_json::text_type_name`), so a choice is its declared
 /// name and never `struct`.
@@ -127,6 +128,13 @@ pub(crate) fn record_from_values(
         .get(def_id)
         .copied()
         .ok_or_else(|| text_refused_alone(sent, format!("unknown {source} struct type")))?;
+    // A form and a query are read by each field's JSON key, by the rule a
+    // built server reads them by; a flag is a field's name.
+    let by_key = match sent {
+        Sent::Flag => std::borrow::Cow::Borrowed(given),
+        _ => corvid_public_json::request_names::under_their_keys(given, &ir_type.fields),
+    };
+    let given = by_key.as_ref();
     // Every field is read, so every refused one is reported.
     let mut fields: Vec<(String, Value)> = Vec::new();
     let mut refusals = Refusals::default();
@@ -134,17 +142,18 @@ pub(crate) fn record_from_values(
         if refusals.full() {
             break;
         }
-        let value = match urlencoded_value(given, &field.name, &field.ty, types_by_id) {
+        let name = corvid_public_json::request_names::name_in_request_text(field, sent);
+        let value = match urlencoded_value(given, name, &field.ty, types_by_id) {
             Ok(value) => value,
             Err(why) => {
-                refusals.add(field_refused(given, sent, &field.name, &field.ty, types_by_id, why.in_a_place_held_to(field.refinement.as_ref()), field.label.as_deref()));
+                refusals.add(field_refused(given, sent, name, &field.ty, types_by_id, why.in_a_place_held_to(field.refinement.as_ref()), Some(&field.shown_label())));
                 continue;
             }
         };
         // The field's `where` refinement, by the rule and in the words the
         // JSON decoder and a built server's route runner use.
-        let by_rule = refused_by_rule(given, sent, &field.name, &field.ty, &value, types_by_id, |as_json| {
-            corvid_public_json::refinement_violation_in(&ir_type.name, &field.name, field, as_json)
+        let by_rule = refused_by_rule(given, sent, name, &field.ty, &value, types_by_id, |as_json| {
+            corvid_public_json::refinement_violation_in(&ir_type.name, &corvid_public_json::request_names::path_in_request_text(name), field, as_json)
         });
         if let Some(refused) = by_rule {
             refusals.add(refused);
@@ -152,12 +161,12 @@ pub(crate) fn record_from_values(
         }
         fields.push((field.name.clone(), value));
     }
-    let declares = |name: &str| ir_type.fields.iter().any(|field| field.name == name);
+    let declares = |name: &str| ir_type.fields.iter().any(|field| corvid_public_json::request_names::name_in_request_text(field, sent) == name);
     for refused in corvid_public_json::request_text::undeclared_fields(given, sent, unknown, &ir_type.name, declares) {
         refusals.add(refused);
     }
-    // `detail` names the first refused field as a program does, by its
-    // name, whether or not it has a `shown as`: the label is in its entry.
+    // `detail` names the first refused field as it is sent, whether or not
+    // it has a `shown as`: the label is in its entry.
     if let Some(refused) = refusals.into_refusal(sent) {
         return Err(refused);
     }
