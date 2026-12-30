@@ -581,6 +581,7 @@ impl RuntimeBuilder {
             model_catalog,
             model_catalog_error,
             run_progress: None,
+            request_stop: None,
             change_log: None,
             declared_prices: Default::default(),
             declared_routing: Default::default(),

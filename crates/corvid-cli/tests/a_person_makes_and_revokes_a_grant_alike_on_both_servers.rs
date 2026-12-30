@@ -195,6 +195,7 @@ fn the_calls(port: u16, data: &Path) -> Seen {
 
     // Each refusal of a grant that cannot be made.
     call("not JSON", "POST", "/__delegations", "{", &ana);
+    call("a mode given twice", "POST", "/__delegations", r#"{"label":"Desk","actions":[{"action":"tag_card","mode":"confirm","mode":"allow"}],"expires_in_secs":60}"#, &ana);
     call("no label", "POST", "/__delegations", &json!({ "label": " ", "actions": both, "expires_in_secs": 60 }).to_string(), &ana);
     call("no lifetime", "POST", "/__delegations", &grant(both.clone(), json!(0)), &ana);
     call("beyond the cap", "POST", "/__delegations", &grant(both.clone(), json!(8 * 3600 + 1)), &ana);
@@ -252,6 +253,7 @@ fn both_servers_make_list_and_revoke_a_grant_alike() {
     let status = |what: &str| served.answers.iter().find(|(name, _)| name == what).map(|(_, (status, _))| *status);
     for (what, expected) in [
         ("not JSON", 400),
+        ("a mode given twice", 400),
         ("beyond the cap", 400),
         ("not offered", 400),
         ("beyond the source", 400),

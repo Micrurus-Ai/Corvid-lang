@@ -133,6 +133,26 @@ impl ExportQueue {
     }
 }
 
+/// A streamed answer being sent, then what sends its run on: dropped in
+/// this order, so the stream's own end is in the trace first.
+struct StreamSent {
+    events: axum::body::BodyDataStream,
+    _export: ExportsWhenDropped,
+}
+
+/// Sends the run recorded at its path on when dropped.
+struct ExportsWhenDropped(std::sync::Arc<RequestTraces>, std::path::PathBuf);
+
+impl Drop for ExportsWhenDropped {
+    fn drop(&mut self) {
+        // Dropped with the server itself, there is no runtime left to send
+        // from.
+        if tokio::runtime::Handle::try_current().is_ok() {
+            self.0.export_finished(std::mem::take(&mut self.1));
+        }
+    }
+}
+
 impl RequestTraces {
     /// The source's `traces:` block as the server records it, or `None`
     /// for `traces: none` (the checker requires a `traces:` with any
@@ -185,6 +205,25 @@ impl RequestTraces {
         if let Some(exports) = &self.exports {
             exports.send(trace);
         }
+    }
+
+    /// [`RequestTraces::export_finished`], once `response` has been sent:
+    /// at once for an answer already made, and when a streamed one ends,
+    /// since its run ends with it and not when its first byte is sent.
+    pub(super) fn export_when_sent(self: &std::sync::Arc<Self>, trace: std::path::PathBuf, response: axum::response::Response) -> axum::response::Response {
+        use axum::http::header::CONTENT_TYPE;
+        let streamed = response.headers().get(CONTENT_TYPE).is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+        if self.exports.is_none() || !streamed {
+            self.export_finished(trace);
+            return response;
+        }
+        let export = ExportsWhenDropped(self.clone(), trace);
+        response.map(|body| {
+            let sent = StreamSent { events: body.into_data_stream(), _export: export };
+            axum::body::Body::from_stream(futures::stream::unfold(sent, |mut sent| async move {
+                futures::StreamExt::next(&mut sent.events).await.map(|part| (part, sent))
+            }))
+        })
     }
 
     /// Send the runs still queued before the server stops.

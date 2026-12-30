@@ -65,6 +65,7 @@ traces:
     keep: 24 hours
 
 server watchlist:
+    timeout: 30s
     page language: "en"
 
     route GET "/" -> html requires authenticated:

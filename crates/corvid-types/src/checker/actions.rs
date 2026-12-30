@@ -22,6 +22,9 @@ impl<'a> Checker<'a> {
                 ));
             }
         }
+        if let Some(declared) = &spec.timeout {
+            self.check_request_timeout(format!("action `{}`", agent.name.name), declared);
+        }
         // An assistant acts for a signed-in person, who confirms its calls,
         // so offering one needs a way to sign in.
         if let Some(line) = &spec.assistants {
@@ -79,7 +82,14 @@ impl<'a> Checker<'a> {
                     names = record
                         .fields
                         .iter()
-                        .map(|f| (f.name.name.clone(), parameter.filter(|_| imported).unwrap_or(f.name.span)))
+                        .flat_map(|f| {
+                            // A form sends a field under its JSON key.
+                            let name = f.name.name.clone();
+                            let key = corvid_ast::json_key(&name, f.json_key.as_deref(), record.json_case);
+                            let sent_as = if key == name { vec![name] } else { vec![name, key] };
+                            let span = parameter.filter(|_| imported).unwrap_or(f.name.span);
+                            sent_as.into_iter().map(move |name| (name, span))
+                        })
                         .collect();
                 }
             }

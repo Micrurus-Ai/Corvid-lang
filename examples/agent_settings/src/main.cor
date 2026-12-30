@@ -75,6 +75,7 @@ calc agent_list(workspace: Workspace) -> ui.View:
 traces: none
 
 server app:
+    timeout: 30s
     page language: "en"
     route GET "/agents" -> html:
         workspace = Workspace([WorkspaceAgent("reader", "Reader", true), WorkspaceAgent("writer", "Writer", false)])

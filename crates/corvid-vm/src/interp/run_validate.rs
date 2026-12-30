@@ -119,8 +119,7 @@ async fn run_found(
     let bind_result = interp.bind_params(agent, args);
     let producers = crate::value::RunProducers::new();
     let outcome = match bind_result {
-        Ok(()) => producers
-            .scope(interp.run_body(agent))
+        Ok(()) => super::out_of_time::within_its_limit(runtime, producers.scope(interp.run_body(agent)))
             .await
             .map(|value| (value, interp.env.clone())),
         Err(e) => Err(e),
@@ -318,7 +317,7 @@ fn end_run(
         }));
         return outcome;
     }
-    let error_text = outcome.as_ref().err().map(|error| error.to_string());
+    let error_text = outcome.as_ref().err().map(InterpError::as_recorded);
     complete_run(runtime, outcome.is_ok(), result_json.as_ref(), error_text.as_deref(), should_validate_run_completion(&outcome))?;
     outcome
 }

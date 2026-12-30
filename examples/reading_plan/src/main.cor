@@ -26,6 +26,7 @@ calc plan_editor(initial: ReadingPlan) -> ui.View:
 traces: none
 
 server reading_plan:
+    timeout: 30s
     page language: "en"
     route GET "/" -> html:
         initial = ReadingPlan(3, false, false)

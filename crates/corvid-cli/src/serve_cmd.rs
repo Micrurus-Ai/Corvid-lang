@@ -88,6 +88,7 @@ mod route_table;
 mod route_stream;
 mod run_route;
 mod serve_state;
+mod time_limit;
 mod upload_body;
 mod webhook;
 use approval_endpoints::{
@@ -1275,7 +1276,7 @@ mod tests {
         let mut types_by_id: HashMap<DefId, &IrType> = HashMap::new();
         types_by_id.insert(DefId(9), &ty);
         let value =
-            urlencoded_record("limit=10&q=widgets", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query)
+            urlencoded_record("limit=10&q=widgets", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query, corvid_public_json::UnknownFields::Ignore)
                 .expect("coerces");
         let Value::Struct(s) = value else {
             panic!("expected struct")
@@ -1302,6 +1303,6 @@ mod tests {
         };
         let mut types_by_id: HashMap<DefId, &IrType> = HashMap::new();
         types_by_id.insert(DefId(9), &ty);
-        assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query).is_err());
+        assert!(urlencoded_record("", &Type::Struct(DefId(9)), &types_by_id, corvid_public_json::refused_input::Sent::Query, corvid_public_json::UnknownFields::Ignore).is_err());
     }
 }

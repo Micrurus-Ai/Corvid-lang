@@ -60,6 +60,7 @@ agent added(saved: Expense) -> String:
 traces: none
 
 server expenses:
+    timeout: 30s
     page language: "en"
     route GET "/" -> html:
         return page("")

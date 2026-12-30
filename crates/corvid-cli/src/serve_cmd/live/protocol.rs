@@ -11,7 +11,10 @@ pub(super) enum Request {
 
 impl Request {
     pub(super) fn parse(text: &str) -> Option<Self> {
-        let request = serde_json::from_str(text).ok()?;
+        let mut request = serde_json::from_str(text).ok()?;
+        if let Self::Call { input: super::actions::Input::Json(written), .. } = &mut request {
+            written.0 = json_input_of(text)?;
+        }
         let id = match &request {
             Self::Call { call, .. } => return (*call > 0).then_some(request),
             Self::Subscribe { id, path } => {
@@ -28,6 +31,21 @@ impl Request {
         };
         (!id.is_empty()).then_some(request)
     }
+}
+
+/// The text of `input.json` in a call's frame.
+fn json_input_of(frame: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Frame<'a> {
+        #[serde(borrow)]
+        input: Input<'a>,
+    }
+    #[derive(Deserialize)]
+    struct Input<'a> {
+        #[serde(borrow)]
+        json: &'a serde_json::value::RawValue,
+    }
+    serde_json::from_str::<Frame>(frame).ok().map(|frame| frame.input.json.get().to_string())
 }
 
 pub(in crate::serve_cmd) use corvid_runtime::tables::live_wire::Delivery;

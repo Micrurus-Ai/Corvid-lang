@@ -335,7 +335,10 @@ impl<'ir> Interpreter<'ir> {
             let depth = self.env.approval_depth();
             let mut flow = Ok(Flow::Normal);
             for stmt in &block.stmts {
-                flow = self.eval_stmt(stmt).await;
+                flow = match super::out_of_time::between_steps(self.runtime, block.span).await {
+                    Ok(()) => self.eval_stmt(stmt).await,
+                    Err(stopped) => Err(stopped),
+                };
                 if !matches!(flow, Ok(Flow::Normal)) {
                     break;
                 }
