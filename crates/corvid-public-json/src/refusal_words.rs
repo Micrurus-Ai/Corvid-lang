@@ -56,6 +56,11 @@ pub enum Kind {
     WholeNumberWithoutAPoint,
     /// An `Int`, sent as a whole number too large or too small to hold.
     WholeNumberInRange,
+    /// The same, in a place whose rule says which numbers it takes: `told`
+    /// is that rule's sentence, since the range of every `Int` would send
+    /// a person to a number the place refuses. Made by
+    /// [`Why::in_a_place_held_to`].
+    WholeNumberHeldTo { told: String },
     /// A `Float`.
     Number,
     /// A `Float`, sent a number too large to hold (`1e400`).
@@ -147,8 +152,10 @@ impl Why {
     /// record's field, an action's parameter. Text that is no amount is
     /// told to write one "such as" an amount, and that example must be
     /// one the place accepts: a field held to `at_most_places(1)` is
-    /// never shown `12.50` ([`amount_such_as`]). Any other refusal, and
-    /// one in a place with no rule, is itself.
+    /// never shown `12.50` ([`amount_such_as`]). A whole number too large
+    /// for an `Int` is told the rule of a place that has one, not the
+    /// range of every `Int`. Any other refusal, and one in a place with no
+    /// rule, is itself.
     ///
     /// Whoever reads a value for a place and holds its rule calls this:
     /// the JSON decoder, each server's reader of a form, and the form
@@ -157,6 +164,12 @@ impl Why {
         let as_text = match &self {
             Why::NotA(Kind::Amount) => false,
             Why::NotA(Kind::AmountAsText) => true,
+            Why::NotA(Kind::WholeNumberInRange) => {
+                return match rule.map(|rule| Why::rule(rule, Measured::Number)) {
+                    Some(held @ Why::Rule { .. }) => Why::NotA(Kind::WholeNumberHeldTo { told: held.message() }),
+                    _ => self,
+                }
+            }
             _ => return self,
         };
         match amount_such_as(rule) {
@@ -328,6 +341,7 @@ impl Kind {
             Kind::WholeNumber => "Write a whole number.".to_string(),
             Kind::WholeNumberWithoutAPoint => "Write a whole number, with no decimal point.".to_string(),
             Kind::WholeNumberInRange => format!("Write a whole number between {} and {}.", i64::MIN, i64::MAX),
+            Kind::WholeNumberHeldTo { told } => told.clone(),
             Kind::Number => "Write a number.".to_string(),
             Kind::NumberInRange => format!("Write a number between {:e} and {:e}.", f64::MIN, f64::MAX),
             // `5e-324` is the smallest number above zero a `Float` holds,
@@ -480,6 +494,7 @@ mod tests {
             Kind::WholeNumber,
             Kind::WholeNumberWithoutAPoint,
             Kind::WholeNumberInRange,
+            Kind::WholeNumberHeldTo { told: "Write a number between 1 and 6.".into() },
             Kind::Number,
             Kind::NumberInRange,
             Kind::NumberNotNearZero,

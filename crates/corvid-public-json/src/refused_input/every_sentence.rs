@@ -113,11 +113,11 @@ fn in_a_form(ty: &Type, rule: Option<&Refinement>, texts: &[&str]) -> Refused {
         Ok(FieldTexts::Absent) => (J::Null, None),
         Ok(FieldTexts::One(raw)) => match read(raw) {
             Ok(value) => (value, Some(raw)),
-            Err(why) => return refused_text(why, Some(raw)),
+            Err(why) => return refused_text(why.in_a_place_held_to(rule), Some(raw)),
         },
         Ok(FieldTexts::Many(values)) => match values.iter().map(|raw| read(raw)).collect::<Result<Vec<_>, _>>() {
             Ok(values) => (J::Array(values), None),
-            Err(why) => return refused_text(why, first),
+            Err(why) => return refused_text(why.in_a_place_held_to(rule), first),
         },
     };
     if let Err(refused) = crate::decode(&value, ty, &by_id, UnknownFields::Reject, &mut Unbuilt) {
@@ -339,6 +339,22 @@ fn rows() -> Vec<Row> {
             old_text: "`9223372036854775808` is not a whole number this program can hold",
             refused: both(&Type::Int, None, json!(9223372036854775808u64), "9223372036854775808"),
             new: "Write a whole number between -9223372036854775808 and 9223372036854775807.",
+        },
+        Row {
+            group: KIND,
+            what: "`between(1, 6)` on an `Int`, sent a whole number too large to hold",
+            old_json: "must be Int",
+            old_text: "`18446744073709551615` is not a whole number this program can hold",
+            refused: both(&Type::Int, Some(&between), json!(18446744073709551615u64), "18446744073709551615"),
+            new: "Write a number between 1 and 6.",
+        },
+        Row {
+            group: KIND,
+            what: "`between(1, 6) else \"Book 1 to 6 seats.\"` on an `Int`, sent a whole number too large to hold",
+            old_json: "must be Int",
+            old_text: "`18446744073709551615` is not a whole number this program can hold",
+            refused: both(&Type::Int, Some(&between.clone().with_message(Some("Book 1 to 6 seats.".into()))), json!(18446744073709551615u64), "18446744073709551615"),
+            new: "Book 1 to 6 seats.",
         },
         Row {
             group: KIND,
