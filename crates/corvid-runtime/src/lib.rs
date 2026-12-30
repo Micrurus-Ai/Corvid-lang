@@ -28,6 +28,9 @@
 // alongside a written rationale.
 #![deny(unsafe_code)]
 
+// First, so every module below can write to the log with `say!`.
+#[macro_use]
+pub mod log_line;
 pub mod arithmetic_error;
 pub mod abi;
 // The status a returned error is answered with lives beside the contract,

@@ -102,7 +102,7 @@ impl Drop for StartedRun {
             // The row stays until this process ends, when the next run of
             // the request takes it over; until then the same request
             // waits. Said, so it is never silent.
-            eprintln!("corvid: a request's run could not be ended in the approval queue: {e}");
+            say!("corvid: a request's run could not be ended in the approval queue: {e}");
         }
     }
 }

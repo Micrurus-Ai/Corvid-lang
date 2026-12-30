@@ -75,7 +75,7 @@ impl RowNotShown<'_> {
 /// Record `row` in the run's trace and the server's log.
 pub fn record(runtime: &Runtime, row: &RowNotShown<'_>) {
     runtime.emit_host_event(ROW_NOT_SHOWN_EVENT, row.payload());
-    eprintln!("{}", row.log_line());
+    say!("{}", row.log_line());
 }
 
 #[cfg(test)]

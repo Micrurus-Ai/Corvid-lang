@@ -169,7 +169,7 @@ impl CallerTokens {
             Ok(renewed) => {
                 let refresh = renewed.refresh.or(Some(refresh));
                 if let Err(error) = self.keep(actor, provider, renewed.token.clone(), renewed.expires_ms, refresh) {
-                    eprintln!("corvid: a renewed provider token could not be stored, so it lasts only until a restart: {error}");
+                    say!("corvid: a renewed provider token could not be stored, so it lasts only until a restart: {error}");
                 }
                 Some(renewed.token)
             }
@@ -181,7 +181,7 @@ impl CallerTokens {
                 let still_ours = now.as_ref().and_then(|k| k.refresh.as_ref()).and_then(Secret::expose_text) == refresh.expose_text();
                 if still_ours {
                     if let Err(error) = self.forget_provider(actor, provider) {
-                        eprintln!("corvid: a refused provider token could not be deleted: {error}");
+                        say!("corvid: a refused provider token could not be deleted: {error}");
                     }
                     return None;
                 }

@@ -101,7 +101,7 @@ pub fn replayed_failure(recorded: &serde_json::Value) -> Option<RuntimeError> {
         (true, None) => {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| {
-                eprintln!(
+                say!(
                     "warning: this trace was recorded before failures kept their kind; a caught failure replays as a `Tool` failure"
                 )
             });
