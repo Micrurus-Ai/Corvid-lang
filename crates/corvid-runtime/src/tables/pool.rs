@@ -83,6 +83,12 @@ impl BorrowedPostgres {
     pub fn discard(&mut self) {
         self.reusable = false;
     }
+
+    /// The transaction on this connection has ended: another caller may
+    /// have it.
+    pub fn keep(&mut self) {
+        self.reusable = true;
+    }
 }
 
 impl Drop for BorrowedPostgres {

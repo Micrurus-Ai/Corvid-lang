@@ -23,10 +23,12 @@
 //!
 //! What the server's environment asks for wins over the declaration, as a
 //! built server reads it (`corvid_runtime::trace_switch`). With recording
-//! off nothing is recorded, sent or opened, the block's folder included. A
-//! file the environment names holds every request, whatever the program
-//! declares; it is the operator's, so it is never swept, and nothing is
-//! sent to a collector from it.
+//! off nothing is recorded or sent. A file the environment names holds
+//! every request, whatever the program declares; it is the operator's, so
+//! it is never swept, and nothing is sent to a collector from it. Either
+//! way the block's folder is not made, and one that is there already is
+//! still swept ([`sweep_while_serving`]): what the program recorded before
+//! is kept no longer than it says.
 
 use corvid_runtime::trace_directory::TraceDirectory;
 use corvid_runtime::trace_switch::Recording;
@@ -34,6 +36,7 @@ use corvid_runtime::tracing::Tracer;
 use corvid_runtime::{fresh_run_id, Runtime};
 use corvid_trace_schema::TraceEvent;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// The response header carrying the request's run id.
@@ -55,7 +58,7 @@ pub(super) struct RequestTraces {
 #[derive(Debug)]
 enum Place {
     /// A file of its own in the declared directory.
-    Directory(TraceDirectory),
+    Directory(Arc<TraceDirectory>),
     /// The one file the environment names, after the runs before it.
     File(PathBuf),
 }
@@ -148,18 +151,8 @@ impl RequestTraces {
             }
             Recording::AsUsual => {}
         }
-        let Ok(tokens) = corvid_syntax::lex(source) else { return Ok(None) };
-        let (file, _errors) = corvid_syntax::parse_file(&tokens);
-        let recording = file.decls.iter().find_map(|decl| match decl {
-            corvid_ast::Decl::Traces(traces) => traces.recording.clone(),
-            _ => None,
-        });
-        let Some(recording) = recording else { return Ok(None) };
-        let (Some(location), Some((count, unit, _))) = (&recording.location, &recording.keep) else {
-            return Err("the `traces:` block has no `location:` or `keep:`".into());
-        };
-        let keep = Duration::from_secs(corvid_types::traces::keep_seconds(count, unit)?);
-        let exports = match &recording.export {
+        let Some(declared) = declared_in(source)? else { return Ok(None) };
+        let exports = match &declared.recording.export {
             Some(export) => {
                 // The collector's credential, by the lowering every tier
                 // uses (collector credentials CC-2).
@@ -171,7 +164,7 @@ impl RequestTraces {
             }
             None => None,
         };
-        let directory = TraceDirectory::open(location, keep)?;
+        let directory = Arc::new(TraceDirectory::open(&declared.location, declared.keep)?);
         // Each trace names the program it is a run of the way `corvid run`
         // names it, so `corvid replay <trace>` needs no `--source`.
         let program = corvid_driver::source_for_trace(program, directory.dir());
@@ -236,31 +229,63 @@ impl RequestTraces {
         }
     }
 
-    /// Delete the trace files older than `keep:`. Returns how many went.
-    pub(super) fn sweep(&self) -> usize {
+    /// The declared directory requests are recorded in, if they are.
+    fn directory(&self) -> Option<Arc<TraceDirectory>> {
         match &self.place {
-            Place::Directory(directory) => directory.sweep(),
-            Place::File(_) => 0,
+            Place::Directory(directory) => Some(directory.clone()),
+            Place::File(_) => None,
         }
     }
+}
 
-    /// Sweep now, then every hour, for as long as the server runs. A plain
-    /// thread rather than an async task: the server calls this before its
-    /// async runtime starts, and a sweep is blocking file work anyway.
-    pub(super) fn spawn_sweeper(self: std::sync::Arc<Self>) {
-        if matches!(self.place, Place::File(_)) {
-            return;
+/// A `traces:` block that records, read from the source.
+struct Declared {
+    location: corvid_ast::DatabaseLocation,
+    keep: Duration,
+    recording: corvid_ast::TraceRecording,
+}
+
+/// The `traces:` block of `source`, or `None` for `traces: none`.
+fn declared_in(source: &str) -> Result<Option<Declared>, String> {
+    let Ok(tokens) = corvid_syntax::lex(source) else { return Ok(None) };
+    let (file, _errors) = corvid_syntax::parse_file(&tokens);
+    let recording = file.decls.iter().find_map(|decl| match decl {
+        corvid_ast::Decl::Traces(traces) => traces.recording.clone(),
+        _ => None,
+    });
+    let Some(recording) = recording else { return Ok(None) };
+    let (Some(location), Some((count, unit, _))) = (&recording.location, &recording.keep) else {
+        return Err("the `traces:` block has no `location:` or `keep:`".into());
+    };
+    let (location, keep) = (location.clone(), Duration::from_secs(corvid_types::traces::keep_seconds(count, unit)?));
+    Ok(Some(Declared { location, keep, recording }))
+}
+
+/// Delete the traces past `keep:` from the folder `source` declares, now
+/// and then every hour for as long as the server runs: the folder `traces`
+/// records in, or, when requests are recorded elsewhere or nowhere, one
+/// that is there from before. A plain thread rather than an async task:
+/// the server calls this before its async runtime starts, and a sweep is
+/// blocking file work anyway.
+pub(super) fn sweep_while_serving(traces: Option<&RequestTraces>, source: &str) -> Result<(), String> {
+    let directory = match traces.and_then(RequestTraces::directory) {
+        Some(directory) => directory,
+        None => {
+            let Some(declared) = declared_in(source)? else { return Ok(()) };
+            let Some(directory) = TraceDirectory::already_there(&declared.location, declared.keep)? else { return Ok(()) };
+            Arc::new(directory)
         }
-        let removed = self.sweep();
-        if removed > 0 {
-            eprintln!("corvid serve: removed {removed} trace file(s) older than the declared `keep:`");
-        }
-        std::thread::Builder::new()
-            .name("corvid-trace-sweeper".into())
-            .spawn(move || loop {
-                std::thread::sleep(Duration::from_secs(60 * 60));
-                self.sweep();
-            })
-            .expect("the trace sweeper thread starts");
+    };
+    let removed = directory.sweep();
+    if removed > 0 {
+        eprintln!("corvid serve: removed {removed} trace file(s) older than the declared `keep:`");
     }
+    std::thread::Builder::new()
+        .name("corvid-trace-sweeper".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(60 * 60));
+            directory.sweep();
+        })
+        .map_err(|error| format!("the thread that deletes old traces could not start: {error}"))?;
+    Ok(())
 }
