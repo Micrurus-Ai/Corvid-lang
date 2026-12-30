@@ -3088,7 +3088,12 @@ async fn dispatch_stdlib_db_tool(
                     ))
                 }
             };
-            let params = extract_db_params(arg_values.get(2), callee_name, span)?;
+            // A parameter the database cannot take is the call's `Err`, as
+            // a statement it refuses is.
+            let params = match DbValue::from_params(&db_params_as_json(arg_values.get(2), callee_name, span)?) {
+                Ok(params) => params,
+                Err(e) => return Ok(Value::ResultErr(BoxedValue::new(Value::String(std::sync::Arc::from(e.to_string()))))),
+            };
             // Slice 47h: SQL/binding failures are Err VALUES. The
             // declared return is Result<T, String>; decode the ok
             // payload against T (the Result wrapper is typed-Value
@@ -3129,9 +3134,9 @@ async fn dispatch_stdlib_db_tool(
     }
 }
 
-/// Phase 33S3b — convert a `List<DbParam>` Corvid value into the
-/// typed `Vec<DbValue>` the runtime's `DbHandleRegistry::query` /
-/// `execute` expects. Each `DbParam` carries a `value_kind`
+/// A `List<DbParam>` Corvid value as the JSON
+/// [`DbValue::from_params`], the runtime's one rule, binds from; native
+/// code hands it the same. Each `DbParam` carries a `value_kind`
 /// discriminator naming which value field is valid; the typed
 /// `db_param_int` / `db_param_text` / `db_param_float` /
 /// `db_param_bool` / `db_param_null` constructors in `std/db.cor`
@@ -3145,11 +3150,11 @@ async fn dispatch_stdlib_db_tool(
 /// SQL string. The 33S3b plumbing test
 /// `db_param_text_with_sql_metacharacters_is_bound_as_data`
 /// pins this property.
-fn extract_db_params(
+fn db_params_as_json(
     arg: Option<&Value>,
     callee_name: &str,
     span: Span,
-) -> Result<Vec<DbValue>, InterpError> {
+) -> Result<Vec<serde_json::Value>, InterpError> {
     let Some(Value::List(items)) = arg else {
         return Err(InterpError::new(
             InterpErrorKind::Other(format!(
@@ -3168,8 +3173,7 @@ fn extract_db_params(
                 span,
             ));
         }
-        // The runtime's one rule, which native code calls too.
-        out.push(DbValue::from_param(&value_to_json(&item)));
+        out.push(value_to_json(&item));
     }
     Ok(out)
 }
