@@ -509,21 +509,36 @@ pub enum DbValue {
 }
 
 impl DbValue {
-    /// The value a `std:db` `DbParam` binds, from the parameter written as
-    /// JSON: its `value_kind` names which of `int_value`, `float_value`,
-    /// `string_value` or `bool_value` carries the value. Both engines
-    /// bind parameters through this one rule, so text that looks like SQL
-    /// is always bound as data. A kind it does not know binds `NULL`, as
-    /// it always has.
-    pub fn from_param(param: &serde_json::Value) -> DbValue {
-        let field = |name: &str| param.get(name);
-        match param.get("value_kind").and_then(serde_json::Value::as_str).unwrap_or("Null") {
-            "Int" => field("int_value").and_then(serde_json::Value::as_i64).map_or(DbValue::Null, DbValue::Integer),
-            "Float" => field("float_value").and_then(serde_json::Value::as_f64).map_or(DbValue::Null, DbValue::Float),
-            "String" => field("string_value").and_then(serde_json::Value::as_str).map_or(DbValue::Null, |text| DbValue::Text(text.to_string())),
-            "Bool" => field("bool_value").and_then(serde_json::Value::as_bool).map_or(DbValue::Null, DbValue::Bool),
-            _ => DbValue::Null,
-        }
+    /// The values a `std:db` call binds, from its `List<DbParam>` written
+    /// as JSON. Each parameter's `value_kind` names which of `int_value`,
+    /// `float_value`, `string_value` or `bool_value` carries the value.
+    /// Both engines bind parameters through this one rule, so text that
+    /// looks like SQL is always bound as data, and a kind that is none of
+    /// the five is refused alike: bound as `NULL`, a misspelled kind would
+    /// store a missing value and say nothing.
+    pub fn from_params(params: &[serde_json::Value]) -> Result<Vec<DbValue>, RuntimeError> {
+        params.iter().enumerate().map(|(index, param)| Self::from_param(index + 1, param)).collect()
+    }
+
+    fn from_param(place: usize, param: &serde_json::Value) -> Result<DbValue, RuntimeError> {
+        use serde_json::Value;
+        let kind = param.get("value_kind").and_then(Value::as_str).unwrap_or_default();
+        let held = |field: &str| param.get(field).cloned().unwrap_or(Value::Null);
+        let bound = match kind {
+            "Int" => held("int_value").as_i64().map(DbValue::Integer),
+            "Float" => held("float_value").as_f64().map(DbValue::Float),
+            "String" => held("string_value").as_str().map(|text| DbValue::Text(text.to_string())),
+            "Bool" => held("bool_value").as_bool().map(DbValue::Bool),
+            "Null" => Some(DbValue::Null),
+            other => {
+                return Err(RuntimeError::Other(format!(
+                    "std.db: parameter {place} has the kind `{other}`, which is not one a database takes: \
+                     `Int`, `Float`, `String`, `Bool` or `Null`. `db_param_int(...)`, `db_param_text(...)` \
+                     and the others like them set it for you"
+                )))
+            }
+        };
+        bound.ok_or_else(|| RuntimeError::Other(format!("std.db: parameter {place} is a `{kind}` and holds none")))
     }
 
     pub fn kind(&self) -> &'static str {
@@ -876,8 +891,8 @@ fn redacted_postgres_error(err: postgres::Error) -> RuntimeError {
 mod tests {
     use super::*;
 
-    /// A `DbParam` binds the field its kind names, on both engines; a kind
-    /// it does not know binds `NULL`, as it always has (readiness 384).
+    /// A `DbParam` binds the field its kind names, on both engines, and a
+    /// kind that is none of the five is refused by name and place.
     #[test]
     fn a_db_param_binds_the_field_its_kind_names() {
         let param = |kind: &str| {
@@ -886,13 +901,19 @@ mod tests {
                 "int_value": 7, "float_value": 2.5, "string_value": "'; drop table t; --", "bool_value": true,
             })
         };
-        assert_eq!(DbValue::from_param(&param("Int")), DbValue::Integer(7));
-        assert_eq!(DbValue::from_param(&param("Float")), DbValue::Float(2.5));
-        assert_eq!(DbValue::from_param(&param("String")), DbValue::Text("'; drop table t; --".to_string()));
-        assert_eq!(DbValue::from_param(&param("Bool")), DbValue::Bool(true));
-        assert_eq!(DbValue::from_param(&param("Null")), DbValue::Null);
-        assert_eq!(DbValue::from_param(&param("Text")), DbValue::Null);
-        assert_eq!(DbValue::from_param(&serde_json::json!({})), DbValue::Null);
+        let bound = DbValue::from_params(&["Int", "Float", "String", "Bool", "Null"].map(param)).expect("the five kinds bind");
+        assert_eq!(
+            bound,
+            [DbValue::Integer(7), DbValue::Float(2.5), DbValue::Text("'; drop table t; --".to_string()), DbValue::Bool(true), DbValue::Null]
+        );
+
+        for kind in ["Text", "string", "Integer", ""] {
+            let why = DbValue::from_params(&[param("Int"), param(kind)]).expect_err("a kind that is none of the five").to_string();
+            assert!(why.contains(&format!("parameter 2 has the kind `{kind}`")) && why.contains("`String`"), "{why}");
+        }
+        // A number JSON cannot hold is written as null.
+        let not_a_number = serde_json::json!({ "value_kind": "Float", "float_value": null });
+        assert!(DbValue::from_params(&[not_a_number]).unwrap_err().to_string().contains("parameter 1 is a `Float` and holds none"));
     }
 
     #[test]

@@ -49,6 +49,6 @@ database `library`: table `Book` has no column `category` yet; run `corvid migra
 
 With the start check, a program meets this only when its table is changed while it runs.
 
-## Not yet
+## A built program and a library
 
-A library built with `--target=cdylib` makes no check when it is loaded: a call that reaches a missing table returns `RuntimeError` to its host, with the same words and the migrate commands. A program built with `corvid build` makes it before its entry agent runs, in the same words under its own name, as a built server and a built job runner do.
+A library built with `--target=cdylib` makes it at its first call, and refuses each call until its tables are migrated. A program built with `corvid build` makes it before its entry agent runs, in the same words under its own name, as a built server and a built job runner do.

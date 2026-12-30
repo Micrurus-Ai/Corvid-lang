@@ -60,7 +60,9 @@ jobs:
             exit 0
           fi
           decide_suffix='documentation alone, or code'
-          for path in $(grep -l 'uses: ./.github/workflows/changed-code.yml' .github/workflows/*.yml); do
+          # A line that starts with `uses:` calls it; this file's own search
+          # for that text does not.
+          for path in $(grep -lE '^[[:space:]]*uses: \./\.github/workflows/changed-code\.yml' .github/workflows/*.yml); do
             workflow=$(basename "$path")
             run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" --commit "$HEAD_SHA" --event pull_request --limit 1 --json databaseId --jq '.[0].databaseId // empty')
             if [ -z "$run" ]; then
@@ -75,9 +77,21 @@ jobs:
               [ "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status --jq .status)" = "completed" ] && break
               sleep 10
             done
-            if [ -n "$decide" ] && gh run view --repo "$GITHUB_REPOSITORY" --job "$decide" --log | grep -q 'labels now:.*\bfull-ci\b'; then
-              echo "$workflow: run $run already decided with full-ci; left alone"
-              continue
+            # The finished job's own log, which can be read while the rest
+            # of its run goes on (`gh run view --log` waits for the whole
+            # run). It is fetched with curl: a log holds terminal escape
+            # codes, which `gh api` refuses to print without a flag older
+            # releases of gh lack. A decision that cannot be read stops
+            # this job, naming the run, and stops nothing else.
+            if [ -n "$decide" ]; then
+              if ! log=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$decide/logs"); then
+                echo "::error title=full-ci::$workflow: the decision of run $run (job $decide) could not be read; re-run that workflow by hand to run the full suite"
+                exit 1
+              fi
+              if printf '%s\n' "$log" | grep -qE '[0-9]Z labels now:.*\bfull-ci\b'; then
+                echo "$workflow: run $run already decided with full-ci; left alone"
+                continue
+              fi
             fi
             echo "$workflow: run $run decided without full-ci; running it again"
             if [ "$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status --jq .status)" != "completed" ]; then

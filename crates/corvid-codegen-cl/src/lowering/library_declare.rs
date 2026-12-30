@@ -30,6 +30,9 @@ pub(super) fn define_library_declarations(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     func_id: FuncId,
+    // The tables the library checks at its first call, and what its
+    // migrations must hold (`corvid_library_start_tables`).
+    start_tables: Option<&str>,
 ) -> Result<(), CodegenError> {
     let mut ctx = Context::new();
     ctx.func = Function::with_name_signature(
@@ -63,6 +66,13 @@ pub(super) fn define_library_declarations(
             let text = super::prompt::emit_string_const(&mut builder, module, runtime, tables, span)?;
             let register = module.declare_func_in_func(runtime.register_tables, builder.func);
             builder.ins().call(register, &[text]);
+        }
+        // The tables it checks at its first call, as a built program's
+        // `main` checks them before it starts.
+        if let Some(tables) = start_tables {
+            let text = super::prompt::emit_string_const(&mut builder, module, runtime, tables, span)?;
+            let keep = module.declare_func_in_func(runtime.library_start_tables, builder.func);
+            builder.ins().call(keep, &[text]);
         }
         // The model files the library imports, opened beside it when it
         // starts (native local models NL-5).
