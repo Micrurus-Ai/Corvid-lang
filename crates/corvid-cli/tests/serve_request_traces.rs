@@ -285,8 +285,13 @@ fn a_streams_run_is_sent_to_the_collector_when_the_stream_ends() {
     let events = events.as_str().unwrap();
     assert!(status == 200 && events.contains("event: chunk") && events.contains("request_timeout"), "{events}");
     let (_, body) = received.recv_timeout(Duration::from_secs(30)).expect("the collector receives the run");
-    assert!(body.contains("/stalled") && body.contains("STATUS_CODE_ERROR"), "the run is sent as failed: {body}");
-    assert!(received.recv_timeout(Duration::from_millis(500)).is_err(), "a run is sent once");
+    assert!(body.contains("/stalled"), "{body}");
+    assert!(body.contains("this request did not finish within its 1-second limit"), "the run is sent with how it ended: {body}");
+    let mut after = Vec::new();
+    while let Ok((line, _)) = received.recv_timeout(Duration::from_millis(500)) {
+        after.push(line);
+    }
+    assert!(!after.iter().any(|line| line.starts_with("POST /v1/traces")), "a run is sent once: {after:?}");
 }
 
 /// A program that exports to a collector whose variable is not set does
