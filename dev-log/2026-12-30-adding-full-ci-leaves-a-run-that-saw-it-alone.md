@@ -9,14 +9,14 @@ The workflow from #1627 (`full-ci-label.yml`) restarts each run of a pull reques
 
 ## What changed
 
-- The decision is read from the finished job's own log (`gh api repos/<repo>/actions/jobs/<id>/logs`), which can be read while the run goes on. Only the line the job printed counts (`<time>Z labels now: …`), not the line of the script that prints it.
+- The decision is read from the finished job's own log (`repos/<repo>/actions/jobs/<id>/logs`), which can be read while the run goes on. It is fetched with `curl`. A log holds terminal escape codes, and the runner's `gh api` refuses to print them without `--allow-escape-sequences`, a flag older releases of `gh` lack. The first push of this change used `gh api`, and its own run stopped there, naming the run, without cancelling anything. Only the line the job printed counts (`<time>Z labels now: …`), not the line of the script that prints it.
 - A decision that cannot be read stops this job with an error naming the run, and stops nothing else. Before, an unread decision restarted the run.
 - Only a line that starts with `uses:` counts as calling `changed-code.yml`.
 
 ## Tested
 
 - The new search, run on the repository's workflows, finds the four callers (`app-deploy-smoke`, `ci`, `demo-verify`, `reproducible-build`) and not itself.
-- The new reading, run against real jobs: run 52746760921, still in progress, gives `labels now: full-ci`, and is left alone. Run 52742442432, from a pull request without the label, gives `labels now:` with nothing after it.
+- The new reading, with `curl`, run against real jobs: run 52746760921, still in progress, gives `labels now: full-ci`, and is left alone. Run 52742442432, from a pull request without the label, gives `labels now:` with nothing after it.
 
 ## Not tested
 

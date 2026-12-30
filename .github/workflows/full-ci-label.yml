@@ -79,10 +79,12 @@ jobs:
             done
             # The finished job's own log, which can be read while the rest
             # of its run goes on (`gh run view --log` waits for the whole
-            # run). A decision that cannot be read stops this job, naming
-            # the run, and stops nothing else.
+            # run). It is fetched with curl: a log holds terminal escape
+            # codes, which `gh api` refuses to print without a flag older
+            # releases of gh lack. A decision that cannot be read stops
+            # this job, naming the run, and stops nothing else.
             if [ -n "$decide" ]; then
-              if ! log=$(gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$decide/logs"); then
+              if ! log=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$decide/logs"); then
                 echo "::error title=full-ci::$workflow: the decision of run $run (job $decide) could not be read; re-run that workflow by hand to run the full suite"
                 exit 1
               fi
