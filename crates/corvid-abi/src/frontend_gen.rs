@@ -13,6 +13,7 @@
 
 use crate::app_contract::{ApplicationContract, ContractAction, ContractCallable};
 use crate::ts_client::{emit_ts_client, GeneratedFile};
+use crate::form_input::{form_input, FormInput};
 use crate::ts_names;
 
 /// Generate the React starter project files for a contract.
@@ -89,32 +90,28 @@ fn action_section(action: &ContractAction, contract: &ApplicationContract) -> St
         .input_type
         .as_ref()
         .and_then(|ty| contract.types.iter().find(|t| &t.name == ty));
-    let (fields, call) = match record {
-        Some(record) => {
-            let fields: Vec<String> = record.fields.iter().map(|f| format!("{{ name: {} }}", ts_names::quote(f.key()))).collect();
-            let value: Vec<String> = record
-                .fields
-                .iter()
-                .map(|f| format!("{}: {}", ts_names::property(f.key()), coerce_field(f.key(), &f.type_name)))
-                .collect();
-            (fields, format!("{{ {} }}", value.join(", ")))
+    let inputs: Option<Vec<(String, FormInput)>> = match record {
+        Some(record) => record.fields.iter().map(|f| Some((f.key().to_string(), form_input(f.key(), &f.type_name, f.label.as_deref(), contract)?))).collect(),
+        None => c.inputs.iter().map(|p| Some((p.name.clone(), form_input(&p.name, &p.type_name, None, contract)?))).collect(),
+    };
+    let Some(inputs) = inputs else {
+        return format!(
+            "      <section>\n        <h2>{name}</h2>\n        <p>This action takes a file, which the generated client cannot send to an action yet.</p>\n      </section>\n"
+        );
+    };
+    let fields: Vec<&str> = inputs.iter().map(|(_, input)| input.field.as_str()).collect();
+    let call = match record {
+        Some(_) => {
+            let value: Vec<String> = inputs.iter().map(|(key, input)| format!("{}: {}", ts_names::property(key), input.value)).collect();
+            format!("{{ {} }}", value.join(", "))
         }
-        None => (
-            c.inputs.iter().map(|p| format!("{{ name: \"{}\" }}", p.name)).collect(),
-            c.inputs.iter().map(|p| coerce_field(&p.name, &p.type_name)).collect::<Vec<_>>().join(", "),
-        ),
+        None => inputs.iter().map(|(_, input)| input.value.as_str()).collect::<Vec<_>>().join(", "),
     };
     format!(
         "      <section>\n        <h2>{name}</h2>\n        <{form} fields={{[{fields}]}} call={{(v) => api.{method}({call})}} />\n      </section>\n",
         fields = fields.join(", "),
         method = ts_names::action_method(contract, name),
     )
-}
-
-/// Map a form field (always a string) into the agent's parameter type.
-fn coerce_field(name: &str, ty: &str) -> String {
-    let value = ts_names::read_property("v", name);
-    if ty == "Int" || ty == "Float" { format!("Number({value})") } else { value }
 }
 
 /// `CORVID_VERSION` is this Corvid's own version, which a release publishes
@@ -325,7 +322,7 @@ public agent helper(x: Int) -> Int:
             "public type Signup:\n    @json(key: \"first-visit\")\n    visits: Int\n\naction client(new: Signup) -> Int requires anyone:\n    return new.visits\n",
         );
         let app = app_tsx(&contract);
-        assert!(app.contains(r#"fields={[{ name: "first-visit" }]} call={(v) => api.client_({ "first-visit": Number(v["first-visit"]) })}"#), "{app}");
+        assert!(app.contains(r#"fields={[{ name: "first-visit", type: "number", required: true }]} call={(v) => api.client_({ "first-visit": Number(v["first-visit"]) })}"#), "{app}");
     }
 
     #[test]
