@@ -460,7 +460,7 @@ def other(value):
         "date": "; return its text, such as value.isoformat()",
         "datetime": "; return its text, such as value.isoformat()",
     }
-    raise TypeError(f"the function returned a {kind}, which has no form in Corvid{hints.get(kind, '')}")
+    raise TypeError(f"the function returned a value of Python's type `{kind}`, which Corvid cannot read{hints.get(kind, '')}")
 
 def write(value):
     return json.dumps(value, allow_nan=False, default=other)

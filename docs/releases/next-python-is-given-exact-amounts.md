@@ -23,4 +23,4 @@ A function in `tools.py` still receives text.
 ## Fixed
 
 - **A Python function may return a `decimal.Decimal`.** It failed inside Python's own `json` module. Returning its text still works.
-- **An answer Corvid cannot read is told in one sentence,** such as "the function returned a set, which has no form in Corvid; return a list", where there were ten lines about Python's `json` module.
+- **An answer Corvid cannot read is told in one sentence,** such as "the function returned a value of Python's type `set`, which Corvid cannot read; return a list", where there were ten lines about Python's `json` module.

@@ -55,7 +55,7 @@ The runtime sends the plugin each call's arguments as JSON, and beside them the 
 
 The places come from walking the arguments with the function's declared parameter types. A built program knows those types from the same type plan `T.from_json` carries (`corvid_public_json::plan`), embedded in the call's spec. The interpreter makes the spec from the program with the same function. So there is one rule for both engines, and the native side needs nothing of its own beyond the spec it already embeds.
 
-For an answer, the plugin gives Python's `json.dumps` a `default` that writes a `decimal.Decimal` as its text. Anything else it cannot write gets one sentence in place of Python's traceback: "the function returned a `set`, which Corvid cannot read; return a list".
+For an answer, the plugin gives Python's `json.dumps` a `default` that writes a `decimal.Decimal` as its text. Anything else it cannot write gets one sentence in place of Python's traceback: "the function returned a value of Python's type `set`, which Corvid cannot read; return a list".
 
 The plugin's version goes up by one. `corvid` refuses a plugin of another version by name.
 

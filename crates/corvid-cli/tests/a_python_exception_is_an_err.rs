@@ -125,8 +125,8 @@ fn a_fault_in_the_program_still_stops_the_run() {
     for (shop, expected) in [
         (missing_function, "has no attribute 'note'"),
         (wrong_type, "expected Float"),
-        (not_json, "the function returned a object, which has no form in Corvid"),
-        (a_set, "the function returned a set, which has no form in Corvid; return a list"),
+        (not_json, "the function returned a value of Python's type `object`, which Corvid cannot read"),
+        (a_set, "the function returned a value of Python's type `set`, which Corvid cannot read; return a list"),
         (not_a_number, "the function returned the amount NaN, which is not a number"),
         (broken_file, "no_such_module_anywhere"),
         (stops, "SystemExit"),
