@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from serve_test_session import seed_session, set_role
 from verify_reading_list import serve
 
@@ -38,35 +38,36 @@ def explained(url, credentials):
     seen = {"events": []}
     try:
         yield seen
-    except (AssertionError, PlaywrightError):
+    except Exception:
         page, events = seen.get("page"), seen["events"]
         if page:
             print("Failed at:", round(time.monotonic() - seen["opened"], 2))
             markup = page.evaluate("document.querySelector('[data-corvid-activity]')?.outerHTML ?? 'no activity panel'")
             print("Panel markup:", markup[:4000])
-            print("Page events:", *events[-60:], sep="\n  ")
+            print("Page events:", *events[-120:], sep="\n  ")
             print("Server history:", json.dumps(request(url + "/__activity?limit=5", credentials)[1])[:3000], flush=True)
         raise
 
 
-def watch(page, seen):
-    """Keep what `page` logs, where it goes, and how each read of its activity ended."""
-    seen.update(page=page, opened=time.monotonic())
+def watch(page, seen, whose):
+    """Keep what a page logs, where it goes, and how each of its own reads ended."""
+    seen.setdefault("opened", time.monotonic())
+    seen.setdefault("page", page)
 
     def note(text):
-        seen["events"].append(f"{time.monotonic() - seen['opened']:.2f} {text}")
+        seen["events"].append(f"{time.monotonic() - seen['opened']:.2f} {whose}: {text}")
 
-    def of_activity(asked, how):
-        if "/__activity" in asked.url:
+    def of_read(asked, how):
+        if asked.resource_type == "fetch":
             note(f"{asked.method} {asked.url} {how}")
 
     page.on("console", lambda message: note(f"console {message.type}: {message.text}"))
     page.on("pageerror", lambda error: note(f"page error: {error}"))
     page.on("framenavigated", lambda frame: note(f"navigated: {frame.url}") if frame == page.main_frame else None)
-    page.on("request", lambda asked: of_activity(asked, "asked"))
-    page.on("response", lambda reply: of_activity(reply.request, f"answered {reply.status}"))
-    page.on("requestfinished", lambda asked: of_activity(asked, "read whole"))
-    page.on("requestfailed", lambda asked: of_activity(asked, f"failed: {asked.failure}"))
+    page.on("request", lambda asked: of_read(asked, "asked"))
+    page.on("response", lambda reply: of_read(reply.request, f"answered {reply.status}"))
+    page.on("requestfinished", lambda asked: of_read(asked, "read whole"))
+    page.on("requestfailed", lambda asked: of_read(asked, f"failed: {asked.failure}"))
 
 
 def trial(cli, browser, root, renamed):
@@ -172,9 +173,10 @@ def trial(cli, browser, root, renamed):
 
         with session(editor) as context, session(viewer) as observer, explained(url, editor) as seen:
             page = context.new_page()
-            watch(page, seen)
+            watch(page, seen, "editor")
             page.goto(url)
             remote = observer.new_page()
+            watch(remote, seen, "viewer")
             remote.goto(url)
             card = page.get_by_role("region", name=title, exact=True)
             remote_card = remote.get_by_role("region", name=title, exact=True)

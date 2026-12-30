@@ -11,6 +11,8 @@ No item was lost. A built server passes on its runner's output as it reads it, u
 
 The servers did not change.
 
+**Measured on Linux:** in one run of the whole file, the built server's raw answer held 59,999 whole names and the decoded one 60,000; in three later runs of the test alone, both held 60,000. All 13 tests of the file pass, and the media test that shares the reader.
+
 ## The project board's browser check says why it failed
 
-The same day the browser check of the project board failed once, on a step that waits for an assistant's request to appear in the activity panel. It printed only that the request was not there. The cause is not known: the check then passed every time it was repeated. One step already printed what the panel and the server held when it failed. Now every step does, with the time each read of the activity was asked for, answered and read whole, so the next failure tells a page that stopped reading from a server that did not answer.
+The same day the browser check of the project board failed once, on a step that waits for an assistant's request to appear in the activity panel. It printed only that the request was not there. The cause is not known. Repeated here on that morning's nightly build, the check passed 12 times of 12; on the pull request's own code it failed once in 12, at a nearby step, while builds were loading the machine. One step already printed what the panel and the server held when it failed. Now every step does, for both people's pages, with the time each of their reads was asked for, answered and read whole, so the next failure tells a page that stopped reading from a server that did not answer.
