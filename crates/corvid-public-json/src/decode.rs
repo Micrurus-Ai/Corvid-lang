@@ -1092,3 +1092,5 @@ pub(crate) fn json_kind(json: &J) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod schema_agrees;

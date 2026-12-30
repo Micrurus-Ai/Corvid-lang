@@ -631,6 +631,9 @@ pub fn is_refcounted_type_for(ty: &Type, question: NativeTypeQuestion) -> bool {
         // std:json and `db_query_rows` in a built program — the runtime's
         // reference-counted JSON value.
         | Type::JsonValue
+        // std:json's builder in a built program — the runtime's
+        // reference-counted builder object.
+        | Type::JsonBuilder
         | Type::Struct(_)
         | Type::ImportedStruct(_)
         | Type::List(_)
@@ -711,9 +714,9 @@ pub fn is_native_value_type_for(ty: &Type, question: NativeTypeQuestion) -> bool
         // std:json's reads and `db_query_rows` in a built program: a
         // JSON value object the runtime's codec makes and reads.
         Type::JsonValue => true,
-        // The JSON builder is a mutable object of its own, and still
-        // runs on the interpreter only (refused by name).
-        Type::JsonBuilder => false,
+        // std:json's builder in a built program: a builder object the
+        // runtime's builder calls make, change and read.
+        Type::JsonBuilder => true,
         // Native dispatch N4 — rewritten as a record before lowering,
         // native wherever its body is.
         Type::Response(_) => false,

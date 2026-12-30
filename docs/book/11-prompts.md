@@ -179,6 +179,17 @@ documents exactly which sampling produced the recorded response.
 Ranges are compile-checked: temperature 0..=2, top_p 0..=1,
 max_tokens a positive integer.
 
+A call's `max_tokens` is also what `@budget` counts for its answer, by
+the same rule: the prompt's own when it sets one, even where the
+model's is smaller, else the limit of the model the call goes to. So a
+model that declares `max_tokens` bounds the answers of every prompt
+routed to it, and no prompt has to repeat it. A prompt that can go to
+one of several models is counted at the dearest of them, each at its
+own limit and price. If one of them declares no limit and neither does
+the prompt, the bound is unknown and warning `W0252` names that model.
+A prompt with no routing clause runs on the deployment's default model,
+and its request carries only a limit the prompt sets.
+
 ## Model routing
 
 Routing is declarative — the policy reads in one line, and every

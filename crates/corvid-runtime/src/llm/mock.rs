@@ -233,8 +233,9 @@ pub struct EnvVarMockAdapter {
 
 impl EnvVarMockAdapter {
     /// Write `req` to the requests file, when a test asked for one: the
-    /// prompt, the model, the text, and where the provider was asked to
-    /// cache it.
+    /// prompt, the model, the text, where the provider was asked to cache
+    /// it, and, only when the request carries one, the most tokens its
+    /// answer may take (`max_tokens`).
     fn log_request(&self, req: &LlmRequestRef<'_>) {
         use std::io::Write;
         let Some(path) = &self.requests_log else { return };
@@ -243,13 +244,16 @@ impl EnvVarMockAdapter {
             Some(crate::llm::CachePoint::AfterSystem) => serde_json::json!("after_system"),
             Some(crate::llm::CachePoint::AfterPrefix { bytes }) => serde_json::json!({ "after_prefix": bytes }),
         };
-        let line = serde_json::json!({
+        let mut line = serde_json::json!({
             "prompt": req.prompt,
             "model": req.model,
             "rendered": req.rendered,
             "messages": req.messages.iter().map(logged_message).collect::<Vec<_>>(),
             "cache_point": cache_point,
         });
+        if let Some(limit) = req.sampling.max_tokens {
+            line["max_tokens"] = serde_json::json!(limit);
+        }
         // One write per request: the members of an ensemble are asked at
         // once, and a line written in pieces would interleave with theirs.
         let mut whole = line.to_string();

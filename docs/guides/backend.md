@@ -193,7 +193,8 @@ it, following the schema published at `/openapi.json`:
 | --- | --- |
 | `Option<T>` field | the value, `null`, or the key left out |
 | `Result<T, E>` | `{"tag": "ok", "ok": …}` or `{"tag": "err", "err": …}`; `tag` is optional in a request |
-| sum type | `{"tag": "variant", "type": "Outcome", "variant": "Changed", "fields": [2, "Dune"]}`; only `variant` and `fields` are required in a request |
+| a choice whose options carry no data | in a request, the option's name, `"Planned"`; the object below is also read. A reply writes the object: `{"tag": "variant", "type": "Column", "variant": "Planned", "fields": []}` |
+| a choice with an option that carries data | `{"tag": "variant", "type": "Outcome", "variant": "Changed", "fields": [2, "Dune"]}`; only `variant` and `fields` are required in a request |
 | `Grounded<T>` | `{"value": …, "sources": [...]}` in a reply; it cannot be sent in a request |
 
 A request body is checked against its declared type before the

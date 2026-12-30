@@ -327,7 +327,7 @@ pub(crate) fn embedded_start() -> Result<(), String> {
     if !BRIDGE.load(Ordering::Acquire).is_null() {
         return Ok(());
     }
-    install_library_declarations();
+    install_library_declarations()?;
     let corvid = build_embedded_corvid_runtime()?;
     let ptr = Box::into_raw(Box::new(BridgeState {
         tokio: build_tokio_runtime(),
@@ -359,17 +359,48 @@ pub(crate) fn embedded_start() -> Result<(), String> {
 /// models' prices, its `traces:` block) through its exported
 /// `corvid_library_declare`, before the runtime is built from them. A call
 /// through `corvid_call_agent` starts the runtime before any exported
-/// wrapper runs, so without this the runtime ignored them (LF-2b). A
-/// program with no such symbol has nothing to install.
-fn install_library_declarations() {
+/// wrapper runs, so without this the runtime ignored them (LF-2b).
+///
+/// Every library the compiler builds exports it, and a built program has
+/// started its runtime before anything reaches here, so a library without
+/// it is refused by name: run on, it would answer without its declared
+/// prices, `traces:`, calc rules, tables, model files and Python calls, as a
+/// Windows library built before 0.2.7 did. When an exported wrapper has
+/// run the function already ([`corvid_library_declared`]), as it does in
+/// a host that links the library statically, nothing is looked up.
+fn install_library_declarations() -> Result<(), String> {
+    if LIBRARY_DECLARED.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let symbol = corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL;
     // SAFETY: the symbol is looked up in the library this code runs in.
-    let Ok(address) = (unsafe { crate::catalog_c_api::resolve_current_library_symbol("corvid_library_declare") }) else {
-        return;
-    };
+    let found = unsafe { crate::catalog_c_api::resolve_current_library_symbol(symbol) }.ok();
+    let declare = declarations_or_refusal(found)?;
     // SAFETY: the compiler emits `corvid_library_declare` as a function
     // that takes and returns nothing.
-    let declare: extern "C" fn() = unsafe { std::mem::transmute(address) };
+    let declare: extern "C" fn() = unsafe { std::mem::transmute(declare) };
     declare();
+    Ok(())
+}
+
+/// Set by [`corvid_library_declared`].
+static LIBRARY_DECLARED: AtomicBool = AtomicBool::new(false);
+
+/// Called last by a library's `corvid_library_declare`: its declarations
+/// are installed, so the runtime need not look the function up.
+#[no_mangle]
+pub extern "C" fn corvid_library_declared() {
+    LIBRARY_DECLARED.store(true, Ordering::Release);
+}
+
+/// The library's declaring function, or the refusal that names it missing.
+fn declarations_or_refusal(found: Option<*const std::ffi::c_void>) -> Result<*const std::ffi::c_void, String> {
+    found.ok_or_else(|| {
+        format!(
+            "this library does not export `{}`, the function that installs its declarations, so it would run without its model prices, `traces:`, calc rules, tables and Python calls. Build it again with this release of corvid.",
+            corvid_abi::CORVID_LIBRARY_DECLARE_SYMBOL
+        )
+    })
 }
 
 /// Set when this process answers a question its server asks of it (a
@@ -496,6 +527,16 @@ pub fn runtime() -> Arc<Runtime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_library_without_its_declaring_function_is_refused_by_name() {
+        let refusal = declarations_or_refusal(None).expect_err("a missing function is refused");
+        assert!(refusal.contains("`corvid_library_declare`"), "{refusal}");
+        assert!(refusal.contains("model prices, `traces:`, calc rules, tables and Python calls"), "{refusal}");
+        assert!(refusal.contains("Build it again with this release of corvid."), "{refusal}");
+        let found = 1usize as *const std::ffi::c_void;
+        assert_eq!(declarations_or_refusal(Some(found)), Ok(found));
+    }
 
     #[test]
     fn a_bound_runtime_is_read_without_a_lock_and_outlives_its_replacement() {

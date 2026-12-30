@@ -1,4 +1,4 @@
-// Approval queue (slice 51p). Renders the pending `approval_required`
+// Approval queue. Renders the pending `approval_required`
 // events from a stream's event log with approve/deny buttons.
 
 import { type ReactNode } from "react";

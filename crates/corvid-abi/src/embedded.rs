@@ -6,6 +6,16 @@ use std::path::Path;
 
 pub const CORVID_ABI_SECTION_MAGIC: u32 = 0x434F5256;
 pub const CORVID_ABI_DESCRIPTOR_SYMBOL: &str = "CORVID_ABI_DESCRIPTOR";
+/// The function every Corvid library exports to install its declarations
+/// (its models' prices, `traces:`, calc rules, tables, model files and Python
+/// calls) before its runtime starts. The compiler emits it and the runtime
+/// looks it up, both by this one name.
+pub const CORVID_LIBRARY_DECLARE_SYMBOL: &str = "corvid_library_declare";
+/// The runtime function a library's `corvid_library_declare` calls last,
+/// so the runtime knows the declarations are in without looking the
+/// function up by name: a host that links the library statically calls
+/// its wrappers, which declare first, and has no export table to look in.
+pub const CORVID_LIBRARY_DECLARED_SYMBOL: &str = "corvid_library_declared";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct EmbeddedDescriptorSection {

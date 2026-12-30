@@ -1994,10 +1994,6 @@ agent load(id: String) -> String:
                 "import \"std:cache\" use cache_get\n\nagent main() -> String:\n    return match cache_get(\"notes\", \"today\"):\n        Ok(found) -> \"looked\"\n        Err(reason) -> reason\n",
                 "program calls `cache_get` from std:cache, which runs on the interpreter only - `corvid run` and `corvid serve` run it; a built program cannot call it yet",
             ),
-            (
-                "import \"std:json\" use json_object_new, json_object_finish\n\nagent main() -> String:\n    builder = json_object_new()\n    return json_object_finish(builder)\n",
-                "program calls `json_object_new` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds",
-            ),
         ];
         let mut wrong = Vec::new();
         for (source, expected) in cases {
@@ -2008,6 +2004,9 @@ agent load(id: String) -> String:
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+        // std:json's builder, refused by name until it ran natively, builds.
+        let builder = "import \"std:json\" use json_object_new, json_object_set_int, json_object_finish\n\nagent main() -> String:\n    builder = json_object_new()\n    json_object_set_int(builder, \"id\", 1)\n    return json_object_finish(builder)\n";
+        native_ability(&compile_to_ir(builder).expect("compile")).expect("the JSON builder builds");
     }
 
     /// Every standard function a build refuses is refused by its module's
@@ -2029,7 +2028,7 @@ agent load(id: String) -> String:
         // The modules a build refuses today; a module that becomes native
         // leaves this list on purpose.
         refused.dedup();
-        assert_eq!(refused, ["std:browser", "std:cache", "std:json", "std:rag"]);
+        assert_eq!(refused, ["std:browser", "std:cache", "std:rag"]);
     }
 
     /// A standard tool's refusal is placed at its call, in its agent.

@@ -185,3 +185,14 @@ async fn assign_ticket(
         "title": ticket["title"],
     })
 }
+
+/// A tool of the program's own that takes and answers untyped JSON
+/// (`JsonValue`): it answers the JSON it was given under `got`, with the
+/// note it was given, so a test can see the JSON each engine sent it.
+#[tool("file_order")]
+async fn file_order(
+    order: corvid_runtime::serde_json::Value,
+    note: String,
+) -> corvid_runtime::serde_json::Value {
+    corvid_runtime::serde_json::json!({ "got": order, "note": note })
+}

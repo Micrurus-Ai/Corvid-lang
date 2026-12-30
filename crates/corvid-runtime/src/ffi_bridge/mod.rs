@@ -142,6 +142,7 @@ pub use waiting::{before_model_call, before_tool_call, wait};
 mod secret_object;
 mod db_handle_object;
 mod json_value_object;
+mod json_builder_object;
 pub mod tensor_object;
 pub mod model_exports;
 mod media_exports;
@@ -155,6 +156,7 @@ mod bytes;
 // helper is reachable from regression tests.
 mod currency;
 pub mod db_exports;
+pub mod json_builder_exports;
 mod decimal;
 mod http_exports;
 mod io_exports;
@@ -190,7 +192,7 @@ pub(crate) use state::bridge;
 pub use state::{
     corvid_bench_approval_wait_ns, corvid_bench_json_bridge_ns, corvid_bench_mock_dispatch_ns,
     corvid_bench_prompt_wait_ns, corvid_bench_tool_wait_ns, corvid_bench_trace_overhead_ns,
-    corvid_runtime_embed_init_default, corvid_runtime_init,
+    corvid_library_declared, corvid_runtime_embed_init_default, corvid_runtime_init,
     corvid_runtime_probe, corvid_runtime_shutdown, runtime,
 };
 pub(crate) use state::embedded_start;

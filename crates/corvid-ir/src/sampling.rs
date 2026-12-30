@@ -21,7 +21,9 @@ impl IrPrompt {
         IrSampling {
             temperature: self.temperature.or_else(|| model.and_then(|m| m.temperature)),
             top_p: self.top_p.or_else(|| model.and_then(|m| m.top_p)),
-            max_tokens: self.max_tokens.or_else(|| model.and_then(|m| m.max_tokens)),
+            // Which limit a call carries is one rule, which the compile-time
+            // `@budget` bound reads too.
+            max_tokens: corvid_ast::call_token_limit(self.max_tokens, model.and_then(|m| m.max_tokens)),
         }
     }
 }

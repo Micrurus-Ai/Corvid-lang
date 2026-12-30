@@ -197,14 +197,6 @@ impl std::fmt::Display for NotNativeReason {
                 f,
                 "connectors run in `mock` mode, whose payloads are Corvid expressions the interpreter evaluates"
             ),
-            Self::StandardToolNotNative { name, module: "json" } if name.starts_with("json_object_") => write!(
-                f,
-                "program calls `{name}` from std:json, whose JSON builder runs on the interpreter only - a record's `to_json()` writes the same JSON and builds natively. A module an earlier `corvid add mcp` wrote builds its arguments this way: `corvid mcp regen <server>` rewrites it so it builds"
-            ),
-            Self::StandardToolNotNative { name, module: "json" } => write!(
-                f,
-                "program calls `{name}` from std:json, whose JSON values run on the interpreter only - `T.from_json(text)` reads JSON into a declared type and builds natively"
-            ),
             Self::StandardToolNotNative { name, module } => {
                 // What a built program can do instead, where there is a
                 // native way to the same end.
@@ -384,7 +376,7 @@ fn user_tool_is_native(tool_id: corvid_resolve::DefId, context: ScanContext<'_>)
         if let Type::Grounded(inner) = &tool.return_ty {
             plain.return_ty = (**inner).clone();
         }
-        corvid_codegen_cl::native_runtime_call_types(&plain, context.types)
+        corvid_codegen_cl::native_declared_call_types(&plain, context.types)
     })
 }
 
@@ -650,7 +642,7 @@ fn connector_native_problem(tool_id: corvid_resolve::DefId, context: ScanContext
         || op.body.as_ref().is_some_and(|b| b.encoding == corvid_ast::BodyEncoding::Multipart)
     {
         Some("sends a file or multipart body")
-    } else if !corvid_codegen_cl::native_runtime_call_types(tool, context.types) {
+    } else if !corvid_codegen_cl::native_declared_call_types(tool, context.types) {
         Some("sends or reads a type with no native JSON form")
     } else {
         None
@@ -1389,13 +1381,13 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
                     };
                     // A stream of text is read piece by piece, as text.
                     let reply = corvid_codegen_cl::native_stream_item(&expr.ty).cloned().unwrap_or_else(|| shown(&expr.ty));
-                    let refused = (!corvid_codegen_cl::native_public_json_type(&reply, context.types)).then_some(reply).or_else(|| {
+                    let refused = (!corvid_codegen_cl::native_prompt_reply_type(&reply, context.types)).then_some(reply).or_else(|| {
                         // A function is given to the model as a definition,
                         // not as data; the rule above decided it.
                         args.iter()
                             .filter(|arg| !matches!(arg.ty, Type::Function { .. }))
                             .map(|arg| shown(&arg.ty))
-                            .find(|ty| !corvid_codegen_cl::native_json_encodable_type(ty, context.types))
+                            .find(|ty| !corvid_codegen_cl::native_prompt_argument_type(ty, context.types))
                     });
                     if let Some(ty) = refused {
                         return Err(NotNativeReason::PromptTypeNotNative {
@@ -2512,6 +2504,7 @@ agent main() -> String:
 "#).expect("valid prompt program");
         assert_eq!(native_ability(&ir), Ok(()));
 
+        // A `JsonValue` crosses as the JSON itself, as on the interpreter.
         let ir = crate::compile_to_ir(r#"
 prompt read(n: Int) -> JsonValue:
     "Read {n}"
@@ -2520,9 +2513,21 @@ agent main() -> Int:
     raw = read(1)
     return 1
 "#).expect("valid prompt program");
+        assert_eq!(native_ability(&ir), Ok(()));
+
+        // A JSON builder has no JSON form, on either engine.
+        let ir = crate::compile_to_ir(r#"
+import "std:json" use json_object_new
+
+prompt read(body: JsonBuilder) -> String:
+    "Read {body}"
+
+agent main() -> String:
+    return read(json_object_new())
+"#).expect("valid prompt program");
         assert_eq!(
             native_ability(&ir),
-            Err(NotNativeReason::PromptTypeNotNative { name: "read".into(), type_name: "JsonValue".into() })
+            Err(NotNativeReason::PromptTypeNotNative { name: "read".into(), type_name: "JsonBuilder".into() })
         );
     }
 

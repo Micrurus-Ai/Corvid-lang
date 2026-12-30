@@ -54,7 +54,7 @@ pub(in crate::lowering) fn recorded_values_payload(
             Type::Grounded(inner) | Type::Tainted(inner) | Type::Uncertain(inner) => inner.as_ref(),
             other => other,
         };
-        if !crate::lowering::public_json::native_form_with_secrets(shown, &types) {
+        if !crate::lowering::public_json::native_recorded_value_type(shown, &types) {
             return Err(CodegenError::not_supported(
                 format!("recording a `{}` value, which has no native JSON form; use the interpreter tier", shown.display_name()),
                 span,

@@ -10,9 +10,22 @@ use std::process::{Child, Command, Stdio};
 
 const PROGRAM: &str = r#"traces: none
 
+choice Size:
+    Small
+    Large
+
+choice Wrap:
+    Plain
+    Gift(note: String)
+
 type Order:
     item: String
     count: Int
+    size: Size
+    wrap: Wrap
+
+action resize(to: Size) -> Size requires anyone:
+    return to
 
 server shop:
     route GET "/orders/{id: Int}" -> json Int:
@@ -67,5 +80,11 @@ fn both_servers_serve_the_same_openapi_document() {
     assert!(from_serve.1.starts_with("application/json"), "{}", from_serve.1);
     assert_eq!(from_serve.2["openapi"].as_str().map(|v| v.starts_with("3.1")), Some(true), "{:#}", from_serve.2);
     assert!(from_serve.2["paths"]["/orders"]["post"].is_object(), "{:#}", from_serve.2);
+    // A choice a request may send by its option's name is described so
+    // by both: the request's description, and the answer's beside it.
+    let schemas = &from_serve.2["components"]["schemas"];
+    assert_eq!(schemas["Size.request"]["oneOf"][0], serde_json::json!({"type": "string", "enum": ["Small", "Large"]}), "{schemas:#}");
+    assert!(schemas["Size"]["oneOf"][0]["properties"]["variant"].is_object(), "{schemas:#}");
+    assert!(schemas["Order.request"].is_object() && schemas["Wrap.request"].is_null(), "{schemas:#}");
     assert_eq!(from_built, from_serve, "the built server describes the program as corvid serve does");
 }

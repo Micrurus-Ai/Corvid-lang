@@ -70,7 +70,7 @@ venv/
 
 # TypeScript SDK local typecheck deps
 sdk/**/node_modules/
-sdk/typescript/client/dist/
+sdk/typescript/*/dist/
 /extensions/vscode-corvid/node_modules/
 /web/.wrangler/
 

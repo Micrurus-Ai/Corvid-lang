@@ -1238,7 +1238,7 @@ impl CallableCosts<'_> {
                 reaches_batch
             }
             Some(Err(prompt)) => {
-                let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry);
+                let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry, self.file, self.imports);
                 plans.insert(name.to_string(), corvid_types::effects::CostPlan::of(&estimate));
                 prompt.stream.batch.is_some()
             }
@@ -2412,7 +2412,7 @@ action search(query: String where len_between(1, 200), limit: Int where between(
         );
         let json = serde_json::to_value(&action.callable.inputs[1]).expect("json");
         assert_eq!(json, serde_json::json!({"name": "limit", "type": "Int", "minimum": 1, "maximum": 50}));
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         assert_eq!(schema["properties"]["limit"]["maximum"], 50);
         assert_eq!(schema["properties"]["query"]["minLength"], 1);
     }
@@ -2451,7 +2451,7 @@ action pay(amount: Decimal where between(0.30, 999.99), copies: Int where betwee
         assert_eq!(tip.bounds, ContractBounds { decimal_minimum: Some("0".into()), decimal_maximum: Some("50".into()), ..ContractBounds::default() });
 
         let action = contract.actions.iter().find(|a| a.callable.name == "pay").expect("action");
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         let amount = &schema["properties"]["amount"];
         assert_eq!(amount["type"], "string");
         assert_eq!(amount["x-corvid-minimum"], "0.30");
@@ -2497,7 +2497,7 @@ action pay(amount: Decimal where at_most_places(2) and between(0.30, 999.99), we
         assert_eq!(ContractBounds::default().decimal_rule(), None);
 
         let action = contract.actions.iter().find(|a| a.callable.name == "pay").expect("action");
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         let amount = &schema["properties"]["amount"];
         assert_eq!(amount["type"], "string");
         assert_eq!(amount["pattern"], "^[+\\-]?[0-9]+(\\.[0-9]{1,2})?$");
@@ -2541,7 +2541,7 @@ action order(quantity: Int where between(1, 99) else \"Order between 1 and 99\",
         assert_eq!(order.fields[2].bounds.rule_message, None);
 
         let action = contract.actions.iter().find(|a| a.callable.name == "order").expect("action");
-        let schema = crate::openapi::action_input_schema(action);
+        let schema = crate::openapi::action_input_schema(action, &crate::openapi::request_forms(&contract.types));
         let quantity = &schema["properties"]["quantity"];
         assert_eq!((&quantity["minimum"], &quantity["maximum"], &quantity["description"]), (&serde_json::json!(1), &serde_json::json!(99), &serde_json::json!("Order between 1 and 99")));
         let total = &schema["properties"]["total"];

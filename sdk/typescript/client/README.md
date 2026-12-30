@@ -35,7 +35,8 @@ Write the client again whenever your app's types change. TypeScript then names e
 ## Good to know
 
 - **Sign-in.** In a browser, the client sends the person's session cookie, and the CSRF token with each change.
-- **Refusals are thrown.** An action that answers `Err` throws a `CorvidError`. Its `body` holds the app's own answer.
+- **A returned `Err` is an answer.** An action that returns `Err` gives you `{ err }`, as in the example.
+- **Refusals are thrown.** When the app refuses a call, such as an input that breaks a rule, the client throws a `CorvidError`. Its `refused` lists each refused value, with a sentence to show beside its field.
 - **Versions.** Use the version that matches your `corvid`.
 
 [More about the client](https://github.com/Micrurus-Ai/Corvid-lang/tree/main/sdk/typescript#readme): routes, streams, approvals and pages of results.
