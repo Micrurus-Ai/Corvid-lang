@@ -10,7 +10,7 @@ use super::approval_endpoints::held_entry_point;
 use super::caller::authorize_stored_actor;
 use super::public_failure::{log_failure, public_failure};
 use super::reply::{approved_answer, reply_encoding};
-use super::{activity_log, begun_decision, granted_approval, held_requests, ServeState};
+use super::{activity_log, begun_decision, granted_approval, held_requests, time_limit, ServeState};
 
 /// This server, as the runtime's decisions need it: the held request runs
 /// in the interpreter, under the served runtime with only its approver
@@ -105,8 +105,14 @@ impl corvid_runtime::approval_decisions::DecisionServer for Serving<'_> {
             ))),
             None => bypass_runtime,
         };
+        // The time it waited for the reviewer does not count: its limit
+        // starts again from zero (`super::time_limit`).
+        let bypass_runtime = time_limit::limited(&bypass_runtime, time_limit::of_handler(&self.0.ir, &held.agent));
+        let (ir, agent, runtime) = (self.0.ir.clone(), held.agent.clone(), bypass_runtime.clone());
+        let run = async move { run_ir_answering_page(&ir, Some(&agent), args, &runtime).await };
+        let ended = time_limit::in_time("approved execution", &bypass_runtime, run).await.unwrap_or_else(|| Err(time_limit::late(&bypass_runtime)));
         let reply = reply_encoding(self.0, &held.agent);
-        match run_ir_answering_page(&self.0.ir, Some(&held.agent), args, &bypass_runtime).await {
+        match ended {
             Ok((value, page_status)) => Ran::Answered {
                 returned_error: super::reply::returned_an_error(&value),
                 encoded: reply.encode(&value, &reply.ty),

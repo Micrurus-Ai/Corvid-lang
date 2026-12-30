@@ -132,6 +132,16 @@ impl StreamValue {
         *self.0.on_end.lock().expect("stream end poisoned") = Some(end);
     }
 
+    /// End the stream with `error` from outside it, before it ended by
+    /// itself: the run it belongs to is recorded as ended with `error`.
+    pub fn end_with(&self, error: &InterpError) {
+        let end = self.0.on_end.lock().expect("stream end poisoned").take();
+        if let Some(end) = end {
+            // The run's own end is already a failure; one more adds nothing.
+            let _ = end(Some(error.as_recorded()));
+        }
+    }
+
     pub(crate) fn spawn_producer(&self, future: impl std::future::Future<Output = ()> + Send + 'static) {
         self.0.producer.set(RunProducers::spawn(future)).expect("one producer per stream");
     }
@@ -153,7 +163,7 @@ impl StreamValue {
         }
         let ended = match &item {
             None => Some(None),
-            Some(Err(error)) => Some(Some(error.to_string())),
+            Some(Err(error)) => Some(Some(error.as_recorded())),
             Some(Ok(_)) => None,
         };
         if let Some(error) = ended {

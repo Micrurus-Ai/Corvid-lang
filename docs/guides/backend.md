@@ -211,12 +211,19 @@ server shop:
 
 - The clock starts once the request is read and stops when its answer
   starts. A streamed answer is held to the limit for its first item, then
-  for each wait between items.
+  for each wait between items; one past it ends with
+  `event: failed` and the same code and sentence. Time the caller takes
+  to read does not count.
 - A request past its limit is answered `504` with
   `{"error": "request_timeout", "detail": "this request did not finish within its 30-second limit"}`,
   and its run is recorded as failed with that sentence. The program is
-  stopped between two steps: an open `atomic` block rolls back, and an
-  effect already sent stays sent.
+  stopped between two steps, even in a loop that calls nothing. An
+  `atomic` block still open at the limit rolls back. One whose commit has
+  already begun finishes it, and the program stops right after, so its
+  writes are kept. What was done stays done, and no `try` in the
+  program sees the stop. A call with an `Idempotency-Key`
+  keeps that answer for its retries. A browser is shown the sentence in a
+  page, and an assistant reads it as the tool's error.
 - A request waiting for a person's approval does not count that time: its
   clock starts again from zero when the person decides.
 - A route's first line, or one of an action's first lines, may write its
@@ -229,7 +236,10 @@ server shop:
 - A server that says nothing is warned about (W0704) and keeps what it
   did before: `corvid serve` sets no limit, and a built server ends a
   handler after `CORVID_HANDLER_TIMEOUT_MS`, 30 seconds unless set. That
-  becomes an error in a release on or after 2027-06-30.
+  becomes an error in a release on or after 2027-06-30. A built server
+  reads that setting only for a server that declares no limit, and not
+  after 2027-06-30; when it is set, the server warns by name as it
+  starts, and `corvid doctor` says the same.
   `corvid upgrade apply .` writes `timeout: 30s` into each such server.
 - The Application Contract gives each route's and action's limit as
   `timeout_secs`, and the OpenAPI description as

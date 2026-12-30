@@ -122,6 +122,7 @@ pub mod approval_call;
 pub mod approval_pages;
 pub mod data_dir;
 pub mod request_limit;
+pub mod request_stop;
 pub mod retired_settings;
 pub mod test_switches;
 /// The text of [`test_switches`], which `corvid build` writes into the

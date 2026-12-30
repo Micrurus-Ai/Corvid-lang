@@ -133,6 +133,10 @@ pub struct Runtime {
     /// caller watches it (live fan-out progress FP-1). Every branch's runtime
     /// is a clone, so nested groups report to the same run.
     run_progress: Option<Arc<crate::run_progress::RunProgress>>,
+    /// The declared time limit of the request this run answers, with its
+    /// clock, when it has one: every branch's runtime is a clone, so the
+    /// whole run is stopped by it.
+    request_stop: Option<Arc<crate::request_stop::RequestStop>>,
     /// The table rows a reversible action's run changed, so the change can
     /// be undone (agent activity AA-2).
     change_log: Option<Arc<crate::change_log::ChangeLog>>,
@@ -314,6 +318,19 @@ impl Runtime {
     /// The live progress this runtime's fan-out reports to, if watched.
     pub fn run_progress(&self) -> Option<&Arc<crate::run_progress::RunProgress>> {
         self.run_progress.as_ref()
+    }
+
+    /// A clone of this runtime whose run is held to `stop`, its request's
+    /// time limit.
+    pub fn with_request_stop(&self, stop: Arc<crate::request_stop::RequestStop>) -> Runtime {
+        let mut clone = self.clone();
+        clone.request_stop = Some(stop);
+        clone
+    }
+
+    /// The time limit this runtime's run is held to, if its request has one.
+    pub fn request_stop(&self) -> Option<&Arc<crate::request_stop::RequestStop>> {
+        self.request_stop.as_ref()
     }
 
     /// A clone of this runtime that records the table rows its run changes
