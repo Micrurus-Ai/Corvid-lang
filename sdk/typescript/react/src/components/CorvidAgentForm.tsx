@@ -1,4 +1,4 @@
-// Headless-ish prototype components (slice 51p).
+// Headless-ish prototype components.
 //
 // These are SCAFFOLDS — admin panels, internal tools, quick demos — not
 // a claim to polished product UI. They accept `className` so a design

@@ -1,4 +1,4 @@
-// Sign-in buttons (slice 51p). Renders one button per identity provider
+// Sign-in buttons. Renders one button per identity provider
 // and redirects to `/auth/{provider}/login` through the client. Feed it
 // the provider names from the contract's identity block.
 

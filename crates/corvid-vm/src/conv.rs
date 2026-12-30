@@ -177,17 +177,10 @@ fn to_json(v: &Value) -> serde_json::Value {
         // serde_json::Value is structurally necessary because the
         // returned `serde_json::Value` is owned by the caller.
         Value::JsonValue(value) => (**value).clone(),
-        // Phase 33R5b-a — `Value::JsonBuilder` is a process-
-        // internal mutation surface. Emit a snapshot of the
-        // current state for trace-debug visibility. There is no
-        // `json_to_value` round-trip for JsonBuilder (the type
-        // is constructed only by `json_object_new`).
-        Value::JsonBuilder(builder) => match builder.lock() {
-            Ok(map) => serde_json::Value::Object((*map).clone()),
-            Err(_) => serde_json::json!({
-                "tag": "json_builder_poisoned",
-            }),
-        },
+        // A builder is written as the fields it holds now, by the
+        // runtime's one rule, which native code writes too. It is never
+        // read back: only `json_object_new` makes one.
+        Value::JsonBuilder(builder) => corvid_runtime::json::builder_fields(builder),
         // A held file is never put in JSON whole; its size and digest are
         // what a trace may hold.
         Value::HeldUpload(held) => serde_json::json!({ "size": held.size(), "sha256": held.sha256_hex() }),
