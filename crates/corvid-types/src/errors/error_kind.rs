@@ -2175,7 +2175,7 @@ impl TypeErrorKind {
                 "check the declaration of `{struct_name}` for the correct field name (you wrote `{field}`)"
             )),
             Self::InvalidQualifiedApproval => Some("use `approve alias.member(args)` with the same import alias and function as the call".into()),
-            Self::NotCallable { got } if got.contains("`Refused`") => Some(
+            Self::NotCallable { got } if got == "Refused" => Some(
                 "only `check` makes a `Refused`: ask a field's rule with `Type.field.check(value)?`, where the field says your rule and your words, such as `code: String where is_code else \"Write a code such as JP-0007\"`".into(),
             ),
             Self::NotCallable { .. } => Some(
