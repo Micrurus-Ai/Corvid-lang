@@ -290,7 +290,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0748` | `TypeErrorKind::FunctionValueHasEffects` | A function value that does something outside itself (calls a tool, prompt or agent, asks a person, uses the database) where a function type, which promises it does not, is required: passed to an agent or `calc`, kept in a field, or returned. | Yes |
 | `E0749` | `TypeErrorKind::VariantStatusNotAllowed` | A case of an error type written with `@status(code)` naming a status a returned error cannot be answered with: one below `400`, above `599`, or `401` or `407`. | Yes |
 | `E0750` | `TypeErrorKind::RequestTimeoutInvalid` | A request's `timeout:` on a server, a route or an action is not from 1 to 3600 seconds. `owner` is "server `shop`", "route `GET /stock`" or "action `summarize`". | Yes |
-| `E0751` | `TypeErrorKind::ActionTimeLimitDiffersByServer` | An action with no `timeout:` of its own, in a program whose servers declare different ones: which applies would depend on the server a caller reached. | Yes |
+| `E0751` | `TypeErrorKind::ActionTimeLimitDiffersByServer` | An action with no `timeout:` of its own, in a program whose servers declare different ones: which applies would depend on the server a caller reached. `undeclared` names the servers that declare no `timeout:` at all, when some do and some do not. | Yes |
 
 ## E08xx: Connectors
 
