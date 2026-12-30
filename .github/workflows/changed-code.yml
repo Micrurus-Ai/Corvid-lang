@@ -41,9 +41,10 @@ name: changed code
 # merge queue when main has one, and on main.
 # Measured over 25 runs before 2026-12-19, a pull request's full run took
 # about 47 minutes and the queue ran it again, so each change waited about
-# 93. The label takes effect on the next push, and on a pull request
-# reopened. A label does not start a run of its own, so labelling a pull
-# request never cancels the run it has.
+# 93. The labels are read when the run decides, not from the event that
+# started it. Adding full-ci after a run decided runs it again
+# (full-ci-label.yml); any other label starts nothing, so it never cancels
+# the run a pull request has.
 #
 # Otherwise it can only ever answer "run everything" by mistake, never "skip":
 #   - a push to main, a manual run and any event that is not a pull
