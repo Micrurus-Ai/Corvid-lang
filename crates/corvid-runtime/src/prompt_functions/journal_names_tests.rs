@@ -131,3 +131,19 @@ async fn a_batch_turn_is_not_taken_for_an_earlier_releases_turn() {
     let (answer, _, _) = attempt(&queue, &job, two_turns(), names(&["hash"], None)).await;
     assert_eq!(answer.unwrap().value, json!("It is 5."));
 }
+
+/// A turn another model answered, when the call to the first failed, is
+/// saved with that model, so a resumed job charges it at that model's price.
+#[tokio::test]
+async fn a_saved_turn_keeps_the_model_that_answered_it() {
+    let (queue, job) = job();
+    let runtime = || Runtime::builder().build().with_durable_job(queue.clone(), job.clone());
+    let context = runtime().durable_job().cloned().expect("a durable job");
+    let mut journal = super::journal::ConversationJournal::open(&context, "turn".into(), None).unwrap();
+    let moved = LlmResponse { answered_by: Some("backup".into()), ..LlmResponse::new(json!("It is 5."), Default::default()) };
+    journal.commit(&moved, None).unwrap();
+    let context = runtime().durable_job().cloned().expect("a durable job");
+    let mut resumed = super::journal::ConversationJournal::open(&context, "turn".into(), None).unwrap();
+    let saved = resumed.response().unwrap().expect("the saved turn");
+    assert_eq!(saved.charged_model("primary"), "backup");
+}

@@ -58,11 +58,22 @@ impl Answer {
 }
 
 /// What a grant route did that each server traces and reports: the host
-/// events, by name, and any write to the activity store that failed.
+/// events, by name, and each store failure. A failure's own words name
+/// tables and files, so they are for the server's log and never in the
+/// answer.
 #[derive(Default)]
 pub struct Done {
     pub traces: Vec<(&'static str, Value)>,
     pub store_failures: Vec<crate::errors::RuntimeError>,
+}
+
+/// What a person is told when their grants could not be read or changed.
+const GRANTS_STORE_FAILED: &str = "the store that keeps grants failed; the server log has the details";
+
+/// The answer to a request whose store failed: `detail` for the caller,
+/// and the error for the server's log.
+fn store_failed(detail: &str, error: crate::errors::RuntimeError) -> (Answer, Done) {
+    (Answer::refused(500, "store_failed", detail), Done { traces: Vec::new(), store_failures: vec![error] })
 }
 
 /// The host event a grant is traced under.
@@ -131,6 +142,9 @@ pub fn create(
         }
         actions.push(DelegatedAction { action: name.to_string(), mode });
     }
+    if let Some(problem) = crate::auth::named_twice(&actions) {
+        return refused(400, "invalid_grant", &problem);
+    }
     let token = format!("cdg_{}", crate::sign_in::pkce::random_token());
     let record = match store.create_delegation(DelegationCreate {
         id: format!("grant_{}", crate::sign_in::pkce::random_token()),
@@ -144,7 +158,11 @@ pub fn create(
         max_lifetime_ms: cap_secs * 1000,
     }) {
         Ok(record) => record,
-        Err(error) => return refused(400, "invalid_grant", &error.to_string()),
+        // The request was checked above, so what is left is the store's.
+        Err(error) => {
+            let answer = Answer::refused(400, "invalid_grant", "the grant could not be kept; the server log has the details");
+            return (answer, Done { traces: Vec::new(), store_failures: vec![error] });
+        }
     };
     let mut answer = describe(&record, now_ms);
     // The token is shown once, here, and never again.
@@ -153,10 +171,10 @@ pub fn create(
 }
 
 /// `GET /__delegations`: the person's grants, without their tokens.
-pub fn list(store: &SessionAuthRuntime, actor_id: &str, now_ms: u64) -> Answer {
+pub fn list(store: &SessionAuthRuntime, actor_id: &str, now_ms: u64) -> (Answer, Done) {
     match store.list_delegations(actor_id) {
-        Ok(grants) => Answer::json(200, json!({ "delegations": grants.iter().map(|g| describe(g, now_ms)).collect::<Vec<_>>() })),
-        Err(error) => Answer::refused(500, "store_failed", &error.to_string()),
+        Ok(grants) => (Answer::json(200, json!({ "delegations": grants.iter().map(|g| describe(g, now_ms)).collect::<Vec<_>>() })), Done::default()),
+        Err(error) => store_failed(GRANTS_STORE_FAILED, error),
     }
 }
 
@@ -179,11 +197,15 @@ pub fn revoke(store: &SessionAuthRuntime, activity: &crate::activity::ActivitySt
                     }
                     (Answer { status: 204, body: None }, done)
                 }
-                Err(error) => (Answer::refused(500, "store_failed", &error.to_string()), done),
+                Err(error) => {
+                    done.store_failures.push(error);
+                    let detail = "the grant is revoked, but the calls waiting under it could not be ended; the server log has the details";
+                    (Answer::refused(500, "store_failed", detail), done)
+                }
             }
         }
         Ok(false) => (Answer::refused(404, "unknown_delegation", ""), Done::default()),
-        Err(error) => (Answer::refused(500, "store_failed", &error.to_string()), Done::default()),
+        Err(error) => store_failed(GRANTS_STORE_FAILED, error),
     }
 }
 
@@ -249,6 +271,18 @@ mod tests {
         vec![OfferedAction { name: "move_card".into(), allows: false, requirement: RoutePolicyRequirement::default() }]
     }
 
+    /// An action named twice is the person's to correct, and is said before
+    /// the store is asked.
+    #[test]
+    fn a_grant_that_names_an_action_twice_is_told_so() {
+        let auth = store_with("ana");
+        let twice = json!([{ "action": "move_card", "mode": "confirm" }, { "action": "move_card", "mode": "confirm" }]);
+        let body = json!({ "label": "Desk assistant", "actions": twice, "expires_in_secs": 60 }).to_string();
+        let (answer, done) = create(&auth, &HashMap::new(), &offered(), 3600, Granter { actor_id: "ana", tenant_id: "public" }, body.as_bytes(), 1_000);
+        assert_eq!(answer, Answer::refused(400, "invalid_grant", "action `move_card` is named twice in one delegation"));
+        assert!(done.store_failures.is_empty());
+    }
+
     /// Revoking a grant ends what its assistant asked for and still waits:
     /// each is recorded as revoked, refused, and traced, on both servers.
     #[test]
@@ -312,9 +346,9 @@ mod tests {
         let body = json!({ "label": "Desk assistant", "actions": [{ "action": "move_card", "mode": "confirm" }], "expires_in_secs": 60 }).to_string();
         let (made, _) = create(&auth, &HashMap::new(), &offered(), 3600, Granter { actor_id: "ana", tenant_id: "public" }, body.as_bytes(), 1_000);
         assert!(made.body.as_ref().unwrap()["token"].as_str().unwrap().starts_with("cdg_"));
-        let live = list(&auth, "ana", 2_000).body.unwrap();
+        let live = list(&auth, "ana", 2_000).0.body.unwrap();
         assert_eq!(live["delegations"][0]["status"], "live");
         assert!(live["delegations"][0].get("token").is_none(), "the token is shown once, when made");
-        assert_eq!(list(&auth, "ana", 1_000 + 61_000).body.unwrap()["delegations"][0]["status"], "expired");
+        assert_eq!(list(&auth, "ana", 1_000 + 61_000).0.body.unwrap()["delegations"][0]["status"], "expired");
     }
 }

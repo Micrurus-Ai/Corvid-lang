@@ -247,7 +247,12 @@ where
         // A store that failed answers 500, and one busy for the whole wait
         // 503 with the call not run: neither is a refusal, and neither is
         // recorded as one.
-        Err(refusal) => return refused_call(state, &opened, refused(refusal)).await,
+        Err(refusal) => {
+            if let Some(cause) = refusal.cause() {
+                super::public_failure::log_internal_failure(&format!("POST /actions/{}", endpoint.name), corvid_runtime::answered_calls::STORE_FAILED.0, cause);
+            }
+            return refused_call(state, &opened, refused(refusal)).await;
+        }
     };
     let answer = run(opened).await;
     let (parts, response_body) = answer.into_parts();

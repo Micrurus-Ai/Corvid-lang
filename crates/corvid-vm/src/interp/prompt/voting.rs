@@ -94,7 +94,7 @@ impl<'ir> Interpreter<'ir> {
         }
 
         for (model_name, _) in &requests {
-            self.require_price_under_budget(model_name, span)?;
+            self.require_price_under_budget(model_name, true, span)?;
         }
         let ensemble_start = std::time::Instant::now();
         let mut join_set = JoinSet::new();
@@ -121,6 +121,7 @@ impl<'ir> Interpreter<'ir> {
             let response =
                 response.map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
             let recorded_from = response.recorded_from;
+            let charged_model = response.answered_by.unwrap_or_else(|| model_name.clone());
             let result = self
                 .decode_prompt_response(
                     prompt,
@@ -128,6 +129,7 @@ impl<'ir> Interpreter<'ir> {
                     arg_values,
                     &rendered,
                     &model_name,
+                    &charged_model,
                     response.value,
                     response.usage,
                     response.confidence,
@@ -183,6 +185,7 @@ impl<'ir> Interpreter<'ir> {
                     None,
                     span,
                 )?;
+                self.require_price_under_budget(&selected_model, true, span)?;
                 let response = self
                     .runtime
                     .call_llm_cacheable(
@@ -203,6 +206,7 @@ impl<'ir> Interpreter<'ir> {
                     .await
                     .map_err(|e| InterpError::new(InterpErrorKind::Runtime(e), span))?;
                 let recorded_from = response.recorded_from;
+                let charged_model = response.answered_by.unwrap_or_else(|| selected_model.clone());
                 let result = self
                     .decode_prompt_response(
                         prompt,
@@ -210,6 +214,7 @@ impl<'ir> Interpreter<'ir> {
                         arg_values,
                         &rendered,
                         &selected_model,
+                        &charged_model,
                         response.value,
                         response.usage,
                         response.confidence,
