@@ -1,6 +1,6 @@
 # A server's log holds no secret
 
-Readiness 833. A log is read and shared, and an error quotes what it was given: an address, a path, a provider's answer. A built server has replaced the process's secrets in every line since #1568. `corvid serve` did so in one line, the one for a failed request. Sixty other lines of its own, and about thirty the runtime writes for either server, printed the error as it was.
+Readiness 833. A log is read and shared, and an error quotes what it was given: an address, a path, a provider's answer. A built server has replaced the process's secrets in every line since 28 December (item 635). `corvid serve` did so in one line, the one for a failed request. Sixty other lines of its own, and about thirty the runtime writes for either server, printed the error as it was.
 
 ## What changed
 
