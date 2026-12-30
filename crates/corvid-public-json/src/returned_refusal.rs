@@ -33,12 +33,17 @@ pub struct InputField {
     /// What a page calls it: its `shown as`, or the label made from its
     /// name.
     pub label: String,
+    /// Whether it holds a `Decimal`, which is text in JSON: a check shows
+    /// one as the number it is, `12.50`, and the answer gives it back as it
+    /// is sent, `"12.50"`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub amount: bool,
 }
 
 impl InputField {
     /// `field` as a request's input has it.
     pub fn of(field: &corvid_ir::IrField) -> Self {
-        Self { name: field.name.clone(), key: field.key().to_string(), label: field.shown_label() }
+        Self { name: field.name.clone(), key: field.key().to_string(), label: field.shown_label(), amount: *field.ty.ruled().ungrounded() == corvid_types::Type::Decimal }
     }
 }
 
@@ -72,7 +77,9 @@ fn entry(refused: &Value, sent: Sent, input: &[InputField]) -> Option<Refused> {
     let asked = input.iter().find(|field| field.name == name);
     // A flag is the field's Corvid name; any other caller sent its key.
     let path = asked.filter(|_| sent != Sent::Flag).map_or_else(|| name.to_string(), |field| path_in_request_text(&field.key));
-    Some(Refused::returned(sent, path, text("rule")?, text("message")?, text("found")?).shown_as(asked.map(|field| field.label.as_str())))
+    let found = text("found")?;
+    let refused = Refused::returned(sent, path, text("rule")?, text("message")?, found).shown_as(asked.map(|field| field.label.as_str()));
+    Some(if asked.is_some_and(|field| field.amount) && corvid_decimal::Decimal::parse(found).is_ok() { refused.of_value(Value::from(found)) } else { refused })
 }
 
 #[cfg(test)]
@@ -126,8 +133,8 @@ mod tests {
     #[test]
     fn a_refused_field_is_named_as_the_requests_input_names_it() {
         let input = [
-            InputField { name: "title".into(), key: "title".into(), label: "Book title".into() },
-            InputField { name: "captcha".into(), key: "cf-turnstile-response".into(), label: "Are you a person?".into() },
+            InputField { name: "title".into(), key: "title".into(), label: "Book title".into(), amount: false },
+            InputField { name: "captcha".into(), key: "cf-turnstile-response".into(), label: "Are you a person?".into(), amount: false },
         ];
         let answer = json!({ "tag": "err", "err": [refused("title", "r", "m", "1"), refused("captcha", "r", "m", "1"), refused("shelf_mark", "r", "m", "1")] });
         let body = of_answer(&answer, Sent::Form, &input).unwrap().to_json();
@@ -140,6 +147,22 @@ mod tests {
                 (json!("shelf_mark"), json!("Shelf mark")),
             ]
         );
+    }
+
+    /// An amount is text in JSON, so that none of its digits is lost, and a
+    /// refused one is given back so. As the number a check shows, `12.0`
+    /// came back as a number and `12.50` not at all.
+    #[test]
+    fn a_refused_amount_is_given_back_as_the_text_it_was_sent_as() {
+        let input = [InputField { name: "amount".into(), key: "amount".into(), label: "Amount".into(), amount: true }];
+        let value = |found: &str, input: &[InputField]| of_answer(&json!({ "tag": "err", "err": refused("amount", "r", "m", found) }), Sent::ActionParameter, input).unwrap().to_json()["refused"][0].get("value").cloned();
+        for sent in ["12.0", "12.50", "0.5", "100000.000000000000000001"] {
+            assert_eq!(value(sent, &input), Some(json!(sent)), "{sent}");
+        }
+        // Text the program put there is no amount, and a number of another
+        // kind of field is a number.
+        assert_eq!(value("\"none\"", &input), Some(json!("none")));
+        assert_eq!(value("30", &[]), Some(json!(30)));
     }
 
     /// What was found is shown as JSON only when it is JSON written just
