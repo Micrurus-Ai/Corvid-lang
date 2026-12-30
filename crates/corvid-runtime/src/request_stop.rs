@@ -32,6 +32,9 @@ pub struct RequestStop {
     seconds: u64,
     clock: watch::Sender<RequestClock>,
     started: Instant,
+    /// How many commits of the run are under way: each finishes whole
+    /// ([`Self::finishes_whole`]).
+    finishing: watch::Sender<usize>,
     /// When the program last gave way, in microseconds since `started`.
     gave_way: AtomicU64,
 }
@@ -45,6 +48,7 @@ impl RequestStop {
             std::sync::Arc::new(Self {
                 seconds,
                 clock: watch::Sender::new(RequestClock::started(limit, started)),
+                finishing: watch::Sender::new(0),
                 started,
                 gave_way: AtomicU64::new(0),
             })
@@ -87,13 +91,26 @@ impl RequestStop {
     }
 
     /// What `work` gives, or `None` when the request runs out of time
-    /// first and `work` is dropped where it waits.
+    /// first and `work` is dropped where it waits, though never while
+    /// something of the run must finish whole ([`Self::finishes_whole`]).
     pub async fn in_time<T>(&self, work: impl Future<Output = T>) -> Option<T> {
         tokio::select! {
             biased;
             done = work => Some(done),
-            () = self.late() => None,
+            () = async {
+                self.late().await;
+                // The sender is this limit's own, so it is never gone.
+                let _ = self.finishing.subscribe().wait_for(|under_way| *under_way == 0).await;
+            } => None,
         }
+    }
+
+    /// Hold the stop back until the returned value is dropped: for a
+    /// commit, which once begun finishes whole, with the stop right after
+    /// it. Cut off part way, nobody could say whether it was made.
+    pub fn finishes_whole(&self) -> FinishesWhole<'_> {
+        self.finishing.send_modify(|under_way| *under_way += 1);
+        FinishesWhole(self)
     }
 
     /// A streamed answer handed its caller an item: nobody waits for the
@@ -121,6 +138,15 @@ impl RequestStop {
     }
 }
 
+/// Holds a run's stop back while it lives ([`RequestStop::finishes_whole`]).
+pub struct FinishesWhole<'a>(&'a RequestStop);
+
+impl Drop for FinishesWhole<'_> {
+    fn drop(&mut self) {
+        self.0.finishing.send_modify(|under_way| *under_way -= 1);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,6 +165,24 @@ mod tests {
         assert_eq!(stop.in_time(std::future::pending::<()>()).await, None);
         assert!(before.elapsed() < Duration::from_millis(1_500), "{:?}", before.elapsed());
         assert!(stop.is_late());
+    }
+
+    /// A commit begun before the limit finishes, and the run stops at the
+    /// next thing it waits for.
+    #[tokio::test]
+    async fn what_must_finish_whole_is_not_cut_off() {
+        let stop = RequestStop::started(RequestLimit::Seconds(1)).unwrap();
+        let committed = std::cell::Cell::new(false);
+        let run = async {
+            {
+                let _whole = stop.finishes_whole();
+                tokio::time::sleep(Duration::from_millis(1_300)).await;
+                committed.set(true);
+            }
+            std::future::pending::<()>().await
+        };
+        assert_eq!(stop.in_time(run).await, None);
+        assert!(committed.get(), "the commit was cut off");
     }
 
     /// A caller slow to take an item does not make the program late, and

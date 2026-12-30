@@ -15,7 +15,7 @@ The caller's side is `serve_cmd/time_limit.rs`. A limited request runs on its ow
 **The questions this had to answer.**
 
 - *Does a `try` see it?* No. The stop is its own kind of error and never an outage, so `try ... timeout`, `on error retry` and `else` pass it on. Nothing of the program runs after it.
-- *`atomic`.* It rolls back. A block whose last step ended past the limit is not committed either, because its caller is told the request did not finish.
+- *`atomic`.* It rolls back. A block whose last step ended past the limit is not committed either, because its caller is told the request did not finish. A commit that has already begun finishes whole (`RequestStop::finishes_whole`), and the stop comes right after it: cut off part way, nobody could say whether Postgres made it. That request is answered `504` with the block's writes kept.
 - *The activity entry.* It ends `failed` with the sentence, written by the same line that writes every other failure. What the run spent before the stop is charged, as for any failed run. A model call dropped while it waited has no known cost, as when a `try ... timeout` drops one.
 - *The trace.* The last event is the run's end, `ok: false` with the sentence, after the last step that finished. A run past its limit is recorded late however its program ended, so it is never both completed and late. One exception: a request that reached an `approve` in time is waiting for a person, and stays so.
 - *Sending the run on.* A run goes to the declared collector when it ends, not when its caller is answered.

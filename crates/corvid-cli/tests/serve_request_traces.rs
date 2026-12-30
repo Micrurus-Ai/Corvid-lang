@@ -44,7 +44,7 @@ server board:
     route POST "/cards" body Card -> json String:
         return "added " + body.title
 
-    route GET "/stalled" -> Stream<Int>:
+    route GET "/stalled" -> json Stream<Int>:
         timeout: 1s
         return turning_after_one()
 "#;

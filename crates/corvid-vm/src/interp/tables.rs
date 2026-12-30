@@ -492,6 +492,9 @@ impl<'ir> Interpreter<'ir> {
             .ok_or_else(|| fail("an `atomic:` block's transaction is still in use when it ends".into()))?;
         match outcome {
             Ok(super::Flow::Normal) => {
+                // A commit that has begun finishes whole; the request's
+                // limit stops the run right after it.
+                let _whole = self.runtime.request_stop().map(|stop| stop.finishes_whole());
                 self.runtime.table_commit(transaction).await.map_err(runtime_error)?;
                 Ok(super::Flow::Normal)
             }

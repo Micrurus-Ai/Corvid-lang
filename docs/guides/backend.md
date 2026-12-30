@@ -217,9 +217,11 @@ server shop:
 - A request past its limit is answered `504` with
   `{"error": "request_timeout", "detail": "this request did not finish within its 30-second limit"}`,
   and its run is recorded as failed with that sentence. The program is
-  stopped between two steps, even in a loop that calls nothing: an open
-  `atomic` block rolls back, an effect already sent stays sent, and no
-  `try` in the program sees the stop. A call with an `Idempotency-Key`
+  stopped between two steps, even in a loop that calls nothing. An
+  `atomic` block still open at the limit rolls back. One whose commit has
+  already begun finishes it, and the program stops right after, so its
+  writes are kept. An effect already sent stays sent, and no `try` in the
+  program sees the stop. A call with an `Idempotency-Key`
   keeps that answer for its retries. A browser is shown the sentence in a
   page, and an assistant reads it as the tool's error.
 - A request waiting for a person's approval does not count that time: its

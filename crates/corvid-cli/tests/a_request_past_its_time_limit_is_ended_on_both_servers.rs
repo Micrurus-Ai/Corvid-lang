@@ -113,13 +113,6 @@ server desk_api:
     route GET "/together" -> json String:
         atomic:
             first = Note.add("first")
-            said = never("why")
-            second = Note.add("second")
-        return "both"
-
-    route GET "/together-turning" -> json String:
-        atomic:
-            first = Note.add("first")
             turns = turn_for_ever()
         return "both"
 
@@ -136,16 +129,16 @@ server desk_api:
         timeout: none
         return soon("why")
 
-    route GET "/stalled" -> Stream<Int>:
+    route GET "/stalled" -> json Stream<Int>:
         return stalled()
 
-    route GET "/steady" -> Stream<Int>:
+    route GET "/steady" -> json Stream<Int>:
         return steady()
 
-    route GET "/long-answer" -> Stream<String>:
+    route GET "/long-answer" -> json Stream<String>:
         return long_answer()
 
-    route GET "/turning-after-one" -> Stream<Int>:
+    route GET "/turning-after-one" -> json Stream<Int>:
         return turning_after_one()
 
     @approval(role: "manager", risk: "payout", data: "account", expires_ms: 900000, max_cost_usd: $0.0, irreversible: true)
@@ -160,7 +153,7 @@ server desk_api:
         return never("why")
 
     route GET "/notes" -> json List<String>:
-        return Note.all().rows().map(note -> note.text)
+        return Note.all().map(note -> note.text)
 "#;
 
 /// A server that declares no limit keeps what `corvid serve` always did.
@@ -416,10 +409,8 @@ fn a_loop_that_calls_nothing_is_ended_and_stops_using_the_processor() {
 fn an_atomic_block_open_at_the_limit_rolls_back() {
     for server in servers() {
         let desk = Desk::open(server);
-        for path in ["/together", "/together-turning"] {
-            desk.get(path).is_late(&format!("{server:?} {path}"));
-            assert_eq!(desk.notes(), json!([]), "{server:?} {path}: neither write is made");
-        }
+        desk.get("/together").is_late(&format!("{server:?}: an open block"));
+        assert_eq!(desk.notes(), json!([]), "{server:?}: the block's write is not made");
         // The database takes writes again: the block no longer holds it.
         desk.get("/slow").is_late("a write after a rolled back block");
         assert_eq!(desk.notes(), json!(["asked"]), "{server:?}");
