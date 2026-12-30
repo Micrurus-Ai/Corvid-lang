@@ -211,12 +211,17 @@ server shop:
 
 - The clock starts once the request is read and stops when its answer
   starts. A streamed answer is held to the limit for its first item, then
-  for each wait between items.
+  for each wait between items; one past it ends with
+  `event: failed` and the same code and sentence. Time the caller takes
+  to read does not count.
 - A request past its limit is answered `504` with
   `{"error": "request_timeout", "detail": "this request did not finish within its 30-second limit"}`,
   and its run is recorded as failed with that sentence. The program is
-  stopped between two steps: an open `atomic` block rolls back, and an
-  effect already sent stays sent.
+  stopped between two steps, even in a loop that calls nothing: an open
+  `atomic` block rolls back, an effect already sent stays sent, and no
+  `try` in the program sees the stop. A call with an `Idempotency-Key`
+  keeps that answer for its retries. A browser is shown the sentence in a
+  page, and an assistant reads it as the tool's error.
 - A request waiting for a person's approval does not count that time: its
   clock starts again from zero when the person decides.
 - A route's first line, or one of an action's first lines, may write its
