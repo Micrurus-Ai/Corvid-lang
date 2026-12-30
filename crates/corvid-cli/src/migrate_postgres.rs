@@ -196,7 +196,10 @@ pub(crate) fn refuse_transaction_control(sql: &str) -> Result<()> {
 
 /// What the database said about a statement it refused.
 pub(crate) fn database_error_detail(error: &postgres::Error) -> String {
-    error.as_db_error().map(|db| db.message().to_string()).unwrap_or_else(|| error.to_string())
+    match error.as_db_error() {
+        Some(db) => corvid_runtime::library_error::message(&db.message()),
+        None => corvid_runtime::library_error::message(error),
+    }
 }
 
 /// A table's columns as stored in the current schema; empty if the table

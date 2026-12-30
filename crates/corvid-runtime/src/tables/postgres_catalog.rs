@@ -225,18 +225,19 @@ mod tests {
             return;
         };
         let mut client = postgres::Client::connect(&url, postgres::NoTls).expect("connect");
-        let mut tx = client.transaction().expect("transaction");
+        // One transaction, rolled back at the end, so the schemas go with it.
+        client.batch_execute("BEGIN").expect("begin");
         let (current, later) = (format!("corvid_catalog_current_{}", std::process::id()), format!("corvid_catalog_later_{}", std::process::id()));
-        tx.batch_execute(&format!(
+        client.batch_execute(&format!(
             "CREATE SCHEMA {current}; CREATE SCHEMA {later};
              CREATE TABLE {later}.\"{EMBEDDING_RECORD_TABLE}\" (table_name text);
              SET LOCAL search_path = {current}, {later};"
         ))
         .unwrap();
-        let exists = |tx: &mut postgres::Transaction<'_>| -> bool { tx.query_one(RECORD_TABLE_EXISTS_SQL, &[&EMBEDDING_RECORD_TABLE]).unwrap().get(0) };
-        assert!(!exists(&mut tx), "the later schema's record table is not this history's");
-        tx.batch_execute(&format!("CREATE TABLE {current}.\"{EMBEDDING_RECORD_TABLE}\" (table_name text)")).unwrap();
-        assert!(exists(&mut tx), "the current schema's record table is");
-        // Never committed: the schemas go with the rollback.
+        let exists = |client: &mut postgres::Client| -> bool { client.query_one(RECORD_TABLE_EXISTS_SQL, &[&EMBEDDING_RECORD_TABLE]).unwrap().get(0) };
+        assert!(!exists(&mut client), "the later schema's record table is not this history's");
+        client.batch_execute(&format!("CREATE TABLE {current}.\"{EMBEDDING_RECORD_TABLE}\" (table_name text)")).unwrap();
+        assert!(exists(&mut client), "the current schema's record table is");
+        client.batch_execute("ROLLBACK").expect("rollback");
     }
 }
