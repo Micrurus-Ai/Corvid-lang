@@ -128,44 +128,34 @@ fn what_python_prints_reaches_the_servers_output_on_both_servers() {
 /// function did not end.
 #[test]
 fn what_python_prints_reaches_a_programs_output_on_both_engines() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(
-        dir.path().join("main.cor"),
-        "import python \"./python/printer\" as printer effects: pure:
+    const MAIN: &str = r#"import python "./python/printer" as printer effects: pure:
     fn count() -> Int
 
 agent main() -> Int:
     return printer.count()
-",
-    )
-    .unwrap();
-    fs::create_dir_all(dir.path().join("python")).unwrap();
-    fs::write(dir.path().join("python/printer.py"), "def count():
-    print(\"a whole line\")
-    print(\"a line not ended\", end=\" \")
+"#;
+    const PRINTER: &str = r#"def count():
+    print("a whole line")
+    print("a line not ended", end=" ")
     return 7
-").unwrap();
-    fs::write(dir.path().join("corvid.toml"), "[python]
-library = \"found\"
-").unwrap();
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("main.cor"), MAIN).unwrap();
+    fs::create_dir_all(dir.path().join("python")).unwrap();
+    fs::write(dir.path().join("python/printer.py"), PRINTER).unwrap();
+    fs::write(dir.path().join("corvid.toml"), "[python]\nlibrary = \"found\"\n").unwrap();
     let said = |command: &mut Command| {
         for name in ["PYTHONPATH", "CORVID_PYTHON_PLUGIN", "CORVID_PYTHON_LIBRARY", "PYTHONUNBUFFERED"] {
             command.env_remove(name);
         }
         let output = command.current_dir(dir.path()).stdin(Stdio::null()).output().unwrap();
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        String::from_utf8_lossy(&output.stdout).replace("
-", "
-")
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n")
     };
     let corvid = env!("CARGO_BIN_EXE_corvid");
     let interpreted = said(Command::new(corvid).args(["run", "--target", "interp", "main.cor"]));
     said(Command::new(corvid).args(["build", "main.cor"]).env_remove("CORVID_RUNTIME_STATICLIB_OVERRIDE"));
     let built = said(&mut Command::new(dir.path().join("target").join("bin").join(if cfg!(windows) { "main.exe" } else { "main" })));
-    assert!(interpreted.contains("a whole line
-a line not ended 7
-"), "corvid run: {interpreted}");
-    assert!(built.contains("a whole line
-a line not ended 7
-"), "the built program: {built}");
+    assert!(interpreted.contains("a whole line\na line not ended 7\n"), "corvid run: {interpreted}");
+    assert!(built.contains("a whole line\na line not ended 7\n"), "the built program: {built}");
 }
