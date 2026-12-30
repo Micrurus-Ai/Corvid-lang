@@ -40,9 +40,13 @@ A prompt's answer and arguments cross in the public JSON form, through the embed
 
 A tool of the program's own (`--with-tools-lib`, `host_tools::is_host_tool`) is judged by `native_host_tool_call_types`. That is `native_runtime_call_types` with a `JsonValue` accepted, sent and read as the JSON itself, which is what the interpreter's tool call sends and reads. The tools library's `#[tool]` wrapper already takes and answers `serde_json::Value` through serde.
 
+## A connector operation (readiness 766)
+
+A connector operation is also a call the program declares. It is judged by the same rule as a tool of the program's own, now named `native_declared_call_types`: a `JsonValue` in its arguments or answer is the JSON itself, the form the interpreter's connector sends and reads (`json_to_value`). Codegen picks the rule by whether the call is one of the runtime's own tools (`is_native_runtime_tool`).
+
 ## Still refused, by name
 
-- **A connector operation that sends or reads a `JsonValue`.** It is refused by name (`ConnectorNotNative`) until a mock connector proves it on both engines. Filed as readiness 766.
+- **Nothing that std:json, a prompt, a tool or a connector sends or reads.** A route's answer, a job's input and a table row holding a `JsonValue` keep their own rules, each to be widened with its own proof on both engines.
 
 ## Alternatives considered
 

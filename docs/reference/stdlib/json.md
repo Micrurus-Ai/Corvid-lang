@@ -434,13 +434,6 @@ gates the URL through `[http] allow`. End-to-end through
   are field-level only (`json_get_int(value, "field")`). Nested
   access requires `json_get_object` + chained `json_get_*`. A
   query-language layer is post-v1.0.
-- **A `JsonValue` in a connector operation, in native code.**
-  `JsonValue`, its reads and the builder build into a native program
-  and give the interpreter's answers. A run whose result is a
-  `JsonValue` or a `JsonBuilder` prints alike on both engines, and so
-  does a prompt or a tool of the program's own that takes or answers
-  a `JsonValue`. A connector operation that sends or reads a
-  `JsonValue` is still refused by `corvid build`, by name.
 
 ## Related references
 
