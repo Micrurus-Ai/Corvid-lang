@@ -68,6 +68,24 @@ fn an_action_answered_by_servers_that_disagree_says_its_own_limit() {
     assert_eq!(codes(&two("    timeout: 10s\n")), (vec![], vec![]));
 }
 
+/// One server with the line and one without: refused, since the limit
+/// would depend on the server, and the message names the one without it.
+#[test]
+fn an_action_whose_other_server_declares_none_names_that_server() {
+    let program = "traces: none\n\nserver shop:\n    timeout: 30s\n    route GET \"/a\" -> json Int:\n        return 1\n\nserver desk:\n    route GET \"/b\" -> json Int:\n        return 2\n\naction ping(n: Int) -> Int requires anyone:\n    return n\n";
+    let checked = check(program);
+    let refused: Vec<_> = checked.errors.iter().filter(|e| e.kind.code() == "E0751").collect();
+    assert_eq!(refused.len(), 1, "{:?}", checked.errors);
+    assert_eq!(
+        refused[0].kind.message(),
+        "action `ping` is answered by servers `shop`, `desk`; server `desk` declares no `timeout:` while another does, so its limit would depend on the server, and the action declares none of its own"
+    );
+    assert_eq!(
+        refused[0].kind.hint().as_deref(),
+        Some("add the `timeout:` line to server `desk`, the same as the other server's, or write the action's own limit among its first lines, such as `timeout: 30s`")
+    );
+}
+
 #[test]
 fn timeout_stays_an_ordinary_name_elsewhere() {
     let program = "traces: none\n\nserver shop:\n    timeout: 30s\n    route GET \"/stock\" -> json Int:\n        timeout: Int = 5\n        return timeout\n\nagent wait(timeout: Int) -> Int:\n    return timeout\n";
