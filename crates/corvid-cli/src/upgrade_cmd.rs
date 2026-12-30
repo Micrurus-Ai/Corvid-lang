@@ -162,7 +162,11 @@ fn servers_without_timeout(source: &str, tokens: &[corvid_syntax::Token]) -> Vec
         let line_start = source[..first.span.start].rfind('\n').map_or(0, |at| at + 1);
         let indent = &source[line_start..first.span.start];
         let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
-        sites.push((colon.span.end, format!("{newline}{indent}{}", SERVER_TIMEOUT.to.expect("a replacement"))));
+        // At the end of the server's own line, so a comment written after
+        // its colon stays on the line it describes.
+        let line_end = source[colon.span.end..].find('\n').map_or(source.len(), |at| colon.span.end + at);
+        let line_end = if source[..line_end].ends_with('\r') { line_end - 1 } else { line_end };
+        sites.push((line_end, format!("{newline}{indent}{}", SERVER_TIMEOUT.to.expect("a replacement"))));
     }
     sites
 }

@@ -133,3 +133,21 @@ fn apply_gives_each_server_without_a_time_limit_the_one_it_had() {
     let checked = corvid(dir.path(), &["upgrade", "check", "."]);
     assert_eq!(checked.status.code(), Some(0), "nothing left to change: {}", text(&checked));
 }
+
+/// A comment after the server's colon stays on the server's line, which it
+/// describes, with LF and with CRLF line ends alike.
+#[test]
+fn apply_keeps_a_comment_on_the_server_s_own_line() {
+    let source = "traces: none\n\nserver shop:  # the shop\n    route GET \"/stock\" -> json Int:\n        return 12\n";
+    for (ends, source) in [("LF", source.to_string()), ("CRLF", source.replace('\n', "\r\n"))] {
+        let dir = project(&source);
+        let applied = corvid(dir.path(), &["upgrade", "apply", "."]);
+        assert!(applied.status.success(), "{ends}: {}", text(&applied));
+        let now = std::fs::read_to_string(dir.path().join("main.cor")).unwrap();
+        let newline = if ends == "CRLF" { "\r\n" } else { "\n" };
+        let expected = source.replace(&format!("server shop:  # the shop{newline}"), &format!("server shop:  # the shop{newline}    timeout: 30s{newline}"));
+        assert_eq!(now, expected, "{ends}");
+        let checked = corvid(dir.path(), &["upgrade", "check", "."]);
+        assert_eq!(checked.status.code(), Some(0), "{ends}: nothing left to change: {}", text(&checked));
+    }
+}

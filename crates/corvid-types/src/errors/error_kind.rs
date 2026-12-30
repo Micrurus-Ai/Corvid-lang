@@ -863,7 +863,9 @@ pub enum TypeErrorKind {
     /// An action with no `timeout:` of its own, in a program whose servers
     /// declare different ones: which applies would depend on the server a
     /// caller reached.
-    ActionTimeLimitDiffersByServer { action: String, servers: Vec<String> },
+    /// `undeclared` names the servers that declare no `timeout:` at all,
+    /// when some do and some do not.
+    ActionTimeLimitDiffersByServer { action: String, servers: Vec<String>, undeclared: Vec<String> },
     /// `retries answered for:` outside 1 minute to 720 hours.
     RetriesAnsweredInvalid { server: String, message: String },
     /// A server's `page language:` that is not a language tag Corvid
@@ -1486,9 +1488,18 @@ impl TypeErrorKind {
             Self::RequestTimeoutInvalid { owner, seconds } => {
                 format!("{owner}'s `timeout: {seconds}s` is not from 1 to 3600 seconds")
             }
-            Self::ActionTimeLimitDiffersByServer { action, servers } => {
-                let servers = servers.iter().map(|server| format!("`{server}`")).collect::<Vec<_>>().join(", ");
-                format!("action `{action}` is answered by servers {servers}, which declare different `timeout:`s, and declares none of its own")
+            Self::ActionTimeLimitDiffersByServer { action, servers, undeclared } => {
+                let named = |names: &[String]| names.iter().map(|server| format!("`{server}`")).collect::<Vec<_>>().join(", ");
+                if undeclared.is_empty() {
+                    format!("action `{action}` is answered by servers {}, which declare different `timeout:`s, and declares none of its own", named(servers))
+                } else {
+                    let (them, verb) = if undeclared.len() == 1 { ("server", "declares") } else { ("servers", "declare") };
+                    format!(
+                        "action `{action}` is answered by servers {}; {them} {} {verb} no `timeout:` while another does, so its limit would depend on the server, and the action declares none of its own",
+                        named(servers),
+                        named(undeclared)
+                    )
+                }
             }
             Self::RoutingCandidateUnpriced { prompt, model, capability } => format!(
                 "the prompt `{prompt}` routes to the cheapest `{capability}` model, and could choose `{model}`, which its provider bills but which has no price, so it would rank as free"
@@ -2266,6 +2277,10 @@ impl TypeErrorKind {
             Self::PageLanguageNotATag { .. } => Some(
                 "write the language the pages are written in as a BCP 47 tag, such as `page language: \"en\"`, `\"fr\"`, `\"pt-BR\"` or `\"sw\"`".into(),
             ),
+            Self::ActionTimeLimitDiffersByServer { undeclared, .. } if !undeclared.is_empty() => Some(format!(
+                "add the `timeout:` line to {}, the same as the other server's, or write the action's own limit among its first lines, such as `timeout: 30s`",
+                undeclared.iter().map(|server| format!("server `{server}`")).collect::<Vec<_>>().join(" and ")
+            )),
             Self::ActionTimeLimitDiffersByServer { .. } => Some(
                 "write the action's own limit among its first lines, such as `timeout: 30s`, or declare the same `timeout:` in every server".into(),
             ),
