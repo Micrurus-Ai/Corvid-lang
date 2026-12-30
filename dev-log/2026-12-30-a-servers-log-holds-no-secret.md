@@ -22,6 +22,10 @@ The plugin's version goes from 4 to 5. `corvid` and its plugin are installed tog
 
 `say!` also no longer panics when nobody reads the log any more. The line is lost, and the request that wrote it goes on.
 
+## A job's stored reason (579)
+
+The worker has replaced secrets before storing a failure's reason since #1407. A record written earlier still holds the reason as it was, and only two of the commands that show one replaced it again. It is now done where the record is read, for the job's reason and its history's, so every command and a server's answer about a waiting job get it, and the two copies are gone.
+
 ## Left as it is
 
 - The checker's findings printed before a server starts show the program's own source, as `corvid check` does.

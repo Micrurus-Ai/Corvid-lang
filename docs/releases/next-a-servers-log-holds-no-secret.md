@@ -12,4 +12,6 @@ This page is the record the next release's notes copy. It is not a release's not
 
 **What a Python function writes to `sys.stderr` is included**, on both servers: a `print`, a `logging` line or a traceback. A line is written to the log once Python ends it.
 
+**A job's failure reason is replaced wherever it is shown.** `corvid jobs explain`, `corvid jobs export-trace` and a server's answer about a waiting job showed a reason stored by 0.2.7-beta.2 or earlier as it was written. The stored record is not changed.
+
 **Still not replaced:** what Python prints to its standard output, what a C extension or a program Python starts writes to the error stream itself, and a secret in a variable whose name does not say it is one.
