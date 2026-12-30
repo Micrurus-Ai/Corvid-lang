@@ -31,3 +31,9 @@ On macOS:
 ## Not tested
 
 Windows and Linux.
+
+## After review
+
+- The owner approved the change on 2026-12-30 knowing its cost, relayed by the session that owns the interpreter and recorded on the pull request.
+- The refusal now names the other cause a person meets: another build of the project may have put its own `corvid.toml` there. A test holds that order: a server built, the settings changed, the program built, and the server refuses with that sentence.
+- A test of where every command records traces built a native job runner after the built server, which replaced the file; the server then refused, as designed. The job runner now runs last in that test.

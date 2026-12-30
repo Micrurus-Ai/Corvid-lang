@@ -92,7 +92,7 @@ fn settings_refusal_of(recorded: &str, beside: &Path) -> Result<(), String> {
         (false, Err(error)) => Err(format!("corvid: the `corvid.toml` this program was built with cannot be read at `{shown}` ({error}); {CHOICES}")),
         (false, Ok(contents)) if crate::python_calls::sha256_hex(&contents) == recorded => Ok(()),
         (false, Ok(_)) => Err(format!(
-            "corvid: `{shown}` is not the `corvid.toml` this program was built with: it changed after the build, and its prices would count this program's budget; {CHOICES}"
+            "corvid: `{shown}` is not the `corvid.toml` this program was built with: it changed after the build, perhaps because another build of this project put its own there, and its prices would count this program's budget; {CHOICES}"
         )),
     }
 }

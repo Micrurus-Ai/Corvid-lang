@@ -82,6 +82,8 @@ fn a_program_built_before_another_build_refuses_its_prices() {
     assert!(!after.status.success(), "the program ran with another build's prices: {}", said(&after));
     let refusal = said(&after);
     assert!(refusal.contains("is not the `corvid.toml` this program was built with"), "{refusal}");
+    assert!(refusal.contains("another build of this project put its own there"), "{refusal}");
+    assert!(refusal.contains("build it again"), "{refusal}");
     assert!(refusal.contains("CORVID_CONFIG"), "{refusal}");
     assert!(!refusal.contains("an answer"), "{refusal}");
 
@@ -95,4 +97,31 @@ fn a_program_built_before_another_build_refuses_its_prices() {
     let _ = child.kill();
     let _ = child.wait();
     assert_eq!(answered.map(|(status, _, body)| (status, body)), Some((200, serde_json::json!(7))));
+}
+
+/// The other order: a server built first, the settings changed, and
+/// another build of the project made afterwards. The server refuses to
+/// start, though nobody touched what its build made, and its sentence says
+/// another build may have replaced the file and that building it again
+/// fixes it.
+#[test]
+fn a_server_built_before_another_build_says_why_its_settings_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("main.cor"), PROGRAM).unwrap();
+    std::fs::write(root.join("corvid.toml"), settings(150)).unwrap();
+    let mut server = serve_support::built_server(root);
+
+    std::fs::write(root.join("corvid.toml"), settings(1)).unwrap();
+    let built = corvid_test_paths::corvid_build_for_tests(env!("CARGO_BIN_EXE_corvid")).arg("main.cor").current_dir(root).output().unwrap();
+    assert!(built.status.success(), "build: {}", said(&built));
+
+    let started = server.env_remove("CORVID_CONFIG").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let ended = started.wait_with_output().unwrap();
+    let refusal = said(&ended);
+    assert!(!ended.status.success(), "the server started with another build's settings: {refusal}");
+    assert!(refusal.contains("is not the `corvid.toml` this program was built with"), "{refusal}");
+    assert!(refusal.contains("another build of this project put its own there"), "{refusal}");
+    assert!(refusal.contains("build it again"), "{refusal}");
+    assert!(!refusal.contains("listening"), "{refusal}");
 }
