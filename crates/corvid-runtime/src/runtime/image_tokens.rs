@@ -72,7 +72,7 @@ impl Runtime {
         if reported <= most {
             return;
         }
-        eprintln!(
+        say!(
             "corvid: `{model}` counted {reported} prompt tokens for `{}`, more than its text and {images} image(s) at {ceiling} tokens each allow ({most}); \
              its image ceiling is out of date, so a cost bound counted with it could be passed. Please report it.",
             req.prompt

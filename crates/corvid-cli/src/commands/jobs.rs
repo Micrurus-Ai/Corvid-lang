@@ -803,9 +803,6 @@ pub(crate) fn cmd_jobs_dlq(state: &Path) -> Result<u8> {
     println!("corvid jobs dlq");
     println!("state: {}", state.display());
     println!("dead_lettered_count: {}", jobs.len());
-    // A record written before its worker replaced secrets can still quote
-    // one: every secret this environment names is replaced on the way out.
-    let redaction = corvid_runtime::RedactionSet::from_env();
     for job in jobs {
         println!(
             "dead_lettered: {} task:{} attempts:{} failure_kind:{} failure_fingerprint:{} replay_key:{}",
@@ -813,7 +810,7 @@ pub(crate) fn cmd_jobs_dlq(state: &Path) -> Result<u8> {
             job.task,
             job.attempts,
             job.failure_kind.as_deref().unwrap_or(""),
-            redaction.redact_within(job.failure_fingerprint.as_deref().unwrap_or("")),
+            job.failure_fingerprint.as_deref().unwrap_or(""),
             job.replay_key.as_deref().unwrap_or("")
         );
     }

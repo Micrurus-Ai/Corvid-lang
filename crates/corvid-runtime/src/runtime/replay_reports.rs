@@ -41,7 +41,7 @@ impl Runtime {
     pub fn note_zone_rules_use(&self, operation: &str, zone: &str) {
         if let RuntimeMode::Replay(source) = &self.mode {
             if let Some(warning) = source.note_zone_rules_use(operation, zone) {
-                eprintln!("{warning}");
+                say!("{warning}");
             }
         }
     }

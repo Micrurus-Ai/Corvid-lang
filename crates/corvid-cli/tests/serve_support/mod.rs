@@ -12,6 +12,26 @@ use std::time::Duration;
 
 pub const CSRF_SECRET: &str = "corvid-test-csrf-secret-0123456789";
 
+/// The bytes a client reads from a body sent with
+/// `Transfer-Encoding: chunked`: the body without the sizes between its
+/// chunks. A chunk may end anywhere, inside a word too, so text is searched
+/// for only after this.
+pub fn unchunked(mut raw: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    while let Some(end) = raw.windows(2).position(|pair| pair == b"\r\n") {
+        let written = String::from_utf8_lossy(&raw[..end]).trim().to_string();
+        let size = usize::from_str_radix(&written, 16).unwrap_or_else(|_| panic!("`{written}` is not a chunk's size"));
+        if size == 0 {
+            return body;
+        }
+        let start = end + 2;
+        assert!(raw.len() >= start + size + 2, "the answer was cut off inside a chunk");
+        body.extend_from_slice(&raw[start..start + size]);
+        raw = &raw[start + size + 2..];
+    }
+    panic!("the answer was cut off before its last chunk")
+}
+
 /// What a route that answers `html` returned, read from the answer: a part
 /// of a page is sent as a whole page with the part in its `main`
 /// (docs/proposals/a-part-of-a-page-is-sent-as-a-page.md), so that part;

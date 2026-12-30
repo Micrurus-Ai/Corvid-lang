@@ -259,16 +259,26 @@ impl Lifter<'_> {
                 self.expr(scrutinee, owner);
                 for arm in arms {
                     if let Some(guard) = &mut arm.guard {
-                        if self.plan.can_fail_or_trap(guard) && !self.is_checkable_call(guard) {
+                        if self.plan.can_fail_or_trap(guard) && !self.is_checkable_call(guard) && !passes_failure_to_its_agent(guard) {
                             self.lift(guard, owner);
+                        } else {
+                            self.expr(guard, owner);
                         }
                     }
                     // An arm that works on a grounded value it has not
                     // named is lifted too: in the lifted agent its body
                     // is a statement, where the expansion names each
                     // operand, as it does everywhere else.
-                    if (self.plan.can_fail_or_trap(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body) {
+                    if ((self.plan.can_fail_or_trap(&arm.body) && !self.is_checkable_call(&arm.body)) || crate::grounded_number::needs_bound_operands(&arm.body))
+                        && !passes_failure_to_its_agent(&arm.body)
+                    {
                         self.lift(&mut arm.body, owner);
+                    } else {
+                        // An arm or guard kept in place is walked as any
+                        // expression is, so a function written in it is
+                        // lifted as one written anywhere else:
+                        // `Some(n) -> holds((m) -> m > n)`.
+                        self.expr(&mut arm.body, owner);
                     }
                 }
             }
@@ -512,6 +522,24 @@ impl Lifter<'_> {
 }
 
 /// The name of the agent an arm of `owner` is lifted into.
+/// Whether `expr` passes a failure on with `?` to the agent it is
+/// written in: a `?` outside any function written in place. Lifted into
+/// an agent of its own, that `?` would return from the lifted agent, so
+/// the arm would take the failure as its value and the agent that wrote
+/// it would go on. Such an arm or guard is never lifted; native code
+/// refuses it by name instead (`result_match`).
+fn passes_failure_to_its_agent(expr: &IrExpr) -> bool {
+    match &expr.kind {
+        IrExprKind::TryPropagate { .. } => true,
+        IrExprKind::Lambda { .. } => false,
+        _ => {
+            let mut found = false;
+            corvid_ir::for_each_child_expr(expr, &mut |child| found = found || passes_failure_to_its_agent(child));
+            found
+        }
+    }
+}
+
 /// A placeholder left where an expression was taken out, until the call
 /// that stands for it is written in.
 fn nothing(span: corvid_ast::Span) -> IrExpr {

@@ -56,22 +56,9 @@ fn get(port: u16, path: &str) -> (u16, String, Vec<u8>) {
     let media_type = head.lines().find_map(|line| line.strip_prefix("content-type: ")).unwrap_or_default().to_string();
     let mut body = raw[split + 4..].to_vec();
     if head.contains("transfer-encoding: chunked") {
-        body = unchunked(&body);
+        body = serve_support::unchunked(&body);
     }
     (status, media_type, body)
-}
-
-fn unchunked(mut raw: &[u8]) -> Vec<u8> {
-    let mut body = Vec::new();
-    while let Some(end) = raw.windows(2).position(|w| w == b"\r\n") {
-        let size = usize::from_str_radix(String::from_utf8_lossy(&raw[..end]).trim(), 16).unwrap_or(0);
-        if size == 0 {
-            break;
-        }
-        body.extend_from_slice(&raw[end + 2..end + 2 + size]);
-        raw = &raw[end + 2 + size + 2..];
-    }
-    body
 }
 
 fn answers(port: u16) -> Vec<(u16, String, Vec<u8>)> {

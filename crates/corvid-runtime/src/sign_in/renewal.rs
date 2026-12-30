@@ -46,11 +46,11 @@ pub fn token_renewer(ctx: &AuthContext) -> Renewer {
                     })
                 }
                 Err(RefreshFailure::Refused(reason)) => {
-                    eprintln!("corvid serve: `{provider}` refused a kept refresh token, so the person must sign in again: {reason}");
+                    say!("corvid serve: `{provider}` refused a kept refresh token, so the person must sign in again: {reason}");
                     Err(RenewFailure::Refused)
                 }
                 Err(RefreshFailure::Unavailable(reason)) => {
-                    eprintln!("corvid serve: `{provider}` could not renew a kept token now: {reason}");
+                    say!("corvid serve: `{provider}` could not renew a kept token now: {reason}");
                     Err(RenewFailure::Unavailable)
                 }
             }
