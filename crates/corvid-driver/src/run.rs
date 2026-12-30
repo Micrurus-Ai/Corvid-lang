@@ -239,6 +239,14 @@ fn run_program(
         eprintln!("error: {said}");
         return Ok(1);
     }
+    // A program whose tables are not in its database as declared does not
+    // start, in the words `corvid serve` refuses with: asked here, before
+    // a tier is chosen, so the interpreter and native code refuse alike
+    // and nothing of the program has run.
+    if let Some(refusal) = crate::tables_at_start::refusal_before_a_run("corvid run", &ir, &source, path) {
+        eprintln!("error: {refusal}");
+        return Ok(1);
+    }
 
     // The reason in words, with the agent and line it was found at.
     let mut scan: Result<(), String> =

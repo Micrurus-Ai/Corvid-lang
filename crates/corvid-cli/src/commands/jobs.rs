@@ -218,7 +218,7 @@ pub(crate) async fn job_worker(
         anyhow::bail!("{error}");
     }
     let runtime_handle = Arc::new(runtime);
-    crate::missing_tables::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
+    corvid_driver::tables_at_start::refuse_missing_tables(command, &ir, &runtime_handle, source, source_path).await?;
     let ir = Arc::new(ir);
     // Where the project runs its jobs (native durable jobs ND-3): with
     // `[jobs] run = "native"`, every job that names no action runs in its

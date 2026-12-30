@@ -793,7 +793,7 @@ pub fn build_wasm_with_component_locations(
 
 /// Every table the program declares, as the runtime describes it: the
 /// tables `corvid serve` checks before it listens
-/// (`serve_cmd::missing_tables`), and a built server's runner and a job
+/// (`tables_at_start`), and a built server's runner and a job
 /// runner check the same.
 pub fn declared_tables(ir: &corvid_ir::IrFile, source: &str, source_path: &Path) -> Vec<corvid_runtime::tables::DeclaredTable> {
     crate::program_tables(ir, source, source_path)

@@ -224,5 +224,13 @@ fn a_table_created_before_its_key_was_numbered_is_refused_by_name() {
     let ran = run(dir.path());
     let out = said(&ran);
     assert!(!ran.status.success(), "{out}");
-    assert!(out.contains("was created before its key was declared `numbered`"), "{out}");
+    // The run does not start: the migrations do not hold the change, and
+    // the refusal names the table and the key and says what to declare.
+    // The operation's own refusal, for a table that changes under a running
+    // program, is held in `corvid-driver`'s `a_numbered_key_on_every_engine`.
+    assert!(
+        out.contains("`corvid run` did not start: the program declares changes no migration holds yet: database `board`: table `Card`: key `id` is declared `numbered`, and the stored table does not number its rows"),
+        "{out}"
+    );
+    assert!(out.contains("create a new table whose key is `numbered`; change the declarations as directed, then run `corvid migrate plan`"), "{out}");
 }
