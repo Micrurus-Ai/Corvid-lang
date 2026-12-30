@@ -3553,6 +3553,51 @@ traces: none
         }
     }
 
+    /// `Err(error) -> error`: a reserved word as the name a pattern binds
+    /// is one error at the name and one where it is read, and the arms and
+    /// the declarations after it are read. It was followed by "block is
+    /// empty" and an error at the next declaration.
+    #[test]
+    fn a_reserved_word_bound_by_a_pattern_is_read_as_the_name() {
+        let src = "agent main(r: Result<Int, String>) -> String:
+    return match r:
+        Ok(n) -> \"ok\"
+        Err(error) -> error
+
+agent other() -> Int:
+    return 2
+";
+        let (file, errors) = parse_file(&lex(src).expect("lex failed"));
+        assert_eq!(errors.len(), 2, "{errors:#?}");
+        assert!(errors.iter().all(|one| one.kind == ParseErrorKind::ReservedWordAsName { word: "error" }), "{errors:#?}");
+        assert_eq!(file.decls.len(), 2);
+    }
+
+    /// `else if` is told to be `elif`, once, and read as it, so its block,
+    /// the `else` after it and the next declaration bring no error.
+    #[test]
+    fn else_if_is_told_to_be_elif_and_nothing_follows_from_it() {
+        let src = "agent main(x: Int) -> Int:
+    if x == 1:
+        return 1
+    else if x == 2:
+        return 2
+    else:
+        return 3
+
+agent other() -> Int:
+    return 2
+";
+        let (file, errors) = parse_file(&lex(src).expect("lex failed"));
+        assert_eq!(errors.len(), 1, "{errors:#?}");
+        assert_eq!(errors[0].kind.to_string(), "found `else if`, expected `elif`, which is how Corvid writes it");
+        assert_eq!(&src[errors[0].span.start..errors[0].span.end], "else if");
+        let Some(Decl::Agent(agent)) = file.decls.first() else { panic!("the agent is declared") };
+        let Stmt::If { else_block: Some(chained), .. } = &agent.body.stmts[0] else { panic!("{:#?}", agent.body.stmts[0]) };
+        assert!(matches!(&chained.stmts[0], Stmt::If { else_block: Some(_), .. }), "the chain is kept: {chained:#?}");
+        assert_eq!(file.decls.len(), 2);
+    }
+
     /// A statement that starts with its own word is still that statement.
     #[test]
     fn a_statement_word_followed_by_its_statement_is_not_read_as_a_name() {
