@@ -309,6 +309,7 @@ pub(super) fn render_axum_server_source(
     let widest_limit = rendered_limit(corvid_ast::RequestLimit::longest(routes.iter().map(|route| route.limit)));
     let late_code = format!("{:?}", corvid_runtime::request_limit::LATE_CODE);
     let late_status = corvid_runtime::request_limit::LATE_STATUS;
+    let runner_stop_grace_ms = corvid_runtime::request_limit::RUNNER_STOP_GRACE.as_millis();
     let routes = routes
         .iter()
         .map(|route| format!("({:?}, {:?}, {}, {:?}, {}, {})", route.method, route.path, route.page, route.body.as_ref().map_or("", |body| body.kind()), route.stream, route.policy.as_ref().is_some_and(|policy| policy.reads_a_session(signs_in))))
@@ -3859,8 +3860,9 @@ impl RequestLimit {{
 }}
 
 /// How long past a declared limit this server waits for a runner to stop
-/// itself before it stops the runner.
-const RUNNER_STOP_GRACE: Duration = Duration::from_secs(1);
+/// itself before it stops the runner
+/// (`corvid_runtime::request_limit::RUNNER_STOP_GRACE`).
+const RUNNER_STOP_GRACE: Duration = Duration::from_millis({runner_stop_grace_ms});
 
 fn handler_timeout() -> Duration {{
     let millis = std::env::var("CORVID_HANDLER_TIMEOUT_MS")

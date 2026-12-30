@@ -36,6 +36,11 @@ pub fn late_sentence(seconds: u64) -> String {
 /// declared one.
 pub const LATE_CODE: &str = "request_timeout";
 
+/// How long past a declared limit a runner is waited for to stop itself
+/// before the process that started it stops it: the built server for a
+/// route's runner, and an approval's runner for the run it resumes.
+pub const RUNNER_STOP_GRACE: Duration = Duration::from_secs(1);
+
 /// The JSON body of a request past its limit:
 /// `{"error": "request_timeout", "detail": "<sentence>"}`.
 pub fn late_answer_body(seconds: u64) -> String {
