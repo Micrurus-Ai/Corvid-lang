@@ -56,8 +56,9 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
     }
     let registry = corvid_types::effect_registry_for(file, typechecked.modules.as_ref(), config);
     let imports = typechecked.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, config));
-    let mut pricing = ContractPricing::declared(file);
+    let mut pricing = ContractPricing::declared(file, imports.as_ref());
     pricing.count_reply_schemas(ir);
+    price_with_project(&mut pricing, config);
     let mut diagnostics = Vec::new();
     let mut warnings = Vec::new();
     for (agent, budget, span) in budgeted {
@@ -89,9 +90,16 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
         let mut prompts = Vec::new();
         priced_prompts(&estimate.tree, &mut prompts);
         let message = format!(
-            "cost: {} > {} budget, with its model calls priced at their declared prices ({})",
+            "cost: {} > {} budget, with its model calls priced {} ({})",
             corvid_types::effects::format_numeric_dimension("cost", bound),
             corvid_types::effects::format_numeric_dimension("cost", budget),
+            // What the bound was worked out from: a deployment that runs
+            // with another `corvid.toml` has another bound.
+            if pricing.is_configured() {
+                "as this project's `corvid.toml` and their declarations price them, each at the dearest model it can move to when it fails (`fall_back_to`)"
+            } else {
+                "at their declared prices"
+            },
             if prompts.is_empty() { "its tools' declared costs".to_string() } else { format!("prompts: {}", prompts.join(", ")) },
         );
         diagnostics.push(Diagnostic::from(TypeError::with_guarantee(
@@ -101,6 +109,24 @@ pub(super) fn priced_budget_diagnostics(file: &File, resolved: &Resolved, typech
         )));
     }
     PricedBudgets { errors: diagnostics, warnings }
+}
+
+/// Prices `pricing` as the project's own `corvid.toml` does, over the
+/// declared prices: its `[llm.models]` prices, and the models a failed call
+/// moves to (`fall_back_to`), by the rule a running program prices by
+/// (`ModelCatalog::price_contract`). A deployment may run with another file
+/// (`CORVID_CONFIG`), which nothing here can see: its budget is held while
+/// it runs, and its server prices the contract again when it starts.
+///
+/// A file that cannot be read leaves every bound unknown, saying why: a
+/// run with it does not start.
+pub(super) fn price_with_project(pricing: &mut ContractPricing, config: Option<&corvid_types::CorvidConfig>) {
+    let Some(path) = config.and_then(|config| config.source.as_deref()) else { return };
+    match corvid_runtime::ModelCatalog::load_from_path(path) {
+        Ok(Some(catalog)) => catalog.price_contract(pricing),
+        Ok(None) => {}
+        Err(error) => pricing.set_unreadable(error.to_string()),
+    }
 }
 
 /// The warning for agent `name`'s `@budget` of `budget`, at `span`, whose

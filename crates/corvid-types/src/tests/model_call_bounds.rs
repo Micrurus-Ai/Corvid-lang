@@ -39,7 +39,7 @@ impl Pricing for Prices {
 
 const PRICED: Prices = Prices { default_model: Some("haiku"), schema_tokens: 0 };
 
-fn bound(src: &str, agent: &str, pricing: &Prices) -> CostBound {
+fn bound(src: &str, agent: &str, pricing: &dyn Pricing) -> CostBound {
     let (file, resolved, checked) = checked_with_file(src);
     assert!(checked.errors.is_empty(), "{:?}", checked.errors);
     let effects: Vec<_> = file
@@ -295,4 +295,104 @@ fn a_model_picked_by_output_format_is_not_priced_at_the_default() {
     let src = "model haiku:\n    output_format: strict_json\n\nprompt ask(short: Bool) -> String:\n    output_format: strict_json\n    with max_tokens 10\n    \"Answer {short}\"\n\n\
                agent main(short: Bool) -> String:\n    return ask(short)\n";
     assert_eq!(kinds(bound(src, "main", &PRICED)), vec![(UnknownKind::ModelChosenAtRunTime, "ask".into())]);
+}
+
+/// [`PRICED`], where a failed call to `haiku` moves to these models.
+struct Moving(&'static [&'static str]);
+
+impl Pricing for Moving {
+    fn price(&self, model: &str) -> ModelPrice {
+        PRICED.price(model)
+    }
+    fn default_model(&self) -> Option<String> {
+        PRICED.default_model()
+    }
+    fn reply_schema_tokens(&self, prompt: &str) -> Option<u64> {
+        PRICED.reply_schema_tokens(prompt)
+    }
+    fn image_tokens(&self, model: &str) -> Option<u64> {
+        PRICED.image_tokens(model)
+    }
+    fn fallbacks(&self, model: &str) -> Vec<String> {
+        if model == "haiku" { self.0.iter().map(|name| name.to_string()).collect() } else { Vec::new() }
+    }
+}
+
+/// A failed call is charged at the model that answers it, with the limit
+/// its request first carried: the bound is the dearest of them, and not
+/// their sum, because a call that failed is not charged.
+#[test]
+fn a_call_that_can_move_is_bounded_by_the_dearest_model_it_can_reach() {
+    let src = over_two_models(Some(200), Some(5_000), TO_HAIKU);
+    let haiku = sum(&[at(ASKED, 1), at(200, 5)]);
+    let sonnet_at_haikus_limit = sum(&[at(ASKED, 3), at(200, 15)]);
+    assert_eq!(known(bound(&src, "main", &Moving(&[]))), haiku);
+    assert_eq!(known(bound(&src, "main", &Moving(&["sonnet"]))), sonnet_at_haikus_limit);
+    assert_eq!(known(bound(&src, "main", &Moving(&["local", "sonnet"]))), sonnet_at_haikus_limit, "each it can move to");
+    assert_eq!(known(bound(&src, "main", &Moving(&["local"]))), haiku, "one that bills nothing never lowers it");
+    let unnamed = over_two_models(None, None, "    with max_tokens 200\n");
+    assert_eq!(known(bound(&unnamed, "main", &Moving(&["sonnet"]))), sonnet_at_haikus_limit, "the deployment's default moves too");
+}
+
+/// A model with no price that a call can move to leaves the bound unknown,
+/// and the reason says how the call gets there.
+#[test]
+fn an_unpriced_model_a_call_can_move_to_is_named() {
+    match bound(&over_two_models(Some(200), None, TO_HAIKU), "main", &Moving(&["mystery"])) {
+        CostBound::Unknown(reasons) => {
+            assert_eq!(reasons.len(), 1, "{reasons:#?}");
+            assert_eq!((reasons[0].kind, reasons[0].subject.as_str()), (UnknownKind::UnpricedModel, "mystery"));
+            assert!(reasons[0].message.contains("a failed call to haiku moves to it (`fall_back_to`)"), "{}", reasons[0].message);
+        }
+        CostBound::Known(amount) => panic!("expected an unknown bound, got {amount}"),
+    }
+}
+
+/// An `adversarial` check over `idea_of`, `flaws_in` and `settle`, whose
+/// inputs are held to `limits`.
+fn checked_answer(limits: &str) -> String {
+    format!(
+        "model haiku:\n    max_tokens: 200\n\nmodel sonnet:\n    max_tokens: 100\n\n\
+         type Verdict:\n    contradiction: Bool\n    rationale: String\n\n\
+         prompt idea_of(short: Bool) -> String:\n    route:\n        _ -> haiku\n    \"Propose {{short}}\"\n\n\
+         prompt flaws_in(proposed: String{limits}) -> String:\n    route:\n        _ -> sonnet\n    \"Flaws in {{proposed}}\"\n\n\
+         prompt settle(proposed: String{limits}, flaws: String{limits}) -> Verdict:\n    route:\n        _ -> haiku\n    \"Settle {{proposed}} {{flaws}}\"\n\n\
+         prompt ask(short: Bool) -> Verdict:\n    adversarial:\n        propose: idea_of\n        challenge: flaws_in\n        adjudicate: settle\n    \"Check it\"\n\n\
+         agent main(short: Bool) -> Verdict:\n    return ask(short)\n"
+    )
+}
+
+/// An `adversarial` check costs its three stages, each a prompt with its
+/// own model, limit, input and reply; it sends no request of its own.
+#[test]
+fn an_adversarial_check_costs_its_three_stages() {
+    let framing = 16 + 64;
+    let text = 50 * 6 + 2;
+    let propose = sum(&[at(8 + 5 + framing, 1), at(200, 5)]);
+    let challenge = sum(&[at(9 + text + framing, 3), at(100, 15)]);
+    let settle = sum(&[at(7 + text + 1 + text + framing + 40, 1), at(200, 5)]);
+    let schema = Prices { default_model: Some("haiku"), schema_tokens: 40 };
+    assert_eq!(known(bound(&checked_answer(" where len_between(0, 50)"), "main", &schema)), sum(&[propose, challenge, settle]));
+}
+
+/// Where a stage has no bound the reason is that stage's own, and never
+/// that a prompt is a model with no price.
+#[test]
+fn an_unbounded_stage_is_named_as_the_prompt_it_is() {
+    let reasons = kinds(bound(&checked_answer(""), "main", &PRICED));
+    assert_eq!(
+        reasons,
+        vec![(UnknownKind::NoMaxLength, "flaws_in".into()), (UnknownKind::NoMaxLength, "settle".into()), (UnknownKind::NoMaxLength, "settle".into())]
+    );
+}
+
+/// A weak streamed answer handed to a stronger model is sent back as text,
+/// whose bytes nothing bounds, so the stronger call's input has no bound.
+#[test]
+fn a_streamed_answer_handed_on_is_never_counted_as_nothing() {
+    let src = "model haiku:\n    max_tokens: 200\n\nmodel sonnet:\n    max_tokens: 100\n\n\
+               prompt ask(short: Bool) -> Stream<String>:\n    with max_tokens 50\n    with min_confidence 0.7\n    with escalate_to sonnet\n    \"Answer {short}\"\n\n\
+               agent main(short: Bool) -> String:\n    text = \"\"\n    for piece in ask(short):\n        text = text + piece\n    return text\n";
+    let reasons = kinds(bound(src, "main", &PRICED));
+    assert!(reasons.contains(&(UnknownKind::ReplyFedBack, "ask".into())), "{reasons:?}");
 }

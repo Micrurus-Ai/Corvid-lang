@@ -187,6 +187,8 @@ routed to it, and no prompt has to repeat it. A prompt that can go to
 one of several models is counted at the dearest of them, each at its
 own limit and price. If one of them declares no limit and neither does
 the prompt, the bound is unknown and warning `W0252` names that model.
+A model declared in a module you import is counted by its price and its
+limit, as one in your own file is.
 A prompt with no routing clause runs on the deployment's default model,
 and its request carries only a limit the prompt sets.
 
@@ -221,8 +223,9 @@ concurrently and votes (optionally weighting by calibration accuracy,
 with a disagreement-escalation fallback), `rollout` sends a
 percentage of calls to a variant for A/B comparison, and
 `adversarial` runs propose / challenge / adjudicate across three
-models. Ensembles cost every member; adversarial costs three calls —
-the budget checker counts all of them.
+models. Ensembles cost every member; adversarial costs what its three
+stage prompts cost, each with its own model, limit and input. The budget
+checker counts all of them.
 
 ## Judged output guards
 
@@ -490,8 +493,20 @@ fall_back_to = ["anthropic_deep"]
   output format, privacy tier, jurisdiction, features and context. One that
   does not, or that names no model, is refused when `corvid.toml` is read,
   naming what it breaks.
-- Each move is traced as `llm.provider_failover`, and the call is priced
-  as the model that answered.
+- Each move is traced as `llm.provider_failover`. The models are tried in
+  the order written, each once, and a fallback's own fallbacks are not
+  followed. A call that failed is not charged; the answer is charged at the
+  price of the model that gave it.
+- `@budget` counts the move: while compiling, a call is counted at the
+  dearest model it can reach, at the prices your project's `corvid.toml`
+  gives, so a budget its fallback could pass does not compile. The compiler
+  sees only that file. A deployment that runs with another one
+  (`CORVID_CONFIG`) is held by the budget while the program runs, and its
+  server works the published bound out again when it starts, from the file
+  it runs with. The contract's `models` list says which prices and fallbacks
+  its bounds were worked out from.
+- A streamed prompt and a `with batch` call do not move: the call fails. A
+  streamed prompt is still counted as if it could.
 
 ## Replay
 

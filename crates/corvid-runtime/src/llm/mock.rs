@@ -204,6 +204,11 @@ pub struct EnvVarMockAdapter {
     /// `CORVID_TEST_MOCK_LLM_BATCH_STATE`, the checks are kept in that
     /// directory instead, across processes.
     batches_checked: Mutex<std::collections::HashSet<String>>,
+    /// `CORVID_TEST_MOCK_LLM_FAILS`: a JSON list of models whose calls fail
+    /// as a provider's do in an outage, so a test can have a call move to
+    /// the model its `corvid.toml` names (`fall_back_to`). The request is
+    /// still written to the requests file.
+    fails: std::collections::HashSet<String>,
     /// `CORVID_TEST_MOCK_LLM_CONFIDENCE`: a JSON object mapping a prompt's
     /// name, or `prompt@model` for one model's answers, to the confidence
     /// every answer to it reports, so a test can
@@ -317,6 +322,10 @@ impl EnvVarMockAdapter {
             latencies_ms: Mutex::new(latencies_ms),
             usage,
             batches_checked: Mutex::default(),
+            fails: std::env::var("CORVID_TEST_MOCK_LLM_FAILS")
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default(),
             confidences: std::env::var("CORVID_TEST_MOCK_LLM_CONFIDENCE")
                 .ok()
                 .and_then(|raw| serde_json::from_str::<HashMap<String, f64>>(&raw).ok())
@@ -381,6 +390,10 @@ impl LlmAdapter for EnvVarMockAdapter {
     ) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         let prompt = req.prompt;
         self.log_request(req);
+        if self.fails.contains(req.model) {
+            let failed = RuntimeError::AdapterFailed { adapter: self.name.clone(), message: format!("model `{}` is not answering", req.model) };
+            return Box::pin(async move { Err(failed) });
+        }
         // A confidence named `prompt@model` is that model's, so a test can
         // have a stronger model answer more surely than the first.
         let confidence = self.confidences.get(&format!("{prompt}@{}", req.model)).or_else(|| self.confidences.get(prompt)).copied();
