@@ -361,6 +361,9 @@ mod runs {
                 None => (500, failure("handler_failed", HANDLER_FAILED_DETAIL)),
             },
             Err(HandlerError::TimedOut(_)) | Err(HandlerError::CallerLeft(_)) | Err(HandlerError::Spawn(_)) => (500, failure("handler_spawn_failed", HANDLER_NOT_STARTED_DETAIL)),
+            // A body cut short as too slow is answered as both servers
+            // answer it.
+            Err(HandlerError::BodyTooSlow(_)) => (408, failure(super::read_bounds::BODY_TOO_SLOW_ERROR, super::read_bounds::BODY_TOO_SLOW_DETAIL)),
         }
     }
 

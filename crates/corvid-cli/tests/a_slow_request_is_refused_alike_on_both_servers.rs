@@ -2,7 +2,8 @@
 //! (docs/proposals/a-server-bounds-how-long-reading-a-request-takes.md).
 //! A head must arrive within its bound of its first byte; a new connection
 //! that sends nothing, and a kept-alive one that waits too long, are
-//! closed; a body that stalls or trickles is answered `408`. An idle
+//! closed; a body that stalls or trickles is answered `408`, and so is an
+//! upload that stalls, whose runner is stopped before it runs the route. An idle
 //! kept-alive connection is not cut at the head's bound.
 //!
 //! One program and one set of expectations, held to each server in
@@ -28,6 +29,10 @@ server desk:
 
     route POST "/notes" body Note -> json String:
         return body.text
+
+    @upload(max_mb: 8, mime: "text/plain")
+    route POST "/files" body Upload<Text> -> json Int:
+        return body.size()
 "#;
 
 /// The one shape of a failure, as both servers write it (keys in sorted
@@ -186,6 +191,30 @@ fn a_body_that_stalls_or_trickles_is_answered_408() {
         whole.write_all(format!("{}{note}", head(note.len())).as_bytes()).unwrap();
         let said = answer(&mut whole);
         assert!(said.starts_with("HTTP/1.1 200") && said.ends_with("\"kept\""), "{server:?}: {said}");
+    }
+}
+
+/// An upload stalls part way: its runner is stopped, and the request is
+/// answered `408`; one sent at once is read as always.
+#[test]
+fn an_upload_that_stalls_is_answered_408() {
+    const BOUNDARY: &str = "----corvidboundarySlowUpload";
+    let part = |text: &str| format!("--{BOUNDARY}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"a.txt\"\r\ncontent-type: text/plain\r\n\r\n{text}\r\n--{BOUNDARY}--\r\n");
+    let head = |length: usize| format!("POST /files HTTP/1.1\r\nhost: x\r\ncontent-type: multipart/form-data; boundary={BOUNDARY}\r\ncontent-length: {length}\r\n\r\n");
+    for server in servers() {
+        let desk = Desk::open(server);
+        let whole = part("hello");
+        let mut stalled = desk.connect();
+        stalled.write_all(format!("{}{}", head(whole.len()), &whole[..whole.len() / 2]).as_bytes()).unwrap();
+        let began = Instant::now();
+        let said = answer(&mut stalled);
+        assert!(said.starts_with("HTTP/1.1 408") && said.ends_with(SLOW_BODY), "{server:?}: a stalled upload: {said}");
+        assert!(began.elapsed() < Duration::from_secs(6), "{server:?}: answered after {:?}", began.elapsed());
+
+        let mut sent = desk.connect();
+        sent.write_all(format!("{}{whole}", head(whole.len())).as_bytes()).unwrap();
+        let said = answer(&mut sent);
+        assert!(said.starts_with("HTTP/1.1 200") && said.ends_with("5"), "{server:?}: {said}");
     }
 }
 

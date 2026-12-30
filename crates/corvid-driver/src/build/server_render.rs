@@ -1364,6 +1364,7 @@ async fn browser_pages(request: Request<axum::body::Body>, next: Next) -> Respon
         Ok(out) => Err(out.failure()),
         Err(HandlerError::TimedOut(_)) => Err("the runner did not answer in time".to_string()),
         Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
+        Err(HandlerError::BodyTooSlow(_)) => Err(read_bounds::BODY_TOO_SLOW_DETAIL.to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
     let answer = match answer {{
@@ -1934,15 +1935,28 @@ async fn handle_app(
         let media_type = request_headers.get(axum::http::header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).unwrap_or("").to_string();
         let (sender, chunks) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
         let mut data = request.into_body().into_data_stream();
+        // An upload that arrives too slowly says so before its runner's
+        // input closes, so the runner is stopped, not run on part of it.
+        let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cutting = Arc::clone(&cut);
         tokio::spawn(async move {{
             use tokio_stream::StreamExt;
-            while let Some(Ok(chunk)) = data.next().await {{
+            while let Some(chunk) = data.next().await {{
+                let chunk = match chunk {{
+                    Ok(chunk) => chunk,
+                    Err(error) => {{
+                        if read_bounds::too_slow(&error) {{
+                            cutting.store(true, Ordering::Release);
+                        }}
+                        break;
+                    }}
+                }};
                 if sender.send(chunk.to_vec()).await.is_err() {{
                     break;
                 }}
             }}
         }});
-        Some(Given::Streamed(format!("{{media_type}}\n").into_bytes(), chunks))
+        Some(Given::Streamed(format!("{{media_type}}\n").into_bytes(), chunks, cut))
     }} else {{
         // A form goes to the runner after a line with the request's media
         // type, as an upload does: the runner refuses any other type with
@@ -2076,7 +2090,7 @@ async fn handle_app(
     // names it, whatever the answer.
     let run = match &output {{
         Ok(out) => out.run.clone(),
-        Err(HandlerError::TimedOut(run)) | Err(HandlerError::CallerLeft(run)) => run.clone(),
+        Err(HandlerError::TimedOut(run)) | Err(HandlerError::CallerLeft(run)) | Err(HandlerError::BodyTooSlow(run)) => run.clone(),
         Err(HandlerError::Spawn(_)) => None,
     }};
     let returned_error = output.as_ref().ok().and_then(|out| out.returned_error);
@@ -2151,6 +2165,9 @@ async fn handle_app(
         // Nobody is waiting for this answer: the caller went away, and this
         // request was dropped before it got here.
         Err(HandlerError::CallerLeft(_)) => Response::default(),
+        // The runner was stopped before it ran the route on part of an
+        // upload.
+        Err(HandlerError::BodyTooSlow(_)) => error_response(state, 408, &method_text, &path, read_bounds::BODY_TOO_SLOW_ERROR, read_bounds::BODY_TOO_SLOW_DETAIL, request_id, started),
         Err(HandlerError::Spawn(err)) => {{
             log_failure(&request_id, &method_text, &path, "handler_spawn_failed", &err);
             error_response(
@@ -2746,6 +2763,7 @@ fn runner_response(state: AppState, method_text: String, path: String, request_i
             return error_response(state, 504, &method_text, &path, "handler_timeout", &detail, request_id, started);
         }}
         Err(HandlerError::CallerLeft(_)) => Err("the caller left before the runner answered".to_string()),
+        Err(HandlerError::BodyTooSlow(_)) => Err(read_bounds::BODY_TOO_SLOW_DETAIL.to_string()),
         Err(HandlerError::Spawn(err)) => Err(err),
     }};
     match envelope {{
@@ -3231,6 +3249,10 @@ enum HandlerError {{
     /// runner was stopped; the run it announced, if any. Nobody is
     /// answered.
     CallerLeft(Option<String>),
+    /// The request's upload arrived too slowly, and the runner reading it
+    /// was stopped before it could run the route on part of it; the run
+    /// it announced, if any.
+    BodyTooSlow(Option<String>),
 }}
 
 /// The route a request runs: its position, its path segments as a JSON
@@ -3245,7 +3267,9 @@ type MatchedRequest = (usize, String, String, Option<Given>, String, String);
 /// beginning and then an upload's chunks as they arrive.
 enum Given {{
     Whole(Vec<u8>),
-    Streamed(Vec<u8>, tokio::sync::mpsc::Receiver<Vec<u8>>),
+    /// The beginning, the chunks, and whether the chunks were cut short
+    /// because they arrived too slowly.
+    Streamed(Vec<u8>, tokio::sync::mpsc::Receiver<Vec<u8>>, Arc<std::sync::atomic::AtomicBool>),
 }}
 
 impl Given {{
@@ -3256,10 +3280,19 @@ impl Given {{
                 first.extend(rest);
                 Given::Whole(first)
             }}
-            Given::Streamed(start, chunks) => {{
+            Given::Streamed(start, chunks, cut) => {{
                 first.extend(start);
-                Given::Streamed(first, chunks)
+                Given::Streamed(first, chunks, cut)
             }}
+        }}
+    }}
+
+    /// The flag that says this body was cut short as too slow, for one
+    /// that arrives as it is read.
+    fn cut(&self) -> Option<Arc<std::sync::atomic::AtomicBool>> {{
+        match self {{
+            Given::Whole(_) => None,
+            Given::Streamed(_, _, cut) => Some(Arc::clone(cut)),
         }}
     }}
 
@@ -3281,7 +3314,7 @@ impl Given {{
                         return;
                     }}
                 }}
-                Given::Streamed(start, mut chunks) => {{
+                Given::Streamed(start, mut chunks, _) => {{
                     if stdin.write_all(&start).is_err() {{
                         return;
                     }}
@@ -3505,6 +3538,7 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
             command.stdin(Stdio::null());
         }}
     }}
+    let cut = body.as_ref().and_then(Given::cut);
     let mut child = command.spawn().map_err(|err| HandlerError::Spawn(err.to_string()))?;
     // The body is written as the handler reads it, on a thread of its own,
     // so a body larger than a pipe holds never stops the server. A runner
@@ -3618,7 +3652,22 @@ fn run_handler_admitting(timeout: Duration, run: Run, admission: Option<(tokio::
     }};
     let started = Instant::now();
     loop {{
-        match child.try_wait() {{
+        let ended = child.try_wait();
+        // Read after the runner's state: an upload cut short says so before
+        // the runner's input closes, so a runner that ended on the short
+        // input is seen here too.
+        if cut.as_ref().is_some_and(|cut| cut.load(Ordering::Acquire)) {{
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout_reader.join();
+            let _ = stderr_reader.join();
+            let (run, _) = announced_run(stderr_seen.lock().unwrap().clone());
+            if let Some(id) = activity.lock().unwrap().take() {{
+                end_activity(&id, read_bounds::BODY_TOO_SLOW_DETAIL);
+            }}
+            return Err(HandlerError::BodyTooSlow(run));
+        }}
+        match ended {{
             Ok(Some(status)) => {{
                 let _ = stdout_reader.join();
                 let _ = stderr_reader.join();
