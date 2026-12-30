@@ -7,7 +7,7 @@
 //! declared costs (`ContractPricing`, the one pricing). An agent whose
 //! known bound is over its `@budget` does not compile, so a budget a run
 //! would pass is caught before the run. Where the bound is not known (a
-//! prompt with no `max_tokens`, the deployment's default model), the run's
+//! call with no `max_tokens`, the deployment's default model), the run's
 //! own budget check still holds it, and the agent's `@budget` gets a
 //! warning (`W0252`) that says so and names each reason in the words the
 //! contract publishes them in, so a clean build never reads as a budget

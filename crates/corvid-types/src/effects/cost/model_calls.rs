@@ -8,8 +8,12 @@
 //!
 //! A bound is an upper bound: the real cost never exceeds it. Where no sound
 //! bound exists, the bound is unknown, with each reason, never guessed:
-//! - **output tokens** are bounded by the prompt's `max_tokens`, which the
-//!   runtime sends to the provider;
+//! - **output tokens** are bounded by the `max_tokens` the request carries,
+//!   by the one rule the runtime sends it by (`corvid_ast::call_token_limit`):
+//!   the prompt's own, else the limit of the model the call goes to. A call
+//!   that goes to one of several models is priced at each one's own limit and
+//!   price, and takes the dearest; a model with no limit leaves the bound
+//!   unknown, naming it;
 //! - **input tokens** by bytes of UTF-8, since every supported tokenizer
 //!   makes at most one token per byte: the template's fixed text exactly,
 //!   each argument it places by its widest JSON form, and a fixed allowance
@@ -22,6 +26,7 @@
 use super::super::amount::{self, Decimal};
 use corvid_ast::prompt_template::{template_parts, TemplatePart};
 use corvid_ast::{PromptDecl, Refinement, TypeRef};
+use std::collections::BTreeMap;
 
 /// Tokens allowed for the chat framing of each message (its role and the
 /// provider's markers around it), and for a request as a whole.
@@ -57,7 +62,15 @@ pub enum CallModel {
 pub struct ModelCall {
     pub model: CallModel,
     pub input_tokens: u64,
+    /// The most tokens the answer can take: the limit the request carries.
+    /// Of several models one is chosen from, the largest of their limits.
     pub output_tokens: u64,
+    /// Each model's own limit, by its name, where the call goes to one of
+    /// several whose limits differ. The pricer counts each at its own, so a
+    /// dear model with a small limit is not priced at a cheap one's large
+    /// one. Empty where `output_tokens` is every model's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub output_tokens_by_model: BTreeMap<String, u64>,
     /// The call asks for a structured reply, so its schema is sent too; the
     /// pricer adds the schema's tokens, which it can count exactly.
     pub structured_reply: bool,
@@ -71,6 +84,13 @@ pub struct ModelCall {
     /// were counted, where an image left the bound unknown.
     #[serde(default)]
     pub images: u64,
+}
+
+impl ModelCall {
+    /// The most tokens the answer can take when `model` gives it.
+    pub fn output_tokens_of(&self, model: &str) -> u64 {
+        self.output_tokens_by_model.get(model).copied().unwrap_or(self.output_tokens)
+    }
 }
 
 /// Why a bound is unknown.
@@ -147,20 +167,15 @@ impl PromptCalls {
 }
 
 /// The model calls one run of `prompt` makes, with their token bounds.
-pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
+///
+/// `model_limit` answers a declared model's own `max_tokens:` by the name
+/// a prompt names it by, as the runtime finds it when it sends a request.
+pub fn prompt_calls(prompt: &PromptDecl, model_limit: &dyn Fn(&str) -> Option<u64>) -> PromptCalls {
     let name = prompt.name.name.as_str();
     let mut unknown = Vec::new();
-    let output_tokens = match prompt.stream.max_tokens {
-        Some(max) => max,
-        None => {
-            unknown.push(UnknownReason::new(
-                UnknownKind::NoMaxTokens,
-                name,
-                format!("Prompt {name} has no max_tokens, so its reply has no length bound."),
-            ));
-            0
-        }
-    };
+    // Why a reply has no length bound; said before the other reasons, as
+    // a reader meets a prompt's limit first.
+    let mut no_limit = Vec::new();
     let input_tokens = input_bound(prompt, &mut unknown);
     // Every call is counted as sending the prompt's images: each model it
     // can reach, and an escalation, is sent them. An adversarial check's
@@ -181,21 +196,28 @@ pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
             format!("Prompt {name} sends the model's reply back to a model (repair or a judge), and a reply's bytes have no bound."),
         ));
     }
-    if prompt.capability_required.is_some() && prompt.named_models().is_empty() {
+    // Either requirement alone has the runtime pick the cheapest model that
+    // meets it, which need not be the deployment's default.
+    let required = [(&prompt.capability_required, "capability"), (&prompt.output_format_required, "output format")];
+    if let Some((_, by)) = required.iter().find(|(required, _)| required.is_some()).filter(|_| prompt.named_models().is_empty()) {
         unknown.push(UnknownReason::new(
             UnknownKind::ModelChosenAtRunTime,
             name,
-            format!("Prompt {name} picks a model by capability when it runs, so its price is not known before."),
+            format!("Prompt {name} picks a model by {by} when it runs, so its price is not known before."),
         ));
     }
-    let call = |model: CallModel| ModelCall {
-        model,
-        input_tokens,
-        output_tokens,
-        structured_reply: !is_text_reply(&prompt.return_ty),
-        batch: prompt.stream.batch.is_some(),
-        times: 1,
-        images,
+    let mut call = |model: CallModel| {
+        let (output_tokens, output_tokens_by_model) = output_bound(prompt, &model, model_limit, &mut no_limit);
+        ModelCall {
+            model,
+            input_tokens,
+            output_tokens,
+            output_tokens_by_model,
+            structured_reply: !is_text_reply(&prompt.return_ty),
+            batch: prompt.stream.batch.is_some(),
+            times: 1,
+            images,
+        }
     };
     let mut calls = Vec::new();
     if let Some(ensemble) = &prompt.ensemble {
@@ -218,7 +240,62 @@ pub fn prompt_calls(prompt: &PromptDecl) -> PromptCalls {
     if let Some(model) = &prompt.stream.escalate_to {
         calls.push(call(CallModel::Named(model.name.clone())));
     }
-    PromptCalls { calls, unknown }
+    no_limit.append(&mut unknown);
+    PromptCalls { calls, unknown: no_limit }
+}
+
+/// The most tokens the answer to one call of `prompt` can take: the limit
+/// its request carries (`corvid_ast::call_token_limit`). For a call that
+/// goes to one of several models, that is the largest of their limits, with
+/// each one's own where they differ. Where a request carries none, the
+/// answer has no bound here, and `no_limit` gains the reason, once, naming
+/// the model that sets none.
+fn output_bound(
+    prompt: &PromptDecl,
+    model: &CallModel,
+    model_limit: &dyn Fn(&str) -> Option<u64>,
+    no_limit: &mut Vec<UnknownReason>,
+) -> (u64, BTreeMap<String, u64>) {
+    let name = prompt.name.name.as_str();
+    let own = prompt.stream.max_tokens;
+    let mut missing = |message: String| {
+        if !no_limit.iter().any(|reason| reason.message == message) {
+            no_limit.push(UnknownReason::new(UnknownKind::NoMaxTokens, name, message));
+        }
+    };
+    let models: &[String] = match model {
+        // An adversarial check names its three stages, which are prompts:
+        // no model's limit is read for one.
+        CallModel::Named(_) if prompt.adversarial.is_some() => &[],
+        CallModel::Named(model) => std::slice::from_ref(model),
+        CallModel::DearestOf(models) => models,
+        // The request of a prompt that names no model carries no model's
+        // limit, whichever model the deployment answers it with.
+        CallModel::DeploymentDefault => &[],
+    };
+    if models.is_empty() {
+        let limit = corvid_ast::call_token_limit(own, None).unwrap_or_else(|| {
+            missing(format!("Prompt {name} has no max_tokens, so its reply has no length bound."));
+            0
+        });
+        return (limit, BTreeMap::new());
+    }
+    let mut by_model = BTreeMap::new();
+    for model in models {
+        match corvid_ast::call_token_limit(own, model_limit(model)) {
+            Some(limit) => {
+                by_model.insert(model.clone(), limit);
+            }
+            None => missing(format!(
+                "Neither prompt {name} nor model {model}, which it can be sent to, sets max_tokens, so its reply has no length bound. Give the prompt `with max_tokens N`, or the model its own `max_tokens: N` where it is declared."
+            )),
+        }
+    }
+    let largest = by_model.values().copied().max().unwrap_or(0);
+    if by_model.values().all(|limit| *limit == largest) {
+        by_model.clear();
+    }
+    (largest, by_model)
 }
 
 /// A `String` reply is text; any other is asked for with a schema.
@@ -605,7 +682,7 @@ fn prompt_bound(prompt: &str, calls: &PromptCalls, pricing: &dyn Pricing, file: 
                             }
                         }
                     };
-                    dearest = dearest.max(call_cost(input, call.output_tokens, input_per_million, output_per_million));
+                    dearest = dearest.max(call_cost(input, call.output_tokens_of(model), input_per_million, output_per_million));
                 }
             }
         }

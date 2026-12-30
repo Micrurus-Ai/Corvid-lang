@@ -29,6 +29,24 @@ model sonnet:
     input_cost_per_million: $3
     output_cost_per_million: $15
 
+model terse:
+    provider: anthropic
+    name: "claude-haiku-4-5"
+    input_cost_per_million: $1
+    output_cost_per_million: $5
+    max_tokens: 200
+
+prompt shorten(text: String where len_between(1, 100)) -> String:
+    route:
+        _ -> terse
+    "Shorten: {text}"
+
+prompt either(text: String where len_between(1, 100)) -> String:
+    route:
+        text == "terse" -> terse
+        _ -> sonnet
+    "Shorten: {text}"
+
 prompt summarize(text: String where len_between(1, 100)) -> String:
     route:
         _ -> haiku
@@ -44,6 +62,12 @@ public agent brief(text: String where len_between(1, 100)) -> String:
 
 public agent loose(text: String where len_between(1, 100)) -> String:
     return draft(text)
+
+public agent limited_by_its_model(text: String where len_between(1, 100)) -> String:
+    return shorten(text)
+
+public agent one_model_has_no_limit(text: String where len_between(1, 100)) -> String:
+    return either(text)
 
 server shop:
     route GET "/health" -> json String:
@@ -122,6 +146,16 @@ fn both_servers_serve_the_same_contract_priced_as_they_charge() {
         assert_eq!((haiku["input_per_million"].as_str(), haiku["priced_by"].as_str()), (Some("2.000000"), Some("configured")), "{haiku:#}");
         assert!(bound(&from_serve, "brief").is_string(), "{from_serve:#}");
         assert!(bound(&from_serve, "loose").is_string(), "the default model is known to a running server: {from_serve:#}");
+        // The prompt sets no `max_tokens`, so its model's own 200 is sent
+        // and counted: 691 tokens in at $1 a million, 200 out at $5.
+        assert_eq!(bound(&from_serve, "limited_by_its_model"), "0.001691", "{from_serve:#}");
+        let unbounded = from_serve["agents"].as_array().unwrap().iter().find(|a| a["name"] == "one_model_has_no_limit").unwrap();
+        let cost = &unbounded["capabilities"]["cost"];
+        assert!(cost["bound_usd"].is_null(), "{cost:#}");
+        let reasons = cost["unknown_because"].as_array().unwrap();
+        assert_eq!(reasons.len(), 1, "{reasons:#?}");
+        assert_eq!(reasons[0]["kind"], "no_max_tokens");
+        assert!(reasons[0]["message"].as_str().unwrap().contains("nor model sonnet,"), "{reasons:#?}");
     }
 
     // A prompt that names no model is priced at the default model each

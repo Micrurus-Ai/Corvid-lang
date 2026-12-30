@@ -1238,7 +1238,7 @@ impl CallableCosts<'_> {
                 reaches_batch
             }
             Some(Err(prompt)) => {
-                let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry);
+                let estimate = corvid_types::effects::compute_prompt_cost(prompt, self.registry, self.file, self.imports);
                 plans.insert(name.to_string(), corvid_types::effects::CostPlan::of(&estimate));
                 prompt.stream.batch.is_some()
             }

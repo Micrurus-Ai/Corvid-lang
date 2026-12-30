@@ -682,7 +682,8 @@ impl<'a> Lowerer<'a> {
                         name: m.name.name.clone(),
                         temperature: get("temperature"),
                         top_p: get("top_p"),
-                        max_tokens: get("max_tokens").map(|n| n as u64),
+                        // Read by the rule the `@budget` bound reads it by.
+                        max_tokens: corvid_ast::declared_max_tokens(m),
                         context_window: get("context_window").map(|n| n as u64),
                         provider: name_of("provider"),
                         provider_model: name_of("name"),
