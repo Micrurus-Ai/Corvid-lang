@@ -172,7 +172,7 @@ pub(crate) fn cmd_act(file: &Path, action: &str, json: Option<&str>, mode: Optio
         use corvid_runtime::action_status::{cases_in, of_returned_error};
         let answered = of_returned_error(&agent.return_ty, &cases_in(&ir.types))?.of_request_to(&ir, &agent.name);
         let answer = printed.as_ref()?;
-        answered.for_answer(answer).map(|_| (answered.refused_input(answer, corvid_public_json::refused_input::Sent::Flag), answer))
+        answered.for_answer(answer).map(|_| (answered.refused_input(answer, if json.is_some() { corvid_public_json::refused_input::Sent::ActionJson } else { corvid_public_json::refused_input::Sent::Flag }), answer))
     });
     if let Some((refused, answer)) = returned_error {
         match refused {
