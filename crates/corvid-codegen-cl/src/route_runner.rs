@@ -356,15 +356,15 @@ fn runner_action(ir: &IrFile, action: &corvid_ir::IrAction, judged: &IrFile, pla
         verified: None,
         media: None,
         page_language: None,
-        returned_error: returned_error(ir, &agent.return_ty),
+        returned_error: returned_error(ir, agent),
     })
 }
 
-/// What a returned `Err` of a handler declared to return `declared` is
-/// answered with, each case's own status included.
-fn returned_error(ir: &IrFile, declared: &Type) -> Option<corvid_runtime::action_status::ReturnedErrorStatus> {
+/// What a returned `Err` of `handler` is answered with, each case's own
+/// status included, and the input a returned refusal is said of.
+fn returned_error(ir: &IrFile, handler: &corvid_ir::IrAgent) -> Option<corvid_runtime::action_status::ReturnedErrorStatus> {
     use corvid_runtime::action_status::{cases_in, of_returned_error};
-    of_returned_error(declared, &cases_in(&ir.types))
+    of_returned_error(&handler.return_ty, &cases_in(&ir.types)).map(|answered| answered.of_request_to(ir, &handler.name))
 }
 
 /// An action's form for the route table (see [`RunnerAction::form`]).
@@ -422,7 +422,7 @@ fn runner_route(ir: &IrFile, route: &IrRoute, judged: &IrFile, plain: &dyn Fn(&T
         return Err(format!("internal compiler error: the handler `{}` is missing", route.handler_agent));
     };
     let encodable = |ty: &Type| crate::lowering::native_edge_answer_type(ty, &judged.types);
-    let returned_error = matches!(route.response_kind, RouteResponseKind::Json).then(|| returned_error(ir, &handler.return_ty)).flatten();
+    let returned_error = matches!(route.response_kind, RouteResponseKind::Json).then(|| returned_error(ir, handler)).flatten();
     let stream = match (&route.response_ty, &judged_handler.return_ty) {
         (Type::Stream(item), Type::Stream(judged_item)) => {
             if !encodable(judged_item) {

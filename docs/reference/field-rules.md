@@ -422,11 +422,21 @@ entry a refused parameter gets.
 - An assistant's call is told the entry as a tool error it can correct.
 
 To refuse several fields in one answer, return `Result<T, List<Refused>>`:
-each refusal is one entry, in the list's order. The entry's `path` is
-the field's name, and its `label` is made from that name; `in` is
-`body` for an action, and for a route the part its input arrives in.
-The `error` code is the one a refused input of the same request has:
-`invalid_input` for an action.
+each refusal is one entry, in the list's order. `in` is `body` for an
+action, and for a route the part its input arrives in.
+
+The entry names the field as the request's own input does. When the
+record the caller sent has a field of the same name, the entry's `path`
+is that field's JSON key and its `label` is that field's label, so a
+form says "Book title" beside the control called "Book title", even
+when the rule asked is another type's. When it has none, `path` is the
+name of the field whose rule was asked, and `label` is made from it.
+
+The `error` code for an action is `invalid_input`, however the input was
+sent. An action that takes one record answers its own refused input
+`invalid_body` for JSON and `invalid_form` for a form, so a client that
+reads the code expects either. A route's code is the one its own refused
+input has.
 
 A value nobody asked about still stops the request, with `500` and
 nothing stored. The server's log says which rule to ask:
