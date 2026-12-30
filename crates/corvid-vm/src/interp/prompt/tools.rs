@@ -173,7 +173,7 @@ impl PromptFunctions for InterpreterFunctions<'_, '_> {
         let interp = &mut *self.interp;
         let cost = interp.prompt_call_cost(
             self.prompt,
-            self.model,
+            response.charged_model(self.model),
             &self.req.rendered,
             response.usage,
             super::cost::reply_text_bytes(&response.value),

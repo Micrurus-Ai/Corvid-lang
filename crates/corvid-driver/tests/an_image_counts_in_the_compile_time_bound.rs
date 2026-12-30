@@ -57,7 +57,7 @@ fn the_bound_and_the_runtime_count_one_image_alike_on_every_model() {
     let tokens = corvid_syntax::lex(MODELS).unwrap();
     let (file, errors) = corvid_syntax::parse_file(&tokens);
     assert!(errors.is_empty(), "{errors:?}");
-    let declared = ContractPricing::declared(&file);
+    let declared = ContractPricing::declared(&file, None);
     let ir = compile_to_ir(MODELS).unwrap_or_else(|d| panic!("{d:#?}"));
     let runtime = corvid_runtime::Runtime::builder().build();
     for model in &ir.models {

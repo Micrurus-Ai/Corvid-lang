@@ -247,6 +247,11 @@ pub struct LlmResponse {
     /// travels with the answer, so whoever refuses the answer can say
     /// which line to correct without looking the question up again.
     pub recorded_from: Option<recorded::RecordedSource>,
+    /// The model that answered, when it is not the one the call was sent
+    /// to: the call failed there and moved (`fall_back_to`). Whoever charges
+    /// the answer charges it at this model's price
+    /// ([`Self::charged_model`]).
+    pub answered_by: Option<String>,
 }
 
 impl LlmResponse {
@@ -263,7 +268,13 @@ impl LlmResponse {
             engine: None,
             device: None,
             recorded_from: None,
+            answered_by: None,
         }
+    }
+
+    /// The model this answer is charged at, for a call sent to `sent_to`.
+    pub fn charged_model<'a>(&'a self, sent_to: &'a str) -> &'a str {
+        self.answered_by.as_deref().unwrap_or(sent_to)
     }
 
     pub fn with_confidence(

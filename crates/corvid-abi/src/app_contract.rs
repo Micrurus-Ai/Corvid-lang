@@ -1144,7 +1144,7 @@ pub fn emit_application_contract_and_plan(
     // measures the reply schemas from the program's own IR (the driver
     // does, lowering with its modules); unmeasured, a structured reply's
     // bound is unknown.
-    let pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file));
+    let pricing = opts.pricing.cloned().unwrap_or_else(|| crate::contract_cost::ContractPricing::declared(file, opts.cost_imports));
     let costs = CallableCosts { file, resolved, checked, registry, imports: opts.cost_imports };
     let mut plans = std::collections::BTreeMap::new();
     for agent in &mut agents {

@@ -38,8 +38,8 @@ fn a_cost_plan_read_back_prices_as_its_estimate_over_the_budgeted_examples() {
         let typechecked = super::typecheck_driver_file(&file, &resolved, path, None).result;
         let registry = corvid_types::effect_registry_for(&file, typechecked.modules.as_ref(), None);
         let imports = typechecked.modules.as_ref().map(|modules| corvid_types::CostImports::for_root(modules, None));
-        let declared = ContractPricing::declared(&file);
-        let mut measured = ContractPricing::declared(&file);
+        let declared = ContractPricing::declared(&file, imports.as_ref());
+        let mut measured = ContractPricing::declared(&file, imports.as_ref());
         measured.count_reply_schemas(&ir);
         for decl in &file.decls {
             let Decl::Agent(agent) = decl else { continue };
