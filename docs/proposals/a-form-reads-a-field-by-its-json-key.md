@@ -25,8 +25,8 @@ This compiled and did not work. One program, asked the same things of both serve
 | --- | --- | --- |
 | JSON, by the key | read | read |
 | A form, by the key | refused: `captcha` was not sent | refused: `captcha` was not sent |
-| A form, by the Corvid name | read | refused: `cf-turnstile-response` was not sent |
-| A query, by the key | an optional field is silently `None` | the same |
+| A form, by the Corvid name | read | refused: `captcha` is not a field |
+| A query, by the key | an optional field is silently `None` | refused, as every query with such a field |
 | `form_for`, nothing filled in | sends the Corvid name | sends the Corvid name, which it then refuses |
 | `form_for` with values, `button_for`, `address_for` | the page stops with an error | the same |
 
@@ -40,7 +40,7 @@ The [proposal that added the key](json-field-keys.md) left forms out on purpose,
 
 - Both servers read a form's and a query's field by its key.
 - `form_for`, `button_for` and `address_for` send the key, and so does a refused form that comes back.
-- A refusal calls the field its key in `path`, as a JSON body's refusal does. The label a person reads does not change: it is `shown as`, or is made from the Corvid name (`captcha` is "Captcha").
+- A refusal calls the field its key in `path`, spelled as a JSON body's refusal spells it (`replyTo`, `["cf-turnstile-response"]`). The label a person reads does not change: it is `shown as`, or is made from the Corvid name (`captcha` is "Captcha").
 - **The Corvid name is still read** when a field has a key. Text sent under both names is one field given twice, and is refused with "Give one value here."
 - A Corvid name that is another field's key belongs to that other field.
 - A key cannot be a name a form keeps for itself (`corvid_csrf`, `corvid_form`, `corvid_back`), as a field's name cannot.
@@ -71,14 +71,15 @@ Reading both costs one rule and breaks none of them. What Corvid writes, publish
 
 Only a record with `@json(key: ...)` or `@json(case: ...)` that a form or a query reads is affected. In this repository no example, recipe, tour, book chapter, starter or test program has one: `@json` appears in no `.cor` file, and in tests only on records read as JSON.
 
-On a built server no form or query with such a field worked, except a query whose keyed fields were all optional and left out, so nothing that worked there changes. On `corvid serve`:
+A built server refused every form and every query with such a field, so nothing that worked there changes. On `corvid serve`:
 
 1. **A drawn form's control is named by the key.** A page script, a style or a browser test that finds the control by the Corvid name (`[name=reply_to]`) no longer does.
-2. **A refusal's `path` is the key.** A caller that matches `path` to the Corvid name no longer does. A rule that is a `calc` already said the key.
+2. **A refusal's `path` is the key.** A caller that matches `path` to the Corvid name no longer does. A `calc` that was the only rule to refuse already said the key, spelled so.
 3. **A text sent under the key is read.** It was ignored.
 4. **A form that sends both names is refused.** The Corvid name was read and the key ignored.
 5. **A record whose key is one of the form's own three names does not compile** as a form or an action's input.
 6. Two fields that take each other's names (`from` with the key `to`, and `to` with the key `from`) are read by their keys, so each now holds what the other did.
+7. A refusal by a `calc` made its label from the key, in a JSON body too, on both servers (`ReplyTo` for `reply_to`). It now has the label a form shows (`Reply to`).
 
 ## The three tiers
 
@@ -88,5 +89,6 @@ On a built server no form or query with such a field worked, except a query whos
 
 ## Not part of this
 
+- A refusal the program returns (`Type.field.check`) still names the field by its Corvid name in `path`, in JSON and in a form, as its page says. The form that comes back shows it at the right control.
 - `browser state` over a record with a key is still refused when the page is drawn, on both servers.
 - A refused form that comes back is the drawn form, which does not hold the captcha's own widget.

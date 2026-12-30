@@ -33,7 +33,7 @@ The name in the quotes is the field's key. It is what a JSON body, a form and a 
 
 This is how a form with a captcha is read: the captcha adds a field with a name of its own to the page's form, such as `cf-turnstile-response` or `g-recaptcha-response`. Write that form by hand, as `form_for` would draw a second control with the same name.
 
-- **A refusal** calls the field its key in `path`. Its `label` is the field's `shown as`, or is made from the field's name: `Captcha`.
+- **A refusal** calls the field its key in `path`, written as for a JSON body: `replyTo`, and `["cf-turnstile-response"]` for a key that is not a plain name. Its `label` is the field's `shown as`, or is made from the field's name: `Captcha`.
 - **The field's name is read too**, in a form and a query, so a page or a link written before the key was read keeps working. A form that sends both is refused with "Give one value here." A JSON body is read by the key alone.
 - **A key cannot be** `corvid_csrf`, `corvid_form` or `corvid_back` on a record that a form sends: a form keeps those names for itself.
 - **A segment of a route's path, a parameter of an action and a flag of `corvid act`** have no key: each is its own name.

@@ -171,24 +171,39 @@ fn refused_page(
     back: &str,
     types: &Types<'_>,
 ) -> Option<String> {
-    let refused = refused_fields(json);
+    let mut refused = refused_fields(json);
     if refused.is_empty() {
         return None;
     }
     let given = corvid_text::form_values(posted).ok()?;
     let own = posted_form(forms, &given, target);
     let button = own.and_then(|form| form.label.as_deref()).unwrap_or(button);
-    let fields: Vec<FormField<'_>> = match input {
-        FormInput::Record(record) => types.get(record_id(record)?)?.fields.iter().map(FormField::from).collect(),
-        FormInput::Parameters(params) => params,
+    let (given, fields): (_, Vec<FormField<'_>>) = match input {
+        // What was typed is read as the servers read it: a record's field
+        // under its JSON key, which is what its control sends it as.
+        FormInput::Record(record) => {
+            let declared = &types.get(record_id(record)?)?.fields;
+            (corvid_public_json::request_names::under_their_keys(&given, declared).into_owned(), declared.iter().map(FormField::from).collect())
+        }
+        FormInput::Parameters(params) => (given, params),
     };
+    // Each refusal is shown at the control its path is of. One the program
+    // returned (`Type.field.check`) names a field by its Corvid name, so a
+    // path that is no control's is that field's.
+    for one in &mut refused {
+        let at = |path_of: fn(&FormField<'_>) -> String| fields.iter().find(|field| path_of(field) == one.path).map(|field| field.sent_as.to_string());
+        let control = at(|field| corvid_public_json::request_names::path_in_request_text(field.sent_as)).or_else(|| at(|field| field.name.to_string()));
+        if let Some(control) = control {
+            one.path = control;
+        }
+    }
     // Under a field, the sentence alone: the label is drawn just above it.
     let under: Vec<(String, String)> = refused.iter().map(|field| (field.path.clone(), field.message.clone())).collect();
     // In the list at the top, the label and the sentence, linked to the
     // field when the form draws one of that name. A refusal that names no
     // field of the form (the whole request, or a field the program refused
     // that the form does not hold) is listed with no link to follow.
-    let drawn = |path: &str| fields.iter().any(|field| field.name == path);
+    let drawn = |path: &str| fields.iter().any(|field| field.sent_as == path);
     let listed: Vec<(String, String)> =
         refused.iter().map(|field| (if drawn(&field.path) { field.path.clone() } else { String::new() }, field.listed())).collect();
     let form = refused_form(target, &fields, &given, &under, button, own.map(|form| form.number), Some(back), types)?;

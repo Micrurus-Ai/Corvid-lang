@@ -14,7 +14,7 @@ type NewComment:
 ```
 
 - **`form_for`, `button_for` and `address_for` send the key.** Given a value, they stopped the page with an error for such a record; they now draw it.
-- **A refusal's `path` is the key,** as for a JSON body. Its `label` and `message` are unchanged.
+- **A refusal's `path` is the key,** as for a JSON body: `replyTo`, and `["cf-turnstile-response"]` for a key that is not a plain name. Its `message` is unchanged, and its `label` is still made from the field's name. A rule that is a `calc` made the label from the key, in JSON too (`ReplyTo` for the field `reply_to`); it now says the field's own (`Reply to`).
 - **The Corvid name is still read** (`captcha` above). A form or a query that sends both names is refused with "Give one value here."
 - **A built server reads these forms.** It refused every form whose required field had a key.
 - **A key cannot be `corvid_csrf`, `corvid_form` or `corvid_back`** on a record a form sends. This is an error when you compile.

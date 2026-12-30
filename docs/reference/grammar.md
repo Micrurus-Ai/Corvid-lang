@@ -125,9 +125,10 @@ type_field        ::= json_key_attr? IDENT ':' type_ref ('shown' 'as' STRING)? r
 # `from_json`, prompts, OpenAPI, generated clients), in a form and in a
 # query string, when it differs from the field name. `@json(case:)`
 # derives every key from the snake_case name (`created_at` is
-# `createdAt`, `CreatedAt` or `created-at`); a field's own `@json(key:)` wins. Code always uses the field name. Two
-# fields with one key, or an empty key, is a compile error. A variant's
-# payload travels by position, so its fields take no `@json`.
+# `createdAt`, `CreatedAt` or `created-at`); a field's own `@json(key:)`
+# wins. Code always uses the field name. Two fields with one key, or an
+# empty key, is a compile error. A variant's payload travels by position,
+# so its fields take no `@json`.
 json_case_attr    ::= '@' 'json' '(' 'case' ':' ('camel' | 'pascal' | 'kebab') ')' NEWLINE
 json_key_attr     ::= '@' 'json' '(' 'key' ':' STRING_LITERAL ')' NEWLINE
 
