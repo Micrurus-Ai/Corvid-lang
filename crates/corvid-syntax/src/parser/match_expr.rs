@@ -333,14 +333,19 @@ impl<'a> Parser<'a> {
                     }),
                 }
             }
-            other => Err(ParseError {
+            // `Err(error) -> error`: a reserved word as the name a pattern
+            // binds. It is reported once and read as the name, so the arms
+            // after it are read too.
+            other => if let Some((name, name_span)) = self.reserved_word_as_name() {
+                Ok(Pattern::Name { name: Ident::new(name, name_span), module: None, span: name_span })
+            } else { Err(ParseError {
                 kind: ParseErrorKind::UnexpectedToken {
                     got: describe_token(&other),
                     expected: "a pattern: literal, `_`, a binding name, `Variant(...)`, or `Type { ... }`"
                         .into(),
                 },
                 span: start,
-            }),
+            }) },
         }
     }
 }

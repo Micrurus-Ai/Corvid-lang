@@ -102,6 +102,15 @@ enum Most {
     Unknown,
 }
 
+impl Most {
+    fn known(&self) -> Option<u8> {
+        match self {
+            Most::Known(most) => Some(*most),
+            _ => None,
+        }
+    }
+}
+
 const MAX_SCALE: u8 = corvid_decimal::MAX_SCALE;
 
 impl Places {
@@ -382,6 +391,7 @@ impl<'a> Checker<'a> {
                                 amount,
                                 currency: currency.to_string(),
                                 digits: Some(digits),
+                                allowed: places.most.known(),
                             },
                             call.span,
                         ));
@@ -397,6 +407,7 @@ impl<'a> Checker<'a> {
                                 amount,
                                 currency: written_path(&call.currency).unwrap_or_else(|| "currency".to_string()),
                                 digits: None,
+                                allowed: places.most.known(),
                             },
                             call.span,
                         ));
