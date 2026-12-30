@@ -273,13 +273,14 @@ impl SchemaHistory<'_, '_> {
     fn run_one(&mut self, statement: &str) -> Result<()> {
         let tx = &mut *self.inner.0;
         if let Err(error) = tx.batch_execute(statement) {
-            let code = error.code().map(|code| code.code().to_string());
-            return Err(match code.as_deref() {
-                Some("55P03") => anyhow::anyhow!(
+            use postgres::error::SqlState;
+            let code = error.code();
+            return Err(match code {
+                Some(code) if *code == SqlState::LOCK_NOT_AVAILABLE => anyhow::anyhow!(
                     "`{}` waited for a lock another connection holds; the plan does not queue behind the database's own work, and a statement in its own schema should need nothing another connection uses, so plan it with `--scratch` against an empty database",
                     excerpt(statement)
                 ),
-                Some("57014") => anyhow::anyhow!(
+                Some(code) if *code == SqlState::QUERY_CANCELED => anyhow::anyhow!(
                     "`{}` ran longer than {STATEMENT_TIMEOUT}, the most one statement may take when planning in the program's own database; plan it with `--scratch` against an empty database",
                     excerpt(statement)
                 ),
