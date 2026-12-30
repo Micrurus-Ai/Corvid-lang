@@ -156,7 +156,7 @@ fn ensemble_answer(
     // recorded; answers the decoded value and its text for the vote.
     let take = |model: &str, response: crate::llm::LlmResponse| -> Result<(NativeAnswer, String), EnsembleFailure> {
         if let Some(declared) = call.declared {
-            charge_declared_when_unpriced(state, model, declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
+            charge_declared_when_unpriced(state, response.charged_model(model), declared).map_err(|e| EnsembleFailure::Stop(e.to_string()))?;
         }
         let recorded_from = response.recorded_from.clone();
         let answer = decode(response.value).map_err(|reason| EnsembleFailure::Unusable(reason, recorded_from))?;
@@ -745,7 +745,7 @@ pub unsafe extern "C" fn corvid_prompt_call_typed(
                     // broken configuration is a deployment bug, not a
                     // provider outage, so no `try` takes it, as on the
                     // interpreter.
-                    if let Err(e) = charge_declared_when_unpriced(state, &model, declared) {
+                    if let Err(e) = charge_declared_when_unpriced(state, response.charged_model(&model), declared) {
                         record_json_bridge_ns(bridge_start, prompt_wait_before, mock_dispatch_before);
                         return fail(prompt_failure(&prompt_name, &e), None, payload);
                     }

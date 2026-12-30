@@ -1212,7 +1212,7 @@ fn scan_expr_parts(expr: &IrExpr, current_return_ty: &Type, context: ScanContext
             scan_expr(receiver, current_return_ty, context)
         }
         IrExprKind::BuiltinMethod { kind: corvid_types::BuiltinMethodKind::JsonEncode, receiver, .. }
-            if corvid_codegen_cl::native_json_encodable_type(&receiver.ty, context.types) =>
+            if corvid_codegen_cl::native_to_json_type(&receiver.ty, context.types) =>
         {
             scan_expr(receiver, current_return_ty, context)
         }
