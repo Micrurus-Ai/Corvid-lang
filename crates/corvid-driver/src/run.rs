@@ -16,9 +16,10 @@ use super::{
 use corvid_ir::IrFile;
 use corvid_runtime::{
     load_dotenv_walking, HttpEgressPolicy, IoToolPolicy,
-    Runtime, StdinApprover, Tracer,
+    Runtime, StdinApprover,
 };
 use corvid_runtime::test_switches::{Honoured as HonouredSwitches, MadeFor as TestSwitchesFor};
+use corvid_runtime::trace_switch::Recording;
 use corvid_vm::{InterpError, Value};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -165,6 +166,16 @@ pub fn run_with_target(
     run_program(path, target, tools_lib, args, connector_mode, false, &TestSwitchesFor::developer_command("corvid run", false))
 }
 
+/// Read the `.env` a run of the program at `path` reads: the one beside it
+/// or above it, then the one in or above the working directory. A variable
+/// already set is kept.
+pub fn load_run_environment(path: &Path) {
+    if let Some(parent) = path.parent() {
+        let _ = load_dotenv_walking(parent);
+    }
+    let _ = load_dotenv_walking(&std::env::current_dir().unwrap_or_else(|_| Path::new(".").into()));
+}
+
 /// The test switches are decided once, here, after the project's `.env`
 /// files are read and before anything is compiled, built or started, so
 /// the interpreter and native code refuse alike. A run that honours one
@@ -181,10 +192,7 @@ fn run_program(
     // Env is loaded for both tiers: the native binary may read it via
     // libc `getenv` (the entry shim's leak-counter toggle does), and the
     // interpreter needs API keys from it.
-    if let Some(parent) = path.parent() {
-        let _ = load_dotenv_walking(parent);
-    }
-    let _ = load_dotenv_walking(&std::env::current_dir().unwrap_or_else(|_| Path::new(".").into()));
+    load_run_environment(path);
 
     let switches = match corvid_runtime::test_switches::decide(made_for) {
         Ok(switches) => switches,
@@ -195,6 +203,12 @@ fn run_program(
     };
     switches.say_line_once();
     let switches = &switches;
+    // Where the run is recorded, refused here when the environment asks for
+    // something unknown: before a program is built or started.
+    if let Err(reason) = Recording::from_environment() {
+        eprintln!("error: {reason}");
+        return Ok(crate::refused::REFUSED_STATUS);
+    }
 
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -585,7 +599,8 @@ pub fn interpreter_runtime(
     switches: &HonouredSwitches,
 ) -> Result<Option<Runtime>, anyhow::Error> {
     let trace_dir = trace_dir_for(path);
-    let tracer = Tracer::open(&trace_dir, corvid_runtime::fresh_run_id());
+    let recording = Recording::from_environment().map_err(crate::refused::refused)?;
+    let tracer = recording.new_run(&trace_dir);
 
     let approver: std::sync::Arc<dyn corvid_runtime::approvals::Approver> = if switches.approves_all() {
         std::sync::Arc::new(corvid_runtime::approvals::ProgrammaticApprover::always_yes())
@@ -595,7 +610,7 @@ pub fn interpreter_runtime(
     let mut builder = Runtime::builder()
         .approver(approver)
         .tracer(tracer)
-        .trace_source(Some(source_for_trace(path, &trace_dir)));
+        .trace_source(Some(source_for_trace(path, &recording.folder(&trace_dir))));
     #[cfg(feature = "python")]
     if !ir.tools.is_empty() {
         let tools = corvid_runtime::python_tools::install_python_tools(path)?;
@@ -803,18 +818,23 @@ fn run_via_native_tier(
     // `corvid run` is a development command, so it records the run under
     // the project's `target/trace`, as it does on the interpreter. A
     // compiled binary run on its own follows the program's `traces:`
-    // instead (lineage L5); an operator's own `CORVID_TRACE_PATH` wins.
-    if std::env::var_os("CORVID_TRACE_PATH").is_none() {
-        let trace_dir = trace_dir_for(path);
+    // instead (lineage L5). What the environment asks for wins, on the
+    // interpreter and here alike, and the binary reads it itself: recording
+    // off, or the one file it names.
+    let trace_dir = trace_dir_for(path);
+    let recording = Recording::from_environment().map_err(crate::refused::refused)?;
+    if recording == Recording::AsUsual {
         std::fs::create_dir_all(&trace_dir).map_err(|e| anyhow::anyhow!("create `{}`: {e}", trace_dir.display()))?;
         // One id names the file and the run, as on the interpreter.
         let run_id = corvid_runtime::fresh_run_id();
         let trace_path = trace_dir.join(format!("{run_id}.jsonl"));
-        connector_env.push(("CORVID_TRACE_PATH", trace_path.display().to_string()));
+        connector_env.push((corvid_runtime::trace_switch::PATH_ENV, trace_path.display().to_string()));
         connector_env.push((corvid_runtime::TRACE_RUN_ID_ENV, run_id));
+    }
+    if !recording.is_off() {
         // The trace names the program it is a run of, as an interpreter
         // run's does, so `corvid replay <trace>` finds it.
-        connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &trace_dir)));
+        connector_env.push((corvid_runtime::TRACE_SOURCE_ENV, source_for_trace(path, &recording.folder(&trace_dir))));
     }
     // Said once the binary exists and before it starts, so a run that
     // falls back to the interpreter never says it ran as native code.

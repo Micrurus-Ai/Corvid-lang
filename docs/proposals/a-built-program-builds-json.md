@@ -49,7 +49,7 @@ A connector operation is also a call the program declares. It is judged by the s
 - **Nothing that std:json, a prompt, a tool or a connector sends or reads.**
 - **A route and a job carry one too (readiness 768).** A built server's route answers, streams or takes as its body a `JsonValue`, alone or in a record, and a built job runner takes and answers one, each as the JSON itself, as `corvid serve` and the interpreter's job executor do. The rule is one pair in `public_json.rs`, `native_edge_answer_type` (what is sent) and `native_edge_input_type` (what is read), which the route runner and the job runner both ask. A trace records one as the JSON it holds (`native_recorded_value_type`), as the interpreter records it.
 - **An action carries one too.** A built server's action takes and answers a `JsonValue`, alone or in a record, by the same rule as a route (`native_edge_answer_type`). A form cannot carry one, and both servers refuse such a form with the same `415`. The application contract and the published description come from the one shared generator, so both servers describe the action alike.
-- **Still refused, by name:** a table column of one (storage, migration and queries), on 768.
+- **A table column** of one is stored and read as the JSON itself, the same text whichever engine wrote it, and `.to_json()` on one builds (done 2026-12-30). Nothing is still refused.
 
 ## Alternatives considered
 

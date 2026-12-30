@@ -119,26 +119,18 @@ fn events(trace: &Path) -> Vec<(String, String)> {
     events
 }
 
-/// The interpreter's trace, which `corvid run` keeps under `target/trace`.
-fn interpreter_trace(dir: &Path) -> std::path::PathBuf {
-    let traces = dir.join("target").join("trace");
-    let mut found: Vec<_> = std::fs::read_dir(&traces).unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert_eq!(found.len(), 1, "one interpreter trace in {}", traces.display());
-    found.remove(0)
-}
-
 #[test]
 fn untyped_json_and_database_rows_read_alike_on_both_engines() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("main.cor"), PROGRAM).unwrap();
-    let native_trace = dir.path().join("native.jsonl");
-    let interpreted = run(dir.path(), "interp", &native_trace);
+    let (interpreted_trace, native_trace) = (dir.path().join("interpreted.jsonl"), dir.path().join("native.jsonl"));
+    let interpreted = run(dir.path(), "interp", &interpreted_trace);
     assert!(interpreted.status.success(), "{}", String::from_utf8_lossy(&interpreted.stderr));
     let answer = String::from_utf8_lossy(&interpreted.stdout).to_string();
     assert!(answer.contains("made | 1 c1 2.5 0 | 2 c2 5.0 1 | refused"), "{answer}");
     assert!(answer.contains("ada 36 0.5 true"), "{answer}");
     assert!(answer.contains("true true"), "two values with their keys in another order are equal: {answer}");
-    let interpreted_events = events(&interpreter_trace(dir.path()));
+    let interpreted_events = events(&interpreted_trace);
     let built = run(dir.path(), "native", &native_trace);
     assert!(built.status.success(), "a built program reads untyped JSON: {}", String::from_utf8_lossy(&built.stderr));
     assert_eq!(String::from_utf8_lossy(&built.stdout), answer, "a built program answers what the interpreter answers");

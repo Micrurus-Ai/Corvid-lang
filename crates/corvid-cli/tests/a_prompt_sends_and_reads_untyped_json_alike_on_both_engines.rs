@@ -73,13 +73,6 @@ fn events(trace: &Path) -> Vec<serde_json::Value> {
         .collect()
 }
 
-fn interpreter_trace(dir: &Path) -> std::path::PathBuf {
-    let traces = dir.join("target").join("trace");
-    let mut found: Vec<_> = std::fs::read_dir(&traces).unwrap().map(|entry| entry.unwrap().path()).collect();
-    assert_eq!(found.len(), 1, "one interpreter trace in {}", traces.display());
-    found.remove(0)
-}
-
 #[test]
 fn a_prompt_sends_and_reads_untyped_json_alike_on_both_engines() {
     let dir = tempfile::tempdir().unwrap();
@@ -88,15 +81,15 @@ fn a_prompt_sends_and_reads_untyped_json_alike_on_both_engines() {
     std::fs::create_dir_all(dir.path().join("answers")).unwrap();
     std::fs::write(dir.path().join("answers").join("tag.jsonl"), format!("{TAG}\n")).unwrap();
     std::fs::write(dir.path().join("answers").join("file.jsonl"), format!("{FILE}\n")).unwrap();
-    let native_trace = dir.path().join("native.jsonl");
+    let (interpreted_trace, native_trace) = (dir.path().join("interpreted.jsonl"), dir.path().join("native.jsonl"));
 
-    let interpreted = run(dir.path(), "interp", &native_trace);
+    let interpreted = run(dir.path(), "interp", &interpreted_trace);
     assert!(interpreted.status.success(), "{}", String::from_utf8_lossy(&interpreted.stderr));
     let answer = String::from_utf8_lossy(&interpreted.stdout).to_string();
     // A recorded answer is found only when the question matches it, so the
     // answer also holds the text each engine asked.
     assert_eq!(answer.trim(), "kitchen 3 B4 ada true");
-    let interpreted_events = events(&interpreter_trace(dir.path()));
+    let interpreted_events = events(&interpreted_trace);
 
     let built = run(dir.path(), "native", &native_trace);
     assert!(built.status.success(), "a built program runs it: {}", String::from_utf8_lossy(&built.stderr));

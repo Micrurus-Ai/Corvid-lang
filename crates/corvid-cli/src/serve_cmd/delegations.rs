@@ -71,13 +71,13 @@ fn refused(status: StatusCode, error: &str, detail: &str) -> Response {
     (status, Json(json!({ "error": error, "detail": detail }))).into_response()
 }
 
-/// Report a record that could not be written, and answer, with what the
+/// Say in the log why any store failed, and answer, with what the
 /// route did traced in the request's run under `label`: a grant made, or
 /// revoked with every call still waiting under it, as a built server's
 /// grant runner records it.
 fn answered(state: &ServeState, label: &str, answer: Answer, done: Done) -> Response {
     for failure in done.store_failures {
-        eprintln!("corvid serve: the activity store failed: {failure}");
+        super::public_failure::log_internal_failure(label, "store_failed", &failure.to_string());
     }
     let status = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     let response = match answer.body {
@@ -106,7 +106,8 @@ fn list(state: &ServeState, headers: &axum::http::HeaderMap) -> Response {
         Err(refused) => return refused,
     };
     let Some(ctx) = &state.auth_context else { return refused(StatusCode::UNAUTHORIZED, "authentication_required", "") };
-    answered(state, &format!("GET {DELEGATIONS_PATH}"), grants::list(&ctx.auth, &enforced.actor.id, epoch_ms()), Done::default())
+    let (answer, done) = grants::list(&ctx.auth, &enforced.actor.id, epoch_ms());
+    answered(state, &format!("GET {DELEGATIONS_PATH}"), answer, done)
 }
 
 /// `DELETE /__delegations/:id`: the person revokes one of their grants.

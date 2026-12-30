@@ -10,16 +10,35 @@
 //! will ask to be recorded again rather than keep a secret on disk.
 
 use anyhow::{Context, Result};
+use corvid_runtime::trace_switch::Recording;
 use corvid_trace_schema::{read_events_from_path, TraceEvent};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Refuse `--record` before the run when recording is off: the answers are
+/// taken from the run's trace, and the run asks a model that costs money.
+/// The project's `.env` is read first, as the run reads it.
+pub(crate) fn refuse_without_a_trace(source: &Path) -> Result<()> {
+    corvid_driver::load_run_environment(source);
+    corvid_runtime::trace_switch::refuse_when_off("`corvid run --record`").map_err(corvid_driver::refused::refused)
+}
+
 /// Record the answers from the most recent run of `source`.
 pub(crate) fn record_from_last_run(source: &Path) -> Result<()> {
-    let trace = latest_trace(&corvid_driver::trace_dir_for(source))
-        .context("`--record` found no trace of the run; the run must write one")?;
-    let events = read_events_from_path(&trace).with_context(|| format!("reading `{}`", trace.display()))?;
+    let recording = Recording::from_environment().map_err(corvid_driver::refused::refused)?;
+    // The run is where it was recorded: in the file the environment names,
+    // or in the newest file of the project's folder.
+    let trace = match recording.file() {
+        Some(file) => Some(file.to_path_buf()),
+        None => latest_trace(&corvid_driver::trace_dir_for(source)),
+    }
+    .context("`--record` found no trace of the run; the run must write one")?;
+    let mut events = read_events_from_path(&trace).with_context(|| format!("reading `{}`", trace.display()))?;
+    // A named file may hold earlier runs before this one.
+    if let Some(last) = events.last().map(|event| event.run_id().to_string()) {
+        events.retain(|event| event.run_id() == last);
+    }
     let dir = corvid_driver::answers_dir_for(source).map_err(anyhow::Error::msg)?;
     let recorded = record_answers(&events, &dir)?;
     match recorded {

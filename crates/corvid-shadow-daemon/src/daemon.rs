@@ -223,6 +223,8 @@ impl ShadowDaemon {
 }
 
 pub async fn start_daemon(config_path: &Path) -> Result<ShadowDaemonHandle> {
+    // Every shadow replay is judged by the trace it writes.
+    corvid_runtime::trace_switch::refuse_when_off("`corvid-shadow start`").map_err(anyhow::Error::msg)?;
     let (config, warnings) = load_config(config_path)?;
     for warning in warnings {
         eprintln!("warning: {warning}");
