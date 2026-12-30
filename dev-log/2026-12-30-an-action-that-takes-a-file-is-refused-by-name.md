@@ -14,7 +14,11 @@ Before changing the words, the program was served with `corvid serve` to see whe
 ## Filed
 
 - 786: an action takes a file, on both servers. `corvid serve`'s half is the interface and interpreter session's.
-- `Upload<<unknown>>`, the name of `Upload<Csv>` in `corvid serve`'s refusal, and `corvid check` accepting an action no server takes: the interface and interpreter session took both, with the same sentence. Once the check refuses such a program, this refusal stays as the backstop for one that reaches the build without it.
+- `Upload<<unknown>>`, the name of `Upload<Csv>` in `corvid serve`'s refusal, and `corvid check` saying nothing of an action no server takes: the interface and interpreter session took both. The check warns, not refuses, because a route may call such an action from the program, which works under `corvid serve`.
+
+## A narrowing this leaves
+
+The refusal is of the whole program. A program whose route takes the file and passes it to such an action runs under `corvid serve`, and `corvid check` only warns for it, since nobody outside the program can call the action. `corvid build --target=server` refuses it, as it did before with the internal error. Added to 786: the built server should build such a program and answer the action's own address as `corvid serve` does.
 
 ## Tested
 
