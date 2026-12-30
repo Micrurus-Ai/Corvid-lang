@@ -513,7 +513,7 @@ fn deprecations(root: &Path) -> Result<Vec<UpgradeFinding>> {
             if warning.origin.is_some() || !corvid_types::STOPS_COMPILING.contains(&warning.code) {
                 continue;
             }
-            let rewritten = crate::fmt_cmd::respelled(&source).is_ok_and(|text| text.is_some());
+            let rewritten = crate::fmt_cmd::respelled(&source, &path).is_ok_and(|text| text.is_some());
             findings.push(UpgradeFinding {
                 path: path.display().to_string(),
                 rule_id: warning.code,
@@ -548,7 +548,7 @@ fn respell_files(root: &Path) -> Result<Vec<UpgradeFinding>> {
             continue;
         }
         let source = fs::read_to_string(&path).with_context(|| format!("read `{}`", path.display()))?;
-        match crate::fmt_cmd::respelled(&source) {
+        match crate::fmt_cmd::respelled(&source, &path) {
             Ok(None) => {}
             Ok(Some(text)) => {
                 fs::write(&path, text).with_context(|| format!("write `{}`", path.display()))?;
