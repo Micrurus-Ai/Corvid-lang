@@ -21,6 +21,31 @@ from verify_client_package import CLIENT, ROOT, built, packed, run, tools
 
 REACT = ROOT / "sdk/typescript/react"
 APP = ROOT / "sdk/typescript/client/test/boards.cor"
+NAMES = ROOT / "sdk/typescript/client/test/names.cor"
+
+# Each call to a name TypeScript takes for itself, and what reaches the
+# server: the action's own name, and each value under its own key.
+CALLS = """import { CorvidClient } from "@corvid-lang/client";
+import { Api } from "./js/api.js";
+
+globalThis.fetch = async (url, sent) => {
+  console.log(new URL(url).pathname, sent?.body ?? "");
+  return new Response("1", { headers: { "content-type": "application/json" } });
+};
+const api = new Api(new CorvidClient({ baseUrl: "http://127.0.0.1:9" }));
+await api.sign_up({ new: "Ada", "cf-turnstile-response": "token", "first-visit": 1 });
+await api.move(1, 2, "up");
+await api.client__(3);
+await api.client_(4);
+await api.logout_(5);
+await api.route("GET /lessons/{class}/{new}", "maths", 6);
+"""
+SENT = """/actions/sign_up {"new":"Ada","cf-turnstile-response":"token","first-visit":1}
+/actions/move {"class":1,"class_":2,"default":"up"}
+/actions/client {"id":3}
+/actions/client_ {"id":4}
+/actions/logout {"var":5}
+/lessons/maths/6"""
 
 RENDERS = """import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -60,6 +85,22 @@ def on_starter(npm: str, node: str, starter: Path, files: list[str], react: list
     print("The installed components render in Node")
 
 
+def names_compile(cli: str, node: str, starter: Path) -> None:
+    """A starter for names TypeScript takes for itself, on the packages `starter` has."""
+    names = starter / "names"
+    run([cli, "generate", "frontend", str(NAMES), "--out", str(names)], starter)
+    tsc = [node, str(starter / "node_modules/typescript/bin/tsc")]
+    run([*tsc, "--noEmit"], names)
+    settings = {"noEmit": False, "outDir": "js", "rootDir": "src/corvid"}
+    (names / "tsconfig.calls.json").write_text(json.dumps({"extends": "./tsconfig.json", "compilerOptions": settings, "include": ["src/corvid"]}), encoding="utf-8")
+    run([*tsc, "--project", "tsconfig.calls.json"], names)
+    (names / "calls.mjs").write_text(CALLS, encoding="utf-8")
+    sent = [line.rstrip() for line in run([node, "calls.mjs"], names).splitlines()]
+    if sent != SENT.splitlines():
+        sys.exit("The renamed calls did not send what the app declares:\n" + "\n".join(sent))
+    print("A name TypeScript takes for itself compiles, and is sent as the app declares it")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", type=Path, required=True, help="the corvid to write the starter with")
@@ -97,6 +138,7 @@ def main() -> None:
         on_older = work / "starter-on-older"
         shutil.copytree(starter, on_older)
         on_starter(npm, node, starter, files, [])
+        names_compile(cli, node, starter)
         types = [f"@types/react@{older_types}", f"@types/react-dom@{older_types}"]
         on_starter(npm, node, on_older, files, [f"react@{older}", f"react-dom@{older}", *types])
 

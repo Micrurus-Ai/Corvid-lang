@@ -217,10 +217,13 @@ fn a_native_binary_applies_the_backend_its_corvid_toml_chooses() {
     assert!(output.status.success(), "stderr={}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "[14.0,26.0]");
 
-    // The operator's `corvid.toml` beside the binary names a backend Corvid
-    // does not run: refused at startup, as the checker refuses it.
-    std::fs::write(binary.parent().unwrap().join("corvid.toml"), "[models.backends]\nscorer = \"tensorrt\"\n").unwrap();
-    let output = run();
+    // The operator's own `corvid.toml`, named with `CORVID_CONFIG`, names a
+    // backend Corvid does not run: refused at startup, as the checker
+    // refuses it. (The file beside the binary is the one it was built
+    // with, and a different one there is refused before any model opens.)
+    let operators = binary.parent().unwrap().join("operator.toml");
+    std::fs::write(&operators, "[models.backends]\nscorer = \"tensorrt\"\n").unwrap();
+    let output = std::process::Command::new(&binary).env("CORVID_CONFIG", &operators).output().expect("runs");
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("the model `scorer`") && stderr.contains("names no backend"), "{stderr}");
