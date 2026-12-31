@@ -29,3 +29,8 @@ The refusal ("native code runs at most 4") and its limit are removed. The two-st
 - The six earlier tests in `failures_in_arms` pass unchanged.
 - `native_ability`'s test of the refusal is now `a_match_with_twenty_guards_passing_a_failure_on_is_native`. The driver's `native_ability` tests: 81 passed.
 - `cargo test -p corvid-codegen-cl --test parity`: 520 passed. `cargo test -p corvid-codegen-cl --lib`: 88 passed. `cargo check --workspace --all-targets` is clean.
+
+## Not tested
+
+- Builds on Windows and Linux were not run on this machine (macOS only), so the parity and `native_ability` results above are from macOS. The pull request's CI runs both.
+- Nothing under `corvid serve` changes, so no server test was run.
