@@ -12,7 +12,9 @@ use crate::library_error::addresses;
 /// The credentials the addresses in `text` hold, to be replaced wherever
 /// they appear: each password, and the value of each query parameter
 /// `is_secret_name` says holds one. Each is given as written and, where
-/// that differs, decoded, since a library may print either.
+/// that differs, decoded, since a library may print either. A PostgreSQL
+/// address may also be written as settings, `host=db user=app
+/// password=...` ([`password_settings`]).
 ///
 /// A password that is also written elsewhere in its own address, as the
 /// user name, the scheme, the host or part of the path
@@ -48,7 +50,77 @@ pub fn address_credentials(text: &str, is_secret_name: &dyn Fn(&str) -> bool) ->
             }
         }
     }
+    found.extend(password_settings(text));
     found
+}
+
+/// The passwords in `text`, when the whole of it is a PostgreSQL address
+/// written as settings: `name=value`, separated by white space, a value
+/// that holds any in single quotes, and a backslash before a character that
+/// is meant as it is. A text is one when each part of it is a setting and one
+/// of them says where or who, so a sentence that says `password=` is not.
+///
+/// `passfile` names a file and is no secret; `sslpassword` is one. As in an
+/// address with slashes, a password that another setting also holds is left
+/// out. Each is given as its characters are, and as written where a
+/// backslash makes that another text.
+fn password_settings(text: &str) -> Vec<String> {
+    let Some(settings) = connection_settings(text) else { return Vec::new() };
+    if !settings.iter().any(|(name, ..)| matches!(*name, "host" | "hostaddr" | "user" | "dbname")) {
+        return Vec::new();
+    }
+    let is_password = |name: &str| matches!(name, "password" | "sslpassword");
+    let mut found = Vec::new();
+    for (name, value, written) in &settings {
+        let written_elsewhere = settings.iter().any(|(other, held, _)| !is_password(other) && held.contains(value.as_str()));
+        if !is_password(name) || value.is_empty() || written_elsewhere {
+            continue;
+        }
+        found.push(value.clone());
+        if written != value {
+            found.push(written.to_string());
+        }
+    }
+    found
+}
+
+/// Each setting of `text`: its name, its value, and the value as written,
+/// without its quotes. `None` when a part of it is no setting.
+fn connection_settings(text: &str) -> Option<Vec<(&str, String, &str)>> {
+    let mut settings = Vec::new();
+    let mut rest = text.trim();
+    while !rest.is_empty() {
+        let (name, after) = rest.split_once('=')?;
+        let name = name.trim_end();
+        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+            return None;
+        }
+        let after = after.trim_start();
+        let quoted = after.starts_with('\'');
+        let body = if quoted { &after[1..] } else { after };
+        let (mut value, mut end, mut escaped) = (String::new(), None, false);
+        for (at, character) in body.char_indices() {
+            if escaped {
+                value.push(character);
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if (quoted && character == '\'') || (!quoted && character.is_whitespace()) {
+                end = Some(at);
+                break;
+            } else {
+                value.push(character);
+            }
+        }
+        // A quote that never closes is no setting.
+        if quoted && end.is_none() {
+            return None;
+        }
+        let end = end.unwrap_or(body.len());
+        settings.push((name, value, &body[..end]));
+        rest = body[end..].strip_prefix('\'').filter(|_| quoted).unwrap_or(&body[end..]).trim_start();
+    }
+    Some(settings)
 }
 
 #[cfg(test)]
@@ -65,5 +137,26 @@ mod tests {
         assert!(address_credentials("https://example.com/x?page=2", &|_| false).is_empty());
         // A password that is the address's own user name is not one to replace everywhere.
         assert!(address_credentials("postgres://postgres:postgres@localhost:5432/app", &|_| false).is_empty());
+    }
+
+    #[test]
+    fn a_postgresql_address_written_as_settings_holds_its_password() {
+        let found = |text: &str| address_credentials(text, &|_| false);
+        assert_eq!(found("host=db.example port=5432 user=app password=fake-password dbname=orders"), ["fake-password"]);
+        assert_eq!(found("host = db password = 'fake pass\\'word' user = app"), ["fake pass'word", "fake pass\\'word"]);
+        assert_eq!(found("dbname=orders password=fake\\ password\n"), ["fake password", "fake\\ password"]);
+        assert_eq!(found("host=db password=fake-password sslpassword=fake-second passfile=/etc/pg"), ["fake-password", "fake-second"]);
+        for none in [
+            // Public in the address itself.
+            "host=localhost user=postgres password=postgres dbname=app",
+            "host=db user=app password='' dbname=orders",
+            // Not an address: no place and no person, or not only settings.
+            "password=fake-password",
+            "set password=fake-password and user=app",
+            "host=db password='never closed",
+            "",
+        ] {
+            assert!(found(none).is_empty(), "{none}");
+        }
     }
 }
