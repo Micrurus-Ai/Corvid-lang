@@ -76,7 +76,9 @@ mod tests {
     #[test]
     fn the_credentials_of_an_address_are_noted_and_its_host_is_not() {
         note_address("postgres://app:fake-password-in-a-noted-address@db.example/orders?api_key=fake-key-in-a-noted-address&page=20000000");
+        note_address("host=db.example user=app password=fake-password-among-settings dbname=orders");
         let all = all();
+        assert!(all.iter().any(|value| value == "fake-password-among-settings"));
         assert!(all.iter().any(|value| value == "fake-password-in-a-noted-address"));
         assert!(all.iter().any(|value| value == "fake-key-in-a-noted-address"));
         assert!(!all.iter().any(|value| value == "db.example" || value == "20000000"));

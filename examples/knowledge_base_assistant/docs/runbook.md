@@ -84,7 +84,7 @@ model mode is explicitly opt-in.
    OPENAI_API_KEY=
    RAG_EMBEDDER_PROVIDER=
    CORVID_EMBEDDING_MODEL=
-   OLLAMA_HOST=
+   OLLAMA_BASE_URL=
    ```
 
 3. Re-run both committed replay fixtures from the repository root.
