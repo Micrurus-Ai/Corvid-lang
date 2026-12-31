@@ -595,6 +595,7 @@ pub(crate) fn cmd_serve(
         // server sends (`corvid_driver::forms_script`).
         use corvid_runtime::page_forms::FORMS_SCRIPT_NAME;
         let forms = Bytes::from(corvid_driver::forms_script::forms_script_for(&contract));
+        page_scripts.has_actions = !contract.actions.is_empty();
         page_scripts.action_forms = Some(browser_asset::PageScripts::tag(FORMS_SCRIPT_NAME, &forms));
         compiled_assets.push((FORMS_SCRIPT_NAME, mime, forms));
         // The fixed scripts a page loads: the same list, and the same

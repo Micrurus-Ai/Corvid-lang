@@ -142,7 +142,7 @@ pub(super) fn finish(
         }
         Ok(Value::String(html)) if response_kind == RouteResponseKind::Html => {
             let mut document = html.to_string();
-            page_scripts.attach(&mut document);
+            page_scripts.attach(&mut document, fetched_by_a_script);
             // A value of the look the page declares and Corvid cannot use
             // is not put back to the default: the page is not sent.
             let asked = corvid_runtime::page_part::PageRequest { route: &route, fetched_by_a_script };

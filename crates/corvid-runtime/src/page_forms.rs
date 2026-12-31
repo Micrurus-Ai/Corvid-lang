@@ -80,9 +80,24 @@ pub fn needs_forms_script(document: &str) -> bool {
 /// read as a browser reads the page's tags (`crate::page_tags`): in any
 /// case, and never in a script's text or a comment.
 pub fn attach_forms_script(document: &mut String, tag: &str) {
-    if !needs_forms_script(document) {
-        return;
+    if needs_forms_script(document) {
+        put_before_the_end(document, tag);
     }
+}
+
+/// [`attach_forms_script`] for the page a route answers. A form that was
+/// sent and accepted comes back to its page, and the script says there
+/// that it was done. The last form may be gone from that page by then, so
+/// a page a person opens has the script in every program with an action
+/// (`has_actions`). A part a script fetched (`fetched_by_a_script`) is put
+/// into a page that has it already.
+pub fn attach_to_a_routes_page(document: &mut String, tag: &str, has_actions: bool, fetched_by_a_script: bool) {
+    if needs_forms_script(document) || (has_actions && !fetched_by_a_script) {
+        put_before_the_end(document, tag);
+    }
+}
+
+fn put_before_the_end(document: &mut String, tag: &str) {
     match crate::page_tags::last_end_tag_start(document, "body") {
         Some(end) => document.insert_str(end, tag),
         None => document.push_str(tag),
@@ -92,6 +107,20 @@ pub fn attach_forms_script(document: &mut String, tag: &str) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// The page a sent form comes back to may hold no form any more, and
+    /// says that it was done all the same.
+    #[test]
+    fn a_page_a_form_can_come_back_to_has_the_script_with_no_form_left() {
+        let page = |has_actions, fetched| {
+            let mut page = "<html><body><p>Reviewed</p></body></html>".to_string();
+            attach_to_a_routes_page(&mut page, "<script></script>", has_actions, fetched);
+            page
+        };
+        assert_eq!(page(true, false), "<html><body><p>Reviewed</p><script></script></body></html>");
+        assert_eq!(page(true, true), page(false, false), "a part a script fetched, and a program with no action");
+        assert!(!page(false, false).contains("<script>"));
+    }
 
     #[test]
     fn a_page_with_a_form_gets_the_script_before_its_end_or_at_the_end_of_a_fragment() {

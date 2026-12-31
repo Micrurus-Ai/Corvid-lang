@@ -1510,8 +1510,10 @@ pub unsafe extern "C" fn corvid_route_answered(
             let tag = |name: &str| std::env::var(name).ok().filter(|tag| !tag.is_empty());
             let (events, quantity) = (tag(crate::page_scripts::EVENTS_SCRIPT_TAG_ENV), tag(crate::page_scripts::QUANTITY_SCRIPT_TAG_ENV));
             crate::page_scripts::attach_events_script(&mut document, events.as_deref(), quantity.as_deref());
+            let fetched_by_a_script = std::env::var(crate::page_part::FETCH_HEADERS_ENV).is_ok_and(|given| crate::page_part::fetched_by_a_script_from_json(&given));
             if let Ok(tag) = std::env::var(crate::page_forms::FORMS_SCRIPT_TAG_ENV) {
-                crate::page_forms::attach_forms_script(&mut document, &tag);
+                let has_actions = REQUEST.get().is_some_and(|request| request.table.routes.iter().any(|route| route.action.is_some()));
+                crate::page_forms::attach_to_a_routes_page(&mut document, &tag, has_actions, fetched_by_a_script);
             }
             // A part of a page finished into a whole one, unless a script
             // fetched it, as its server's headers say; then Corvid's look,
@@ -1522,7 +1524,7 @@ pub unsafe extern "C" fn corvid_route_answered(
             let page_language = REQUEST.get().and_then(|request| request.table.routes[request.route].page_language.as_deref());
             let asked = crate::page_part::PageRequest {
                 route: REQUEST.get().map_or("", |request| request.label()),
-                fetched_by_a_script: std::env::var(crate::page_part::FETCH_HEADERS_ENV).is_ok_and(|given| crate::page_part::fetched_by_a_script_from_json(&given)),
+                fetched_by_a_script,
             };
             if let Err(why) = crate::page_look::with_the_look_it_declares(&mut document, page_language, asked) {
                 say!("corvid: {}: {why}", request().label());

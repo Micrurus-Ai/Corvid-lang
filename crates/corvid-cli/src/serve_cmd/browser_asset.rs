@@ -17,6 +17,8 @@ pub(super) struct PageScripts {
     pub(super) events: Option<String>,
     pub(super) action_forms: Option<String>,
     pub(super) quantity: Option<String>,
+    /// Whether the program has an action a page's form can be sent to.
+    pub(super) has_actions: bool,
 }
 
 impl PageScripts {
@@ -24,9 +26,12 @@ impl PageScripts {
         corvid_runtime::page_forms::script_tag(name, bytes)
     }
 
-    pub(super) fn attach(&self, document: &mut String) {
+    /// The scripts of the page a route answers.
+    pub(super) fn attach(&self, document: &mut String, fetched_by_a_script: bool) {
         self.attach_handlers(document);
-        self.attach_forms_script(document);
+        if let Some(tag) = &self.action_forms {
+            corvid_runtime::page_forms::attach_to_a_routes_page(document, tag, self.has_actions, fetched_by_a_script);
+        }
     }
 
     /// The script fills a form's CSRF field and words its own check. Which
