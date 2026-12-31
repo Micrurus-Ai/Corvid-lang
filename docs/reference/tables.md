@@ -1032,6 +1032,10 @@ table changed while the program runs:
 error: `corvid run` did not start: table `Book` of database `library` has no column `category` yet; run `corvid migrate plan`, review the migration it writes, then `corvid migrate up`
 ```
 
+A SQLite database kept in memory (`location: ":memory:"`) is empty each
+time it is opened, so no migration can give it a table. The refusal says
+that, and asks for a file.
+
 `corvid test` is not stopped, because a test has a database of its own,
 made from the declarations.
 

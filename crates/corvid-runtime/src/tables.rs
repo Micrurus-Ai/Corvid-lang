@@ -219,6 +219,13 @@ impl Runtime {
         DatabaseFile::of(&self.located(table.database, table.location, table.engine).ok()?)
     }
 
+    /// Whether `table`'s database is one no migration can reach, because it
+    /// is made empty each time it is opened (`database_file::starts_empty`).
+    pub(crate) fn starts_empty(&self, table: &TableRef<'_>) -> bool {
+        table.engine == TableEngine::Sqlite
+            && self.located(table.database, table.location, table.engine).is_ok_and(|location| database_file::starts_empty(&location))
+    }
+
     /// Open the SQLite database at `location` for tables, only when its
     /// file is there: a table never makes its database's file, which only
     /// a migration makes usable. `absent` words the failure from what
