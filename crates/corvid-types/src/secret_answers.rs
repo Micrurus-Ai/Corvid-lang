@@ -5,7 +5,7 @@ use crate::types::Type;
 
 /// What to write instead of a tool that answers with a secret.
 pub(crate) const WRITE_INSTEAD: &str =
-    "read the secret with `secret(name)` from std/secrets, or take it as a `Secret` parameter; a tool can use a secret and answer what it proves, such as a `Bool`";
+    "read the secret with `secret(name)` from std:secrets, or take it as a `Secret` parameter; a tool can use a secret and answer what it proves, such as a `Bool`";
 
 /// Whether the runtime itself makes the answer of the tool `name`:
 /// `secret(name)` of std/secrets reads the environment, and

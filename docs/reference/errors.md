@@ -57,6 +57,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `E0117` | `TypeErrorKind::ReplayArmTypeMismatch` | A replay arm body's type doesn't match the first arm's type, so the replay expression can't have a single result type. `context` points at whether this arm is a `when` or `else`. | Yes |
 | `E0118` | `TypeErrorKind::SecretKeyPrefixNotLiteral` | `secret.decode_base64_after(prefix)` with a prefix that is not a string literal. | Yes |
 | `E0119` | `TypeErrorKind::UntrustedBranchDangerousCall` | An approval-requiring call inside a branch an untrusted value chose, or after one that can leave its block: untrusted content would decide whether the call runs. `through` names the agent called there, when the call is reached through one. | Yes |
+| `E0120` | `TypeErrorKind::SecretAnswered` | A tool, or a function imported from Python, whose every answer holds a `Secret`. Its answer arrives as JSON, which has no secret, so every call fails. | Yes |
 
 ## E02xx: Types
 
@@ -356,6 +357,7 @@ This page is generated from the compiler's diagnostic kinds by
 | `W0214` | `TypeWarningKind::UnusedParameter` | A parameter the function's body never reads. A name that starts with `_` says it is unused on purpose and is not warned about. | Yes |
 | `W0215` | `TypeWarningKind::FloatArithmeticAlwaysStops` | `Float` arithmetic that stops the run every time it is reached: written entirely as constants with no finite answer (`1.0 / 0.0`, `1e308 * 10.0`), or divided by a written zero. A warning, not an error, because these stops are new in 0.2.7 and a program that compiled keeps compiling for the period `docs/stability.md` gives. | Yes |
 | `W0216` | `TypeWarningKind::PythonFunctionNotInFile` | A function imported from one of the project's own Python files, whose name is nowhere in that file, so every call to it fails when it runs. A warning, not an error, because Python can make a name while it runs, which the compiler does not see. | Yes |
+| `W0218` | `TypeWarningKind::SecretMayBeAnswered` | A tool, or a function imported from Python, whose answer can hold a `Secret` and does not have to, such as `Option<Secret>`. An answer without one works. An answer with one fails the call, because it arrives as JSON, which has no secret. A warning for the period `docs/stability.md` gives, then an error. | Yes |
 | `W0251` | `TypeWarningKind::UnboundedCostAnalysis` | The cost explorer could not prove a static upper bound. | Yes |
 | `W0252` | `priced budget` | An agent's `@budget` that the compiler could not check, because what the agent can cost has no bound: the message names each reason, as the application contract gives them (a call with no `max_tokens` from its prompt or its model, text with no longest length, the deployment's default model, an image on a model with no published ceiling). Where the agent's effects declare costs, the budget was checked against those, and the warning says it was not checked against what the models charge. The budget is still held while the program runs. | Yes |
 

@@ -2424,7 +2424,7 @@ agent main() -> Decimal:
         }
         // Only the runtime's own tools produce a secret; one of the
         // program's own returning one stays on the interpreter.
-        let ir = crate::compile_to_ir("tool key() -> Secret\nagent main() -> Int:\n    k = key()\n    return 1\n").expect("valid");
+        let ir = crate::compile_to_ir("tool key() -> Option<Secret>\nagent main() -> Int:\n    k = key()\n    return 1\n").expect("valid");
         assert_eq!(native_ability_with_tools(&ir, true), Err(NotNativeReason::ToolTypeNotNative { name: "key".into() }));
         // N3b: the cryptography a secret keys runs natively.
         for src in [

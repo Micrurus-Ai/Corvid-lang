@@ -109,14 +109,14 @@ async fn ran(returns: &str, reply: serde_json::Value) -> Ran {
 async fn a_secret_in_a_reply_is_written_nowhere() {
     let login = json!({"name": "ana", "password": TEXT});
     let cases = [
-        ("Secret", json!(TEXT)),
-        ("Secret", json!([TEXT])),
-        ("Login", login.clone()),
-        ("Login", json!([login])),
-        ("Login", json!(TEXT)),
-        ("Login", json!({"name": 7, "password": TEXT})),
-        ("Login", json!({"name": {"password": TEXT}})),
-        ("Login", json!({(TEXT): "ana"})),
+        ("Option<Secret>", json!(TEXT)),
+        ("Option<Secret>", json!([TEXT])),
+        ("Option<Login>", login.clone()),
+        ("Option<Login>", json!([login])),
+        ("Option<Login>", json!(TEXT)),
+        ("Option<Login>", json!({"name": 7, "password": TEXT})),
+        ("Option<Login>", json!({"name": {"password": TEXT}})),
+        ("Option<Login>", json!({(TEXT): "ana"})),
         ("Option<Secret>", json!(TEXT)),
         ("List<Login>", json!([login])),
         ("List<Login>", json!(login)),
@@ -132,10 +132,10 @@ async fn a_secret_in_a_reply_is_written_nowhere() {
         ("Entry", json!({"tag": TEXT, "variant": "Closed"})),
         ("Conflict<Login>", json!({"variant": "Changed", "fields": [login]})),
         ("Conflict<Login>", json!(TEXT)),
-        ("Scored", json!({"answer": {"value": null, "confidence": 0.5, (TEXT): true}})),
+        ("Option<Scored>", json!({"answer": {"value": null, "confidence": 0.5, (TEXT): true}})),
         ("List<Scored>", json!([{"answer": {"value": null, "confidence": 0.5, (TEXT): true}}])),
-        ("Scored", json!({"answer": {"value": TEXT, "confidence": 0.5}})),
-        ("Scored", json!({"answer": {"value": null, "confidence": TEXT}})),
+        ("Option<Scored>", json!({"answer": {"value": TEXT, "confidence": 0.5}})),
+        ("Option<Scored>", json!({"answer": {"value": null, "confidence": TEXT}})),
         ("Map<String, Map<String, Login>>", json!({"name": {(TEXT): {"name": 7}}})),
     ];
     for (returns, reply) in cases {
@@ -156,7 +156,7 @@ async fn the_failure_says_what_was_expected_and_where() {
     for (returns, reply, problem) in [
         ("Entry", json!({"variant": TEXT}), "at `variant`: expected one of Closed, Open"),
         ("List<Login>", json!([{"name": "ana", "password": TEXT}]), "at `[0].password`: expected a type with a JSON form (`Secret` has none)"),
-        ("Scored", json!({"answer": {"value": null, "confidence": 0.5, (TEXT): 1}}), "inside `answer`: expected an object with `value` and `confidence`"),
+        ("Option<Scored>", json!({"answer": {"value": null, "confidence": 0.5, (TEXT): 1}}), "inside `answer`: expected an object with `value` and `confidence`"),
         ("Renamed", json!({"by-key": {(TEXT): "five"}, "password": null}), "inside `[\"by-key\"]`: expected Int"),
         ("Map<String, Login>", json!({(TEXT): {"name": 7}}), "expected String"),
     ] {
