@@ -8,6 +8,7 @@ An agent declared `-> String` whose last line was a `match` without `return` pas
 
 - **A body with no `return` at all is an error, E0276.** No call of it can work, so by [the stability page](../docs/stability.md) refusing it is a fix. When the last line is a value, the help says to write `return` before it: that is the usual mistake.
 - **A body that returns on some paths and can reach its end on another is a warning, W0217, that stops compiling later.** The compiler cannot see that a path is never taken, and such a program is correct and compiled until now.
+- **A `?` counts as a return.** It hands an `Err` or a `None` back from the body, so a body with no `return` that is only ever left through one is warned about and not refused. The first version of this change refused it; the review of the pull request found that.
 - **Whether the end is reached is read from the flow the checker already follows** for names with no value (`value_before_read.rs`), so `while true` without a `break`, and an `if` whose two sides return, end no path.
 - **The last value is not returned by itself.** Rust does that, and it would have made the program right. A reader would then have to know which last line is an answer and which is not, and Python, whose shape Corvid has, does not do it.
 
@@ -17,7 +18,7 @@ An `-> Nothing` body and a stream end where their body does, as before.
 
 On Linux:
 
-- the 829 unit tests of `corvid-types`, four of them new. No older test had to change.
+- the 830 unit tests of `corvid-types`, five of them new. No older test had to change.
 - the 381 unit tests of `corvid-driver`, with the error reference holding the two new rows; those of `corvid-vm`; and `upgrade_preview.rs`.
 - `corvid check` over the 320 programs in `examples`, `std`, `benches`, `docs`, `tests` and `sdk`, those under `should_fail` left out: neither message is given for any of them.
 - by hand: a build from before the change accepts a last line that is a `match`, one that is a value, and an `if` with no `else`; this one refuses the first two and warns about the third.

@@ -13,15 +13,15 @@
 //! ```
 //!
 //! Whether the end is reached is what the flow of the body says
-//! (`value_before_read.rs`). A body with no `return` at all can never
-//! answer, and is an error. One that returns on some paths may be correct
+//! (`value_before_read.rs`). A body with no `return` at all, and no `?`
+//! that hands an `Err` or a `None` back, can never answer, and is an error. One that returns on some paths may be correct
 //! where the compiler cannot see it, so it is a warning for the period
 //! `docs/stability.md` gives, then an error.
 
 use super::Checker;
 use crate::errors::{TypeError, TypeErrorKind, TypeWarning, TypeWarningKind};
 use crate::types::Type;
-use corvid_ast::{visit::walk_block, Block, Stmt};
+use corvid_ast::{visit::walk_block, Block, Expr, Stmt};
 
 impl Checker<'_> {
     /// Call at the end of `body`, before its flow is left.
@@ -32,8 +32,13 @@ impl Checker<'_> {
             return;
         }
         let Some(last) = body.stmts.last() else { return };
-        let mut returns = false;
-        walk_block(body, &mut |stmt| returns |= matches!(stmt, Stmt::Return { .. } | Stmt::Yield { .. }), &mut |_| {});
+        let (mut returns, mut hands_back) = (false, false);
+        walk_block(
+            body,
+            &mut |stmt| returns |= matches!(stmt, Stmt::Return { .. } | Stmt::Yield { .. }),
+            &mut |expr| hands_back |= matches!(expr, Expr::TryPropagate { .. }),
+        );
+        let returns = returns || hands_back;
         let answer = self.type_name(&answer);
         if returns {
             self.warnings.push(TypeWarning::new(TypeWarningKind::BodyMayNotAnswer { answer }, last.span()));

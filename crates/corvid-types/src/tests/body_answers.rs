@@ -52,6 +52,23 @@ fn a_body_that_returns_on_some_paths_is_warned_about() {
     assert!(crate::STOPS_COMPILING.contains(&"W0217"));
 }
 
+/// `?` returns from the body too, so one that is only ever left through it
+/// can be correct: it is warned about, not refused.
+#[test]
+fn a_body_left_through_a_question_mark_is_not_refused() {
+    for (answer, src) in [
+        ("Option<Int>", "agent absent() -> Option<Int>:
+    value: Option<Int> = None
+    held = value?
+"),
+        ("Result<Int, String>", "agent failed(given: Result<Int, String>) -> Result<Int, String>:
+    held = given?
+"),
+    ] {
+        assert_eq!(said(src), [MAY_NOT.replace("`String`", &format!("`{answer}`"))], "{src}");
+    }
+}
+
 #[test]
 fn a_body_that_answers_on_every_path_is_accepted() {
     for body in [
