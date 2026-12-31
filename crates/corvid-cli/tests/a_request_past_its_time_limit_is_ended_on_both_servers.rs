@@ -224,6 +224,12 @@ impl Desk {
         std::fs::create_dir_all(&data).unwrap();
         let helper = serve_support::seed_actor(&data, "hana", "helper");
         let manager = serve_support::seed_actor(&data, "mo", "manager");
+        Self::start_signed_in(server, dir, helper, manager)
+    }
+
+    /// [`Self::start`], with its helper and manager already signed in.
+    fn start_signed_in(server: Server, dir: tempfile::TempDir, helper: Vec<(String, String)>, manager: Vec<(String, String)>) -> Self {
+        let data = dir.path().join("state");
         let mut command = match server {
             Server::Serve => {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_corvid"));
@@ -265,6 +271,17 @@ impl Desk {
             });
         }
         Desk { child, port, dir, helper, manager, log }
+    }
+
+    /// This server killed, as a crash ends it, and `server` started again on
+    /// what it kept.
+    fn killed_and_started_again(mut self, server: Server) -> Self {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let dir = std::mem::replace(&mut self.dir, tempfile::tempdir().unwrap());
+        let (helper, manager) = (self.helper.clone(), self.manager.clone());
+        drop(self);
+        Self::start_signed_in(server, dir, helper, manager)
     }
 
     /// No runner of this server ended by aborting: a runner stopped at its
@@ -684,13 +701,16 @@ fn an_action_past_its_limit_is_told_to_every_caller_and_recorded_as_failed() {
 }
 
 /// A keyed call that still runs says so to the store while it runs, on
-/// both servers, so a retry is told it still runs however long it takes;
-/// and once its caller has left, it says so no more, so its key is freed
-/// in time. Read from the store's `seen_ms`, which only that saying
-/// writes.
+/// both servers, so a retry is told it still runs however long it takes.
+/// Once its caller has left, it says so no more, and the server that
+/// stopped it keeps the answer for a call that stopped part way at once,
+/// so its retry is told so and nothing runs again under the key. Read from
+/// the store, where only that saying writes `seen_ms`, and where nothing
+/// but the server writes an answer before a retry arrives.
 #[test]
 fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
     use std::io::Write;
+    let mut names_a_run = Vec::new();
     for server in servers() {
         let desk = Desk::open(server);
         let store = desk.dir.path().join("state").join("answered_calls.sqlite");
@@ -726,7 +746,21 @@ fn a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves() {
         let after = seen("left-1");
         std::thread::sleep(Duration::from_millis(1_000));
         assert_eq!(seen("left-1"), after, "{server:?}: a call whose caller left says no more that it runs");
+        let kept: Option<i64> = rusqlite::Connection::open(&store).unwrap().query_row("select status from answered_calls where key = 'left-1'", [], |row| row.get(0)).unwrap();
+        assert_eq!(kept, Some(409), "{server:?}: the server that stopped the call kept its answer before any retry came");
+
+        // Its retry is told the first call stopped part way, and nothing runs.
+        let retry = desk.send("POST", "/actions/patient", body, &serve_support::with(&desk.helper, ("Idempotency-Key", "left-1")));
+        assert_eq!((retry.status, &retry.body["error"], retry.header("idempotent-replayed")), (409, &json!("call_stopped_part_way"), Some("true")), "{server:?}: {retry:?}");
+        assert_eq!(
+            retry.body["detail"],
+            "the first call with this key stopped before it answered, and may have done part of its work; look at what it did before you send it again with a new key",
+            "{server:?}"
+        );
+        names_a_run.push((server, retry.body.get("run").map(|run| run.is_string())));
     }
+    let named: Vec<Option<bool>> = names_a_run.iter().map(|(_, named)| *named).collect();
+    assert!(named.windows(2).all(|pair| pair[0] == pair[1]), "both servers name the first call's run alike: {names_a_run:?}");
 }
 
 /// A built server that stops a runner itself, because the runner did not
@@ -757,6 +791,55 @@ fn a_runner_the_built_server_stops_leaves_its_late_answer_for_a_retry() {
     answered.is_late("a frozen action");
     let again = desk.send("POST", "/actions/summarize", r#"{"card":1}"#, &keyed);
     assert_eq!((again.status, &again.body, again.header("idempotent-replayed")), (504, &failed(), Some("true")), "{again:?}");
+}
+
+/// A keyed call whose server is killed mid-call, as a crash ends it, is
+/// told to its retry once the server runs again: while the call may still
+/// be running the retry is told so, and once it has been silent for the
+/// store's wait (three sayings) it is told the call stopped part way.
+/// Nothing runs a second time under the key. Before, the key was held for
+/// ten minutes and then given to a second run.
+#[test]
+fn a_keyed_call_whose_server_crashed_tells_its_retry_it_stopped_part_way() {
+    use std::io::Write;
+    for server in servers() {
+        let desk = Desk::open(server);
+        let store = desk.dir.path().join("state").join("answered_calls.sqlite");
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", desk.port)).unwrap();
+        let body = r#"{"card":4}"#;
+        let mut head = format!("POST /actions/patient HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\nIdempotency-Key: crash-1\r\n", body.len());
+        for (name, value) in &desk.helper {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        write!(stream, "{head}\r\n{body}").unwrap();
+        let heard = Instant::now() + Duration::from_secs(10);
+        let running = || -> bool {
+            rusqlite::Connection::open(&store)
+                .ok()
+                .and_then(|store| store.query_row("select seen_ms from answered_calls where key = 'crash-1'", [], |row| row.get::<_, Option<i64>>(0)).ok().flatten())
+                .is_some()
+        };
+        while !running() {
+            assert!(Instant::now() < heard, "{server:?}: the call was never heard running");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let desk = desk.killed_and_started_again(server);
+        drop(stream);
+        let keyed = serve_support::with(&desk.helper, ("Idempotency-Key", "crash-1"));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let told = loop {
+            let retry = desk.send("POST", "/actions/patient", body, &keyed);
+            if retry.status == 409 && retry.body["error"] == "retry_in_progress" && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(200));
+                continue;
+            }
+            break retry;
+        };
+        assert_eq!((told.status, &told.body["error"], told.header("idempotent-replayed")), (409, &json!("call_stopped_part_way"), Some("true")), "{server:?}: {told:?}");
+        let again = desk.send("POST", "/actions/patient", body, &keyed);
+        assert_eq!((again.status, &again.body), (409, &told.body), "{server:?}: the answer is kept for later retries");
+    }
 }
 
 #[test]

@@ -13,15 +13,18 @@ on:
   # they reach main.
   merge_group:
 
-# A push to main runs once per commit: grouped by its commit, a run
-# waiting for a runner is never replaced by the next push's, so every
-# commit pushed straight to main has its own result. A pull request keeps
-# one run, the newest: a new push cancels the stale one. Until 2026-12-19
-# main kept only the newest push waiting, after every push running in full
-# put a busy day's queue hours behind (2026-11-30); with two sessions
-# pushing to main, the time each run waits is measured on #931.
+# What the merge queue puts on main it has tested in full, so of those
+# runs one is kept waiting, the newest: it covers every merge before it. A
+# run that has started is left to finish. GitHub is the committer of such a
+# commit. A commit pushed straight to main was tested by nobody, so it is
+# grouped by itself and always has its own result. A pull request keeps one
+# run, the newest: a new push cancels the stale one.
+#
+# Until 2026-12-31 every commit on main had its own run, for two sessions
+# that were to push to main and did not. 39 runs then stood on main, the
+# oldest for nearly eight hours, while pull requests waited behind them.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && (github.event.head_commit.committer.name == 'GitHub' && 'merged' || github.sha) || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -644,6 +647,14 @@ jobs:
       # Windows writes `\` in a path, so only Windows shows a difference.
       - name: cargo test -p corvid-driver --lib in_a_program_of_several_files
         run: cargo test -p corvid-driver --lib in_a_program_of_several_files
+
+      # A built program waits for calls at once, not one after another.
+      # These three tests measure that waiting, and once failed only on
+      # Windows, where a program takes longer to start and the tests counted
+      # its start as waiting. They now measure from the first call, and run
+      # here so the waiting is held on Windows as on the other systems.
+      - name: cargo test -p corvid-codegen-cl --test parity (waiting at once)
+        run: cargo test -p corvid-codegen-cl --test parity -- fan_out::compiled_runs_wait_at_once_up_to_the_limit outages::a_call_past_the_timeout_takes_the_fallback_and_one_in_time_answers parallel::compiled_arms_wait_at_once
 
       # Windows on Arm is a platform the release ships, and only the release
       # workflow builds it. Code that is left out there (the coroutine
@@ -1470,6 +1481,17 @@ jobs:
       # the packed file into a new project. It publishes nothing.
       - name: The TypeScript client installs from its package
         run: python scripts/verify_client_package.py --cli target/debug/corvid
+
+      # The client's own tests of live subscriptions, which drive its
+      # WebSocket boundary without a server, and the client generated for
+      # a table with a composite key, checked against them
+      # (docs/proposals/real-time.md).
+      - name: The TypeScript client's live subscriptions
+        run: |
+          tsc -p sdk/typescript/client --noEmit false --rootDir sdk/typescript/client/src --outDir sdk/typescript/client/target
+          node --test --test-isolation=none sdk/typescript/client/test/live.mjs
+          target/debug/corvid contract ts-client sdk/typescript/client/test/boards.cor --out sdk/typescript/client/target/boards
+          tsc -p sdk/typescript/client/test/tsconfig.live.json
 
       # Calls a running `corvid serve` with the client it generates.
       - name: The generated TypeScript client against a running server
