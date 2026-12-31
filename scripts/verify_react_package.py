@@ -20,6 +20,7 @@ from pathlib import Path
 from verify_client_package import CLIENT, ROOT, built, packed, run, tools
 
 REACT = ROOT / "sdk/typescript/react"
+INPUTS = ROOT / "sdk/typescript/client/test/inputs.cor"
 APP = ROOT / "sdk/typescript/client/test/boards.cor"
 NAMES = ROOT / "sdk/typescript/client/test/names.cor"
 RECORD_NAMES = ROOT / "sdk/typescript/client/test/record_names.cor"
@@ -85,6 +86,14 @@ const client = new CorvidClient({ baseUrl: "http://127.0.0.1:9" });
 console.log(renderToStaticMarkup(createElement(CorvidSignIn, { client, providers: ["google"] })));
 console.log(renderToStaticMarkup(createElement(CorvidAgentForm, { fields: [{ name: "card" }], call: async () => 1 })));
 """
+
+
+def inputs_compile(cli: str, node: str, starter: Path) -> None:
+    """A starter for an action's input of each kind, on the packages `starter` has."""
+    inputs = starter / "inputs"
+    run([cli, "generate", "frontend", str(INPUTS), "--out", str(inputs)], starter)
+    run([node, str(starter / "node_modules/typescript/bin/tsc"), "--noEmit"], inputs)
+    print("A starter compiles for an input of each kind")
 
 
 def on_starter(npm: str, node: str, starter: Path, files: list[str], react: list[str]) -> None:
@@ -170,6 +179,7 @@ def main() -> None:
         on_older = work / "starter-on-older"
         shutil.copytree(starter, on_older)
         on_starter(npm, node, starter, files, [])
+        inputs_compile(cli, node, starter)
         names_compile(cli, node, starter)
         types = [f"@types/react@{older_types}", f"@types/react-dom@{older_types}"]
         on_starter(npm, node, on_older, files, [f"react@{older}", f"react-dom@{older}", *types])

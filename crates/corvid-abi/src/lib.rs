@@ -22,6 +22,7 @@ pub mod openapi;
 pub mod sdk_gen;
 pub mod ts_client;
 mod ts_names;
+mod form_input;
 mod schema;
 mod signing;
 mod tool_contract;
