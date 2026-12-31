@@ -139,6 +139,11 @@ class CorvidClient:
     they may do. Give `grant`, the token a person's grant was made with, to
     call only the actions that grant allows. A grant covers actions: a route
     is called without it, as someone who is not signed in.
+
+    An action whose retried call the server answers once takes `retry_key`:
+    1 to 255 visible characters, such as str(uuid.uuid4()). Make one for
+    each thing the person asked for, and give the same one when you send
+    that call again: the action runs once, and both calls get its answer.
     """
 
     def __init__(self, base_url: str, *, session: Optional[str] = None,
@@ -169,8 +174,12 @@ class CorvidClient:
     def _call(self, method: str, path: str, output: str, *, query: Optional[str] = None,
               body: Any = None, media: Optional[str] = None, reply: Optional[str] = None,
               returned_error_status: Union[int, tuple[int, ...], None] = None,
-              action: bool = False) -> Any:
+              action: bool = False, retry_key: Optional[str] = None) -> Any:
         headers = self._headers.copy()
+        # An empty key is sent too, and the server refuses it: a caller who
+        # gave one must not believe the call is protected when it is not.
+        if retry_key is not None:
+            headers["Idempotency-Key"] = retry_key
         # The generated method says it calls an action: an app may declare a
         # route of its own under /actions/, which a grant does not cover.
         if self._grant and action:

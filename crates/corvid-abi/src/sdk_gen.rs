@@ -113,6 +113,32 @@ pub(crate) mod tests {
         )
     }
 
+    /// Actions that take a retry key and actions that do not: one that
+    /// needs no sign-in, and one that answers a stream.
+    pub(crate) const RETRIED: &str = r#"identity users:
+    provider google
+    provisioning:
+        first_login: open
+        tenant: fixed("public")
+
+action move_card(card: Int) -> String requires authenticated:
+    return "moved"
+
+action dial(call: String, retry_key: String) -> Result<Int, String> requires authenticated:
+    return Err("busy")
+
+action ping() -> String requires anyone:
+    return "pong"
+
+action count(from: Int) -> Stream<Int> requires authenticated:
+    yield from
+
+traces: none
+
+server app:
+    retries answered for: 24 hours
+"#;
+
     pub(crate) const SRC: &str = "public type Answer:
     text: String
     score: Int

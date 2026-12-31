@@ -81,6 +81,20 @@ An action that returns `Err` reaches TypeScript as that `Err`, typed, so the cal
 
 Both errors have `code`, the server's own name for the refusal, such as `not_granted`. Two of them answer a call sent again with the same `Idempotency-Key`. `retry_in_progress` means the first call still runs: wait, then retry with the same key. `call_stopped_part_way` means the first call stopped before it answered and may have done part of its work: tell the person so, look at what it did, and only then send the call again with a new key. [Retrying a call safely](../reference/action-runs.md#retrying-a-call-safely) has the details.
 
+If your server says `retries answered for:`, you can send a call again without doing the work twice. Give the call a key, and the same key when you send it again:
+
+```ts
+const retryKey = crypto.randomUUID();
+await api.buy(ticket, { retryKey });
+```
+
+```python
+key = str(uuid.uuid4())
+client.buy(ticket, retry_key=key)
+```
+
+The action runs once, and both calls get its answer. Make a new key for each thing the person asks for. An action that needs no sign-in, or that answers a stream, takes no key, so its method has no place for one.
+
 A parameter whose name is a word of TypeScript gets an underscore: `new` is written `new_` in the call, as `class` is `class_` in Python. So does an action named as a method the client already has, such as `client`. What is sent keeps the name in your program. A record keeps its name in `types.ts`, even `Page` or `Promise`; only one named as a type of TypeScript's own, such as `string`, is written `string_`.
 
 ## Let an assistant use your app

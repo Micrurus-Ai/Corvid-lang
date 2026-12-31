@@ -160,6 +160,18 @@ server board:
         assert!(!call("/actions/ping").contains("returned_error_status"), "{client}");
     }
 
+    /// An action whose retried call is answered once takes a retry key, and
+    /// no other does: the server refuses a key it cannot honour.
+    #[test]
+    fn only_an_action_that_takes_a_retry_key_has_a_place_for_one() {
+        let client = emit(&contract_for(crate::sdk_gen::tests::RETRIED)).unwrap();
+        assert!(client.contains("def move_card(self, card: int, *, retry_key: Optional[str] = None) -> str:"), "{client}");
+        assert!(client.contains("def dial(self, call: str, retry_key: str, *, retry_key_: Optional[str] = None)"), "{client}");
+        assert!(client.contains("retry_key=retry_key_, returned_error_status=422)"), "{client}");
+        assert!(client.contains("def ping(self) -> str:"), "{client}");
+        assert!(client.contains("def count(self, from_: int) -> _Iterator[int]:"), "{client}");
+    }
+
     /// A returned `Refused` is answered as a refused input is, which the
     /// client raises, so the call returns its `Ok` alone.
     #[test]
@@ -280,12 +292,21 @@ fn action_method(action: &ContractAction, name: &str) -> String {
             values.push(format!("{:?}: {value}", input.name));
         }
     }
+    // Only an action the server answers once takes a retry key, by name, so
+    // a key sent to any other is an error here and not a refusal there.
+    let mut key = String::new();
+    if action.retry_key.is_some() {
+        let taken = |name: &str| callable.inputs.iter().any(|input| identifier(&input.name) == name);
+        let param = crate::ts_names::free("retry_key".to_string(), taken);
+        args.push(format!("*, {param}: Optional[str] = None"));
+        key = format!(", retry_key={param}");
+    }
     let mut body = values.join(", ");
     if action.input_type.is_none() {
         body = format!("{{{body}}}");
     }
     let call = format!(
-        "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}, action=True{}",
+        "\"POST\", {:?}, {:?}, body={body}, media={JSON:?}, action=True{key}{}",
         action.path(),
         callable.output_type,
         returned_error(action.returned_error_status, action.returned_error_status_by_case.as_ref())
