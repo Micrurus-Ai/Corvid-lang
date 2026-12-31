@@ -273,7 +273,7 @@ impl<'ir> Interpreter<'ir> {
         // runtime's, which native code escalates through too (native
         // streamed prompts NS-5b).
         let continuation_rendered = corvid_runtime::Runtime::stream_continuation(&rendered, &partial);
-        let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&continuation_rendered), images_sent(arg_values));
+        let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&continuation_rendered), images_sent(prompt, arg_values, &self.types_by_id));
         let completion_tokens = prompt
             .max_tokens
             .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -325,7 +325,7 @@ impl<'ir> Interpreter<'ir> {
             )
             .await
         } else if let Some(spec) = &prompt.rollout {
-            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(arg_values));
+            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(prompt, arg_values, &self.types_by_id));
             let completion_tokens = prompt
                 .max_tokens
                 .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -356,7 +356,7 @@ impl<'ir> Interpreter<'ir> {
             )
             .await
         } else if !prompt.progressive.is_empty() {
-            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(arg_values));
+            let prompt_tokens = corvid_runtime::PromptSize::new(super::effect_compose::estimate_tokens(&rendered), images_sent(prompt, arg_values, &self.types_by_id));
             let completion_tokens = prompt
                 .max_tokens
                 .unwrap_or(DEFAULT_COMPLETION_TOKEN_ESTIMATE);
@@ -515,10 +515,8 @@ pub(crate) fn build_message_segments(
     let has_history = prompt.history_param.is_some();
     let mut images = Vec::new();
     for (param, value) in prompt.params.iter().zip(args) {
-        if is_prompt_image(value) {
-            let image = corvid_runtime::llm::PromptImage::from_argument(&param.name, value_to_json(value))
-                .map_err(|message| InterpError::new(InterpErrorKind::Marshal(message), span))?;
-            images.push(image);
+        if let Some(argument) = image_argument(param, value, types).map_err(render_error)? {
+            images.extend(corvid_runtime::llm::PromptImage::all_from_argument(&param.name, argument).map_err(render_error)?);
         }
     }
     if !has_roles && !has_history && images.is_empty() {
@@ -602,8 +600,26 @@ pub(crate) fn build_message_segments(
 
 /// How many images a prompt's arguments send: what an estimate before the
 /// call counts at each candidate model's ceiling.
-fn images_sent(arg_values: &[Value]) -> u64 {
-    arg_values.iter().filter(|value| is_prompt_image(value)).count() as u64
+/// An argument that cannot be read counts none here; the call itself
+/// refuses it.
+fn images_sent(prompt: &IrPrompt, arg_values: &[Value], types: &TypesById) -> u64 {
+    prompt
+        .params
+        .iter()
+        .zip(arg_values)
+        .filter_map(|(param, value)| image_argument(param, value, types).ok().flatten())
+        .map(|argument| corvid_runtime::llm::PromptImage::count_in_argument(&argument))
+        .sum()
+}
+
+/// An argument that is sent as pictures, by the rule native code reads
+/// (`corvid_ir::sent_as`), in the JSON form the runtime reads them from;
+/// `None` for one that is sent as text.
+fn image_argument(param: &corvid_ir::IrParam, value: &Value, types: &TypesById) -> Result<Option<serde_json::Value>, String> {
+    if corvid_ir::sent_as(&param.ty, types.values().copied()) == corvid_ir::SentAs::Text {
+        return Ok(None);
+    }
+    to_model_json(value, &param.ty, types).map(Some).map_err(|e| format!("prompt argument `{}`: {e}", param.name))
 }
 
 fn is_prompt_image(value: &Value) -> bool {
@@ -628,8 +644,8 @@ fn render_template(template: &str, prompt: &IrPrompt, args: &[Value], types: &Ty
                 let (Some(param), Some(value)) = (prompt.params.get(index), args.get(index)) else {
                     return Err(format!("prompt `{}` was given too few arguments", prompt.name));
                 };
-                if is_prompt_image(value) {
-                    out.push_str(corvid_ast::prompt_template::IMAGE_IN_TEXT);
+                if let Some(argument) = image_argument(param, value, types)? {
+                    out.push_str(&corvid_runtime::llm::PromptImage::argument_in_text(&argument));
                 } else {
                     let text = to_model_text(value, &param.ty, types)
                         .map_err(|e| format!("prompt argument `{}`: {e}", param.name))?;

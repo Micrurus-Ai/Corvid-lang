@@ -55,7 +55,8 @@ pub(super) unsafe fn conversation_of(
 }
 
 /// The images a prompt's image parameters hold, read and checked as the
-/// interpreter reads them (`PromptImage::from_argument`). `image_params` is
+/// interpreter reads them (`PromptImage::all_from_argument`): one, none, or
+/// as many as a list holds. `image_params` is
 /// what compiled code passes: a JSON array of `[position, name]` pairs, or
 /// nothing when the prompt takes no image. An argument that is not an
 /// image is the message the call stops with.
@@ -73,10 +74,41 @@ pub(super) unsafe fn images_of(
     }
     let positions: Vec<(usize, String)> = serde_json::from_str(text)
         .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` image parameters are not JSON: {err}"));
-    positions
-        .into_iter()
-        .map(|(position, name)| crate::llm::PromptImage::from_argument(&name, llm_args.get(position).cloned().unwrap_or_default()))
-        .collect()
+    let mut images = Vec::with_capacity(positions.len());
+    for (position, name) in positions {
+        images.extend(crate::llm::PromptImage::all_from_argument(&name, llm_args.get(position).cloned().unwrap_or_default())?);
+    }
+    Ok(images)
+}
+
+/// What compiled code passes for an argument that holds images: its JSON
+/// text, as it is recorded.
+///
+/// # Safety
+/// `argument` must be a live Corvid string.
+unsafe fn image_argument(argument: &CorvidString) -> serde_json::Value {
+    serde_json::from_str(unsafe { borrow_corvid_string(argument) })
+        .unwrap_or_else(|err| panic!("internal compiler error: an argument that holds images is not JSON: {err}"))
+}
+
+/// What stands in a prompt's text for an argument whose images are known
+/// only as it runs, an `Option` or a list, as the interpreter writes it.
+/// The caller owns the answer.
+///
+/// # Safety
+/// `argument` must be a live Corvid string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_prompt_images_in_text(argument: CorvidString) -> CorvidString {
+    crate::ffi_bridge::string_from_rust(crate::llm::PromptImage::argument_in_text(&unsafe { image_argument(&argument) }))
+}
+
+/// How many images such an argument sends, for the choice of a model.
+///
+/// # Safety
+/// `argument` must be a live Corvid string.
+#[no_mangle]
+pub unsafe extern "C" fn corvid_prompt_images_count(argument: CorvidString) -> i64 {
+    crate::llm::PromptImage::count_in_argument(&unsafe { image_argument(&argument) }) as i64
 }
 
 /// Why a conversation cannot be sent to a model.

@@ -18,6 +18,9 @@
 /// native code and the compile-time cost bound all write or count this.
 pub const IMAGE_IN_TEXT: &str = "[image]";
 
+/// What stands between two images of a list, in the prompt's text.
+pub const IMAGE_SEPARATOR: &str = ", ";
+
 /// One part of a template, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TemplatePart<'a> {
