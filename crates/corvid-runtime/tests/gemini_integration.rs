@@ -1,6 +1,10 @@
 //! Integration tests for `GeminiAdapter` against a wiremock server: the
 //! request shape for a typed answer and the JSON read back.
 
+#[path = "support/closed_port.rs"]
+mod closed_port;
+use closed_port::closed_port;
+
 use corvid_runtime::{GeminiAdapter, LlmAdapter, LlmRequest};
 use serde_json::json;
 use wiremock::matchers::{method, path};
@@ -86,9 +90,7 @@ async fn cached_content_tokens_are_read_from_the_usage() {
 #[tokio::test]
 async fn a_failed_send_does_not_print_the_key() {
     // A port nothing listens on: the connection is refused.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
+    let base = format!("http://127.0.0.1:{}", closed_port());
     let adapter = GeminiAdapter::new("fake-gemini-key-for-a-test").with_base_url(base);
     let req = LlmRequest {
         output_type: None,
