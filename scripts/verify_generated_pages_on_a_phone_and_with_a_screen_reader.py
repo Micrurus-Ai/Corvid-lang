@@ -23,7 +23,7 @@ missing (readiness items 705 and 707):
 - the button in each row of a table has a name of its own, from its row;
 - a form that was sent and accepted says so in a live region that was on
   the page, empty, before the words arrived, and focus goes back to the
-  control that sent it;
+  control that sent it, also when it was refused first and was one of two;
 - Approve and Deny look like buttons, are reached with Tab and work from
   the keyboard;
 - on a refused form, a field that is edited loses its mark, its sentence
@@ -150,6 +150,10 @@ agent inventory_page(signed_in: Bool) -> String:
     links = ui.paragraph([ui.link("Family view (sign in)", "/family")])
     return ui.page_in_language("en", "Home inventory", [ui.h1("Home inventory"), listing, adding, links])
 
+agent twice_page() -> String:
+    again = ui.section("again", "Add another", [View(form_for(add_item, "Add to inventory"))])
+    return ui.page_in_language("en", "Add two", [ui.h1("Add two"), ui.section("one", "Add one", [View(form_for(add_item, "Add to inventory"))]), again])
+
 traces: none
 
 server home_inventory:
@@ -159,6 +163,9 @@ server home_inventory:
 
     route GET "/family" -> html requires permission("inventory.view"):
         return inventory_page(true)
+
+    route GET "/twice" -> html:
+        return twice_page()
 
     route GET "/long-words" -> html:
         return long_words_page()
@@ -626,6 +633,27 @@ def check_what_is_said(found, browser, url, shots):
         assert page.url == url + "/", page.url
 
     found.hold("a form corrected after a refusal is accepted, goes back to its page and says so", the_corrected_form_goes_back_to_its_page)
+
+    def the_corrected_form_keeps_its_place():
+        page.goto(url + "/twice")
+        second = page.locator('section[aria-labelledby="again"] form')
+        second.get_by_label("Name").fill("Kettle")
+        second.get_by_label("Room").fill("Kitchen")
+        second.get_by_label("Value (EUR)").fill("30")
+        second.get_by_label("Purchase date").fill("24/11/2023")
+        second.evaluate("form => { form.noValidate = true; }")
+        with page.expect_navigation() as sent:
+            second.get_by_role("button").click()
+        assert sent.value.status == 400, f"the date is refused, got {sent.value.status}"
+        page.get_by_label("Purchase date").fill("2023-11-24")
+        with page.expect_navigation():
+            page.keyboard.press("Enter")
+        page.wait_for_load_state("load")
+        expect(page.locator("[data-corvid-notice]").filter(has_text="Add to inventory")).to_have_text("Add to inventory: done.")
+        assert page.evaluate("document.activeElement.closest('section')?.getAttribute('aria-labelledby') === 'again'"), "focus is not in the second form, which was the one corrected"
+
+    found.hold("the second of two forms, corrected after a refusal, has the focus again", the_corrected_form_keeps_its_place)
+
     context.close()
 
 
