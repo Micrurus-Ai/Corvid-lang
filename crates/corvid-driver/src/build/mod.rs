@@ -10,6 +10,7 @@ use super::{
     program_warnings, typecheck_driver_file, Diagnostic, PythonFiles,
 };
 pub use corvid_codegen_cl::BuildTarget;
+use corvid_codegen_cl::route_runner::ServerRefusal;
 use corvid_ir::IrFile;
 use corvid_resolve::Resolved;
 use corvid_syntax::{lex, parse_file};
@@ -27,6 +28,7 @@ mod trust_beside;
 mod catalog_descriptor;
 mod claim_coverage;
 mod browser_imports;
+mod server_libraries;
 mod server_render;
 mod shared_server_build;
 mod live_socket_render;
@@ -193,7 +195,11 @@ fn build_native_entry(
                 // A request that waits for approval is held as its
                 // arguments, an upload by its checksum with its file kept;
                 // one that cannot be held is refused.
-                let unheld: Vec<String> = durable.into_iter().chain(corvid_runtime::held_requests::unholdable_entry_points(&ir)).collect();
+                let unheld: Vec<ServerRefusal> = durable
+                    .into_iter()
+                    .chain(corvid_runtime::held_requests::unholdable_entry_points(&ir))
+                    .map(ServerRefusal::served_by_corvid_serve)
+                    .collect();
                 let routes = match corvid_codegen_cl::route_runner::runner_routes(&ir) {
                     Ok(routes) if unheld.is_empty() => Ok(routes),
                     Ok(_) => Err(unheld),
@@ -210,11 +216,13 @@ fn build_native_entry(
                             checks_python: false,
                             diagnostics: refused
                                 .into_iter()
-                                .map(|reason| Diagnostic {
+                                .map(|refusal| Diagnostic {
                                     origin: None,
                                     span: corvid_ast::Span::new(0, 0),
-                                    message: format!("`{}` cannot be built as a server yet: {reason}", source_path.display()),
-                                    hint: Some("serve it with `corvid serve`, which runs every route and action".into()),
+                                    message: format!("`{}` cannot be built as a server yet: {}", source_path.display(), refusal.reason),
+                                    hint: refusal
+                                        .runs_under_corvid_serve
+                                        .then(|| "serve it with `corvid serve`, which runs it as written".into()),
                                     code: "E1002",
                                 })
                                 .collect(),
@@ -1022,10 +1030,13 @@ pub fn build_server_to_disk_with(
         server_dir.join("Cargo.toml"),
         render_server_cargo_toml(&package, live.is_some()),
     )?;
+    // The libraries at the versions Corvid ships, never the newest that day.
+    std::fs::write(server_dir.join("Cargo.lock"), server_libraries::cargo_lock(&package, live.is_some()))?;
 
     let output = std::process::Command::new(server_build_cargo())
         .arg("build")
         .arg("--release")
+        .arg("--locked")
         .arg("--message-format=json-render-diagnostics")
         .arg("--manifest-path")
         .arg(server_dir.join("Cargo.toml"))

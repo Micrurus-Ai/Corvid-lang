@@ -29,6 +29,15 @@ jobs:
         run: cargo install cargo-audit --locked
       - name: Audit Cargo.lock
         run: cargo audit --deny warnings
+      # The libraries every built server is made with
+      # (crates/corvid-driver/src/build/server_libraries.rs).
+      - name: Audit the lockfiles of a built server
+        run: |
+          for lock in crates/corvid-driver/src/build/server_libraries/*.lock; do
+            echo "::group::$lock"
+            cargo audit --deny warnings --file "$lock"
+            echo "::endgroup::"
+          done
 
   osv-scan:
     # cargo audit reads RustSec alone, so an advisory published only in
@@ -62,6 +71,9 @@ jobs:
         shell: bash
         run: |
           args=(--lockfile Cargo.lock)
+          for lock in crates/corvid-driver/src/build/server_libraries/*.lock; do
+            args+=(--lockfile "Cargo.lock:$lock")
+          done
           while IFS= read -r -d '' lockfile; do
             args+=(--lockfile "$lockfile")
           done < <(git ls-files -z -- 'package-lock.json' '**/package-lock.json')
