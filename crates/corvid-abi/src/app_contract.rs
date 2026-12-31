@@ -2605,6 +2605,26 @@ action order(quantity: Int where between(1, 99) else \"Order between 1 and 99\",
         assert_eq!(total["description"], "an exact decimal number written as a string, such as \"19.99\"; Write a total to the cent");
     }
 
+    /// The example a `Decimal`'s schema shows is one its rule takes: an
+    /// assistant copies it. `19.99` was shown whatever the rule.
+    #[test]
+    fn a_decimals_example_is_an_amount_its_rule_takes() {
+        let contract = contract_for(
+            "action pay(large: Decimal where between(100, 500), whole: Decimal where at_most_places(0), small: Option<Decimal> where between(0.01, 1), usual: Decimal where between(1, 100)) -> Int requires anyone:
+    return 1
+",
+        );
+        let schema = crate::openapi::action_input_schema(&contract.actions[0], &crate::openapi::request_forms(&contract.types));
+        let example = |name: &str| {
+            let said = schema["properties"][name]["description"].as_str().unwrap_or_else(|| panic!("{schema}")).to_string();
+            said.split("such as \"").nth(1).map(|rest| rest.split('"').next().unwrap().to_string())
+        };
+        assert_eq!(example("large").as_deref(), Some("100"));
+        assert_eq!(example("whole").as_deref(), Some("12"));
+        assert_eq!(example("small").as_deref(), Some("0.50"));
+        assert_eq!(example("usual").as_deref(), Some("19.99"), "the usual one stays where it is taken");
+    }
+
     /// A field's label is its schema's `title`, which is what JSON Schema
     /// has a title for, and the description still says the rule in words:
     /// a labelled field is described exactly as the same field unlabelled.

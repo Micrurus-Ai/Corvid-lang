@@ -1477,8 +1477,9 @@ jobs:
           CORVID_REQUIRE_WATCHLIST_TOOLS: '1'
         run: cargo test -p corvid-cli --test market_watchlist -- --nocapture
 
-      # Packs `sdk/typescript/client` as npm would publish it, and installs
-      # the packed file into a new project. It publishes nothing.
+      # Holds the scripts a page loads to the client they are compiled from.
+      # Then packs `sdk/typescript/client` as npm would publish it, and
+      # installs the packed file into a new project. It publishes nothing.
       - name: The TypeScript client installs from its package
         run: python scripts/verify_client_package.py --cli target/debug/corvid
 
@@ -1512,6 +1513,12 @@ jobs:
           python -m pip install --quiet playwright
           python -m playwright install --with-deps chromium
           python scripts/verify_the_starter_in_a_browser.py --cli target/debug/corvid --channel chromium
+
+      # A page and a generated client on one live connection: edits, a lost
+      # connection, approvals and a lost reply, with two people signed in.
+      - name: The live connection in a browser
+        timeout-minutes: 10
+        run: python scripts/verify_generated_live_client.py --cli target/debug/corvid --channel chromium
 
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static

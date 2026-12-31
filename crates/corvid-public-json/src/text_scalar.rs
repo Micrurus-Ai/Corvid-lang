@@ -158,6 +158,10 @@ pub fn decimal_pattern(at_most_places: Option<u8>) -> String {
 /// The end of [`DECIMAL_PATTERN`]: a point and any number of digits.
 const ANY_PLACES: &str = "(\\.[0-9]+)?";
 
+/// The amount a `Decimal`'s schema shows as an example. A schema with a rule
+/// that refuses it shows another (`refusal_words::amount_such_as`).
+pub const USUAL_DECIMAL: &str = "19.99";
+
 /// The JSON Schema for a text-scalar type by name, as OpenAPI and
 /// prompt schemas publish it. `None` for any other name.
 pub fn json_schema_by_name(name: &str) -> Option<J> {
@@ -166,7 +170,7 @@ pub fn json_schema_by_name(name: &str) -> Option<J> {
             "type": "string",
             "format": "decimal",
             "pattern": format!("^{DECIMAL_PATTERN}$"),
-            "description": "an exact decimal number written as a string, such as \"19.99\"",
+            "description": format!("an exact decimal number written as a string, such as \"{USUAL_DECIMAL}\""),
         }),
         "Duration" => json!({
             "type": "string",

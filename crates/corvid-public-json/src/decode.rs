@@ -411,7 +411,7 @@ impl<B: ValueBuilder> Decoder<'_, B> {
                 }
                 self.builder
                     .tensor(tensor)
-                    .ok_or_else(|| JsonDecodeError::new(path, "a type with a JSON form here", "a tensor, which only the interpreter holds"))
+                    .ok_or_else(|| JsonDecodeError::new(path, "a type with a JSON form here", "a tensor, which cannot be read here"))
             }
             Type::JsonValue => {
                 refuse_a_number_too_large(path, json)?;

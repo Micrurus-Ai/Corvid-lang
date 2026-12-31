@@ -186,8 +186,24 @@ pub fn prompt_calls(prompt: &PromptDecl, model_limit: &dyn Fn(&str) -> Option<u6
     let mut no_limit = Vec::new();
     let input_tokens = input_bound(prompt, &mut unknown);
     // Every call is counted as sending the prompt's images: each model it
-    // can reach, and an escalation, is sent them.
-    let images = prompt.params.iter().filter(|param| is_image(&param.ty)).count() as u64;
+    // can reach, and an escalation, is sent them, the most a parameter
+    // that holds them can.
+    let mut images: u64 = 0;
+    for param in &prompt.params {
+        match images_held(&param.ty, param.refinement.as_ref()) {
+            HeldImages::None => {}
+            HeldImages::AtMost { images: held, .. } => images = images.saturating_add(held),
+            HeldImages::Unbounded => unknown.push(UnknownReason::new(
+                UnknownKind::NoMaxLength,
+                name,
+                format!(
+                    "Prompt {name} sends the images of {}, a {} with no maximum length; declare one with `where len_between(1, N)`.",
+                    param.name.name,
+                    param.ty.source_text()
+                ),
+            )),
+        }
+    }
     if prompt.params.iter().any(|param| matches!(param.ty, TypeRef::Function { .. })) {
         unknown.push(UnknownReason::new(
             UnknownKind::ToolResults,
@@ -361,9 +377,12 @@ fn input_bound(prompt: &PromptDecl, unknown: &mut Vec<UnknownReason>) -> u64 {
 /// something bounds it.
 fn placed_bytes(ty: &TypeRef, refinement: Option<&Refinement>) -> Option<u64> {
     // An image's place in the text holds only its stand-in; the picture's
-    // own tokens are counted at its model's ceiling.
-    if is_image(ty) {
-        return Some(corvid_ast::prompt_template::IMAGE_IN_TEXT.len() as u64);
+    // own tokens are counted at its model's ceiling. A list of images with
+    // no most is told of where they are counted.
+    match images_held(ty, refinement) {
+        HeldImages::AtMost { text_bytes, .. } => return Some(text_bytes),
+        HeldImages::Unbounded => return Some(0),
+        HeldImages::None => {}
     }
     match ty {
         TypeRef::Named { name, .. } => match name.name.as_str() {
@@ -377,9 +396,7 @@ fn placed_bytes(ty: &TypeRef, refinement: Option<&Refinement>) -> Option<u64> {
             "Bool" => Some(BOOL_JSON_BYTES),
             _ => None,
         },
-        // Only a parameter that is an image itself sends a picture. One that
-        // may be left out is placed as its record, the whole file in it.
-        TypeRef::Generic { name, args, .. } if name.name == "Option" && args.len() == 1 && !is_image(&args[0]) => {
+        TypeRef::Generic { name, args, .. } if name.name == "Option" && args.len() == 1 => {
             placed_bytes(&args[0], refinement).map(|inner| inner.max(NULL_JSON_BYTES))
         }
         _ => None,
@@ -391,10 +408,6 @@ fn unplaceable(prompt: &str, param: &str, ty: &TypeRef) -> UnknownReason {
         TypeRef::Named { name, .. } if name.name == "String" => format!(
             "Prompt {prompt} places the argument {param} with no maximum length; declare one with `where len_between(1, N)`."
         ),
-        TypeRef::Generic { args, .. } if args.iter().any(is_image) => format!(
-            "Prompt {prompt} places the argument {param}, a {}, in its text as the file's whole content; a picture is sent only by a parameter that is a PromptImage itself.",
-            ty.source_text()
-        ),
         _ => format!("Prompt {prompt} places the argument {param}, a {} with no maximum length.", ty.source_text()),
     };
     UnknownReason::new(UnknownKind::NoMaxLength, prompt, message)
@@ -405,10 +418,43 @@ fn is_history(ty: &TypeRef) -> bool {
         if name.name == "List" && matches!(args.as_slice(), [TypeRef::Named { name, .. }] if name.name == "AiMessage"))
 }
 
-fn is_image(ty: &TypeRef) -> bool {
+/// The pictures a parameter sends: the most, with the most bytes that
+/// stand for them in the text (`PromptImage::argument_in_text`).
+enum HeldImages {
+    None,
+    AtMost { images: u64, text_bytes: u64 },
+    /// A list whose length nothing bounds.
+    Unbounded,
+}
+
+/// The pictures a parameter of type `ty` sends. It is `corvid_ir::sent_as`,
+/// which the engines ask, read from the type as it is written.
+fn images_held(ty: &TypeRef, refinement: Option<&Refinement>) -> HeldImages {
+    use corvid_ast::prompt_template::{IMAGE_IN_TEXT, IMAGE_SEPARATOR};
     match ty {
-        TypeRef::Named { name, .. } | TypeRef::Qualified { name, .. } => name.name == "PromptImage",
-        _ => false,
+        TypeRef::Named { name, .. } | TypeRef::Qualified { name, .. } if name.name == "PromptImage" => {
+            HeldImages::AtMost { images: 1, text_bytes: IMAGE_IN_TEXT.len() as u64 }
+        }
+        TypeRef::Generic { name, args, .. } if args.len() == 1 => match (name.name.as_str(), &args[0]) {
+            ("Grounded" | "Tainted" | "Uncertain", inner) => images_held(inner, refinement),
+            ("Option", inner) => match images_held(inner, refinement) {
+                HeldImages::AtMost { images, text_bytes } => HeldImages::AtMost { images, text_bytes: text_bytes.max(NULL_JSON_BYTES) },
+                other => other,
+            },
+            ("List", item) => match (images_held(item, None), refinement.and_then(Refinement::length_bounds)) {
+                (HeldImages::None, _) => HeldImages::None,
+                (HeldImages::AtMost { images, text_bytes }, Some((_, most))) => HeldImages::AtMost {
+                    images: images.saturating_mul(most),
+                    text_bytes: text_bytes
+                        .saturating_add(IMAGE_SEPARATOR.len() as u64)
+                        .saturating_mul(most)
+                        .max("[]".len() as u64),
+                },
+                _ => HeldImages::Unbounded,
+            },
+            _ => HeldImages::None,
+        },
+        _ => HeldImages::None,
     }
 }
 

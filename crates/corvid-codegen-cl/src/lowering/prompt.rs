@@ -426,12 +426,20 @@ pub(super) fn lower_prompt_call(
                 ),
                 // An image is sent as an image part; its place in the text
                 // reads `[image]`, as on the interpreter.
-                TemplateSegment::Param(idx) if crate::prompt_support::is_prompt_image(&prompt.params[*idx].ty, &types) => (
-                    emit_string_const(builder, module, runtime, corvid_ast::prompt_template::IMAGE_IN_TEXT, span)?,
-                    false,
-                ),
-                // The argument's JSON text, released after the call.
-                TemplateSegment::Param(idx) => (arg_json[*idx], true),
+                TemplateSegment::Param(idx) => match corvid_ir::sent_as(&prompt.params[*idx].ty, &types) {
+                    corvid_ir::SentAs::OneImage => (
+                        emit_string_const(builder, module, runtime, corvid_ast::prompt_template::IMAGE_IN_TEXT, span)?,
+                        false,
+                    ),
+                    // As many as the value holds, known as the program runs.
+                    corvid_ir::SentAs::Images => {
+                        let in_text = module.declare_func_in_func(runtime.prompt_images_in_text, builder.func);
+                        let call = builder.ins().call(in_text, &[arg_json[*idx]]);
+                        (builder.inst_results(call)[0], false)
+                    }
+                    // The argument's JSON text, released after the call.
+                    corvid_ir::SentAs::Text => (arg_json[*idx], true),
+                },
             };
             parts.push(part);
         }
@@ -511,8 +519,19 @@ pub(super) fn lower_prompt_call(
         let own_max_tokens = builder.ins().iconst(I64, prompt.max_tokens.and_then(|n| i64::try_from(n).ok()).unwrap_or(-1));
         // Each candidate counts the prompt's images at its own ceiling, so
         // the cheapest model is the cheapest for the whole request.
-        let image_count = prompt.params.iter().filter(|param| crate::prompt_support::is_prompt_image(&param.ty, &types)).count();
-        let images = builder.ins().iconst(I64, image_count as i64);
+        let mut images = builder.ins().iconst(I64, 0);
+        for (position, param) in prompt.params.iter().enumerate() {
+            images = match corvid_ir::sent_as(&param.ty, &types) {
+                corvid_ir::SentAs::Text => images,
+                corvid_ir::SentAs::OneImage => builder.ins().iadd_imm(images, 1),
+                corvid_ir::SentAs::Images => {
+                    let count = module.declare_func_in_func(runtime.prompt_images_count, builder.func);
+                    let call = builder.ins().call(count, &[arg_json[position]]);
+                    let held = builder.inst_results(call)[0];
+                    builder.ins().iadd(images, held)
+                }
+            };
+        }
         let select = module.declare_func_in_func(runtime.prompt_select_by_requirements, builder.func);
         let call = builder.ins().call(select, &[prompt_name_val, capability, required_output_format, rendered, own_max_tokens, images]);
         let selected = builder.inst_results(call)[0];
@@ -800,7 +819,7 @@ pub(super) fn lower_prompt_call(
         .params
         .iter()
         .enumerate()
-        .filter(|(_, param)| crate::prompt_support::is_prompt_image(&param.ty, &types))
+        .filter(|(_, param)| corvid_ir::sent_as(&param.ty, &types) != corvid_ir::SentAs::Text)
         .map(|(position, param)| (position, param.name.as_str()))
         .collect();
     let image_params = emit_string_const(

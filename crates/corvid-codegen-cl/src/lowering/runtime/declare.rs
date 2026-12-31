@@ -1254,6 +1254,18 @@ pub(in crate::lowering) fn declare_runtime_funcs(
     let prompt_select_by_requirements_id = module
         .declare_function(PROMPT_SELECT_BY_REQUIREMENTS_SYMBOL, Linkage::Import, &select_sig)
         .map_err(|e| CodegenError::cranelift(format!("declare prompt_select_by_requirements: {e}"), Span::new(0, 0)))?;
+    // An argument that holds images, as its JSON text: what stands for it
+    // in the prompt's text, and how many images it sends.
+    let mut images_sig = module.make_signature();
+    images_sig.params.push(AbiParam::new(I64));
+    images_sig.returns.push(AbiParam::new(I64));
+    let mut images_function = |symbol: &str| {
+        module
+            .declare_function(symbol, Linkage::Import, &images_sig)
+            .map_err(|e| CodegenError::cranelift(format!("declare {symbol}: {e}"), Span::new(0, 0)))
+    };
+    let prompt_images_in_text_id = images_function(PROMPT_IMAGES_IN_TEXT_SYMBOL)?;
+    let prompt_images_count_id = images_function(PROMPT_IMAGES_COUNT_SYMBOL)?;
 
 
     let mut citation_verify_sig = module.make_signature();
@@ -1543,6 +1555,8 @@ pub(in crate::lowering) fn declare_runtime_funcs(
         prompt_call_typed: prompt_call_typed_id,
         prompt_rollout_variant: prompt_rollout_variant_id,
         prompt_select_by_requirements: prompt_select_by_requirements_id,
+        prompt_images_in_text: prompt_images_in_text_id,
+        prompt_images_count: prompt_images_count_id,
         citation_check: citation_check_id,
         trace_run_started: trace_run_started_id,
         trace_run_completed: trace_run_completed_id,

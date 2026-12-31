@@ -2,8 +2,9 @@
 
     python scripts/verify_client_package.py --cli target/debug/corvid
 
-It builds the package, checks which files are in it, installs the packed file
-into a new project, writes the market watchlist's client there, type-checks
+It builds the package, checks that the copies of its modules a Corvid page
+loads are what it builds, checks which files are in the package, installs the
+packed file into a new project, writes the market watchlist's client there, type-checks
 that project and runs it. Nothing is published. It needs Node and npm.
 """
 import argparse
@@ -138,6 +139,19 @@ def packed(npm: str, package: Path, source: Path, work: Path) -> Path:
     return file
 
 
+# Written by hand and not compiled: `page_forms.rs` holds it to the client's own rule.
+BY_HAND = {"returned-error.js"}
+
+
+def stale_page_modules(source: Path) -> list[str]:
+    """The modules in `browser/`, which Corvid's pages load, that are not what `src/` compiles to."""
+    def text(file: Path) -> str:
+        return file.read_text(encoding="utf-8") if file.exists() else ""
+
+    copies = [file for file in sorted((source / "browser").glob("*.js")) if file.name not in BY_HAND]
+    return [file.name for file in copies if text(file) != text(source / "dist" / file.name)]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cli", type=Path, required=True, help="the corvid to write the client with")
@@ -153,7 +167,12 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder).resolve()
-        client = packed(npm, CLIENT, built(npm, CLIENT, work), work)
+        source = built(npm, CLIENT, work)
+        if stale := stale_page_modules(source):
+            sys.exit(f"The page's copy in {CLIENT.name}/browser is not what src/ compiles to: {', '.join(stale)}. "
+                     "Run `npm ci` and `npm run build` there, and copy each from dist/.")
+        print("The modules a page loads are what the client compiles to")
+        client = packed(npm, CLIENT, source, work)
 
         project = work / "project"
         project.mkdir()

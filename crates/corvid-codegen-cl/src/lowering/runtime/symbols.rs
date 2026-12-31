@@ -123,6 +123,13 @@ pub(in crate::lowering) const STREAM_NEXT_SYMBOL: &str = "corvid_stream_next";
 /// baseline; the runtime records the choice.
 pub(in crate::lowering) const PROMPT_ROLLOUT_VARIANT_SYMBOL: &str = "corvid_prompt_rollout_variant";
 
+/// `corvid_prompt_images_in_text(argument) -> String`: what stands in a
+/// prompt's text for an argument that holds images, an `Option` or a list.
+pub(in crate::lowering) const PROMPT_IMAGES_IN_TEXT_SYMBOL: &str = "corvid_prompt_images_in_text";
+
+/// `corvid_prompt_images_count(argument) -> i64`: how many it sends.
+pub(in crate::lowering) const PROMPT_IMAGES_COUNT_SYMBOL: &str = "corvid_prompt_images_count";
+
 /// `corvid_prompt_select_by_requirements(prompt, capability,
 /// output_format, rendered, max_tokens, images) -> String`: the cheapest
 /// model that meets a prompt's requirements, each counting the prompt's

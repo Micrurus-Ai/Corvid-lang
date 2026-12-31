@@ -114,13 +114,3 @@ pub fn native_prompt_model(prompt: &IrPrompt) -> Option<&str> {
         _ => None,
     }
 }
-
-/// Whether `ty` is std:io's `PromptImage`, the record a prompt sends as an
-/// image, by the name the interpreter reads it by.
-pub(crate) fn is_prompt_image(ty: &corvid_types::Type, types: &[corvid_ir::IrType]) -> bool {
-    match ty {
-        corvid_types::Type::Struct(id) => types.iter().any(|declared| declared.id == *id && declared.name.rsplit('.').next() == Some("PromptImage")),
-        corvid_types::Type::ImportedStruct(imported) => imported.name.rsplit('.').next() == Some("PromptImage"),
-        _ => false,
-    }
-}

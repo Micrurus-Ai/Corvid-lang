@@ -12,7 +12,6 @@
 //! made for the test, and no assertion prints the text it searched: it
 //! names the place that leaked.
 
-use std::net::TcpListener;
 use std::time::Duration;
 
 use corvid_runtime::http_trust::HttpTrust;
@@ -25,13 +24,9 @@ const PASSWORD: &str = "fake-password-for-a-test";
 const KEY: &str = "fake-key-for-a-test";
 const REPLACED: &str = "<redacted>";
 
-/// A port nothing listens on.
-fn closed_port() -> u16 {
-    let closed = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = closed.local_addr().unwrap().port();
-    drop(closed);
-    port
-}
+#[path = "support/closed_port.rs"]
+mod closed_port;
+use closed_port::closed_port;
 
 /// An HTTP address nothing listens on, with a password before its host
 /// and a key in its query.

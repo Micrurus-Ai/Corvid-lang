@@ -1,7 +1,7 @@
 //! Browser modules used by Corvid live views, written once from a program's
 //! `live` declarations for `corvid serve` and for a server `corvid build
 //! --target=server` makes. The SDK modules are TypeScript compiler output,
-//! checked byte-for-byte by verify_generated_live_client.py.
+//! held to it by scripts/verify_client_package.py, which CI runs.
 use corvid_abi::app_contract::ContractLive;
 use std::borrow::Cow;
 
