@@ -77,13 +77,31 @@ struct FormatCall {
     span: Span,
 }
 
-/// The locals being worked out while one call is judged, each with the
-/// guess it is being worked out from and whether the guess was read; and
-/// the locals already worked out.
+/// The most locals worked out while one call is judged. Each is worked out
+/// once, or once for each guess it leans on, so a program a person wrote
+/// needs far fewer; past it the answer is "not known", which is a warning
+/// and never wrong.
+const MOST_WORKED_OUT: u32 = 100_000;
+
+/// What is known while one call is judged.
 #[derive(Default)]
 struct Walk {
-    assumed: HashMap<LocalId, (Places, bool)>,
-    done: HashMap<LocalId, Places>,
+    /// The locals being worked out, each with the guess it starts from.
+    assumed: HashMap<LocalId, Places>,
+    /// The locals worked out, each with the locals whose guesses the answer
+    /// leans on: it stands until one of those guesses changes.
+    done: HashMap<LocalId, (Places, HashSet<LocalId>)>,
+    /// The guesses read since the local being worked out was begun.
+    leaned: HashSet<LocalId>,
+    /// How many locals were worked out, held to [`MOST_WORKED_OUT`].
+    worked_out: u32,
+}
+
+impl Walk {
+    /// The guess for `local` changed or is gone: forget what leans on it.
+    fn guess_changed(&mut self, local: LocalId) {
+        self.done.retain(|_, (_, leans)| !leans.contains(&local));
+    }
 }
 
 /// The fewest and the most digits after the point an amount can have.
@@ -520,11 +538,12 @@ impl<'a> Checker<'a> {
     /// the answer and there are few widths, so it ends; the bound on rounds
     /// is a guard, and reaching it answers "not known".
     fn places_of_local(&self, local: LocalId, walk: &mut Walk) -> Places {
-        if let Some((assumed, read)) = walk.assumed.get_mut(&local) {
-            *read = true;
+        if let Some(assumed) = walk.assumed.get(&local) {
+            walk.leaned.insert(local);
             return assumed.clone();
         }
-        if let Some(done) = walk.done.get(&local) {
+        if let Some((done, leans)) = walk.done.get(&local) {
+            walk.leaned.extend(leans);
             return done.clone();
         }
         let followed = self.amounts.params.contains_key(&local)
@@ -533,11 +552,17 @@ impl<'a> Checker<'a> {
         if !followed {
             return Places::unknown();
         }
-        let outermost = walk.assumed.is_empty();
+        walk.worked_out += 1;
+        if walk.worked_out > MOST_WORKED_OUT {
+            return Places::unknown();
+        }
+        let around = std::mem::take(&mut walk.leaned);
+        let mut leans = HashSet::new();
         let mut current = Places::nothing_yet();
         let mut answer = Places::unknown();
         for _ in 0..64 {
-            walk.assumed.insert(local, (current.clone(), false));
+            walk.guess_changed(local);
+            walk.assumed.insert(local, current.clone());
             let mut each = Vec::new();
             if let Some(rule) = self.amounts.params.get(&local) {
                 each.push(rule.map_or_else(Places::unknown, Places::at_most));
@@ -550,7 +575,10 @@ impl<'a> Checker<'a> {
                     each.push(self.places_of(value, walk));
                 }
             }
-            let (_, read) = walk.assumed.remove(&local).expect("inserted above");
+            walk.assumed.remove(&local);
+            let mut round = std::mem::take(&mut walk.leaned);
+            let read = round.remove(&local);
+            leans.extend(round);
             let next = each.into_iter().reduce(Places::either).unwrap_or_else(Places::unknown);
             if !read || next == current {
                 answer = next;
@@ -559,14 +587,19 @@ impl<'a> Checker<'a> {
             current = next;
         }
         // Still "nothing yet": no write that does not read the local itself.
-        if matches!(answer.most, Most::Known(most) if answer.least > most) {
+        // One that leans on another's guess is "nothing yet" because that
+        // guess is, and is worked out again with the next one.
+        if leans.is_empty() && matches!(answer.most, Most::Known(most) if answer.least > most) {
             answer = Places::unknown();
         }
-        // An answer worked out under another local's guess is that guess's,
-        // so only one worked out from nothing is kept.
-        if outermost {
-            walk.done.insert(local, answer.clone());
-        }
+        // Kept with the guesses it leans on, which the local around it leans
+        // on too. Kept only when it leaned on none, a chain such as
+        // `b = a + a`, `c = b + b` was worked out again for each time each
+        // name is written: twice the work for each line more.
+        walk.guess_changed(local);
+        walk.leaned = around;
+        walk.leaned.extend(&leans);
+        walk.done.insert(local, (answer.clone(), leans));
         answer
     }
 

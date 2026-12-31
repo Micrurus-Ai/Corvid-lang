@@ -310,3 +310,29 @@ agent main(i: Invoice) -> String:
     let warned: Vec<String> = checked.warnings.iter().filter(|w| w.kind.code() == "W0501").map(|w| w.message()).collect();
     assert_eq!(warned, ["`i.amount` can have up to 2 digits after the point, and `format_currency` stops the program when an amount has more than JPY shows (no digits)"]);
 }
+
+/// A chain of sums is checked in the time it takes to read it, on its own
+/// and inside a loop that carries it round. Each line more once doubled the
+/// work, so forty of them did not finish.
+#[test]
+fn a_long_chain_of_amounts_is_checked_quickly() {
+    let chain = |indent: &str| -> String { (1..=60).map(|n| format!("{indent}x{n} = x{0} + x{0}
+", n - 1)).collect() };
+    let started = std::time::Instant::now();
+    let (never, may) = said(&format!("agent show() -> String:
+    x0: Decimal = 1.25
+{}    return x60.format_currency(\"USD\", \"en-US\")
+", chain("    ")));
+    assert!(never.is_empty() && may.is_empty(), "two places plus two places is two: {never:?} {may:?}");
+    let (never, may) = said(&format!(
+        "agent show() -> String:
+    x0: Decimal = 1.25
+    for n in [1, 2]:
+{}        x0 = x60
+    return x0.format_currency(\"USD\", \"en-US\")
+",
+        chain("        ")
+    ));
+    assert!(never.is_empty() && may.is_empty(), "carried round a loop it is still two: {never:?} {may:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "took {:?}", started.elapsed());
+}
