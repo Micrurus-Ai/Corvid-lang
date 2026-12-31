@@ -139,6 +139,15 @@ pub(crate) fn run_failed(sentence: &str) {
     });
 }
 
+/// End the run's trace as succeeded with `result`, the text the run's
+/// result is recorded as, unless it has ended already: for a run whose
+/// answer ends the process before the generated code ends its trace.
+pub(crate) fn run_completed(result: &str) {
+    let result: Value = serde_json::from_str(result)
+        .unwrap_or_else(|err| panic!("internal compiler error: a run's result is not JSON: {err}"));
+    emit_run_completed(result);
+}
+
 fn emit_run_completed(result: Value) {
     if RUN_ENDED.swap(true, std::sync::atomic::Ordering::AcqRel) {
         return;

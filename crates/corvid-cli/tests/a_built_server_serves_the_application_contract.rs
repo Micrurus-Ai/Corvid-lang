@@ -193,3 +193,35 @@ fn both_servers_serve_the_same_contract_priced_as_they_charge() {
     assert_ne!(bound(&with_haiku, "loose"), bound(&with_sonnet, "loose"));
     assert_eq!(bound(&with_haiku, "brief"), bound(&with_sonnet, "brief"), "a prompt that names its model is priced the same");
 }
+
+/// A program with no routes and no actions, whose entry agent fails each
+/// time it runs: a server that ran it to answer a check would not start,
+/// or would not be ready.
+const AN_ENTRY_PROGRAM: &str = r#"traces: none
+
+agent main() -> Int:
+    return "a run of the entry agent".length() / ("x".length() - 1)
+"#;
+
+/// The server a program with no routes and no actions is built into runs
+/// its entry program for a request (`corvid serve` serves no such
+/// program), and asks it, as it asks a route runner, for its contract at
+/// start and whether it is ready. Neither question runs the entry agent:
+/// the server starts, is ready, and serves the program's contract.
+#[test]
+fn a_server_with_no_routes_answers_its_checks_without_running_its_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.cor"), AN_ENTRY_PROGRAM).unwrap();
+    let mut built = serve_support::built_server(dir.path());
+    built.env_remove("SOURCE_DATE_EPOCH");
+    let (child, port) = serve_support::serve_on_its_own_port(built.stderr(Stdio::inherit()));
+    let running = Running(child);
+    let (ready, _, _) = serve_support::request(port, "GET", "/readyz", "", &[]).expect("an answer");
+    let (status, _, contract) = serve_support::request(port, "GET", "/.well-known/corvid", "", &[]).expect("an answer");
+    let (ran, _, _) = serve_support::request(port, "GET", "/", "", &[]).expect("an answer");
+    drop(running);
+    assert_eq!(ready, 200, "ready, without running the entry agent");
+    assert_eq!(status, 200, "{contract:#}");
+    assert!(contract["contract_version"].is_u64(), "the program's contract, not what its agent printed: {contract:#}");
+    assert_eq!(ran, 500, "a request still runs the entry agent, which fails");
+}

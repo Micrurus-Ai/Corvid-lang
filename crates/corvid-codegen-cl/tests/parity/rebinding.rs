@@ -116,3 +116,41 @@ fn a_local_first_bound_and_retyped_in_a_branch_inside_a_loop_is_read_after_the_b
     );
 }
 
+
+/// First bound as text in both arms of a branch, then given a number
+/// after the branch: the text the branch ends with is read before the
+/// number replaces it, on either path. The block around the branch knows
+/// the type the branch ends with, so the number is a binding of another
+/// type there and gets a local of its own. Such a program once did not
+/// build.
+#[test]
+fn a_local_bound_in_a_branch_and_retyped_after_it_reads_each_value() {
+    let program = |start: i64| {
+        format!(
+            "agent f() -> Int:\n    total = {start}\n    if total > 1:\n        word = 1\n        word = \"ab\" + word.to_string()\n    else:\n        word = \"c\"\n    total = total + word.length() * 10\n    word = 1.5\n    if word > 1.0:\n        total = total + 1\n    return total\n"
+        )
+    };
+    // `word` is "ab1", then 1.5.
+    assert_parity(&program(5), 36);
+    // `word` is "c", then 1.5.
+    assert_parity(&program(0), 11);
+}
+
+/// A local first bound in a branch inside a branch, then given another type
+/// after it in the outer branch, is first bound in the outer branch too:
+/// its earlier bindings take a fresh local, and a read after the outer
+/// branch names the binding that ends it.
+#[test]
+fn a_local_first_bound_in_an_inner_branch_and_retyped_in_the_outer_reads_each_value() {
+    let program = |start: i64| {
+        format!(
+            "agent f() -> Int:\n    total = {start}\n    if total > 1:\n        if total > 3:\n            word = 1\n        else:\n            word = 2\n        word = word + 3\n        word = \"abc\" + word.to_string()\n    else:\n        word = \"d\"\n    return total + word.length() * 10\n"
+        )
+    };
+    // `word` is 1, 4, then "abc4".
+    assert_parity(&program(5), 45);
+    // `word` is 2, 5, then "abc5".
+    assert_parity(&program(2), 42);
+    // `word` is "d".
+    assert_parity(&program(0), 10);
+}

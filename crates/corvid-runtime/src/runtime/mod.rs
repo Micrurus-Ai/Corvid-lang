@@ -75,6 +75,7 @@ pub use image_tokens::IMAGE_CEILING_PASSED_EVENT;
 mod media_generation;
 mod media_kind;
 mod rerank_calls;
+mod unusable_replies;
 mod speech_synthesis;
 mod transcription_calls;
 mod tokenizer_calls;

@@ -28,6 +28,8 @@ agent main() -> Int:
 
 The approval statement shows the module, function and argument values to the reviewer. The following call executes after acceptance. Each approval covers one invocation with those argument values in the enclosing block. Bind computed arguments to locals first when both statements should use the same result.
 
+`corvid check` reads the Python files of your own that a program imports, without running them. A function whose name is nowhere in its file is warned about (`W0216`), with the name you may have meant. It does not look inside installed modules.
+
 ## Which Python a built program uses
 
 A built program runs on a machine you may never see, so which Python it opens is written in `corvid.toml`, never picked for you:

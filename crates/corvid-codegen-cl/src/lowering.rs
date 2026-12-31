@@ -158,6 +158,9 @@ pub(crate) fn lower_file(
     let runner = matches!(entry, crate::ObjectEntry::JobRunner(..) | crate::ObjectEntry::RouteRunner(_));
     runtime.build_mark.for_tests = built_for.tests.then_some(runner || built_for.started_by_one_that_says_the_line);
     runtime.build_mark.settings = built_for.settings;
+    if built_for.answers_server_checks {
+        runtime.build_mark.server_checks = Some(build_mark::declare_server_checks(module)?);
+    }
 
     // Populate the IR type registry so lowering functions can resolve
     // field offsets and constructor arities without threading `&IrFile`.

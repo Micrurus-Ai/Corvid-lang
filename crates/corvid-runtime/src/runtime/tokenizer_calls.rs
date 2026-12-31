@@ -116,6 +116,7 @@ impl Runtime {
                 model: label,
                 outputs: vec![output.to_json()],
                 latency_ms,
+                unusable: None,
             });
         }
         Ok(output)

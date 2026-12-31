@@ -82,13 +82,20 @@ pub fn kept_where(store: Option<&std::path::Path>) -> String {
 /// Why `--dev-sign-in` cannot be used with this listen address and
 /// public URL, or `None` when the server is reachable from this computer
 /// only.
+///
+/// `listen` may be a name (`CORVID_HOST=my-laptop`). One that is not
+/// `localhost` is refused: which address it stands for is the network's to
+/// say. It was once let through unread, and the page answered other
+/// machines.
 pub fn refusal(listen: &str, public_url: Option<&str>) -> Option<String> {
-    if let Ok(addr) = listen.parse::<SocketAddr>() {
-        if !addr.ip().is_loopback() {
-            return Some(format!(
-                "`--dev-sign-in` signs anyone in as any role, so it runs only on an address of this computer (127.0.0.1 or [::1]); `{listen}` can be reached from other machines"
-            ));
-        }
+    let here = match listen.parse::<SocketAddr>() {
+        Ok(addr) => addr.ip().is_loopback(),
+        Err(_) => is_this_computer(listen),
+    };
+    if !here {
+        return Some(format!(
+            "`--dev-sign-in` signs anyone in as any role, so it runs only on an address of this computer (127.0.0.1 or [::1]); `{listen}` can be reached from other machines"
+        ));
     }
     let public_url = public_url.map(str::trim).filter(|url| !url.is_empty())?;
     let host = public_url.split_once("://").map_or(public_url, |(_, rest)| rest);
@@ -285,6 +292,11 @@ mod tests {
         assert_eq!(refusal("127.0.0.1:8080", Some("  ")), None);
         assert!(refusal("0.0.0.0:8080", None).unwrap().contains("other machines"));
         assert!(refusal("192.168.1.20:8080", None).is_some());
+        // A name is read too, and only one is known to be this computer.
+        assert_eq!(refusal("localhost:8080", None), None);
+        for name in ["my-laptop:8080", "app.example.com:80", "localhost.example.com:80", ""] {
+            assert!(refusal(name, None).is_some_and(|why| why.contains("other machines")), "{name}");
+        }
         assert!(refusal("127.0.0.1:8080", Some("https://app.example.com")).unwrap().contains("CORVID_PUBLIC_URL"));
     }
 
