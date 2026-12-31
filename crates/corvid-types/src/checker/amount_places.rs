@@ -91,6 +91,9 @@ struct Walk {
     /// The locals worked out, each with the locals whose guesses the answer
     /// leans on: it stands until one of those guesses changes.
     done: HashMap<LocalId, (Places, HashSet<LocalId>)>,
+    /// The locals in `done` whose answers lean on each guess, so a guess
+    /// that changes drops those and looks at no other.
+    leaning: HashMap<LocalId, Vec<LocalId>>,
     /// The guesses read since the local being worked out was begun.
     leaned: HashSet<LocalId>,
     /// How many locals were worked out, held to [`MOST_WORKED_OUT`].
@@ -100,7 +103,16 @@ struct Walk {
 impl Walk {
     /// The guess for `local` changed or is gone: forget what leans on it.
     fn guess_changed(&mut self, local: LocalId) {
-        self.done.retain(|_, (_, leans)| !leans.contains(&local));
+        for leaner in self.leaning.remove(&local).unwrap_or_default() {
+            self.done.remove(&leaner);
+        }
+    }
+
+    fn keep(&mut self, local: LocalId, answer: Places, leans: HashSet<LocalId>) {
+        for guess in &leans {
+            self.leaning.entry(*guess).or_default().push(local);
+        }
+        self.done.insert(local, (answer, leans));
     }
 }
 
@@ -599,7 +611,7 @@ impl<'a> Checker<'a> {
         walk.guess_changed(local);
         walk.leaned = around;
         walk.leaned.extend(&leans);
-        walk.done.insert(local, (answer.clone(), leans));
+        walk.keep(local, answer.clone(), leans);
         answer
     }
 

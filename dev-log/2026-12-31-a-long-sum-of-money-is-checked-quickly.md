@@ -14,7 +14,7 @@ Found by reading, in a review of #1227.
 
 ## Tested
 
-On Linux: the 826 unit tests of `corvid-types`. One is new: a chain of sixty sums, on its own and carried round a loop, is known to fit in dollars, and both are checked within five seconds. The 826 together take half a second. The times above are one run each on a 4-core WSL host, on 2026-12-31. A loop round one, two and four such sums was given W0501 on that build.
+On Linux: the 827 unit tests of `corvid-types`. Two are new. One is a chain of sixty sums, on its own and carried round a loop, is known to fit in dollars, and both are checked within five seconds. The other is a total of 20,000 amounts, each under its own name, held to a time in proportion to one of 2,000. The first version of this change took 13 seconds for it, because it looked through every kept answer for each name; the review of the pull request found that, and a guess now names what leans on it. The times above are one run each on a 4-core WSL host, on 2026-12-31. A loop round one, two and four such sums was given W0501 on that build.
 
 ## Not tested
 
