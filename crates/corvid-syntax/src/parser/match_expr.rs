@@ -89,6 +89,14 @@ impl<'a> Parser<'a> {
             self.errors.push(ParseError { kind: ParseErrorKind::ReturnInMatchArm, span: self.peek_span() });
             self.bump();
         }
+        // `-> pass` is said once and read as `-> nothing`.
+        if matches!(self.peek(), TokKind::KwPass) {
+            let span = self.peek_span();
+            self.errors.push(ParseError { kind: ParseErrorKind::PassInMatchArm, span });
+            self.bump();
+            self.expect_newline()?;
+            return Ok(MatchArm { pattern, guard, body: Expr::Literal { value: Literal::Nothing, span }, span: start.merge(span) });
+        }
         let body = self.parse_expr_with_lambda_stop(super::LambdaStop::NeedsParentheses("a match arm's result"))?;
         let end = body.span();
         self.expect_newline()?;
