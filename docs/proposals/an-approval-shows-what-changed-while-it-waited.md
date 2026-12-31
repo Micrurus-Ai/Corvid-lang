@@ -1,6 +1,6 @@
 # An approval shows what changed while it waited
 
-**Status:** proposed 2026-12-30. Nothing here is built. It adds a status an approval can have, which programs read, so [the stability promise](../stability.md) asks for the owner's written approval first. Market readiness item 1163, found by an AI tester of the third round.
+**Status:** proposed 2026-12-30, approved by the owner 2026-12-31, to be built after the launch. Nothing here is built. It adds a status an approval can have, which programs read, so [the stability promise](../stability.md) asked for that approval first. Market readiness item 1163, found by an AI tester of the third round.
 
 ## The problem
 
@@ -62,6 +62,6 @@ An older release that shares the approvals file does not know the status `change
 
 One program on both servers: ask, change the row, approve, read the new values on the page, approve again, and see the action run once. Then the same with the person asking again in between, with two reviewers at once, with a request of two steps, and with a value that never settles.
 
-## For the owner
+## What the owner decided
 
-May an approval have the new status `changed`, as a call may have `returned` since 30 December? The recommendation is yes, after the launch: today's behaviour is safe, and says what to do.
+May an approval have the new status `changed`, as a call may have `returned` since 30 December? Answered 2026-12-31: yes, after the launch. Until then, today's behaviour is safe, and says what to do.
