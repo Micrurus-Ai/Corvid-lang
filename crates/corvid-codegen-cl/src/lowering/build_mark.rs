@@ -24,6 +24,9 @@ pub struct BuildMark {
     pub settings_func: FuncId,
     /// The `corvid.toml` the build put beside what it makes.
     pub settings: crate::CarriedSettings,
+    /// `corvid_answer_server_checks()`, called by a built server's entry
+    /// program; `None` in every other build.
+    pub server_checks: Option<FuncId>,
 }
 
 /// Declare `corvid_built_for_tests(quiet)`.
@@ -42,6 +45,24 @@ pub(crate) fn declare_settings_mark(module: &mut ObjectModule) -> Result<FuncId,
     module
         .declare_function("corvid_built_with_settings", Linkage::Import, &signature)
         .map_err(|e| CodegenError::cranelift(format!("declare corvid_built_with_settings: {e}"), Span::new(0, 0)))
+}
+
+/// Declare `corvid_answer_server_checks()`.
+pub(crate) fn declare_server_checks(module: &mut ObjectModule) -> Result<FuncId, CodegenError> {
+    let signature = module.make_signature();
+    module
+        .declare_function("corvid_answer_server_checks", Linkage::Import, &signature)
+        .map_err(|e| CodegenError::cranelift(format!("declare corvid_answer_server_checks: {e}"), Span::new(0, 0)))
+}
+
+/// Answer a built server's ready or contract check, when it asked one,
+/// in the entry program of a server with no routes and no actions, once
+/// its runtime is built and before its arguments are read or its entry
+/// agent runs. Every other build emits nothing.
+pub(super) fn emit_server_checks(builder: &mut FunctionBuilder, module: &mut ObjectModule, runtime: &RuntimeFuncs) {
+    let Some(func) = runtime.build_mark.server_checks else { return };
+    let answer = module.declare_func_in_func(func, builder.func);
+    builder.ins().call(answer, &[]);
 }
 
 /// Say which `corvid.toml` the build put beside what it makes, where it

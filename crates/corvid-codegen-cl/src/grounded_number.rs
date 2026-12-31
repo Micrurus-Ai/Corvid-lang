@@ -20,6 +20,16 @@
 use corvid_ir::{IrCallKind, IrExpr, IrExprKind, IrExternAbi, IrFile, IrPathSeg, IrStmt};
 use corvid_types::Type;
 
+/// The plain type a grounded type wraps; any other type is itself. The
+/// outage plan judges a grounded operator by it, and lowering runs the
+/// operator on it, so the two agree on what can fail.
+pub fn ungrounded(ty: &Type) -> &Type {
+    match ty {
+        Type::Grounded(inner) => inner,
+        other => other,
+    }
+}
+
 /// Whether `ty` is a grounded number or boolean: in native code, a heap
 /// value holding the number, with its sources keyed by its pointer.
 pub fn grounded_scalar(ty: &Type) -> bool {

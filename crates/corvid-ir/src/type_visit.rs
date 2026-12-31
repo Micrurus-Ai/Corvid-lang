@@ -81,7 +81,18 @@ fn visit_stmt(stmt: &mut IrStmt, visit: &mut dyn FnMut(&mut Type)) {
                 visit_expr(&mut arm.call, visit);
             }
         }
-        IrStmt::Destructure { value, .. } => visit_expr(value, visit),
+        // Each name's type, and each field read on its path, is a slot of
+        // its own: a name bound to a field holding a `RegexMatch` is
+        // rewritten as that field is.
+        IrStmt::Destructure { value, bindings, .. } => {
+            visit_expr(value, visit);
+            for binding in bindings {
+                visit(&mut binding.ty);
+                for read in &mut binding.path {
+                    visit(&mut read.ty);
+                }
+            }
+        }
         IrStmt::Atomic { body, .. } => {
             visit_block(body, visit);
         }

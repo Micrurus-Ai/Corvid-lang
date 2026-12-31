@@ -1473,6 +1473,15 @@ jobs:
         timeout-minutes: 10
         run: python scripts/verify_react_package.py --cli target/debug/corvid
 
+      # Runs the starter as its README says, and uses it with the keyboard
+      # alone in a real browser.
+      - name: The React starter in a browser
+        timeout-minutes: 10
+        run: |
+          python -m pip install --quiet playwright
+          python -m playwright install --with-deps chromium
+          python scripts/verify_the_starter_in_a_browser.py --cli target/debug/corvid --channel chromium
+
   phase33-moat-provenance-preservation:
     # Phase 33-N (provenance preservation rate benchmark). Static
     # type-level analysis over multi-hop AI workflows; the drift
