@@ -1,6 +1,6 @@
 # A keyed call that stopped part way tells its retry so
 
-Slices 1 and 2 of [the proposal](../docs/proposals/a-stopped-keyed-call-tells-its-retry.md), readiness 796, approved by the owner in writing on 2026-12-31 (relayed by Desktop).
+Slices 1, 2 and 3 of [the proposal](../docs/proposals/a-stopped-keyed-call-tells-its-retry.md), readiness 796, approved by the owner in writing on 2026-12-31 (relayed by Desktop).
 
 ## What it is
 
@@ -34,11 +34,11 @@ On macOS:
   - retries arriving at once on separate connections are all told it stopped;
   - an old store is read;
 - `a_keyed_call_says_it_still_runs_until_it_ends_or_its_caller_leaves`, on both servers, extended. A caller leaves part way. The store holds the `409` before any retry arrives, so the server kept it, not the silent wait. The retry is told `call_stopped_part_way` in the proposal's words, and both servers name a run alike. With `corvid serve`'s guard disabled, it failed for serve; with the built server's keeping disabled, it failed for the built server;
+- `a_keyed_call_whose_server_crashed_tells_its_retry_it_stopped_part_way`, on both servers: a keyed call is heard running, its server is killed and started again on what it kept, and the retry is told `retry_in_progress` until the call has been silent for three sayings, then `call_stopped_part_way`, kept for later retries. With the silent wait made endless, as it was in effect before, it failed: the retry was told `retry_in_progress` to the end;
 - the servers' tests that send keyed calls, listed in the pull request.
 
 The new tests are written against the new API, so they could not run before the change. Before it, a retry after three minutes was told `retry_in_progress`, and after ten minutes it ran the action (`Arrival::First`), which these tests refuse.
 
 ## Not tested
 
-- A server killed mid-call and started again (slice 3).
 - Windows and Linux, until the pull request's run.
