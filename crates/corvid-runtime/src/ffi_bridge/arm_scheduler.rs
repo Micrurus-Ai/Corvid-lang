@@ -134,6 +134,14 @@ fn not_called(what: &str, cause: Option<crate::parallel_group::StopCause>) -> St
     }
 }
 
+/// Whether the code running now is on a coroutine whose waits suspend it:
+/// a parallel arm, or a streaming agent's body, whose waits its reader
+/// waits for. Off one, [`wait`] blocks the thread, and nothing else runs
+/// until the future finishes.
+pub(crate) fn on_an_arm() -> bool {
+    !CURRENT.with(Cell::get).is_null()
+}
+
 /// Waits for `future`: on an arm, by suspending the arm until the scheduler
 /// has the answer, and anywhere else by blocking on `handle`. Every wait in
 /// native code goes through here, so that an arm that waits always lets the

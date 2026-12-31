@@ -447,10 +447,10 @@ pub(in crate::lowering) struct RuntimeFuncs {
     /// for`'s body for each item and answers the list of results (native
     /// parallel arms NP-4).
     pub parallel_for: FuncId,
-    /// Each `parallel:` block's plan text, keyed by the agent its first
-    /// arm calls, and each `parallel for`'s, keyed by the agent its body
-    /// calls (`lowering::parallel::group_plans`).
-    pub parallel_plans: HashMap<DefId, String>,
+    /// Each `parallel:` block's and `parallel for`'s plan text, keyed by
+    /// the group's form, arm names and callees
+    /// (`lowering::parallel::group_plans`).
+    pub parallel_plans: HashMap<crate::lowering::parallel::GroupKey, String>,
     /// `corvid_deadline_begin(ms)` and `corvid_deadline_end()`: a
     /// `try ... timeout` attempt's deadline (TE-3e).
     pub deadline_begin: FuncId,
