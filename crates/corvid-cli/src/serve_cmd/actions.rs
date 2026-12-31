@@ -254,6 +254,25 @@ where
             return refused_call(state, &opened, refused(refusal)).await;
         }
     };
+    // While the call runs, say so to the store, so however long it runs a
+    // retry is told it still runs and the action is not started again
+    // beside it, as a built server's runner says it. Saying ends with the
+    // call, also when the call is dropped part way because its caller left
+    // (the guard ends it as it is dropped), so such a call is heard from no
+    // more.
+    let _saying = StopOnDrop({
+        let (state, call) = (state.clone(), call.clone());
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(corvid_runtime::answered_calls::STILL_RUNNING_EVERY);
+            every.tick().await;
+            loop {
+                every.tick().await;
+                if let Some(calls) = &state.answered_calls {
+                    let _ = calls.still_running(&call, corvid_runtime::tracing::now_ms());
+                }
+            }
+        })
+    });
     let answer = run(opened).await;
     let (parts, response_body) = answer.into_parts();
     let bytes = match axum::body::to_bytes(response_body, usize::MAX).await {
@@ -666,4 +685,14 @@ fn unsupported(detail: &str) -> Response {
         Json(refusals::unsupported_media_type(detail)),
     )
         .into_response()
+}
+
+/// A task that ends when this is dropped, however the future holding it
+/// ends.
+struct StopOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
