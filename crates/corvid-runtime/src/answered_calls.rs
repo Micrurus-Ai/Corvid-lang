@@ -237,7 +237,7 @@ impl AnsweredCalls {
                     // it and each is given it.
                     _ => {
                         let stopped = stopped_part_way(run.as_deref());
-                        keep(&conn, actor, action, key, &stopped, Some(now_ms)).map_err(problem)?;
+                        keep(&conn, actor, action, key, &stopped, Kept::Stopped(now_ms)).map_err(problem)?;
                         conn.commit().map_err(problem)?;
                         Ok(Arrival::Answered(stopped))
                     }
@@ -263,8 +263,8 @@ impl AnsweredCalls {
     /// slept or a store busy for three sayings, may answer after all: its
     /// answer replaces the one kept for its stopping, so a later retry
     /// learns what it did. A call's own answer is never replaced.
-    pub fn answer(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer) -> Result<(), StoreProblem> {
-        self.keep_with_patience(actor, action, key, answer, None)
+    pub fn answer(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer, now_ms: u64) -> Result<(), StoreProblem> {
+        self.keep_with_patience(actor, action, key, answer, Kept::Answered(now_ms))
     }
 
     /// Keep the answer for a first call that stopped before it answered
@@ -273,15 +273,15 @@ impl AnsweredCalls {
     /// declared time from `now_ms`. A call that has answered keeps its own
     /// answer.
     pub fn stopped(&self, call: &KeptCall, run: Option<&str>, now_ms: u64) -> Result<(), StoreProblem> {
-        self.keep_with_patience(&call.actor, &call.action, &call.key, &stopped_part_way(run), Some(now_ms))
+        self.keep_with_patience(&call.actor, &call.action, &call.key, &stopped_part_way(run), Kept::Stopped(now_ms))
     }
 
-    fn keep_with_patience(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer, stopped_at: Option<u64>) -> Result<(), StoreProblem> {
+    fn keep_with_patience(&self, actor: &str, action: &str, key: &str, answer: &KeptAnswer, kept: Kept) -> Result<(), StoreProblem> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut tries = 0;
         loop {
             tries += 1;
-            match keep(&conn, actor, action, key, answer, stopped_at) {
+            match keep(&conn, actor, action, key, answer, kept) {
                 Ok(()) => return Ok(()),
                 Err(error) if crate::sqlite_writes::is_busy(&error) && tries < KEEP_TRIES => continue,
                 Err(error) => return Err(problem(error)),
@@ -331,7 +331,7 @@ impl AnsweredCalls {
             })
             .map_err(problem)?;
         for (actor, action, key, run) in &silent {
-            keep(&conn, actor, action, key, &stopped_part_way(run.as_deref()), Some(now_ms)).map_err(problem)?;
+            keep(&conn, actor, action, key, &stopped_part_way(run.as_deref()), Kept::Stopped(now_ms)).map_err(problem)?;
         }
         let forgotten = conn
             .execute("delete from answered_calls where status is not null and started_ms <= ?1", params![answered_before])
@@ -341,20 +341,29 @@ impl AnsweredCalls {
     }
 }
 
-/// Write `answer` under a first call's key. A call's own answer
-/// (`stopped_at` is `None`) is kept where none is, or where the one kept is
-/// for its stopping. The answer for a stopping, judged at `stopped_at`, is
-/// kept only where none is, and for the declared time from then: a call
-/// judged silent may have arrived long before.
-fn keep(conn: &Connection, actor: &str, action: &str, key: &str, answer: &KeptAnswer, stopped_at: Option<u64>) -> rusqlite::Result<()> {
+/// What an answer is kept for, and the time the declared time counts
+/// from.
+#[derive(Clone, Copy)]
+enum Kept {
+    /// The call's own answer, given at this time.
+    Answered(u64),
+    /// The call's stopping, judged at this time.
+    Stopped(u64),
+}
+
+/// Write `answer` under a first call's key, kept for the declared time from
+/// when it was given or judged: a call may have arrived long before. A
+/// call's own answer is kept where none is, or where the one kept is for its
+/// stopping. A stopping is kept only where no answer is.
+fn keep(conn: &Connection, actor: &str, action: &str, key: &str, answer: &KeptAnswer, kept: Kept) -> rusqlite::Result<()> {
     let headers = serde_json::to_string(&answer.headers).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    let (kept_from, replaces) = match stopped_at {
-        Some(at) => (format!("started_ms = {}, stopped = 1", at as i64), "status is null"),
-        None => ("stopped = 0".to_string(), "(status is null or stopped = 1)"),
+    let (kept_from, stopped, replaces) = match kept {
+        Kept::Answered(at) => (at, 0, "(status is null or stopped = 1)"),
+        Kept::Stopped(at) => (at, 1, "status is null"),
     };
     conn.execute(
-        &format!("update answered_calls set status = ?4, headers = ?5, body = ?6, {kept_from} where actor_id = ?1 and action = ?2 and key = ?3 and {replaces}"),
-        params![actor, action, key, answer.status as i64, headers, answer.body],
+        &format!("update answered_calls set status = ?4, headers = ?5, body = ?6, started_ms = ?7, stopped = ?8 where actor_id = ?1 and action = ?2 and key = ?3 and {replaces}"),
+        params![actor, action, key, answer.status as i64, headers, answer.body, kept_from as i64, stopped],
     )
     .map(|_| ())
 }
@@ -524,12 +533,12 @@ mod tests {
         let calls = AnsweredCalls::open(None, 60_000).unwrap();
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 0).unwrap(), Arrival::First);
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 1).unwrap(), Arrival::StillRunning);
-        calls.answer("ana", "move_card", "k1", &answer("\"moved\"")).unwrap();
+        calls.answer("ana", "move_card", "k1", &answer("\"moved\""), 1).unwrap();
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 2).unwrap(), Arrival::Answered(answer("\"moved\"")));
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h2", None, 3).unwrap(), Arrival::KeyReused);
         assert_eq!(calls.arrive("bo", "move_card", "k1", "h1", None, 4).unwrap(), Arrival::First, "another person's key is their own");
         assert_eq!(calls.arrive("ana", "archive", "k1", "h1", None, 5).unwrap(), Arrival::First, "keys are kept per action");
-        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 60_000).unwrap(), Arrival::First, "an answer older than the declared time is gone");
+        assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 60_001).unwrap(), Arrival::First, "an answer given longer ago than the declared time is gone");
     }
 
     const MINUTE: u64 = 60 * 1000;
@@ -590,7 +599,7 @@ mod tests {
         // A call that answered is not stopped after the fact.
         assert_eq!(calls.arrive("bo", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
         let bo = KeptCall { actor: "bo".into(), ..ana() };
-        calls.answer("bo", "pay", "k1", &answer("\"paid\"")).unwrap();
+        calls.answer("bo", "pay", "k1", &answer("\"paid\""), 0).unwrap();
         calls.stopped(&bo, None, 7).unwrap();
         assert_eq!(calls.arrive("bo", "pay", "k1", "h1", None, 8).unwrap(), Arrival::Answered(answer("\"paid\"")));
     }
@@ -604,9 +613,9 @@ mod tests {
         let calls = AnsweredCalls::open(None, 24 * 60 * MINUTE).unwrap();
         assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
         assert!(matches!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT).unwrap(), Arrival::Answered(_)));
-        calls.answer("ana", "pay", "k1", &answer("\"paid\"")).unwrap();
+        calls.answer("ana", "pay", "k1", &answer("\"paid\""), SILENT).unwrap();
         assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT + 1).unwrap(), Arrival::Answered(answer("\"paid\"")), "the real answer replaces the stopping");
-        calls.answer("ana", "pay", "k1", &answer("\"twice\"")).unwrap();
+        calls.answer("ana", "pay", "k1", &answer("\"twice\""), SILENT + 1).unwrap();
         calls.stopped(&ana(), None, SILENT + 2).unwrap();
         assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, SILENT + 3).unwrap(), Arrival::Answered(answer("\"paid\"")), "a kept answer is never replaced");
     }
@@ -626,7 +635,7 @@ mod tests {
         // Once nothing says it runs for the whole wait, it stopped part way.
         assert!(matches!(calls.arrive("ana", "pay", "k1", "h1", None, later + 1).unwrap(), Arrival::Answered(_)));
         // An answered call is not taken back to running.
-        calls.answer("ana", "pay", "k1", &answer("1")).unwrap();
+        calls.answer("ana", "pay", "k1", &answer("1"), later + 1).unwrap();
         calls.still_running(&ana(), later + MINUTE).unwrap();
         assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, later + MINUTE).unwrap(), Arrival::Answered(answer("1")));
     }
@@ -669,7 +678,7 @@ mod tests {
         let calls = AnsweredCalls::open(None, minute).unwrap();
         assert_eq!(calls.arrive("ana", "move_card", "running", "h1", None, 0).unwrap(), Arrival::First);
         assert_eq!(calls.arrive("ana", "move_card", "done", "h1", None, 0).unwrap(), Arrival::First);
-        calls.answer("ana", "move_card", "done", &answer("1")).unwrap();
+        calls.answer("ana", "move_card", "done", &answer("1"), 0).unwrap();
         assert_eq!(calls.sweep(2 * minute).unwrap(), 1, "only the answer past its minute goes");
         assert_eq!(calls.arrive("ana", "move_card", "running", "h1", None, 2 * minute).unwrap(), Arrival::StillRunning);
         assert_eq!(calls.sweep(SILENT - 1).unwrap(), 0, "heard from within the silent wait");
@@ -695,6 +704,22 @@ mod tests {
         );
         assert_eq!(calls.sweep(later + MINUTE - 1).unwrap(), 0, "kept for the declared time from the sweep");
         assert_eq!(calls.sweep(later + MINUTE).unwrap(), 1);
+    }
+
+    /// A call's own answer is kept for the declared time from when it
+    /// answered, as the reference promises: a call that takes longer than
+    /// the declared time still answers its retry, and the key is free once
+    /// that time has passed since the answer.
+    #[test]
+    fn an_answer_is_kept_for_the_declared_time_from_when_it_answered() {
+        let calls = AnsweredCalls::open(None, MINUTE).unwrap();
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 0).unwrap(), Arrival::First);
+        calls.still_running(&ana(), MINUTE).unwrap();
+        calls.answer("ana", "pay", "k1", &answer("\"paid\""), 2 * MINUTE).unwrap();
+        assert_eq!(calls.sweep(2 * MINUTE + 1000).unwrap(), 0, "the answer is in its time");
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 2 * MINUTE + 1000).unwrap(), Arrival::Answered(answer("\"paid\"")), "a retry a second after the answer gets it");
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 3 * MINUTE - 1).unwrap(), Arrival::Answered(answer("\"paid\"")));
+        assert_eq!(calls.arrive("ana", "pay", "k1", "h1", None, 3 * MINUTE).unwrap(), Arrival::First, "a minute after the answer, the key is free");
     }
 
     /// A server down for longer than the declared time comes back with a
@@ -963,7 +988,7 @@ mod tests {
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 0).unwrap(), Arrival::First);
         BUSY.with(|busy| *busy.borrow_mut() = Some(writing(&path)));
         calls.conn.lock().unwrap().busy_handler(Some(the_wait_passes_and_the_writer_finishes)).unwrap();
-        calls.answer("ana", "move_card", "k1", &answer("\"moved\"")).unwrap();
+        calls.answer("ana", "move_card", "k1", &answer("\"moved\""), 0).unwrap();
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 1).unwrap(), Arrival::Answered(answer("\"moved\"")));
     }
 
@@ -975,7 +1000,7 @@ mod tests {
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 0).unwrap(), Arrival::First);
         calls.conn.lock().unwrap().busy_timeout(std::time::Duration::ZERO).unwrap();
         let busy = writing(&path);
-        assert_eq!(calls.answer("ana", "move_card", "k1", &answer("\"moved\"")), Err(StoreProblem::Busy));
+        assert_eq!(calls.answer("ana", "move_card", "k1", &answer("\"moved\""), 0), Err(StoreProblem::Busy));
         drop(busy);
         assert_eq!(calls.arrive("ana", "move_card", "k1", "h1", None, 1).unwrap(), Arrival::StillRunning, "the key is still held by the call that ran");
     }
