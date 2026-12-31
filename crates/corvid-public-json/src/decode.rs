@@ -1079,6 +1079,77 @@ pub fn path_under(place: &str, inner: &str) -> String {
     }
 }
 
+/// Whether a value of `ty` itself can be read from public JSON by a decode
+/// that takes no secret and builds no table row, as a request's or a job's
+/// argument is read: whether [`decode`] has a reading for this type, or
+/// refuses every value of it with [`no_json_form`] (or, for a grounded
+/// value, as one that JSON cannot carry).
+///
+/// It judges the type itself, not what it holds: a `List<Ranked<Note>>`
+/// has a form, since `[]` and `null` for an `Option` decode, and the
+/// decoder refuses only when it reaches an item, at that item's place
+/// (`found[0]`). A caller that refuses a whole argument by its type
+/// refuses only what the decoder would refuse whatever was sent.
+///
+/// The match names every type, so a new one cannot fall through unjudged;
+/// `decode/json_form_agrees.rs` holds it to what [`decode`] does.
+pub fn has_json_form(ty: &Type) -> bool {
+    match ty {
+        Type::Int
+        | Type::Float
+        | Type::Decimal
+        | Type::Duration
+        | Type::Instant
+        | Type::TimeZone
+        | Type::ZonedTime
+        | Type::Currency
+        | Type::Locale
+        | Type::Bytes
+        | Type::String
+        | Type::Bool
+        | Type::Nothing
+        | Type::Struct(_)
+        | Type::ImportedStruct(_)
+        | Type::Tensor { .. }
+        | Type::List(_)
+        | Type::Map(_, _)
+        | Type::Result(_, _)
+        | Type::Option(_)
+        | Type::Tainted(_)
+        | Type::Uncertain(_)
+        | Type::Conflict(_, _)
+        | Type::ModelOutputs(_)
+        | Type::JsonValue => true,
+        // Read only by the runtime's own calls (a secret's text) or a
+        // built program's table row (an embedding); never from a request
+        // or a job.
+        Type::Secret | Type::Embedding(_) => false,
+        // JSON cannot carry where a grounded value came from.
+        Type::Grounded(_) => false,
+        Type::Function { .. }
+        | Type::Stream(_)
+        | Type::Weak(_, _)
+        | Type::Partial(_)
+        | Type::ResumeToken(_)
+        | Type::Upload(_)
+        | Type::Page(_)
+        | Type::Response(_)
+        | Type::Ranked(_)
+        | Type::TraceId
+        | Type::DbHandle
+        | Type::JsonBuilder
+        | Type::JsonError
+        | Type::Failure
+        | Type::FailureKind
+        | Type::RegexMatch
+        | Type::Segment
+        | Type::TextChunk
+        | Type::Refused
+        | Type::RouteParams(_)
+        | Type::Unknown => false,
+    }
+}
+
 /// The failure of decoding `json` into a value of the type named
 /// `type_name`, which has no JSON form: every decoder words it this way,
 /// including a compiled job runner refusing such an argument.
@@ -1099,5 +1170,7 @@ pub(crate) fn json_kind(json: &J) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod json_form_agrees;
 #[cfg(test)]
 mod schema_agrees;
