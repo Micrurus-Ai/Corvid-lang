@@ -29,6 +29,5 @@ This page is the record the next release's notes copy. It is not a release's not
 
 - Outside a durable job nothing is recorded and no table is made.
 - A trace of a job's run names the same table operations as before.
-- A write inside a function that a prompt calls is recorded with the function's result, in the queue. A job stopped between that write and its record repeats it.
 - A finished job's rows in `corvid_job_writes` are not removed yet.
 - A request held for approval keeps its own record beside the held request, as before.
