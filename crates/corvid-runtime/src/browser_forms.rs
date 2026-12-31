@@ -242,6 +242,9 @@ pub fn refused_action_form(
 
 /// Where a form posts: an action at its path (`/actions/add_card`), or a
 /// route by its method and path (`POST /books`), as `form_for` names it.
+/// A route's may carry the query the form was posted with (`POST
+/// /books?shelf=3`): a form drawn again posts to that address, and it is
+/// still the route's form.
 #[derive(Clone, Copy, Debug)]
 pub enum FormTarget<'a> {
     Action(&'a str),
@@ -261,7 +264,7 @@ impl FormTarget<'_> {
     pub fn is(self, declared: &corvid_ir::IrFormTarget) -> bool {
         match (self, declared) {
             (FormTarget::Action(path), corvid_ir::IrFormTarget::Action(declared)) => path == declared,
-            (FormTarget::Route(target), corvid_ir::IrFormTarget::Route(declared)) => target == declared,
+            (FormTarget::Route(target), corvid_ir::IrFormTarget::Route(declared)) => target.split('?').next() == Some(declared.as_str()),
             _ => false,
         }
     }
