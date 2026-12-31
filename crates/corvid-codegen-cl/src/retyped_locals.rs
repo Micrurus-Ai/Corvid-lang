@@ -119,8 +119,13 @@ struct Known {
 
 /// One past the highest local any agent names, so a fresh local is new.
 pub(crate) fn first_unused_local(ir: &mut IrFile) -> u32 {
+    first_unused_local_among(&mut ir.agents)
+}
+
+/// [`first_unused_local`], over `agents`.
+pub(crate) fn first_unused_local_among(agents: &mut [corvid_ir::IrAgent]) -> u32 {
     let mut highest = 0;
-    for agent in &mut ir.agents {
+    for agent in agents {
         for param in &agent.params {
             highest = highest.max(param.local_id.0 + 1);
         }
