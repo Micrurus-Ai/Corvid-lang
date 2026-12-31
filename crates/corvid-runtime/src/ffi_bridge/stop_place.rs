@@ -12,6 +12,8 @@
 //! held inside a library's call or a row keeps the words its reader has
 //! always had, with the root file's line.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 /// The record at `at`, as code generation wrote it.
 #[derive(Clone, Copy)]
 pub(crate) struct StopPlace {
@@ -38,8 +40,12 @@ impl StopPlace {
             return StopPlace::NONE;
         }
         let base = at as usize as *const u8;
+        // SAFETY: the caller promises a record code generation wrote, whose
+        // first 16 bytes are its line and its text's length, unaligned.
         let read = |offset: usize| i64::from_le_bytes(unsafe { std::ptr::read_unaligned(base.add(offset) as *const [u8; 8]) });
         let (line, length) = (read(0), read(8));
+        // SAFETY: the record's text follows its header, `length` bytes of
+        // static data that live as long as the program.
         let shown = unsafe { super::outage::static_place(base.add(STOP_PLACE_HEADER_BYTES), length) };
         StopPlace { line, shown }
     }
@@ -88,10 +94,12 @@ mod tests {
     #[test]
     fn a_record_is_read_as_it_is_written() {
         let record = Box::leak(stop_place_record(3, " --> src/main.cor:3:12\n").into_boxed_slice());
+        // SAFETY: `record` is a leaked record `stop_place_record` wrote.
         let place = unsafe { StopPlace::at(record.as_ptr() as i64) };
         assert_eq!(place.line, 3);
         assert_eq!(place.shown, Some(" --> src/main.cor:3:12\n"));
         assert_eq!(place.with_line("modulo by zero"), "modulo by zero, at line 3");
+        // SAFETY: 0 is no record.
         let none = unsafe { StopPlace::at(0) };
         assert_eq!((none.line, none.shown), (0, None));
         assert_eq!(none.with_line("modulo by zero"), "modulo by zero");

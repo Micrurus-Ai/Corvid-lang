@@ -12,6 +12,8 @@
 //! record and answer `Err`. A rule that could not be run stops the program:
 //! it is never an answer about the value, as on the interpreter.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::ffi::c_void;
 
 use corvid_public_json::RuleSubject;
@@ -39,7 +41,9 @@ pub unsafe extern "C" fn corvid_rule_check(
     field: CorvidString,
     refused: *mut CorvidString,
 ) -> i64 {
+    // SAFETY: the caller promises `field` is a live Corvid string.
     let name = unsafe { borrow_corvid_string(&field) }.to_string();
+    // SAFETY: the caller gives a plan as `corvid_json_decode_typed` takes.
     let decoded = unsafe { super::typed_json::cached_plan(plan, plan_len) };
     let types_by_id = decoded.types_by_id();
     let owner = match &decoded.root {
@@ -51,6 +55,8 @@ pub unsafe extern "C" fn corvid_rule_check(
     };
     let Some(rule) = &field.refinement else { return 0 };
     let slot = format!("{}.{}", owner.name, field.name);
+    // SAFETY: the caller promises `value` is a live value of the field's
+    // type, and the plan is its declaring type's.
     let shown = |shown: bool| unsafe { super::typed_json::native_value_of_type_to_json(value, &field.ty, plan, plan_len, typeinfos, shown) };
     let found = match rule.calc() {
         Some(calc) => {
@@ -80,6 +86,8 @@ pub unsafe extern "C" fn corvid_rule_check(
             "found" => found.clone(),
             other => unreachable!("Refused field `{other}` has no value here"),
         };
+        // SAFETY: `refused_fields` gives four fields, and the caller
+        // promises room for four strings at `refused`.
         unsafe { refused.add(index).write(string_from_rust(text)) };
     }
     1
