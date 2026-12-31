@@ -12,7 +12,9 @@ this checks in a browser that:
   cut short; twenty emoji fit a field of twenty characters, where a
   `maxlength` of twenty would have cut them to ten; a box of several lines
   is held to its length too, a line end counting as the two characters a
-  form sends for it (readiness item 873);
+  browser sends for it (readiness item 873), and as the one character the
+  page script sends, in a form that script sends itself: one in a region,
+  and one on a page with a live connection;
 - a refused field is marked: on the form the server draws again, and when
   the page shows the refusal without loading again, the field has
   `aria-invalid`, is described by the sentence shown under it, which the
@@ -241,6 +243,21 @@ def check_a_refused_form_drawn_again(page, url, server):
     assert sent.value.status == 200, f"{server}: the corrected form is accepted, got {sent.value.status}"
 
 
+def holds_a_line_end_as_the_script_sends_it(page, send, what):
+    """A form the page script sends: 199 letters and a line end are 200 characters, checked and sent."""
+    story = page.locator(f'{ACTION_FORM} [name="story"]')
+    submit = page.locator(f'{ACTION_FORM} button[type="submit"]')
+    story.fill("x" * 199 + "\n")
+    assert message(story) == "", f"{what}: the browser refuses what the server accepts: {message(story)!r}"
+    assert send() == 200, f"{what}: the server refuses 200 characters"
+    story.fill("x" * 200 + "\n")
+    assert message(story) != "", f"{what}: 201 characters are let through"
+    address = page.url
+    submit.click()
+    assert page.url == address, f"{what}: 201 characters were sent"
+    story.fill("")
+
+
 def check_a_refusal_shown_without_a_reload(browser, url, server):
     """893, without a reload: the page script marks the fields the server's answer refuses."""
     page = browser.new_page()
@@ -301,6 +318,10 @@ def check_a_refusal_shown_without_a_reload(browser, url, server):
     expect(status).to_have_text("Action completed.")
     is_not_marked(name, f"{server}: the name, accepted")
     assert page.locator(f"{ACTION_FORM} p.corvid-refused").count() == 0, f"{server}: a sentence is left on an accepted form"
+    page.locator(ACTION_FORM).evaluate("form => { form.noValidate = false; }")
+    # The name was corrected with no event, so the page still holds "A" against it: fill it in as a person does.
+    fill_good(page, ACTION_FORM)
+    holds_a_line_end_as_the_script_sends_it(page, send, f"{server}: on a live page")
     page.close()
 
 
@@ -328,6 +349,13 @@ def check_a_refusal_shown_in_a_region(page, url, server):
         submit.click()
     assert answered.value.status == 200, f"{server}: the corrected form is accepted in a region, got {answered.value.status}"
     expect(page.locator("[data-corvid-form-result]")).to_contain_text("ordered for Ada")
+
+    def send():
+        with page.expect_response(lambda response: response.url == url + "/actions/order") as answered:
+            submit.click()
+        return answered.value.status
+
+    holds_a_line_end_as_the_script_sends_it(page, send, f"{server}: in a region")
     expect(status).to_have_text("")
     assert page.locator("p.corvid-refused").count() == 0, f"{server}: a sentence is left in the region"
 

@@ -30,13 +30,17 @@ function matchesWhole(pattern, text) {
 // rule gives the whole of its text (its length, and that it is not blank)
 // comes in `data-corvid-pattern` and is checked here, as a browser checks
 // a `pattern`: only when the box holds something. The text is measured as
-// it is sent, each line end as the two characters a form sends for it,
-// which is how the server counts it.
+// it is sent, which is how the server counts it: a browser sends each line
+// end as two characters, and the page script as the one it holds.
 function brokenByItsWholeText(control) {
     const whole = control.getAttribute(WHOLE);
     if (whole === null || control.value === "") return false;
-    return !matchesWhole(whole, control.value.replace(/\r\n|\r|\n/g, "\r\n"));
+    const lineEnd = control.form && sentByTheScript(control.form) ? "\n" : "\r\n";
+    return !matchesWhole(whole, control.value.replace(/\r\n|\r|\n/g, lineEnd));
 }
+
+// Whether the page script sends a form itself, told by the script that does.
+let sentByTheScript = () => false;
 
 // What the server would say for what `control` holds now, or "" when the
 // browser does not refuse it.
@@ -72,7 +76,10 @@ function checkedControl(target) {
 // Every checked control on the page says the server's sentence from the
 // start (a form drawn again after a refusal may hold a refused value), and
 // again whenever what it holds changes or the browser checks it.
-export function sayTheRulesWords() {
+// `sendsItself` says whether the page script, and not the browser, sends a
+// form. It is asked each time, since a page's connection opens and closes.
+export function sayTheRulesWords(sendsItself) {
+    sentByTheScript = sendsItself;
     for (const control of document.querySelectorAll(CHECKED)) sayFor(control);
     for (const type of ["input", "change", "invalid"]) {
         document.addEventListener(type, event => {
