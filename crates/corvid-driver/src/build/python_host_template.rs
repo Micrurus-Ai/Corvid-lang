@@ -74,12 +74,7 @@ mod python_host {
         // traceback, reaches this server's log line by line, as every line
         // of it does (`say!`).
         if let Some(err) = child.stderr.take() {
-            std::thread::spawn(move || {
-                use std::io::BufRead;
-                for line in std::io::BufReader::new(err).lines().map_while(Result::ok) {
-                    say!("{line}");
-                }
-            });
+            std::thread::spawn(move || super::each_line(err, |line| say!("{line}")));
         }
         *INPUT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = child.stdin.take();
         Ok((child, address, token))
