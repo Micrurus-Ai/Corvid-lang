@@ -10,4 +10,6 @@ Readiness item 1211. A prompt that sends a picture was refused by recorded answe
 
 **Found on the way.** For a prompt of several messages `--record` wrote the text as the trace holds it (`[system] ...`), and a run looked for a JSON list of the messages. The recorded answer was never found. Both now use the trace's text, which is also easier to read and to write; the JSON list is still read, and of two lines for one question the later wins.
 
+**From the review.** A conversation written as one text loses where its messages end: one message that holds the line `[assistant] ok` reads as two. Such a conversation, found by its arguments, is known by its messages as JSON and never by its text, and `--record` says that it cannot record it. And a retry is matched by its text and its pictures apart, so new words for a refusal do not lose an answer about a picture.
+
 **Tested.** On Linux: one program with a picture, a list of two and a prompt of several messages is recorded from a stand-in model, then answered offline on the interpreter and in native code with no further call; a changed picture is refused with its own hash. The recorded-answer tests of the runtime and the command line. **Not tested:** a prompt with pictures in `corvid serve` or a built server on recorded answers, which use the same adapter; Windows and macOS by hand.

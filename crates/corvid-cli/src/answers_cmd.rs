@@ -10,7 +10,7 @@
 //! will ask to be recorded again rather than keep a secret on disk.
 
 use anyhow::{Context, Result};
-use corvid_runtime::llm::recorded::RecordedAnswers;
+use corvid_runtime::llm::recorded::{Question, RecordedAnswers};
 use corvid_runtime::trace_switch::Recording;
 use corvid_trace_schema::{read_events_from_path, TraceEvent};
 use std::collections::HashMap;
@@ -53,17 +53,20 @@ pub(crate) fn record_from_last_run(source: &Path) -> Result<()> {
 /// were added.
 fn record_answers(events: &[TraceEvent], dir: &Path) -> Result<usize> {
     // What each prompt asked, in order, waiting for its result.
-    let mut asked: HashMap<&str, Vec<(String, Vec<String>)>> = HashMap::new();
-    let mut by_prompt: HashMap<String, Vec<((String, Vec<String>), serde_json::Value)>> = HashMap::new();
+    let mut asked: HashMap<&str, Vec<Option<Question>>> = HashMap::new();
+    let mut by_prompt: HashMap<String, Vec<(Question, serde_json::Value)>> = HashMap::new();
     for event in events {
         match event {
             TraceEvent::LlmCall { prompt, rendered: Some(rendered), args, .. } => asked
                 .entry(prompt.as_str())
                 .or_default()
-                .push((RecordedAnswers::normalized(rendered), RecordedAnswers::pictures(args))),
+                .push(Question::of_recorded_call(rendered, args)),
             TraceEvent::LlmResult { prompt, result, .. } => {
                 if let Some(question) = asked.get_mut(prompt.as_str()).and_then(|q| (!q.is_empty()).then(|| q.remove(0))) {
-                    by_prompt.entry(prompt.clone()).or_default().push((question, result.clone()));
+                    match question {
+                        Some(question) => by_prompt.entry(prompt.clone()).or_default().push((question, result.clone())),
+                        None => println!("an answer of `{prompt}` was not recorded: a message in its conversation holds a line that itself reads as a message, such as `[user] ...`; run again without `--live` for the line to paste"),
+                    }
                 }
             }
             _ => {}
@@ -74,10 +77,10 @@ fn record_answers(events: &[TraceEvent], dir: &Path) -> Result<usize> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating `{}`", dir.display()))?;
         let path = RecordedAnswers::file_for(dir, &prompt);
         let existing = std::fs::read_to_string(&path).unwrap_or_default();
-        let known: std::collections::HashSet<String> = existing
+        let known: std::collections::HashSet<Question> = existing
             .lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-            .filter_map(|entry| RecordedAnswers::key_of(&entry))
+            .filter_map(|entry| Question::of_line(&entry))
             .collect();
         let mut file = std::fs::OpenOptions::new()
             .create(true)
@@ -85,9 +88,9 @@ fn record_answers(events: &[TraceEvent], dir: &Path) -> Result<usize> {
             .open(&path)
             .with_context(|| format!("opening `{}`", path.display()))?;
         let mut seen = known;
-        for ((question, pictures), answer) in answers {
-            if seen.insert(RecordedAnswers::key(&question, &pictures)) {
-                writeln!(file, "{}", RecordedAnswers::line(&question, &pictures, &answer))?;
+        for (question, answer) in answers {
+            if seen.insert(question.clone()) {
+                writeln!(file, "{}", question.line(&answer))?;
                 added += 1;
             }
         }

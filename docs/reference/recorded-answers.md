@@ -28,7 +28,7 @@ Blank lines are ignored. A line that is not such an object is an error naming th
 
 An answer is found by the prompt's name and the text it asked. The text is compared after trimming each line and dropping blank lines at the start and end, so re-indenting a prompt's template keeps its answers. Anything else that changes what the model is asked (a different argument, a reworded template) is a different question and needs its own line.
 
-A prompt with several messages, or with a picture, writes each message after its role: `[system] You compare rooms.\n[user] Compare [image], [image].` A line that holds the messages as a JSON list, as earlier releases said to write, is still read.
+A prompt with several messages, or with a picture, writes each message after its role: `[system] You compare rooms.\n[user] Compare [image], [image].` A line that holds the messages as a JSON list, as earlier releases said to write, is still read. A message that itself holds a line such as `[user] ...` is written that way too, so it is never taken for two; `--record` cannot record it and says so.
 
 A picture is part of the question. `images` names each one sent, in order, by the SHA-256 of its file, as `sha256sum photo.png` prints it:
 

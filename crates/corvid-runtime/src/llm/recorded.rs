@@ -41,10 +41,72 @@ pub struct RecordedAnswers {
     unrecorded: Option<(String, std::sync::Arc<dyn LlmAdapter>)>,
 }
 
+/// What an answer is kept under: the text that was asked, and the pictures
+/// sent with it, in order, each by the SHA-256 of its file.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Question {
+    pub asked: String,
+    pub pictures: Vec<String>,
+}
+
+impl Question {
+    /// The question a call in a trace asked, for `--record`: its text and
+    /// arguments, as the trace holds them. `None` when a run could not tell
+    /// it from another conversation's (`reads_as_several_messages`).
+    pub fn of_recorded_call(rendered: &str, args: &[serde_json::Value]) -> Option<Self> {
+        if opens_a_message(rendered.trim_start()) && reads_as_several_messages(args) {
+            return None;
+        }
+        Some(Self { asked: RecordedAnswers::normalized(rendered), pictures: Self::pictures(args) })
+    }
+
+    /// The question a line of an answers file answers, when it is such a line.
+    pub fn of_line(entry: &serde_json::Value) -> Option<Self> {
+        let pictures = match entry.get("images") {
+            None => Vec::new(),
+            Some(images) => images.as_array()?.iter().map(|one| one.as_str().map(str::to_lowercase)).collect::<Option<Vec<_>>>()?,
+        };
+        Some(Self { asked: entry.get("asked")?.as_str()?.to_string(), pictures })
+    }
+
+    /// This question and `answer` as a line of an answers file.
+    pub fn line(&self, answer: &serde_json::Value) -> String {
+        // Written field by field, the question first: a JSON object's key
+        // order depends on a serde_json feature.
+        let images = if self.pictures.is_empty() { String::new() } else { format!(",\"images\":{}", serde_json::json!(self.pictures)) };
+        format!("{{\"asked\":{}{images},\"answer\":{answer}}}", serde_json::Value::from(self.asked.as_str()))
+    }
+
+    /// The pictures a call with these arguments sent. A run and a trace both
+    /// hold the arguments.
+    fn pictures(args: &[serde_json::Value]) -> Vec<String> {
+        super::image::PromptImage::each_in_arguments(args).iter().filter_map(super::image::PromptImage::sha256_hex).collect()
+    }
+}
+
+/// Whether `line` opens a message in a conversation written as one text, as
+/// `Conversation::concat` writes it: `[user] Hello`.
+fn opens_a_message(line: &str) -> bool {
+    ["[system] ", "[user] ", "[assistant] ", "[tool] "].iter().any(|role| line.starts_with(role))
+}
+
+/// Whether an argument holds a text with a line in it that opens a message.
+/// Written into one text, such a message reads as two, so two conversations
+/// could have one text and one would be given the other's answer. Such a
+/// conversation is known by its messages as JSON, which keeps each whole.
+fn reads_as_several_messages(args: &[serde_json::Value]) -> bool {
+    args.iter().any(|argument| match argument {
+        serde_json::Value::String(text) => text.lines().skip(1).any(|line| opens_a_message(line.trim_start())),
+        serde_json::Value::Array(items) => reads_as_several_messages(items),
+        serde_json::Value::Object(fields) => fields.values().any(|field| reads_as_several_messages(std::slice::from_ref(field))),
+        _ => false,
+    })
+}
+
 /// One prompt's answers and the state of the file they were read from.
 struct LoadedAnswers {
     file: FileState,
-    answers: HashMap<String, (usize, serde_json::Value)>,
+    answers: HashMap<Question, (usize, serde_json::Value)>,
 }
 
 /// What tells a changed answers file from the one already read: when it
@@ -100,45 +162,16 @@ impl RecordedAnswers {
         dir.join(format!("{prompt}.jsonl"))
     }
 
-    /// What a prompt of several messages asked, as earlier releases wrote
-    /// it in the line to paste: the JSON of each message's role and text.
-    /// Such a line is still read.
+    /// What a prompt of several messages asked, as the JSON of each
+    /// message's role and text: how earlier releases wrote it in the line
+    /// to paste, which is still read, and how a conversation is known whose
+    /// text could be another's.
     fn asked_as_messages(req: &LlmRequestRef<'_>) -> Option<String> {
         if req.messages.is_empty() {
             return None;
         }
         let messages: Vec<serde_json::Value> = req.messages.iter().map(|message| serde_json::json!({ "role": message.role, "content": message.content })).collect();
         Some(serde_json::Value::Array(messages).to_string())
-    }
-
-    /// The pictures a call with these arguments sent, in order, each by the
-    /// SHA-256 of its file. Reading an answer and recording one from a trace
-    /// both take them from the call's arguments.
-    pub fn pictures(args: &[serde_json::Value]) -> Vec<String> {
-        super::image::PromptImage::each_in_arguments(args).iter().filter_map(super::image::PromptImage::sha256_hex).collect()
-    }
-
-    /// The one key an answer is kept under: what was asked, and the pictures
-    /// sent with it.
-    pub fn key(asked: &str, pictures: &[String]) -> String {
-        std::iter::once(asked).chain(pictures.iter().map(String::as_str)).collect::<Vec<_>>().join("\u{0}")
-    }
-
-    /// A recorded answer as a line of its file, the question first.
-    pub fn line(asked: &str, pictures: &[String], answer: &serde_json::Value) -> String {
-        // Written field by field: a JSON object's key order depends on a
-        // serde_json feature.
-        let images = if pictures.is_empty() { String::new() } else { format!(",\"images\":{}", serde_json::json!(pictures)) };
-        format!("{{\"asked\":{}{images},\"answer\":{answer}}}", serde_json::Value::from(asked))
-    }
-
-    /// The key a line of an answers file is kept under, when it is one.
-    pub fn key_of(entry: &serde_json::Value) -> Option<String> {
-        let pictures = match entry.get("images") {
-            None => Vec::new(),
-            Some(images) => images.as_array()?.iter().map(|one| one.as_str().map(str::to_lowercase)).collect::<Option<Vec<_>>>()?,
-        };
-        Some(Self::key(entry.get("asked")?.as_str()?, &pictures))
     }
 
     /// A prompt's rendered text as an answer is keyed: each line without
@@ -152,7 +185,7 @@ impl RecordedAnswers {
 
     /// The answer recorded for what `prompt` asked, with the line of the
     /// prompt's file it is on, counted from 1.
-    fn answer(&self, prompt: &str, asked: &str) -> Result<Option<(usize, serde_json::Value)>, RuntimeError> {
+    fn answer(&self, prompt: &str, question: &Question) -> Result<Option<(usize, serde_json::Value)>, RuntimeError> {
         let mut loaded = self.loaded.lock().map_err(|_| RuntimeError::Other("the recorded answers are unusable".into()))?;
         let path = Self::file_for(&self.dir, prompt);
         // The state is taken before the read: a write that lands between
@@ -165,7 +198,7 @@ impl RecordedAnswers {
             loaded.insert(prompt.to_string(), LoadedAnswers { file, answers: read_answers(&path)? });
         }
         let Some(held) = loaded.get(prompt) else { return Ok(None) };
-        if let Some((line, answer)) = held.answers.get(asked) {
+        if let Some((line, answer)) = held.answers.get(question) {
             return Ok(Some((*line, answer.clone())));
         }
         // A `with repair N` retry is answered by what it answers: the
@@ -173,13 +206,13 @@ impl RecordedAnswers {
         // the words saying why the reply was refused, which another
         // release may have written differently. Of several such answers
         // the file's last wins, as it does for the same question twice.
-        if crate::prompt_repair::RepairRetry::read(asked).is_none() {
+        if crate::prompt_repair::RepairRetry::read(&question.asked).is_none() {
             return Ok(None);
         }
         Ok(held
             .answers
             .iter()
-            .filter(|(recorded, _)| crate::prompt_repair::RepairRetry::ask_the_same(recorded, asked, |a, b| a == b, |a, b| a == b))
+            .filter(|(recorded, _)| recorded.pictures == question.pictures && crate::prompt_repair::RepairRetry::ask_the_same(&recorded.asked, &question.asked, |a, b| a == b, |a, b| a == b))
             .max_by_key(|(_, (line, _))| *line)
             .map(|(_, (line, answer))| (*line, answer.clone())))
     }
@@ -188,7 +221,7 @@ impl RecordedAnswers {
 /// A prompt's recorded answers, by what was asked, each with the line it
 /// is on, counted from 1. A missing file holds none; a line that is not an answer is
 /// refused with its line number.
-fn read_answers(path: &Path) -> Result<HashMap<String, (usize, serde_json::Value)>, RuntimeError> {
+fn read_answers(path: &Path) -> Result<HashMap<Question, (usize, serde_json::Value)>, RuntimeError> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
@@ -202,9 +235,9 @@ fn read_answers(path: &Path) -> Result<HashMap<String, (usize, serde_json::Value
             index + 1
         ));
         let entry: serde_json::Value = serde_json::from_str(line).map_err(|_| refused())?;
-        let key = RecordedAnswers::key_of(&entry).ok_or_else(refused)?;
+        let question = Question::of_line(&entry).ok_or_else(refused)?;
         let answer = entry.get("answer").cloned().ok_or_else(refused)?;
-        answers.insert(key, (index + 1, answer));
+        answers.insert(question, (index + 1, answer));
     }
     Ok(answers)
 }
@@ -234,15 +267,17 @@ impl LlmAdapter for RecordedAnswers {
 
     fn call<'a>(&'a self, req: &'a LlmRequestRef<'a>) -> BoxFuture<'a, Result<LlmResponse, RuntimeError>> {
         Box::pin(async move {
-            let (asked, pictures) = (Self::normalized(req.rendered), Self::pictures(req.args));
-            let mut found = self.answer(req.prompt, &Self::key(&asked, &pictures))?;
-            // Of two lines for one question the file's last wins.
-            if let Some(earlier) = Self::asked_as_messages(req) {
-                let written_so = self.answer(req.prompt, &Self::key(&earlier, &pictures))?;
-                if written_so.as_ref().map(|(line, _)| *line) > found.as_ref().map(|(line, _)| *line) {
-                    found = written_so;
+            let as_text = Question { asked: Self::normalized(req.rendered), pictures: Question::pictures(req.args) };
+            let as_messages = Self::asked_as_messages(req).map(|asked| Question { asked, pictures: as_text.pictures.clone() });
+            let (question, found) = match as_messages {
+                None => { let found = self.answer(req.prompt, &as_text)?; (as_text, found) }
+                Some(messages) if reads_as_several_messages(req.args) => { let found = self.answer(req.prompt, &messages)?; (messages, found) }
+                Some(messages) => {
+                    // Of two lines for one question the file's last wins.
+                    let found = [self.answer(req.prompt, &as_text)?, self.answer(req.prompt, &messages)?].into_iter().flatten().max_by_key(|(line, _)| *line);
+                    (as_text, found)
                 }
-            }
+            };
             match found {
                 // The answer says where it was read, so a reply its
                 // prompt's type refuses can name the line to correct.
@@ -257,7 +292,7 @@ impl LlmAdapter for RecordedAnswers {
                     answered.engine.get_or_insert_with(|| model.clone());
                     Ok(answered)
                 }
-                None => Err(RuntimeError::NoRecordedAnswer { prompt: req.prompt.to_string(), message: missing_answer(req, &asked, &pictures, &Self::file_for(&self.dir, req.prompt)) }),
+                None => Err(RuntimeError::NoRecordedAnswer { prompt: req.prompt.to_string(), message: missing_answer(req, &question, &Self::file_for(&self.dir, req.prompt)) }),
             }
         })
     }
@@ -336,10 +371,11 @@ fn from_here(file: &Path) -> &Path {
 ///
 /// When a `try ... else` answers such a question, [`fallback_notice`] says
 /// so on standard error, on the interpreter and in native code alike.
-fn missing_answer(req: &LlmRequestRef<'_>, asked: &str, pictures: &[String], file: &Path) -> String {
+fn missing_answer(req: &LlmRequestRef<'_>, question: &Question, file: &Path) -> String {
+    let asked = question.asked.as_str();
     let answer = req.output_schema.map_or_else(|| serde_json::json!(""), |schema| answer_template(schema, schema, 0));
-    let line = RecordedAnswers::line(asked, pictures, &answer);
-    let sent = match pictures.len() {
+    let line = question.line(&answer);
+    let sent = match question.pictures.len() {
         0 => String::new(),
         1 => "It sent a picture, which `images` names by its file's SHA-256.\n".to_string(),
         several => format!("It sent {several} pictures, which `images` names in order by each file's SHA-256.\n"),
@@ -484,6 +520,10 @@ mod tests {
         }
     }
 
+    fn plain(asked: &str) -> Question {
+        Question { asked: asked.into(), pictures: Vec::new() }
+    }
+
     /// A stand-in for a model: it answers every question with its own
     /// name and the model it was asked for.
     struct StandIn;
@@ -592,12 +632,12 @@ mod tests {
         let choice = serde_json::json!({ "enum": ["Travel", "Meals", "Equipment", "Other"] });
         let mut asked_for_a_choice = request("categorise", "Put this in a category: x");
         asked_for_a_choice.output_schema = Some(&choice);
-        let said = missing_answer(&asked_for_a_choice, "Put this in a category: x", &[], Path::new("answers/categorise.jsonl"));
+        let said = missing_answer(&asked_for_a_choice, &plain("Put this in a category: x"), Path::new("answers/categorise.jsonl"));
         assert!(said.contains("after changing its answer"), "{said}");
         assert!(said.contains("a placeholder, the first of Travel, Meals, Equipment, Other:"), "{said}");
         assert!(said.contains(r#""answer":"Travel"}"#), "the line can still be read once changed: {said}");
 
-        let text = missing_answer(&request("summarize", "Summarize: x"), "Summarize: x", &[], Path::new("answers/summarize.jsonl"));
+        let text = missing_answer(&request("summarize", "Summarize: x"), &plain("Summarize: x"), Path::new("answers/summarize.jsonl"));
         assert!(text.contains("a placeholder (empty text, zero, or the first of each choice):"), "{text}");
     }
 
@@ -616,13 +656,13 @@ mod tests {
         let optional = schema::nullable(priority);
         let mut asking = request("triage", "Label this ticket");
         asking.output_schema = Some(&optional);
-        let said = missing_answer(&asking, "Label this ticket", &[], Path::new("answers/triage.jsonl"));
+        let said = missing_answer(&asking, &plain("Label this ticket"), Path::new("answers/triage.jsonl"));
         assert!(said.contains("a placeholder, the first of Low, Normal, Urgent (or `null` for none):"), "{said}");
         assert!(said.contains(r#"{"asked":"Label this ticket","answer":"Low"}"#), "{said}");
 
         let optional_number = schema::nullable(schema::record(vec![schema::RecordField { name: "count".into(), schema: schema::int(), optional: false }]));
         asking.output_schema = Some(&optional_number);
-        let said = missing_answer(&asking, "Label this ticket", &[], Path::new("answers/triage.jsonl"));
+        let said = missing_answer(&asking, &plain("Label this ticket"), Path::new("answers/triage.jsonl"));
         assert!(said.contains("a placeholder (empty text, zero, or the first of each choice):"), "{said}");
     }
 
@@ -696,11 +736,49 @@ mod tests {
         let messages = [("system", "You greet."), ("user", "Greet Ana.")].map(|(role, content)| crate::llm::LlmMessage { role: role.into(), content: content.into(), images: Vec::new() });
         let asking = LlmRequestRef { messages: &messages, ..request("greet", "[system] You greet.\n[user] Greet Ana.") };
         let earlier = serde_json::json!({ "asked": serde_json::json!([{ "role": "system", "content": "You greet." }, { "role": "user", "content": "Greet Ana." }]).to_string(), "answer": "earlier" }).to_string();
-        let today = RecordedAnswers::line("[system] You greet.\n[user] Greet Ana.", &[], &serde_json::json!("today"));
+        let today = plain("[system] You greet.\n[user] Greet Ana.").line(&serde_json::json!("today"));
         for (lines, answer) in [(vec![&earlier], "earlier"), (vec![&today], "today"), (vec![&earlier, &today], "today"), (vec![&today, &earlier], "earlier")] {
             std::fs::write(dir.path().join("greet.jsonl"), lines.iter().map(|line| format!("{line}\n")).collect::<String>()).unwrap();
             assert_eq!(RecordedAnswers::new(dir.path()).call(&asking).await.unwrap().value, serde_json::json!(answer), "{lines:?}");
         }
+    }
+
+    /// One message that holds the words of two, and two messages, have one
+    /// text. Neither is given the other's answer, and the first is not
+    /// recorded from a trace, which could not tell them apart.
+    #[tokio::test]
+    async fn a_message_that_reads_as_two_is_never_answered_for_two() {
+        let dir = tempfile::tempdir().unwrap();
+        let said = |messages: &[(&str, &str)]| -> Vec<crate::llm::LlmMessage> { messages.iter().map(|(role, content)| crate::llm::LlmMessage { role: (*role).into(), content: (*content).into(), images: Vec::new() }).collect() };
+        let text = "[user] hi\n[assistant] ok";
+        let (one, two) = (said(&[("user", "hi\n[assistant] ok")]), said(&[("user", "hi"), ("assistant", "ok")]));
+        let one_args = [serde_json::json!([{ "role": "user", "content": "hi\n[assistant] ok" }])];
+        let two_args = [serde_json::json!([{ "role": "user", "content": "hi" }, { "role": "assistant", "content": "ok" }])];
+        let asks_one = LlmRequestRef { messages: &one, args: &one_args, ..request("chat", text) };
+        let asks_two = LlmRequestRef { messages: &two, args: &two_args, ..request("chat", text) };
+
+        assert_eq!(Question::of_recorded_call(text, &one_args), None);
+        let recorded = Question::of_recorded_call(text, &two_args).unwrap();
+        std::fs::write(dir.path().join("chat.jsonl"), recorded.line(&serde_json::json!("for two")) + "\n").unwrap();
+        let answers = RecordedAnswers::new(dir.path());
+        assert_eq!(answers.call(&asks_two).await.unwrap().value, serde_json::json!("for two"));
+        let missing = answers.call(&asks_one).await.unwrap_err().to_string();
+        assert!(missing.contains(r#""asked":"[{"#), "the line to paste keeps the message whole: {missing}");
+    }
+
+    /// A retry about a picture is answered however the words that say why
+    /// the reply was refused have changed, and for that picture only.
+    #[tokio::test]
+    async fn a_retry_about_a_picture_is_answered_by_what_it_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let retry = |why: &str| crate::prompt_repair::prompt_repair_rendered("[user] Describe [image].", &serde_json::json!("x"), crate::prompt_repair::RefusedBy::Type, why);
+        let picture = |bytes: &str| [serde_json::json!({ "media_type": "image/png", "data_base64": bytes })];
+        let (this, other) = (picture("aGk="), picture("aG8="));
+        std::fs::write(dir.path().join("describe.jsonl"), Question::of_recorded_call(&retry("the old words"), &this).unwrap().line(&serde_json::json!("a room")) + "\n").unwrap();
+        let (answers, asked) = (RecordedAnswers::new(dir.path()), retry("the new words"));
+        let about = |args| LlmRequestRef { args, ..request("describe", &asked) };
+        assert_eq!(answers.call(&about(&this)).await.unwrap().value, serde_json::json!("a room"));
+        assert!(answers.call(&about(&other)).await.is_err(), "another picture is another question");
     }
 
     #[tokio::test]
@@ -769,7 +847,7 @@ mod tests {
         ]);
         let mut asking = request("pick", "Pick a course");
         asking.output_schema = Some(&course);
-        let said = missing_answer(&asking, "Pick a course", &[], Path::new("answers/pick.jsonl"));
+        let said = missing_answer(&asking, &plain("Pick a course"), Path::new("answers/pick.jsonl"));
         assert!(said.contains(r#"{"asked":"Pick a course","answer":"Starter"}"#), "{said}");
         assert!(said.contains("the first of Starter, Dessert:"), "{said}");
 
