@@ -60,6 +60,12 @@ pub enum TypeWarningKind {
     /// it runs. A warning, not an error, because Python can make a name
     /// while it runs, which the compiler does not see.
     PythonFunctionNotInFile { function: String, file: String, nearest: Option<String> },
+    /// A tool, or a function imported from Python, whose answer can hold a
+    /// `Secret` and does not have to, such as `Option<Secret>`. An answer
+    /// without one works. An answer with one fails the call, because it
+    /// arrives as JSON, which has no secret. A warning for the period
+    /// `docs/stability.md` gives, then an error.
+    SecretMayBeAnswered { function: String, at: String },
     /// A lambda written `fn (x) -> ...`, the spelling before `x -> ...`.
     /// It compiles for the same period.
     LambdaKeywordDeprecated,
@@ -135,6 +141,7 @@ impl TypeWarningKind {
             Self::AmountNotBoundedForCurrency { .. } => "W0501",
             Self::FloatArithmeticAlwaysStops { .. } => "W0215",
             Self::PythonFunctionNotInFile { .. } => "W0216",
+            Self::SecretMayBeAnswered { .. } => "W0218",
             Self::ReviewerRuleMissing { .. } => "W0102",
             Self::UntrustedMcpCallWithoutApproval { .. } => "W0103",
             Self::IrreversibleEffectWithoutTrust { .. } => "W0104",
@@ -148,7 +155,7 @@ impl TypeWarningKind {
 /// check` lists exactly these, so a project with none of them is ready
 /// for the next release (`docs/stability.md`: anything that will stop
 /// compiling is a warning first). A new deprecation adds its code here.
-pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704"];
+pub const STOPS_COMPILING: &[&str] = &["W0211", "W0212", "W0102", "W0103", "W0104", "W0704", "W0218"];
 
 impl TypeWarningKind {
     /// Whether this warns of something that will stop compiling.
@@ -255,6 +262,9 @@ impl TypeWarningKind {
             Self::PythonFunctionNotInFile { function, file, .. } => {
                 format!("`{file}` has nothing named `{function}`, so a call to it fails when it runs")
             }
+            Self::SecretMayBeAnswered { function, at } => {
+                format!("`{function}` can answer with a `Secret`{at}, and a call that does fails: its answer arrives as JSON, which has no secret")
+            }
             Self::FloatArithmeticAlwaysStops { reason } => {
                 format!("this arithmetic stops the run every time it is reached: {reason}")
             }
@@ -337,6 +347,10 @@ impl TypeWarningKind {
                 Some(nearest) => format!("did you mean `{nearest}`? The name after `fn` is the Python function's own"),
                 None => "write the function in that file, or correct the name after `fn`, which is the Python function's own".to_string(),
             }),
+            Self::SecretMayBeAnswered { .. } => Some(format!(
+                "{}. This compiles for now and stops compiling in a release on or after 2027-06-30",
+                crate::secret_answers::WRITE_INSTEAD
+            )),
             Self::FloatArithmeticAlwaysStops { .. } => Some(
                 "check the divisor or the size first and say what the answer is then, such as `None` for \"no value yet\"".into(),
             ),
