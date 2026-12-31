@@ -20,7 +20,7 @@ mod live {
     use axum::response::{IntoResponse, Response};
     use serde::Deserialize;
     use std::collections::{BTreeMap, HashMap};
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::Write;
     use std::process::Stdio;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -109,7 +109,7 @@ mod live {
         let stderr = child.stderr.take().expect("the listener's errors are piped");
         let _ = LISTENER.set(Listener { stdin: Mutex::new(stdin), openings: Mutex::default(), sessions: Mutex::default() });
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            super::each_line(stderr, |line| {
                 if let Some(commit) = line.strip_prefix(COMMITTED_LINE) {
                     heard(commit);
                 } else if let Some(said) = line.strip_prefix(SESSION_LINE) {
@@ -117,7 +117,7 @@ mod live {
                 } else {
                     say!("{line}");
                 }
-            }
+            });
             // No session can be watched any more: every socket closes.
             say!("corvid server: the live listener stopped, so open live sockets are closed");
             if let Some(listener) = LISTENER.get() {
