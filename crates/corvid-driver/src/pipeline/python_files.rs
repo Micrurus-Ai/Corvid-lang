@@ -150,7 +150,7 @@ pub fn python_project_root(source_path: &Path) -> PathBuf {
 }
 
 /// The nearest folder with a `corvid.toml`, or the program's own folder.
-fn project_of(source_path: Option<&Path>) -> PathBuf {
+pub(super) fn project_of(source_path: Option<&Path>) -> PathBuf {
     let folder = folder_of(source_path.unwrap_or(Path::new("")));
     let project = folder.ancestors().find(|dir| dir.join("corvid.toml").exists()).map(Path::to_path_buf);
     project.unwrap_or(folder)

@@ -248,22 +248,47 @@ def found(name):
     # dotted name is followed through each package's folders; a name a
     # module sets when it runs, such as `os.path`, is asked of Python
     # itself, which imports the parent to answer.
-    import importlib.machinery
     parts = name.split(".")
     try:
         spec = importlib.util.find_spec(parts[0])
     except (ImportError, ValueError):
         return False
+    folders = None if spec is None or spec.submodule_search_locations is None else list(spec.submodule_search_locations)
     for depth in range(1, len(parts)):
         if spec is None:
             return False
-        if spec.submodule_search_locations is None:
+        if folders is None:
             try:
                 return importlib.util.find_spec(name) is not None
             except (ImportError, ValueError):
                 return False
-        spec = importlib.machinery.PathFinder.find_spec(".".join(parts[: depth + 1]), list(spec.submodule_search_locations))
+        spec, folders = found_in(".".join(parts[: depth + 1]), folders)
     return spec is not None
+
+def found_in(name, folders):
+    # Module `name` in its package's `folders`, and the folders it holds
+    # when it is a package itself. A package with no `__init__.py` is every
+    # folder of its name, gathered here: Python's own list of them asks for
+    # the parent package, which the check has not imported.
+    import importlib.machinery, pkgutil
+    nameless, gathered = None, []
+    for folder in folders:
+        finder = pkgutil.get_importer(folder)
+        if finder is None:
+            continue
+        if hasattr(finder, "find_spec"):
+            spec = finder.find_spec(name)
+        else:
+            # A zip file, before Python 3.10.
+            spec = importlib.machinery.PathFinder.find_spec(name, [folder])
+        if spec is None:
+            continue
+        if spec.loader is not None:
+            inside = spec.submodule_search_locations
+            return spec, None if inside is None else list(inside)
+        nameless = spec
+        gathered.extend(spec.submodule_search_locations or [])
+    return nameless, gathered
 
 def top_level_imports(path):
     # The installed modules a file imports at its top level, read with
