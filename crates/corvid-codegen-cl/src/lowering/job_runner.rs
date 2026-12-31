@@ -25,8 +25,10 @@ pub(crate) struct RunnerTable {
 
 /// What the runner does for a job naming one of the table's agents.
 pub(crate) enum RunnerEntry {
-    /// Decode its arguments and run it.
-    Run(DefId),
+    /// Decode its arguments and run it. `checks` holds, for each parameter
+    /// whose type holds one with no JSON form, a decode plan of that type
+    /// as the program writes it, which the argument is read by first.
+    Run { agent: DefId, checks: Vec<Option<String>> },
     /// Decode the arguments before `index`, as the interpreter's executor
     /// does, then refuse the one at `index`, whose type has no JSON form,
     /// as it refuses it: no job can supply a `Caller` (worker tools WT-3).
@@ -92,7 +94,8 @@ pub(crate) fn runner_table(
             None => {
                 let params: Vec<&str> = agent.params.iter().map(|param| param.name.as_str()).collect();
                 agents.push(serde_json::json!({ "name": agent.name, "job": ir.job_name(agent), "params": params }));
-                runnable.push(RunnerEntry::Run(agent.id));
+                let checks = agent.params.iter().map(|param| held_without_a_form(&param.ty, &ir.types).and_then(|_| written_type_check(&param.ty, &ir.types))).collect();
+                runnable.push(RunnerEntry::Run { agent: agent.id, checks });
             }
         }
     }
@@ -107,7 +110,9 @@ pub(crate) fn runner_table(
 /// the words name `agent`'s, as the author wrote them.
 fn job_boundary_refusal(agent: &IrAgent, judged: &IrAgent, types: &[corvid_ir::IrType], judged_types: &[corvid_ir::IrType]) -> Option<String> {
     for (param, judged_param) in agent.params.iter().zip(&judged.params) {
-        if let Some(held) = held_without_a_form(&param.ty, types) {
+        // One a plan can carry is read first by the program's own type, as
+        // the interpreter reads it (`written_type_check`).
+        if let Some(held) = held_without_a_form(&param.ty, types).filter(|_| written_type_check(&param.ty, types).is_none()) {
             return Some(format!(
                 "parameter `{}` of type `{}` holds a `{}`, which has no JSON form; a built job runner does not read such an argument yet, so run this job on the interpreter (`corvid jobs run`)",
                 param.name,
@@ -127,6 +132,20 @@ fn job_boundary_refusal(agent: &IrAgent, judged: &IrAgent, types: &[corvid_ir::I
         return Some(format!("its result of type `{}` has no native JSON form", corvid_ir::type_name_among(types, &agent.return_ty)));
     }
     None
+}
+
+/// A decode plan of `ty` as the program writes it, for a parameter that
+/// holds a type with no JSON form, such as `List<Ranked<Note>>`; `None`
+/// when a plan cannot carry what it holds. Native code holds a search
+/// result as a record of its own and would read an item of one; the
+/// runner first reads the argument by this plan, by the one decoder the
+/// interpreter's executor uses, which reads `[]` and refuses an item at its
+/// own place (`found[0]`), in its words. The plan builds nothing, so it
+/// needs no shapes.
+fn written_type_check(ty: &Type, types: &[corvid_ir::IrType]) -> Option<String> {
+    let by_id: HashMap<DefId, &corvid_ir::IrType> = types.iter().map(|declared| (declared.id, declared)).collect();
+    let carried = corvid_public_json::plan::reachable_types(ty, &by_id).into_iter().cloned().collect();
+    corvid_public_json::plan::DecodePlan { root: ty.clone(), types: carried, shapes: Default::default(), owning_maps: Vec::new() }.to_text().ok()
 }
 
 /// A type with no JSON form that `ty` holds below itself (an item of a
@@ -225,18 +244,18 @@ pub(super) fn emit_job_runner_main(
             builder.switch_to_block(block);
             builder.seal_block(block);
             match entry {
-                RunnerEntry::Run(agent_id) => {
+                RunnerEntry::Run { agent: agent_id, checks } => {
                     let agent = ir.agents.iter().find(|agent| agent.id == *agent_id).ok_or_else(|| {
                         CodegenError::cranelift("a job runner's agent is missing from the lowered program".to_string(), span)
                     })?;
                     let func_id = *func_ids_by_def.get(agent_id).expect("every agent is declared before the job runner's main");
-                    emit_job_run(&mut builder, module, runtime, agent, func_id)?;
+                    emit_job_run(&mut builder, module, runtime, agent, checks, func_id)?;
                     let zero = builder.ins().iconst(I32, 0);
                     builder.ins().return_(&[zero]);
                 }
                 RunnerEntry::RefuseArgument { before, index, type_name } => {
                     for (position, (ty, param_span)) in before.iter().enumerate() {
-                        let decoded = emit_job_argument(&mut builder, module, runtime, position, ty, *param_span)?;
+                        let decoded = emit_job_argument(&mut builder, module, runtime, position, ty, None, *param_span)?;
                         if is_refcounted_type(ty) {
                             emit_release(&mut builder, module, runtime, decoded);
                         }
@@ -255,13 +274,16 @@ pub(super) fn emit_job_runner_main(
     define_function_with_stack_maps(module, main_id, &mut ctx, runtime, span, "main")
 }
 
-/// The selected agent's argument at `index`, decoded by the plan of `ty`.
+/// The selected agent's argument at `index`, decoded by the plan of `ty`,
+/// after it is read by `check`, a plan of its type as the program writes
+/// it, when there is one ([`written_type_check`]).
 fn emit_job_argument(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     index: usize,
     ty: &Type,
+    check: Option<&str>,
     span: Span,
 ) -> Result<ClValue, CodegenError> {
     let (plan, plan_len, table) = super::public_json::json_plan(module, runtime, ty, span)?;
@@ -271,8 +293,24 @@ fn emit_job_argument(
     let table = module.declare_data_in_func(table, builder.func);
     let table = builder.ins().symbol_value(I64, table);
     let index = builder.ins().iconst(I64, index as i64);
-    let argument = module.declare_func_in_func(runtime.job_argument, builder.func);
-    let call = builder.ins().call(argument, &[index, plan, plan_len, table]);
+    let call = match check {
+        None => {
+            let argument = module.declare_func_in_func(runtime.job_argument, builder.func);
+            builder.ins().call(argument, &[index, plan, plan_len, table])
+        }
+        Some(text) => {
+            let error = |e: cranelift_module::ModuleError| CodegenError::cranelift(e.to_string(), span);
+            let mut data = cranelift_module::DataDescription::new();
+            data.define(text.as_bytes().to_vec().into_boxed_slice());
+            let id = module.declare_anonymous_data(false, false).map_err(error)?;
+            module.define_data(id, &data).map_err(error)?;
+            let check = module.declare_data_in_func(id, builder.func);
+            let check = builder.ins().symbol_value(I64, check);
+            let check_len = builder.ins().iconst(I64, text.len() as i64);
+            let argument = module.declare_func_in_func(runtime.job_argument_by_written_type, builder.func);
+            builder.ins().call(argument, &[index, check, check_len, plan, plan_len, table])
+        }
+    };
     let bits = builder.inst_results(call)[0];
     Ok(match cl_type_for(ty, span)? {
         I8 => builder.ins().ireduce(I8, bits),
@@ -287,11 +325,13 @@ fn emit_job_run(
     module: &mut ObjectModule,
     runtime: &RuntimeFuncs,
     agent: &IrAgent,
+    checks: &[Option<String>],
     func_id: FuncId,
 ) -> Result<(), CodegenError> {
     let mut args = Vec::with_capacity(agent.params.len());
     for (index, param) in agent.params.iter().enumerate() {
-        args.push(emit_job_argument(builder, module, runtime, index, &param.ty, param.span)?);
+        let check = checks.get(index).and_then(Option::as_deref);
+        args.push(emit_job_argument(builder, module, runtime, index, &param.ty, check, param.span)?);
     }
 
     let result = super::entry::emit_traced_agent_call(builder, module, runtime, agent, func_id, &args, true)?;

@@ -11,6 +11,11 @@
 //! one public JSON decoder, through a builder that builds nothing, so the
 //! check allocates no native value and cannot disagree with the decode
 //! that follows.
+//!
+//! The same check reads a whole JSON value by a plan of the program's own
+//! types ([`why_json_is_not_the_plans_type`]), where native code holds a
+//! value of another shape: a built job runner's argument holding a search
+//! result, which native code reads as a record of its own.
 
 use corvid_ir::IrType;
 use corvid_public_json::refused_input::Why;
@@ -59,4 +64,18 @@ pub(super) unsafe fn why_text_is_not_its_type(plan: *const u8, plan_len: i64, ty
 pub(super) unsafe fn why_text_is_not_the_plans_type(plan: *const u8, plan_len: i64, value: &J) -> Option<Why> {
     let root = unsafe { super::typed_json::cached_plan(plan, plan_len) }.root.clone();
     unsafe { why_text_is_not_its_type(plan, plan_len, &root, value) }
+}
+
+/// Why `value` is not a value of the plan's own type, in the one public
+/// JSON decoder's words with the place it refused (`at `[0]`: ...`);
+/// `None` when it is. Strict about unknown fields, as every argument read
+/// is. Nothing is built.
+///
+/// # Safety
+/// `plan` and `plan_len` as for `corvid_json_decode_typed`.
+pub(super) unsafe fn why_json_is_not_the_plans_type(plan: *const u8, plan_len: i64, value: &J) -> Option<String> {
+    // SAFETY: the caller gives a plan as `corvid_json_decode_typed` takes.
+    let plan = unsafe { super::typed_json::cached_plan(plan, plan_len) };
+    let types_by_id = plan.types_by_id();
+    corvid_public_json::decode(value, &plan.root, &types_by_id, UnknownFields::Reject, &mut Unbuilt).err().map(|error| error.message().to_string())
 }
