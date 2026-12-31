@@ -1,0 +1,1 @@
+**A call that still runs keeps its retry key.** A call sent with an `Idempotency-Key` that ran longer than ten minutes lost its key, and a retry started the action a second time beside it. Now a running call keeps its key however long it runs, on both servers, and a retry is told `409 retry_in_progress`. A store of kept answers written by an earlier release is read as it was.
