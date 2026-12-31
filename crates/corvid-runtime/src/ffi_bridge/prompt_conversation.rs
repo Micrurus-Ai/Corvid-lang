@@ -5,6 +5,8 @@
 //! (`corvid_prompt_stream_open`) both build theirs here, and read the
 //! images it carries here, so the two send the same conversation.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use super::*;
 use crate::conversation::MessageSegments;
 use crate::llm::LlmMessage;
@@ -31,8 +33,12 @@ pub(super) unsafe fn conversation_of(
     // Role messages go with the first request to each model, as on the
     // interpreter; a repair's retry is its retry text alone.
     let messages: Vec<LlmMessage> = {
+        // SAFETY: the caller promises `message_roles` is a live Corvid string.
         let roles: Vec<String> = serde_json::from_str(unsafe { borrow_corvid_string(message_roles) })
             .unwrap_or_else(|err| panic!("internal compiler error: prompt `{prompt_name}` message roles are not JSON: {err}"));
+        // SAFETY: the caller promises `message_count` live strings at
+        // `messages_ptr`, one per role; the tags name one string per role,
+        // and a count that differs stops at the decoder's assertion.
         let texts = unsafe { crate::native_trace::decode_trace_values(&"s".repeat(roles.len()), message_count, messages_ptr) };
         roles
             .into_iter()
@@ -68,6 +74,7 @@ pub(super) unsafe fn images_of(
     image_params: &CorvidString,
     llm_args: &[serde_json::Value],
 ) -> Result<Vec<crate::llm::PromptImage>, String> {
+    // SAFETY: the caller promises `image_params` is a live Corvid string.
     let text = unsafe { borrow_corvid_string(image_params) };
     if text.is_empty() {
         return Ok(Vec::new());
@@ -87,6 +94,7 @@ pub(super) unsafe fn images_of(
 /// # Safety
 /// `argument` must be a live Corvid string.
 unsafe fn image_argument(argument: &CorvidString) -> serde_json::Value {
+    // SAFETY: the caller promises `argument` is a live Corvid string.
     serde_json::from_str(unsafe { borrow_corvid_string(argument) })
         .unwrap_or_else(|err| panic!("internal compiler error: an argument that holds images is not JSON: {err}"))
 }
@@ -99,7 +107,9 @@ unsafe fn image_argument(argument: &CorvidString) -> serde_json::Value {
 /// `argument` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_prompt_images_in_text(argument: CorvidString) -> CorvidString {
-    crate::ffi_bridge::string_from_rust(crate::llm::PromptImage::argument_in_text(&unsafe { image_argument(&argument) }))
+    // SAFETY: the caller promises `argument` is a live Corvid string.
+    let argument = unsafe { image_argument(&argument) };
+    crate::ffi_bridge::string_from_rust(crate::llm::PromptImage::argument_in_text(&argument))
 }
 
 /// How many images such an argument sends, for the choice of a model.
@@ -108,7 +118,9 @@ pub unsafe extern "C" fn corvid_prompt_images_in_text(argument: CorvidString) ->
 /// `argument` must be a live Corvid string.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_prompt_images_count(argument: CorvidString) -> i64 {
-    crate::llm::PromptImage::count_in_argument(&unsafe { image_argument(&argument) }) as i64
+    // SAFETY: the caller promises `argument` is a live Corvid string.
+    let argument = unsafe { image_argument(&argument) };
+    crate::llm::PromptImage::count_in_argument(&argument) as i64
 }
 
 /// Why a conversation cannot be sent to a model.
@@ -151,6 +163,7 @@ pub(super) fn as_sent_to_model(
 /// # Safety
 /// `context_windows` must be a live Corvid string.
 pub(super) unsafe fn context_windows_of(prompt_name: &str, context_windows: &CorvidString) -> std::collections::HashMap<String, u64> {
+    // SAFETY: the caller promises `context_windows` is a live Corvid string.
     let text = unsafe { borrow_corvid_string(context_windows) };
     if text.is_empty() {
         Default::default()

@@ -11,6 +11,13 @@ fn runtime() -> std::sync::Arc<Runtime> {
     bridge().corvid_runtime()
 }
 
+/// The values compiled code passes for a call's trace, one JSON value for
+/// each of `type_tags`.
+///
+/// # Safety
+/// `values_ptr` is 0 only when `value_count` is 0, and otherwise points at
+/// `value_count` 8-byte slots, one for each tag, each holding a live value
+/// of the kind its tag names.
 pub(crate) unsafe fn decode_trace_values(
     type_tags: &str,
     value_count: i64,
