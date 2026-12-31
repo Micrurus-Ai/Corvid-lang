@@ -12,6 +12,8 @@
 //! on, so it stops at the failing call exactly as before. See
 //! `docs/proposals/native-recoverable-failures.md`.
 
+#![deny(clippy::undocumented_unsafe_blocks)]
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -209,7 +211,7 @@ pub(crate) fn library_stop_held() -> bool {
 
 /// A compound assignment to a map key the map lacks (`counts[k] += 1`),
 /// for a map keyed by text. Inside a library call whose code tests the
-/// slot next, the stop is held for the host and this returns 1 (LF-3c);
+/// slot next, the stop is held for the host and this returns 1;
 /// otherwise the program stops with the interpreter's sentence
 /// ([`crate::missing_map_key::sentence`]) and this does not return.
 ///
@@ -217,6 +219,7 @@ pub(crate) fn library_stop_held() -> bool {
 /// `key` must be a live Corvid String.
 #[no_mangle]
 pub unsafe extern "C" fn corvid_missing_map_key_stop(key: crate::abi::CorvidString) -> u8 {
+    // SAFETY: the caller promises `key` is a live Corvid string.
     let key = unsafe { super::strings::borrow_corvid_string(&key) };
     missing_map_key_stop(&crate::shown_text::shown_text(&key))
 }
@@ -374,14 +377,19 @@ fn said_without_opening(message: &str) -> &str {
 /// A list read past its end, at `place` (a [`StopPlace`] record's
 /// address, or 0). The interpreter's words (`corvid_vm::errors`), so a
 /// program stops with the same lines on both engines.
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_list_bounds_error(index: i64, length: i64, place: i64) {
+pub unsafe extern "C" fn corvid_list_bounds_error(index: i64, length: i64, place: i64) {
     let sentence = format!("index {index} out of bounds for list of length {length}");
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     unsafe { StopPlace::at(place) }.stop(&sentence, &sentence)
 }
 
-/// Integer arithmetic failed in code compiled to hold its stops (library
-/// failures LF-3, and a calc a `show_each` row reaches): `kind` 1 is an
+/// Integer arithmetic failed in code compiled to hold its stops (a
+/// library's call, and a calc a `show_each` row reaches): `kind` 1 is an
 /// overflow (the smallest Int divided by -1 included), 2 a division by
 /// zero, 3 a modulo by zero, 4 a Float that cannot become an Int; `place`
 /// is where the operation is written (a [`StopPlace`] record's address,
@@ -389,8 +397,13 @@ pub extern "C" fn corvid_list_bounds_error(index: i64, length: i64, place: i64) 
 /// row the failure is held, and the test the expansion placed after the
 /// operation unwinds before its result is used; anywhere else the program
 /// stops at its place, as `corvid_runtime_fail` stops it.
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_library_arithmetic_failed(kind: i64, place: i64) {
+pub unsafe extern "C" fn corvid_library_arithmetic_failed(kind: i64, place: i64) {
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     hold_arithmetic_failure(arithmetic_failure(kind), unsafe { StopPlace::at(place) });
 }
 
@@ -423,8 +436,13 @@ fn arithmetic_failure(kind: i64) -> &'static str {
 /// A compiled program's arithmetic failed: say what failed, in the
 /// interpreter's words and at its place (a [`StopPlace`] record's address,
 /// or 0 when the program was not compiled from its sources), and stop.
+///
+/// # Safety
+/// `place` is 0 or a record code generation wrote (`StopPlace::at`).
 #[no_mangle]
-pub extern "C" fn corvid_runtime_fail(kind: i64, place: i64) {
+pub unsafe extern "C" fn corvid_runtime_fail(kind: i64, place: i64) {
+    // SAFETY: `place` is 0 or a record code generation wrote, as this
+    // function requires.
     unsafe { StopPlace::at(place) }.stop_arithmetic(arithmetic_failure(kind))
 }
 
@@ -548,6 +566,8 @@ pub(crate) unsafe fn static_place(place: *const u8, place_len: i64) -> Option<&'
     if place.is_null() || place_len <= 0 {
         return None;
     }
+    // SAFETY: `place` is non-null here, and the caller promises
+    // `place_len` bytes at it that live as long as the program.
     std::str::from_utf8(unsafe { std::slice::from_raw_parts(place, place_len as usize) }).ok()
 }
 
@@ -740,6 +760,8 @@ pub unsafe extern "C" fn corvid_outage_failure(plan: *const u8, plan_len: i64, t
         .as_ref()
         .and_then(|held| held.caught.as_ref().map(Caught::record_json))
         .expect("internal compiler error: a fallback read a failure with no outage held");
+    // SAFETY: the caller promises the plan describes the native `Failure`
+    // record.
     unsafe { super::typed_json::native_value_from_json(&json, plan, plan_len, typeinfos) }
 }
 

@@ -67,7 +67,7 @@ pub(crate) fn identifier(name: &str) -> String {
 }
 
 /// `name`, with underscores after it until `taken` does not hold it.
-fn free(name: String, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn free(name: String, taken: impl Fn(&str) -> bool) -> String {
     let mut free = name;
     while taken(&free) {
         free.push('_');

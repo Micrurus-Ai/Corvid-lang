@@ -73,7 +73,7 @@ A server that declares `retries answered for: 24 hours` keeps each action call's
 **Limits today.**
 - **A retry waits three minutes to learn that a crashed server's call stopped.** A server that crashed could not say so, so its call is judged stopped only after three minutes of silence.
 
-Which actions take a key is in the application contract: an action that does has `"retry_key": "Idempotency-Key"`, and OpenAPI lists the header on its operation. An action without it (one that answers a stream, or needs no sign-in) refuses a key. `corvid act --server` sends a key only to an action that takes one.
+Which actions take a key is in the application contract: an action that does has `"retry_key": "Idempotency-Key"`, and OpenAPI lists the header on its operation. An action without it (one that answers a stream, or needs no sign-in) refuses a key. `corvid act --server` sends a key only to an action that takes one, and a generated client's method takes a key (`retryKey` in TypeScript, `retry_key` in Python) only for such an action.
 
 ## Reading a run
 
